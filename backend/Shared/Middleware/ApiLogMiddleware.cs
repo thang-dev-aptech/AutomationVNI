@@ -16,6 +16,12 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
             return;
         }
 
+        if (IsCustomerDataRoute(context))
+        {
+            await InvokeMetadataOnlyAsync(context, scopeFactory);
+            return;
+        }
+
         var sw = Stopwatch.StartNew();
         context.Request.EnableBuffering();
 
@@ -61,6 +67,88 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
             }
         }
     }
+
+    // Route mang dữ liệu khách ngoài nhóm api/Crm*: hội thoại, bình luận, AI gợi ý trả lời. ApiLog cũng
+    // nằm đây vì response của nó chứa payload lịch sử, đọc log không được chép dữ liệu sang dòng log mới.
+    private static readonly HashSet<string> CustomerDataSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PageMessage", "SocialComment", "Inbox", "ApiLog"
+    };
+
+    private const string UnmatchedRoute = "(không khớp route)";
+
+    /// <summary>
+    /// Nhận diện bằng đoạn path (kể cả request 401/404/405 chưa tới controller) hoặc namespace controller CRM.
+    /// </summary>
+    private static bool IsCustomerDataRoute(HttpContext context)
+    {
+        var segments = (context.Request.Path.Value ?? string.Empty)
+            .Split('/', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length >= 2
+            && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase)
+            && (segments[1].StartsWith("Crm", StringComparison.OrdinalIgnoreCase)
+                || CustomerDataSegments.Contains(segments[1])))
+            return true;
+
+        var ns = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>()?.ControllerTypeInfo.Namespace;
+        return ns is not null
+            && (ns == "Backend.Modules.Crm" || ns.StartsWith("Backend.Modules.Crm.", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Chỉ ghi method, mã trạng thái, thời gian, id người gọi và route template. Không đọc request, không bọc
+    /// response, không lưu path/query thật, nội dung, tên người gọi, IP, user agent hay chi tiết exception.
+    /// </summary>
+    private async Task InvokeMetadataOnlyAsync(HttpContext context, IServiceScopeFactory scopeFactory)
+    {
+        var sw = Stopwatch.StartNew();
+        Exception? capturedException = null;
+        try
+        {
+            await next(context);
+        }
+        catch (Exception ex)
+        {
+            capturedException = ex;
+            throw;
+        }
+        finally
+        {
+            sw.Stop();
+            try
+            {
+                var descriptor = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+                var template = descriptor?.AttributeRouteInfo?.Template;
+                var log = new ApiLogModel
+                {
+                    Endpoint = template is null ? UnmatchedRoute : "/" + template,
+                    Controller = descriptor?.ControllerName ?? "Unknown",
+                    Action = descriptor?.ActionName ?? context.Request.Method,
+                    HttpMethod = context.Request.Method,
+                    // Exception chưa được chuyển thành response ở đây thì server sẽ trả 500.
+                    ResponseStatus = capturedException is not null && !context.Response.HasStarted
+                        ? StatusCodes.Status500InternalServerError
+                        : context.Response.StatusCode,
+                    TimelineMs = sw.ElapsedMilliseconds,
+                    CallByUserId = ResolveUserId(context),
+                    ErrorMessage = capturedException?.GetType().Name
+                };
+
+                using var scope = scopeFactory.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<ApiLogRepository>().WriteAsync(log);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to write API log");
+            }
+        }
+    }
+
+    private static Guid? ResolveUserId(HttpContext context)
+        => context.User.Identity?.IsAuthenticated == true
+           && Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+            ? id
+            : null;
 
     private static bool ShouldSkip(PathString path)
     {
