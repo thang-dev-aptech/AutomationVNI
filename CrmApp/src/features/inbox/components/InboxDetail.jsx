@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { useNavigate, useInRouterContext } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 import Icon from '../../../shared/components/Icon'
@@ -11,14 +11,6 @@ import { toast } from '../../../shared/utils/toast'
 import { useAuth } from '../../../auth/useAuth'
 import ScheduleMessagePopover from './ScheduleMessagePopover'
 import ScheduledMessageList from './ScheduledMessageList'
-
-function useSafeNavigate() {
-  const inRouter = useInRouterContext()
-  const nav = inRouter ? useNavigate() : null
-  return nav || ((to) => {
-    if (typeof window !== 'undefined') window.location.href = to
-  })
-}
 
 const STATUS_OPTIONS = [
   { value: 1, label: 'Mới', variant: 'danger' },
@@ -53,7 +45,7 @@ export const InboxDetail = ({
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState(null)
 
-  const navigate = useSafeNavigate()
+  const navigate = useNavigate()
   const [openOpportunity, setOpenOpportunity] = useState(null)
   const [loadingOpportunity, setLoadingOpportunity] = useState(false)
   const [creatingOpportunity, setCreatingOpportunity] = useState(false)

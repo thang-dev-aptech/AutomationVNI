@@ -1,19 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { useNavigate, useInRouterContext } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { inboxApi } from '../api/inboxApi'
 import { PlatformLogo, PLATFORM_LABELS, platformKeyFromEnum } from './PlatformLogo'
 import { opportunityApi } from '../../opportunities/api/opportunityApi'
 import './CustomerPanel.css'
 import Icon from '../../../shared/components/Icon'
-
-function useSafeNavigate() {
-  const inRouter = useInRouterContext()
-  const nav = inRouter ? useNavigate() : null
-  return nav || ((to) => {
-    if (typeof window !== 'undefined') window.location.href = to
-  })
-}
 
 const MESSAGE_KIND = 1
 
@@ -56,7 +48,7 @@ export function CustomerPanel({
   onClose,
   onCustomerLoaded,
 }) {
-  const navigate = useSafeNavigate()
+  const navigate = useNavigate()
 
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(false)
