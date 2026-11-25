@@ -11,6 +11,20 @@ import { opportunityApi } from '../features/opportunities/api/opportunityApi'
 import { useAuthStore } from '../auth/authStore'
 import * as toastModule from '../shared/utils/toast'
 
+// Giữ component thật, chỉ ghi lại props để gọi thẳng handler của InboxFeature khi nút đã bị khoá.
+const captured = vi.hoisted(() => ({ props: null }))
+vi.mock('../features/inbox/components/InboxDetail', async (importOriginal) => {
+  const actual = await importOriginal()
+  const Real = actual.default
+  return {
+    ...actual,
+    default: (props) => {
+      captured.props = props
+      return <Real {...props} />
+    },
+  }
+})
+
 /**
  * CRM-001 — mọi dữ liệu, quyền, nháp và lệnh ghi ở Inbox phải gắn với khoá kind:id.
  * AC: crm-inbox-safety-fixes-test (523b968c), inbox-list-paging-test (34bde757),
@@ -357,6 +371,40 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       await waitFor(() => expect(reply).toHaveBeenCalledWith('cccc', 'chào C'))
     })
 
+    it('handler cũ của A gọi sau khi sang B bị chặn trước khi gửi, cho mọi lệnh ghi', async () => {
+      openAll()
+      const spies = ['sendMessage', 'addMessageNote', 'setMessageStatus', 'assignMessage', 'attachTag', 'detachTag'].map((m) =>
+        vi.spyOn(inboxApi, m).mockResolvedValue({}),
+      )
+      renderInbox()
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      const old = captured.props
+      select('bbbb')
+      expect(await screen.findByText('nội dung bbbb')).toBeInTheDocument()
+      await act(async () => {
+        await expect(old.onSendReply('x', A)).rejects.toThrow('Hội thoại đã thay đổi')
+        await expect(old.onAddNote('x', A)).rejects.toThrow('Hội thoại đã thay đổi')
+        await expect(old.onChangeStatus(3, A)).rejects.toThrow('Hội thoại đã thay đổi')
+        await expect(old.onAssign('u-9', 'N', A)).rejects.toThrow('Hội thoại đã thay đổi')
+        await expect(old.onAttachTag('tag-9', A)).rejects.toThrow('Hội thoại đã thay đổi')
+        await expect(old.onDetachTag('tag-9', A)).rejects.toThrow('Hội thoại đã thay đổi')
+      })
+      spies.forEach((spy) => expect(spy).not.toHaveBeenCalled())
+    })
+
+    it('onSendReply từ chối khi chi tiết hiện tại không xác nhận quyền trả lời', async () => {
+      vi.spyOn(inboxApi, 'getMessage').mockRejectedValue(new Error('lỗi'))
+      const send = vi.spyOn(inboxApi, 'sendMessage').mockResolvedValue({})
+      renderInbox()
+      await screen.findByTestId('conv-item-aaaa')
+      await waitFor(() => expect(captured.props.item?.id).toBe('aaaa'))
+      await waitFor(() => expect(captured.props.loading).toBe(false))
+      await act(async () => {
+        await expect(captured.props.onSendReply('x', A)).rejects.toThrow('chưa xác nhận được quyền')
+      })
+      expect(send).not.toHaveBeenCalled()
+    })
+
     it('submit trong lúc chi tiết cùng khoá đang tải lại thì không gửi', async () => {
       const reload = deferred()
       let n = 0
@@ -500,6 +548,56 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       expect(create).not.toHaveBeenCalled()
     })
 
+    it('A → B → A trong lúc tạo hẹn cho A: danh sách hẹn của A được tải lại khi lệnh xong', async () => {
+      const created = deferred()
+      vi.spyOn(scheduledMessageApi, 'create').mockReturnValue(created.promise)
+      let saved = []
+      scheduledMessageApi.listByConversation.mockImplementation((id) => Promise.resolve(id === 'aaaa' ? saved : []))
+      renderInbox()
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      fireEvent.change(screen.getByTestId('reply-input'), { target: { value: 'hẹn cho A' } })
+      fireEvent.click(screen.getByTestId('btn-schedule-send'))
+      fireEvent.click(screen.getByTestId('btn-confirm-schedule'))
+      select('bbbb')
+      expect(await screen.findByText('nội dung bbbb')).toBeInTheDocument()
+      select('aaaa')
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      saved = [{ id: 's-1', status: 1, text: 'hẹn cho A', scheduledAtUtc: new Date().toISOString() }]
+      await settle(() => created.resolve({}))
+      expect(await screen.findByTestId('scheduled-item-s-1')).toBeInTheDocument()
+    })
+
+    it('A → B → A trong lúc tạo cơ hội cho A: A hiện "Xem cơ hội" theo dữ liệu máy chủ', async () => {
+      const opp = deferred()
+      vi.spyOn(opportunityApi, 'fromConversation').mockReturnValue(opp.promise)
+      let server = null
+      opportunityApi.byConversation.mockImplementation((_k, id) => Promise.resolve(id === 'aaaa' ? server : null))
+      renderInbox()
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('btn-create-opportunity'))
+      select('bbbb')
+      expect(await screen.findByText('nội dung bbbb')).toBeInTheDocument()
+      select('aaaa')
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      server = { id: 'opp-A', status: 1 }
+      await settle(() => opp.resolve(server))
+      expect(await screen.findByTestId('btn-view-opportunity')).toBeInTheDocument()
+    })
+
+    it('nháp không đi theo khi đổi giữa tin nhắn và bình luận trùng id', async () => {
+      inboxApi.filter.mockResolvedValue({
+        items: [{ ...A, id: 'same', displayName: 'Tin nhắn trùng' }, { ...C, id: 'same', displayName: 'Bình luận trùng' }],
+        total: 2,
+      })
+      vi.spyOn(inboxApi, 'getComment').mockResolvedValue(openComment('same', 'nội dung bình luận'))
+      renderInbox()
+      expect(await screen.findByText('nội dung same')).toBeInTheDocument()
+      fireEvent.change(screen.getByTestId('reply-input'), { target: { value: 'nháp tin nhắn' } })
+      fireEvent.click(screen.getAllByTestId('conv-item-same')[1])
+      expect(await screen.findByText('nội dung bình luận')).toBeInTheDocument()
+      expect(screen.getByTestId('reply-input')).toHaveValue('')
+    })
+
     it('tạo cơ hội cho A trả muộn: B không hiện "Xem cơ hội" ở cả chi tiết lẫn panel', async () => {
       const opp = deferred()
       const from = vi.spyOn(opportunityApi, 'fromConversation').mockReturnValue(opp.promise)
@@ -539,6 +637,17 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       await settle(() => a.resolve(profile('cust-A', 'Hồ sơ A')))
       expect(screen.queryByTestId('btn-view-customer-profile')).not.toBeInTheDocument()
       expect(screen.queryByText('Hồ sơ A')).not.toBeInTheDocument()
+    })
+
+    it('hồ sơ A đã tải xong thì liên kết biến mất ngay khi chọn B', async () => {
+      inboxApi.getCustomer.mockImplementation((_k, id) =>
+        id === 'aaaa' ? Promise.resolve(profile('cust-A', 'Hồ sơ A')) : new Promise(() => {}),
+      )
+      renderInbox()
+      expect(await screen.findByTestId('btn-view-customer-profile')).toBeInTheDocument()
+      select('bbbb')
+      expect(detailName()).toBe('Khách B')
+      expect(screen.queryByTestId('btn-view-customer-profile')).not.toBeInTheDocument()
     })
 
     it('chọn lại cùng hội thoại không làm mất liên kết hồ sơ', async () => {

@@ -42,13 +42,27 @@ export function canReplyTo(item, detail, loading) {
 /**
  * Nháp, AI, ghi chú, hẹn giờ và cơ hội sống theo đúng một hội thoại: đổi khoá thì dựng lại từ đầu,
  * callback cũ của hội thoại trước không còn component để cập nhật.
+ *
+ * Lệnh hẹn giờ/tạo cơ hội hoàn tất sau khi đã rời hội thoại thì tăng số lần của đúng khoá đó: nếu
+ * người dùng đã quay lại, bản dựng mới tải lại dữ liệu từ máy chủ thay vì hiện trạng thái cũ.
  */
-export const InboxDetail = (props) => (
-  <InboxDetailBody key={conversationKey(props.item) || 'none'} {...props} />
-)
+export const InboxDetail = (props) => {
+  const key = conversationKey(props.item) || 'none'
+  const [lateWrites, setLateWrites] = useState({})
+  return (
+    <InboxDetailBody
+      key={key}
+      {...props}
+      lateWrites={lateWrites[key] || 0}
+      onLateWrite={() => setLateWrites((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }))}
+    />
+  )
+}
 
 const InboxDetailBody = ({
   item,
+  lateWrites,
+  onLateWrite,
   detail,
   loading = false,
   users = [],
@@ -118,7 +132,7 @@ const InboxDetailBody = ({
 
   useEffect(() => {
     loadScheduledMessages()
-  }, [loadScheduledMessages])
+  }, [loadScheduledMessages, lateWrites])
 
   useEffect(() => {
     let active = true
@@ -150,7 +164,7 @@ const InboxDetailBody = ({
     return () => {
       active = false
     }
-  }, [item?.id, item?.kind])
+  }, [item?.id, item?.kind, lateWrites])
 
   const handleCreateOpportunity = async () => {
     if (creatingOpportunity || !item?.id || effectiveIsReadOnly) return
@@ -161,7 +175,8 @@ const InboxDetailBody = ({
         id: item.id,
       })
       toast.success(withRecipient('Đã tạo cơ hội từ hội thoại'))
-      setOpenOpportunity(res)
+      if (mountedRef.current) setOpenOpportunity(res)
+      else onLateWrite()
     } catch (err) {
       toast.error(withRecipient(err?.response?.data?.message || err?.message || 'Không thể tạo cơ hội'))
     } finally {
@@ -270,6 +285,7 @@ const InboxDetailBody = ({
       setScheduleModalOpen(false)
       setEditingScheduleMessage(null)
       if (mountedRef.current) await loadScheduledMessages()
+      else onLateWrite()
     } catch (err) {
       toast.error(withRecipient(err?.response?.data?.message || err?.message || 'Không thể lưu tin hẹn giờ'))
     } finally {
@@ -282,6 +298,7 @@ const InboxDetailBody = ({
       await scheduledMessageApi.cancel(id)
       toast.success(withRecipient('Đã huỷ tin hẹn giờ'))
       if (mountedRef.current) await loadScheduledMessages()
+      else onLateWrite()
     } catch (err) {
       toast.error(withRecipient(err?.response?.data?.message || err?.message || 'Không thể huỷ tin hẹn giờ'))
     }
