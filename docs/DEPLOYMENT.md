@@ -5,7 +5,7 @@ Hướng dẫn triển khai backend + frontend. Xem tổng quan tại [README.md
 ## Prerequisites
 
 - .NET 10 SDK
-- Node.js 20+ (build frontend)
+- Node.js 20+ (build ClientApp). CrmApp cần Node mới hơn, xem [CRM (CrmApp)](#crm-crmapp--trang-tĩnh-riêng)
 - Reverse proxy với HTTPS (production)
 - Secret manager hoặc env vars (không dùng file config có secret)
 
@@ -73,6 +73,89 @@ pgrep -af '/backend|./backend'
 curl --fail --show-error --head http://127.0.0.1:5000/
 tail -n 100 app.log
 ```
+
+## CRM (CrmApp) — trang tĩnh riêng
+
+CRM là frontend riêng, build và phát hành độc lập với ClientApp. Backend không phục vụ CRM, nên
+phát hành CRM không đụng `backend/wwwroot/dist`.
+
+### Phiên bản Node
+
+`CrmApp/package-lock.json` khoá `jsdom` yêu cầu `^22.22.2 || ^24.15.0 || >=26.0.0`. Dùng Node 24.15
+trở lên thuộc dòng 24, Node 22.22.2 trở lên thuộc dòng 22, hoặc Node 26 trở lên. Node 20, 23 và 25
+không thoả. Máy build cần thêm `zip` và `unzip`.
+
+Khi nâng Vite, Vitest hoặc jsdom, đối chiếu lại trường `engines` trong lockfile:
+
+```bash
+node -v
+grep -n '"node": "^22' CrmApp/package-lock.json
+```
+
+### Kiểm tra và đóng gói
+
+Chạy từ repository root, trong checkout dành riêng cho việc phát hành:
+
+```bash
+npm --prefix CrmApp ci
+npm --prefix CrmApp test
+npm --prefix CrmApp run lint     # oxlint + kiểm tra CrmApp không import ClientApp
+npm --prefix CrmApp run build    # vite build + đóng gói, dừng nếu thiếu file hoặc có file nhạy cảm
+unzip -Z1 CrmApp/publish_crm.zip
+```
+
+Lệnh build ghi đè `CrmApp/dist/`, `CrmApp/publish_crm.zip` và bản sao `publish_crm.zip` ở repository
+root (đều nằm trong `.gitignore`). Trước khi chép lên máy chủ, đối chiếu danh sách file trong ZIP:
+
+| Phải có | Không được có |
+|---|---|
+| `index.html`, `assets/`, `.htaccess`, `proxy.example.php` | `.env*`, `appsettings*`, `proxy.php` |
+
+### Biến môi trường
+
+- CRM luôn gọi API cùng origin qua `/api`, không cần khai báo URL backend lúc build và không cần CORS.
+- `VITE_API_TARGET` trong `CrmApp/.env.example` chỉ dùng cho proxy của dev server (`npm run dev`).
+- `VITE_CRM_URL` thuộc ClientApp, là URL mà ClientApp mở sang CRM. Biến này không ảnh hưởng gói CRM.
+
+### Triển khai lên document root của subdomain CRM
+
+| File trên máy chủ | Nguồn | Khi phát hành bản mới |
+|---|---|---|
+| `index.html`, `assets/`, `.htaccess`, `proxy.example.php`, ảnh tĩnh | ZIP do build sinh | Thay bằng bản trong ZIP |
+| `proxy.php` | Máy chủ sở hữu | Giữ nguyên, không chép đè, không xoá |
+
+1. Sao lưu document root hiện tại, gồm cả `proxy.php`.
+2. Giải nén ZIP vào document root của subdomain CRM, giữ file ẩn `.htaccess`.
+3. Chỉ khi thiết lập máy chủ mới, tạo `proxy.php` từ `proxy.example.php` rồi sửa `$backendUrl` trỏ tới
+   backend của môi trường đó. Mẫu đang để `http://127.0.0.1:5000`, tức backend chạy cùng máy chủ.
+   Không đưa `proxy.php` vào Git hay gói ZIP. Đây là file riêng của subdomain CRM, đặt ngay trong
+   document root của CRM, không phải `api-proxy.example.php` ở repository root.
+4. Apache cần bật `mod_rewrite` và cho phép `.htaccess` (`AllowOverride`). `.htaccess` chuyển `/api/*`
+   sang `proxy.php`, trả file tĩnh nếu tồn tại, còn lại rơi về `index.html`.
+
+Với reverse proxy khác (Nginx, Caddy), không dùng `.htaccess` và `proxy.php`. Cấu hình tương đương:
+`/api/` chuyển tiếp tới backend, các đường dẫn khác fallback về `index.html`.
+
+### Kiểm tra sau khi triển khai
+
+Thay `https://crm.your-staging-host` bằng địa chỉ của môi trường đang kiểm:
+
+```bash
+# Deep link phải trả index.html (200, text/html)
+curl -sSI https://crm.your-staging-host/inbox
+
+# /api phải đi qua proxy tới backend: 401 khi chưa đăng nhập, không phải index.html
+curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' \
+  -X POST https://crm.your-staging-host/api/CrmInbox/filter \
+  -H 'Content-Type: application/json' -d '{}'
+
+# Đăng nhập sai phải trả JSON lỗi từ backend
+curl -sS -i -X POST https://crm.your-staging-host/api/Auth/login \
+  -H 'Content-Type: application/json' -d '{"email":"x@example.invalid","password":"x"}'
+```
+
+Nếu `/api` trả HTML của `index.html`, kiểm tra `mod_rewrite` và `.htaccess`. Nếu trả 404 hoặc lỗi PHP,
+kiểm tra `proxy.php` và `$backendUrl`.
 
 ## Production configuration checklist
 
