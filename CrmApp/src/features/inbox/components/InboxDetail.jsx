@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
@@ -19,7 +19,35 @@ const STATUS_OPTIONS = [
   { value: 4, label: 'Bỏ qua', variant: 'default' },
 ]
 
-export const InboxDetail = ({
+/** Khoá hội thoại: tin nhắn và bình luận có thể trùng id nên phải kèm kind. */
+export function conversationKey(item) {
+  return item?.id ? `${item.kind}:${item.id}` : null
+}
+
+/**
+ * Chỉ được trả lời khi chi tiết của chính hội thoại đã tải xong và xác nhận:
+ * - Messenger: canReply === true, hoặc cửa sổ 24h còn mở và canReply không bị từ chối.
+ * - Bình luận: capabilities.canReply === true.
+ * Đang tải hoặc lỗi (detail null) thì khoá.
+ */
+export function canReplyTo(item, detail, loading) {
+  if (!item || loading || !detail) return false
+  if (item.kind === 1) {
+    const conv = detail.conversation
+    return conv?.canReply === true || (conv?.isReplyWindowOpen === true && conv?.canReply !== false)
+  }
+  return detail.thread?.capabilities?.canReply === true
+}
+
+/**
+ * Nháp, AI, ghi chú, hẹn giờ và cơ hội sống theo đúng một hội thoại: đổi khoá thì dựng lại từ đầu,
+ * callback cũ của hội thoại trước không còn component để cập nhật.
+ */
+export const InboxDetail = (props) => (
+  <InboxDetailBody key={conversationKey(props.item) || 'none'} {...props} />
+)
+
+const InboxDetailBody = ({
   item,
   detail,
   loading = false,
@@ -44,6 +72,19 @@ export const InboxDetail = ({
   const [tagSelectOpen, setTagSelectOpen] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState(null)
+
+  // false sau khi rời hội thoại: kết quả trễ không được hiện như thể thuộc hội thoại mới.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // Lỗi của lệnh đã gửi vẫn phải báo, nhưng khi đã rời hội thoại thì ghi rõ tên người nhận.
+  const withRecipient = (msg) =>
+    mountedRef.current ? msg : `${item?.displayName || 'Hội thoại trước'}: ${msg}`
 
   const navigate = useNavigate()
   const [openOpportunity, setOpenOpportunity] = useState(null)
@@ -119,10 +160,10 @@ export const InboxDetail = ({
         kind: item.kind === 2 ? 'comment' : 'message',
         id: item.id,
       })
-      toast.success('Đã tạo cơ hội từ hội thoại')
+      toast.success(withRecipient('Đã tạo cơ hội từ hội thoại'))
       setOpenOpportunity(res)
     } catch (err) {
-      toast.error(err?.response?.data?.message || err?.message || 'Không thể tạo cơ hội')
+      toast.error(withRecipient(err?.response?.data?.message || err?.message || 'Không thể tạo cơ hội'))
     } finally {
       setCreatingOpportunity(false)
     }
@@ -146,19 +187,8 @@ export const InboxDetail = ({
   const conv = isMessage ? detail?.conversation : null
   const thread = !isMessage ? detail?.thread : null
 
-  // 24h response window & reply capability logic (N2 safety fix):
-  // When detail is not yet loaded (null/undefined) or loading or error: locked (canSend = false).
-  // Only unlocked when:
-  // - Messenger (isMessage): conv confirms canReply === true or (isReplyWindowOpen === true && conv.canReply !== false)
-  // - Comments (!isMessage): thread.capabilities confirms canReply === true
-  const canSend = Boolean(
-    !loading &&
-      detail &&
-      !effectiveIsReadOnly &&
-      (isMessage
-        ? conv?.canReply === true || (conv?.isReplyWindowOpen === true && conv?.canReply !== false)
-        : thread?.capabilities?.canReply === true),
-  )
+  // N2: chưa có dữ liệu xác nhận (đang tải hoặc lỗi) thì khoá. Xem canReplyTo.
+  const canSend = !effectiveIsReadOnly && canReplyTo(item, detail, loading)
 
   const isWindowClosed = Boolean(
     !loading &&
@@ -173,11 +203,13 @@ export const InboxDetail = ({
     setAiError(null)
     try {
       const res = await inboxApi.suggestReply(item.kind, item.id)
+      if (!mountedRef.current) return
       const draft = res?.draft || res?.data?.draft || (typeof res === 'string' ? res : '')
       if (draft) {
         setReplyText(draft)
       }
     } catch (err) {
+      if (!mountedRef.current) return
       const msg = err?.response?.data?.message || err?.message || 'Không thể tạo bản nháp gợi ý từ AI'
       setAiError(msg)
       toast.error(msg)
@@ -191,10 +223,12 @@ export const InboxDetail = ({
     if (!replyText.trim() || sending || effectiveIsReadOnly || !canSend) return
     setSending(true)
     try {
-      await onSendReply(replyText.trim())
+      await onSendReply(replyText.trim(), item)
       setReplyText('')
     } catch (err) {
-      alert('Lỗi gửi phản hồi: ' + (err?.response?.data?.message || err?.message))
+      const msg = 'Lỗi gửi phản hồi: ' + (err?.response?.data?.message || err?.message)
+      if (mountedRef.current) alert(msg)
+      else toast.error(withRecipient(msg))
     } finally {
       setSending(false)
     }
@@ -214,25 +248,30 @@ export const InboxDetail = ({
   }
 
   const handleConfirmSchedule = async ({ text, scheduledAtUtc }) => {
+    // Quyền trả lời có thể đã đổi trong lúc modal mở.
+    if (!editingScheduleMessage && !canSend) {
+      toast.error('Hội thoại chưa xác nhận được quyền trả lời, chưa hẹn giờ gửi')
+      return
+    }
     setSavingSchedule(true)
     try {
       if (editingScheduleMessage) {
         await scheduledMessageApi.update(editingScheduleMessage.id, { text, scheduledAtUtc })
-        toast.success('Đã cập nhật tin hẹn giờ')
+        toast.success(withRecipient('Đã cập nhật tin hẹn giờ'))
       } else {
         await scheduledMessageApi.create({
           pageConversationId: item.id,
           text,
           scheduledAtUtc,
         })
-        toast.success('Đã hẹn giờ gửi tin')
+        toast.success(withRecipient('Đã hẹn giờ gửi tin'))
         setReplyText('')
       }
       setScheduleModalOpen(false)
       setEditingScheduleMessage(null)
-      await loadScheduledMessages()
+      if (mountedRef.current) await loadScheduledMessages()
     } catch (err) {
-      toast.error(err?.response?.data?.message || err?.message || 'Không thể lưu tin hẹn giờ')
+      toast.error(withRecipient(err?.response?.data?.message || err?.message || 'Không thể lưu tin hẹn giờ'))
     } finally {
       setSavingSchedule(false)
     }
@@ -241,28 +280,30 @@ export const InboxDetail = ({
   const handleCancelSchedule = async (id) => {
     try {
       await scheduledMessageApi.cancel(id)
-      toast.success('Đã huỷ tin hẹn giờ')
-      await loadScheduledMessages()
+      toast.success(withRecipient('Đã huỷ tin hẹn giờ'))
+      if (mountedRef.current) await loadScheduledMessages()
     } catch (err) {
-      toast.error(err?.response?.data?.message || err?.message || 'Không thể huỷ tin hẹn giờ')
+      toast.error(withRecipient(err?.response?.data?.message || err?.message || 'Không thể huỷ tin hẹn giờ'))
     }
   }
 
   const handleSaveNote = async () => {
     if (!noteText.trim()) return
     try {
-      await onAddNote(noteText.trim())
+      await onAddNote(noteText.trim(), item)
       setNoteText('')
       setNoteOpen(false)
     } catch (err) {
-      alert('Lỗi lưu ghi chú: ' + (err?.response?.data?.message || err?.message))
+      const msg = 'Lỗi lưu ghi chú: ' + (err?.response?.data?.message || err?.message)
+      if (mountedRef.current) alert(msg)
+      else toast.error(withRecipient(msg))
     }
   }
 
   const handleStatusChange = async (e) => {
     const newStatus = parseInt(e.target.value, 10)
     if (newStatus && onChangeStatus) {
-      await onChangeStatus(newStatus)
+      await onChangeStatus(newStatus, item)
     }
   }
 
@@ -271,14 +312,14 @@ export const InboxDetail = ({
     const selectedUser = users.find((u) => u.id === userId)
     const userName = selectedUser ? (selectedUser.displayName || selectedUser.userName) : null
     if (onAssign) {
-      await onAssign(userId, userName)
+      await onAssign(userId, userName, item)
     }
   }
 
   const handleAttachTagSelect = async (e) => {
     const tagId = e.target.value
     if (tagId && onAttachTag) {
-      await onAttachTag(tagId)
+      await onAttachTag(tagId, item)
       setTagSelectOpen(false)
     }
   }
@@ -456,7 +497,7 @@ export const InboxDetail = ({
               {canCare && onDetachTag && (
                 <button
                   type="button"
-                  onClick={() => onDetachTag(t.id)}
+                  onClick={() => onDetachTag(t.id, item)}
                   style={{
                     background: 'none',
                     border: 'none',

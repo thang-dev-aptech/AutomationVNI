@@ -4,7 +4,7 @@ import { inboxApi } from './api/inboxApi'
 import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
 import InboxList from './components/InboxList'
-import InboxDetail from './components/InboxDetail'
+import InboxDetail, { canReplyTo, conversationKey } from './components/InboxDetail'
 import CustomerPanel from './components/CustomerPanel'
 import './InboxFeature.css'
 import Icon from '../../shared/components/Icon'
@@ -80,11 +80,30 @@ export const InboxFeature = () => {
   // State
   const [items, setItems] = useState([DEFAULT_INITIAL_ITEM])
   const [selectedItem, setSelectedItem] = useState(DEFAULT_INITIAL_ITEM)
-  const [customerProfile, setCustomerProfile] = useState(null)
-  const [detail, setDetail] = useState(DEFAULT_INITIAL_DETAIL)
+  // Hồ sơ và chi tiết luôn đi kèm khoá kind:id đã tải; lệch khoá đang chọn thì coi như chưa có.
+  const [customerProfile, setCustomerProfile] = useState({ key: null, data: null })
+  const [detailState, setDetailState] = useState({
+    key: conversationKey(DEFAULT_INITIAL_ITEM),
+    data: DEFAULT_INITIAL_DETAIL,
+    loading: false,
+  })
   const [loadingList, setLoadingList] = useState(false)
-  const [loadingDetail, setLoadingDetail] = useState(false)
   const [error, setError] = useState(null)
+
+  const activeKey = conversationKey(selectedItem)
+  const detailMatches = detailState.key === activeKey
+  const detail = detailMatches ? detailState.data : null
+  const loadingDetail = Boolean(activeKey) && (!detailMatches || detailState.loading)
+  const activeProfile = customerProfile.key === activeKey ? customerProfile.data : null
+
+  // Cho callback bất đồng bộ biết khoá và chi tiết đang hiển thị ở thời điểm chúng chạy.
+  const activeKeyRef = useRef(activeKey)
+  const activeDetailRef = useRef({ detail, loading: loadingDetail })
+  const detailReqRef = useRef(0)
+  useLayoutEffect(() => {
+    activeKeyRef.current = activeKey
+    activeDetailRef.current = { detail, loading: loadingDetail }
+  })
 
   // Customer panel & responsive
   const [showCustomerPanel, setShowCustomerPanel] = useState(getInitialCustomerPanelOpen)
@@ -315,7 +334,13 @@ export const InboxFeature = () => {
             const targetId = searchParams?.get?.('id')
             const targetKind = kindFromSearchParams(searchParams) || (searchParams?.get?.('kind') === 'comment' ? 2 : 1)
 
-            let targetItem = targetId ? itemsToDisplay.find((it) => String(it.id) === String(targetId)) : null
+            // URL có kind thì phải khớp cả kind: tin nhắn và bình luận có thể trùng id.
+            const urlKind = kindFromSearchParams(searchParams)
+            let targetItem = targetId
+              ? itemsToDisplay.find(
+                  (it) => String(it.id) === String(targetId) && (!urlKind || it.kind === urlKind),
+                )
+              : null
 
             if (targetId && !targetItem) {
               try {
@@ -355,13 +380,12 @@ export const InboxFeature = () => {
               setSelectedItem(targetItem)
             } else if (itemsToDisplay.length > 0) {
               setSelectedItem((prev) => {
-                const found = itemsToDisplay.find((it) => it.id === prev?.id)
+                const found = itemsToDisplay.find((it) => conversationKey(it) === conversationKey(prev))
                 return found || itemsToDisplay[0]
               })
             } else {
               setItems([])
               setSelectedItem(null)
-              setDetail(null)
             }
           }
         }
@@ -487,36 +511,30 @@ export const InboxFeature = () => {
     }
   }, [loadList])
 
-  // 5. Fetch detail when selectedItem changes
-  const loadDetail = useCallback(async (item) => {
-    if (!item?.id) return
-    setLoadingDetail(true)
+  // 5. Tải chi tiết: mỗi lần đổi khoá tải một lần. Kết quả chỉ được nhận khi khoá vẫn đang chọn
+  // và đây là lượt tải mới nhất.
+  const loadDetail = useCallback(async (target) => {
+    const key = conversationKey(target)
+    if (!key || key !== activeKeyRef.current) return
+    const reqId = ++detailReqRef.current
+    setDetailState((prev) => ({ key, data: prev.key === key ? prev.data : null, loading: true }))
+    let data = null
     try {
-      let detailData = null
-      if (item.kind === 1) {
-        detailData = await inboxApi.getMessage(item.id)
-      } else {
-        detailData = await inboxApi.getComment(item.id)
-      }
-      if (isMountedRef.current) {
-        setDetail(detailData)
-      }
+      data = target.kind === 1 ? await inboxApi.getMessage(target.id) : await inboxApi.getComment(target.id)
     } catch {
-      if (isMountedRef.current) {
-        setDetail(null)
-      }
-    } finally {
-      if (isMountedRef.current) {
-        setLoadingDetail(false)
-      }
+      data = null
     }
+    if (!isMountedRef.current || reqId !== detailReqRef.current || key !== activeKeyRef.current) return
+    setDetailState({ key, data, loading: false })
   }, [])
 
+  const selectedId = selectedItem?.id
+  const selectedKind = selectedItem?.kind
   useEffect(() => {
-    if (selectedItem?.id && selectedItem.id !== DEFAULT_INITIAL_ITEM.id) {
-      loadDetail(selectedItem)
+    if (selectedId && selectedId !== DEFAULT_INITIAL_ITEM.id) {
+      loadDetail({ id: selectedId, kind: selectedKind })
     }
-  }, [selectedItem, loadDetail])
+  }, [selectedId, selectedKind, loadDetail])
 
   // Handlers
   const handleSelectItem = (item) => {
@@ -547,77 +565,91 @@ export const InboxFeature = () => {
 
     const nextSelected = canMarkRead && item.unreadCount > 0 ? { ...item, unreadCount: 0 } : item
     setSelectedItem(nextSelected)
-    setCustomerProfile(null)
     setMobileView('detail')
-    loadDetail(nextSelected)
+    // Đổi khoá thì effect tải; bấm lại đúng hội thoại đang mở thì làm mới tại đây.
+    if (key === activeKeyRef.current) loadDetail(nextSelected)
   }
 
   const handleBackToList = () => {
     setMobileView('list')
   }
 
-  const handleSendReply = async (text) => {
-    if (!selectedItem) return
-    if (selectedItem.kind === 1) {
-      await inboxApi.sendMessage(selectedItem.id, text)
+  // Lệnh ghi nhận target do component đang hiển thị truyền vào, không đọc lại selectedItem sau
+  // await. Chỉ gửi khi target vẫn là hội thoại đang chọn; sau khi đã gửi, kết quả chỉ cập nhật
+  // hội thoại đó.
+  const assertActive = (target) => {
+    if (!target?.id || conversationKey(target) !== activeKeyRef.current) {
+      throw new Error('Hội thoại đã thay đổi, thao tác chưa được thực hiện')
+    }
+  }
+
+  const patchSelected = (target, patch) => {
+    const key = conversationKey(target)
+    setSelectedItem((prev) => (conversationKey(prev) === key ? { ...prev, ...patch } : prev))
+  }
+
+  const handleSendReply = async (text, target) => {
+    assertActive(target)
+    const { detail: currentDetail, loading } = activeDetailRef.current
+    if (isReadOnly || !canReplyTo(target, currentDetail, loading)) {
+      throw new Error('Hội thoại chưa xác nhận được quyền trả lời')
+    }
+    if (target.kind === 1) {
+      await inboxApi.sendMessage(target.id, text)
     } else {
-      await inboxApi.replyComment(selectedItem.id, text)
+      await inboxApi.replyComment(target.id, text)
     }
-    if (selectedItem?.id) {
-      readTimestampsRef.current.set(`${selectedItem.kind}:${selectedItem.id}`, Date.now())
-    }
-    await loadDetail(selectedItem)
+    readTimestampsRef.current.set(conversationKey(target), Date.now())
+    await loadDetail(target)
     await loadList(true)
   }
 
-  const handleAddNote = async (note) => {
-    if (!selectedItem) return
-    if (selectedItem.kind === 1) {
-      await inboxApi.addMessageNote(selectedItem.id, note)
+  const handleAddNote = async (note, target) => {
+    assertActive(target)
+    if (target.kind === 1) {
+      await inboxApi.addMessageNote(target.id, note)
     } else {
-      await inboxApi.addCommentNote(selectedItem.id, note)
+      await inboxApi.addCommentNote(target.id, note)
     }
-    await loadDetail(selectedItem)
+    await loadDetail(target)
   }
 
-  const handleChangeStatus = async (status) => {
-    if (!selectedItem) return
-    if (selectedItem.kind === 1) {
-      await inboxApi.setMessageStatus(selectedItem.id, status)
+  const handleChangeStatus = async (status, target) => {
+    assertActive(target)
+    if (target.kind === 1) {
+      await inboxApi.setMessageStatus(target.id, status)
     } else {
-      await inboxApi.setCommentStatus(selectedItem.id, status)
+      await inboxApi.setCommentStatus(target.id, status)
     }
-    setSelectedItem((prev) => (prev ? { ...prev, status } : prev))
+    patchSelected(target, { status })
     await loadList(true)
-    await loadDetail(selectedItem)
+    await loadDetail(target)
   }
 
-  const handleAssign = async (userId, userName) => {
-    if (!selectedItem) return
+  const handleAssign = async (userId, userName, target) => {
+    assertActive(target)
     const payload = { assignedUserId: userId, assignedTo: userName }
-    if (selectedItem.kind === 1) {
-      await inboxApi.assignMessage(selectedItem.id, payload)
+    if (target.kind === 1) {
+      await inboxApi.assignMessage(target.id, payload)
     } else {
-      await inboxApi.assignComment(selectedItem.id, payload)
+      await inboxApi.assignComment(target.id, payload)
     }
-    setSelectedItem((prev) => (prev ? { ...prev, assignedUserId: userId, assignedTo: userName } : prev))
+    patchSelected(target, payload)
     await loadList(true)
-    await loadDetail(selectedItem)
+    await loadDetail(target)
   }
 
-  const handleAttachTag = async (tagId) => {
-    if (!selectedItem) return
-    const targetType = selectedItem.kind === 1 ? 1 : 2
-    await inboxApi.attachTag(tagId, targetType, selectedItem.id)
-    await loadDetail(selectedItem)
+  const handleAttachTag = async (tagId, target) => {
+    assertActive(target)
+    await inboxApi.attachTag(tagId, target.kind === 1 ? 1 : 2, target.id)
+    await loadDetail(target)
     await loadList(true)
   }
 
-  const handleDetachTag = async (tagId) => {
-    if (!selectedItem) return
-    const targetType = selectedItem.kind === 1 ? 1 : 2
-    await inboxApi.detachTag(tagId, targetType, selectedItem.id)
-    await loadDetail(selectedItem)
+  const handleDetachTag = async (tagId, target) => {
+    assertActive(target)
+    await inboxApi.detachTag(tagId, target.kind === 1 ? 1 : 2, target.id)
+    await loadDetail(target)
     await loadList(true)
   }
 
@@ -680,7 +712,7 @@ export const InboxFeature = () => {
         onAttachTag={handleAttachTag}
         onDetachTag={handleDetachTag}
         onNavigateCustomer={handleNavigateCustomer}
-        linkedCustomerId={customerProfile?.linked ? customerProfile?.customer?.id : null}
+        linkedCustomerId={activeProfile?.linked ? activeProfile?.customer?.id : null}
       />
 
       {/* Toggle button to open customer panel when closed */}
@@ -705,7 +737,7 @@ export const InboxFeature = () => {
           isReadOnly={isReadOnly}
           canCare={canCare}
           onClose={toggleCustomerPanel}
-          onCustomerLoaded={setCustomerProfile}
+          onCustomerLoaded={(data) => setCustomerProfile({ key: activeKey, data })}
         />
       )}
     </div>
