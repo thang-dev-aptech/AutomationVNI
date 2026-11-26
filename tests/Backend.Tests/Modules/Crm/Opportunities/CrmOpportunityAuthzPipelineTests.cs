@@ -438,11 +438,72 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
     }
 
     private Action? _beforeOpportunitySave;
+    private string? _failAuditAction;
+
+    /// <summary>
+    /// (e) Mỗi thao tác ghi và đúng 1 dòng audit là nguyên tử: ghi audit lỗi thì API báo lỗi và DB không đổi.
+    /// Violation 388081f5.
+    /// </summary>
+    [Fact]
+    public async Task E_AuditWriteFails_WriteRolledBack_NoPartialState()
+    {
+        var customerId = await SeedCustomerAsync("Audit Atomic", "+84901110099");
+
+        _failAuditAction = "OppCreate";
+        var create = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity", "Admin",
+            new { crmCustomerId = customerId, title = "Atomic", expectedValue = 0, watcherUserIds = new[] { _watcherUserId } });
+        Assert.NotEqual(HttpStatusCode.OK, create.StatusCode);
+        _failAuditAction = null;
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.False(await db.CrmOpportunities.AnyAsync(x => x.CrmCustomerId == customerId));
+            Assert.False(await db.CrmOpportunityWatchers.AnyAsync(x => x.UserId == _watcherUserId));
+        }
+
+        var oppId = (await ReadDataAsync(await SendAsync(HttpMethod.Post, "/api/CrmOpportunity", "Admin",
+            new { crmCustomerId = customerId, title = "Atomic", expectedValue = 0 }))).GetProperty("id").GetGuid();
+
+        async Task AssertRolledBack(string action, HttpMethod method, string url, object? body,
+            Func<CrmOpportunityModel, int, bool> unchanged)
+        {
+            _failAuditAction = action;
+            var res = await SendAsync(method, url, "Admin", body);
+            _failAuditAction = null;
+            Assert.True(res.StatusCode != HttpStatusCode.OK, $"{action}: {(int)res.StatusCode}");
+            await using var db = new AppDbContext(_options);
+            var opp = await db.CrmOpportunities.SingleAsync(x => x.Id == oppId);
+            var watchers = await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppId && !x.IsDeleted);
+            Assert.True(unchanged(opp, watchers), $"{action}: DB đã đổi dù audit lỗi");
+            Assert.Equal(0, await CountLogsAsync(customerId, action));
+        }
+
+        await AssertRolledBack("OppAssign", HttpMethod.Post, $"/api/CrmOpportunity/{oppId}/assign",
+            new { assigneeUserId = _actorUserId }, (o, _) => o.AssigneeUserId is null);
+        await AssertRolledBack("OppAddWatcher", HttpMethod.Post,
+            $"/api/CrmOpportunity/{oppId}/watchers/{_watcherUserId}", null, (_, w) => w == 0);
+        await AssertRolledBack("OppArchive", HttpMethod.Post, $"/api/CrmOpportunity/{oppId}/archive", null,
+            (o, _) => !o.IsArchived);
+        await AssertRolledBack("OppSoftDelete", HttpMethod.Delete, $"/api/CrmOpportunity/{oppId}", null,
+            (o, _) => !o.IsDeleted);
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post,
+            $"/api/CrmOpportunity/{oppId}/watchers/{_watcherUserId}", "Admin")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post,
+            $"/api/CrmOpportunity/{oppId}/archive", "Admin")).StatusCode);
+        await AssertRolledBack("OppRemoveWatcher", HttpMethod.Delete,
+            $"/api/CrmOpportunity/{oppId}/watchers/{_watcherUserId}", null, (_, w) => w == 1);
+        await AssertRolledBack("OppUnarchive", HttpMethod.Post, $"/api/CrmOpportunity/{oppId}/unarchive", null,
+            (o, _) => o.IsArchived);
+    }
 
     private sealed class RaceHookInterceptor(CrmOpportunityAuthzPipelineTests owner) : SaveChangesInterceptor
     {
         public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
         {
+            if (owner._failAuditAction is { } failing
+                && eventData.Context!.ChangeTracker.Entries<CrmCustomerActionLogModel>()
+                    .Any(e => e.State == EntityState.Added && e.Entity.ActionType == failing))
+                throw new InvalidOperationException($"audit {failing} lỗi (giả lập)");
             if (eventData.Context!.ChangeTracker.Entries<CrmOpportunityModel>().Any(e => e.State == EntityState.Added))
                 owner._beforeOpportunitySave?.Invoke();
             return result;

@@ -746,6 +746,13 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
 
     public async Task AddLogAsync(Guid? customerId, string action, string? payload, CancellationToken ct = default)
     {
+        StageLog(customerId, action, payload);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Thêm dòng audit vào change tracker, không lưu: SaveChanges kế tiếp ghi nó cùng thay đổi chính.</summary>
+    public void StageLog(Guid? customerId, string action, string? payload)
+    {
         db.CrmCustomerActionLogs.Add(new CrmCustomerActionLogModel
         {
             Id = Guid.NewGuid(),
@@ -757,7 +764,6 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         });
-        await db.SaveChangesAsync(ct);
     }
 
     private static string NormalizeName(string name)

@@ -275,10 +275,8 @@ public class CrmOpportunityService(
             });
         }
 
-        // Dòng cơ hội + người theo dõi lưu bằng một SaveChanges; mọi validate (kể cả LostReason) đã xong trước đó.
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(customer.Id, "OppCreate",
-            JsonSerializer.Serialize(new { entity.Id, entity.Title }, JsonOpts), ct);
+        // Dòng cơ hội + người theo dõi + audit cùng một transaction; mọi validate (kể cả LostReason) đã xong trước đó.
+        await SaveWithLogAsync(customer.Id, "OppCreate", new { entity.Id, entity.Title }, ct);
         return (await GetAsync(entity.Id, ct))!;
     }
 
@@ -381,9 +379,7 @@ public class CrmOpportunityService(
         entity.LastActivityAtUtc = DateTime.UtcNow;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(entity.CrmCustomerId, "OppAssign",
-            JsonSerializer.Serialize(new { entity.Id, entity.AssigneeUserId }, JsonOpts), ct);
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppAssign", new { entity.Id, entity.AssigneeUserId }, ct);
         return (await GetAsync(entity.Id, ct))!;
     }
 
@@ -406,9 +402,7 @@ public class CrmOpportunityService(
                 CreatedBy = userContext.GetCurrentUserName()
             });
             entity.LastActivityAtUtc = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-            await customers.AddLogAsync(entity.CrmCustomerId, "OppAddWatcher",
-                JsonSerializer.Serialize(new { id, userId }, JsonOpts), ct);
+            await SaveWithLogAsync(entity.CrmCustomerId, "OppAddWatcher", new { id, userId }, ct);
         }
     }
 
@@ -426,9 +420,7 @@ public class CrmOpportunityService(
         watcher.DeletedAt = DateTime.UtcNow;
         watcher.DeletedBy = userContext.GetCurrentUserName();
         entity.LastActivityAtUtc = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(entity.CrmCustomerId, "OppRemoveWatcher",
-            JsonSerializer.Serialize(new { id, userId }, JsonOpts), ct);
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppRemoveWatcher", new { id, userId }, ct);
     }
 
     public async Task ArchiveAsync(Guid id, CancellationToken ct = default)
@@ -440,9 +432,7 @@ public class CrmOpportunityService(
         entity.LastActivityAtUtc = DateTime.UtcNow;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(entity.CrmCustomerId, "OppArchive",
-            JsonSerializer.Serialize(new { id }, JsonOpts), ct);
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppArchive", new { id }, ct);
     }
 
     public async Task UnarchiveAsync(Guid id, CancellationToken ct = default)
@@ -456,9 +446,7 @@ public class CrmOpportunityService(
         entity.LastActivityAtUtc = DateTime.UtcNow;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(entity.CrmCustomerId, "OppUnarchive",
-            JsonSerializer.Serialize(new { id }, JsonOpts), ct);
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppUnarchive", new { id }, ct);
     }
 
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
@@ -469,9 +457,7 @@ public class CrmOpportunityService(
         entity.IsDeleted = true;
         entity.DeletedAt = DateTime.UtcNow;
         entity.DeletedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(entity.CrmCustomerId, "OppSoftDelete",
-            JsonSerializer.Serialize(new { id }, JsonOpts), ct);
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppSoftDelete", new { id }, ct);
     }
 
     public async Task<CrmOpportunityDetailResponse> FromConversationAsync(
@@ -671,6 +657,16 @@ public class CrmOpportunityService(
     /// Lưu thay đổi; unique index Open (đua giữa kiểm tra và ghi) trả 400 như kiểm tra thường,
     /// mọi lỗi khác giữ nguyên.
     /// </summary>
+    /// <summary>
+    /// Lưu thay đổi đang theo dõi cùng đúng một dòng audit trong một SaveChanges (nguyên tử): audit lỗi thì
+    /// không ghi gì.
+    /// </summary>
+    private async Task SaveWithLogAsync(Guid customerId, string action, object payload, CancellationToken ct)
+    {
+        customers.StageLog(customerId, action, JsonSerializer.Serialize(payload, JsonOpts));
+        await db.SaveChangesAsync(ct);
+    }
+
     private async Task SaveWithOpenConflictAsync(CancellationToken ct)
     {
         try
