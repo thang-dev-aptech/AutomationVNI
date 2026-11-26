@@ -76,6 +76,10 @@ export const InboxFeature = () => {
   const { canCare, isReadOnly, isAdmin, isContentManager, isReviewer } = useAuth()
   // Tập "vừa đọc" key: `${kind}:${id}` -> timestamp (ms). Dùng để chống hồi sinh badge khi polling merge.
   const readTimestampsRef = useRef(new Map())
+  // Lượt đọc hiện hành theo kind:id (token tăng dần) để hoàn tác đúng lượt khi API từ chối.
+  const readAttemptsRef = useRef(new Map())
+  const readSeqRef = useRef(0)
+  const loadListRef = useRef(null)
 
   // State
   const [items, setItems] = useState([DEFAULT_INITIAL_ITEM])
@@ -478,6 +482,10 @@ export const InboxFeature = () => {
     loadMore()
   }
 
+  useLayoutEffect(() => {
+    loadListRef.current = loadList
+  }, [loadList])
+
   useEffect(() => {
     loadList()
   }, [loadList])
@@ -537,6 +545,37 @@ export const InboxFeature = () => {
   }, [selectedId, selectedKind, loadDetail])
 
   // Handlers
+
+  // Read bị từ chối: chỉ hoàn tác khi đây vẫn là lượt hiện hành của kind:id. Lượt cũ thất bại
+  // muộn không được gỡ marker của lượt mới hơn (đã/đang đọc); lượt mới thất bại sau khi các lượt
+  // trước đó cũng đã thất bại thì khôi phục về trạng thái trước lượt thất bại đầu tiên.
+  const rollbackReadAttempt = (key, attempt) => {
+    attempt.status = 'failed'
+    if (readAttemptsRef.current.get(key) !== attempt) return
+
+    let origin = attempt
+    while (origin.prev && origin.prev.status === 'failed') origin = origin.prev
+    if (origin.prev) readAttemptsRef.current.set(key, origin.prev)
+    else readAttemptsRef.current.delete(key)
+
+    if (!isMountedRef.current) return
+    const markers = readTimestampsRef.current
+    // Marker đã bị thay (vd. vừa gửi trả lời thành công): giữ nguyên, chỉ làm mới từ server.
+    if (markers.get(key) === attempt.marker) {
+      if (origin.priorMarker === undefined) markers.delete(key)
+      else markers.set(key, origin.priorMarker)
+
+      const restore = origin.priorUnread
+      if (restore > 0) {
+        const matches = (it) => it && `${it.kind}:${it.id}` === key
+        const withUnread = (it) => ({ ...it, unreadCount: Math.max(it.unreadCount || 0, restore) })
+        setItems((prev) => prev.map((it) => (matches(it) ? withUnread(it) : it)))
+        setSelectedItem((prev) => (matches(prev) ? withUnread(prev) : prev))
+      }
+    }
+    loadListRef.current?.(true)
+  }
+
   const handleSelectItem = (item) => {
     if (!item) return
     const key = `${item.kind}:${item.id}`
@@ -548,7 +587,18 @@ export const InboxFeature = () => {
         ? new Date(item.lastCustomerActivityAt).getTime()
         : 0
       const activityTime = isNaN(parsedTime) ? 0 : parsedTime
-      readTimestampsRef.current.set(key, Math.max(now, activityTime))
+      const marker = Math.max(now, activityTime)
+      // Lượt đọc này giữ lại trạng thái trước đó để hoàn tác nếu API từ chối.
+      const attempt = {
+        token: ++readSeqRef.current,
+        marker,
+        priorMarker: readTimestampsRef.current.get(key),
+        priorUnread: item.unreadCount > 0 ? item.unreadCount : 0,
+        prev: readAttemptsRef.current.get(key),
+        status: 'pending',
+      }
+      readAttemptsRef.current.set(key, attempt)
+      readTimestampsRef.current.set(key, marker)
 
       if (item.unreadCount > 0) {
         setItems((prev) =>
@@ -558,9 +608,15 @@ export const InboxFeature = () => {
         )
       }
 
-      inboxApi.markRead(item.kind, item.id).catch((err) => {
-        console.warn('inboxApi.markRead error:', err)
-      })
+      Promise.resolve(inboxApi.markRead(item.kind, item.id)).then(
+        () => {
+          attempt.status = 'ok'
+        },
+        (err) => {
+          console.warn('inboxApi.markRead error:', err)
+          rollbackReadAttempt(key, attempt)
+        },
+      )
     }
 
     const nextSelected = canMarkRead && item.unreadCount > 0 ? { ...item, unreadCount: 0 } : item

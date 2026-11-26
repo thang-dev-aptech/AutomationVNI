@@ -297,6 +297,87 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
         Assert.DoesNotContain(fakeStatusCmt, ids);
     }
 
+    [Fact]
+    public async Task F_CommentActivityStamp_SameMarkAsUnreadBadge_AfterRead()
+    {
+        var page = await SeedChannelAsync("Stamp Page");
+        var now = DateTime.UtcNow;
+        var rootId = await SeedRootCommentAsync(
+            page,
+            "Root",
+            CommentInboxStatus.InProgress,
+            commentedAt: now.AddHours(-6),
+            lastReadAt: now.AddHours(-2));
+
+        // Chưa có reply mới của khách: không unread, mốc = root.
+        var before = await FindItemAsync(rootId);
+        Assert.Equal(0, before.GetProperty("unreadCount").GetInt32());
+        AssertSameInstant(now.AddHours(-6), before.GetProperty("lastCustomerActivityAt"));
+
+        // Reply Page/đã xoá mới hơn không đổi mốc và không tạo unread.
+        await SeedReplyCommentAsync(rootId, page, "page", fromPage: true, at: now.AddMinutes(-5));
+        await SeedReplyCommentAsync(rootId, page, "deleted", fromPage: false, at: now.AddMinutes(-4), deleted: true);
+        var ignored = await FindItemAsync(rootId);
+        Assert.Equal(0, ignored.GetProperty("unreadCount").GetInt32());
+        AssertSameInstant(now.AddHours(-6), ignored.GetProperty("lastCustomerActivityAt"));
+        Assert.DoesNotContain(
+            await FilterAsync(new { unreadOnly = true }),
+            x => x.GetProperty("id").GetGuid() == rootId);
+
+        // Reply khách sau lần đọc: badge, lọc unread, mốc và lọc ngày cùng một thời điểm.
+        var replyAt = now.AddHours(-1);
+        await SeedReplyCommentAsync(rootId, page, "customer", fromPage: false, at: replyAt);
+        var after = await FindItemAsync(rootId);
+        Assert.Equal(1, after.GetProperty("unreadCount").GetInt32());
+        AssertSameInstant(replyAt, after.GetProperty("lastCustomerActivityAt"));
+        Assert.Contains(
+            await FilterAsync(new { unreadOnly = true, from = now.AddHours(-1.5) }),
+            x => x.GetProperty("id").GetGuid() == rootId);
+        Assert.DoesNotContain(
+            await FilterAsync(new { unreadOnly = true, to = now.AddHours(-2) }),
+            x => x.GetProperty("id").GetGuid() == rootId);
+
+        // Đánh dấu đã đọc: badge về 0, mốc hoạt động giữ nguyên (không bị đọc làm đổi).
+        var read = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/comment/{rootId}/read", "Reviewer");
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        var afterRead = await FindItemAsync(rootId);
+        Assert.Equal(0, afterRead.GetProperty("unreadCount").GetInt32());
+        AssertSameInstant(replyAt, afterRead.GetProperty("lastCustomerActivityAt"));
+    }
+
+    [Fact]
+    public async Task G_CommentRead_ViewerForbidden_AnonUnauthorized_AndLeavesUnreadIntact()
+    {
+        var page = await SeedChannelAsync("Cmt Auth Page");
+        var rootId = await SeedRootCommentAsync(
+            page,
+            "Root auth",
+            CommentInboxStatus.New,
+            commentedAt: DateTime.UtcNow.AddHours(-1),
+            lastReadAt: null);
+
+        var viewer = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/comment/{rootId}/read", "Viewer");
+        Assert.Equal(HttpStatusCode.Forbidden, viewer.StatusCode);
+        var anon = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/comment/{rootId}/read", role: null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anon.StatusCode);
+
+        var item = await FindItemAsync(rootId);
+        Assert.Equal(1, item.GetProperty("unreadCount").GetInt32());
+        await using var db = new AppDbContext(_options);
+        Assert.Null((await db.SocialComments.FirstAsync(x => x.Id == rootId)).LastReadAtUtc);
+    }
+
+    private static void AssertSameInstant(DateTime expected, JsonElement actual)
+    {
+        var parsed = DateTime.Parse(
+            actual.GetString()!,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal);
+        Assert.True(
+            Math.Abs((parsed - expected.ToUniversalTime()).TotalSeconds) < 1,
+            $"expected {expected:O} but was {parsed:O}");
+    }
+
     private async Task<JsonElement> FindItemAsync(Guid id)
     {
         var items = await FilterAsync(new { });

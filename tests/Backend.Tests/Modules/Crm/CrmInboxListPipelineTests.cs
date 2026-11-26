@@ -350,7 +350,271 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         Assert.Equal(match, items[0].GetProperty("id").GetGuid());
     }
 
+    // --- CRM-010: mốc hoạt động bình luận + tìm SĐT đã xác nhận (AC crm-inbox-list-test) ---
+
+    [Fact]
+    public async Task Filter_CommentActivity_UsesLatestValidCustomerReply_ForSortDateFilterAndDto()
+    {
+        var page = await SeedChannelAsync("Cmt Activity");
+        var now = DateTime.UtcNow;
+
+        // Root cũ (-10h), reply trực tiếp hợp lệ của khách (-1h) là mốc hoạt động.
+        var rootA = await SeedCommentAsync(page, "Root A", commentedAt: now.AddHours(-10));
+        var validReply = await SeedCommentReplyAsync(rootA, page, now.AddHours(-1));
+        // Đối chứng KHÔNG được tính: reply của Page, đã xoá, đã xoá trên nền tảng, reply cấp 2.
+        await SeedCommentReplyAsync(rootA, page, now.AddMinutes(-10), fromPage: true);
+        await SeedCommentReplyAsync(rootA, page, now.AddMinutes(-20), deleted: true);
+        await SeedCommentReplyAsync(rootA, page, now.AddMinutes(-15), deletedOnPlatform: true);
+        await SeedCommentReplyAsync(validReply, page, now.AddMinutes(-5));
+
+        var rootB = await SeedCommentAsync(page, "Root B", commentedAt: now.AddHours(-3));
+        var msg = await SeedConversationAsync(page, "Msg mid", lastCustomer: now.AddHours(-2));
+
+        // Sort: A (-1h) > msg (-2h) > B (-3h). Baseline dùng root A (-10h) nên A xuống cuối.
+        var all = await FilterAsync(new { socialChannelId = page });
+        var ids = all.Select(x => x.GetProperty("id").GetGuid()).ToList();
+        Assert.True(ids.IndexOf(rootA) < ids.IndexOf(msg));
+        Assert.True(ids.IndexOf(msg) < ids.IndexOf(rootB));
+
+        // DTO dùng đúng mốc của sort/filter.
+        var byId = all.ToDictionary(x => x.GetProperty("id").GetGuid());
+        AssertSameInstant(now.AddHours(-1), byId[rootA].GetProperty("lastCustomerActivityAt"));
+        AssertSameInstant(now.AddHours(-3), byId[rootB].GetProperty("lastCustomerActivityAt"));
+
+        // From -2h30: A (-1h) vào, B (-3h) ra. Baseline: A là -10h nên bị loại.
+        var from = await FilterAsync(new
+        {
+            socialChannelId = page,
+            kind = (int)CrmInboxItemKind.Comment,
+            from = now.AddHours(-2.5)
+        });
+        var fromIds = from.Select(x => x.GetProperty("id").GetGuid()).ToHashSet();
+        Assert.Contains(rootA, fromIds);
+        Assert.DoesNotContain(rootB, fromIds);
+
+        // To -2h: B (-3h) vào, A (mốc -1h) ra. Baseline: A (root -10h) lọt vào nhầm.
+        var to = await FilterAsync(new
+        {
+            socialChannelId = page,
+            kind = (int)CrmInboxItemKind.Comment,
+            to = now.AddHours(-2)
+        });
+        var toIds = to.Select(x => x.GetProperty("id").GetGuid()).ToHashSet();
+        Assert.Contains(rootB, toIds);
+        Assert.DoesNotContain(rootA, toIds);
+    }
+
+    [Fact]
+    public async Task Filter_CommentActivity_FallsBackToRootCreatedAt_WhenNothingCounts()
+    {
+        var page = await SeedChannelAsync("Cmt Fallback");
+        var now = DateTime.UtcNow;
+        var createdAt = now.AddHours(-4);
+
+        // Root không có CommentedAt, chỉ có reply của Page → mốc = root.CreatedAt.
+        var root = await SeedCommentAsync(page, "No stamp", commentedAt: null, createdAt: createdAt);
+        await SeedCommentReplyAsync(root, page, now.AddMinutes(-1), fromPage: true);
+
+        var all = await FilterAsync(new { socialChannelId = page, kind = (int)CrmInboxItemKind.Comment });
+        var item = Assert.Single(all);
+        AssertSameInstant(createdAt, item.GetProperty("lastCustomerActivityAt"));
+
+        var inRange = await FilterAsync(new
+        {
+            socialChannelId = page,
+            kind = (int)CrmInboxItemKind.Comment,
+            from = now.AddHours(-5),
+            to = now.AddHours(-3)
+        });
+        Assert.Single(inRange);
+
+        var outRange = await FilterAsync(new
+        {
+            socialChannelId = page,
+            kind = (int)CrmInboxItemKind.Comment,
+            from = now.AddHours(-2)
+        });
+        Assert.Empty(outRange);
+    }
+
+    [Fact]
+    public async Task Filter_KeywordPhone_MatchesConfirmedCustomerIdentity_OnlyExactPlatformPageAndSender()
+    {
+        var pageA = await SeedChannelAsync("Phone A");
+        var pageB = await SeedChannelAsync("Phone B");
+        const string phone = "+84912345678";
+
+        // Khớp: customer active, phone đã xác nhận, identity (Facebook, pageA, psid).
+        var hitMsg = await SeedConversationAsync(pageA, "Hit msg", participantExternalId: "psid-hit");
+        await SeedCustomerWithIdentityAsync(phone, SocialPlatform.Facebook, pageA, "psid-hit");
+
+        // Khớp sau khi trim ExternalId giống panel.
+        var hitTrim = await SeedConversationAsync(pageA, "Hit trim", participantExternalId: "  psid-trim  ");
+        await SeedCustomerWithIdentityAsync(phone, SocialPlatform.Facebook, pageA, "psid-trim");
+
+        // Khớp bình luận qua AuthorExternalId của root.
+        var hitCmt = await SeedCommentAsync(
+            pageA, "Bình luận", commentedAt: DateTime.UtcNow.AddHours(-1), authorExternalId: "author-hit");
+        await SeedCustomerWithIdentityAsync(phone, SocialPlatform.Facebook, pageA, "author-hit");
+
+        // Đối chứng: cùng psid nhưng ở Page khác (không có identity ở Page đó).
+        var otherPage = await SeedConversationAsync(pageB, "Other page", participantExternalId: "psid-hit");
+        // Identity khác platform trên cùng Page/psid.
+        var wrongPlatform = await SeedConversationAsync(pageA, "Wrong platform", participantExternalId: "psid-ig");
+        await SeedCustomerWithIdentityAsync(phone, SocialPlatform.Instagram, pageA, "psid-ig");
+        // Khách đã xoá.
+        var deletedCustomer = await SeedConversationAsync(pageA, "Deleted customer", participantExternalId: "psid-del");
+        await SeedCustomerWithIdentityAsync(phone, SocialPlatform.Facebook, pageA, "psid-del", customerDeleted: true);
+        // Identity đã xoá.
+        var deletedIdentity = await SeedConversationAsync(pageA, "Deleted identity", participantExternalId: "psid-delid");
+        await SeedCustomerWithIdentityAsync(phone, SocialPlatform.Facebook, pageA, "psid-delid", identityDeleted: true);
+        // Chỉ có số gợi ý, chưa xác nhận → không match.
+        var suggestionOnly = await SeedConversationAsync(pageA, "Suggestion", participantExternalId: "psid-sug");
+        await SeedCustomerWithIdentityAsync(null, SocialPlatform.Facebook, pageA, "psid-sug", suggestionPhone: phone);
+        // Số khác.
+        var otherPhone = await SeedConversationAsync(pageA, "Other phone", participantExternalId: "psid-other");
+        await SeedCustomerWithIdentityAsync("+84987654321", SocialPlatform.Facebook, pageA, "psid-other");
+
+        foreach (var keyword in new[] { "0912345678", "+84 912 345 678", "84912345678", "0912.345.678" })
+        {
+            var items = await FilterAsync(new { keyword });
+            var ids = items.Select(x => x.GetProperty("id").GetGuid()).ToHashSet();
+            Assert.Contains(hitMsg, ids);
+            Assert.Contains(hitTrim, ids);
+            Assert.Contains(hitCmt, ids);
+            Assert.DoesNotContain(otherPage, ids);
+            Assert.DoesNotContain(wrongPlatform, ids);
+            Assert.DoesNotContain(deletedCustomer, ids);
+            Assert.DoesNotContain(deletedIdentity, ids);
+            Assert.DoesNotContain(suggestionOnly, ids);
+            Assert.DoesNotContain(otherPhone, ids);
+        }
+
+        // Kết hợp bộ lọc Page: chỉ giữ kết quả của Page đang chọn.
+        var pageBOnly = await FilterAsync(new { keyword = "0912345678", socialChannelId = pageB });
+        Assert.Empty(pageBOnly);
+
+        // Tìm kiếm không tự tạo/gộp hồ sơ.
+        await using var db = new AppDbContext(_options);
+        Assert.Equal(8, await db.CrmCustomers.CountAsync());
+    }
+
+    [Fact]
+    public async Task Filter_KeywordPhone_StillMatchesTextAndIgnoresNonPhoneKeywords()
+    {
+        var page = await SeedChannelAsync("Phone Text");
+        var text = await SeedConversationAsync(
+            page, "Text user", snippet: "Gọi 0912345678 giúp em", participantExternalId: "psid-text");
+        var linked = await SeedConversationAsync(page, "Linked", participantExternalId: "psid-linked");
+        await SeedCustomerWithIdentityAsync("+84912345678", SocialPlatform.Facebook, page, "psid-linked");
+
+        // Text vẫn khớp, và hồ sơ đã xác nhận cũng khớp (hợp, không thay thế).
+        var phoneIds = (await FilterAsync(new { keyword = "0912345678" }))
+            .Select(x => x.GetProperty("id").GetGuid()).ToHashSet();
+        Assert.Contains(text, phoneIds);
+        Assert.Contains(linked, phoneIds);
+
+        // Từ khóa có chữ kèm số: không coi là SĐT → không match qua hồ sơ.
+        var mixed = (await FilterAsync(new { keyword = "abc 0912345678" }))
+            .Select(x => x.GetProperty("id").GetGuid()).ToHashSet();
+        Assert.DoesNotContain(linked, mixed);
+        Assert.DoesNotContain(text, mixed);
+    }
+
     // --- helpers ---
+
+    private static void AssertSameInstant(DateTime expected, JsonElement actual)
+    {
+        var parsed = DateTime.Parse(
+            actual.GetString()!,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal);
+        Assert.True(
+            Math.Abs((parsed - expected.ToUniversalTime()).TotalSeconds) < 1,
+            $"expected {expected:O} but was {parsed:O}");
+    }
+
+    private async Task SeedCustomerWithIdentityAsync(
+        string? phoneE164,
+        SocialPlatform platform,
+        Guid channelId,
+        string externalId,
+        bool customerDeleted = false,
+        bool identityDeleted = false,
+        string? suggestionPhone = null)
+    {
+        await using var db = new AppDbContext(_options);
+        var customerId = Guid.NewGuid();
+        db.CrmCustomers.Add(new Backend.Modules.Crm.Customers.CrmCustomerModel
+        {
+            Id = customerId,
+            DisplayName = $"Khách {externalId}",
+            PhoneE164 = phoneE164,
+            IsDeleted = customerDeleted,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = "seed"
+        });
+        db.CrmCustomerIdentities.Add(new Backend.Modules.Crm.Customers.CrmCustomerIdentityModel
+        {
+            Id = Guid.NewGuid(),
+            CrmCustomerId = customerId,
+            Platform = platform,
+            SocialChannelId = channelId,
+            ExternalId = externalId,
+            Source = Backend.Modules.Crm.Customers.CrmIdentitySource.Message,
+            IsDeleted = identityDeleted,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = "seed"
+        });
+        if (suggestionPhone is not null)
+        {
+            db.CrmCustomerPhoneSuggestions.Add(new Backend.Modules.Crm.Customers.CrmCustomerPhoneSuggestionModel
+            {
+                Id = Guid.NewGuid(),
+                CrmCustomerId = customerId,
+                PhoneE164 = suggestionPhone,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "seed"
+            });
+        }
+
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<Guid> SeedCommentReplyAsync(
+        Guid parentId,
+        Guid channelId,
+        DateTime at,
+        bool fromPage = false,
+        bool deleted = false,
+        bool deletedOnPlatform = false)
+    {
+        await using var db = new AppDbContext(_options);
+        var parent = await db.SocialComments.FirstAsync(x => x.Id == parentId);
+        var id = Guid.NewGuid();
+        db.SocialComments.Add(new SocialCommentModel
+        {
+            Id = id,
+            SocialChannelId = channelId,
+            SocialPostId = parent.SocialPostId,
+            Platform = SocialPlatform.Facebook,
+            ExternalCommentId = $"reply-{id:N}",
+            ParentCommentId = parentId,
+            ParentExternalCommentId = parent.ExternalCommentId,
+            AuthorExternalId = fromPage ? "page" : "author",
+            AuthorName = fromPage ? "Page" : "Commenter",
+            Message = "reply",
+            CommentedAt = at,
+            IsFromPage = fromPage,
+            IsDeleted = deleted,
+            IsDeletedOnPlatform = deletedOnPlatform,
+            InboxStatus = CommentInboxStatus.New,
+            CreatedAt = at,
+            CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
 
     private async Task<List<JsonElement>> FilterAsync(object body)
     {
@@ -396,7 +660,8 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         Guid? assignedUserId = null,
         MessageInboxStatus status = MessageInboxStatus.New,
         int unread = 0,
-        string? snippet = null)
+        string? snippet = null,
+        string? participantExternalId = null)
     {
         await using var db = new AppDbContext(_options);
         var id = Guid.NewGuid();
@@ -406,7 +671,7 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
             Id = id,
             SocialChannelId = channelId,
             ExternalConversationId = $"t_{id:N}",
-            ParticipantExternalId = $"psid-{id:N}",
+            ParticipantExternalId = participantExternalId ?? $"psid-{id:N}",
             ParticipantName = participantName,
             Snippet = snippet ?? participantName,
             LastMessageAt = at,
@@ -440,7 +705,12 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         return id;
     }
 
-    private async Task<Guid> SeedCommentAsync(Guid channelId, string message, DateTime commentedAt)
+    private async Task<Guid> SeedCommentAsync(
+        Guid channelId,
+        string message,
+        DateTime? commentedAt,
+        string authorExternalId = "author",
+        DateTime? createdAt = null)
     {
         await using var db = new AppDbContext(_options);
         var postId = Guid.NewGuid();
@@ -461,12 +731,12 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
             SocialPostId = postId,
             Platform = SocialPlatform.Facebook,
             ExternalCommentId = $"cmt-{id:N}",
-            AuthorExternalId = "author",
+            AuthorExternalId = authorExternalId,
             AuthorName = "Commenter",
             Message = message,
             CommentedAt = commentedAt,
             InboxStatus = CommentInboxStatus.New,
-            CreatedAt = commentedAt,
+            CreatedAt = createdAt ?? commentedAt ?? DateTime.UtcNow,
             CreatedBy = "seed"
         });
         await db.SaveChangesAsync();

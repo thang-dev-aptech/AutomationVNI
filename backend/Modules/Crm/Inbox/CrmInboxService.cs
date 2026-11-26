@@ -611,6 +611,9 @@ public class CrmInboxService(
 
         if (keyword is not null)
         {
+            // Từ khóa là SĐT di động VN hợp lệ: thêm nhánh khớp chính xác PhoneE164 đã xác nhận
+            // qua identity (Platform theo kênh, Page, ExternalId đã trim như customer panel).
+            var phoneE164 = TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.ParticipantName != null && x.ParticipantName.Contains(keyword))
                 || x.ParticipantExternalId.Contains(keyword)
@@ -620,7 +623,15 @@ public class CrmInboxService(
                     !m.IsDeleted
                     && m.PageConversationId == x.Id
                     && m.Text != null
-                    && m.Text.Contains(keyword)));
+                    && m.Text.Contains(keyword))
+                || (phoneE164 != null
+                    && db.CrmCustomerIdentities.Any(i =>
+                        !i.IsDeleted
+                        && i.SocialChannelId == x.SocialChannelId
+                        && i.ExternalId == x.ParticipantExternalId.Trim()
+                        && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
+                        && db.CrmCustomers.Any(c =>
+                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
         }
 
         return await query
@@ -666,10 +677,6 @@ public class CrmInboxService(
                 && c.CommentedAt != null
                 && (root.LastReadAtUtc == null || c.CommentedAt > root.LastReadAtUtc)));
         }
-        if (request.From.HasValue)
-            query = query.Where(x => (x.CommentedAt ?? x.CreatedAt) >= request.From.Value);
-        if (request.To.HasValue)
-            query = query.Where(x => (x.CommentedAt ?? x.CreatedAt) <= request.To.Value);
         if (request.TagId.HasValue)
         {
             var tagId = request.TagId.Value;
@@ -682,20 +689,62 @@ public class CrmInboxService(
 
         if (keyword is not null)
         {
+            var phoneE164 = TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.Message != null && x.Message.Contains(keyword))
                 || (x.AuthorName != null && x.AuthorName.Contains(keyword))
                 || (x.AuthorUsername != null && x.AuthorUsername.Contains(keyword))
                 || (x.AuthorExternalId != null && x.AuthorExternalId.Contains(keyword))
-                || (x.AssignedTo != null && x.AssignedTo.Contains(keyword)));
+                || (x.AssignedTo != null && x.AssignedTo.Contains(keyword))
+                || (phoneE164 != null
+                    && x.AuthorExternalId != null
+                    && db.CrmCustomerIdentities.Any(i =>
+                        !i.IsDeleted
+                        && i.SocialChannelId == x.SocialChannelId
+                        && i.ExternalId == x.AuthorExternalId.Trim()
+                        && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
+                        && db.CrmCustomers.Any(c =>
+                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
         }
 
-        return await query
-            .Select(x => new InboxKey(
-                CrmInboxItemKind.Comment,
-                x.Id,
-                x.CommentedAt ?? x.UpdatedAt ?? x.CreatedAt))
+        // Một mốc hoạt động duy nhất cho sort, From/To và DTO: MAX(CommentedAt) của root cùng các
+        // reply trực tiếp của khách còn hiệu lực (cùng định nghĩa unread); không có thì CreatedAt của root.
+        var stamped = query.Select(root => new
+        {
+            root.Id,
+            ActivityAt = db.SocialComments
+                .Where(c =>
+                    !c.IsDeleted
+                    && !c.IsDeletedOnPlatform
+                    && !c.IsFromPage
+                    && c.CommentedAt != null
+                    && (c.Id == root.Id || c.ParentCommentId == root.Id))
+                .Max(c => c.CommentedAt) ?? root.CreatedAt
+        });
+
+        if (request.From.HasValue)
+            stamped = stamped.Where(x => x.ActivityAt >= request.From.Value);
+        if (request.To.HasValue)
+            stamped = stamped.Where(x => x.ActivityAt <= request.To.Value);
+
+        return await stamped
+            .Select(x => new InboxKey(CrmInboxItemKind.Comment, x.Id, x.ActivityAt))
             .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Từ khóa chỉ gồm chữ số/khoảng trắng/dấu phân tách và là SĐT di động VN hợp lệ → E.164.
+    /// Từ khóa có chữ ("abc 0912…") vẫn chỉ tìm theo văn bản.
+    /// </summary>
+    private static string? TryGetKeywordPhone(string keyword)
+    {
+        foreach (var ch in keyword)
+        {
+            if (!char.IsDigit(ch) && ch is not (' ' or '+' or '.' or '-' or '(' or ')'))
+                return null;
+        }
+
+        return VietnamesePhoneNormalizer.TryNormalize(keyword);
     }
 
     private async Task<List<CrmInboxListItemResponse>> HydrateAsync(
@@ -790,7 +839,8 @@ public class CrmInboxService(
                     Platform = platforms.GetValueOrDefault(cmt.SocialChannelId),
                     DisplayName = cmt.AuthorName ?? cmt.AuthorUsername,
                     Snippet = cmt.Message,
-                    LastCustomerActivityAt = cmt.CommentedAt,
+                    // Cùng mốc với sort/lọc ngày (key.SortAt), không dùng riêng CommentedAt của root.
+                    LastCustomerActivityAt = key.SortAt,
                     Status = (int)cmt.InboxStatus,
                     AssignedUserId = cmt.AssignedUserId,
                     AssignedTo = cmt.AssignedTo,

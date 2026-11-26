@@ -390,6 +390,28 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       })
     })
 
+    it('Viewer never calls markRead, even after repeated clicks', async () => {
+      useAuthStore.getState().setAuth('mock-token', {
+        id: 'u-viewer-2',
+        userName: 'Viewer ReadOnly',
+        roles: ['Viewer'],
+      })
+      vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [mockMessageItemWithBadge], total: 1 })
+      const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({})
+
+      render(
+        <MemoryRouter>
+          <InboxFeature />
+        </MemoryRouter>,
+      )
+      const convItem = await screen.findByTestId(`conv-item-${mockMessageItemWithBadge.id}`)
+      fireEvent.click(convItem)
+      fireEvent.click(convItem)
+
+      expect(markReadSpy).not.toHaveBeenCalled()
+      expect(getUnreadBadge(convItem)?.textContent).toBe('3')
+    })
+
     it('Viewer clicks item with badge → does NOT call markRead, badge is NOT cleared', async () => {
       useAuthStore.getState().setAuth('mock-token', {
         id: 'u-viewer',
@@ -424,6 +446,204 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
 
       // Badge remains visible for Viewer
       expect(getUnreadBadge(convItem)?.textContent).toBe('3')
+    })
+  })
+
+  describe('CRM-010 — read request rejected: rollback only the current attempt', () => {
+    const deferred = () => {
+      let resolve
+      let reject
+      const promise = new Promise((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    const renderAsAdmin = async (filterImpl) => {
+      useAuthStore.getState().setAuth('mock-token', {
+        id: 'u-admin',
+        userName: 'Admin User',
+        roles: ['Admin'],
+      })
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const filterSpy = vi.spyOn(inboxApi, 'filter').mockImplementation(filterImpl)
+      render(
+        <MemoryRouter>
+          <InboxFeature />
+        </MemoryRouter>,
+      )
+      const convItem = await screen.findByTestId(`conv-item-${mockMessageItemWithBadge.id}`)
+      return { convItem, filterSpy }
+    }
+
+    it('API reject → unread badge comes back (restored from prior value, not hidden forever)', async () => {
+      // Lần tải đầu trả 3; các lần refresh sau treo để chứng minh badge được khôi phục tại chỗ.
+      let calls = 0
+      const { convItem } = await renderAsAdmin(() => {
+        calls += 1
+        return calls === 1
+          ? Promise.resolve({ items: [mockMessageItemWithBadge], total: 1 })
+          : new Promise(() => {})
+      })
+      const read = deferred()
+      vi.spyOn(inboxApi, 'markRead').mockReturnValue(read.promise)
+
+      expect(getUnreadBadge(convItem)?.textContent).toBe('3')
+      fireEvent.click(convItem)
+      expect(getUnreadBadge(convItem)).toBeNull()
+
+      await act(async () => {
+        read.reject(new Error('Forbidden'))
+      })
+
+      await waitFor(() => {
+        expect(getUnreadBadge(convItem)?.textContent).toBe('3')
+      })
+    })
+
+    it('API reject → refreshes the list and shows the server unread value', async () => {
+      let calls = 0
+      const { convItem, filterSpy } = await renderAsAdmin(async () => {
+        calls += 1
+        return {
+          items: [{ ...mockMessageItemWithBadge, unreadCount: calls === 1 ? 3 : 4 }],
+          total: 1,
+        }
+      })
+      const read = deferred()
+      vi.spyOn(inboxApi, 'markRead').mockReturnValue(read.promise)
+
+      fireEvent.click(convItem)
+      expect(getUnreadBadge(convItem)).toBeNull()
+
+      await act(async () => {
+        read.reject(new Error('Network disconnected'))
+      })
+
+      await waitFor(() => {
+        expect(filterSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
+        expect(getUnreadBadge(convItem)?.textContent).toBe('4')
+      })
+    })
+
+    it('stale rejected attempt does NOT roll back a newer successful read', async () => {
+      const { convItem, filterSpy } = await renderAsAdmin(async () => ({
+        items: [mockMessageItemWithBadge],
+        total: 1,
+      }))
+      const first = deferred()
+      const second = deferred()
+      const markReadSpy = vi
+        .spyOn(inboxApi, 'markRead')
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+
+      fireEvent.click(convItem)
+      fireEvent.click(convItem)
+      expect(markReadSpy).toHaveBeenCalledTimes(2)
+      expect(getUnreadBadge(convItem)).toBeNull()
+
+      await act(async () => {
+        second.resolve({ id: mockMessageItemWithBadge.id, kind: 'message', read: true })
+      })
+      const callsBefore = filterSpy.mock.calls.length
+      await act(async () => {
+        first.reject(new Error('late failure of an older attempt'))
+      })
+
+      // Không hồi sinh badge, cũng không refresh vì lượt cũ không còn là lượt hiện hành.
+      expect(getUnreadBadge(convItem)).toBeNull()
+      expect(filterSpy.mock.calls.length).toBe(callsBefore)
+    })
+
+    it('older attempt failing first then the newer failing restores the original unread', async () => {
+      let calls = 0
+      const { convItem } = await renderAsAdmin(() => {
+        calls += 1
+        return calls === 1
+          ? Promise.resolve({ items: [mockMessageItemWithBadge], total: 1 })
+          : new Promise(() => {})
+      })
+      const first = deferred()
+      const second = deferred()
+      vi.spyOn(inboxApi, 'markRead')
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+
+      fireEvent.click(convItem)
+      fireEvent.click(convItem)
+
+      await act(async () => {
+        first.reject(new Error('older fails first'))
+      })
+      // Lượt mới vẫn đang chờ: badge tiếp tục ẩn.
+      expect(getUnreadBadge(convItem)).toBeNull()
+
+      await act(async () => {
+        second.reject(new Error('newer fails'))
+      })
+      await waitFor(() => {
+        expect(getUnreadBadge(convItem)?.textContent).toBe('3')
+      })
+    })
+
+    it('pending read keeps stale polling hidden, then a new customer activity shows the badge', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-10-07T06:00:00Z'))
+      try {
+        useAuthStore.getState().setAuth('mock-token', {
+          id: 'u-admin',
+          userName: 'Admin User',
+          roles: ['Admin'],
+        })
+        let calls = 0
+        vi.spyOn(inboxApi, 'filter').mockImplementation(async () => {
+          calls += 1
+          return {
+            items: [
+              calls <= 2
+                ? { ...mockMessageItemWithBadge, unreadCount: 3, lastCustomerActivityAt: '2026-10-07T06:00:00Z' }
+                : { ...mockMessageItemWithBadge, unreadCount: 1, lastCustomerActivityAt: '2026-10-07T06:00:30Z' },
+            ],
+            total: 1,
+          }
+        })
+        const read = deferred()
+        vi.spyOn(inboxApi, 'markRead').mockReturnValue(read.promise)
+
+        render(
+          <MemoryRouter>
+            <InboxFeature />
+          </MemoryRouter>,
+        )
+        await act(async () => {
+          await Promise.resolve()
+        })
+        const convItem = screen.getByTestId(`conv-item-${mockMessageItemWithBadge.id}`)
+        act(() => {
+          fireEvent.click(convItem)
+        })
+
+        // Request đang chờ, polling cũ (activity <= lúc đọc) không hồi sinh badge.
+        await act(async () => {
+          vi.advanceTimersByTime(20000)
+        })
+        expect(getUnreadBadge(convItem)).toBeNull()
+
+        await act(async () => {
+          read.resolve({ id: mockMessageItemWithBadge.id, kind: 'message', read: true })
+        })
+        expect(getUnreadBadge(convItem)).toBeNull()
+
+        // Activity mới của khách sau lúc đọc → badge hiện lại.
+        await act(async () => {
+          vi.advanceTimersByTime(20000)
+        })
+        expect(getUnreadBadge(convItem)?.textContent).toBe('1')
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 })
