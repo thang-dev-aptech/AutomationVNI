@@ -70,10 +70,11 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
 
     // Route mang dữ liệu khách ngoài nhóm api/Crm*: hội thoại, bình luận, AI gợi ý trả lời, webhook Meta/Threads
     // (body là tin nhắn và bình luận của khách) và chuông thông báo (tiêu đề nhắc CRM có tên khách). ApiLog cũng
-    // nằm đây vì response của nó chứa payload lịch sử, đọc log không được chép dữ liệu sang dòng log mới.
+    // nằm đây vì response của nó chứa payload lịch sử, đọc log không được chép dữ liệu sang dòng log mới. Users
+    // (CRM gọi để chọn người phụ trách) trả thông tin nhân viên nên cũng chỉ ghi metadata.
     private static readonly HashSet<string> CustomerDataSegments = new(StringComparer.OrdinalIgnoreCase)
     {
-        "PageMessage", "SocialComment", "Inbox", "webhooks", "Notification", "ApiLog"
+        "PageMessage", "SocialComment", "Inbox", "webhooks", "Notification", "ApiLog", "Users"
     };
 
     // Client đóng kết nối trước khi có response (theo quy ước nginx), tách khỏi lỗi server 500.

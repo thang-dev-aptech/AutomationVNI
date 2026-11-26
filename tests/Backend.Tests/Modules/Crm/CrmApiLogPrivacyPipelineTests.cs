@@ -394,6 +394,32 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
         Assert.Equal(_actorId, log.CallByUserId);
     }
 
+    /// <summary>
+    /// CRM gọi api/Users để chọn người phụ trách; response có thông tin nhân viên nên log chỉ giữ metadata.
+    /// Violation 7a6422f4.
+    /// </summary>
+    [Fact]
+    public async Task UsersList_CalledByCrm_LogHasNoStaffData()
+    {
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var created = await users.CreateAsync(new ApplicationUser
+            {
+                Id = Guid.NewGuid(), UserName = "logleak.staff@vni.test", Email = "logleak.staff@vni.test"
+            });
+            Assert.True(created.Succeeded);
+        }
+
+        using var res = await SendAsync(HttpMethod.Get, "/api/Users", "Admin");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        var log = Assert.Single(await LogsAsync());
+        AssertMetadataOnly(log);
+        Assert.Equal("/api/Users", log.Endpoint);
+        Assert.DoesNotContain("logleak", JsonSerializer.Serialize(log), StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task NonCrmRoute_KeepsExistingLogging()
     {
