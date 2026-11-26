@@ -214,6 +214,34 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
 
     // ── (c) chưa tới giờ không gửi; tới giờ gửi đúng 1 lần ───────────────────
     [Fact]
+    public async Task C2_SentMessageId_IsProviderIdOfThisSend_NotNewestEcho()
+    {
+        // Hội thoại đã có echo khác với SentAt mới hơn (đồng hồ lệch, sync/webhook về muộn): SentMessageId
+        // vẫn phải là ID provider trả cho chính lượt gửi này. Violation 6658b665.
+        var conv = await SeedConversationAsync();
+        await using (var seed = new AppDbContext(_options))
+        {
+            var channelId = (await seed.PageConversations.SingleAsync(x => x.Id == conv)).SocialChannelId;
+            seed.PageMessages.Add(new PageMessageModel
+            {
+                Id = Guid.NewGuid(), PageConversationId = conv, SocialChannelId = channelId,
+                ExternalMessageId = "other-echo", Text = "tin khác", IsFromPage = true, IsEcho = true,
+                SentAt = DateTime.UtcNow.AddHours(1), CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            await seed.SaveChangesAsync();
+        }
+        var id = await SeedScheduledAsync(conv, CrmScheduledMessageStatus.Pending, _clock.UtcNow.AddMinutes(2));
+        _clock.Advance(TimeSpan.FromMinutes(3));
+
+        Assert.Equal(1, await NewWorker().RunOnceAsync());
+
+        await using var db = new AppDbContext(_options);
+        var row = await db.CrmScheduledMessages.SingleAsync(x => x.Id == id);
+        Assert.Equal(CrmScheduledMessageStatus.Sent, row.Status);
+        Assert.Equal("m_scheduled_1", row.SentMessageId);
+    }
+
+    [Fact]
     public async Task C_NotDue_NoSend_Due_SendsOnce_WithEchoAndReplied()
     {
         var conv = await SeedConversationAsync();

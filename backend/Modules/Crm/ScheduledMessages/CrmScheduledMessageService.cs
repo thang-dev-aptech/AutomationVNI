@@ -192,13 +192,9 @@ public class CrmScheduledMessageService(
             var lease = KeepLeaseAsync(id, token, leaseCts.Token);
             try
             {
-                await messages.SendAsync(conversation.Id, new SendPageMessageRequest { Text = entity.Text }, ct);
-
-                var echoId = await db.PageMessages.AsNoTracking()
-                    .Where(x => x.PageConversationId == conversation.Id && x.IsEcho)
-                    .OrderByDescending(x => x.SentAt)
-                    .Select(x => x.ExternalMessageId)
-                    .FirstOrDefaultAsync(ct);
+                // Lấy đúng ID provider trả cho lượt gửi này; echo "mới nhất" của hội thoại có thể là tin khác.
+                var (_, echoId) = await messages.SendWithMessageIdAsync(
+                    conversation.Id, new SendPageMessageRequest { Text = entity.Text }, ct);
                 await FinishAsync(id, token, CrmScheduledMessageStatus.Sent, null, echoId, ct);
             }
             finally

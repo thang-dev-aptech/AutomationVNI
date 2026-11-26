@@ -203,6 +203,13 @@ public class PageMessageService(
         Guid conversationId,
         SendPageMessageRequest request,
         CancellationToken ct = default)
+        => (await SendWithMessageIdAsync(conversationId, request, ct)).Conversation;
+
+    /// <summary>Như <see cref="SendAsync"/>, kèm ID tin provider trả cho chính lượt gửi này (có thể null).</summary>
+    public async Task<(PageConversationResponse Conversation, string? MessageId)> SendWithMessageIdAsync(
+        Guid conversationId,
+        SendPageMessageRequest request,
+        CancellationToken ct = default)
     {
         var conversation = await GetConversationOrThrow(conversationId, ct);
         var channel = await GetChannelOrThrow(conversation.SocialChannelId, ct);
@@ -257,7 +264,8 @@ public class PageMessageService(
         conversation.UnreadCount = 0;
         conversation.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        return (await GetAsync(conversation.Id, ct))!;
+        var sentMessageId = string.IsNullOrWhiteSpace(sendResult.MessageId) ? null : sendResult.MessageId;
+        return ((await GetAsync(conversation.Id, ct))!, sentMessageId);
     }
 
     public async Task<PageConversationResponse> SetStatusAsync(
