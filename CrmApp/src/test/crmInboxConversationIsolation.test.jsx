@@ -673,7 +673,10 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
         id === 'aaaa' ? Promise.resolve(profile('cust-A', 'Hồ sơ A')) : new Promise(() => {}),
       )
       renderInbox()
-      expect(await screen.findByTestId('btn-view-customer-profile')).toBeInTheDocument()
+      // Chờ chi tiết A trước rồi mới chờ liên kết hồ sơ với hạn rộng hơn: lượt chạy toàn bộ dưới tải từng
+      // vượt hạn mặc định 1s của findBy (violation 66f9ad0f).
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      expect(await screen.findByTestId('btn-view-customer-profile', {}, { timeout: 5000 })).toBeInTheDocument()
       select('bbbb')
       expect(detailName()).toBe('Khách B')
       expect(screen.queryByTestId('btn-view-customer-profile')).not.toBeInTheDocument()
@@ -682,7 +685,10 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
     it('chọn lại cùng hội thoại không làm mất liên kết hồ sơ', async () => {
       inboxApi.getCustomer.mockResolvedValue(profile('cust-A', 'Hồ sơ A'))
       renderInbox()
-      expect(await screen.findByTestId('btn-view-customer-profile')).toBeInTheDocument()
+      // Chờ chi tiết A trước rồi mới chờ liên kết hồ sơ với hạn rộng hơn: lượt chạy toàn bộ dưới tải từng
+      // vượt hạn mặc định 1s của findBy (violation 66f9ad0f).
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      expect(await screen.findByTestId('btn-view-customer-profile', {}, { timeout: 5000 })).toBeInTheDocument()
       select('aaaa')
       await settle()
       expect(screen.getByTestId('btn-view-customer-profile')).toBeInTheDocument()
