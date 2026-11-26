@@ -527,6 +527,34 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
         Assert.False(await check.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "Split"));
     }
 
+    /// <summary>
+    /// Gộp chồng khi khách nguồn chỉ có SĐT (snapshot không có ID liên kết nào): tách lần gộp đầu vẫn phải bị
+    /// từ chối vì khách giữ lại đã bị gộp tiếp. Violation 15298642.
+    /// </summary>
+    [Fact]
+    public async Task Split_AfterChainedMerge_SourceWithPhoneOnly_Conflict()
+    {
+        var (keepId, _, thirdId) = await SeedThreeCustomersAsync();
+        var phoneOnly = Guid.NewGuid();
+        await using (var db = new AppDbContext(_options))
+        {
+            db.CrmCustomers.Add(new CrmCustomerModel
+            {
+                Id = phoneOnly, DisplayName = "Chỉ có số", PhoneE164 = "+84912345678", CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        var first = await MergeAsync(keepId, phoneOnly);
+        await MergeAsync(thirdId, keepId);
+
+        await SplitAsync(first, HttpStatusCode.BadRequest);
+
+        await using var check = new AppDbContext(_options);
+        Assert.False(await check.CrmCustomers.AnyAsync(x => x.Id == phoneOnly && !x.IsDeleted));
+        Assert.False((await check.CrmCustomerMergeRecords.SingleAsync(x => x.Id == first)).IsUndone);
+        Assert.False(await check.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "Split"));
+    }
+
     private async Task<(Guid Keep, Guid Source, Guid Third)> SeedThreeCustomersAsync()
     {
         var pageA = await SeedChannelAsync("Page A");

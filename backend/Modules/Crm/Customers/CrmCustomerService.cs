@@ -580,8 +580,12 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         // (gộp chồng) thì tách sẽ làm lệch cây liên kết: từ chối toàn bộ, không ghi một phần.
         var keptId = record.KeptCustomerId;
         var sourceId = snapshot.SourceCustomerId;
+        // Khách giữ lại đã bị gộp tiếp vào khách khác (lần gộp đó chưa tách) thì cũng là gộp chồng, kể cả khi
+        // snapshot không có ID liên kết nào để phát hiện (khách nguồn chỉ có SĐT).
         var movedElsewhere =
-            await db.CrmCustomerIdentities.AnyAsync(x => snapshot.IdentityIds.Contains(x.Id)
+            await db.CrmCustomerMergeRecords.AnyAsync(x => x.Id != record.Id && !x.IsDeleted && !x.IsUndone
+                && x.MergedCustomerId == keptId, ct)
+            || await db.CrmCustomerIdentities.AnyAsync(x => snapshot.IdentityIds.Contains(x.Id)
                 && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct)
             || await db.CrmCustomerNotes.AnyAsync(x => snapshot.NoteIds.Contains(x.Id)
                 && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct)
