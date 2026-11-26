@@ -763,4 +763,29 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       }
     })
   })
+
+  // CRM-AUDIT-REVIEW-297bea8-ui02-read-state-test: violation 25075949 (mở từ URL, item ngoài trang đầu).
+  describe('Review 297bea8 — bình luận mở từ URL nằm ngoài trang đầu vẫn được đánh dấu đọc', () => {
+    it('trang đầu 30 item không có target → lấy chi tiết, hiện chi tiết và gọi /read cho đúng target', async () => {
+      useAuthStore.getState().setAuth('mock-token', { id: 'u-admin', userName: 'Admin User', roles: ['Admin'] })
+      const page1 = Array.from({ length: 30 }, (_, i) => ({
+        ...leadItem,
+        id: `p1-${i}`,
+        displayName: `Khách ${i}`,
+      }))
+      vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: page1, total: 120 })
+      const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({ read: true })
+
+      render(
+        <MemoryRouter initialEntries={[`/inbox?kind=comment&id=${mockCommentItemWithBadge.id}`]}>
+          <InboxFeature />
+        </MemoryRouter>,
+      )
+      await waitFor(() =>
+        expect(markReadSpy).toHaveBeenCalledWith(2, mockCommentItemWithBadge.id),
+      )
+      expect(markReadSpy).toHaveBeenCalledTimes(1)
+      expect(await screen.findByTestId(`conv-item-${mockCommentItemWithBadge.id}`)).toBeInTheDocument()
+    })
+  })
 })

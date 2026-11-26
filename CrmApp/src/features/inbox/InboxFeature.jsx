@@ -383,11 +383,13 @@ export const InboxFeature = () => {
                     channelName: conv.channelName || detailData.channelName || null,
                     displayName: conv.participantName || conv.authorName || conv.displayName || 'Khách hàng',
                     snippet: conv.snippet || conv.messages?.[0]?.text || conv.message || '',
-                    lastCustomerActivityAt: conv.lastCustomerActivityAt || conv.lastMessageAt || conv.commentedAt || new Date().toISOString(),
+                    // Chỉ dùng mốc của server: mốc này là dấu đã đọc khi tự chọn, không lấy giờ trình duyệt.
+                    lastCustomerActivityAt: conv.lastCustomerActivityAt || conv.lastMessageAt || conv.commentedAt || null,
                     status: conv.inboxStatus || conv.status || 1,
                     assignedUserId: conv.assignedUserId || null,
                     assignedTo: conv.assignedTo || null,
-                    unreadCount: conv.unreadCount || 0,
+                    // Chi tiết không trả số chưa đọc của danh sách: null = chưa biết, mở ra vẫn phải gọi /read.
+                    unreadCount: typeof conv.unreadCount === 'number' ? conv.unreadCount : null,
                     canReply: conv.canReply ?? false,
                     tags: detailData.tags || [],
                   }
@@ -401,10 +403,11 @@ export const InboxFeature = () => {
             if (myGen !== listGenRef.current) return
             setItems(itemsToDisplay)
             // Hội thoại được tự chọn (từ URL hoặc item đầu) mà chi tiết hiện trên màn hình thì cũng là đã mở:
-            // đánh dấu đã đọc như khi bấm chọn. Giữ nguyên lựa chọn cũ thì không đánh dấu lại.
+            // đánh dấu đã đọc như khi bấm chọn (kể cả khi chưa biết số chưa đọc). Giữ nguyên lựa chọn cũ thì
+            // không đánh dấu lại.
             const autoSelect = (item) =>
               setSelectedItem(
-                item.unreadCount > 0 && isDetailOnScreen(mobileViewRef.current)
+                item.unreadCount !== 0 && isDetailOnScreen(mobileViewRef.current)
                   ? markItemReadRef.current(item)
                   : item,
               )
@@ -642,7 +645,7 @@ export const InboxFeature = () => {
         rollbackReadAttempt(key, attempt)
       },
     )
-    return item.unreadCount > 0 ? { ...item, unreadCount: 0 } : item
+    return item.unreadCount !== 0 ? { ...item, unreadCount: 0 } : item
   }
   const markItemReadRef = useRef(markItemRead)
   useLayoutEffect(() => {
