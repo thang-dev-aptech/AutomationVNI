@@ -256,6 +256,33 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AutoAssign_InterleavedScopes_RoundRobinNotReusedFromTrackedIndex()
+    {
+        // Scope A đã nạp settings (EF theo dõi NextIndex=0) trước khi scope B gán xong một hội thoại;
+        // lượt kế của A phải đọc NextIndex mới, không gán trùng người. Violation 0cdb98ad.
+        var u1 = await SeedUserAsync("i1@vni.test", "Reviewer");
+        var u2 = await SeedUserAsync("i2@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [u1, u2]);
+        var c1 = await SeedConversationAsync(assignedUserId: null);
+        var c2 = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scopeA = _host.Services.CreateAsyncScope();
+        await using var scopeB = _host.Services.CreateAsyncScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        var svcB = scopeB.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+
+        await svcA.GetSettingsAsync();
+        Assert.True(await svcB.TryAssignNewConversationAsync(c1));
+        Assert.True(await svcA.TryAssignNewConversationAsync(c2));
+
+        await using var db = new AppDbContext(_options);
+        var a1 = (await db.PageConversations.SingleAsync(x => x.Id == c1)).AssignedUserId;
+        var a2 = (await db.PageConversations.SingleAsync(x => x.Id == c2)).AssignedUserId;
+        Assert.NotEqual(a1, a2);
+        Assert.Equal(new HashSet<Guid?> { u1, u2 }, new HashSet<Guid?> { a1, a2 });
+    }
+
+    [Fact]
     public async Task AutoAssign_Parallel_Cas_OnlyOneWins()
     {
         var u1 = await SeedUserAsync("p1@vni.test", "Reviewer");

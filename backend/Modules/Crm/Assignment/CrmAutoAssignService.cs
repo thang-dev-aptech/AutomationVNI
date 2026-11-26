@@ -79,22 +79,39 @@ public class CrmAutoAssignService(
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        // Đọc lại settings trong transaction để tăng NextIndex an toàn hơn khi song song.
-        var liveSettings = await db.CrmAutoAssignSettings
-            .SingleAsync(x => x.Id == CrmAutoAssignSettingsModel.SingletonId, ct);
+        // Nhận một lượt round-robin bằng compare-and-swap trên NextIndex, đọc từ DB (không lấy bản EF đang theo
+        // dõi, có thể đã cũ). Scope khác vừa tăng NextIndex thì đọc lại và thử tiếp.
+        (Guid Id, string DisplayName) pick = default;
+        var now = DateTime.UtcNow;
+        var claimed = false;
+        for (var attempt = 0; attempt < 10 && !claimed; attempt++)
+        {
+            var live = await db.CrmAutoAssignSettings.AsNoTracking()
+                .Where(x => x.Id == CrmAutoAssignSettingsModel.SingletonId)
+                .Select(x => new { x.IsEnabled, x.NextIndex })
+                .SingleAsync(ct);
+            if (!live.IsEnabled)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
 
-        if (!liveSettings.IsEnabled)
+            var start = live.NextIndex < 0 ? 0 : live.NextIndex % activeAssignees.Count;
+            pick = activeAssignees[start];
+            var next = (start + 1) % activeAssignees.Count;
+            claimed = await db.CrmAutoAssignSettings
+                .Where(x => x.Id == CrmAutoAssignSettingsModel.SingletonId && x.NextIndex == live.NextIndex)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.NextIndex, next)
+                    .SetProperty(x => x.UpdatedAt, now), ct) == 1;
+        }
+
+        if (!claimed)
         {
             await tx.RollbackAsync(ct);
             return false;
         }
 
-        var start = liveSettings.NextIndex < 0
-            ? 0
-            : liveSettings.NextIndex % activeAssignees.Count;
-        var pick = activeAssignees[start];
-
-        var now = DateTime.UtcNow;
         var updated = await db.PageConversations
             .Where(x => x.Id == conversationId && !x.IsDeleted && x.AssignedUserId == null)
             .ExecuteUpdateAsync(s => s
@@ -108,10 +125,6 @@ public class CrmAutoAssignService(
             await tx.RollbackAsync(ct);
             return false;
         }
-
-        liveSettings.NextIndex = (start + 1) % activeAssignees.Count;
-        liveSettings.UpdatedAt = now;
-        await db.SaveChangesAsync(ct);
 
         db.MessageActionLogs.Add(new MessageActionLogModel
         {
