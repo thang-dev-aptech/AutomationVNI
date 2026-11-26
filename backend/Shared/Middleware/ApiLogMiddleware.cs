@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Security.Claims;
+using Backend.Data;
 using Backend.Modules.ApiLog;
-using Backend.Shared.Repositories;
 using Microsoft.AspNetCore.Mvc.Controllers;
 
 namespace Backend.Shared.Middleware;
@@ -68,12 +68,16 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
         }
     }
 
-    // Route mang dữ liệu khách ngoài nhóm api/Crm*: hội thoại, bình luận, AI gợi ý trả lời. ApiLog cũng
+    // Route mang dữ liệu khách ngoài nhóm api/Crm*: hội thoại, bình luận, AI gợi ý trả lời, webhook Meta/Threads
+    // (body là tin nhắn và bình luận của khách) và chuông thông báo (tiêu đề nhắc CRM có tên khách). ApiLog cũng
     // nằm đây vì response của nó chứa payload lịch sử, đọc log không được chép dữ liệu sang dòng log mới.
     private static readonly HashSet<string> CustomerDataSegments = new(StringComparer.OrdinalIgnoreCase)
     {
-        "PageMessage", "SocialComment", "Inbox", "ApiLog"
+        "PageMessage", "SocialComment", "Inbox", "webhooks", "Notification", "ApiLog"
     };
+
+    // Client đóng kết nối trước khi có response (theo quy ước nginx), tách khỏi lỗi server 500.
+    private const int ClientClosedRequest = 499;
 
     private const string UnmatchedRoute = "(không khớp route)";
 
@@ -97,7 +101,8 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
 
     /// <summary>
     /// Chỉ ghi method, mã trạng thái, thời gian, id người gọi và route template. Không đọc request, không bọc
-    /// response, không lưu path/query thật, nội dung, tên người gọi, IP, user agent hay chi tiết exception.
+    /// response, không lưu path/query thật, nội dung, tên người gọi (kể cả CreatedBy), IP, user agent hay chi
+    /// tiết exception.
     /// </summary>
     private async Task InvokeMetadataOnlyAsync(HttpContext context, IServiceScopeFactory scopeFactory)
     {
@@ -125,23 +130,34 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
                     Controller = descriptor?.ControllerName ?? "Unknown",
                     Action = descriptor?.ActionName ?? context.Request.Method,
                     HttpMethod = context.Request.Method,
-                    // Exception chưa được chuyển thành response ở đây thì server sẽ trả 500.
-                    ResponseStatus = capturedException is not null && !context.Response.HasStarted
-                        ? StatusCodes.Status500InternalServerError
-                        : context.Response.StatusCode,
+                    ResponseStatus = ResolveStatus(context, capturedException),
                     TimelineMs = sw.ElapsedMilliseconds,
                     CallByUserId = ResolveUserId(context),
                     ErrorMessage = capturedException?.GetType().Name
                 };
 
+                // Ghi thẳng qua DbContext: repository sẽ điền CreatedBy bằng tên nhân viên đang gọi.
+                log.Id = Guid.NewGuid();
+                log.CreatedAt = DateTime.UtcNow;
                 using var scope = scopeFactory.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<ApiLogRepository>().WriteAsync(log);
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                db.ApiLogs.Add(log);
+                await db.SaveChangesAsync(CancellationToken.None);
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to write API log");
             }
         }
+    }
+
+    private static int ResolveStatus(HttpContext context, Exception? exception)
+    {
+        if (exception is null || context.Response.HasStarted) return context.Response.StatusCode;
+        // Exception chưa được chuyển thành response ở đây thì server sẽ trả 500, trừ khi client đã bỏ đi.
+        return exception is OperationCanceledException && context.RequestAborted.IsCancellationRequested
+            ? ClientClosedRequest
+            : StatusCodes.Status500InternalServerError;
     }
 
     private static Guid? ResolveUserId(HttpContext context)

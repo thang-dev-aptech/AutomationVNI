@@ -15,6 +15,7 @@ using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.SocialComment;
 using Backend.Modules.Users;
 using Backend.Shared;
 using Backend.Shared.Meta;
@@ -22,6 +23,7 @@ using Backend.Shared.Middleware;
 using Backend.Shared.PageMessage;
 using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
+using Backend.Shared.Threads;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
@@ -94,6 +96,8 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddHttpClient<FacebookPageMessagingProvider>();
                     services.AddScoped<PageMessageService>();
+                    services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
+                    services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
                     services.AddAuthorization();
@@ -165,7 +169,9 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
         { "POST", "/api/SocialComment/7b0f7a52-0f0d-4f0e-8f27-0d5f0f6a0001/reply" },
         { "POST", "/API/crmcustomer/FILTER" },
         { "PATCH", "/api/CrmCustomer/filter" },
-        { "POST", "/api/ApiLog/filter" }
+        { "POST", "/api/ApiLog/filter" },
+        { "GET", "/api/Notification" },
+        { "POST", "/api/Notification/read-all" }
     };
 
     [Theory]
@@ -193,6 +199,8 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
     [Theory]
     [InlineData("/api/CrmCustomer/" + MarkerPhone)]
     [InlineData("/api/CrmKhong/" + Marker)]
+    [InlineData("/api/crmkhong/" + Marker)]
+    [InlineData("/api/webhooks/" + Marker)]
     [InlineData("/api/Crm" + MarkerPhone)]
     [InlineData("/api/PageMessage/" + Marker + "/send")]
     [InlineData("/api/Inbox/" + Marker)]
@@ -320,6 +328,72 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
         Assert.False(_requestBodyWasBuffered);
     }
 
+    /// <summary>Webhook Meta/Threads cho phép ẩn danh và body là tin nhắn/bình luận của khách.</summary>
+    [Theory]
+    [InlineData("/api/webhooks/meta", "/api/webhooks/meta")]
+    [InlineData("/API/Webhooks/Threads", "/api/webhooks/threads")]
+    public async Task Webhook_LogsMetadataOnly(string path, string template)
+    {
+        var body = new
+        {
+            @object = "page",
+            id = MarkerPhone,
+            field = "replies",
+            value = new { id = MarkerPhone, text = Marker },
+            entry = new[]
+            {
+                new
+                {
+                    id = "page-1",
+                    time = 1700000000,
+                    messaging = new[]
+                    {
+                        new { sender = new { id = MarkerPhone }, recipient = new { id = "page-1" }, message = new { mid = "m-1", text = Marker } }
+                    }
+                }
+            }
+        };
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{path}?hub.challenge={Marker}") { Content = Json(body) };
+        req.Headers.Add("X-Hub-Signature-256", $"sha256={Marker}");
+        using var res = await _client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        var log = Assert.Single(await LogsAsync());
+        AssertMetadataOnly(log);
+        Assert.Equal(template, log.Endpoint);
+        Assert.Equal(200, log.ResponseStatus);
+        Assert.Null(log.CallByUserId);
+    }
+
+    /// <summary>Chuông thông báo trả tiêu đề nhắc CRM có tên khách, mọi role đều đọc.</summary>
+    [Fact]
+    public async Task NotificationFeed_ReturnsCustomerName_ButLogHasNone()
+    {
+        await using (var db = new AppDbContext(_options))
+        {
+            db.Set<AppNotificationModel>().Add(new AppNotificationModel
+            {
+                Id = Guid.NewGuid(),
+                Kind = NotificationKind.CrmReminderDue,
+                Source = NotificationSource.System,
+                Actor = "Hệ thống",
+                Title = $"Nhắc chăm sóc {Marker}",
+                Message = MarkerPhone,
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var res = await SendAsync(HttpMethod.Get, "/api/Notification?size=10", "Viewer");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Contains(Marker, await res.Content.ReadAsStringAsync());
+
+        var log = Assert.Single(await LogsAsync());
+        AssertMetadataOnly(log);
+        Assert.Equal("/api/Notification", log.Endpoint);
+        Assert.Equal(_actorId, log.CallByUserId);
+    }
+
     [Fact]
     public async Task NonCrmRoute_KeepsExistingLogging()
     {
@@ -388,6 +462,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
         Assert.Null(log.UserAgent);
         Assert.Null(log.IpAddress);
         Assert.Null(log.CallByUserName);
+        Assert.Null(log.CreatedBy);
         Assert.DoesNotContain("?", log.Endpoint);
         var json = JsonSerializer.Serialize(log);
         Assert.DoesNotContain(Marker, json, StringComparison.OrdinalIgnoreCase);
