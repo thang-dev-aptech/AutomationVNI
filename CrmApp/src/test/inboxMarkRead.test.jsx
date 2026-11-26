@@ -43,6 +43,24 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
     tags: [],
   }
 
+  // Hội thoại đã đọc đứng đầu danh sách: được tự chọn khi tải (không có badge nên không gọi /read), để các
+  // ca dưới đây kiểm hành vi BẤM chọn hội thoại có badge.
+  const leadItem = {
+    id: '99999999-0000-0000-0000-000000000000',
+    kind: 1,
+    socialChannelId: 'aaaa1111-bb22-cc33-dd44-ee5555555555',
+    channelName: 'VNI Fanpage Tuyển sinh',
+    displayName: 'Khách đã đọc',
+    snippet: 'đã đọc',
+    lastCustomerActivityAt: '2026-10-07T06:30:00Z',
+    status: 1,
+    assignedUserId: null,
+    assignedTo: null,
+    unreadCount: 0,
+    canReply: true,
+    tags: [],
+  }
+
   const mockMessageDetail = {
     kind: 1,
     conversation: {
@@ -125,8 +143,8 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       })
 
       vi.spyOn(inboxApi, 'filter').mockResolvedValue({
-        items: [mockMessageItemWithBadge],
-        total: 1,
+        items: [leadItem, mockMessageItemWithBadge],
+        total: 2,
       })
       const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({
         id: mockMessageItemWithBadge.id,
@@ -164,8 +182,8 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       })
 
       vi.spyOn(inboxApi, 'filter').mockResolvedValue({
-        items: [mockCommentItemWithBadge],
-        total: 1,
+        items: [leadItem, mockCommentItemWithBadge],
+        total: 2,
       })
       const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({
         id: mockCommentItemWithBadge.id,
@@ -212,14 +230,14 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
         const filterSpy = vi.spyOn(inboxApi, 'filter').mockImplementation(async () => {
           filterCallCount++
           return {
-            items: [
+            items: [leadItem,
               {
                 ...mockMessageItemWithBadge,
                 unreadCount: 3,
                 lastCustomerActivityAt: '2026-10-07T06:00:00Z',
               },
             ],
-            total: 1,
+            total: 2,
           }
         })
 
@@ -281,19 +299,19 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
           filterCallCount++
           if (filterCallCount === 1) {
             return {
-              items: [
+              items: [leadItem,
                 {
                   ...mockMessageItemWithBadge,
                   unreadCount: 3,
                   lastCustomerActivityAt: '2026-10-07T06:00:00Z',
                 },
               ],
-              total: 1,
+              total: 2,
             }
           }
           // On polling, customer sent a brand new message at a later timestamp
           return {
-            items: [
+            items: [leadItem,
               {
                 ...mockMessageItemWithBadge,
                 unreadCount: 1,
@@ -301,7 +319,7 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
                 lastCustomerActivityAt: '2026-10-07T06:00:15Z',
               },
             ],
-            total: 1,
+            total: 2,
           }
         })
 
@@ -353,8 +371,8 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
 
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
       vi.spyOn(inboxApi, 'filter').mockResolvedValue({
-        items: [mockMessageItemWithBadge],
-        total: 1,
+        items: [leadItem, mockMessageItemWithBadge],
+        total: 2,
       })
       const getMessageSpy = vi.spyOn(inboxApi, 'getMessage').mockResolvedValue(mockMessageDetail)
       // markRead rejects with network error
@@ -396,7 +414,7 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
         userName: 'Viewer ReadOnly',
         roles: ['Viewer'],
       })
-      vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [mockMessageItemWithBadge], total: 1 })
+      vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [leadItem, mockMessageItemWithBadge], total: 2 })
       const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({})
 
       render(
@@ -420,8 +438,8 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       })
 
       vi.spyOn(inboxApi, 'filter').mockResolvedValue({
-        items: [mockMessageItemWithBadge],
-        total: 1,
+        items: [leadItem, mockMessageItemWithBadge],
+        total: 2,
       })
       const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({})
 
@@ -483,7 +501,7 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       const { convItem } = await renderAsAdmin(() => {
         calls += 1
         return calls === 1
-          ? Promise.resolve({ items: [mockMessageItemWithBadge], total: 1 })
+          ? Promise.resolve({ items: [leadItem, mockMessageItemWithBadge], total: 2 })
           : new Promise(() => {})
       })
       const read = deferred()
@@ -507,8 +525,8 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       const { convItem, filterSpy } = await renderAsAdmin(async () => {
         calls += 1
         return {
-          items: [{ ...mockMessageItemWithBadge, unreadCount: calls === 1 ? 3 : 4 }],
-          total: 1,
+          items: [leadItem, { ...mockMessageItemWithBadge, unreadCount: calls === 1 ? 3 : 4 }],
+          total: 2,
         }
       })
       const read = deferred()
@@ -529,8 +547,8 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
 
     it('stale rejected attempt does NOT roll back a newer successful read', async () => {
       const { convItem, filterSpy } = await renderAsAdmin(async () => ({
-        items: [mockMessageItemWithBadge],
-        total: 1,
+        items: [leadItem, mockMessageItemWithBadge],
+        total: 2,
       }))
       const first = deferred()
       const second = deferred()
@@ -562,7 +580,7 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       const { convItem } = await renderAsAdmin(() => {
         calls += 1
         return calls === 1
-          ? Promise.resolve({ items: [mockMessageItemWithBadge], total: 1 })
+          ? Promise.resolve({ items: [leadItem, mockMessageItemWithBadge], total: 2 })
           : new Promise(() => {})
       })
       const first = deferred()
@@ -601,12 +619,12 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
         vi.spyOn(inboxApi, 'filter').mockImplementation(async () => {
           calls += 1
           return {
-            items: [
+            items: [leadItem,
               calls <= 2
                 ? { ...mockMessageItemWithBadge, unreadCount: 3, lastCustomerActivityAt: '2026-10-07T06:00:00Z' }
                 : { ...mockMessageItemWithBadge, unreadCount: 1, lastCustomerActivityAt: '2026-10-07T06:00:30Z' },
             ],
-            total: 1,
+            total: 2,
           }
         })
         const read = deferred()
@@ -643,6 +661,105 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
         expect(getUnreadBadge(convItem)?.textContent).toBe('1')
       } finally {
         vi.useRealTimers()
+      }
+    })
+  })
+  // CRM-AUDIT-REVIEW-f020281-ui02-read-state: violation 3b04db08 (đồng hồ client) và 25075949 (tự chọn).
+  describe('Review f020281 — dấu đọc theo đồng hồ server, hội thoại tự chọn cũng được đánh dấu đọc', () => {
+    const asAdmin = () =>
+      useAuthStore.getState().setAuth('mock-token', { id: 'u-admin', userName: 'Admin User', roles: ['Admin'] })
+
+    it('đồng hồ trình duyệt chạy trước: tin khách mới hơn mốc đã đọc vẫn hiện badge khi polling', async () => {
+      vi.useFakeTimers()
+      // Trình duyệt nhanh 2 giờ so với server.
+      vi.setSystemTime(new Date('2026-10-07T08:00:00Z'))
+      try {
+        asAdmin()
+        let calls = 0
+        vi.spyOn(inboxApi, 'filter').mockImplementation(async () => {
+          calls++
+          return {
+            items: [
+              leadItem,
+              calls === 1
+                ? { ...mockMessageItemWithBadge, unreadCount: 3, lastCustomerActivityAt: '2026-10-07T06:00:00Z' }
+                : { ...mockMessageItemWithBadge, unreadCount: 1, lastCustomerActivityAt: '2026-10-07T06:30:00Z' },
+            ],
+            total: 2,
+          }
+        })
+        vi.spyOn(inboxApi, 'markRead').mockResolvedValue({ read: true })
+
+        render(
+          <MemoryRouter>
+            <InboxFeature />
+          </MemoryRouter>,
+        )
+        await act(async () => {
+          await Promise.resolve()
+        })
+        const convItem = screen.getByTestId(`conv-item-${mockMessageItemWithBadge.id}`)
+        act(() => {
+          fireEvent.click(convItem)
+        })
+        expect(getUnreadBadge(convItem)).toBeNull()
+
+        await act(async () => {
+          vi.advanceTimersByTime(20000)
+        })
+        expect(getUnreadBadge(screen.getByTestId(`conv-item-${mockMessageItemWithBadge.id}`))?.textContent).toBe('1')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('hội thoại có badge được tự chọn khi tải (chi tiết đang hiện) → gọi /read và gỡ badge', async () => {
+      asAdmin()
+      vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [mockMessageItemWithBadge], total: 1 })
+      const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({ read: true })
+
+      render(
+        <MemoryRouter>
+          <InboxFeature />
+        </MemoryRouter>,
+      )
+      await waitFor(() =>
+        expect(markReadSpy).toHaveBeenCalledWith(mockMessageItemWithBadge.kind, mockMessageItemWithBadge.id),
+      )
+      expect(getUnreadBadge(screen.getByTestId(`conv-item-${mockMessageItemWithBadge.id}`))).toBeNull()
+    })
+
+    it('màn hẹp đang xem danh sách: tự chọn không đánh dấu đọc vì chi tiết chưa hiện', async () => {
+      asAdmin()
+      const original = window.matchMedia
+      window.matchMedia = (query) => ({
+        matches: query.includes('max-width: 900px'),
+        media: query,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })
+      try {
+        vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [mockMessageItemWithBadge], total: 1 })
+        const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({ read: true })
+
+        render(
+          <MemoryRouter>
+            <InboxFeature />
+          </MemoryRouter>,
+        )
+        await waitFor(() =>
+          expect(screen.getByTestId(`conv-item-${mockMessageItemWithBadge.id}`)).toBeInTheDocument(),
+        )
+        await act(async () => {
+          await Promise.resolve()
+        })
+        expect(markReadSpy).not.toHaveBeenCalled()
+        expect(getUnreadBadge(screen.getByTestId(`conv-item-${mockMessageItemWithBadge.id}`))?.textContent).toBe('3')
+      } finally {
+        window.matchMedia = original
       }
     })
   })

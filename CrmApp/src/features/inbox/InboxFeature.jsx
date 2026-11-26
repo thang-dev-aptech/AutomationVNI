@@ -70,6 +70,22 @@ const DEFAULT_INITIAL_DETAIL = {
   replyEndpoint: '/api/PageMessage/c1/send',
 }
 
+/**
+ * Mốc hoạt động khách của item (ms, theo đồng hồ server); không có/không hợp lệ → 0. Dấu "đã đọc" chỉ so
+ * với mốc này, không dùng giờ trình duyệt: đồng hồ client chạy trước không được che tin khách mới hơn.
+ */
+const activityMs = (item) => {
+  const t = item?.lastCustomerActivityAt ? new Date(item.lastCustomerActivityAt).getTime() : 0
+  return Number.isNaN(t) ? 0 : t
+}
+
+/** Chi tiết đang hiển thị trên màn hình (desktop luôn hiện; màn hẹp chỉ khi đang ở chế độ xem chi tiết). */
+const isDetailOnScreen = (mobileView) => {
+  if (mobileView === 'detail') return true
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+  return !window.matchMedia('(max-width: 900px)').matches
+}
+
 export const InboxFeature = () => {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -196,6 +212,10 @@ export const InboxFeature = () => {
 
   // Responsive mobile state: 'list' | 'detail'
   const [mobileView, setMobileView] = useState('list')
+  const mobileViewRef = useRef(mobileView)
+  useLayoutEffect(() => {
+    mobileViewRef.current = mobileView
+  })
 
   const isMountedRef = useRef(true)
 
@@ -380,13 +400,22 @@ export const InboxFeature = () => {
 
             if (myGen !== listGenRef.current) return
             setItems(itemsToDisplay)
+            // Hội thoại được tự chọn (từ URL hoặc item đầu) mà chi tiết hiện trên màn hình thì cũng là đã mở:
+            // đánh dấu đã đọc như khi bấm chọn. Giữ nguyên lựa chọn cũ thì không đánh dấu lại.
+            const autoSelect = (item) =>
+              setSelectedItem(
+                item.unreadCount > 0 && isDetailOnScreen(mobileViewRef.current)
+                  ? markItemReadRef.current(item)
+                  : item,
+              )
+            const current = itemsToDisplay.find((it) => conversationKey(it) === activeKeyRef.current)
             if (targetItem) {
-              setSelectedItem(targetItem)
+              if (conversationKey(targetItem) === activeKeyRef.current) setSelectedItem(targetItem)
+              else autoSelect(targetItem)
+            } else if (current) {
+              setSelectedItem(current)
             } else if (itemsToDisplay.length > 0) {
-              setSelectedItem((prev) => {
-                const found = itemsToDisplay.find((it) => conversationKey(it) === conversationKey(prev))
-                return found || itemsToDisplay[0]
-              })
+              autoSelect(itemsToDisplay[0])
             } else {
               setItems([])
               setSelectedItem(null)
@@ -576,50 +605,54 @@ export const InboxFeature = () => {
     loadListRef.current?.(true)
   }
 
-  const handleSelectItem = (item) => {
-    if (!item) return
+  const canMarkRead = !isReadOnly && (isAdmin || isContentManager || isReviewer || canCare)
+
+  // Đánh dấu đã đọc hội thoại vừa mở (bấm chọn hoặc tự chọn khi tải): gỡ badge lạc quan và gọi /read.
+  // Trả về item để đặt làm lựa chọn (badge 0 nếu đã đánh dấu).
+  const markItemRead = (item) => {
+    if (!canMarkRead) return item
     const key = `${item.kind}:${item.id}`
-    const canMarkRead = !isReadOnly && (isAdmin || isContentManager || isReviewer || canCare)
+    const marker = activityMs(item)
+    // Lượt đọc này giữ lại trạng thái trước đó để hoàn tác nếu API từ chối.
+    const attempt = {
+      token: ++readSeqRef.current,
+      marker,
+      priorMarker: readTimestampsRef.current.get(key),
+      priorUnread: item.unreadCount > 0 ? item.unreadCount : 0,
+      prev: readAttemptsRef.current.get(key),
+      status: 'pending',
+    }
+    readAttemptsRef.current.set(key, attempt)
+    readTimestampsRef.current.set(key, marker)
 
-    if (canMarkRead) {
-      const now = Date.now()
-      const parsedTime = item.lastCustomerActivityAt
-        ? new Date(item.lastCustomerActivityAt).getTime()
-        : 0
-      const activityTime = isNaN(parsedTime) ? 0 : parsedTime
-      const marker = Math.max(now, activityTime)
-      // Lượt đọc này giữ lại trạng thái trước đó để hoàn tác nếu API từ chối.
-      const attempt = {
-        token: ++readSeqRef.current,
-        marker,
-        priorMarker: readTimestampsRef.current.get(key),
-        priorUnread: item.unreadCount > 0 ? item.unreadCount : 0,
-        prev: readAttemptsRef.current.get(key),
-        status: 'pending',
-      }
-      readAttemptsRef.current.set(key, attempt)
-      readTimestampsRef.current.set(key, marker)
-
-      if (item.unreadCount > 0) {
-        setItems((prev) =>
-          prev.map((it) =>
-            it.kind === item.kind && it.id === item.id ? { ...it, unreadCount: 0 } : it,
-          ),
-        )
-      }
-
-      Promise.resolve(inboxApi.markRead(item.kind, item.id)).then(
-        () => {
-          attempt.status = 'ok'
-        },
-        (err) => {
-          console.warn('inboxApi.markRead error:', err)
-          rollbackReadAttempt(key, attempt)
-        },
+    if (item.unreadCount > 0) {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.kind === item.kind && it.id === item.id ? { ...it, unreadCount: 0 } : it,
+        ),
       )
     }
 
-    const nextSelected = canMarkRead && item.unreadCount > 0 ? { ...item, unreadCount: 0 } : item
+    Promise.resolve(inboxApi.markRead(item.kind, item.id)).then(
+      () => {
+        attempt.status = 'ok'
+      },
+      (err) => {
+        console.warn('inboxApi.markRead error:', err)
+        rollbackReadAttempt(key, attempt)
+      },
+    )
+    return item.unreadCount > 0 ? { ...item, unreadCount: 0 } : item
+  }
+  const markItemReadRef = useRef(markItemRead)
+  useLayoutEffect(() => {
+    markItemReadRef.current = markItemRead
+  })
+
+  const handleSelectItem = (item) => {
+    if (!item) return
+    const key = `${item.kind}:${item.id}`
+    const nextSelected = markItemRead(item)
     setSelectedItem(nextSelected)
     setMobileView('detail')
     // Đổi khoá thì effect tải; bấm lại đúng hội thoại đang mở thì làm mới tại đây.
@@ -655,7 +688,7 @@ export const InboxFeature = () => {
     } else {
       await inboxApi.replyComment(target.id, text)
     }
-    readTimestampsRef.current.set(conversationKey(target), Date.now())
+    readTimestampsRef.current.set(conversationKey(target), activityMs(target))
     await loadDetail(target)
     await loadList(true)
   }
