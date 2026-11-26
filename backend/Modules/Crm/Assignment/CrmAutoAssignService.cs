@@ -43,6 +43,8 @@ public class CrmAutoAssignService(
         }
 
         var settings = await EnsureSettingsAsync(ct);
+        // Scope này có thể đã nạp cấu hình trước đó; nạp lại để NextIndex không lùi về giá trị cũ.
+        await db.Entry(settings).ReloadAsync(ct);
         settings.IsEnabled = request.IsEnabled;
         settings.AssigneeUserIdsJson = JsonSerializer.Serialize(ids, JsonOptions);
         settings.NextIndex = ids.Count == 0 ? 0 : settings.NextIndex % ids.Count;
@@ -61,26 +63,15 @@ public class CrmAutoAssignService(
         Guid conversationId,
         CancellationToken ct = default)
     {
-        var settings = await EnsureSettingsAsync(ct);
-        if (!settings.IsEnabled) return false;
-
-        var configuredIds = ParseAssigneeIds(settings.AssigneeUserIdsJson);
-        if (configuredIds.Count == 0) return false;
-
-        var activeAssignees = new List<(Guid Id, string DisplayName)>();
-        foreach (var id in configuredIds)
-        {
-            var user = await usersService.FindActiveByIdAsync(id, ct);
-            if (user is not null)
-                activeAssignees.Add((user.Id, UsersService.ResolveDisplayName(user)));
-        }
-
-        if (activeAssignees.Count == 0) return false;
+        // Chỉ để bảo đảm có dòng cấu hình; bản EF theo dõi có thể đã cũ nên không đọc giá trị từ nó.
+        await EnsureSettingsAsync(ct);
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        // Nhận một lượt round-robin bằng compare-and-swap trên NextIndex, đọc từ DB (không lấy bản EF đang theo
-        // dõi, có thể đã cũ). Scope khác vừa tăng NextIndex thì đọc lại và thử tiếp.
+        // Nhận một lượt round-robin bằng compare-and-swap. Mỗi lượt đọc IsEnabled, danh sách người nhận và
+        // NextIndex từ DB (không lấy bản EF đang theo dõi); chỉ ghi khi cả NextIndex lẫn danh sách vẫn đúng như
+        // vừa đọc. Scope khác vừa gán hoặc cấu hình vừa đổi thì đọc lại và thử tiếp.
+        var activeCache = new Dictionary<Guid, (Guid Id, string DisplayName)?>();
         (Guid Id, string DisplayName) pick = default;
         var now = DateTime.UtcNow;
         var claimed = false;
@@ -88,9 +79,27 @@ public class CrmAutoAssignService(
         {
             var live = await db.CrmAutoAssignSettings.AsNoTracking()
                 .Where(x => x.Id == CrmAutoAssignSettingsModel.SingletonId)
-                .Select(x => new { x.IsEnabled, x.NextIndex })
+                .Select(x => new { x.IsEnabled, x.NextIndex, x.AssigneeUserIdsJson })
                 .SingleAsync(ct);
             if (!live.IsEnabled)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+
+            var activeAssignees = new List<(Guid Id, string DisplayName)>();
+            foreach (var id in ParseAssigneeIds(live.AssigneeUserIdsJson))
+            {
+                if (!activeCache.TryGetValue(id, out var cached))
+                {
+                    var user = await usersService.FindActiveByIdAsync(id, ct);
+                    cached = user is null ? null : (user.Id, UsersService.ResolveDisplayName(user));
+                    activeCache[id] = cached;
+                }
+                if (cached is { } active) activeAssignees.Add(active);
+            }
+
+            if (activeAssignees.Count == 0)
             {
                 await tx.RollbackAsync(ct);
                 return false;
@@ -100,7 +109,10 @@ public class CrmAutoAssignService(
             pick = activeAssignees[start];
             var next = (start + 1) % activeAssignees.Count;
             claimed = await db.CrmAutoAssignSettings
-                .Where(x => x.Id == CrmAutoAssignSettingsModel.SingletonId && x.NextIndex == live.NextIndex)
+                .Where(x => x.Id == CrmAutoAssignSettingsModel.SingletonId
+                    && x.IsEnabled
+                    && x.NextIndex == live.NextIndex
+                    && x.AssigneeUserIdsJson == live.AssigneeUserIdsJson)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(x => x.NextIndex, next)
                     .SetProperty(x => x.UpdatedAt, now), ct) == 1;

@@ -283,6 +283,46 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AutoAssign_ScopeReadSettingsBeforeConfigChange_UsesNewAssigneeList()
+    {
+        // Scope A đã nạp cấu hình (danh sách [A]) rồi cấu hình đổi sang [B]; lượt gán kế của A phải theo
+        // danh sách mới trong DB. Violation 36ba08af (CRM-AUDIT-REVIEW-297bea8-crm-assignment-test).
+        var userA = await SeedUserAsync("cfgA@vni.test", "Reviewer");
+        var userB = await SeedUserAsync("cfgB@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [userA]);
+        var conversationId = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scopeA = _host.Services.CreateAsyncScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        await svcA.GetSettingsAsync();
+
+        await PutAutoAssignAsync(enabled: true, [userB]);
+
+        Assert.True(await svcA.TryAssignNewConversationAsync(conversationId));
+        await using var db = new AppDbContext(_options);
+        var row = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
+        Assert.Equal(userB, row.AssignedUserId);
+    }
+
+    [Fact]
+    public async Task AutoAssign_ScopeReadSettingsBeforeDisable_DoesNotAssign()
+    {
+        var userA = await SeedUserAsync("offA@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [userA]);
+        var conversationId = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scopeA = _host.Services.CreateAsyncScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        await svcA.GetSettingsAsync();
+
+        await PutAutoAssignAsync(enabled: false, [userA]);
+
+        Assert.False(await svcA.TryAssignNewConversationAsync(conversationId));
+        await using var db = new AppDbContext(_options);
+        Assert.Null((await db.PageConversations.SingleAsync(x => x.Id == conversationId)).AssignedUserId);
+    }
+
+    [Fact]
     public async Task AutoAssign_Parallel_Cas_OnlyOneWins()
     {
         var u1 = await SeedUserAsync("p1@vni.test", "Reviewer");
