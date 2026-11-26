@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
 import { opportunityApi } from './api/opportunityApi'
@@ -18,7 +18,7 @@ import './OpportunitiesFeature.css'
 
 export const OpportunitiesFeature = () => {
   const [searchParams, setSearchParams] = useSearchParams()
-  const { canManage, canCare, isReadOnly, user } = useAuth()
+  const { canManage, canCare, isReadOnly } = useAuth()
 
   // URL state parameters
   const view = searchParams.get('view') || 'table'
@@ -59,28 +59,41 @@ export const OpportunitiesFeature = () => {
     }
   }, [oppParam])
 
-  // Load stages and users once on mount
+  // Giai đoạn luôn tải (Viewer vẫn cần để lọc/hiển thị); người dùng chỉ tải khi vai trò được phép
+  // (GET /Users từ chối Viewer). Hai lookup độc lập: một bên lỗi không chặn bên kia.
   useEffect(() => {
     let mounted = true
-    const initLookups = async () => {
-      try {
-        const [stageList, userList] = await Promise.all([
-          opportunityApi.listStages(),
-          opportunityApi.listUsers(),
-        ])
-        if (mounted) {
-          setStages(stageList || [])
-          setUsers(userList || [])
-        }
-      } catch {
-        // Lookups error handled gracefully
-      }
-    }
-    initLookups()
+    opportunityApi
+      .listStages()
+      .then((stageList) => {
+        if (mounted) setStages(stageList || [])
+      })
+      .catch(() => {
+        // Lookup lỗi: bộ lọc giai đoạn rỗng, không chặn trang
+      })
     return () => {
       mounted = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!canCare) {
+      setUsers([])
+      return undefined
+    }
+    let mounted = true
+    opportunityApi
+      .listUsers()
+      .then((userList) => {
+        if (mounted) setUsers(userList || [])
+      })
+      .catch(() => {
+        // Lookup lỗi: bộ lọc người phụ trách chỉ còn các lựa chọn cố định
+      })
+    return () => {
+      mounted = false
+    }
+  }, [canCare])
 
   // Helper to update search params
   // push=true: đổi view/tab tạo một mục lịch sử (Back quay lại); keyword/index vẫn replace.
@@ -151,69 +164,102 @@ export const OpportunitiesFeature = () => {
     setStoredColumns(newColumns)
   }
 
+  // Một snapshot bộ lọc từ URL cho CẢ thống kê và dữ liệu đang xem (bảng hoặc pipeline).
+  // Bảng: status/isArchived theo tab. Pipeline: luôn phạm vi chưa lưu trữ (tab bảng không rò sang).
+  const isPipelineView = view === 'pipeline'
+  const filterSnapshot = useMemo(() => {
+    let status = null
+    let isArchived = false
+    if (!isPipelineView) {
+      if (activeTab === 'open') {
+        status = 1
+      } else if (activeTab === 'archived') {
+        isArchived = true
+      }
+    }
+    return {
+      assigneeFilter: assignee || 'mine',
+      stageId: stage || null,
+      keyword: keyword || null,
+      source: source || null,
+      status,
+      isArchived,
+    }
+  }, [isPipelineView, activeTab, assignee, stage, keyword, source])
+
+  // Generation counter: response của lần tải cũ (đã đổi bộ lọc/tab/view) bị bỏ qua.
+  const statsGeneration = useRef(0)
+  const tableGeneration = useRef(0)
+
   // Load stats
   const fetchStats = useCallback(async () => {
+    const generation = ++statsGeneration.current
     setStatsLoading(true)
     try {
-      const data = await opportunityApi.stats({
-        assigneeFilter: assignee || 'mine',
-        stageId: stage || null,
-        keyword: keyword || null,
-        source: source || null,
-      })
-      setStats(data)
+      const data = await opportunityApi.stats(filterSnapshot)
+      if (generation === statsGeneration.current) setStats(data)
     } catch {
       // stats failure shouldn't block table
     } finally {
-      setStatsLoading(false)
+      if (generation === statsGeneration.current) setStatsLoading(false)
     }
-  }, [assignee, stage, keyword, source])
+  }, [filterSnapshot])
 
   // Load opportunities table items
   const fetchOpportunities = useCallback(async () => {
+    const generation = ++tableGeneration.current
     setTableLoading(true)
     setTableError(null)
 
-    let status = null
-    let isArchived = false
-
-    if (activeTab === 'open') {
-      status = 1
-      isArchived = false
-    } else if (activeTab === 'archived') {
-      status = null
-      isArchived = true
-    }
-
     try {
       const res = await opportunityApi.filter({
+        ...filterSnapshot,
         index: pageIndex,
         size: 20,
-        stageId: stage || null,
-        status,
-        isArchived,
-        assigneeFilter: assignee || 'mine',
-        keyword: keyword || null,
-        source: source || null,
       })
-
+      if (generation !== tableGeneration.current) return
       setItems(res?.items || [])
       setTotal(res?.total || 0)
     } catch (err) {
+      if (generation !== tableGeneration.current) return
       setTableError(err?.response?.data?.message || err?.message || 'Không thể tải danh sách cơ hội')
     } finally {
-      setTableLoading(false)
+      if (generation === tableGeneration.current) setTableLoading(false)
     }
-  }, [activeTab, pageIndex, stage, assignee, keyword, source])
+  }, [filterSnapshot, pageIndex])
 
-  // Reload when filters/tab change
+  // Reload when filters/tab/view change; cleanup vô hiệu hoá response đang bay.
   useEffect(() => {
     fetchStats()
+    const generations = statsGeneration
+    return () => {
+      generations.current += 1
+    }
   }, [fetchStats])
 
   useEffect(() => {
+    if (isPipelineView) {
+      // Pipeline tự tải dữ liệu; huỷ response bảng còn treo từ trước khi chuyển view.
+      tableGeneration.current += 1
+      return undefined
+    }
     fetchOpportunities()
-  }, [fetchOpportunities])
+    const generations = tableGeneration
+    return () => {
+      generations.current += 1
+    }
+  }, [fetchOpportunities, isPipelineView])
+
+  // Làm mới dữ liệu của view hiện hành + thống kê với CÙNG snapshot bộ lọc.
+  const [pipelineReloadToken, setPipelineReloadToken] = useState(0)
+  const refreshCurrentView = useCallback(() => {
+    fetchStats()
+    if (isPipelineView) {
+      setPipelineReloadToken((n) => n + 1)
+    } else {
+      fetchOpportunities()
+    }
+  }, [fetchStats, fetchOpportunities, isPipelineView])
 
   // Row actions
   const handleRowClick = (oppId) => {
@@ -237,15 +283,13 @@ export const OpportunitiesFeature = () => {
     } else {
       await opportunityApi.moveStage(oppId, stageIdOrData, lostReason)
     }
-    fetchOpportunities()
-    fetchStats()
+    refreshCurrentView()
   }
 
   const handleArchive = async (oppId) => {
     try {
       await opportunityApi.archive(oppId)
-      fetchOpportunities()
-      fetchStats()
+      refreshCurrentView()
     } catch (err) {
       alert('Lỗi lưu trữ cơ hội: ' + (err?.response?.data?.message || err?.message))
     }
@@ -254,8 +298,7 @@ export const OpportunitiesFeature = () => {
   const handleUnarchive = async (oppId) => {
     try {
       await opportunityApi.unarchive(oppId)
-      fetchOpportunities()
-      fetchStats()
+      refreshCurrentView()
     } catch (err) {
       alert('Lỗi bỏ lưu trữ cơ hội: ' + (err?.response?.data?.message || err?.message))
     }
@@ -264,8 +307,7 @@ export const OpportunitiesFeature = () => {
   const handleDelete = async (oppId) => {
     try {
       await opportunityApi.delete(oppId)
-      fetchOpportunities()
-      fetchStats()
+      refreshCurrentView()
     } catch (err) {
       alert('Lỗi xoá cơ hội: ' + (err?.response?.data?.message || err?.message))
     }
@@ -274,8 +316,7 @@ export const OpportunitiesFeature = () => {
   const handleFormSuccess = () => {
     setIsFormModalOpen(false)
     setFormInitialData(null)
-    fetchOpportunities()
-    fetchStats()
+    refreshCurrentView()
   }
 
   // Count active non-default filters
@@ -323,13 +364,8 @@ export const OpportunitiesFeature = () => {
       {/* 3. Main Content: Pipeline vs Bảng */}
       {view === 'pipeline' ? (
         <OpportunityPipeline
-          filters={{
-            keyword,
-            stageId: stage,
-            stage,
-            assignee,
-            source,
-          }}
+          filters={filterSnapshot}
+          reloadToken={pipelineReloadToken}
           stages={stages}
           users={users}
           isReadOnly={isReadOnly}
@@ -377,8 +413,7 @@ export const OpportunitiesFeature = () => {
           isReadOnly={isReadOnly}
           onOpenCreate={handleOpenCreate}
           onRefresh={() => {
-            fetchOpportunities()
-            fetchStats()
+            refreshCurrentView()
           }}
           onRowClick={handleRowClick}
           onEdit={handleEdit}
@@ -429,8 +464,7 @@ export const OpportunitiesFeature = () => {
           handleEdit(item)
         }}
         onOpportunityUpdated={() => {
-          fetchOpportunities()
-          fetchStats()
+          refreshCurrentView()
         }}
         isReadOnly={isReadOnly}
         stages={stages}

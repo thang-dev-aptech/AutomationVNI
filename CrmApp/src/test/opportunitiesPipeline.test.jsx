@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { TasksPage } from '../modules/tasks/TasksPage'
 import { opportunityApi } from '../features/opportunities/api/opportunityApi'
@@ -545,6 +545,155 @@ describe('AC fd9216b3 (c)(d) — Opportunities Pipeline Kanban', () => {
 
       // 4. No action menu on cards
       expect(screen.queryByTestId('btn-card-menu-opp-1')).not.toBeInTheDocument()
+    })
+  })
+
+  // =========================================================================
+  // CRM-008 (AC opp-ui-so9-test) — Pipeline + thống kê dùng chung một bộ lọc
+  // =========================================================================
+  describe('CRM-008 — Bộ lọc đồng nhất Pipeline / thống kê / tải thêm', () => {
+    const renderAt = (url) =>
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route path="/tasks" element={<TasksPage />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+    beforeEach(() => {
+      vi.spyOn(opportunityApi, 'filter').mockResolvedValue({ items: [], total: 0, index: 1, size: 20 })
+    })
+
+    it('Pipeline và stats cùng phạm vi chưa lưu trữ + stage/keyword/source/assignee từ URL; không tải bảng', async () => {
+      renderAt('/tasks?view=pipeline&stage=stg-2&keyword=abc&source=2&assignee=u-1')
+      expect(await screen.findByTestId('opportunity-pipeline')).toBeInTheDocument()
+
+      const scope = {
+        stageId: 'stg-2',
+        keyword: 'abc',
+        source: 2,
+        assigneeFilter: 'u-1',
+        isArchived: false,
+        status: null,
+      }
+      await waitFor(() => {
+        expect(opportunityApi.pipeline).toHaveBeenCalledWith(
+          expect.objectContaining({ filters: expect.objectContaining(scope) })
+        )
+        expect(opportunityApi.stats).toHaveBeenCalledWith(expect.objectContaining(scope))
+      })
+      expect(opportunityApi.filter).not.toHaveBeenCalled()
+    })
+
+    it('tab Lưu trữ của bảng không rò sang Pipeline: Pipeline luôn là phạm vi chưa lưu trữ', async () => {
+      renderAt('/tasks?view=pipeline&tab=archived')
+      expect(await screen.findByTestId('opportunity-pipeline')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(opportunityApi.pipeline).toHaveBeenCalledWith(
+          expect.objectContaining({
+            filters: expect.objectContaining({ isArchived: false, status: null }),
+          })
+        )
+        expect(opportunityApi.stats).toHaveBeenCalledWith(
+          expect.objectContaining({ isArchived: false, status: null })
+        )
+      })
+      expect(opportunityApi.stats).not.toHaveBeenCalledWith(
+        expect.objectContaining({ isArchived: true })
+      )
+    })
+
+    it('tải thêm theo cột dùng đúng snapshot bộ lọc (stage, keyword, archived, assignee)', async () => {
+      const pipelineData = createMockPipelineData()
+      pipelineData.columns[0].total = 3
+      opportunityApi.pipeline.mockResolvedValue(pipelineData)
+
+      renderAt('/tasks?view=pipeline&stage=stg-1&keyword=abc&source=2')
+      fireEvent.click(await screen.findByTestId('btn-load-more-stg-1'))
+
+      await waitFor(() => {
+        expect(opportunityApi.pipelineStage).toHaveBeenCalledWith(
+          'stg-1',
+          expect.objectContaining({
+            index: 2,
+            size: 20,
+            filters: expect.objectContaining({
+              stageId: 'stg-1',
+              keyword: 'abc',
+              source: 2,
+              assigneeFilter: 'mine',
+              isArchived: false,
+              status: null,
+            }),
+          })
+        )
+      })
+    })
+
+    it('đổi bộ lọc: response Pipeline cũ bị bỏ qua', async () => {
+      let resolveStale
+      opportunityApi.pipeline.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStale = resolve
+          })
+      )
+
+      renderAt('/tasks?view=pipeline')
+      await waitFor(() => expect(resolveStale).toBeTypeOf('function'))
+
+      fireEvent.click(screen.getByTestId('btn-toggle-filters'))
+      fireEvent.change(await screen.findByTestId('select-opp-assignee'), {
+        target: { value: 'unassigned' },
+      })
+      expect(await screen.findByTestId('opp-card-opp-1')).toBeInTheDocument()
+
+      const staleData = createMockPipelineData()
+      staleData.columns[0].items = [
+        { ...staleData.columns[0].items[0], id: 'opp-stale', title: 'Cơ hội cũ' },
+      ]
+      await act(async () => {
+        resolveStale(staleData)
+      })
+
+      expect(screen.queryByTestId('opp-card-opp-stale')).not.toBeInTheDocument()
+      expect(screen.getByTestId('opp-card-opp-1')).toBeInTheDocument()
+    })
+
+    it('đổi bộ lọc khi đang tải thêm: kết quả tải thêm cũ không trộn vào cột mới', async () => {
+      const pipelineData = createMockPipelineData()
+      pipelineData.columns[0].total = 3
+      opportunityApi.pipeline.mockImplementation(async () => structuredClone(pipelineData))
+
+      let resolveMore
+      opportunityApi.pipelineStage.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveMore = resolve
+          })
+      )
+
+      renderAt('/tasks?view=pipeline')
+      fireEvent.click(await screen.findByTestId('btn-load-more-stg-1'))
+      await waitFor(() => expect(resolveMore).toBeTypeOf('function'))
+
+      fireEvent.click(screen.getByTestId('btn-toggle-filters'))
+      fireEvent.change(await screen.findByTestId('select-opp-assignee'), {
+        target: { value: 'unassigned' },
+      })
+      await waitFor(() => expect(opportunityApi.pipeline).toHaveBeenCalledTimes(2))
+      expect(await screen.findByTestId('opp-card-opp-1')).toBeInTheDocument()
+
+      await act(async () => {
+        resolveMore({
+          items: [{ id: 'opp-late', title: 'Muộn', stageId: 'stg-1', status: 1, source: 1 }],
+          total: 3,
+          index: 2,
+          size: 20,
+        })
+      })
+      expect(screen.queryByTestId('opp-card-opp-late')).not.toBeInTheDocument()
     })
   })
 })

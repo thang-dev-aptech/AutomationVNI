@@ -1,11 +1,15 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { opportunityApi } from '../api/opportunityApi'
 import { PipelineColumn } from './PipelineColumn'
 import { LostReasonDialog } from './LostReasonDialog'
 import Icon from '../../../shared/components/Icon'
 
 export const OpportunityPipeline = ({
-  filters,
+  // Snapshot bộ lọc dạng API (assigneeFilter, stageId, keyword, source, status, isArchived) do
+  // OpportunitiesFeature dựng từ URL — cùng snapshot với thống kê.
+  filters = {},
+  // Tăng giá trị này để tải lại pipeline (sau khi tạo/sửa/xoá từ nơi khác).
+  reloadToken = 0,
   stages = [],
   isReadOnly = false,
   onOpenCreate,
@@ -33,20 +37,42 @@ export const OpportunityPipeline = ({
   // Lost reason dialog state
   const [lostDialog, setLostDialog] = useState(null)
 
+  // Một snapshot cho cả tải cột lẫn tải thêm theo cột.
+  const {
+    assigneeFilter = 'mine',
+    stageId: stageFilterId = null,
+    keyword = null,
+    source = null,
+    status = null,
+    isArchived = false,
+  } = filters
+  const requestFilters = useMemo(
+    () => ({
+      assigneeFilter: assigneeFilter || 'mine',
+      stageId: stageFilterId || null,
+      keyword: keyword || null,
+      source: source || null,
+      status: status ?? null,
+      isArchived: isArchived ?? false,
+    }),
+    [assigneeFilter, stageFilterId, keyword, source, status, isArchived]
+  )
+
+  // Generation: đổi filter/tải lại thì response cũ (cột lẫn tải thêm) bị bỏ qua.
+  const generationRef = useRef(0)
+
   // Load pipeline board data
   const fetchPipeline = useCallback(async () => {
+    const generation = ++generationRef.current
     setLoading(true)
     setError(null)
+    setLoadingMoreStages({})
     try {
       const res = await opportunityApi.pipeline({
-        filters: {
-          assigneeFilter: filters.assignee || 'mine',
-          stageId: filters.stage || null,
-          keyword: filters.keyword || null,
-          source: filters.source || null,
-        },
+        filters: requestFilters,
         perStage: 20,
       })
+      if (generation !== generationRef.current) return
       const cols = res?.columns || []
       setColumns(cols)
       // Reset page indices per stage
@@ -56,15 +82,20 @@ export const OpportunityPipeline = ({
       })
       setPageIndices(indices)
     } catch (err) {
+      if (generation !== generationRef.current) return
       setError(err?.response?.data?.message || err?.message || 'Không thể tải pipeline cơ hội')
     } finally {
-      setLoading(false)
+      if (generation === generationRef.current) setLoading(false)
     }
-  }, [filters.assignee, filters.stage, filters.keyword, filters.source])
+  }, [requestFilters])
 
   useEffect(() => {
     fetchPipeline()
-  }, [fetchPipeline])
+    const generations = generationRef
+    return () => {
+      generations.current += 1
+    }
+  }, [fetchPipeline, reloadToken])
 
   // Clear toast after 4s
   useEffect(() => {
@@ -77,17 +108,15 @@ export const OpportunityPipeline = ({
   // Handle Load More per column
   const handleLoadMore = async (stageId) => {
     const nextIndex = (pageIndices[stageId] || 1) + 1
+    const generation = generationRef.current
     setLoadingMoreStages((prev) => ({ ...prev, [stageId]: true }))
     try {
       const res = await opportunityApi.pipelineStage(stageId, {
         index: nextIndex,
         size: 20,
-        filters: {
-          assigneeFilter: filters.assignee || 'mine',
-          keyword: filters.keyword || null,
-          source: filters.source || null,
-        },
+        filters: requestFilters,
       })
+      if (generation !== generationRef.current) return
       const newItems = res?.items || []
       const newTotal = res?.total
 
@@ -106,9 +135,12 @@ export const OpportunityPipeline = ({
       )
       setPageIndices((prev) => ({ ...prev, [stageId]: nextIndex }))
     } catch (err) {
+      if (generation !== generationRef.current) return
       setToast('Không thể tải thêm cơ hội: ' + (err?.response?.data?.message || err?.message))
     } finally {
-      setLoadingMoreStages((prev) => ({ ...prev, [stageId]: false }))
+      if (generation === generationRef.current) {
+        setLoadingMoreStages((prev) => ({ ...prev, [stageId]: false }))
+      }
     }
   };
 

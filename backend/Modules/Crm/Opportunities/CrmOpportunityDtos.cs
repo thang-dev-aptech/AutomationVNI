@@ -59,6 +59,8 @@ public class CreateCrmOpportunityRequest
     public Guid CrmCustomerId { get; set; }
     public string Title { get; set; } = string.Empty;
     public Guid? StageId { get; set; }
+    /// <summary>Bắt buộc khi StageId là giai đoạn Thất bại (Lost).</summary>
+    public string? LostReason { get; set; }
     public Guid? AssigneeUserId { get; set; }
     public decimal ExpectedValue { get; set; }
     public CrmOpportunitySource Source { get; set; } = CrmOpportunitySource.Manual;
@@ -73,6 +75,11 @@ public class UpdateCrmOpportunityRequest
     public string Title { get; set; } = string.Empty;
     public decimal ExpectedValue { get; set; }
     public Guid? AssigneeUserId { get; set; }
+    /// <summary>
+    /// Giai đoạn đích (null hoặc bằng giai đoạn hiện tại = không đổi giai đoạn, giữ hành vi PUT cũ).
+    /// Khác giai đoạn hiện tại thì lưu cùng field trong một transaction, cùng quy tắc với move-stage.
+    /// </summary>
+    public Guid? StageId { get; set; }
     public string? LostReason { get; set; }
 }
 

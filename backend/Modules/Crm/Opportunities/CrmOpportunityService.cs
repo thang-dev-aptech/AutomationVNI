@@ -104,8 +104,11 @@ public class CrmOpportunityService(
     {
         var perStage = Math.Clamp(request.PerStage <= 0 ? 20 : request.PerStage, 1, 100);
         var filters = request.Filters ?? new CrmOpportunityFilterRequest();
-        var stages = await db.CrmOpportunityStages.AsNoTracking()
-            .Where(x => !x.IsDeleted)
+        var stagesQuery = db.CrmOpportunityStages.AsNoTracking().Where(x => !x.IsDeleted);
+        // Filter giai đoạn của URL chỉ giữ đúng cột đó (không trả đủ cột rồi để UI tự ẩn).
+        if (filters.StageId.HasValue)
+            stagesQuery = stagesQuery.Where(x => x.Id == filters.StageId.Value);
+        var stages = await stagesQuery
             .OrderBy(x => x.SortOrder)
             .ToListAsync(ct);
 
@@ -147,6 +150,18 @@ public class CrmOpportunityService(
         var index = Math.Max(1, request.Index);
         var size = Math.Clamp(request.Size <= 0 ? 20 : request.Size, 1, 100);
         var filters = CloneFilter(request.Filters ?? new CrmOpportunityFilterRequest());
+        // Giao giữa filter giai đoạn của URL và cột đang tải thêm: khác nhau thì không có dòng nào.
+        if (filters.StageId.HasValue && filters.StageId.Value != stage.Id)
+        {
+            return new PagedResult<CrmOpportunityListItemResponse>
+            {
+                Items = [],
+                Total = 0,
+                Index = index,
+                Size = size
+            };
+        }
+
         filters.StageId = stage.Id;
         var query = await BuildFilteredQueryAsync(filters, ct: ct);
         var total = await query.CountAsync(ct);
@@ -221,6 +236,7 @@ public class CrmOpportunityService(
 
         var stageId = request.StageId ?? CrmOpportunityStageIds.Moi;
         var stage = await RequireStageAsync(stageId, ct);
+        RequireLostReason(stage, request.LostReason);
         await EnsureOpenUniqueAsync(request.PageConversationId, request.SocialCommentId, excludeId: null, ct);
 
         var now = DateTime.UtcNow;
@@ -239,13 +255,12 @@ public class CrmOpportunityService(
             PageConversationId = request.PageConversationId,
             SocialCommentId = request.SocialCommentId,
             ExpectedValue = request.ExpectedValue,
-            ClosedAtUtc = stage.Kind is CrmOpportunityStageKind.Won or CrmOpportunityStageKind.Lost
-                ? now
-                : null,
             LastActivityAtUtc = now,
             CreatedAt = now,
             CreatedBy = userContext.GetCurrentUserName()
         };
+        // Cùng quy tắc ClosedAtUtc/LostReason với MoveStage.
+        ApplyStageOutcome(entity, stage, request.LostReason, now);
         db.CrmOpportunities.Add(entity);
 
         foreach (var uid in (request.WatcherUserIds ?? []).Distinct())
@@ -260,6 +275,7 @@ public class CrmOpportunityService(
             });
         }
 
+        // Dòng cơ hội + người theo dõi lưu bằng một SaveChanges; mọi validate (kể cả LostReason) đã xong trước đó.
         await db.SaveChangesAsync(ct);
         await customers.AddLogAsync(customer.Id, "OppCreate",
             JsonSerializer.Serialize(new { entity.Id, entity.Title }, JsonOpts), ct);
@@ -280,18 +296,47 @@ public class CrmOpportunityService(
         if (string.IsNullOrWhiteSpace(title))
             throw new InvalidOperationException("Tiêu đề cơ hội bắt buộc");
 
+        // Validate TOÀN BỘ đầu vào (giai đoạn đích, LostReason, Open duy nhất) trước khi sửa entity:
+        // đầu vào sai không để lại thay đổi nào (field, giai đoạn, log).
+        CrmOpportunityStageModel? targetStage = null;
+        if (request.StageId.HasValue && request.StageId.Value != entity.StageId)
+        {
+            targetStage = await RequireStageAsync(request.StageId.Value, ct);
+            await ValidateStageTransitionAsync(entity, targetStage, request.LostReason, ct);
+        }
+
+        var assigneeName = await ResolveAssigneeNameAsync(request.AssigneeUserId, ct);
+        var now = DateTime.UtcNow;
+
         entity.Title = title;
         entity.ExpectedValue = request.ExpectedValue;
         entity.AssigneeUserId = request.AssigneeUserId;
-        entity.AssignedTo = await ResolveAssigneeNameAsync(request.AssigneeUserId, ct);
-        if (request.LostReason is not null)
+        entity.AssignedTo = assigneeName;
+        if (targetStage is not null)
+        {
+            ApplyStageOutcome(entity, targetStage, request.LostReason, now);
+        }
+        else if (request.LostReason is not null)
+        {
             entity.LostReason = string.IsNullOrWhiteSpace(request.LostReason) ? null : request.LostReason.Trim();
-        entity.LastActivityAtUtc = DateTime.UtcNow;
-        entity.UpdatedAt = DateTime.UtcNow;
+        }
+
+        entity.LastActivityAtUtc = now;
+        entity.UpdatedAt = now;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(entity.CrmCustomerId, "OppUpdate",
-            JsonSerializer.Serialize(new { entity.Id }, JsonOpts), ct);
+
+        // Field + giai đoạn + log OppUpdate (đúng một lần) cùng một transaction.
+        object logPayload = targetStage is null
+            ? new { entity.Id }
+            : new { entity.Id, stageId = targetStage.Id, kind = targetStage.Kind };
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            await SaveWithOpenConflictAsync(ct);
+            await customers.AddLogAsync(entity.CrmCustomerId, "OppUpdate",
+                JsonSerializer.Serialize(logPayload, JsonOpts), ct);
+            await tx.CommitAsync(ct);
+        }
+
         return await GetAsync(entity.Id, ct);
     }
 
@@ -303,40 +348,22 @@ public class CrmOpportunityService(
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
 
         var stage = await RequireStageAsync(request.StageId, ct);
-        if (stage.Kind == CrmOpportunityStageKind.Lost
-            && string.IsNullOrWhiteSpace(request.LostReason))
-            throw new InvalidOperationException("LostReason bắt buộc khi chuyển sang giai đoạn Thất bại");
-
-        // Quay về giai đoạn Open không được tạo ra 2 cơ hội Open cho cùng hội thoại/thread.
-        if (stage.Kind == CrmOpportunityStageKind.Open && !entity.IsArchived)
-            await EnsureOpenUniqueAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
+        await ValidateStageTransitionAsync(entity, stage, request.LostReason, ct);
 
         var now = DateTime.UtcNow;
-        entity.StageId = stage.Id;
-        entity.Status = StatusFromKind(stage.Kind);
+        ApplyStageOutcome(entity, stage, request.LostReason, now);
         entity.LastActivityAtUtc = now;
         entity.UpdatedAt = now;
         entity.UpdatedBy = userContext.GetCurrentUserName();
 
-        if (stage.Kind == CrmOpportunityStageKind.Won)
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
-            entity.ClosedAtUtc = now;
-            entity.LostReason = null;
-        }
-        else if (stage.Kind == CrmOpportunityStageKind.Lost)
-        {
-            entity.ClosedAtUtc = now;
-            entity.LostReason = request.LostReason!.Trim();
-        }
-        else
-        {
-            entity.ClosedAtUtc = null;
-            entity.LostReason = null;
+            await SaveWithOpenConflictAsync(ct);
+            await customers.AddLogAsync(entity.CrmCustomerId, "OppMoveStage",
+                JsonSerializer.Serialize(new { opportunityId = entity.Id, stageId = stage.Id, kind = stage.Kind }, JsonOpts), ct);
+            await tx.CommitAsync(ct);
         }
 
-        await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(entity.CrmCustomerId, "OppMoveStage",
-            JsonSerializer.Serialize(new { opportunityId = entity.Id, stageId = stage.Id, kind = stage.Kind }, JsonOpts), ct);
         return (await GetAsync(entity.Id, ct))!;
     }
 
@@ -596,6 +623,64 @@ public class CrmOpportunityService(
         }
 
         return existing is null ? null : await GetAsync(existing.Id, ct);
+    }
+
+    /// <summary>Giai đoạn Thất bại bắt buộc có lý do (dùng chung Create/Update/MoveStage).</summary>
+    private static void RequireLostReason(CrmOpportunityStageModel stage, string? lostReason)
+    {
+        if (stage.Kind == CrmOpportunityStageKind.Lost && string.IsNullOrWhiteSpace(lostReason))
+            throw new InvalidOperationException("LostReason bắt buộc khi chuyển sang giai đoạn Thất bại");
+    }
+
+    /// <summary>
+    /// Quy tắc chuyển giai đoạn dùng chung cho PUT (có StageId) và move-stage. Chỉ kiểm, KHÔNG sửa entity.
+    /// Quay về giai đoạn Open không được tạo ra 2 cơ hội Open cho cùng hội thoại/thread.
+    /// </summary>
+    private async Task ValidateStageTransitionAsync(
+        CrmOpportunityModel entity, CrmOpportunityStageModel stage, string? lostReason, CancellationToken ct)
+    {
+        RequireLostReason(stage, lostReason);
+        if (stage.Kind == CrmOpportunityStageKind.Open && !entity.IsArchived)
+            await EnsureOpenUniqueAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
+    }
+
+    /// <summary>Gán giai đoạn/Status/ClosedAtUtc/LostReason theo Kind (đã validate trước đó).</summary>
+    private static void ApplyStageOutcome(
+        CrmOpportunityModel entity, CrmOpportunityStageModel stage, string? lostReason, DateTime now)
+    {
+        entity.StageId = stage.Id;
+        entity.Status = StatusFromKind(stage.Kind);
+        if (stage.Kind == CrmOpportunityStageKind.Won)
+        {
+            entity.ClosedAtUtc = now;
+            entity.LostReason = null;
+        }
+        else if (stage.Kind == CrmOpportunityStageKind.Lost)
+        {
+            entity.ClosedAtUtc = now;
+            entity.LostReason = lostReason!.Trim();
+        }
+        else
+        {
+            entity.ClosedAtUtc = null;
+            entity.LostReason = null;
+        }
+    }
+
+    /// <summary>
+    /// Lưu thay đổi; unique index Open (đua giữa kiểm tra và ghi) trả 400 như kiểm tra thường,
+    /// mọi lỗi khác giữ nguyên.
+    /// </summary>
+    private async Task SaveWithOpenConflictAsync(CancellationToken ct)
+    {
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        {
+            throw new InvalidOperationException("Hội thoại/luồng bình luận đã có cơ hội đang mở");
+        }
     }
 
     private async Task EnsureOpenUniqueAsync(
