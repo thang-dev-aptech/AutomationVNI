@@ -17,7 +17,7 @@ export const inboxApi = {
   },
 
   sendMessage: async (id, text) => {
-    const res = await crmApi.post(`/PageMessage/${id}/send`, { message: text })
+    const res = await crmApi.post(`/PageMessage/${id}/send`, { text })
     return res.data?.data || res.data
   },
 
