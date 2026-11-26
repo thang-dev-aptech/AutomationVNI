@@ -77,8 +77,42 @@ export const inboxApi = {
   },
 
   listChannels: async () => {
-    const res = await crmApi.post('/SocialChannel/filter', { pageSize: 100 })
-    return res.data?.data?.items || res.data?.items || res.data?.data || res.data || []
+    const pageSize = 100
+    const collected = []
+    const seen = new Set()
+    let index = 1
+    let total = null
+    let guard = 0
+
+    while (guard < 50) {
+      guard += 1
+      const res = await crmApi.post('/SocialChannel/filter', { index, size: pageSize })
+      const page = res.data?.data || res.data || {}
+      const items = Array.isArray(page.items)
+        ? page.items
+        : Array.isArray(page)
+          ? page
+          : []
+      if (typeof page.total === 'number') {
+        total = page.total
+      }
+
+      let added = 0
+      for (const item of items) {
+        const id = item?.id
+        if (id == null || seen.has(id)) continue
+        seen.add(id)
+        collected.push(item)
+        added += 1
+      }
+
+      if (items.length === 0 || added === 0) break
+      if (total != null && collected.length >= total) break
+      if (items.length < pageSize) break
+      index += 1
+    }
+
+    return collected
   },
 
   suggestReply: async (kind, id) => {

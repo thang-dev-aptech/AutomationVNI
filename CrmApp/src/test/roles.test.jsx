@@ -1,15 +1,34 @@
 import React from 'react'
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { useAuthStore } from '../auth/authStore'
 import InboxPage from '../modules/inbox/InboxPage'
 import CustomersPage from '../modules/customers/CustomersPage'
 import SettingsPage from '../modules/settings/SettingsPage'
+import { customerApi } from '../features/customers/api/customerApi'
+
+const fixtureCustomer = {
+  id: 'cust-1',
+  displayName: 'Nguyễn Văn An',
+  phoneE164: '+84901234567',
+  identityCount: 1,
+  createdAt: '2026-10-06T10:00:00Z',
+}
 
 describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () => {
   beforeEach(() => {
     useAuthStore.getState().clearAuth()
+    vi.spyOn(customerApi, 'filter').mockResolvedValue({
+      items: [fixtureCustomer],
+      total: 1,
+      index: 1,
+      size: 50,
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   describe('Viewer (Chỉ đọc) role restrictions', () => {
@@ -34,13 +53,16 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       expect(screen.getByTestId('viewer-readonly-notice')).toBeInTheDocument()
     })
 
-    it('hides all create, merge, import, export, delete buttons in Customers for Viewer', () => {
+    it('hides all create, merge, import, export, delete buttons in Customers for Viewer', async () => {
       render(
         <MemoryRouter>
           <CustomersPage />
         </MemoryRouter>,
       )
 
+      await waitFor(() => {
+        expect(screen.getByTestId('customer-name-cust-1')).toBeInTheDocument()
+      })
       expect(screen.queryByTestId('btn-create-customer')).not.toBeInTheDocument()
       expect(screen.queryByTestId('btn-merge-customer')).not.toBeInTheDocument()
       expect(screen.queryByTestId('btn-import-csv')).not.toBeInTheDocument()
@@ -87,13 +109,16 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       expect(screen.queryByTestId('viewer-readonly-notice')).not.toBeInTheDocument()
     })
 
-    it('shows care buttons (create, merge) but hides management buttons (import CSV, export, delete) in Customers for Reviewer', () => {
+    it('shows care buttons (create, merge) but hides management buttons (import CSV, export, delete) in Customers for Reviewer', async () => {
       render(
         <MemoryRouter>
           <CustomersPage />
         </MemoryRouter>,
       )
 
+      await waitFor(() => {
+        expect(screen.getByTestId('customer-name-cust-1')).toBeInTheDocument()
+      })
       expect(screen.getByTestId('btn-create-customer')).toBeInTheDocument()
       expect(screen.getByTestId('btn-merge-customer')).toBeInTheDocument()
 
@@ -125,13 +150,16 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       })
     })
 
-    it('shows all care and management buttons in Customers for Admin', () => {
+    it('shows all care and management buttons in Customers for Admin', async () => {
       render(
         <MemoryRouter>
           <CustomersPage />
         </MemoryRouter>,
       )
 
+      await waitFor(() => {
+        expect(screen.getByTestId('customer-name-cust-1')).toBeInTheDocument()
+      })
       expect(screen.getByTestId('btn-create-customer')).toBeInTheDocument()
       expect(screen.getByTestId('btn-merge-customer')).toBeInTheDocument()
       expect(screen.getByTestId('btn-import-csv')).toBeInTheDocument()
