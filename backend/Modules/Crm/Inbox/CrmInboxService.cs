@@ -693,7 +693,12 @@ public class CrmInboxService(
                         && !c.IsDeletedOnPlatform
                         && !c.IsFromPage
                         && c.CommentedAt != null
-                        && (c.Id == root.Id || c.ParentCommentId == root.Id))
+                        && (c.Id == root.Id
+                            || c.ParentCommentId == root.Id
+                            || db.SocialComments.Any(p => !p.IsDeleted && p.Id == c.ParentCommentId
+                                && (p.ParentCommentId == root.Id
+                                    || db.SocialComments.Any(g => !g.IsDeleted && g.Id == p.ParentCommentId
+                                        && g.ParentCommentId == root.Id)))))
                     .Max(c => c.CommentedAt) ?? root.CreatedAt
             });
 
@@ -735,11 +740,17 @@ public class CrmInboxService(
         if (request.UnreadOnly == true)
         {
             // Unread = bình luận/trả lời của khách trong thread sau LastReadAtUtc (cùng phạm vi hiển thị).
+            // Thành viên luồng gồm trả lời lồng tới 3 tầng dưới gốc (SQL không đệ quy); badge dùng cây đầy đủ.
             query = query.Where(root => db.SocialComments.Any(c =>
                 !c.IsDeleted
                 && !c.IsDeletedOnPlatform
                 && !c.IsFromPage
-                && (c.Id == root.Id || c.ParentCommentId == root.Id)
+                && (c.Id == root.Id
+                    || c.ParentCommentId == root.Id
+                    || db.SocialComments.Any(p => !p.IsDeleted && p.Id == c.ParentCommentId
+                        && (p.ParentCommentId == root.Id
+                            || db.SocialComments.Any(g => !g.IsDeleted && g.Id == p.ParentCommentId
+                                && g.ParentCommentId == root.Id))))
                 && c.CommentedAt != null
                 && (root.LastReadAtUtc == null || c.CommentedAt > root.LastReadAtUtc)));
         }
@@ -927,30 +938,32 @@ public class CrmInboxService(
         CancellationToken ct)
     {
         if (roots.Count == 0) return new Dictionary<Guid, int>();
+        // Cùng định nghĩa thành viên luồng với sort/From-To/unreadOnly (gốc + trả lời lồng tới 3 tầng), đếm trong
+        // SQL và chỉ cho các gốc của trang hiện tại.
         var rootIds = roots.Keys.ToList();
-        var rows = await db.SocialComments.AsNoTracking()
-            .Where(c =>
-                !c.IsDeleted
-                && !c.IsDeletedOnPlatform
-                && !c.IsFromPage
-                && c.CommentedAt != null
-                && (rootIds.Contains(c.Id)
-                    || (c.ParentCommentId != null && rootIds.Contains(c.ParentCommentId.Value))))
-            .Select(c => new
+        var counts = await db.SocialComments.AsNoTracking()
+            .Where(root => rootIds.Contains(root.Id))
+            .Select(root => new
             {
-                RootId = c.ParentCommentId ?? c.Id,
-                CommentedAt = c.CommentedAt!.Value
+                root.Id,
+                Unread = db.SocialComments.Count(c =>
+                    !c.IsDeleted
+                    && !c.IsDeletedOnPlatform
+                    && !c.IsFromPage
+                    && c.CommentedAt != null
+                    && (c.Id == root.Id
+                        || c.ParentCommentId == root.Id
+                        || db.SocialComments.Any(p => !p.IsDeleted && p.Id == c.ParentCommentId
+                            && (p.ParentCommentId == root.Id
+                                || db.SocialComments.Any(g => !g.IsDeleted && g.Id == p.ParentCommentId
+                                    && g.ParentCommentId == root.Id))))
+                    && (root.LastReadAtUtc == null || c.CommentedAt > root.LastReadAtUtc))
             })
             .ToListAsync(ct);
 
         var result = rootIds.ToDictionary(id => id, _ => 0);
-        foreach (var row in rows)
-        {
-            if (!roots.TryGetValue(row.RootId, out var root)) continue;
-            if (root.LastReadAtUtc is null || row.CommentedAt > root.LastReadAtUtc.Value)
-                result[row.RootId]++;
-        }
-
+        foreach (var row in counts)
+            result[row.Id] = row.Unread;
         return result;
     }
 

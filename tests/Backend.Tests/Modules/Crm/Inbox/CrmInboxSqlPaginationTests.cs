@@ -319,8 +319,10 @@ public sealed class CrmInboxSqlPaginationTests : IAsyncLifetime
 
     private sealed record PageStat(int Total, int Items, int LimitParam, int StatementCount, int CountStatements);
 
+    // Câu đếm tổng là câu có COUNT(*) ở cấp ngoài cùng; COUNT(*) lồng trong câu khác (vd. đếm chưa đọc theo
+    // gốc của trang khi hydrate) không phải câu đếm tổng.
     private static bool IsCountStatement(string sql)
-        => Regex.IsMatch(sql, @"SELECT\s+COUNT\(\*\)", RegexOptions.IgnoreCase);
+        => Regex.IsMatch(sql, @"^\s*SELECT\s+COUNT\(\*\)", RegexOptions.IgnoreCase);
 
     /// <summary>Câu chọn khóa trang: có ORDER BY và LIMIT trên PageConversations/SocialComments.</summary>
     private static bool IsKeyPageStatement(string sql)

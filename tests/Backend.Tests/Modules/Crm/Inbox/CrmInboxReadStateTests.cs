@@ -158,6 +158,26 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task B2_NestedCustomerReplies_CountAsUnread_LikeThreadDetail()
+    {
+        // Trả lời lồng (trả lời của trả lời) hiện trong chi tiết luồng nên cũng phải tính chưa đọc và lọt bộ lọc
+        // "chưa đọc". Violation faf875ff.
+        var page = await SeedChannelAsync("Nested Page");
+        var readAt = DateTime.UtcNow.AddHours(-2);
+        var rootId = await SeedRootCommentAsync(
+            page, "Root nested", CommentInboxStatus.InProgress,
+            commentedAt: DateTime.UtcNow.AddHours(-5), lastReadAt: readAt);
+        var pageReply = await SeedReplyCommentAsync(rootId, page, "page trả lời", fromPage: true, at: readAt.AddMinutes(-30));
+        var child = await SeedReplyCommentAsync(rootId, page, "khách đã đọc", fromPage: false, at: readAt.AddMinutes(-20),
+            parentId: pageReply);
+        await SeedReplyCommentAsync(rootId, page, "khách lồng mới", fromPage: false, at: readAt.AddMinutes(10), parentId: child);
+
+        Assert.Equal(1, (await FindItemAsync(rootId)).GetProperty("unreadCount").GetInt32());
+        var unreadOnly = await FilterAsync(new { unreadOnly = true });
+        Assert.Contains(unreadOnly, x => x.GetProperty("id").GetGuid() == rootId);
+    }
+
+    [Fact]
     public async Task B_CommentInProgress_NoFakeUnread_CustomerRepliesCount()
     {
         var page = await SeedChannelAsync("Cmt Page");
@@ -531,25 +551,27 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
         return id;
     }
 
-    private async Task SeedReplyCommentAsync(
+    private async Task<Guid> SeedReplyCommentAsync(
         Guid rootId,
         Guid channelId,
         string message,
         bool fromPage,
         DateTime at,
         bool deleted = false,
-        bool deletedOnPlatform = false)
+        bool deletedOnPlatform = false,
+        Guid? parentId = null)
     {
         await using var db = new AppDbContext(_options);
-        var root = await db.SocialComments.FirstAsync(x => x.Id == rootId);
+        var root = await db.SocialComments.FirstAsync(x => x.Id == (parentId ?? rootId));
+        var id = Guid.NewGuid();
         db.SocialComments.Add(new SocialCommentModel
         {
-            Id = Guid.NewGuid(),
+            Id = id,
             SocialChannelId = channelId,
             SocialPostId = root.SocialPostId,
             Platform = SocialPlatform.Facebook,
             ExternalCommentId = $"reply-{Guid.NewGuid():N}",
-            ParentCommentId = rootId,
+            ParentCommentId = parentId ?? rootId,
             ParentExternalCommentId = root.ExternalCommentId,
             AuthorExternalId = fromPage ? "page" : "author",
             AuthorName = fromPage ? "Page" : "Commenter",
@@ -563,6 +585,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
             CreatedBy = "seed"
         });
         await db.SaveChangesAsync();
+        return id;
     }
 
     private sealed class GraphHttpHandler : HttpMessageHandler

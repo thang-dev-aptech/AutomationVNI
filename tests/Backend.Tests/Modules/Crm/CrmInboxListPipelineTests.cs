@@ -387,6 +387,30 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
     // --- CRM-010: mốc hoạt động bình luận + tìm SĐT đã xác nhận (AC crm-inbox-list-test) ---
 
     [Fact]
+    public async Task Filter_CommentActivity_NestedCustomerReply_MovesActivity()
+    {
+        // Một mốc hoạt động cho sort, From/To và DTO: trả lời lồng (tới tầng 3) của khách cũng là hoạt động của
+        // luồng, giống badge chưa đọc và chi tiết. Violation faf875ff.
+        var page = await SeedChannelAsync("Cmt Nested Activity");
+        var now = DateTime.UtcNow;
+        var root = await SeedCommentAsync(page, "Root nested", commentedAt: now.AddHours(-10));
+        var pageReply = await SeedCommentReplyAsync(root, page, now.AddHours(-9), fromPage: true);
+        var level2 = await SeedCommentReplyAsync(pageReply, page, now.AddHours(-8));
+        await SeedCommentReplyAsync(level2, page, now.AddHours(-1));
+
+        var byId = (await FilterAsync(new { socialChannelId = page })).ToDictionary(x => x.GetProperty("id").GetGuid());
+        AssertSameInstant(now.AddHours(-1), byId[root].GetProperty("lastCustomerActivityAt"));
+
+        var from = await FilterAsync(new
+        {
+            socialChannelId = page,
+            kind = (int)CrmInboxItemKind.Comment,
+            from = now.AddHours(-2)
+        });
+        Assert.Contains(from, x => x.GetProperty("id").GetGuid() == root);
+    }
+
+    [Fact]
     public async Task Filter_CommentActivity_UsesLatestValidCustomerReply_ForSortDateFilterAndDto()
     {
         var page = await SeedChannelAsync("Cmt Activity");
@@ -395,11 +419,12 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         // Root cũ (-10h), reply trực tiếp hợp lệ của khách (-1h) là mốc hoạt động.
         var rootA = await SeedCommentAsync(page, "Root A", commentedAt: now.AddHours(-10));
         var validReply = await SeedCommentReplyAsync(rootA, page, now.AddHours(-1));
-        // Đối chứng KHÔNG được tính: reply của Page, đã xoá, đã xoá trên nền tảng, reply cấp 2.
+        // Đối chứng KHÔNG được tính: reply của Page, đã xoá, đã xoá trên nền tảng. Reply lồng của khách thuộc
+        // luồng (chi tiết hiển thị nó) nên được tính: xem ...NestedCustomerReply_MovesActivity bên dưới.
         await SeedCommentReplyAsync(rootA, page, now.AddMinutes(-10), fromPage: true);
         await SeedCommentReplyAsync(rootA, page, now.AddMinutes(-20), deleted: true);
         await SeedCommentReplyAsync(rootA, page, now.AddMinutes(-15), deletedOnPlatform: true);
-        await SeedCommentReplyAsync(validReply, page, now.AddMinutes(-5));
+        await SeedCommentReplyAsync(validReply, page, now.AddMinutes(-5), fromPage: true);
 
         var rootB = await SeedCommentAsync(page, "Root B", commentedAt: now.AddHours(-3));
         var msg = await SeedConversationAsync(page, "Msg mid", lastCustomer: now.AddHours(-2));
