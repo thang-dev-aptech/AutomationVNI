@@ -144,8 +144,8 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
         }
     }
 
-    private CrmScheduledMessageWorker NewWorker()
-        => new(_host.Services.GetRequiredService<IServiceScopeFactory>(),
+    private CrmScheduledMessageWorker NewWorker(IServiceScopeFactory? scopeFactory = null)
+        => new(scopeFactory ?? _host.Services.GetRequiredService<IServiceScopeFactory>(),
             Options.Create(new CrmScheduledMessageWorkerOptions { Enabled = true, IntervalSeconds = 1 }),
             NullLogger<CrmScheduledMessageWorker>.Instance);
 
@@ -341,6 +341,158 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
         Assert.Equal(CrmScheduledMessageStatus.Sending, (await db.CrmScheduledMessages.SingleAsync(x => x.Id == fresh)).Status);
     }
 
+    // ── CRM-009: recovery ở mọi lượt quét, lease cho lượt gửi còn sống ──────
+    // AC sched-msg-send-once-test; bug 823a4db0; violation c731cc43.
+
+    /// <summary>Claim còn dưới ngưỡng lúc restart: lượt quét sau khi vượt ngưỡng phải đánh Failed, không gửi.</summary>
+    [Fact]
+    public async Task F2_SendingBelowThresholdAtRestart_FailedOnLaterTick_NotResent()
+    {
+        var conv = await SeedConversationAsync();
+        var orphan = await SeedScheduledAsync(conv, CrmScheduledMessageStatus.Sending, _clock.UtcNow.AddMinutes(-2),
+            claimedAt: _clock.UtcNow.AddMinutes(-1));
+        var worker = NewWorker();
+
+        Assert.Equal(0, await worker.RunOnceAsync());
+        Assert.Equal(CrmScheduledMessageStatus.Sending, await StatusAsync(orphan));
+
+        _clock.Advance(CrmScheduledMessageService.StuckSendingThreshold);
+        Assert.Equal(0, await worker.RunOnceAsync());
+        Assert.Equal(0, await worker.RunOnceAsync());
+
+        Assert.Equal(0, _graph.SendCount);
+        await using var db = new AppDbContext(_options);
+        var row = await db.CrmScheduledMessages.SingleAsync(x => x.Id == orphan);
+        Assert.Equal(CrmScheduledMessageStatus.Failed, row.Status);
+        Assert.Equal(CrmScheduledMessageService.UnknownOutcomeError, row.Error);
+        Assert.Null(row.SentAtUtc);
+        Assert.False(await db.PageMessages.AnyAsync(x => x.PageConversationId == conv && x.IsEcho));
+    }
+
+    /// <summary>Recovery lỗi một lượt: vẫn gửi tin đến hạn trong lượt đó, lượt sau recovery chạy lại.</summary>
+    [Fact]
+    public async Task F3_RecoveryErrorInOneTick_DoesNotBlockSendingOrNextRecovery()
+    {
+        var conv = await SeedConversationAsync();
+        var orphan = await SeedScheduledAsync(conv, CrmScheduledMessageStatus.Sending, _clock.UtcNow.AddMinutes(-30),
+            claimedAt: _clock.UtcNow.AddMinutes(-20));
+        var due = await SeedScheduledAsync(conv, CrmScheduledMessageStatus.Pending, _clock.UtcNow.AddMinutes(-1));
+        var flaky = new FailFirstScopeFactory(_host.Services.GetRequiredService<IServiceScopeFactory>());
+        var worker = NewWorker(flaky);
+
+        Assert.Equal(1, await worker.RunOnceAsync());
+        Assert.Equal(1, flaky.Failures);
+        Assert.Equal(CrmScheduledMessageStatus.Sending, await StatusAsync(orphan));
+        Assert.Equal(CrmScheduledMessageStatus.Sent, await StatusAsync(due));
+
+        Assert.Equal(0, await worker.RunOnceAsync());
+        Assert.Equal(CrmScheduledMessageStatus.Failed, await StatusAsync(orphan));
+        Assert.Equal(1, _graph.SendCount);
+    }
+
+    /// <summary>
+    /// Lượt gửi đang chờ provider lâu hơn ngưỡng vẫn gia hạn lease: worker khác (recovery định kỳ) không đánh
+    /// Failed, không gửi lần nữa; chỉ lượt giữ claim ghi Sent.
+    /// </summary>
+    [Fact]
+    public async Task F4_LiveClaimRenewsLease_OtherWorkerDoesNotFailOrResend()
+    {
+        var conv = await SeedConversationAsync();
+        var id = await SeedScheduledAsync(conv, CrmScheduledMessageStatus.Pending, _clock.UtcNow.AddMinutes(-1));
+        _graph.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var sending = Task.Run(() => NewWorker().RunOnceAsync());
+        await WaitUntilAsync(() => _graph.SendCount == 1);
+
+        // Tổng thời gian chờ provider 8 phút (> ngưỡng 5 phút), gia hạn mỗi phút.
+        for (var minute = 1; minute <= 8; minute++)
+        {
+            await WaitUntilAsync(() => _clock.PendingTimers > 0);
+            _clock.Advance(CrmScheduledMessageService.LeaseRenewInterval);
+            var expected = _clock.UtcNow.AddSeconds(-30);
+            await WaitUntilAsync(async () => (await ClaimedAtAsync(id)) >= expected);
+            Assert.Equal(0, await NewWorker().RunOnceAsync());
+            await using (var scope = _host.Services.CreateAsyncScope())
+                Assert.Equal(0, await scope.ServiceProvider.GetRequiredService<CrmScheduledMessageService>().RecoverStuckAsync());
+            Assert.Equal(CrmScheduledMessageStatus.Sending, await StatusAsync(id));
+        }
+
+        _graph.Gate.SetResult();
+        Assert.Equal(1, await sending);
+        Assert.Equal(1, _graph.SendCount);
+        Assert.Equal(CrmScheduledMessageStatus.Sent, await StatusAsync(id));
+    }
+
+    /// <summary>
+    /// Tiến trình treo không gia hạn được quá ngưỡng: recovery đánh Failed; khi provider trả về muộn, lượt cũ
+    /// không ghi đè Failed thành Sent và không có lần gửi thứ hai.
+    /// </summary>
+    [Fact]
+    public async Task F5_ClaimLostWhileSending_StaysFailed_NoSecondSend()
+    {
+        var conv = await SeedConversationAsync();
+        var id = await SeedScheduledAsync(conv, CrmScheduledMessageStatus.Pending, _clock.UtcNow.AddMinutes(-1));
+        _graph.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _clock.FreezeTimers = true;
+
+        var sending = Task.Run(() => NewWorker().RunOnceAsync());
+        await WaitUntilAsync(() => _graph.SendCount == 1);
+        _clock.Advance(CrmScheduledMessageService.StuckSendingThreshold + TimeSpan.FromMinutes(1));
+        Assert.Equal(0, await NewWorker().RunOnceAsync());
+        Assert.Equal(CrmScheduledMessageStatus.Failed, await StatusAsync(id));
+
+        _clock.FreezeTimers = false;
+        _graph.Gate.SetResult();
+        await sending;
+        Assert.Equal(0, await NewWorker().RunOnceAsync());
+
+        Assert.Equal(1, _graph.SendCount);
+        await using var db = new AppDbContext(_options);
+        var row = await db.CrmScheduledMessages.SingleAsync(x => x.Id == id);
+        Assert.Equal(CrmScheduledMessageStatus.Failed, row.Status);
+        Assert.Equal(CrmScheduledMessageService.UnknownOutcomeError, row.Error);
+    }
+
+    private async Task<CrmScheduledMessageStatus> StatusAsync(Guid id)
+    {
+        await using var db = new AppDbContext(_options);
+        return (await db.CrmScheduledMessages.AsNoTracking().SingleAsync(x => x.Id == id)).Status;
+    }
+
+    private async Task<DateTime?> ClaimedAtAsync(Guid id)
+    {
+        await using var db = new AppDbContext(_options);
+        return (await db.CrmScheduledMessages.AsNoTracking().SingleAsync(x => x.Id == id)).ClaimedAtUtc;
+    }
+
+    private static Task WaitUntilAsync(Func<bool> condition) => WaitUntilAsync(() => Task.FromResult(condition()));
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (await condition()) return;
+            await Task.Delay(25);
+        }
+        Assert.Fail("Điều kiện chờ không đạt sau 5 giây");
+    }
+
+    /// <summary>Scope đầu tiên (bước recovery của lượt quét) ném lỗi, các scope sau bình thường.</summary>
+    private sealed class FailFirstScopeFactory(IServiceScopeFactory inner) : IServiceScopeFactory
+    {
+        public int Failures { get; private set; }
+
+        public IServiceScope CreateScope()
+        {
+            if (Failures == 0)
+            {
+                Failures++;
+                throw new InvalidOperationException("DB tạm thời không truy cập được");
+            }
+            return inner.CreateScope();
+        }
+    }
+
     // ── Inbox list: HasPendingScheduled ─────────────────────────────────────
     [Fact]
     public async Task InboxList_HasPendingScheduled_OnlyForConversationsWithPending()
@@ -436,12 +588,75 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
         return id;
     }
 
+    /// <summary>
+    /// Đồng hồ giả: thời gian ảo = giờ thật + offset. Timer (Task.Delay theo TimeProvider) chỉ chạy khi Advance
+    /// đưa thời gian ảo qua hạn của nó; FreezeTimers giả lập tiến trình treo không gia hạn được.
+    /// </summary>
     private sealed class TestClock : TimeProvider
     {
+        private readonly object _gate = new();
+        private readonly List<ManualTimer> _timers = [];
         private TimeSpan _offset;
         public DateTime UtcNow => GetUtcNow().UtcDateTime;
-        public void Advance(TimeSpan by) => _offset += by;
+        public bool FreezeTimers { get; set; }
+
+        public int PendingTimers
+        {
+            get { lock (_gate) return _timers.Count(t => t.DueAt is not null); }
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            List<ManualTimer> due;
+            lock (_gate)
+            {
+                _offset += by;
+                if (FreezeTimers) return;
+                var now = GetUtcNow();
+                due = _timers.Where(t => t.DueAt is { } at && at <= now).ToList();
+                foreach (var t in due) t.DueAt = null;
+            }
+            foreach (var t in due) t.Fire();
+        }
+
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + _offset;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, callback, state);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        private sealed class ManualTimer(TestClock clock, TimerCallback callback, object? state) : ITimer
+        {
+            public DateTimeOffset? DueAt { get; set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (clock._gate)
+                {
+                    clock._timers.Remove(this);
+                    if (dueTime == Timeout.InfiniteTimeSpan) { DueAt = null; return true; }
+                    DueAt = clock.GetUtcNow() + dueTime;
+                    clock._timers.Add(this);
+                }
+                return true;
+            }
+
+            public void Fire() => callback(state);
+
+            public void Dispose()
+            {
+                lock (clock._gate) clock._timers.Remove(this);
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     private sealed class FakeGraph : HttpMessageHandler
@@ -450,6 +665,8 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
         public int SendCount => Volatile.Read(ref _sendCount);
         public bool FailNext { get; set; }
         public TimeSpan SendDelay { get; set; }
+        /// <summary>Khi có: provider đứng chờ đến lúc test mở cổng (không nhận cancellation).</summary>
+        public TaskCompletionSource? Gate { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
@@ -459,6 +676,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
             {
                 var n = Interlocked.Increment(ref _sendCount);
                 if (SendDelay > TimeSpan.Zero) await Task.Delay(SendDelay, cancellationToken);
+                if (Gate is { } gate) await gate.Task;
                 if (FailNext)
                 {
                     FailNext = false;

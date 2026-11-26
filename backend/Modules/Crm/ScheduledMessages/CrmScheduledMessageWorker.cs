@@ -20,20 +20,7 @@ public class CrmScheduledMessageWorker(
     {
         if (!options.Value.Enabled) return;
 
-        try
-        {
-            using var scope = scopeFactory.CreateScope();
-            var recovered = await scope.ServiceProvider
-                .GetRequiredService<CrmScheduledMessageService>().RecoverStuckAsync(ct);
-            if (recovered > 0)
-                logger.LogWarning("CRM scheduled message: {Count} tin kẹt Sending → Failed (không rõ kết quả)", recovered);
-        }
-        catch (OperationCanceledException) { return; }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "CRM scheduled message: lỗi khi khôi phục tin kẹt");
-        }
-
+        // Lượt đầu chạy ngay khi khởi động nên tin kẹt từ lần chạy trước cũng được xử lý tại đây.
         var interval = TimeSpan.FromSeconds(Math.Max(1, options.Value.IntervalSeconds));
         while (!ct.IsCancellationRequested)
         {
@@ -54,9 +41,14 @@ public class CrmScheduledMessageWorker(
         }
     }
 
-    /// <summary>Một lượt quét. Mỗi tin dùng scope DI riêng; lỗi một tin không chặn tin kế.</summary>
+    /// <summary>
+    /// Một lượt quét: thu hồi claim quá hạn rồi xử lý lô Pending. Mỗi bước dùng scope DI riêng; lỗi thu hồi
+    /// chỉ được ghi log và thử lại ở lượt sau, lỗi một tin không chặn tin kế. Trả số tin Pending đã xử lý.
+    /// </summary>
     public async Task<int> RunOnceAsync(CancellationToken ct = default)
     {
+        await RecoverStuckAsync(ct);
+
         List<Guid> dueIds;
         using (var scope = scopeFactory.CreateScope())
         {
@@ -81,5 +73,22 @@ public class CrmScheduledMessageWorker(
         }
 
         return processed;
+    }
+
+    private async Task RecoverStuckAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var recovered = await scope.ServiceProvider
+                .GetRequiredService<CrmScheduledMessageService>().RecoverStuckAsync(ct);
+            if (recovered > 0)
+                logger.LogWarning("CRM scheduled message: {Count} tin kẹt Sending → Failed (không rõ kết quả)", recovered);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "CRM scheduled message: lỗi khi khôi phục tin kẹt");
+        }
     }
 }
