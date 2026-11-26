@@ -40,11 +40,20 @@ public class UsersService(UserManager<ApplicationUser> userManager)
         return user;
     }
 
+    /// <summary>
+    /// Tên hiển thị không bao giờ là email đầy đủ (decision efa09653). Chưa có cột FullName nên: UserName không
+    /// phải email thì dùng nguyên; là email thì chỉ giữ tối đa 4 ký tự đầu của phần trước @ kèm "…".
+    /// </summary>
     public static string ResolveDisplayName(ApplicationUser user)
     {
-        if (!string.IsNullOrWhiteSpace(user.UserName))
-            return user.UserName.Trim();
-        return user.Id.ToString("N");
+        var name = user.UserName?.Trim();
+        if (string.IsNullOrEmpty(name))
+            return user.Id.ToString("N");
+        var at = name.IndexOf('@');
+        if (at < 0)
+            return name;
+        var local = name[..at];
+        return local.Length == 0 ? user.Id.ToString("N") : local[..Math.Min(4, local.Length)] + "…";
     }
 
     public static bool IsActive(ApplicationUser user)

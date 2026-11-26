@@ -154,8 +154,11 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
         foreach (var forbidden in ForbiddenUserJsonKeys)
             Assert.False(item.TryGetProperty(forbidden, out _), $"Không được lộ {forbidden}");
 
-        // DisplayName = UserName; seed Identity dùng email làm UserName (giống IdentitySeeder).
-        Assert.Equal("sale@vni.test", item.GetProperty("displayName").GetString());
+        // Seed Identity dùng email làm UserName (giống IdentitySeeder): displayName chỉ còn phần đầu đã che,
+        // không lộ email dưới bất kỳ trường nào (decision efa09653, violation 4630c430).
+        Assert.Equal("sale…", item.GetProperty("displayName").GetString());
+        Assert.DoesNotContain("@", item.GetRawText());
+        Assert.DoesNotContain("vni.test", item.GetRawText());
         Assert.True(item.GetProperty("isActive").GetBoolean());
         var roles = item.GetProperty("roles").EnumerateArray().Select(x => x.GetString()).ToList();
         Assert.Contains("Reviewer", roles);
@@ -257,12 +260,12 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var data = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
         Assert.Equal(assigneeId, data.GetProperty("assignedUserId").GetGuid());
-        Assert.Equal("assignee@vni.test", data.GetProperty("assignedTo").GetString());
+        Assert.Equal("assi…", data.GetProperty("assignedTo").GetString());
 
         await using var db = new AppDbContext(_options);
         var row = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
         Assert.Equal(assigneeId, row.AssignedUserId);
-        Assert.Equal("assignee@vni.test", row.AssignedTo);
+        Assert.Equal("assi…", row.AssignedTo);
     }
 
     [Fact]
@@ -282,12 +285,12 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var data = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
         Assert.Equal(assigneeId, data.GetProperty("assignedUserId").GetGuid());
-        Assert.Equal("cmt-assignee@vni.test", data.GetProperty("assignedTo").GetString());
+        Assert.Equal("cmt-…", data.GetProperty("assignedTo").GetString());
 
         await using var db = new AppDbContext(_options);
         var row = await db.SocialComments.SingleAsync(x => x.Id == commentId);
         Assert.Equal(assigneeId, row.AssignedUserId);
-        Assert.Equal("cmt-assignee@vni.test", row.AssignedTo);
+        Assert.Equal("cmt-…", row.AssignedTo);
     }
 
     [Fact]
