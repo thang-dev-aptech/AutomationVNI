@@ -22,6 +22,14 @@ public class CrmOpportunityService(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    /// <summary>
+    /// Cơ hội chỉ được đọc/ghi khi chưa xoá VÀ khách hiện hành còn tồn tại, chưa xoá. Không có FK cơ hội–khách,
+    /// nên cơ hội của khách đã xoá (dữ liệu cũ) bị ẩn khỏi list/stats/pipeline/chi tiết và mọi lệnh ghi.
+    /// </summary>
+    private IQueryable<CrmOpportunityModel> LiveOpportunities =>
+        db.CrmOpportunities.Where(x =>
+            !x.IsDeleted && db.CrmCustomers.Any(c => c.Id == x.CrmCustomerId && !c.IsDeleted));
+
     public async Task<PagedResult<CrmOpportunityListItemResponse>> FilterAsync(
         CrmOpportunityFilterRequest request, CancellationToken ct = default)
     {
@@ -160,8 +168,8 @@ public class CrmOpportunityService(
 
     public async Task<CrmOpportunityDetailResponse?> GetAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await LiveOpportunities.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (entity is null) return null;
         var list = await HydrateListAsync([entity], ct);
         var item = list[0];
@@ -261,8 +269,8 @@ public class CrmOpportunityService(
     public async Task<CrmOpportunityDetailResponse?> UpdateAsync(
         Guid id, UpdateCrmOpportunityRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (entity is null) return null;
 
         if (request.ExpectedValue < 0)
@@ -290,8 +298,8 @@ public class CrmOpportunityService(
     public async Task<CrmOpportunityDetailResponse> MoveStageAsync(
         Guid id, MoveCrmOpportunityStageRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
 
         var stage = await RequireStageAsync(request.StageId, ct);
@@ -335,8 +343,8 @@ public class CrmOpportunityService(
     public async Task<CrmOpportunityDetailResponse> AssignAsync(
         Guid id, AssignCrmOpportunityRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
 
         entity.AssigneeUserId = request.AssigneeUserId;
@@ -354,8 +362,8 @@ public class CrmOpportunityService(
 
     public async Task AddWatcherAsync(Guid id, Guid userId, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
 
         var existing = await db.CrmOpportunityWatchers
@@ -379,8 +387,8 @@ public class CrmOpportunityService(
 
     public async Task RemoveWatcherAsync(Guid id, Guid userId, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
 
         var watcher = await db.CrmOpportunityWatchers
@@ -398,8 +406,8 @@ public class CrmOpportunityService(
 
     public async Task ArchiveAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
         entity.IsArchived = true;
         entity.LastActivityAtUtc = DateTime.UtcNow;
@@ -412,8 +420,8 @@ public class CrmOpportunityService(
 
     public async Task UnarchiveAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
         if (entity.Status == CrmOpportunityStatus.Open)
             await EnsureOpenUniqueAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
@@ -428,8 +436,8 @@ public class CrmOpportunityService(
 
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunities
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await LiveOpportunities
+            .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
         entity.IsDeleted = true;
         entity.DeletedAt = DateTime.UtcNow;
@@ -477,9 +485,9 @@ public class CrmOpportunityService(
             source = CrmOpportunitySource.Message;
             channelName = channel.PageName;
 
-            var existing = await db.CrmOpportunities.AsNoTracking()
+            var existing = await LiveOpportunities.AsNoTracking()
                 .FirstOrDefaultAsync(x =>
-                    !x.IsDeleted && !x.IsArchived
+                    !x.IsArchived
                     && x.Status == CrmOpportunityStatus.Open
                     && x.PageConversationId == conv.Id, ct);
             if (existing is not null)
@@ -515,9 +523,9 @@ public class CrmOpportunityService(
             source = CrmOpportunitySource.Comment;
             channelName = channel.PageName;
 
-            var existing = await db.CrmOpportunities.AsNoTracking()
+            var existing = await LiveOpportunities.AsNoTracking()
                 .FirstOrDefaultAsync(x =>
-                    !x.IsDeleted && !x.IsArchived
+                    !x.IsArchived
                     && x.Status == CrmOpportunityStatus.Open
                     && x.SocialCommentId == root.Id, ct);
             if (existing is not null)
@@ -572,17 +580,17 @@ public class CrmOpportunityService(
         CrmOpportunityModel? existing = null;
         if (parsed == "message")
         {
-            existing = await db.CrmOpportunities.AsNoTracking()
+            existing = await LiveOpportunities.AsNoTracking()
                 .FirstOrDefaultAsync(x =>
-                    !x.IsDeleted && !x.IsArchived
+                    !x.IsArchived
                     && x.Status == CrmOpportunityStatus.Open
                     && x.PageConversationId == id, ct);
         }
         else
         {
-            existing = await db.CrmOpportunities.AsNoTracking()
+            existing = await LiveOpportunities.AsNoTracking()
                 .FirstOrDefaultAsync(x =>
-                    !x.IsDeleted && !x.IsArchived
+                    !x.IsArchived
                     && x.Status == CrmOpportunityStatus.Open
                     && x.SocialCommentId == id, ct);
         }
@@ -621,8 +629,7 @@ public class CrmOpportunityService(
         CancellationToken ct,
         bool includeArchivedExplicit = false)
     {
-        IQueryable<CrmOpportunityModel> query = db.CrmOpportunities.AsNoTracking()
-            .Where(x => !x.IsDeleted);
+        IQueryable<CrmOpportunityModel> query = LiveOpportunities.AsNoTracking();
 
         if (request.StageId.HasValue)
             query = query.Where(x => x.StageId == request.StageId);

@@ -7,6 +7,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
@@ -75,6 +76,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<NotificationService>();
+                    services.AddScoped<CrmOpportunityService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });
@@ -340,6 +342,145 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
             Assert.Equal(0, await db.CrmCustomerReminders.CountAsync(x => x.CrmCustomerId == id));
             Assert.True(await db.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "HardDelete"));
         }
+    }
+
+    /// <summary>
+    /// CRM-005 — cơ hội chỉ phục vụ khi khách hiện hành còn tồn tại và chưa xoá. Khách xoá mềm hoặc dòng cũ trỏ
+    /// tới khách không còn: ẩn khỏi list/stats/pipeline/chi tiết/by-conversation, mọi lệnh ghi trả 404 và không
+    /// sửa dữ liệu. Không xoá lan (chính sách xoá hẳn cơ hội đang chờ chủ dữ liệu duyệt).
+    /// AC crm-profile-care-test, opp-data-authz-test; bug 1bcd8f02; violation 97e9ea78.
+    /// </summary>
+    [Fact]
+    public async Task DeletedOrMissingCustomer_OpportunitiesHiddenFromReadsAndWrites_DataUntouched()
+    {
+        var deletedCustomer = await CreateCustomerAsync("Khách sẽ xoá");
+        var control = await CreateCustomerAsync("Khách đối chứng");
+        var convDeleted = Guid.NewGuid();
+        var convOrphan = Guid.NewGuid();
+        var watcherUser = Guid.NewGuid();
+        Guid oppDeleted, oppOrphan, oppControl;
+        await using (var db = new AppDbContext(_options))
+        {
+            oppDeleted = SeedOpportunity(db, deletedCustomer, "Cơ hội khách xoá", convDeleted);
+            oppOrphan = SeedOpportunity(db, Guid.NewGuid(), "Cơ hội mồ côi cũ", convOrphan);
+            oppControl = SeedOpportunity(db, control, "Cơ hội đối chứng", null);
+            db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+            {
+                Id = Guid.NewGuid(), OpportunityId = oppDeleted, UserId = watcherUser, CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{deletedCustomer}"))
+        {
+            Authorize(del, "Admin");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        var hidden = new[] { oppDeleted, oppOrphan };
+
+        var list = await PostJsonAsync("/api/CrmOpportunity/filter", "Viewer", new { index = 1, size = 50, isArchived = (bool?)null });
+        var ids = list.GetProperty("data").GetProperty("items").EnumerateArray()
+            .Select(x => x.GetProperty("id").GetGuid()).ToList();
+        Assert.Equal([oppControl], ids);
+        Assert.Equal(1, list.GetProperty("data").GetProperty("total").GetInt32());
+
+        var stats = await PostJsonAsync("/api/CrmOpportunity/stats", "Viewer", new { });
+        Assert.Equal(1, stats.GetProperty("data").GetProperty("total").GetInt32());
+
+        var pipeline = await PostJsonAsync("/api/CrmOpportunity/pipeline", "Viewer", new { perStage = 50 });
+        var pipelineIds = pipeline.GetProperty("data").GetProperty("columns").EnumerateArray()
+            .SelectMany(c => c.GetProperty("items").EnumerateArray()).Select(x => x.GetProperty("id").GetGuid()).ToList();
+        Assert.Equal([oppControl], pipelineIds);
+
+        var stage = await PostJsonAsync($"/api/CrmOpportunity/pipeline/{CrmOpportunityStageIds.Moi}", "Viewer", new { index = 1, size = 50 });
+        Assert.Equal(1, stage.GetProperty("data").GetProperty("total").GetInt32());
+
+        var keyword = await PostJsonAsync("/api/CrmOpportunity/filter", "Viewer", new { index = 1, size = 50, keyword = "Cơ hội" });
+        Assert.Equal(1, keyword.GetProperty("data").GetProperty("total").GetInt32());
+
+        foreach (var (conv, _) in new[] { (convDeleted, oppDeleted), (convOrphan, oppOrphan) })
+        {
+            using var byConv = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmOpportunity/by-conversation/message/{conv}");
+            Authorize(byConv, "Viewer");
+            using var res = await _client.SendAsync(byConv);
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(JsonValueKind.Null, json.GetProperty("data").ValueKind);
+        }
+
+        foreach (var id in hidden)
+        {
+            var writes = new List<(HttpMethod Method, string Url, object? Body)>
+            {
+                (HttpMethod.Get, $"/api/CrmOpportunity/{id}", null),
+                (HttpMethod.Put, $"/api/CrmOpportunity/{id}", new { title = "sửa", expectedValue = 1 }),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/move-stage", new { stageId = CrmOpportunityStageIds.DuDieuKien }),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/assign", new { assigneeUserId = Guid.NewGuid() }),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/watchers/{Guid.NewGuid()}", null),
+                (HttpMethod.Delete, $"/api/CrmOpportunity/{id}/watchers/{watcherUser}", null),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/archive", null),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/unarchive", null),
+                (HttpMethod.Delete, $"/api/CrmOpportunity/{id}", null)
+            };
+            foreach (var (method, url, body) in writes)
+            {
+                using var req = new HttpRequestMessage(method, url);
+                if (body is not null) req.Content = JsonContent.Create(body);
+                Authorize(req, "Admin");
+                using var res = await _client.SendAsync(req);
+                Assert.True(res.StatusCode == HttpStatusCode.NotFound, $"{method} {url} → {(int)res.StatusCode}");
+            }
+        }
+
+        await using (var db = new AppDbContext(_options))
+        {
+            foreach (var id in hidden)
+            {
+                var row = await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == id);
+                Assert.False(row.IsDeleted);
+                Assert.False(row.IsArchived);
+                Assert.Equal(CrmOpportunityStageIds.Moi, row.StageId);
+                Assert.Null(row.UpdatedAt);
+                Assert.Null(row.AssigneeUserId);
+            }
+            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppDeleted && !x.IsDeleted));
+            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppDeleted));
+        }
+
+        using (var ok = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmOpportunity/{oppControl}"))
+        {
+            Authorize(ok, "Viewer");
+            using var res = await _client.SendAsync(ok);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+    }
+
+    private static Guid SeedOpportunity(AppDbContext db, Guid customerId, string title, Guid? conversationId)
+    {
+        var id = Guid.NewGuid();
+        db.CrmOpportunities.Add(new CrmOpportunityModel
+        {
+            Id = id,
+            CrmCustomerId = customerId,
+            Title = title,
+            StageId = CrmOpportunityStageIds.Moi,
+            Status = CrmOpportunityStatus.Open,
+            Source = conversationId is null ? CrmOpportunitySource.Manual : CrmOpportunitySource.Message,
+            PageConversationId = conversationId,
+            LastActivityAtUtc = DateTime.UtcNow,
+            CreatedAt = DateTime.UtcNow
+        });
+        return id;
+    }
+
+    private async Task<JsonElement> PostJsonAsync(string url, string role, object body)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
+        Authorize(req, role);
+        using var res = await _client.SendAsync(req);
+        Assert.True(res.StatusCode == HttpStatusCode.OK, $"{url} → {(int)res.StatusCode} {await res.Content.ReadAsStringAsync()}");
+        return await res.Content.ReadFromJsonAsync<JsonElement>();
     }
 
     [Fact]

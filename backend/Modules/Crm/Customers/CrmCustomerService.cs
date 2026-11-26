@@ -410,6 +410,9 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         if (keptCustomerId == sourceCustomerId)
             throw new InvalidOperationException("Không thể gộp khách với chính mình");
 
+        // Đọc và xác định chủ sở hữu ngay trong transaction; mọi lệnh chuyển đều kèm điều kiện chủ cũ.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
         var kept = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == keptCustomerId && !x.IsDeleted, ct)
                    ?? throw new KeyNotFoundException("Khách giữ lại không tồn tại");
         var source = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == sourceCustomerId && !x.IsDeleted, ct)
@@ -435,6 +438,12 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
             .Where(x => !x.IsDeleted && x.CrmCustomerId == sourceCustomerId)
             .Select(x => x.Id)
             .ToListAsync(ct);
+        // Mọi cơ hội còn lưu của khách nguồn (kể cả đã xoá mềm/lưu trữ/chốt) đi cùng ghi chú và nhắc việc
+        // gắn với chúng. Watcher giữ nguyên OpportunityId nên đi theo cơ hội.
+        var opportunityIds = await db.CrmOpportunities
+            .Where(x => x.CrmCustomerId == sourceCustomerId)
+            .Select(x => x.Id)
+            .ToListAsync(ct);
 
         var snapshot = new MergeSnapshot
         {
@@ -448,25 +457,30 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
             NoteIds = noteIds,
             ReminderIds = reminderIds,
             TagLinkIds = tagLinkIds,
-            PhoneSuggestionIds = suggestionIds
+            PhoneSuggestionIds = suggestionIds,
+            OpportunityIds = opportunityIds
         };
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-
         await db.CrmCustomerIdentities
-            .Where(x => identityIds.Contains(x.Id))
+            .Where(x => identityIds.Contains(x.Id) && x.CrmCustomerId == sourceCustomerId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.CrmCustomerId, keptCustomerId)
                 .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
 
         await db.CrmCustomerNotes
-            .Where(x => noteIds.Contains(x.Id))
+            .Where(x => noteIds.Contains(x.Id) && x.CrmCustomerId == sourceCustomerId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.CrmCustomerId, keptCustomerId)
                 .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
 
         await db.CrmCustomerReminders
-            .Where(x => reminderIds.Contains(x.Id))
+            .Where(x => reminderIds.Contains(x.Id) && x.CrmCustomerId == sourceCustomerId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.CrmCustomerId, keptCustomerId)
+                .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
+
+        await db.CrmOpportunities
+            .Where(x => opportunityIds.Contains(x.Id) && x.CrmCustomerId == sourceCustomerId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.CrmCustomerId, keptCustomerId)
                 .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
@@ -537,7 +551,8 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         db.CrmCustomerMergeRecords.Add(mergeRecord);
 
         await db.SaveChangesAsync(ct);
-        await AddLogAsync(keptCustomerId, "Merge", mergeRecord.SnapshotJson, ct);
+        // Nhật ký hành động chỉ giữ id và số lượng; snapshot cá nhân nằm riêng ở bản ghi gộp để tách.
+        await AddLogAsync(keptCustomerId, "Merge", MergeLogPayload(mergeRecord.Id, snapshot), ct);
         await tx.CommitAsync(ct);
 
         return new CrmCustomerMergeResult
@@ -560,6 +575,27 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
                        ?? throw new InvalidOperationException("Snapshot gộp không hợp lệ");
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // Chỉ hoàn tác những gì vẫn thuộc khách giữ lại (hoặc còn ở khách nguồn). Dữ liệu đã sang khách thứ ba
+        // (gộp chồng) thì tách sẽ làm lệch cây liên kết: từ chối toàn bộ, không ghi một phần.
+        var keptId = record.KeptCustomerId;
+        var sourceId = snapshot.SourceCustomerId;
+        var movedElsewhere =
+            await db.CrmCustomerIdentities.AnyAsync(x => snapshot.IdentityIds.Contains(x.Id)
+                && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct)
+            || await db.CrmCustomerNotes.AnyAsync(x => snapshot.NoteIds.Contains(x.Id)
+                && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct)
+            || await db.CrmCustomerReminders.AnyAsync(x => snapshot.ReminderIds.Contains(x.Id)
+                && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct)
+            || await db.CrmCustomerTagLinks.AnyAsync(x => snapshot.TagLinkIds.Contains(x.Id)
+                && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct)
+            || await db.CrmCustomerPhoneSuggestions.AnyAsync(x => snapshot.PhoneSuggestionIds.Contains(x.Id)
+                && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct)
+            || await db.CrmOpportunities.AnyAsync(x => snapshot.OpportunityIds.Contains(x.Id)
+                && x.CrmCustomerId != keptId && x.CrmCustomerId != sourceId, ct);
+        if (movedElsewhere)
+            throw new InvalidOperationException(
+                "Không thể tách: dữ liệu của lần gộp này đã được gộp tiếp sang khách khác. Hãy tách lần gộp sau trước.");
 
         var source = await db.CrmCustomers
             .FirstOrDefaultAsync(x => x.Id == snapshot.SourceCustomerId, ct);
@@ -625,11 +661,18 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
                 .SetProperty(x => x.UpdatedAt, DateTime.UtcNow)
                 .SetProperty(x => x.IsDeleted, false), ct);
 
+        // Cơ hội: trả về khách nguồn nhưng KHÔNG hồi sinh cơ hội đã bị xoá sau khi gộp.
+        await db.CrmOpportunities
+            .Where(x => snapshot.OpportunityIds.Contains(x.Id))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.CrmCustomerId, sourceId)
+                .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
+
         record.IsUndone = true;
         record.UpdatedAt = DateTime.UtcNow;
         record.UpdatedBy = userContext.GetCurrentUserName();
         await db.SaveChangesAsync(ct);
-        await AddLogAsync(record.KeptCustomerId, "Split", record.SnapshotJson, ct);
+        await AddLogAsync(record.KeptCustomerId, "Split", MergeLogPayload(record.Id, snapshot), ct);
         await tx.CommitAsync(ct);
     }
 
@@ -716,6 +759,19 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
     private static string NormalizeName(string name)
         => string.Join(' ', name.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
+    private static string MergeLogPayload(Guid mergeRecordId, MergeSnapshot snapshot)
+        => JsonSerializer.Serialize(new
+        {
+            mergeRecordId,
+            sourceCustomerId = snapshot.SourceCustomerId,
+            identities = snapshot.IdentityIds.Count,
+            notes = snapshot.NoteIds.Count,
+            reminders = snapshot.ReminderIds.Count,
+            tagLinks = snapshot.TagLinkIds.Count,
+            phoneSuggestions = snapshot.PhoneSuggestionIds.Count,
+            opportunities = snapshot.OpportunityIds.Count
+        }, JsonOpts);
+
     private sealed class MergeSnapshot
     {
         public Guid SourceCustomerId { get; set; }
@@ -729,5 +785,7 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         public List<Guid> ReminderIds { get; set; } = [];
         public List<Guid> TagLinkIds { get; set; } = [];
         public List<Guid> PhoneSuggestionIds { get; set; } = [];
+        /// <summary>Thiếu trong snapshot cũ (trước CRM-005) → rỗng: tách bản ghi cũ không đụng cơ hội.</summary>
+        public List<Guid> OpportunityIds { get; set; } = [];
     }
 }
