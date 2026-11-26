@@ -238,6 +238,40 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         Assert.Equal(5, all.Count);
     }
 
+    /// <summary>CRM-011 (inbox-list-paging-test): offset an toàn, trang vượt Total rỗng, Index/Size/Total giữ nguyên shape.</summary>
+    [Fact]
+    public async Task Filter_PageBeyondTotal_AndHugeIndex_ReturnEmptyItemsWithTotal()
+    {
+        var page = await SeedChannelAsync("Beyond Page");
+        for (var i = 0; i < 3; i++)
+            await SeedConversationAsync(page, $"B{i}", lastCustomer: DateTime.UtcNow.AddMinutes(-i));
+        await SeedCommentAsync(page, "cmt", commentedAt: DateTime.UtcNow.AddMinutes(-10));
+
+        foreach (var index in new[] { 3, 99, int.MaxValue })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/CrmInbox/filter")
+            {
+                Content = JsonContent.Create(new { socialChannelId = page, index, size = 2 })
+            };
+            Authorize(request, "Reviewer");
+            using var response = await _client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var data = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+            Assert.Equal(4, data.GetProperty("total").GetInt32());
+            Assert.Equal(index, data.GetProperty("index").GetInt32());
+            Assert.Equal(2, data.GetProperty("size").GetInt32());
+            Assert.Empty(data.GetProperty("items").EnumerateArray());
+        }
+
+        // Trang cuối (index 2) vẫn còn 2 phần tử, không trùng trang 1.
+        var first = (await FilterAsync(new { socialChannelId = page, index = 1, size = 2 }))
+            .Select(x => x.GetProperty("id").GetGuid()).ToList();
+        var last = (await FilterAsync(new { socialChannelId = page, index = 2, size = 2 }))
+            .Select(x => x.GetProperty("id").GetGuid()).ToList();
+        Assert.Equal(2, last.Count);
+        Assert.Empty(first.Intersect(last));
+    }
+
     [Fact]
     public async Task MessageDetail_ReturnsCanReplyAndReplyEndpoint()
     {
