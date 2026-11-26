@@ -116,18 +116,23 @@ const InboxDetailBody = ({
   const effectiveIsReadOnly = isReadOnly !== undefined ? isReadOnly : auth.isReadOnly
   const canSuggestAi = effectiveCanCare && !effectiveIsReadOnly
 
-  // Load scheduled messages for message conversation
+  // Load scheduled messages for message conversation. Chỉ nhận phản hồi của lần tải mới nhất: lần tải lúc mở
+  // và lần tải lại sau lệnh ghi có thể về không theo thứ tự.
+  const scheduleReqRef = useRef(0)
   const loadScheduledMessages = useCallback(async () => {
+    const req = ++scheduleReqRef.current
     if (!item?.id || item.kind !== 1 || effectiveIsReadOnly) {
       setScheduledMessages([])
       return
     }
+    let list = []
     try {
-      const list = await scheduledMessageApi.listByConversation(item.id)
-      setScheduledMessages(Array.isArray(list) ? list : [])
+      const data = await scheduledMessageApi.listByConversation(item.id)
+      list = Array.isArray(data) ? data : []
     } catch {
-      setScheduledMessages([])
+      list = []
     }
+    if (req === scheduleReqRef.current && mountedRef.current) setScheduledMessages(list)
   }, [item?.id, item?.kind, effectiveIsReadOnly])
 
   useEffect(() => {

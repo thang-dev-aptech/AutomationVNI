@@ -567,6 +567,35 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       expect(await screen.findByTestId('scheduled-item-s-1')).toBeInTheDocument()
     })
 
+    it('A → B → A: lần tải hẹn lúc mở lại về muộn hơn lần tải sau lệnh ghi thì không đè danh sách mới', async () => {
+      const created = deferred()
+      vi.spyOn(scheduledMessageApi, 'create').mockReturnValue(created.promise)
+      const reopenLoad = deferred()
+      const saved = [{ id: 's-1', status: 1, text: 'hẹn cho A', scheduledAtUtc: new Date().toISOString() }]
+      let callsForA = 0
+      scheduledMessageApi.listByConversation.mockImplementation((id) => {
+        if (id !== 'aaaa') return Promise.resolve([])
+        callsForA += 1
+        if (callsForA === 1) return Promise.resolve([])
+        if (callsForA === 2) return reopenLoad.promise
+        return Promise.resolve(saved)
+      })
+      renderInbox()
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      fireEvent.change(screen.getByTestId('reply-input'), { target: { value: 'hẹn cho A' } })
+      fireEvent.click(screen.getByTestId('btn-schedule-send'))
+      fireEvent.click(screen.getByTestId('btn-confirm-schedule'))
+      select('bbbb')
+      expect(await screen.findByText('nội dung bbbb')).toBeInTheDocument()
+      select('aaaa')
+      expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
+      await settle(() => created.resolve({}))
+      expect(await screen.findByTestId('scheduled-item-s-1')).toBeInTheDocument()
+      await settle(() => reopenLoad.resolve([]))
+      expect(screen.getByTestId('scheduled-item-s-1')).toBeInTheDocument()
+      expect(callsForA).toBe(3)
+    })
+
     it('A → B → A trong lúc tạo cơ hội cho A: A hiện "Xem cơ hội" theo dữ liệu máy chủ', async () => {
       const opp = deferred()
       vi.spyOn(opportunityApi, 'fromConversation').mockReturnValue(opp.promise)
