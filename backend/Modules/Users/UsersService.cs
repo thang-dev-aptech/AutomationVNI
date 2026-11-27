@@ -34,8 +34,9 @@ public class UsersService(UserManager<ApplicationUser> userManager)
 
     public async Task<ApplicationUser?> FindActiveByIdAsync(Guid userId, CancellationToken ct = default)
     {
-        ct.ThrowIfCancellationRequested();
-        var user = await userManager.FindByIdAsync(userId.ToString());
+        // Đọc thẳng từ DB, không dùng FindByIdAsync: bản EF đang theo dõi trong scope có thể giữ LockoutEnd cũ
+        // nên người vừa bị khoá vẫn được coi là đang hoạt động.
+        var user = await userManager.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null || !IsActive(user)) return null;
         return user;
     }

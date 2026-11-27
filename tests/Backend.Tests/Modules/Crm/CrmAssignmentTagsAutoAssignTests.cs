@@ -305,6 +305,39 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AutoAssign_UserLockedAfterFirstAssign_SameScopeSkipsLockedUser()
+    {
+        // Cùng một scope: gán c1 cho A, rồi A bị khoá; các lượt sau không được chọn A dù EF đã theo dõi A
+        // với LockoutEnd cũ. Violation 0353c442 (CRM-AUDIT-REVIEW-e1feb85-crm-assignment-test).
+        var userA = await SeedUserAsync("lockA@vni.test", "Reviewer");
+        var userB = await SeedUserAsync("lockB@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [userA, userB]);
+        var c1 = await SeedConversationAsync(assignedUserId: null);
+        var c2 = await SeedConversationAsync(assignedUserId: null);
+        var c3 = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var svc = scope.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        Assert.True(await svc.TryAssignNewConversationAsync(c1));
+
+        await using (var lockDb = new AppDbContext(_options))
+        {
+            var a = await lockDb.Users.SingleAsync(u => u.Id == userA);
+            a.LockoutEnabled = true;
+            a.LockoutEnd = DateTimeOffset.UtcNow.AddDays(7);
+            await lockDb.SaveChangesAsync();
+        }
+
+        Assert.True(await svc.TryAssignNewConversationAsync(c2));
+        Assert.True(await svc.TryAssignNewConversationAsync(c3));
+
+        await using var db = new AppDbContext(_options);
+        Assert.Equal(userA, (await db.PageConversations.SingleAsync(x => x.Id == c1)).AssignedUserId);
+        Assert.Equal(userB, (await db.PageConversations.SingleAsync(x => x.Id == c2)).AssignedUserId);
+        Assert.Equal(userB, (await db.PageConversations.SingleAsync(x => x.Id == c3)).AssignedUserId);
+    }
+
+    [Fact]
     public async Task AutoAssign_ScopeReadSettingsBeforeDisable_DoesNotAssign()
     {
         var userA = await SeedUserAsync("offA@vni.test", "Reviewer");
