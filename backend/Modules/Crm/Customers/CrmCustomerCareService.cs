@@ -85,7 +85,7 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
     }
 
     /// <summary>
-    /// Xoá mềm khách cùng mọi cơ hội chưa xoá của khách và người theo dõi các cơ hội đó, trong một transaction
+    /// Xoá mềm khách cùng mọi cơ hội chưa xoá của khách, người theo dõi các cơ hội đó và identity của khách, trong một transaction
     /// (quyết định PCS: cơ hội không được sống lâu hơn khách). Audit chỉ ghi ID và số lượng.
     /// </summary>
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
@@ -122,7 +122,16 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
                     .SetProperty(x => x.UpdatedAt, now), ct);
         }
 
-        customers.StageLog(id, "SoftDelete", DeletePayload(id, opportunityIds, watchers));
+        // Identity của khách đã xoá không được tiếp tục liên kết tin nhắn/bình luận mới về khách này: xoá mềm để
+        // EnsureLinkedAsync tạo khách mới cho người đó (unique index identity lọc IsDeleted = 0).
+        var identities = await db.CrmCustomerIdentities
+            .Where(x => x.CrmCustomerId == id && !x.IsDeleted)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.IsDeleted, true)
+                .SetProperty(x => x.DeletedAt, now)
+                .SetProperty(x => x.DeletedBy, actor), ct);
+
+        customers.StageLog(id, "SoftDelete", DeletePayload(id, opportunityIds, watchers, identities));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
@@ -152,7 +161,7 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
                 .ExecuteDeleteAsync(ct);
         }
 
-        await db.CrmCustomerIdentities.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
+        var identities = await db.CrmCustomerIdentities.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
         await db.CrmCustomerNotes.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
         await db.CrmCustomerReminders.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
         await db.CrmCustomerTagLinks.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
@@ -163,18 +172,20 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
             .ExecuteDeleteAsync(ct);
         db.CrmCustomers.Remove(entity);
         // Log sau khi xoá khách: gắn CrmCustomerId = null, payload chỉ giữ ID và số lượng.
-        customers.StageLog(null, "HardDelete", DeletePayload(id, opportunityIds, watchers));
+        customers.StageLog(null, "HardDelete", DeletePayload(id, opportunityIds, watchers, identities));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
 
-    private static string DeletePayload(Guid customerId, IReadOnlyList<Guid> opportunityIds, int watchers)
+    private static string DeletePayload(
+        Guid customerId, IReadOnlyList<Guid> opportunityIds, int watchers, int identities)
         => System.Text.Json.JsonSerializer.Serialize(new
         {
             customerId,
             opportunityIds,
             opportunityCount = opportunityIds.Count,
-            watcherCount = watchers
+            watcherCount = watchers,
+            identityCount = identities
         });
 
     public async Task<IReadOnlyList<CrmCustomerNoteResponse>> ListNotesAsync(

@@ -520,6 +520,59 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
     }
 
     /// <summary>
+    /// Review CRM-FOLLOWUP-REVIEW-42179a9-customer-delete-cascade-test: sau khi xoá mềm khách đã có cơ hội từ hội
+    /// thoại, tạo lại cơ hội từ chính hội thoại đó qua API phải thành công và gắn vào một khách mới (identity của
+    /// khách đã xoá bị xoá mềm theo), không trả 404 vì identity cũ còn trỏ tới khách đã xoá.
+    /// </summary>
+    [Fact]
+    public async Task SoftDeleteCustomer_ThenFromConversation_CreatesOpportunityForNewCustomer()
+    {
+        Guid conv;
+        await using (var db = new AppDbContext(_options))
+        {
+            var channelId = Guid.NewGuid();
+            db.SocialChannels.Add(new SocialChannelModel
+            {
+                Id = channelId, Platform = SocialPlatform.Facebook, ChannelType = SocialChannelType.Page,
+                PageName = "Page xoá", ExternalPageId = $"ext-{channelId:N}", AccessToken = "tok", IsActive = true,
+                CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            conv = Guid.NewGuid();
+            db.PageConversations.Add(new PageConversationModel
+            {
+                Id = conv, SocialChannelId = channelId, ExternalConversationId = $"t_{conv:N}",
+                ParticipantExternalId = $"psid-{conv:N}", ParticipantName = "Khách Hoa", InboxStatus = MessageInboxStatus.New,
+                LastCustomerMessageAt = DateTime.UtcNow, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var first = await PostJsonAsync("/api/CrmOpportunity/from-conversation", "Admin", new { kind = "message", id = conv, title = "Lần 1" });
+        var firstCustomer = first.GetProperty("data").GetProperty("crmCustomerId").GetGuid();
+        var firstOpp = first.GetProperty("data").GetProperty("id").GetGuid();
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{firstCustomer}"))
+        {
+            Authorize(del, "Admin");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        var second = await PostJsonAsync("/api/CrmOpportunity/from-conversation", "Admin", new { kind = "message", id = conv, title = "Lần 2" });
+        var secondCustomer = second.GetProperty("data").GetProperty("crmCustomerId").GetGuid();
+        Assert.NotEqual(firstCustomer, secondCustomer);
+        Assert.NotEqual(firstOpp, second.GetProperty("data").GetProperty("id").GetGuid());
+
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.True((await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == firstOpp)).IsDeleted);
+            Assert.False(await db.CrmCustomerIdentities.AnyAsync(x => x.CrmCustomerId == firstCustomer && !x.IsDeleted));
+            Assert.True(await db.CrmCustomerIdentities.AnyAsync(x => x.CrmCustomerId == secondCustomer && !x.IsDeleted));
+            Assert.False((await db.CrmCustomers.AsNoTracking().SingleAsync(x => x.Id == secondCustomer)).IsDeleted);
+        }
+    }
+
+    /// <summary>
     /// Blocker 9abd7db1 — xoá hẳn khách xoá vật lý mọi cơ hội của khách (kể cả đã xoá mềm) và watcher của chúng;
     /// cơ hội/watcher của khách khác giữ nguyên; log HardDelete chỉ ID + số lượng.
     /// </summary>
