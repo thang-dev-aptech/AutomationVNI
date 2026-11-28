@@ -669,6 +669,10 @@ export const InboxFeature = () => {
   // Lệnh ghi nhận target do component đang hiển thị truyền vào, không đọc lại selectedItem sau
   // await. Chỉ gửi khi target vẫn là hội thoại đang chọn; sau khi đã gửi, kết quả chỉ cập nhật
   // hội thoại đó.
+  // Lệnh ghi xong sau await thì bộ lọc có thể đã đổi: làm mới bằng loadList mới nhất, không dùng
+  // bản đóng trên bộ lọc cũ của lần render tạo handler (bug 0c7ff9c5).
+  const refreshListInBackground = () => loadListRef.current?.(true)
+
   const assertActive = (target) => {
     if (!target?.id || conversationKey(target) !== activeKeyRef.current) {
       throw new Error('Hội thoại đã thay đổi, thao tác chưa được thực hiện')
@@ -693,7 +697,7 @@ export const InboxFeature = () => {
     }
     readTimestampsRef.current.set(conversationKey(target), activityMs(target))
     await loadDetail(target)
-    await loadList(true)
+    await refreshListInBackground()
   }
 
   const handleAddNote = async (note, target) => {
@@ -714,7 +718,7 @@ export const InboxFeature = () => {
       await inboxApi.setCommentStatus(target.id, status)
     }
     patchSelected(target, { status })
-    await loadList(true)
+    await refreshListInBackground()
     await loadDetail(target)
   }
 
@@ -727,7 +731,7 @@ export const InboxFeature = () => {
       await inboxApi.assignComment(target.id, payload)
     }
     patchSelected(target, payload)
-    await loadList(true)
+    await refreshListInBackground()
     await loadDetail(target)
   }
 
@@ -735,14 +739,14 @@ export const InboxFeature = () => {
     assertActive(target)
     await inboxApi.attachTag(tagId, target.kind === 1 ? 1 : 2, target.id)
     await loadDetail(target)
-    await loadList(true)
+    await refreshListInBackground()
   }
 
   const handleDetachTag = async (tagId, target) => {
     assertActive(target)
     await inboxApi.detachTag(tagId, target.kind === 1 ? 1 : 2, target.id)
     await loadDetail(target)
-    await loadList(true)
+    await refreshListInBackground()
   }
 
   const handleNavigateCustomer = (target) => {

@@ -424,6 +424,36 @@ describe('AC e68ba436 & AC 34bde757 — CrmApp Inbox Layout & Paging', () => {
     }
     const listIds = () => screen.getAllByTestId(/^conv-item-/).map((el) => el.getAttribute('data-testid').replace('conv-item-', ''))
 
+    it('Bug 0c7ff9c5: thao tác xong sau khi đổi bộ lọc -> làm mới nền dùng bộ lọc mới, không ghép trang 1 của bộ lọc cũ', async () => {
+      const status = deferred()
+      const filterSpy = vi.spyOn(inboxApi, 'filter').mockImplementation(async (req) => {
+        if (req.keyword === 'moi') return { items: createMockItems(101, 5), total: 5 }
+        return { items: createMockItems(1, 5), total: 5 }
+      })
+      vi.spyOn(inboxApi, 'getMessage').mockImplementation(async (id) => ({
+        kind: 1,
+        conversation: { ...createMockItems(1, 1)[0], id, messages: [], isReplyWindowOpen: true },
+        tags: [],
+      }))
+      const statusSpy = vi.spyOn(inboxApi, 'setMessageStatus').mockImplementation(() => status.promise)
+      render(<MemoryRouter><InboxFeature /></MemoryRouter>)
+      await waitFor(() => expect(screen.getByTestId('select-change-status')).toBeInTheDocument())
+
+      fireEvent.change(screen.getByTestId('select-change-status'), { target: { value: '2' } })
+      await waitFor(() => expect(statusSpy).toHaveBeenCalled())
+
+      fireEvent.change(screen.getByTestId('inbox-search-input'), { target: { value: 'moi' } })
+      fireEvent.click(screen.getByTestId('btn-search-inbox'))
+      await waitFor(() => expect(screen.getByTestId('conv-item-item-101')).toBeInTheDocument())
+
+      filterSpy.mockClear()
+      await act(async () => { status.resolve({}) })
+      await waitFor(() => expect(filterSpy).toHaveBeenCalled())
+
+      for (const [req] of filterSpy.mock.calls) expect(req.keyword).toBe('moi')
+      expect(listIds().filter((id) => !id.startsWith('item-10'))).toEqual([])
+    })
+
     it('N1: sau khi đổi bộ lọc, "Tải thêm" gọi index=2 (không phải trang kế của bộ lọc cũ)', async () => {
       const filterSpy = vi.spyOn(inboxApi, 'filter').mockImplementation(async (req) => {
         if (req.keyword === 'moi') return { items: createMockItems(101, 30), total: 75 }
