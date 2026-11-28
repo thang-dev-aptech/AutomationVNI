@@ -347,7 +347,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
     /// <summary>
     /// CRM-005 — cơ hội chỉ phục vụ khi khách hiện hành còn tồn tại và chưa xoá. Khách xoá mềm hoặc dòng cũ trỏ
     /// tới khách không còn: ẩn khỏi list/stats/pipeline/chi tiết/by-conversation, mọi lệnh ghi trả 404 và không
-    /// sửa dữ liệu. Không xoá lan (chính sách xoá hẳn cơ hội đang chờ chủ dữ liệu duyệt).
+    /// sửa dữ liệu.
     /// AC crm-profile-care-test, opp-data-authz-test; bug 1bcd8f02; violation 97e9ea78.
     /// </summary>
     [Fact]
@@ -435,16 +435,20 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
 
         await using (var db = new AppDbContext(_options))
         {
-            foreach (var id in hidden)
-            {
-                var row = await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == id);
-                Assert.False(row.IsDeleted);
-                Assert.False(row.IsArchived);
-                Assert.Equal(CrmOpportunityStageIds.Moi, row.StageId);
-                Assert.Null(row.UpdatedAt);
-                Assert.Null(row.AssigneeUserId);
-            }
-            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppDeleted && !x.IsDeleted));
+            // Dòng mồ côi cũ (khách không còn) không bị lệnh ghi nào sửa.
+            var orphan = await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == oppOrphan);
+            Assert.False(orphan.IsDeleted);
+            Assert.False(orphan.IsArchived);
+            Assert.Equal(CrmOpportunityStageIds.Moi, orphan.StageId);
+            Assert.Null(orphan.UpdatedAt);
+            Assert.Null(orphan.AssigneeUserId);
+            // Cơ hội của khách vừa xoá mềm bị xoá mềm theo (quyết định PCS), lệnh ghi sau đó không đổi gì thêm.
+            var deleted = await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == oppDeleted);
+            Assert.True(deleted.IsDeleted);
+            Assert.False(deleted.IsArchived);
+            Assert.Equal(CrmOpportunityStageIds.Moi, deleted.StageId);
+            Assert.Null(deleted.AssigneeUserId);
+            Assert.Equal(0, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppDeleted && !x.IsDeleted));
             Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppDeleted));
         }
 
@@ -453,6 +457,116 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
             Authorize(ok, "Viewer");
             using var res = await _client.SendAsync(ok);
             Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+    }
+
+    /// <summary>
+    /// Blocker 9abd7db1 — xoá mềm khách xoá mềm theo mọi cơ hội (Open/Won/Lost) và watcher của khách trong cùng
+    /// transaction; khách khác giữ nguyên; hội thoại được giải phóng để tạo cơ hội Open mới; audit chỉ ID + số lượng.
+    /// </summary>
+    [Fact]
+    public async Task SoftDeleteCustomer_CascadesOpportunitiesAndWatchers_OnlyForThatCustomer()
+    {
+        var customer = await CreateCustomerAsync("Khách xoá mềm Lan");
+        var control = await CreateCustomerAsync("Khách đối chứng");
+        var conv = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        Guid oppOpen, oppWon, oppControl;
+        await using (var db = new AppDbContext(_options))
+        {
+            oppOpen = SeedOpportunity(db, customer, "Open", conv);
+            oppWon = SeedOpportunity(db, customer, "Won", null);
+            oppControl = SeedOpportunity(db, control, "Đối chứng", null);
+            await db.SaveChangesAsync();
+            var won = await db.CrmOpportunities.SingleAsync(x => x.Id == oppWon);
+            won.Status = CrmOpportunityStatus.Won;
+            won.StageId = CrmOpportunityStageIds.DaMua;
+            foreach (var opp in new[] { oppOpen, oppWon, oppControl })
+                db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+                {
+                    Id = Guid.NewGuid(), OpportunityId = opp, UserId = user, CreatedAt = DateTime.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{customer}"))
+        {
+            Authorize(del, "ContentManager");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.All(await db.CrmOpportunities.AsNoTracking()
+                    .Where(x => x.Id == oppOpen || x.Id == oppWon).ToListAsync(),
+                o => { Assert.True(o.IsDeleted); Assert.NotNull(o.DeletedAt); });
+            Assert.Equal(0, await db.CrmOpportunityWatchers.CountAsync(x =>
+                (x.OpportunityId == oppOpen || x.OpportunityId == oppWon) && !x.IsDeleted));
+            Assert.False((await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == oppControl)).IsDeleted);
+            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppControl && !x.IsDeleted));
+
+            var log = await db.CrmCustomerActionLogs.AsNoTracking()
+                .SingleAsync(x => x.CrmCustomerId == customer && x.ActionType == "SoftDelete");
+            Assert.Contains(oppOpen.ToString(), log.PayloadJson);
+            Assert.Contains("\"opportunityCount\":2", log.PayloadJson);
+            Assert.Contains("\"watcherCount\":2", log.PayloadJson);
+            Assert.DoesNotContain("Lan", log.PayloadJson);
+
+            // Hội thoại đã được giải phóng: thêm một cơ hội Open mới cho cùng hội thoại không vướng unique index.
+            SeedOpportunity(db, control, "Cơ hội mới cùng hội thoại", conv);
+            await db.SaveChangesAsync();
+        }
+    }
+
+    /// <summary>
+    /// Blocker 9abd7db1 — xoá hẳn khách xoá vật lý mọi cơ hội của khách (kể cả đã xoá mềm) và watcher của chúng;
+    /// cơ hội/watcher của khách khác giữ nguyên; log HardDelete chỉ ID + số lượng.
+    /// </summary>
+    [Fact]
+    public async Task HardDeleteCustomer_RemovesOpportunitiesAndWatchers_OnlyForThatCustomer()
+    {
+        var customer = await CreateCustomerAsync("Khách xoá hẳn Minh");
+        var control = await CreateCustomerAsync("Khách đối chứng 2");
+        var user = Guid.NewGuid();
+        Guid oppLive, oppSoftDeleted, oppControl;
+        await using (var db = new AppDbContext(_options))
+        {
+            oppLive = SeedOpportunity(db, customer, "Live", Guid.NewGuid());
+            oppSoftDeleted = SeedOpportunity(db, customer, "Đã xoá mềm", null);
+            oppControl = SeedOpportunity(db, control, "Đối chứng", null);
+            await db.SaveChangesAsync();
+            (await db.CrmOpportunities.SingleAsync(x => x.Id == oppSoftDeleted)).IsDeleted = true;
+            foreach (var opp in new[] { oppLive, oppSoftDeleted, oppControl })
+                db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+                {
+                    Id = Guid.NewGuid(), OpportunityId = opp, UserId = user, CreatedAt = DateTime.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{customer}/hard"))
+        {
+            Authorize(del, "Admin");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.False(await db.CrmCustomers.AnyAsync(x => x.Id == customer));
+            Assert.False(await db.CrmOpportunities.AnyAsync(x => x.CrmCustomerId == customer));
+            Assert.False(await db.CrmOpportunityWatchers.AnyAsync(x =>
+                x.OpportunityId == oppLive || x.OpportunityId == oppSoftDeleted));
+            Assert.True(await db.CrmOpportunities.AnyAsync(x => x.Id == oppControl && !x.IsDeleted));
+            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppControl));
+
+            var log = await db.CrmCustomerActionLogs.AsNoTracking()
+                .SingleAsync(x => x.CrmCustomerId == null && x.ActionType == "HardDelete");
+            Assert.Contains(customer.ToString(), log.PayloadJson);
+            Assert.Contains("\"opportunityCount\":2", log.PayloadJson);
+            Assert.Contains("\"watcherCount\":2", log.PayloadJson);
+            Assert.DoesNotContain("Minh", log.PayloadJson);
         }
     }
 
