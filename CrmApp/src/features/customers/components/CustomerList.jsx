@@ -386,10 +386,8 @@ export const CustomerList = ({ onSelectCustomer }) => {
       <CsvImportModal
         isOpen={importModalOpen}
         onClose={() => setImportModalOpen(false)}
-        onSuccess={() => {
-          setImportModalOpen(false)
-          loadCustomers(1, appliedKeyword)
-        }}
+        // Giữ modal mở để người dùng đọc tóm tắt kết quả nhập; chỉ tải lại danh sách ở nền.
+        onSuccess={() => loadCustomers(1, appliedKeyword)}
       />
 
       <MergeModal

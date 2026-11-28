@@ -39,6 +39,41 @@ describe('CRM-007 — phân trang khách và bộ chọn Page', () => {
       }
     })
 
+  describe('Bug 4b314552 — nhập CSV giữ tóm tắt kết quả trong modal', () => {
+    it('xác nhận nhập xong: modal vẫn mở, hiện số đã tạo/bỏ qua/không hợp lệ, danh sách tải lại; Đóng mới đóng', async () => {
+      const filterSpy = vi.spyOn(customerApi, 'filter').mockResolvedValue({ items: makeCustomers(2), total: 2, index: 1, size: 50 })
+      vi.spyOn(customerApi, 'importPreview').mockResolvedValue({
+        totalRows: 4, createCount: 2, duplicatePhoneCount: 1, invalidCount: 1, rows: [],
+      })
+      vi.spyOn(customerApi, 'importCommit').mockResolvedValue({
+        created: 2, skippedDuplicatePhone: 1, invalid: 1, createdCustomerIds: [],
+      })
+
+      render(
+        <MemoryRouter>
+          <CustomerList onSelectCustomer={vi.fn()} />
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(filterSpy).toHaveBeenCalled())
+
+      fireEvent.click(screen.getByTestId('btn-import-csv'))
+      const file = new File(['name\nA'], 'khach.csv', { type: 'text/csv' })
+      fireEvent.change(screen.getByTestId('csv-file-input'), { target: { files: [file] } })
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      fireEvent.click(await screen.findByTestId('btn-csv-commit'))
+
+      const summary = await screen.findByTestId('csv-commit-success')
+      expect(summary).toHaveTextContent('Đã tạo mới 2 khách hàng')
+      expect(summary).toHaveTextContent('Bỏ qua 1 số trùng lặp')
+      expect(summary).toHaveTextContent('1 dòng không hợp lệ')
+      await waitFor(() => expect(filterSpy.mock.calls.length).toBeGreaterThanOrEqual(2))
+      expect(screen.getByTestId('csv-import-modal')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('btn-csv-cancel'))
+      expect(screen.queryByTestId('csv-import-modal')).not.toBeInTheDocument()
+    })
+  })
+
   describe('CustomerList pagination', () => {
     it('gửi index/size, trang 1 thấy 50 khách đầu, trang 2 thấy khách 51', async () => {
       const all = makeCustomers(51)
