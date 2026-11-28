@@ -239,6 +239,29 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AutoAssign_SkipsConversationAssignedByNameOnly()
+    {
+        // Giao tay chỉ bằng tên (assignedTo, không có assignedUserId) cũng là đã có người phụ trách.
+        var u1 = await SeedUserAsync("auto1@vni.test", "Reviewer");
+        var u2 = await SeedUserAsync("auto2@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [u1, u2]);
+        var conversationId = await SeedConversationAsync(assignedUserId: null, assignedTo: "Chị Lan");
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var svc = scope.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        Assert.False(await svc.TryAssignNewConversationAsync(conversationId));
+
+        await using var db = new AppDbContext(_options);
+        var row = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
+        Assert.Null(row.AssignedUserId);
+        Assert.Equal("Chị Lan", row.AssignedTo);
+        Assert.False(await db.MessageActionLogs.AnyAsync(x =>
+            x.PageConversationId == conversationId && x.ActorUserName == "system:auto-assign"));
+        var settings = await db.CrmAutoAssignSettings.SingleAsync();
+        Assert.Equal(0, settings.NextIndex);
+    }
+
+    [Fact]
     public async Task AutoAssign_SkipsLockedOutAssignees()
     {
         var locked = await SeedUserAsync("locked@vni.test", "Reviewer", lockout: true);

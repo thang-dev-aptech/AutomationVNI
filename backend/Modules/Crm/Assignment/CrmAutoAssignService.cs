@@ -56,7 +56,7 @@ public class CrmAutoAssignService(
 
     /// <summary>
     /// Gán người phụ trách cho hội thoại MỚI chưa có assignee khi tự chia đang bật.
-    /// Compare-and-swap: chỉ cập nhật khi AssignedUserId còn null.
+    /// Compare-and-swap: chỉ cập nhật khi hội thoại chưa có AssignedUserId lẫn AssignedTo.
     /// </summary>
     /// <returns>true nếu gán thành công trong lượt này.</returns>
     public async Task<bool> TryAssignNewConversationAsync(
@@ -125,7 +125,11 @@ public class CrmAutoAssignService(
         }
 
         var updated = await db.PageConversations
-            .Where(x => x.Id == conversationId && !x.IsDeleted && x.AssignedUserId == null)
+            // Đã có người phụ trách nếu có AssignedUserId HOẶC đã được giao tay chỉ bằng tên (AssignedTo).
+            .Where(x => x.Id == conversationId
+                && !x.IsDeleted
+                && x.AssignedUserId == null
+                && (x.AssignedTo == null || x.AssignedTo == ""))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.AssignedUserId, pick.Id)
                 .SetProperty(x => x.AssignedTo, pick.DisplayName)
