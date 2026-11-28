@@ -331,6 +331,10 @@ public class PageMessageService(
         if (!root.TryGetProperty("entry", out var entries) || entries.ValueKind != JsonValueKind.Array)
             return;
 
+        // Hội thoại vừa được tự chia trong lượt webhook này: tin khách của chính lượt đó không đặt lại New
+        // (tự chia đã chuyển sang InProgress cho người phụ trách).
+        var autoAssigned = new HashSet<Guid>();
+
         foreach (var entry in entries.EnumerateArray())
         {
             var pageId = GetString(entry, "id");
@@ -373,7 +377,8 @@ public class PageMessageService(
                     };
                     db.PageConversations.Add(conversation);
                     await db.SaveChangesAsync(ct);
-                    await AutoAssignNewConversationAsync(conversation, ct);
+                    if (await AutoAssignNewConversationAsync(conversation, ct))
+                        autoAssigned.Add(conversation.Id);
                     await LinkConversationCustomerAsync(channel, conversation, ct);
                 }
 
@@ -415,7 +420,8 @@ public class PageMessageService(
                             conversation.LastCustomerMessageAt = timestamp;
                         if (!conversation.LastReadAtUtc.HasValue || timestamp > conversation.LastReadAtUtc.Value)
                             conversation.UnreadCount++;
-                        conversation.InboxStatus = MessageInboxStatus.New;
+                        if (!autoAssigned.Contains(conversation.Id))
+                            conversation.InboxStatus = MessageInboxStatus.New;
                     }
                     conversation.UpdatedAt = DateTime.UtcNow;
                 }
@@ -532,10 +538,11 @@ public class PageMessageService(
     /// Tự chia ghi thẳng xuống DB (ExecuteUpdate). Khi gán thành công, nạp lại entity đang theo dõi để các lần
     /// SaveChanges sau (thống kê, mở lại) không ghi đè InboxStatus/người phụ trách bằng giá trị cũ (bug dd970855).
     /// </summary>
-    private async Task AutoAssignNewConversationAsync(PageConversationModel conversation, CancellationToken ct)
+    private async Task<bool> AutoAssignNewConversationAsync(PageConversationModel conversation, CancellationToken ct)
     {
-        if (await autoAssignService.TryAssignNewConversationAsync(conversation.Id, ct))
-            await db.Entry(conversation).ReloadAsync(ct);
+        if (!await autoAssignService.TryAssignNewConversationAsync(conversation.Id, ct)) return false;
+        await db.Entry(conversation).ReloadAsync(ct);
+        return true;
     }
 
     private async Task<Guid> LinkConversationCustomerAsync(
