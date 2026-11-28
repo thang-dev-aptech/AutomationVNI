@@ -373,7 +373,7 @@ public class PageMessageService(
                     };
                     db.PageConversations.Add(conversation);
                     await db.SaveChangesAsync(ct);
-                    await autoAssignService.TryAssignNewConversationAsync(conversation.Id, ct);
+                    await AutoAssignNewConversationAsync(conversation, ct);
                     await LinkConversationCustomerAsync(channel, conversation, ct);
                 }
 
@@ -521,11 +521,21 @@ public class PageMessageService(
 
         if (isNew)
         {
-            await autoAssignService.TryAssignNewConversationAsync(conversation.Id, ct);
+            await AutoAssignNewConversationAsync(conversation, ct);
             await LinkConversationCustomerAsync(channel, conversation, ct);
         }
 
         return conversation;
+    }
+
+    /// <summary>
+    /// Tự chia ghi thẳng xuống DB (ExecuteUpdate). Khi gán thành công, nạp lại entity đang theo dõi để các lần
+    /// SaveChanges sau (thống kê, mở lại) không ghi đè InboxStatus/người phụ trách bằng giá trị cũ (bug dd970855).
+    /// </summary>
+    private async Task AutoAssignNewConversationAsync(PageConversationModel conversation, CancellationToken ct)
+    {
+        if (await autoAssignService.TryAssignNewConversationAsync(conversation.Id, ct))
+            await db.Entry(conversation).ReloadAsync(ct);
     }
 
     private async Task<Guid> LinkConversationCustomerAsync(
