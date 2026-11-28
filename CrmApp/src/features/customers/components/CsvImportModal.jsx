@@ -235,8 +235,8 @@ const CsvImportModalBody = ({ onClose, onSuccess }) => {
               <h4 style={{ margin: '0 0 8px', color: 'var(--crm-success-text)', fontSize: '16px' }}>Đã nhập thành công!</h4>
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--crm-success-text)' }}>
                 Đã tạo mới <strong>{commitResult.created}</strong> khách hàng.
-                {commitResult.skippedDuplicatePhone > 0 && ` Bỏ qua ${commitResult.skippedDuplicatePhone} số trùng lặp.`}
-                {commitResult.invalid > 0 && ` ${commitResult.invalid} dòng không hợp lệ không được nhập.`}
+                {` Bỏ qua ${commitResult.skippedDuplicatePhone ?? 0} số trùng lặp.`}
+                {` ${commitResult.invalid ?? 0} dòng không hợp lệ không được nhập.`}
               </p>
             </div>
           )}

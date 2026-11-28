@@ -74,6 +74,29 @@ describe('CRM-007 — phân trang khách và bộ chọn Page', () => {
     })
   })
 
+  describe('Review 42179a9 — tóm tắt CSV luôn đủ ba số', () => {
+    it('bỏ qua trùng và không hợp lệ bằng 0 vẫn hiện số 0', async () => {
+      vi.spyOn(customerApi, 'filter').mockResolvedValue({ items: [], total: 0, index: 1, size: 50 })
+      vi.spyOn(customerApi, 'importPreview').mockResolvedValue({
+        totalRows: 1, createCount: 1, duplicatePhoneCount: 0, invalidCount: 0, rows: [],
+      })
+      vi.spyOn(customerApi, 'importCommit').mockResolvedValue({
+        created: 1, skippedDuplicatePhone: 0, invalid: 0, createdCustomerIds: [],
+      })
+      render(<MemoryRouter><CustomerList onSelectCustomer={vi.fn()} /></MemoryRouter>)
+      fireEvent.click(await screen.findByTestId('btn-import-csv'))
+      fireEvent.change(screen.getByTestId('csv-file-input'), {
+        target: { files: [new File(['name\nA'], 'k.csv', { type: 'text/csv' })] },
+      })
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      fireEvent.click(await screen.findByTestId('btn-csv-commit'))
+      const summary = await screen.findByTestId('csv-commit-success')
+      expect(summary).toHaveTextContent('Đã tạo mới 1 khách hàng')
+      expect(summary).toHaveTextContent('Bỏ qua 0 số trùng lặp')
+      expect(summary).toHaveTextContent('0 dòng không hợp lệ')
+    })
+  })
+
   describe('CustomerList pagination', () => {
     it('gửi index/size, trang 1 thấy 50 khách đầu, trang 2 thấy khách 51', async () => {
       const all = makeCustomers(51)
