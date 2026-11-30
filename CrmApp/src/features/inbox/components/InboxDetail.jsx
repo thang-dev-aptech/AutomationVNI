@@ -94,8 +94,6 @@ const InboxDetailBody = ({
   onAssign,
   onAttachTag,
   onDetachTag,
-  onNavigateCustomer,
-  linkedCustomerId,
   onOpenCustomerPanel,
 }) => {
   const [replyText, setReplyText] = useState('')
@@ -415,28 +413,7 @@ const InboxDetailBody = ({
                 </button>
               )}
 
-              {/* View Customer Profile Link — chỉ hiện khi đã liên kết hồ sơ */}
-              {linkedCustomerId && onNavigateCustomer && (
-                <>
-                  <span>•</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateCustomer(linkedCustomerId)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: 'var(--crm-primary)',
-                      cursor: 'pointer',
-                      padding: 0,
-                      fontWeight: 600,
-                      textDecoration: 'underline',
-                    }}
-                    data-testid="btn-view-customer-profile"
-                  >
-                    Xem hồ sơ khách →
-                  </button>
-                </>
-              )}
+              {/* Hồ sơ khách mở từ nút Mở hồ sơ trong cột hồ sơ. */}
             </div>
           </div>
         </div>
@@ -573,7 +550,7 @@ const InboxDetailBody = ({
 
       {/* Tag Chips Bar */}
       <div style={{ padding: '8px 20px', background: 'var(--crm-surface-subtle)', borderBottom: '1px solid var(--crm-border)', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }} data-testid="detail-tags-bar">
-        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--crm-text-muted)' }}>Tags:</span>
+        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--crm-text-muted)' }}>Tag:</span>
         {currentTags.length === 0 ? (
           <span style={{ fontSize: '12px', color: 'var(--crm-text-muted)' }}>Chưa có tag</span>
         ) : (

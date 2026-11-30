@@ -73,7 +73,6 @@ export function CustomerPanel({
 
   // Opportunity state
   const [openOpportunity, setOpenOpportunity] = useState(null)
-  const [creatingOpportunity, setCreatingOpportunity] = useState(false)
 
   // Đổi hội thoại: bỏ dữ liệu cũ ngay trong lần render này, không chờ effect. Trạng thái thu gọn
   // của các mục là lựa chọn của người dùng nên giữ lại.
@@ -86,7 +85,6 @@ export function CustomerPanel({
     setError(null)
     setLightboxUrl(null)
     setOpenOpportunity(null)
-    setCreatingOpportunity(false)
   }
   const panelKeyRef = useRef(panelKey)
   useLayoutEffect(() => {
@@ -121,23 +119,6 @@ export function CustomerPanel({
       active = false
     }
   }, [item?.id, item?.kind])
-
-  const handleCreateOpportunity = async () => {
-    if (creatingOpportunity || !item?.id || isReadOnly) return
-    const key = panelKey
-    setCreatingOpportunity(true)
-    try {
-      const res = await opportunityApi.fromConversation({
-        kind: item.kind === 2 ? 'comment' : 'message',
-        id: item.id,
-      })
-      if (panelKeyRef.current === key) setOpenOpportunity(res)
-    } catch {
-      // ignore
-    } finally {
-      if (panelKeyRef.current === key) setCreatingOpportunity(false)
-    }
-  }
 
   // Ref to track current request id to prevent race conditions on item switch
   const currentReqRef = useRef(0)
@@ -377,7 +358,7 @@ export function CustomerPanel({
                           Mở hồ sơ
                         </button>
                       )}
-                      {openOpportunity ? (
+                      {openOpportunity && (
                         <button
                           type="button"
                           className="crm-customer-open-profile-btn"
@@ -386,18 +367,6 @@ export function CustomerPanel({
                         >
                           <Icon name="target" size={14} /> Xem cơ hội
                         </button>
-                      ) : (
-                        !isReadOnly && canCare && (
-                          <button
-                            type="button"
-                            className="crm-customer-open-profile-btn"
-                            data-testid="btn-create-opportunity-panel"
-                            onClick={handleCreateOpportunity}
-                            disabled={creatingOpportunity}
-                          >
-                            + Tạo cơ hội
-                          </button>
-                        )
                       )}
                     </div>
                   </div>

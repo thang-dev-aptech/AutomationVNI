@@ -79,7 +79,7 @@ describe('AC 48a82d2f — CustomerPanel: logo kênh, section phẳng, hero gradi
     expect(section).toMatch(/border-radius\s*:\s*0/)
     expect(section).toMatch(/border-bottom\s*:/)
     const hero = css.match(/\.crm-customer-profile-hero\s*\{([^}]*)\}/)[1]
-    expect(hero).toMatch(/background\s*:\s*var\(--crm-hero-gradient/)
+    expect(hero).toMatch(/background\s*:\s*var\(--crm-primary-light\)/)
     expect(read('../index.css')).toMatch(/--crm-hero-gradient\s*:\s*linear-gradient/)
 
     const order = ['info', 'channels', 'stats', 'media', 'activities']

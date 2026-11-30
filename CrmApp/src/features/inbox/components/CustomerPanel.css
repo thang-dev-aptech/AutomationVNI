@@ -176,20 +176,19 @@
   font-size: 13px;
 }
 
-/* 1. Thông tin khách — đầu panel có nền gradient (biến --crm-hero-gradient trong index.css).
-   Chữ trắng trên gradient #4338ca→#6d28d9: tương phản ≥ 6:1 (đạt ≥ 4.5:1). */
+/* Đầu khối thông tin khách: nền nhạt, tên màu primary-hover. */
 .crm-customer-profile-hero {
   display: flex;
   align-items: center;
   gap: 12px;
   margin: -14px -14px 0;
   padding: 16px 14px;
-  background: var(--crm-hero-gradient, linear-gradient(135deg, #4338ca 0%, #6d28d9 100%));
-  color: var(--crm-hero-text, #ffffff);
+  background: var(--crm-primary-light);
+  color: var(--crm-primary-hover);
 }
 
 .crm-customer-profile-hero .crm-customer-name {
-  color: var(--crm-hero-text, #ffffff);
+  color: var(--crm-primary-hover);
 }
 
 .crm-customer-avatar {
