@@ -192,12 +192,8 @@ public class PageMessageService(
                     conversationCount++;
                     foreach (var message in item.Messages)
                     {
-                        var isNewMessage = await UpsertMessageAsync(channel, conversation, message, ct);
+                        await UpsertMessageAsync(channel, conversation, message, ct, newCustomerMessages);
                         messageCount++;
-                        var fromCustomer = message.SenderExternalId != channel.ExternalPageId && !message.IsEcho;
-                        // Ghi nhận ngay sau khi tin đã lưu, để lượt lỗi ở tin/trang sau vẫn áp được lần mở lại.
-                        if (isNewMessage && fromCustomer)
-                            TrackNewCustomerMessage(newCustomerMessages, conversation, message.SentAt ?? DateTime.UtcNow);
                     }
                     await RefreshConversationStatsAsync(conversation, ct);
                 }
@@ -422,7 +418,7 @@ public class PageMessageService(
                             AttachmentsJson = attachments,
                             SentAt = timestamp,
                             IsEcho = isEcho
-                        }, ct);
+                        }, ct, newCustomerMessages);
 
                         if (!conversation.LastMessageAt.HasValue || timestamp >= conversation.LastMessageAt.Value)
                         {
@@ -441,7 +437,6 @@ public class PageMessageService(
                                 conversation.LastCustomerMessageAt = timestamp;
                             if (!conversation.LastReadAtUtc.HasValue || timestamp > conversation.LastReadAtUtc.Value)
                                 conversation.UnreadCount++;
-                            TrackNewCustomerMessage(newCustomerMessages, conversation, timestamp);
                         }
                         conversation.UpdatedAt = DateTime.UtcNow;
                     }
@@ -589,9 +584,12 @@ public class PageMessageService(
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.InboxStatus, MessageInboxStatus.New), ct);
             if (reopened == 1)
             {
+                // Đồng bộ entity đang theo dõi với DB mà KHÔNG để InboxStatus ở trạng thái Modified; nếu không, một
+                // SaveChanges sau (chỉ đổi cột khác) sẽ ghi đè trạng thái mà nơi khác đã đổi trong lúc đó.
                 var status = db.Entry(conversation).Property(x => x.InboxStatus);
                 status.CurrentValue = MessageInboxStatus.New;
                 status.OriginalValue = MessageInboxStatus.New;
+                status.IsModified = false;
             }
         }
         pending.Clear();
@@ -650,11 +648,16 @@ public class PageMessageService(
             ct);
     }
 
+    /// <param name="pendingReopens">
+    /// Khi có: tin khách MỚI được ghi nhận ngay sau khi lưu, TRƯỚC bước liên kết khách, để bước sau lỗi vẫn áp được
+    /// lần mở lại (bug 91bcf6e5).
+    /// </param>
     private async Task<bool> UpsertMessageAsync(
         SocialChannelModel channel,
         PageConversationModel conversation,
         ProviderPageMessageDto dto,
-        CancellationToken ct)
+        CancellationToken ct,
+        Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)>? pendingReopens = null)
     {
         var message = await db.PageMessages.FirstOrDefaultAsync(x =>
             !x.IsDeleted
@@ -683,6 +686,9 @@ public class PageMessageService(
         message.SentAt = dto.SentAt;
         message.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+
+        if (isNew && !message.IsFromPage && !message.IsEcho && pendingReopens is not null)
+            TrackNewCustomerMessage(pendingReopens, conversation, message.SentAt ?? message.CreatedAt);
 
         if (isNew && !message.IsFromPage && !message.IsEcho)
         {
