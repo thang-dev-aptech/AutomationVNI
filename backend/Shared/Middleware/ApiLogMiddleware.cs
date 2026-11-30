@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Security.Claims;
+using Backend.Data;
 using Backend.Modules.ApiLog;
-using Backend.Shared.Repositories;
 using Microsoft.AspNetCore.Mvc.Controllers;
 
 namespace Backend.Shared.Middleware;
@@ -13,6 +13,12 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
         if (ShouldSkip(context.Request.Path))
         {
             await next(context);
+            return;
+        }
+
+        if (IsCustomerDataRoute(context))
+        {
+            await InvokeMetadataOnlyAsync(context, scopeFactory);
             return;
         }
 
@@ -61,6 +67,105 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
             }
         }
     }
+
+    // Route mang dữ liệu khách ngoài nhóm api/Crm*: hội thoại, bình luận, AI gợi ý trả lời, webhook Meta/Threads
+    // (body là tin nhắn và bình luận của khách) và chuông thông báo (tiêu đề nhắc CRM có tên khách). ApiLog cũng
+    // nằm đây vì response của nó chứa payload lịch sử, đọc log không được chép dữ liệu sang dòng log mới. Users
+    // (CRM gọi để chọn người phụ trách) trả thông tin nhân viên nên cũng chỉ ghi metadata.
+    private static readonly HashSet<string> CustomerDataSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PageMessage", "SocialComment", "Inbox", "webhooks", "Notification", "ApiLog", "Users"
+    };
+
+    // Client đóng kết nối trước khi có response (theo quy ước nginx), tách khỏi lỗi server 500.
+    private const int ClientClosedRequest = 499;
+
+    private const string UnmatchedRoute = "(không khớp route)";
+
+    /// <summary>
+    /// Nhận diện bằng đoạn path (kể cả request 401/404/405 chưa tới controller) hoặc namespace controller CRM.
+    /// </summary>
+    private static bool IsCustomerDataRoute(HttpContext context)
+    {
+        var segments = (context.Request.Path.Value ?? string.Empty)
+            .Split('/', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length >= 2
+            && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase)
+            && (segments[1].StartsWith("Crm", StringComparison.OrdinalIgnoreCase)
+                || CustomerDataSegments.Contains(segments[1])))
+            return true;
+
+        var ns = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>()?.ControllerTypeInfo.Namespace;
+        return ns is not null
+            && (ns == "Backend.Modules.Crm" || ns.StartsWith("Backend.Modules.Crm.", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Chỉ ghi method, mã trạng thái, thời gian, id người gọi và route template. Không đọc request, không bọc
+    /// response, không lưu path/query thật, nội dung, tên người gọi (kể cả CreatedBy), IP, user agent hay chi
+    /// tiết exception.
+    /// </summary>
+    private async Task InvokeMetadataOnlyAsync(HttpContext context, IServiceScopeFactory scopeFactory)
+    {
+        var sw = Stopwatch.StartNew();
+        Exception? capturedException = null;
+        try
+        {
+            await next(context);
+        }
+        catch (Exception ex)
+        {
+            capturedException = ex;
+            throw;
+        }
+        finally
+        {
+            sw.Stop();
+            try
+            {
+                var descriptor = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+                var template = descriptor?.AttributeRouteInfo?.Template;
+                var log = new ApiLogModel
+                {
+                    Endpoint = template is null ? UnmatchedRoute : "/" + template,
+                    Controller = descriptor?.ControllerName ?? "Unknown",
+                    Action = descriptor?.ActionName ?? context.Request.Method,
+                    HttpMethod = context.Request.Method,
+                    ResponseStatus = ResolveStatus(context, capturedException),
+                    TimelineMs = sw.ElapsedMilliseconds,
+                    CallByUserId = ResolveUserId(context),
+                    ErrorMessage = capturedException?.GetType().Name
+                };
+
+                // Ghi thẳng qua DbContext: repository sẽ điền CreatedBy bằng tên nhân viên đang gọi.
+                log.Id = Guid.NewGuid();
+                log.CreatedAt = DateTime.UtcNow;
+                using var scope = scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                db.ApiLogs.Add(log);
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to write API log");
+            }
+        }
+    }
+
+    private static int ResolveStatus(HttpContext context, Exception? exception)
+    {
+        if (exception is null || context.Response.HasStarted) return context.Response.StatusCode;
+        // Exception chưa được chuyển thành response ở đây thì server sẽ trả 500, trừ khi client đã bỏ đi.
+        return exception is OperationCanceledException && context.RequestAborted.IsCancellationRequested
+            ? ClientClosedRequest
+            : StatusCodes.Status500InternalServerError;
+    }
+
+    private static Guid? ResolveUserId(HttpContext context)
+        => context.User.Identity?.IsAuthenticated == true
+           && Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+            ? id
+            : null;
 
     private static bool ShouldSkip(PathString path)
     {

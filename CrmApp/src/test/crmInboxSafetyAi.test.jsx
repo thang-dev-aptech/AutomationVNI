@@ -8,6 +8,9 @@ import { inboxApi } from '../features/inbox/api/inboxApi'
 import { useAuthStore } from '../auth/authStore'
 import * as toastModule from '../shared/utils/toast'
 
+/** Component dùng useNavigate nên phải nằm trong Router, giống main.jsx. */
+const renderInRouter = (ui) => render(ui, { wrapper: MemoryRouter })
+
 describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI Suggest Reply', () => {
   const mockMessageItem = {
     id: 'msg-item-1',
@@ -50,7 +53,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
   // =========================================================================
   describe('(a) Message detail loading or error locks composer and send button', () => {
     it('disables reply input and send button when detail is loading (loading=true)', () => {
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItem}
           detail={null}
@@ -66,7 +69,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
     })
 
     it('disables reply input and send button when detail failed / is null (error state)', () => {
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItem}
           detail={null}
@@ -108,7 +111,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
 
     // F1 / N2: item.canReply=true (production list) — không được fallback mở ô soạn khi thiếu detail
     it('F1: locks composer when item.canReply=true and loading=true / detail=null', () => {
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItemCanReplyTrue}
           detail={null}
@@ -120,7 +123,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
     })
 
     it('F1: locks composer when item.canReply=true, loading=false, detail=null', () => {
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItemCanReplyTrue}
           detail={null}
@@ -182,7 +185,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         },
       }
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItem}
           detail={closedDetail}
@@ -207,7 +210,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         },
       }
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItem}
           detail={openDetail}
@@ -236,7 +239,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         },
       }
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockCommentItem}
           detail={commentDetailNoCaps}
@@ -259,7 +262,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         },
       }
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockCommentItem}
           detail={commentDetailDisabled}
@@ -282,7 +285,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         },
       }
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockCommentItem}
           detail={commentDetailCanReply}
@@ -316,7 +319,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         roles: ['Admin'],
       })
 
-      render(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
+      renderInRouter(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
       expect(screen.getByTestId('btn-ai-suggest')).toBeInTheDocument()
       expect(screen.getByTestId('btn-ai-suggest')).toHaveTextContent('AI gợi ý')
     })
@@ -328,7 +331,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         roles: ['ContentManager'],
       })
 
-      render(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
+      renderInRouter(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
       expect(screen.getByTestId('btn-ai-suggest')).toBeInTheDocument()
     })
 
@@ -339,7 +342,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         roles: ['Reviewer'],
       })
 
-      render(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
+      renderInRouter(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
       expect(screen.getByTestId('btn-ai-suggest')).toBeInTheDocument()
     })
 
@@ -350,7 +353,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         roles: ['Viewer'],
       })
 
-      render(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
+      renderInRouter(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
       expect(screen.queryByTestId('btn-ai-suggest')).not.toBeInTheDocument()
       expect(screen.getByTestId('viewer-readonly-notice')).toBeInTheDocument()
     })
@@ -363,13 +366,13 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
         roles: [],
       })
 
-      render(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
+      renderInRouter(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
       expect(screen.queryByTestId('btn-ai-suggest')).not.toBeInTheDocument()
       expect(screen.queryByTestId('viewer-readonly-notice')).not.toBeInTheDocument()
     })
 
     it('N-b: hides AI suggest when canCare=false and isReadOnly=false are passed as props', () => {
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItem}
           detail={detail}
@@ -403,7 +406,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
       const sendMsgSpy = vi.spyOn(inboxApi, 'sendMessage').mockResolvedValue({})
       const onSendReplyMock = vi.fn()
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItem}
           detail={detail}
@@ -449,7 +452,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
       const replyCommentSpy = vi.spyOn(inboxApi, 'replyComment').mockResolvedValue({})
       const onSendReplyMock = vi.fn()
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockCommentItem}
           detail={commentDetail}
@@ -493,7 +496,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
       )
       const toastErrorSpy = vi.spyOn(toastModule.toast, 'error')
 
-      render(
+      renderInRouter(
         <InboxDetail
           item={mockMessageItem}
           detail={detail}

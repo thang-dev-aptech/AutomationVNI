@@ -83,6 +83,10 @@ public class CrmOpportunityController(CrmOpportunityService service) : Controlle
                 ? NotFound(ApiResponse.Fail("NOT_FOUND", "Cơ hội không tồn tại"))
                 : Ok(ApiResponse.Ok(data, "Đã cập nhật"));
         }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ApiResponse.Fail("NOT_FOUND", ex.Message));
+        }
         catch (InvalidOperationException ex)
         {
             return BadRequest(ApiResponse.Fail("OPP_INVALID", ex.Message));

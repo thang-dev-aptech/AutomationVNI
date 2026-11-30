@@ -52,6 +52,8 @@ describe('B1 — by-conversation envelope {success:true,data:null} ở tầng HT
 
     renderInbox()
 
+    // Chờ danh sách thật: trước đó màn hình còn mục giữ chỗ, đổi hội thoại thì chi tiết dựng lại.
+    await screen.findByTestId('conv-item-conv-1')
     expect(await screen.findByTestId('btn-create-opportunity')).toBeInTheDocument()
     expect(screen.queryByTestId('btn-view-opportunity')).not.toBeInTheDocument()
   })

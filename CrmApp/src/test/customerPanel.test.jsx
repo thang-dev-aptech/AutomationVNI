@@ -5,9 +5,13 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { CustomerPanel } from '../features/inbox/components/CustomerPanel'
 import InboxFeature from '../features/inbox/InboxFeature'
 import { inboxApi } from '../features/inbox/api/inboxApi'
+import { opportunityApi } from '../features/opportunities/api/opportunityApi'
 import { useAuthStore } from '../auth/authStore'
 
-const LocationProbe = () => <div data-testid="location-probe">{useLocation().pathname}</div>
+const LocationProbe = () => {
+  const { pathname, search } = useLocation()
+  return <div data-testid="location-probe">{pathname + search}</div>
+}
 
 describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () => {
   const mockTags = [
@@ -348,6 +352,31 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
       // Điều hướng thật được kiểm ở customerProfileRoute.test.jsx (render <App/> thật).
       await waitFor(() => {
         expect(screen.getByTestId('location-probe')).toHaveTextContent('/customers/cust-uuid-001')
+      })
+    })
+
+    it('"Xem cơ hội" điều hướng từ panel hội thoại sang /tasks?opportunity=<id>', async () => {
+      vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue(mockCustomerDataLinked)
+      vi.spyOn(opportunityApi, 'byConversation').mockResolvedValue({ id: 'opp-77', status: 1 })
+
+      render(
+        <MemoryRouter initialEntries={['/inbox']}>
+          <Routes>
+            <Route
+              path="/inbox"
+              element={
+                <CustomerPanel item={{ id: 'conv-101', kind: 1 }} tags={mockTags} isReadOnly={false} />
+              }
+            />
+            <Route path="*" element={<LocationProbe />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      fireEvent.click(await screen.findByTestId('btn-view-opportunity-panel'))
+
+      await waitFor(() => {
+        expect(screen.getByTestId('location-probe')).toHaveTextContent('/tasks?opportunity=opp-77')
       })
     })
   })

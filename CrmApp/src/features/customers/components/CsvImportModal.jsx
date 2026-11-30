@@ -1,21 +1,50 @@
-import React, { useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import { customerApi } from '../api/customerApi'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 
+/**
+ * Mỗi lần mở modal là một vòng đời riêng: đóng modal gỡ toàn bộ state, nên mở lại không còn tệp,
+ * bản xem trước hay kết quả cũ, và phản hồi đến muộn của vòng đời trước bị bỏ qua.
+ */
 export const CsvImportModal = ({ isOpen, onClose, onSuccess }) => {
+  if (!isOpen) return null
+  return <CsvImportModalBody onClose={onClose} onSuccess={onSuccess} />
+}
+
+const CsvImportModalBody = ({ onClose, onSuccess }) => {
   const [file, setFile] = useState(null)
-  const [previewData, setPreviewData] = useState(null)
-  const [loading, setLoading] = useState(false)
+  // Bản xem trước còn hiệu lực luôn đi kèm đúng đối tượng File đã gửi xem trước.
+  const [preview, setPreview] = useState(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [committing, setCommitting] = useState(false)
   const [commitResult, setCommitResult] = useState(null)
   const [error, setError] = useState(null)
 
-  if (!isOpen) return null
+  // Tăng mỗi khi đổi tệp; phản hồi xem trước chỉ được nhận khi thế hệ và File vẫn khớp.
+  const generationRef = useRef(0)
+  const fileRef = useRef(null)
+  const committingRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useLayoutEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const previewData = preview && preview.file === file ? preview.data : null
+  const loading = previewing || committing
 
   const handleFileChange = (e) => {
-    const selected = e.target.files?.[0]
-    setFile(selected || null)
-    setPreviewData(null)
+    if (committingRef.current) return
+    const selected = e.target.files?.[0] || null
+    generationRef.current += 1
+    fileRef.current = selected
+    setFile(selected)
+    setPreview(null)
+    setPreviewing(false)
     setCommitResult(null)
     setError(null)
   }
@@ -25,31 +54,48 @@ export const CsvImportModal = ({ isOpen, onClose, onSuccess }) => {
       setError('Vui lòng chọn file CSV')
       return
     }
-    setLoading(true)
+    if (committingRef.current) return
+    const target = file
+    const generation = generationRef.current
+    const isCurrent = () =>
+      mountedRef.current && generationRef.current === generation && fileRef.current === target
+    setPreviewing(true)
+    setPreview(null)
     setError(null)
     try {
-      const data = await customerApi.importPreview(file)
-      setPreviewData(data)
+      const data = await customerApi.importPreview(target)
+      if (isCurrent()) setPreview({ file: target, data })
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Lỗi khi đọc file CSV')
+      if (isCurrent()) setError(err?.response?.data?.message || err?.message || 'Lỗi khi đọc file CSV')
     } finally {
-      setLoading(false)
+      if (isCurrent()) setPreviewing(false)
     }
   }
 
   const handleCommit = async () => {
-    if (!file) return
-    setLoading(true)
+    // Chỉ xác nhận đúng tệp đã xem trước, một lần, khi tệp đang chọn vẫn là tệp đó.
+    if (committingRef.current || previewing || !preview || preview.file !== fileRef.current) return
+    const target = preview.file
+    committingRef.current = true
+    setCommitting(true)
     setError(null)
     try {
-      const data = await customerApi.importCommit(file)
+      const data = await customerApi.importCommit(target)
+      if (!mountedRef.current) return
       setCommitResult(data)
       if (onSuccess) onSuccess()
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Lỗi khi nhập dữ liệu CSV')
+      if (mountedRef.current) setError(err?.response?.data?.message || err?.message || 'Lỗi khi nhập dữ liệu CSV')
     } finally {
-      setLoading(false)
+      committingRef.current = false
+      if (mountedRef.current) setCommitting(false)
     }
+  }
+
+  // Không cho đóng giữa lúc đang ghi: kết quả nhập phải về đúng vòng đời đã bấm xác nhận.
+  const handleClose = () => {
+    if (committingRef.current) return
+    onClose?.()
   }
 
   return (
@@ -88,7 +134,9 @@ export const CsvImportModal = ({ isOpen, onClose, onSuccess }) => {
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
+            disabled={committing}
+            data-testid="btn-csv-close"
             style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: 'var(--crm-text-muted)' }}
           >
             ×
@@ -111,6 +159,7 @@ export const CsvImportModal = ({ isOpen, onClose, onSuccess }) => {
                 type="file"
                 accept=".csv"
                 onChange={handleFileChange}
+                disabled={committing}
                 data-testid="csv-file-input"
                 style={{ padding: '8px', border: '1px solid var(--crm-border)', borderRadius: 'var(--crm-radius-md)', width: '100%' }}
               />
@@ -120,7 +169,7 @@ export const CsvImportModal = ({ isOpen, onClose, onSuccess }) => {
                   size="sm"
                   onClick={handlePreview}
                   disabled={!file || loading}
-                  isLoading={loading && !previewData}
+                  isLoading={previewing}
                   data-testid="btn-csv-preview"
                 >
                   Xem trước dữ liệu
@@ -186,14 +235,15 @@ export const CsvImportModal = ({ isOpen, onClose, onSuccess }) => {
               <h4 style={{ margin: '0 0 8px', color: 'var(--crm-success-text)', fontSize: '16px' }}>Đã nhập thành công!</h4>
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--crm-success-text)' }}>
                 Đã tạo mới <strong>{commitResult.created}</strong> khách hàng.
-                {commitResult.skippedDuplicatePhone > 0 && ` Bỏ qua ${commitResult.skippedDuplicatePhone} số trùng lặp.`}
+                {` Bỏ qua ${commitResult.skippedDuplicatePhone ?? 0} số trùng lặp.`}
+                {` ${commitResult.invalid ?? 0} dòng không hợp lệ không được nhập.`}
               </p>
             </div>
           )}
         </div>
 
         <div style={{ padding: '16px 24px', borderTop: '1px solid var(--crm-border)', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={handleClose} disabled={committing} data-testid="btn-csv-cancel">
             {commitResult ? 'Đóng' : 'Huỷ'}
           </Button>
           {previewData && !commitResult && (
@@ -201,7 +251,7 @@ export const CsvImportModal = ({ isOpen, onClose, onSuccess }) => {
               variant="primary"
               onClick={handleCommit}
               disabled={loading || previewData.createCount === 0}
-              isLoading={loading}
+              isLoading={committing}
               data-testid="btn-csv-commit"
             >
               Xác nhận nhập ({previewData.createCount})

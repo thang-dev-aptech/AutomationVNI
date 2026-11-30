@@ -51,10 +51,35 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
     private readonly HttpClient _client;
     private readonly Guid _actorUserId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
 
+    private readonly SaveCounter _saveCounter = new();
+
+    /// <summary>Đếm mọi lượt SaveChanges (kể cả không có thay đổi) để chứng minh GET không ghi.</summary>
+    private sealed class SaveCounter : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        private int _count;
+        public int Count => Volatile.Read(ref _count);
+        public void Reset() => Interlocked.Exchange(ref _count, 0);
+
+        public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> SavingChanges(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result)
+        {
+            Interlocked.Increment(ref _count);
+            return result;
+        }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(SavingChanges(eventData, result));
+    }
+
     public CrmInboxCustomerPanelTests()
     {
         _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection)
+            .AddInterceptors(_saveCounter).Options;
         using (var seed = new AppDbContext(_options))
             seed.Database.EnsureCreated();
 
@@ -243,8 +268,17 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
         var beforeCustomers = await CountAsync(db => db.CrmCustomers.CountAsync());
         var beforeIdentities = await CountAsync(db => db.CrmCustomerIdentities.CountAsync());
 
+        // Revert-to-prove theo AC: thêm SaveChanges vào GET phải làm test đỏ, kể cả khi không có thay đổi
+        // nào để lưu (violation 0013161b), nên đếm cả lượt gọi SaveChanges chứ không chỉ số dòng.
+        _saveCounter.Reset();
         var body = await GetCustomerAsync("message", convId, "Admin");
         Assert.False(body.GetProperty("linked").GetBoolean());
+        Assert.Equal(0, _saveCounter.Count);
+
+        var commentId = await SeedTopLevelCommentAsync(channelId, "cmt-author-c", "bình luận mới");
+        _saveCounter.Reset();
+        await GetCustomerAsync("comment", commentId, "Admin");
+        Assert.Equal(0, _saveCounter.Count);
 
         var afterCustomers = await CountAsync(db => db.CrmCustomers.CountAsync());
         var afterIdentities = await CountAsync(db => db.CrmCustomerIdentities.CountAsync());

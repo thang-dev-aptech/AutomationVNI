@@ -1,4 +1,5 @@
 using Backend.Shared;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Backend.Modules.SocialChannel;
@@ -30,4 +31,18 @@ public class SocialChannelController
 
     protected override Task<PagedResult<SocialChannelResponse>> FilterEntitiesAsync(SocialChannelFilterRequest request, CancellationToken ct)
         => _repo.FilterAsync(request, ct);
+
+    // Ba action ghi chỉ dành cho Admin, khớp canManageChannels ở ClientApp. Quyền đặt trên action thật
+    // (không phải helper protected); verb và template kế thừa từ BaseController.
+    [Authorize(Roles = "Admin")]
+    public override Task<IActionResult> Create([FromBody] CreateSocialChannelRequest request, CancellationToken ct)
+        => base.Create(request, ct);
+
+    [Authorize(Roles = "Admin")]
+    public override Task<IActionResult> Update(Guid id, [FromBody] UpdateSocialChannelRequest request, CancellationToken ct)
+        => base.Update(id, request, ct);
+
+    [Authorize(Roles = "Admin")]
+    public override Task<IActionResult> SoftDelete(Guid id, CancellationToken ct)
+        => base.SoftDelete(id, ct);
 }

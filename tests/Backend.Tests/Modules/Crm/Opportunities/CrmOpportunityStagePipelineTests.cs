@@ -498,6 +498,370 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
         Assert.Equal(totalInMoi, page1Ids.Count + page2Ids.Count + page3Ids.Count);
     }
 
+    // ------------------------------------------------------------------
+    // CRM-008 (AC opp-stage-pipeline-test): lưu nguyên tử + bộ lọc đồng nhất
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task G_Create_LostStageWithoutReason_Returns400_AndWritesNothing()
+    {
+        var customerId = await SeedCustomerAsync("Create Lost", null);
+
+        var noReason = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity", "Admin", new
+        {
+            crmCustomerId = customerId,
+            title = "Lost không lý do",
+            stageId = CrmOpportunityStageIds.ThatBai,
+            expectedValue = 10
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+
+        var blank = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity", "Admin", new
+        {
+            crmCustomerId = customerId,
+            title = "Lost lý do trắng",
+            stageId = CrmOpportunityStageIds.ThatBai,
+            expectedValue = 10,
+            lostReason = "   "
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.Equal(0, await db.CrmOpportunities.CountAsync(x => x.CrmCustomerId == customerId));
+            Assert.Equal(0, await db.CrmCustomerActionLogs.CountAsync(x =>
+                x.CrmCustomerId == customerId && x.ActionType == "OppCreate"));
+        }
+
+        var ok = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity", "Admin", new
+        {
+            crmCustomerId = customerId,
+            title = "Lost có lý do",
+            stageId = CrmOpportunityStageIds.ThatBai,
+            expectedValue = 10,
+            lostReason = "  Giá cao  "
+        });
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var data = await ReadDataAsync(ok);
+        Assert.Equal((int)CrmOpportunityStatus.Lost, data.GetProperty("status").GetInt32());
+        Assert.Equal("Giá cao", data.GetProperty("lostReason").GetString());
+        Assert.NotEqual(JsonValueKind.Null, data.GetProperty("closedAtUtc").ValueKind);
+    }
+
+    [Fact]
+    public async Task H_Update_InvalidStageChange_Returns4xx_AndLeavesDbUnchanged()
+    {
+        var customerId = await SeedCustomerAsync("Atomic Invalid", null);
+        var oppId = await SeedOppDirectAsync(customerId, "Giữ nguyên", CrmOpportunityStageIds.Moi,
+            CrmOpportunityStatus.Open, 100, _actorUserId, false);
+
+        // Lost thiếu lý do
+        var noReason = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Admin", new
+        {
+            title = "Đã đổi",
+            expectedValue = 999,
+            assigneeUserId = _otherUserId,
+            stageId = CrmOpportunityStageIds.ThatBai
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+        await AssertOppUnchangedAsync(oppId, customerId, "Giữ nguyên", 100, _actorUserId,
+            CrmOpportunityStageIds.Moi);
+
+        // Lost lý do trắng
+        var blank = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Admin", new
+        {
+            title = "Đã đổi",
+            expectedValue = 999,
+            assigneeUserId = _otherUserId,
+            stageId = CrmOpportunityStageIds.ThatBai,
+            lostReason = "  "
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+        await AssertOppUnchangedAsync(oppId, customerId, "Giữ nguyên", 100, _actorUserId,
+            CrmOpportunityStageIds.Moi);
+
+        // Giai đoạn không tồn tại
+        var unknownStage = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Admin", new
+        {
+            title = "Đã đổi",
+            expectedValue = 999,
+            assigneeUserId = _otherUserId,
+            stageId = Guid.NewGuid()
+        });
+        Assert.Equal(HttpStatusCode.NotFound, unknownStage.StatusCode);
+        await AssertOppUnchangedAsync(oppId, customerId, "Giữ nguyên", 100, _actorUserId,
+            CrmOpportunityStageIds.Moi);
+    }
+
+    [Fact]
+    public async Task I_Update_ValidStageChange_AppliesAllInOneWrite_SingleOppUpdateLog()
+    {
+        var customerId = await SeedCustomerAsync("Atomic Valid", null);
+        var oppId = await SeedOppDirectAsync(customerId, "Trước", CrmOpportunityStageIds.Moi,
+            CrmOpportunityStatus.Open, 100, _actorUserId, false);
+
+        var toLost = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Admin", new
+        {
+            title = "  Sau  ",
+            expectedValue = 555,
+            assigneeUserId = _otherUserId,
+            stageId = CrmOpportunityStageIds.ThatBai,
+            lostReason = " Hết ngân sách "
+        });
+        Assert.Equal(HttpStatusCode.OK, toLost.StatusCode);
+        var lost = await ReadDataAsync(toLost);
+        Assert.Equal("Sau", lost.GetProperty("title").GetString());
+        Assert.Equal(CrmOpportunityStageIds.ThatBai, lost.GetProperty("stageId").GetGuid());
+        Assert.Equal((int)CrmOpportunityStatus.Lost, lost.GetProperty("status").GetInt32());
+        Assert.Equal("Hết ngân sách", lost.GetProperty("lostReason").GetString());
+        Assert.NotEqual(JsonValueKind.Null, lost.GetProperty("closedAtUtc").ValueKind);
+
+        await using (var db = new AppDbContext(_options))
+        {
+            var row = await db.CrmOpportunities.AsNoTracking().FirstAsync(x => x.Id == oppId);
+            Assert.Equal("Sau", row.Title);
+            Assert.Equal(555m, row.ExpectedValue);
+            Assert.Equal(_otherUserId, row.AssigneeUserId);
+            Assert.Equal(CrmOpportunityStageIds.ThatBai, row.StageId);
+            Assert.Equal(CrmOpportunityStatus.Lost, row.Status);
+            Assert.NotNull(row.ClosedAtUtc);
+            Assert.Equal(1, await db.CrmCustomerActionLogs.CountAsync(x =>
+                x.CrmCustomerId == customerId && x.ActionType == "OppUpdate"));
+            Assert.Equal(0, await db.CrmCustomerActionLogs.CountAsync(x =>
+                x.CrmCustomerId == customerId && x.ActionType == "OppMoveStage"));
+        }
+
+        // Lost → Open qua PUT: xoá lý do, ClosedAt, trạng thái Open; vẫn đúng một log OppUpdate mới.
+        var backToOpen = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Admin", new
+        {
+            title = "Sau",
+            expectedValue = 555,
+            assigneeUserId = _otherUserId,
+            stageId = CrmOpportunityStageIds.DuDieuKien,
+            lostReason = "bị bỏ qua"
+        });
+        Assert.Equal(HttpStatusCode.OK, backToOpen.StatusCode);
+        var open = await ReadDataAsync(backToOpen);
+        Assert.Equal((int)CrmOpportunityStatus.Open, open.GetProperty("status").GetInt32());
+        Assert.Equal(JsonValueKind.Null, open.GetProperty("lostReason").ValueKind);
+        Assert.Equal(JsonValueKind.Null, open.GetProperty("closedAtUtc").ValueKind);
+
+        await using var db2 = new AppDbContext(_options);
+        Assert.Equal(2, await db2.CrmCustomerActionLogs.CountAsync(x =>
+            x.CrmCustomerId == customerId && x.ActionType == "OppUpdate"));
+        Assert.Equal(0, await db2.CrmCustomerActionLogs.CountAsync(x =>
+            x.CrmCustomerId == customerId && x.ActionType == "OppMoveStage"));
+    }
+
+    [Fact]
+    public async Task J_Update_BackToOpen_WhenConversationAlreadyHasOpen_Returns400_AndLeavesDbUnchanged()
+    {
+        var customerId = await SeedCustomerAsync("Atomic Unique", null);
+        var convId = Guid.NewGuid();
+        await SeedOppDirectAsync(customerId, "Đang mở", CrmOpportunityStageIds.Moi,
+            CrmOpportunityStatus.Open, 1, null, false, pageConversationId: convId);
+        var lostId = await SeedOppDirectAsync(customerId, "Đã thua", CrmOpportunityStageIds.ThatBai,
+            CrmOpportunityStatus.Lost, 50, _actorUserId, false,
+            closedAtUtc: DateTime.UtcNow, lostReason: "Cũ", pageConversationId: convId);
+
+        var res = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{lostId}", "Admin", new
+        {
+            title = "Đổi tên",
+            expectedValue = 777,
+            assigneeUserId = _otherUserId,
+            stageId = CrmOpportunityStageIds.Moi
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+
+        await using var db = new AppDbContext(_options);
+        var row = await db.CrmOpportunities.AsNoTracking().FirstAsync(x => x.Id == lostId);
+        Assert.Equal("Đã thua", row.Title);
+        Assert.Equal(50m, row.ExpectedValue);
+        Assert.Equal(_actorUserId, row.AssigneeUserId);
+        Assert.Equal(CrmOpportunityStageIds.ThatBai, row.StageId);
+        Assert.Equal(CrmOpportunityStatus.Lost, row.Status);
+        Assert.Equal("Cũ", row.LostReason);
+        Assert.Equal(0, await db.CrmCustomerActionLogs.CountAsync(x =>
+            x.CrmCustomerId == customerId && (x.ActionType == "OppUpdate" || x.ActionType == "OppMoveStage")));
+    }
+
+    [Fact]
+    public async Task K_Update_LegacyWithoutStageId_KeepsStage_AndKanbanMoveStageStillLogsOppMoveStage()
+    {
+        var customerId = await SeedCustomerAsync("Legacy PUT", null);
+        var oppId = await SeedOppDirectAsync(customerId, "Cũ", CrmOpportunityStageIds.BamDuoi,
+            CrmOpportunityStatus.Open, 10, null, false);
+
+        var put = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Admin", new
+        {
+            title = "Mới",
+            expectedValue = 20,
+            assigneeUserId = _otherUserId
+        });
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        var data = await ReadDataAsync(put);
+        Assert.Equal(CrmOpportunityStageIds.BamDuoi, data.GetProperty("stageId").GetGuid());
+        Assert.Equal("Mới", data.GetProperty("title").GetString());
+
+        var move = await SendAsync(HttpMethod.Post, $"/api/CrmOpportunity/{oppId}/move-stage", "Admin", new
+        {
+            stageId = CrmOpportunityStageIds.DamPhanChot
+        });
+        Assert.Equal(HttpStatusCode.OK, move.StatusCode);
+
+        await using var db = new AppDbContext(_options);
+        Assert.Equal(1, await db.CrmCustomerActionLogs.CountAsync(x =>
+            x.CrmCustomerId == customerId && x.ActionType == "OppUpdate"));
+        Assert.Equal(1, await db.CrmCustomerActionLogs.CountAsync(x =>
+            x.CrmCustomerId == customerId && x.ActionType == "OppMoveStage"));
+    }
+
+    [Fact]
+    public async Task L_Update_Viewer_IsForbidden_AndLeavesDbUnchanged()
+    {
+        var customerId = await SeedCustomerAsync("Viewer PUT", null);
+        var oppId = await SeedOppDirectAsync(customerId, "Viewer", CrmOpportunityStageIds.Moi,
+            CrmOpportunityStatus.Open, 10, null, false);
+
+        var res = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Viewer", new
+        {
+            title = "Hack",
+            expectedValue = 1,
+            stageId = CrmOpportunityStageIds.DaMua
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+        await AssertOppUnchangedAsync(oppId, customerId, "Viewer", 10, null, CrmOpportunityStageIds.Moi);
+    }
+
+    [Fact]
+    public async Task M_Pipeline_StageFilter_ReturnsOnlySelectedColumn_AndStagePageUsesIntersection()
+    {
+        var customerId = await SeedCustomerAsync("Pipe Stage Filter", null);
+        for (var i = 0; i < 3; i++)
+            await SeedOppDirectAsync(customerId, $"Moi {i}", CrmOpportunityStageIds.Moi,
+                CrmOpportunityStatus.Open, i, null, false);
+        await SeedOppDirectAsync(customerId, "DuDK", CrmOpportunityStageIds.DuDieuKien,
+            CrmOpportunityStatus.Open, 1, null, false);
+
+        var pipe = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/pipeline", "Admin", new
+        {
+            perStage = 20,
+            filters = new { stageId = CrmOpportunityStageIds.DuDieuKien }
+        });
+        Assert.Equal(HttpStatusCode.OK, pipe.StatusCode);
+        var columns = (await ReadDataAsync(pipe)).GetProperty("columns").EnumerateArray().ToList();
+        var only = Assert.Single(columns);
+        Assert.Equal(CrmOpportunityStageIds.DuDieuKien, only.GetProperty("stageId").GetGuid());
+        Assert.Equal(1, only.GetProperty("total").GetInt32());
+
+        // Cột khác với filter URL → giao rỗng, KHÔNG ghi đè filter.
+        var mismatch = await SendAsync(HttpMethod.Post,
+            $"/api/CrmOpportunity/pipeline/{CrmOpportunityStageIds.Moi}", "Admin", new
+            {
+                index = 1,
+                size = 20,
+                filters = new { stageId = CrmOpportunityStageIds.DuDieuKien }
+            });
+        Assert.Equal(HttpStatusCode.OK, mismatch.StatusCode);
+        var mismatchData = await ReadDataAsync(mismatch);
+        Assert.Equal(0, mismatchData.GetProperty("total").GetInt32());
+        Assert.Equal(0, mismatchData.GetProperty("items").GetArrayLength());
+
+        var match = await SendAsync(HttpMethod.Post,
+            $"/api/CrmOpportunity/pipeline/{CrmOpportunityStageIds.DuDieuKien}", "Admin", new
+            {
+                index = 1,
+                size = 20,
+                filters = new { stageId = CrmOpportunityStageIds.DuDieuKien }
+            });
+        var matchData = await ReadDataAsync(match);
+        Assert.Equal(1, matchData.GetProperty("total").GetInt32());
+
+        // Không có filter stage → vẫn đủ 6 cột và trang theo cột bình thường.
+        var all = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/pipeline", "Admin", new
+        {
+            perStage = 20,
+            filters = new { }
+        });
+        Assert.Equal(6, (await ReadDataAsync(all)).GetProperty("columns").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task N_TableFilterAndStats_AgreeForAllOpenArchivedScopes_AndPipelineMatchesNonArchived()
+    {
+        var c1 = await SeedCustomerAsync("Scope1", null);
+        var c2 = await SeedCustomerAsync("Scope2", null);
+        var c3 = await SeedCustomerAsync("Scope3", null);
+        var c4 = await SeedCustomerAsync("Scope4", null);
+        await SeedOppDirectAsync(c1, "OpenA", CrmOpportunityStageIds.Moi, CrmOpportunityStatus.Open,
+            10, _actorUserId, false);
+        await SeedOppDirectAsync(c2, "WonA", CrmOpportunityStageIds.DaMua, CrmOpportunityStatus.Won,
+            200, _actorUserId, false, closedAtUtc: DateTime.UtcNow);
+        await SeedOppDirectAsync(c3, "ArchOpen", CrmOpportunityStageIds.Moi, CrmOpportunityStatus.Open,
+            30, _actorUserId, true);
+        await SeedOppDirectAsync(c4, "ArchWon", CrmOpportunityStageIds.DaMua, CrmOpportunityStatus.Won,
+            400, _actorUserId, true, closedAtUtc: DateTime.UtcNow);
+
+        async Task<(int FilterTotal, JsonElement Stats)> QueryAsync(object body)
+        {
+            var f = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/filter", "Admin", body);
+            var s = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/stats", "Admin", body);
+            Assert.Equal(HttpStatusCode.OK, f.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, s.StatusCode);
+            return ((await ReadDataAsync(f)).GetProperty("total").GetInt32(), (await ReadDataAsync(s)).Clone());
+        }
+
+        // Tab Tất cả: chưa lưu trữ.
+        var all = await QueryAsync(new { assigneeFilter = "mine", status = (int?)null, isArchived = false });
+        Assert.Equal(2, all.FilterTotal);
+        Assert.Equal(2, all.Stats.GetProperty("total").GetInt32());
+        Assert.Equal(1, all.Stats.GetProperty("open").GetInt32());
+        Assert.Equal(1, all.Stats.GetProperty("won").GetInt32());
+        Assert.Equal(200m, all.Stats.GetProperty("rev").GetDecimal());
+
+        // Tab Đang mở.
+        var open = await QueryAsync(new { assigneeFilter = "mine", status = 1, isArchived = false });
+        Assert.Equal(1, open.FilterTotal);
+        Assert.Equal(1, open.Stats.GetProperty("total").GetInt32());
+        Assert.Equal(1, open.Stats.GetProperty("open").GetInt32());
+        Assert.Equal(0, open.Stats.GetProperty("won").GetInt32());
+
+        // Tab Lưu trữ: Total theo tập lưu trữ; Open/Won/Lost/Rev chỉ tính cơ hội chưa lưu trữ nên = 0.
+        var archived = await QueryAsync(new { assigneeFilter = "mine", status = (int?)null, isArchived = true });
+        Assert.Equal(2, archived.FilterTotal);
+        Assert.Equal(2, archived.Stats.GetProperty("total").GetInt32());
+        Assert.Equal(0, archived.Stats.GetProperty("open").GetInt32());
+        Assert.Equal(0, archived.Stats.GetProperty("won").GetInt32());
+        Assert.Equal(0m, archived.Stats.GetProperty("rev").GetDecimal());
+
+        // Pipeline (không lưu trữ) cộng các cột = Total của stats isArchived=false cùng filter.
+        var pipe = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/pipeline", "Admin", new
+        {
+            perStage = 20,
+            filters = new { assigneeFilter = "mine", isArchived = false }
+        });
+        var pipeTotal = (await ReadDataAsync(pipe)).GetProperty("columns").EnumerateArray()
+            .Sum(c => c.GetProperty("total").GetInt32());
+        Assert.Equal(all.Stats.GetProperty("total").GetInt32(), pipeTotal);
+    }
+
+    private async Task AssertOppUnchangedAsync(
+        Guid oppId, Guid customerId, string title, decimal value, Guid? assignee, Guid stageId)
+    {
+        await using var db = new AppDbContext(_options);
+        var row = await db.CrmOpportunities.AsNoTracking().FirstAsync(x => x.Id == oppId);
+        Assert.Equal(title, row.Title);
+        Assert.Equal(value, row.ExpectedValue);
+        Assert.Equal(assignee, row.AssigneeUserId);
+        Assert.Equal(stageId, row.StageId);
+        Assert.Equal(CrmOpportunityStatus.Open, row.Status);
+        Assert.Null(row.ClosedAtUtc);
+        Assert.Null(row.LostReason);
+        Assert.Equal(0, await db.CrmCustomerActionLogs.CountAsync(x =>
+            x.CrmCustomerId == customerId
+            && (x.ActionType == "OppUpdate" || x.ActionType == "OppMoveStage")));
+    }
+
     private async Task<HttpResponseMessage> SendAsync(
         HttpMethod method, string url, string role, object? body = null)
     {
@@ -542,13 +906,15 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
         bool isArchived,
         DateTime? closedAtUtc = null,
         DateTime? lastActivityAtUtc = null,
-        string? lostReason = null)
+        string? lostReason = null,
+        Guid? pageConversationId = null)
     {
         await using var db = new AppDbContext(_options);
         var id = Guid.NewGuid();
         var now = DateTime.UtcNow;
         db.CrmOpportunities.Add(new CrmOpportunityModel
         {
+            PageConversationId = pageConversationId,
             Id = id,
             CrmCustomerId = customerId,
             Title = title,

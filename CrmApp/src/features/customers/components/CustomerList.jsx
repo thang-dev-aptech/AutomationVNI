@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { customerApi } from '../api/customerApi'
 import { useAuth } from '../../../auth/useAuth'
 import Button from '../../../shared/components/Button'
@@ -8,27 +8,21 @@ import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import CsvImportModal from './CsvImportModal'
 import MergeModal from './MergeModal'
 
-const defaultInitialCustomers = [
-  {
-    id: 'cust-1',
-    displayName: 'Nguyễn Văn An',
-    phoneE164: '+84901234567',
-    identityCount: 1,
-    createdAt: '2026-10-06T10:00:00Z',
-  },
-]
+const PAGE_SIZE = 50
 
 export const CustomerList = ({ onSelectCustomer }) => {
   const { canCare, canManage } = useAuth()
-  const [customers, setCustomers] = useState(defaultInitialCustomers)
+  const [customers, setCustomers] = useState([])
+  const [total, setTotal] = useState(0)
+  const [pageIndex, setPageIndex] = useState(1)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
-  // Filter params
-  const [keyword, setKeyword] = useState('')
+  // keywordDraft = đang gõ; appliedKeyword = đã submit / dùng trong request
+  const [keywordDraft, setKeywordDraft] = useState('')
+  const [appliedKeyword, setAppliedKeyword] = useState('')
   const [hasPhoneFilter, setHasPhoneFilter] = useState('all') // 'all' | 'true' | 'false'
 
-  // Modal controls
   const [createModalOpen, setCreateModalOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newPhone, setNewPhone] = useState('')
@@ -37,34 +31,68 @@ export const CustomerList = ({ onSelectCustomer }) => {
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
 
-  useEffect(() => {
-    loadCustomers()
-  }, [hasPhoneFilter])
+  const requestGenRef = useRef(0)
 
-  const loadCustomers = async () => {
+  const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1)
+  const startItem = total === 0 ? 0 : (pageIndex - 1) * PAGE_SIZE + 1
+  const endItem = total === 0 ? 0 : Math.min(pageIndex * PAGE_SIZE, total)
+
+  const loadCustomers = useCallback(async (index = pageIndex, keyword = appliedKeyword) => {
+    const gen = ++requestGenRef.current
     setLoading(true)
     setError(null)
     try {
       const payload = {
         keyword: keyword.trim() || null,
         hasPhone: hasPhoneFilter === 'true' ? true : hasPhoneFilter === 'false' ? false : null,
-        pageSize: 50,
+        index,
+        size: PAGE_SIZE,
       }
       const data = await customerApi.filter(payload)
-      setCustomers(data?.items || data || [])
+      if (gen !== requestGenRef.current) return
+
+      const items = data?.items || []
+      const nextTotal = typeof data?.total === 'number' ? data.total : items.length
+      const nextMaxPage = Math.max(1, Math.ceil(nextTotal / PAGE_SIZE) || 1)
+
+      // Total giảm (sau xoá): kéo về trang hợp lệ và tải lại trong cùng generation chain
+      if (index > nextMaxPage) {
+        setTotal(nextTotal)
+        setPageIndex(nextMaxPage)
+        // Cho phép request kế tiếp ghi kết quả; giảm gen hiện tại bằng cách gọi lại
+        await loadCustomers(nextMaxPage, keyword)
+        return
+      }
+
+      setCustomers(items)
+      setTotal(nextTotal)
+      setPageIndex(index)
     } catch (err) {
+      if (gen !== requestGenRef.current) return
       setError(err?.response?.data?.message || err?.message || 'Không thể tải danh sách khách hàng')
     } finally {
-      setLoading(false)
+      if (gen === requestGenRef.current) {
+        setLoading(false)
+      }
     }
-  }
+  }, [appliedKeyword, hasPhoneFilter])
+
+  // Đổi hasPhone hoặc appliedKeyword → về trang 1
+  useEffect(() => {
+    setPageIndex(1)
+    loadCustomers(1, appliedKeyword)
+  }, [hasPhoneFilter, appliedKeyword, loadCustomers])
 
   const handleSearchSubmit = (e) => {
     e.preventDefault()
-    loadCustomers()
+    setAppliedKeyword(keywordDraft.trim())
   }
 
-  // Create Customer Manually
+  const handlePageChange = (nextIndex) => {
+    if (nextIndex < 1 || nextIndex > maxPage || loading) return
+    loadCustomers(nextIndex, appliedKeyword)
+  }
+
   const handleCreateCustomer = async (e) => {
     e.preventDefault()
     if (!newName.trim() || !canCare) return
@@ -77,7 +105,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
       setNewName('')
       setNewPhone('')
       setCreateModalOpen(false)
-      loadCustomers()
+      loadCustomers(1, appliedKeyword)
     } catch (err) {
       alert('Lỗi tạo khách: ' + (err?.response?.data?.message || err?.message))
     } finally {
@@ -85,19 +113,18 @@ export const CustomerList = ({ onSelectCustomer }) => {
     }
   }
 
-  // Delete Customer (Soft Delete)
   const handleDeleteCustomer = async (id) => {
     if (!canManage) return
     if (!window.confirm('Bạn có chắc muốn xoá khách hàng này?')) return
     try {
       await customerApi.softDelete(id)
-      loadCustomers()
+      // Tải lại trang hiện tại; nếu trống/total giảm, loadCustomers sẽ kéo về trang hợp lệ
+      await loadCustomers(pageIndex, appliedKeyword)
     } catch (err) {
       alert('Lỗi xoá khách hàng: ' + (err?.response?.data?.message || err?.message))
     }
   }
 
-  // Export CSV
   const handleExportCsv = async () => {
     if (!canManage) return
     try {
@@ -116,7 +143,6 @@ export const CustomerList = ({ onSelectCustomer }) => {
 
   return (
     <div>
-      {/* Page Header */}
       <div className="crm-page-header">
         <div>
           <h2 style={{ margin: 0, fontSize: '20px', fontWeight: '800' }}>Hồ sơ Khách hàng</h2>
@@ -167,14 +193,13 @@ export const CustomerList = ({ onSelectCustomer }) => {
         </div>
       </div>
 
-      {/* Search & Filter Bar */}
       <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: '12px', marginBottom: '20px', flexWrap: 'wrap' }}>
         <input
           type="text"
           className="crm-form-input"
           placeholder="Tìm theo tên hoặc số điện thoại..."
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
+          value={keywordDraft}
+          onChange={(e) => setKeywordDraft(e.target.value)}
           style={{ maxWidth: '360px', flex: 1 }}
           data-testid="customer-search-input"
         />
@@ -194,14 +219,12 @@ export const CustomerList = ({ onSelectCustomer }) => {
         </Button>
       </form>
 
-      {/* Error state */}
       {error && (
         <div style={{ padding: '12px', background: 'var(--crm-danger-light)', color: 'var(--crm-danger-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px' }}>
           {error}
         </div>
       )}
 
-      {/* Customers Table */}
       <div className="crm-table-container">
         <table className="crm-table" data-testid="customer-table">
           <thead>
@@ -279,7 +302,38 @@ export const CustomerList = ({ onSelectCustomer }) => {
         </table>
       </div>
 
-      {/* Manual Create Modal */}
+      <div
+        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', gap: '12px', flexWrap: 'wrap' }}
+        data-testid="customer-pagination"
+      >
+        <span style={{ fontSize: '13px', color: 'var(--crm-text-muted)' }} data-testid="customer-pagination-info">
+          {startItem} - {endItem} / {total}
+        </span>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={pageIndex <= 1 || loading}
+            onClick={() => handlePageChange(pageIndex - 1)}
+            data-testid="btn-prev-page"
+          >
+            ← Trước
+          </Button>
+          <span style={{ fontSize: '13px' }}>
+            Trang {pageIndex} / {maxPage}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={pageIndex >= maxPage || loading}
+            onClick={() => handlePageChange(pageIndex + 1)}
+            data-testid="btn-next-page"
+          >
+            Sau →
+          </Button>
+        </div>
+      </div>
+
       {createModalOpen && (
         <div
           style={{
@@ -329,23 +383,19 @@ export const CustomerList = ({ onSelectCustomer }) => {
         </div>
       )}
 
-      {/* CSV Import Modal */}
       <CsvImportModal
         isOpen={importModalOpen}
         onClose={() => setImportModalOpen(false)}
-        onSuccess={() => {
-          setImportModalOpen(false)
-          loadCustomers()
-        }}
+        // Giữ modal mở để người dùng đọc tóm tắt kết quả nhập; chỉ tải lại danh sách ở nền.
+        onSuccess={() => loadCustomers(1, appliedKeyword)}
       />
 
-      {/* Merge Modal */}
       <MergeModal
         isOpen={mergeModalOpen}
         onClose={() => setMergeModalOpen(false)}
         onSuccess={() => {
           setMergeModalOpen(false)
-          loadCustomers()
+          loadCustomers(1, appliedKeyword)
         }}
       />
     </div>

@@ -84,25 +84,84 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
         return await customers.GetAsync(id, ct);
     }
 
+    /// <summary>
+    /// Xoá mềm khách cùng mọi cơ hội chưa xoá của khách, người theo dõi các cơ hội đó và identity của khách, trong một transaction
+    /// (quyết định PCS: cơ hội không được sống lâu hơn khách). Audit chỉ ghi ID và số lượng.
+    /// </summary>
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var entity = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
                      ?? throw new KeyNotFoundException("Khách không tồn tại");
+        var now = DateTime.UtcNow;
+        var actor = userContext.GetCurrentUserName();
         entity.IsDeleted = true;
-        entity.DeletedAt = DateTime.UtcNow;
-        entity.DeletedBy = userContext.GetCurrentUserName();
-        entity.UpdatedAt = DateTime.UtcNow;
+        entity.DeletedAt = now;
+        entity.DeletedBy = actor;
+        entity.UpdatedAt = now;
+
+        var opportunityIds = await db.CrmOpportunities
+            .Where(x => x.CrmCustomerId == id && !x.IsDeleted)
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+        var watchers = 0;
+        if (opportunityIds.Count > 0)
+        {
+            watchers = await db.CrmOpportunityWatchers
+                .Where(x => opportunityIds.Contains(x.OpportunityId) && !x.IsDeleted)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.IsDeleted, true)
+                    .SetProperty(x => x.DeletedAt, now)
+                    .SetProperty(x => x.DeletedBy, actor), ct);
+            await db.CrmOpportunities
+                .Where(x => opportunityIds.Contains(x.Id) && x.CrmCustomerId == id && !x.IsDeleted)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.IsDeleted, true)
+                    .SetProperty(x => x.DeletedAt, now)
+                    .SetProperty(x => x.DeletedBy, actor)
+                    .SetProperty(x => x.UpdatedAt, now), ct);
+        }
+
+        // Identity của khách đã xoá không được tiếp tục liên kết tin nhắn/bình luận mới về khách này: xoá mềm để
+        // EnsureLinkedAsync tạo khách mới cho người đó (unique index identity lọc IsDeleted = 0).
+        var identities = await db.CrmCustomerIdentities
+            .Where(x => x.CrmCustomerId == id && !x.IsDeleted)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.IsDeleted, true)
+                .SetProperty(x => x.DeletedAt, now)
+                .SetProperty(x => x.DeletedBy, actor), ct);
+
+        customers.StageLog(id, "SoftDelete", DeletePayload(id, opportunityIds, watchers, identities));
         await db.SaveChangesAsync(ct);
-        await customers.AddLogAsync(id, "SoftDelete", null, ct);
+        await tx.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// Xoá hẳn khách cùng dữ liệu CRM của khách, mọi cơ hội của khách (kể cả đã xoá mềm) và người theo dõi các cơ
+    /// hội đó. Chỉ đụng bản ghi thuộc đúng khách này.
+    /// </summary>
     public async Task HardDeleteAsync(Guid id, CancellationToken ct = default)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var entity = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id, ct)
                      ?? throw new KeyNotFoundException("Khách không tồn tại");
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.CrmCustomerIdentities.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
+        var opportunityIds = await db.CrmOpportunities
+            .Where(x => x.CrmCustomerId == id)
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+        var watchers = 0;
+        if (opportunityIds.Count > 0)
+        {
+            watchers = await db.CrmOpportunityWatchers
+                .Where(x => opportunityIds.Contains(x.OpportunityId))
+                .ExecuteDeleteAsync(ct);
+            await db.CrmOpportunities
+                .Where(x => opportunityIds.Contains(x.Id) && x.CrmCustomerId == id)
+                .ExecuteDeleteAsync(ct);
+        }
+
+        var identities = await db.CrmCustomerIdentities.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
         await db.CrmCustomerNotes.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
         await db.CrmCustomerReminders.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
         await db.CrmCustomerTagLinks.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
@@ -112,11 +171,22 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
             .Where(x => x.KeptCustomerId == id || x.MergedCustomerId == id)
             .ExecuteDeleteAsync(ct);
         db.CrmCustomers.Remove(entity);
+        // Log sau khi xoá khách: gắn CrmCustomerId = null, payload chỉ giữ ID và số lượng.
+        customers.StageLog(null, "HardDelete", DeletePayload(id, opportunityIds, watchers, identities));
         await db.SaveChangesAsync(ct);
-        // Log sau khi xoá khách: gắn CrmCustomerId = null, payload giữ id
-        await customers.AddLogAsync(null, "HardDelete", id.ToString(), ct);
         await tx.CommitAsync(ct);
     }
+
+    private static string DeletePayload(
+        Guid customerId, IReadOnlyList<Guid> opportunityIds, int watchers, int identities)
+        => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            customerId,
+            opportunityIds,
+            opportunityCount = opportunityIds.Count,
+            watcherCount = watchers,
+            identityCount = identities
+        });
 
     public async Task<IReadOnlyList<CrmCustomerNoteResponse>> ListNotesAsync(
         Guid customerId, CancellationToken ct = default)
@@ -451,12 +521,11 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
 
         using var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         var text = await reader.ReadToEndAsync(ct);
-        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n')
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (lines.Length < 2)
+        var records = ReadCsvRecords(text);
+        if (records.Count < 2)
             throw new InvalidOperationException("CSV cần dòng tiêu đề và ít nhất một dòng dữ liệu");
 
-        var header = SplitCsv(lines[0]);
+        var header = records[0].Cells;
         var nameIdx = FindHeader(header, "tên", "ten", "name", "displayName", "họ tên");
         var phoneIdx = FindHeader(header, "số điện thoại", "so dien thoai", "phone", "phonee164", "sđt", "sdt");
         var noteIdx = FindHeader(header, "ghi chú", "ghi chu", "note", "notes");
@@ -474,13 +543,14 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
 
         var rows = new List<CrmCsvPreviewRow>();
         var seenInFile = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = 1; i < lines.Length; i++)
+        for (var i = 1; i < records.Count; i++)
         {
-            var cells = SplitCsv(lines[i]);
-            var row = new CrmCsvPreviewRow { LineNumber = i + 1 };
+            var cells = records[i].Cells;
+            var row = new CrmCsvPreviewRow { LineNumber = records[i].LineNumber };
             row.DisplayName = GetCell(cells, nameIdx).Trim();
             row.PhoneRaw = phoneIdx >= 0 ? GetCell(cells, phoneIdx).Trim() : null;
-            row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim() : null;
+            // Chỉ cắt khoảng trắng ngang; xuống dòng đầu/cuối trong ô có ngoặc kép là dữ liệu của ghi chú.
+            row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim(' ', '\t') : null;
             if (string.IsNullOrWhiteSpace(row.Note)) row.Note = null;
 
             if (string.IsNullOrWhiteSpace(row.DisplayName))
@@ -598,33 +668,73 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
     private static string GetCell(string[] cells, int idx)
         => idx >= 0 && idx < cells.Length ? cells[idx] : "";
 
-    private static string[] SplitCsv(string line)
+    /// <summary>
+    /// Đọc CSV theo bản ghi, không theo dòng vật lý: xuống dòng nằm trong ô có ngoặc kép thuộc về ô đó (bug c3476984).
+    /// Dấu phân cách "," hoặc ";"; "" trong ngoặc kép là một dấu ". Xuống dòng chuẩn hoá thành \n. Bỏ bản ghi trống.
+    /// LineNumber là dòng vật lý bắt đầu bản ghi.
+    /// </summary>
+    internal static List<(int LineNumber, string[] Cells)> ReadCsvRecords(string text)
     {
-        var result = new List<string>();
+        var records = new List<(int, string[])>();
+        var cells = new List<string>();
         var sb = new StringBuilder();
         var inQuotes = false;
-        for (var i = 0; i < line.Length; i++)
+        var line = 1;
+        var recordStart = 1;
+
+        void EndRecord()
         {
-            var c = line[i];
+            cells.Add(sb.ToString());
+            sb.Clear();
+            if (cells.Any(c => !string.IsNullOrWhiteSpace(c)))
+                records.Add((recordStart, cells.ToArray()));
+            cells.Clear();
+        }
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '\r')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+                c = '\n';
+            }
+
             if (c == '"')
             {
-                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+                if (inQuotes && i + 1 < text.Length && text[i + 1] == '"')
                 {
                     sb.Append('"');
                     i++;
                 }
                 else inQuotes = !inQuotes;
             }
+            else if (c == '\n')
+            {
+                line++;
+                if (inQuotes) sb.Append('\n');
+                else
+                {
+                    EndRecord();
+                    recordStart = line;
+                }
+            }
             else if ((c == ',' || c == ';') && !inQuotes)
             {
-                result.Add(sb.ToString());
+                cells.Add(sb.ToString());
                 sb.Clear();
             }
             else sb.Append(c);
         }
 
-        result.Add(sb.ToString());
-        return result.ToArray();
+        // Ngoặc kép chưa đóng tới cuối tệp: bản ghi đó đã nuốt các dòng sau, không thể tách lại an toàn → từ chối
+        // cả tệp (preview và commit cùng lỗi) thay vì nhập dữ liệu sai.
+        if (inQuotes)
+            throw new InvalidOperationException(
+                $"CSV lỗi: ngoặc kép mở ở dòng {recordStart} chưa được đóng. Hãy sửa tệp rồi tải lại.");
+
+        EndRecord();
+        return records;
     }
 
     private static string Escape(string value)

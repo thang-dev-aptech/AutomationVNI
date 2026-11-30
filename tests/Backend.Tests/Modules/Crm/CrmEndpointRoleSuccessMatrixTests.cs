@@ -1,0 +1,574 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Backend.Data;
+using Backend.Modules.Crm.Assignment;
+using Backend.Modules.Crm.Audit;
+using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Reminders;
+using Backend.Modules.Crm.ScheduledMessages;
+using Backend.Modules.Crm.Tags;
+using Backend.Modules.Notification;
+using Backend.Modules.PageMessage;
+using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.SocialComment;
+using Backend.Modules.SocialComment.Enums;
+using Backend.Modules.Users;
+using Backend.Shared;
+using Backend.Shared.Meta;
+using Backend.Shared.PageMessage;
+using Backend.Shared.Repositories;
+using Backend.Shared.SocialComment;
+using Backend.Shared.SocialPublish;
+using Backend.Shared.Threads;
+using Backend.Tests.Shared;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Backend.Tests.Modules.Crm;
+
+/// <summary>
+/// AC crm-auth-roles-test (42a67d24), nửa "được phép" của ma trận: với MỌI endpoint trong
+/// <see cref="CrmEndpointRoleMatrixTests.Matrix"/> và MỌI vai trò được phép (Viewer: GET; Reviewer: chăm sóc;
+/// Admin/ContentManager: đủ quyền, xoá hẳn chỉ Admin), gọi HTTP thật trên dữ liệu seed mới và khẳng định 2xx.
+/// Nửa bị cấm (403/401, DB không đổi) nằm ở CrmEndpointRoleMatrixTests. Violation dc1e6b4b
+/// (CRM-AUDIT-REVIEW-297bea8-crm-auth-roles-test).
+/// </summary>
+public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
+{
+    private readonly SqliteConnection _connection;
+    private readonly DbContextOptions<AppDbContext> _options;
+    private readonly IHost _host;
+    private readonly HttpClient _client;
+    private readonly Dictionary<string, Guid> _actors = new();
+    private Guid _watcherUserId;
+    private Guid _channelId;
+    private int _seq;
+
+    public CrmEndpointRoleSuccessMatrixTests()
+    {
+        _connection = SqliteTestDatabase.OpenInMemory();
+        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        using (var seed = new AppDbContext(_options))
+            seed.Database.EnsureCreated();
+
+        var options = _options;
+        _host = new HostBuilder()
+            .ConfigureWebHost(web =>
+            {
+                web.UseTestServer();
+                web.ConfigureServices(services =>
+                {
+                    services.AddSingleton(options);
+                    services.AddScoped(_ => new AppDbContext(options));
+                    services.AddSingleton(TimeProvider.System);
+                    services.AddHttpContextAccessor();
+                    services.AddScoped<IUserContext, HttpUserContext>();
+                    services.AddLogging();
+                    services.AddIdentityCore<ApplicationUser>(o =>
+                        {
+                            o.Password.RequireDigit = false;
+                            o.Password.RequiredLength = 4;
+                            o.Password.RequireNonAlphanumeric = false;
+                            o.Password.RequireUppercase = false;
+                            o.Password.RequireLowercase = false;
+                        })
+                        .AddRoles<ApplicationRole>()
+                        .AddEntityFrameworkStores<AppDbContext>();
+                    services.AddScoped<UsersService>();
+                    services.AddScoped<CrmAutoAssignService>();
+                    services.AddScoped<CrmTagService>();
+                    services.AddScoped<CrmInboxService>();
+                    services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
+                    services.AddScoped<CrmCustomerService>();
+                    services.AddScoped<CrmCustomerCareService>();
+                    services.AddScoped<CrmReminderService>();
+                    services.AddScoped<CrmAuditService>();
+                    services.AddScoped<CrmOpportunityService>();
+                    services.AddScoped<CrmOpportunityStageService>();
+                    services.AddScoped<CrmScheduledMessageService>();
+                    services.AddScoped<NotificationService>();
+                    services.AddSingleton(Options.Create(new SocialPublishOptions()));
+                    services.AddSingleton(Options.Create(new MetaOAuthOptions()));
+                    services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
+                    services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
+                    services.AddHttpClient<FacebookPageMessagingProvider>();
+                    services.AddScoped<PageMessageService>();
+                    services.AddScoped<SocialCommentService>();
+                    services.AddAuthentication(TestAuthHandler.SchemeName)
+                        .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
+                    services.AddAuthorization();
+                    services.AddControllers(o => o.Filters.Add<GlobalExceptionFilter>())
+                        .AddApplicationPart(typeof(CrmCustomerController).Assembly);
+                });
+                web.Configure(app =>
+                {
+                    app.UseRouting();
+                    app.UseAuthentication();
+                    app.UseAuthorization();
+                    app.UseEndpoints(e => e.MapControllers());
+                });
+            })
+            .Start();
+        _client = _host.GetTestClient();
+    }
+
+    public async Task InitializeAsync()
+    {
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var roles = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
+            foreach (var role in new[] { "Admin", "ContentManager", "Reviewer", "Viewer" })
+                if (!await roles.RoleExistsAsync(role))
+                    await roles.CreateAsync(new ApplicationRole { Id = Guid.NewGuid(), Name = role });
+        }
+
+        foreach (var role in new[] { "Admin", "ContentManager", "Reviewer", "Viewer" })
+            _actors[role] = await SeedUserAsync($"{role.ToLowerInvariant()}@matrix.test", role);
+        _watcherUserId = await SeedUserAsync("watcher@matrix.test", "Reviewer");
+        _channelId = await SeedChannelAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        _client.Dispose();
+        await _host.StopAsync();
+        _host.Dispose();
+        await _connection.DisposeAsync();
+    }
+
+    private sealed record Call(string Url, HttpContent? Body = null);
+
+    /// <summary>Mỗi endpoint: hàm dựng request trên dữ liệu seed MỚI (thao tác ghi không ảnh hưởng lượt sau).</summary>
+    private Dictionary<string, Func<Task<Call>>> Cases() => new()
+    {
+        ["GET api/CrmAutoAssign"] = () => Url("api/CrmAutoAssign"),
+        ["PUT api/CrmAutoAssign"] = () => Url("api/CrmAutoAssign", new { isEnabled = false, assigneeUserIds = Array.Empty<Guid>() }),
+
+        ["GET api/CrmAudit"] = () => Url("api/CrmAudit"),
+
+        ["POST api/CrmCustomer/filter"] = () => Url("api/CrmCustomer/filter", new { index = 1, size = 10 }),
+        ["GET api/CrmCustomer/merge-suggestions"] = () => Url("api/CrmCustomer/merge-suggestions"),
+        ["GET api/CrmCustomer/import/template"] = () => Url("api/CrmCustomer/import/template"),
+        ["POST api/CrmCustomer/import/preview"] = () => Task.FromResult(new Call("api/CrmCustomer/import/preview", Csv())),
+        ["POST api/CrmCustomer/import/commit"] = () => Task.FromResult(new Call("api/CrmCustomer/import/commit", Csv())),
+        ["GET api/CrmCustomer/export"] = () => Url("api/CrmCustomer/export"),
+        ["POST api/CrmCustomer"] = () => Url("api/CrmCustomer", new { displayName = Name("Tạo") }),
+        ["GET api/CrmCustomer/{id:guid}"] = async () => new Call($"api/CrmCustomer/{await SeedCustomerAsync()}"),
+        ["PUT api/CrmCustomer/{id:guid}"] = async () =>
+            new Call($"api/CrmCustomer/{await SeedCustomerAsync()}", Json(new { displayName = Name("Sửa") })),
+        ["DELETE api/CrmCustomer/{id:guid}"] = async () => new Call($"api/CrmCustomer/{await SeedCustomerAsync()}"),
+        ["DELETE api/CrmCustomer/{id:guid}/hard"] = async () => new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/hard"),
+        ["GET api/CrmCustomer/{id:guid}/timeline"] = async () => new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/timeline"),
+        ["GET api/CrmCustomer/{id:guid}/notes"] = async () => new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/notes"),
+        ["POST api/CrmCustomer/{id:guid}/notes"] = async () =>
+            new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/notes", Json(new { body = "ghi chú" })),
+        ["PUT api/CrmCustomer/{id:guid}/notes/{noteId:guid}"] = async () =>
+        {
+            var (customerId, noteId) = await SeedNoteAsync();
+            return new Call($"api/CrmCustomer/{customerId}/notes/{noteId}", Json(new { body = "đã sửa" }));
+        },
+        ["DELETE api/CrmCustomer/{id:guid}/notes/{noteId:guid}"] = async () =>
+        {
+            var (customerId, noteId) = await SeedNoteAsync();
+            return new Call($"api/CrmCustomer/{customerId}/notes/{noteId}");
+        },
+        ["POST api/CrmCustomer/{keptId:guid}/merge"] = async () =>
+            new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/merge",
+                Json(new { sourceCustomerId = await SeedCustomerAsync() })),
+        ["POST api/CrmCustomer/merge/{mergeRecordId:guid}/split"] = async () =>
+        {
+            var kept = await SeedCustomerAsync();
+            var merged = await AdminDataAsync(HttpMethod.Post, $"api/CrmCustomer/{kept}/merge",
+                new { sourceCustomerId = await SeedCustomerAsync() });
+            return new Call($"api/CrmCustomer/merge/{merged.GetProperty("mergeRecordId").GetGuid()}/split");
+        },
+        ["POST api/CrmCustomer/{id:guid}/phone/confirm"] = async () =>
+            new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/phone/confirm", Json(new { phoneE164 = Phone() })),
+        ["POST api/CrmCustomer/{id:guid}/tags"] = async () =>
+            new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/tags", Json(new { tagId = await SeedTagAsync() })),
+        ["POST api/CrmCustomer/backfill"] = () => Url("api/CrmCustomer/backfill", new { }),
+
+        ["POST api/CrmInbox/filter"] = () => Url("api/CrmInbox/filter", new { index = 1, size = 10 }),
+        ["GET api/CrmInbox/sources"] = () => Url("api/CrmInbox/sources"),
+        ["GET api/CrmInbox/message/{id:guid}"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}"),
+        ["GET api/CrmInbox/comment/{id:guid}"] = async () => new Call($"api/CrmInbox/comment/{await SeedCommentAsync()}"),
+        ["GET api/CrmInbox/{kind}/{id:guid}/customer"] = async () =>
+            new Call($"api/CrmInbox/message/{await SeedConversationAsync()}/customer"),
+        ["POST api/CrmInbox/{kind}/{id:guid}/read"] = async () =>
+            new Call($"api/CrmInbox/message/{await SeedConversationAsync()}/read", Json(new { })),
+
+        ["POST api/CrmOpportunity/filter"] = () => Url("api/CrmOpportunity/filter", new { index = 1, size = 10 }),
+        ["POST api/CrmOpportunity/stats"] = () => Url("api/CrmOpportunity/stats", new { index = 1, size = 10 }),
+        ["POST api/CrmOpportunity/pipeline"] = () => Url("api/CrmOpportunity/pipeline", new { perStage = 5 }),
+        ["POST api/CrmOpportunity/pipeline/{stageId:guid}"] = () =>
+            Url($"api/CrmOpportunity/pipeline/{CrmOpportunityStageIds.Moi}", new { index = 1, size = 10 }),
+        ["GET api/CrmOpportunity/{id:guid}"] = async () => new Call($"api/CrmOpportunity/{await SeedOpportunityAsync()}"),
+        ["POST api/CrmOpportunity"] = async () =>
+            new Call("api/CrmOpportunity", Json(new { crmCustomerId = await SeedCustomerAsync(), title = Name("Cơ hội") })),
+        ["PUT api/CrmOpportunity/{id:guid}"] = async () =>
+            new Call($"api/CrmOpportunity/{await SeedOpportunityAsync()}",
+                Json(new { title = Name("Sửa"), expectedValue = 1000, stageId = CrmOpportunityStageIds.Moi })),
+        ["POST api/CrmOpportunity/{id:guid}/move-stage"] = async () =>
+            new Call($"api/CrmOpportunity/{await SeedOpportunityAsync()}/move-stage",
+                Json(new { stageId = CrmOpportunityStageIds.BamDuoi })),
+        ["POST api/CrmOpportunity/{id:guid}/assign"] = async () =>
+            new Call($"api/CrmOpportunity/{await SeedOpportunityAsync()}/assign", Json(new { assigneeUserId = _watcherUserId })),
+        ["POST api/CrmOpportunity/{id:guid}/watchers/{userId:guid}"] = async () =>
+            new Call($"api/CrmOpportunity/{await SeedOpportunityAsync()}/watchers/{_watcherUserId}", Json(new { })),
+        ["DELETE api/CrmOpportunity/{id:guid}/watchers/{userId:guid}"] = async () =>
+        {
+            var opp = await SeedOpportunityAsync();
+            await AdminDataAsync(HttpMethod.Post, $"api/CrmOpportunity/{opp}/watchers/{_watcherUserId}", new { });
+            return new Call($"api/CrmOpportunity/{opp}/watchers/{_watcherUserId}");
+        },
+        ["POST api/CrmOpportunity/{id:guid}/archive"] = async () =>
+            new Call($"api/CrmOpportunity/{await SeedOpportunityAsync()}/archive", Json(new { })),
+        ["POST api/CrmOpportunity/{id:guid}/unarchive"] = async () =>
+        {
+            var opp = await SeedOpportunityAsync();
+            await AdminDataAsync(HttpMethod.Post, $"api/CrmOpportunity/{opp}/archive", new { });
+            return new Call($"api/CrmOpportunity/{opp}/unarchive", Json(new { }));
+        },
+        ["DELETE api/CrmOpportunity/{id:guid}"] = async () => new Call($"api/CrmOpportunity/{await SeedOpportunityAsync()}"),
+        ["POST api/CrmOpportunity/from-conversation"] = async () =>
+            new Call("api/CrmOpportunity/from-conversation",
+                Json(new { kind = "message", id = await SeedConversationAsync(), title = Name("Từ hội thoại") })),
+        ["GET api/CrmOpportunity/by-conversation/{kind}/{id:guid}"] = async () =>
+            new Call($"api/CrmOpportunity/by-conversation/message/{await SeedConversationAsync()}"),
+
+        ["GET api/CrmOpportunityStage"] = () => Url("api/CrmOpportunityStage"),
+        ["POST api/CrmOpportunityStage"] = () =>
+            Url("api/CrmOpportunityStage", new { name = Name("GĐ"), color = "#111111", kind = (int)CrmOpportunityStageKind.Open }),
+        ["PUT api/CrmOpportunityStage/{id:guid}"] = async () =>
+            new Call($"api/CrmOpportunityStage/{await SeedStageAsync()}",
+                Json(new { name = Name("GĐ sửa"), color = "#222222", kind = (int)CrmOpportunityStageKind.Open })),
+        ["DELETE api/CrmOpportunityStage/{id:guid}"] = async () => new Call($"api/CrmOpportunityStage/{await SeedStageAsync()}"),
+        ["POST api/CrmOpportunityStage/reorder"] = async () =>
+        {
+            var stages = await AdminDataAsync(HttpMethod.Get, "api/CrmOpportunityStage", null);
+            var ids = stages.EnumerateArray().Select(s => s.GetProperty("id").GetGuid()).ToArray();
+            return new Call("api/CrmOpportunityStage/reorder", Json(new { stageIds = ids }));
+        },
+
+        ["GET api/CrmReminder/buckets"] = () => Url("api/CrmReminder/buckets"),
+        ["GET api/CrmReminder/by-customer/{customerId:guid}"] = async () =>
+            new Call($"api/CrmReminder/by-customer/{await SeedCustomerAsync()}"),
+        ["GET api/CrmReminder/by-opportunity/{opportunityId:guid}"] = async () =>
+            new Call($"api/CrmReminder/by-opportunity/{await SeedOpportunityAsync()}"),
+        ["POST api/CrmReminder"] = async () =>
+            new Call("api/CrmReminder", Json(new
+            {
+                crmCustomerId = await SeedCustomerAsync(), title = "gọi lại", dueAtUtc = DateTime.UtcNow.AddDays(1)
+            })),
+        ["PUT api/CrmReminder/{id:guid}"] = async () =>
+            new Call($"api/CrmReminder/{await SeedReminderAsync()}",
+                Json(new { title = "gọi lại (sửa)", dueAtUtc = DateTime.UtcNow.AddDays(2) })),
+        ["POST api/CrmReminder/{id:guid}/complete"] = async () =>
+            new Call($"api/CrmReminder/{await SeedReminderAsync()}/complete", Json(new { })),
+        ["DELETE api/CrmReminder/{id:guid}"] = async () => new Call($"api/CrmReminder/{await SeedReminderAsync()}"),
+
+        ["GET api/CrmScheduledMessage/by-conversation/{conversationId:guid}"] = async () =>
+            new Call($"api/CrmScheduledMessage/by-conversation/{await SeedConversationAsync()}"),
+        ["POST api/CrmScheduledMessage"] = async () =>
+            new Call("api/CrmScheduledMessage", Json(new
+            {
+                pageConversationId = await SeedConversationAsync(), text = "hẹn giờ", scheduledAtUtc = DateTime.UtcNow.AddMinutes(30)
+            })),
+        ["PUT api/CrmScheduledMessage/{id:guid}"] = async () =>
+            new Call($"api/CrmScheduledMessage/{await SeedScheduledAsync()}",
+                Json(new { text = "hẹn giờ (sửa)", scheduledAtUtc = DateTime.UtcNow.AddMinutes(40) })),
+        ["POST api/CrmScheduledMessage/{id:guid}/cancel"] = async () =>
+            new Call($"api/CrmScheduledMessage/{await SeedScheduledAsync()}/cancel", Json(new { })),
+
+        ["GET api/CrmTag"] = () => Url("api/CrmTag"),
+        ["POST api/CrmTag"] = () => Url("api/CrmTag", new { name = Name("Tag"), color = "#333333" }),
+        ["PUT api/CrmTag/{id:guid}"] = async () =>
+            new Call($"api/CrmTag/{await SeedTagAsync()}", Json(new { name = Name("Tag sửa"), color = "#444444" })),
+        ["DELETE api/CrmTag/{id:guid}"] = async () => new Call($"api/CrmTag/{await SeedTagAsync()}"),
+        ["POST api/CrmTag/{id:guid}/attach"] = async () =>
+            new Call($"api/CrmTag/{await SeedTagAsync()}/attach",
+                Json(new { targetType = (int)CrmTagTargetType.PageConversation, targetId = await SeedConversationAsync() })),
+        ["POST api/CrmTag/{id:guid}/detach"] = async () =>
+        {
+            var tag = await SeedTagAsync();
+            var conv = await SeedConversationAsync();
+            var body = new { targetType = (int)CrmTagTargetType.PageConversation, targetId = conv };
+            await AdminDataAsync(HttpMethod.Post, $"api/CrmTag/{tag}/attach", body);
+            return new Call($"api/CrmTag/{tag}/detach", Json(body));
+        },
+
+        ["GET api/Users"] = () => Url("api/Users"),
+    };
+
+    [Fact]
+    public void SuccessCases_CoverEveryEndpointOfTheMatrix()
+    {
+        var matrixKeys = CrmEndpointRoleMatrixTests.Matrix.Select(x => $"{x.Method} {x.Route}").ToHashSet();
+        var caseKeys = Cases().Keys.ToHashSet();
+        Assert.Empty(matrixKeys.Except(caseKeys));
+        Assert.Empty(caseKeys.Except(matrixKeys));
+    }
+
+    [Fact]
+    public async Task EveryEndpoint_EveryAllowedRole_Succeeds()
+    {
+        var cases = Cases();
+        var failures = new List<string>();
+        var calls = 0;
+
+        foreach (var (method, route, roles) in CrmEndpointRoleMatrixTests.Matrix)
+        {
+            foreach (var role in roles)
+            {
+                var call = await cases[$"{method} {route}"]();
+                using var req = new HttpRequestMessage(new HttpMethod(method), "/" + call.Url) { Content = call.Body };
+                Authorize(req, role);
+                using var res = await _client.SendAsync(req);
+                calls++;
+                if (!res.IsSuccessStatusCode)
+                    failures.Add($"{role} {method} {call.Url} → {(int)res.StatusCode} {await res.Content.ReadAsStringAsync()}");
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+        Assert.True(calls >= CrmEndpointRoleMatrixTests.Matrix.Length * 2);
+    }
+
+    private static Task<Call> Url(string url, object? body = null) => Task.FromResult(new Call(url, body is null ? null : Json(body)));
+
+    private static HttpContent Json(object body) => JsonContent.Create(body);
+
+    private string Name(string prefix) => $"{prefix} {Interlocked.Increment(ref _seq)}";
+
+    private string Phone() => $"+8491{Interlocked.Increment(ref _seq):D7}";
+
+    private HttpContent Csv()
+    {
+        var form = new MultipartFormDataContent();
+        var phone = "0" + Phone()[3..];
+        form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes($"Tên,Số điện thoại\n{Name("CSV")},{phone}\n")), "file", "a.csv");
+        return form;
+    }
+
+    private void Authorize(HttpRequestMessage req, string role)
+        => req.Headers.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, $"{role}:{_actors[role]}");
+
+    private async Task<JsonElement> AdminDataAsync(HttpMethod method, string url, object? body)
+    {
+        using var req = new HttpRequestMessage(method, "/" + url) { Content = body is null ? null : Json(body) };
+        Authorize(req, "Admin");
+        using var res = await _client.SendAsync(req);
+        var text = await res.Content.ReadAsStringAsync();
+        Assert.True(res.IsSuccessStatusCode, $"seed {method} {url} → {(int)res.StatusCode} {text}");
+        return JsonDocument.Parse(text).RootElement.GetProperty("data").Clone();
+    }
+
+    private async Task<Guid> SeedUserAsync(string email, string role)
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = new ApplicationUser { Id = Guid.NewGuid(), Email = email, UserName = email, EmailConfirmed = true };
+        var created = await users.CreateAsync(user, "Pass1234!");
+        Assert.True(created.Succeeded, string.Join("; ", created.Errors.Select(e => e.Description)));
+        await users.AddToRoleAsync(user, role);
+        return user.Id;
+    }
+
+    private async Task<Guid> SeedChannelAsync()
+    {
+        await using var db = new AppDbContext(_options);
+        var id = Guid.NewGuid();
+        db.SocialChannels.Add(new SocialChannelModel
+        {
+            Id = id, Platform = SocialPlatform.Facebook, ChannelType = SocialChannelType.Page, PageName = "Matrix Page",
+            ExternalPageId = $"ext-{id:N}", AccessToken = "token", IsActive = true, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SeedCustomerAsync()
+    {
+        await using var db = new AppDbContext(_options);
+        var id = Guid.NewGuid();
+        db.CrmCustomers.Add(new CrmCustomerModel
+        {
+            Id = id, DisplayName = Name("Khách"), CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<(Guid CustomerId, Guid NoteId)> SeedNoteAsync()
+    {
+        var customerId = await SeedCustomerAsync();
+        await using var db = new AppDbContext(_options);
+        var noteId = Guid.NewGuid();
+        db.CrmCustomerNotes.Add(new CrmCustomerNoteModel
+        {
+            Id = noteId, CrmCustomerId = customerId, Body = "note", CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return (customerId, noteId);
+    }
+
+    private async Task<Guid> SeedConversationAsync()
+    {
+        await using var db = new AppDbContext(_options);
+        var id = Guid.NewGuid();
+        var at = DateTime.UtcNow.AddMinutes(-10);
+        db.PageConversations.Add(new PageConversationModel
+        {
+            Id = id, SocialChannelId = _channelId, ExternalConversationId = $"t_{id:N}", ParticipantExternalId = $"psid-{id:N}",
+            ParticipantName = "Khách", Snippet = "xin chào", LastMessageAt = at, LastCustomerMessageAt = at, UnreadCount = 1,
+            InboxStatus = MessageInboxStatus.New, CreatedAt = at, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SeedCommentAsync()
+    {
+        await using var db = new AppDbContext(_options);
+        var postId = Guid.NewGuid();
+        db.SocialPosts.Add(new SocialPostModel
+        {
+            Id = postId, SocialChannelId = _channelId, Platform = SocialPlatform.Facebook, ExternalPostId = $"post-{postId:N}",
+            CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+        });
+        var id = Guid.NewGuid();
+        var at = DateTime.UtcNow.AddMinutes(-5);
+        db.SocialComments.Add(new SocialCommentModel
+        {
+            Id = id, SocialChannelId = _channelId, SocialPostId = postId, Platform = SocialPlatform.Facebook,
+            ExternalCommentId = $"cmt-{id:N}", AuthorExternalId = $"author-{id:N}", AuthorName = "Người bình luận",
+            Message = "hỏi giá", CommentedAt = at, InboxStatus = CommentInboxStatus.New, CreatedAt = at, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SeedOpportunityAsync()
+    {
+        var data = await AdminDataAsync(HttpMethod.Post, "api/CrmOpportunity",
+            new { crmCustomerId = await SeedCustomerAsync(), title = Name("Cơ hội") });
+        return data.GetProperty("id").GetGuid();
+    }
+
+    private async Task<Guid> SeedStageAsync()
+    {
+        var data = await AdminDataAsync(HttpMethod.Post, "api/CrmOpportunityStage",
+            new { name = Name("GĐ"), color = "#555555", kind = (int)CrmOpportunityStageKind.Open });
+        return data.GetProperty("id").GetGuid();
+    }
+
+    private async Task<Guid> SeedReminderAsync()
+    {
+        var data = await AdminDataAsync(HttpMethod.Post, "api/CrmReminder",
+            new { crmCustomerId = await SeedCustomerAsync(), title = "nhắc", dueAtUtc = DateTime.UtcNow.AddDays(1) });
+        return data.GetProperty("id").GetGuid();
+    }
+
+    private async Task<Guid> SeedTagAsync()
+    {
+        var data = await AdminDataAsync(HttpMethod.Post, "api/CrmTag", new { name = Name("Tag"), color = "#666666" });
+        return data.GetProperty("id").GetGuid();
+    }
+
+    private async Task<Guid> SeedScheduledAsync()
+    {
+        var conversationId = await SeedConversationAsync();
+        await using var db = new AppDbContext(_options);
+        var id = Guid.NewGuid();
+        db.CrmScheduledMessages.Add(new CrmScheduledMessageModel
+        {
+            Id = id, PageConversationId = conversationId, Text = "hẹn", ScheduledAtUtc = DateTime.UtcNow.AddMinutes(30),
+            Status = CrmScheduledMessageStatus.Pending, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    private sealed class StubFacebookCommentProvider : ISocialCommentProvider
+    {
+        public SocialPlatform Platform => SocialPlatform.Facebook;
+        public SocialCommentCapabilities Capabilities { get; } = new()
+        {
+            CanReply = true, CanHide = true, CanUnhide = true, CanDelete = true
+        };
+
+        public Task<(List<ProviderPostDto> Items, string? NextCursor)> ListPostsAsync(
+            string externalPageId, string accessToken, string? cursor, int limit, CancellationToken ct = default)
+            => Task.FromResult((new List<ProviderPostDto>(), (string?)null));
+
+        public Task<ProviderPageProfileDto?> GetPageProfileAsync(
+            string externalPageId, string accessToken, CancellationToken ct = default)
+            => Task.FromResult<ProviderPageProfileDto?>(null);
+
+        public Task<(List<ProviderCommentDto> Items, string? NextCursor)> ListCommentsAsync(
+            string externalPostId, string accessToken, string? cursor, int limit, CancellationToken ct = default)
+            => Task.FromResult((new List<ProviderCommentDto>(), (string?)null));
+
+        public Task<ProviderCommentDto?> GetCommentAsync(
+            string externalCommentId, string accessToken, CancellationToken ct = default)
+            => Task.FromResult<ProviderCommentDto?>(null);
+
+        public Task<ProviderActionResult> ReplyAsync(
+            string externalCommentId, string accessToken, string message, string? pageExternalId = null,
+            CancellationToken ct = default)
+            => Task.FromResult(ProviderActionResult.Ok("reply_ext"));
+
+        public Task<ProviderActionResult> HideAsync(
+            string externalCommentId, string accessToken, bool hide, CancellationToken ct = default)
+            => Task.FromResult(ProviderActionResult.Ok());
+
+        public Task<ProviderActionResult> DeleteAsync(
+            string externalCommentId, string accessToken, CancellationToken ct = default)
+            => Task.FromResult(ProviderActionResult.Ok());
+
+        public Task<ProviderActionResult> ManagePendingAsync(
+            string externalCommentId, string accessToken, bool approve, CancellationToken ct = default)
+            => Task.FromResult(ProviderActionResult.Ok());
+    }
+
+    private sealed class TestAuthHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string SchemeName = "TestSuccessMatrix";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var header = Request.Headers.Authorization.ToString();
+            if (string.IsNullOrWhiteSpace(header) || !header.StartsWith(SchemeName, StringComparison.Ordinal))
+                return Task.FromResult(AuthenticateResult.NoResult());
+            var parts = header[(SchemeName.Length + 1)..].Split(':', 2);
+            var identity = new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, $"{parts[0].ToLowerInvariant()}@matrix.test"),
+                new Claim(ClaimTypes.NameIdentifier, parts[1]),
+                new Claim(ClaimTypes.Role, parts[0])
+            ], SchemeName);
+            return Task.FromResult(AuthenticateResult.Success(
+                new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+        }
+    }
+}

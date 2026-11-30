@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.PageMessage;
 using Backend.Shared.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Backend.Modules.Crm.ScheduledMessages;
 
@@ -9,12 +10,18 @@ public class CrmScheduledMessageService(
     AppDbContext db,
     IUserContext userContext,
     PageMessageService messages,
-    TimeProvider clock)
+    TimeProvider clock,
+    IServiceScopeFactory scopeFactory)
 {
     public const int MaxTextLength = 2000; // giới hạn Messenger
     public static readonly TimeSpan MinLeadTime = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan ReplyWindow = TimeSpan.FromHours(24);
     public static readonly TimeSpan StuckSendingThreshold = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// Lượt gửi còn sống gia hạn ClaimedAtUtc theo chu kỳ này (ngắn hơn nhiều so với ngưỡng kẹt), nên recovery
+    /// chỉ thu hồi claim của tiến trình đã chết hoặc treo quá ngưỡng.
+    /// </summary>
+    public static readonly TimeSpan LeaseRenewInterval = TimeSpan.FromMinutes(1);
     public const string UnknownOutcomeError = "Không rõ kết quả gửi, vui lòng kiểm tra hội thoại";
 
     private static readonly TimeZoneInfo VietnamTz = ResolveVietnamTz();
@@ -102,7 +109,10 @@ public class CrmScheduledMessageService(
             throw new InvalidOperationException("Chỉ huỷ được tin đang chờ gửi");
     }
 
-    /// <summary>Khi khởi động: tin kẹt ở Sending quá ngưỡng → Failed (KHÔNG tự gửi lại).</summary>
+    /// <summary>
+    /// Mỗi lượt quét: tin ở Sending có lease (ClaimedAtUtc) quá ngưỡng → Failed, KHÔNG tự gửi lại. Điều kiện
+    /// lease nằm ngay trong UPDATE nên lượt gia hạn mới nhất luôn được so cùng lúc với việc chuyển trạng thái.
+    /// </summary>
     public Task<int> RecoverStuckAsync(CancellationToken ct = default)
     {
         var now = Now;
@@ -175,14 +185,23 @@ public class CrmScheduledMessageService(
                 return true;
             }
 
-            await messages.SendAsync(conversation.Id, new SendPageMessageRequest { Text = entity.Text }, ct);
+            // Kiểm quyền sở hữu ngay trước khi gọi provider: claim đã bị thu hồi thì dừng, không gửi.
+            if (!await RenewClaimAsync(db, id, token, ct)) return true;
 
-            var echoId = await db.PageMessages.AsNoTracking()
-                .Where(x => x.PageConversationId == conversation.Id && x.IsEcho)
-                .OrderByDescending(x => x.SentAt)
-                .Select(x => x.ExternalMessageId)
-                .FirstOrDefaultAsync(ct);
-            await FinishAsync(id, token, CrmScheduledMessageStatus.Sent, null, echoId, ct);
+            using var leaseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var lease = KeepLeaseAsync(id, token, leaseCts.Token);
+            try
+            {
+                // Lấy đúng ID provider trả cho lượt gửi này; echo "mới nhất" của hội thoại có thể là tin khác.
+                var (_, echoId) = await messages.SendWithMessageIdAsync(
+                    conversation.Id, new SendPageMessageRequest { Text = entity.Text }, ct);
+                await FinishAsync(id, token, CrmScheduledMessageStatus.Sent, null, echoId, ct);
+            }
+            finally
+            {
+                await leaseCts.CancelAsync();
+                await lease;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -195,6 +214,44 @@ public class CrmScheduledMessageService(
         }
 
         return true;
+    }
+
+    /// <summary>Gia hạn lease có điều kiện theo ID, ClaimToken và Sending. False nghĩa là claim không còn của mình.</summary>
+    private async Task<bool> RenewClaimAsync(AppDbContext context, Guid id, Guid token, CancellationToken ct)
+    {
+        var now = Now;
+        return await context.CrmScheduledMessages
+            .Where(x => x.Id == id && x.ClaimToken == token && x.Status == CrmScheduledMessageStatus.Sending)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.ClaimedAtUtc, now)
+                .SetProperty(x => x.UpdatedAt, now), ct) > 0;
+    }
+
+    /// <summary>
+    /// Giữ lease suốt lúc gọi provider và ghi kết quả. Dùng scope DI riêng vì DbContext chính đang bận ở luồng
+    /// gửi. Dừng khi bị huỷ (finally của ProcessAsync) hoặc khi claim đã mất; lỗi một lần gia hạn thì thử lại
+    /// ở chu kỳ sau. Mất claim giữa lúc gửi không làm gửi lại: FinishAsync chỉ ghi khi token còn khớp.
+    /// </summary>
+    private async Task KeepLeaseAsync(Guid id, Guid token, CancellationToken ct)
+    {
+        while (true)
+        {
+            try
+            {
+                await Task.Delay(LeaseRenewInterval, clock, ct);
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                if (!await RenewClaimAsync(context, id, token, ct)) return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception)
+            {
+                // Lỗi DB tạm thời: chu kỳ sau thử lại, còn nhiều lần trước khi chạm ngưỡng kẹt.
+            }
+        }
     }
 
     private async Task FinishAsync(
