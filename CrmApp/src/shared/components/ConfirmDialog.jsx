@@ -1,0 +1,102 @@
+import React, { useEffect, useRef, useState } from 'react'
+import Button from './Button'
+
+export const ConfirmDialog = ({
+  title,
+  children,
+  confirmLabel = 'Xác nhận',
+  cancelLabel = 'Huỷ',
+  variant = 'primary',
+  requireText,
+  onConfirm,
+  onCancel,
+}) => {
+  const cancelRef = useRef(null)
+  const onCancelRef = useRef(onCancel)
+  const onConfirmRef = useRef(onConfirm)
+  const [typed, setTyped] = useState('')
+  onCancelRef.current = onCancel
+  onConfirmRef.current = onConfirm
+
+  useEffect(() => {
+    const previous = document.activeElement
+    cancelRef.current?.focus()
+    const onKey = (event) => {
+      if (event.key === 'Escape') onCancelRef.current?.()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      if (previous instanceof HTMLElement) previous.focus()
+    }
+  }, [])
+
+  const expected = (requireText ?? '').trim()
+  const canConfirm = !requireText || typed.trim() === expected
+
+  return (
+    <div
+      className="crm-confirm-backdrop"
+      data-testid="confirm-backdrop"
+      onClick={() => onCancelRef.current?.()}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(16, 24, 40, 0.45)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 80,
+        padding: 16,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="crm-confirm-title"
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          background: '#fff',
+          borderRadius: 12,
+          padding: 20,
+          width: 'min(440px, 100%)',
+          boxShadow: '0 16px 40px rgba(16, 24, 40, 0.18)',
+        }}
+      >
+        <h2 id="crm-confirm-title" style={{ margin: '0 0 8px', color: 'var(--crm-text)' }}>
+          {title}
+        </h2>
+        <div style={{ color: 'var(--crm-text-secondary, #344054)', marginBottom: 12 }}>{children}</div>
+        {requireText ? (
+          <label style={{ display: 'block', marginBottom: 12, fontSize: 13 }}>
+            Gõ "{expected}" để xác nhận
+            <input
+              aria-label="Nhập để xác nhận"
+              value={typed}
+              onChange={(event) => setTyped(event.target.value)}
+              style={{ display: 'block', width: '100%', marginTop: 6, padding: '8px 10px' }}
+            />
+          </label>
+        ) : null}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <Button ref={cancelRef} type="button" variant="secondary" onClick={() => onCancelRef.current?.()}>
+            {cancelLabel}
+          </Button>
+          <Button
+            type="button"
+            variant={variant === 'danger' ? 'danger' : 'primary'}
+            disabled={!canConfirm}
+            onClick={() => {
+              if (!canConfirm) return
+              onConfirmRef.current?.()
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default ConfirmDialog

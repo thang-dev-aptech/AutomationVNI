@@ -1,6 +1,6 @@
-import React from 'react'
+import React, { forwardRef } from 'react'
 
-export const Button = ({
+export const Button = forwardRef(function Button({
   children,
   variant = 'primary',
   size = 'md',
@@ -10,7 +10,7 @@ export const Button = ({
   className = '',
   style = {},
   ...props
-}) => {
+}, ref) {
   const baseStyle = {
     display: 'inline-flex',
     alignItems: 'center',
@@ -66,6 +66,7 @@ export const Button = ({
 
   return (
     <button
+      ref={ref}
       className={`crm-btn crm-btn-${variant} ${className}`}
       disabled={disabled || isLoading}
       style={{
@@ -93,6 +94,6 @@ export const Button = ({
       {children}
     </button>
   )
-}
+})
 
 export default Button
