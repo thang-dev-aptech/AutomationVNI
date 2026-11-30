@@ -211,7 +211,7 @@ public class PageMessageService(
             throw;
         }
 
-        await ApplyPendingReopensAsync(newCustomerMessages, ct);
+        await ApplyPendingReopensAsync(newCustomerMessages);
         return (conversationCount, messageCount);
     }
 
@@ -409,7 +409,7 @@ public class PageMessageService(
                             ? attachmentElement.GetRawText()
                             : null;
 
-                        var isNewMessage = await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
+                        await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
                         {
                             ExternalMessageId = messageId,
                             SenderExternalId = senderId,
@@ -418,7 +418,7 @@ public class PageMessageService(
                             AttachmentsJson = attachments,
                             SentAt = timestamp,
                             IsEcho = isEcho
-                        }, ct, newCustomerMessages);
+                        }, ct, newCustomerMessages, countUnread: true);
 
                         if (!conversation.LastMessageAt.HasValue || timestamp >= conversation.LastMessageAt.Value)
                         {
@@ -430,13 +430,6 @@ public class PageMessageService(
                         {
                             if (!conversation.LastPageMessageAt.HasValue || timestamp > conversation.LastPageMessageAt.Value)
                                 conversation.LastPageMessageAt = timestamp;
-                        }
-                        else if (isNewMessage)
-                        {
-                            if (!conversation.LastCustomerMessageAt.HasValue || timestamp > conversation.LastCustomerMessageAt.Value)
-                                conversation.LastCustomerMessageAt = timestamp;
-                            if (!conversation.LastReadAtUtc.HasValue || timestamp > conversation.LastReadAtUtc.Value)
-                                conversation.UnreadCount++;
                         }
                         conversation.UpdatedAt = DateTime.UtcNow;
                     }
@@ -477,7 +470,7 @@ public class PageMessageService(
             throw;
         }
 
-        await ApplyPendingReopensAsync(newCustomerMessages, ct);
+        await ApplyPendingReopensAsync(newCustomerMessages);
     }
 
     public async Task SubscribeFacebookPagesAsync(CancellationToken ct)
@@ -566,33 +559,54 @@ public class PageMessageService(
     /// Ghi bằng ExecuteUpdate có điều kiện trên dữ liệu đã lưu để vẫn áp được khi change tracker còn thay đổi hỏng
     /// (lượt lỗi giữa chừng); đồng bộ lại entity đang theo dõi mà không đánh dấu sửa.
     /// </summary>
+    /// <remarks>
+    /// Mỗi hội thoại ghi độc lập: lỗi ghi của một hội thoại không chặn các hội thoại còn lại trong lượt. Ghi bằng
+    /// CancellationToken.None vì tin đã lưu; huỷ giữa chừng sẽ làm mất lần mở lại. Lỗi được ghi log rồi ném lại sau
+    /// khi đã thử hết để lượt vẫn báo thất bại.
+    /// </remarks>
     private async Task ApplyPendingReopensAsync(
-        Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)> pending,
-        CancellationToken ct)
+        Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)> pending)
     {
+        var errors = new List<Exception>();
         foreach (var (conversation, latestAt) in pending.Values)
         {
-            // So với tin Page đã lưu (không dùng cột LastPageMessageAt vì lượt lỗi có thể chưa kịp lưu thống kê).
-            var reopened = await db.PageConversations
-                .Where(x => x.Id == conversation.Id
-                    && !x.IsDeleted
-                    && x.InboxStatus == MessageInboxStatus.Replied
-                    && !db.PageMessages.Any(m => m.PageConversationId == x.Id
-                        && !m.IsDeleted
-                        && m.IsFromPage
-                        && (m.SentAt ?? m.CreatedAt) >= latestAt))
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.InboxStatus, MessageInboxStatus.New), ct);
-            if (reopened == 1)
+            try
             {
-                // Đồng bộ entity đang theo dõi với DB mà KHÔNG để InboxStatus ở trạng thái Modified; nếu không, một
-                // SaveChanges sau (chỉ đổi cột khác) sẽ ghi đè trạng thái mà nơi khác đã đổi trong lúc đó.
-                var status = db.Entry(conversation).Property(x => x.InboxStatus);
-                status.CurrentValue = MessageInboxStatus.New;
-                status.OriginalValue = MessageInboxStatus.New;
-                status.IsModified = false;
+                await ApplyReopenAsync(conversation, latestAt);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Không áp được trạng thái mở lại cho hội thoại {ConversationId}", conversation.Id);
+                errors.Add(ex);
             }
         }
         pending.Clear();
+        if (errors.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(errors[0]).Throw();
+        if (errors.Count > 1) throw new AggregateException("Không áp được trạng thái mở lại cho một số hội thoại", errors);
+    }
+
+    private async Task ApplyReopenAsync(PageConversationModel conversation, DateTime latestAt)
+    {
+        var ct = CancellationToken.None;
+        // So với tin Page đã lưu (không dùng cột LastPageMessageAt vì lượt lỗi có thể chưa kịp lưu thống kê).
+        var reopened = await db.PageConversations
+            .Where(x => x.Id == conversation.Id
+                && !x.IsDeleted
+                && x.InboxStatus == MessageInboxStatus.Replied
+                && !db.PageMessages.Any(m => m.PageConversationId == x.Id
+                    && !m.IsDeleted
+                    && m.IsFromPage
+                    && (m.SentAt ?? m.CreatedAt) >= latestAt))
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.InboxStatus, MessageInboxStatus.New), ct);
+        if (reopened == 1)
+        {
+            // Đồng bộ entity đang theo dõi với DB mà KHÔNG để InboxStatus ở trạng thái Modified; nếu không, một
+            // SaveChanges sau (chỉ đổi cột khác) sẽ ghi đè trạng thái mà nơi khác đã đổi trong lúc đó.
+            var status = db.Entry(conversation).Property(x => x.InboxStatus);
+            status.CurrentValue = MessageInboxStatus.New;
+            status.OriginalValue = MessageInboxStatus.New;
+            status.IsModified = false;
+        }
     }
 
     private static void TrackNewCustomerMessage(
@@ -610,7 +624,7 @@ public class PageMessageService(
         if (pending.Count == 0) return;
         try
         {
-            await ApplyPendingReopensAsync(pending, CancellationToken.None);
+            await ApplyPendingReopensAsync(pending);
         }
         catch (Exception ex)
         {
@@ -657,7 +671,8 @@ public class PageMessageService(
         PageConversationModel conversation,
         ProviderPageMessageDto dto,
         CancellationToken ct,
-        Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)>? pendingReopens = null)
+        Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)>? pendingReopens = null,
+        bool countUnread = false)
     {
         var message = await db.PageMessages.FirstOrDefaultAsync(x =>
             !x.IsDeleted
@@ -685,6 +700,15 @@ public class PageMessageService(
         message.IsEcho = dto.IsEcho;
         message.SentAt = dto.SentAt;
         message.UpdatedAt = DateTime.UtcNow;
+        if (countUnread && isNew && !message.IsFromPage && !message.IsEcho && dto.SentAt is { } sentAt)
+        {
+            // Webhook: thống kê tin khách lưu CÙNG lần SaveChanges với tin, để bước CRM sau đó lỗi không làm mất
+            // UnreadCount (phát lại cùng mid không còn là tin mới nên sẽ không tăng lại).
+            if (!conversation.LastCustomerMessageAt.HasValue || sentAt > conversation.LastCustomerMessageAt.Value)
+                conversation.LastCustomerMessageAt = sentAt;
+            if (!conversation.LastReadAtUtc.HasValue || sentAt > conversation.LastReadAtUtc.Value)
+                conversation.UnreadCount++;
+        }
         await db.SaveChangesAsync(ct);
 
         if (isNew && !message.IsFromPage && !message.IsEcho && pendingReopens is not null)
