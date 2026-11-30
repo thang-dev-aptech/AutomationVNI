@@ -7,7 +7,6 @@ import InboxList from './components/InboxList'
 import InboxDetail, { canReplyTo, conversationKey } from './components/InboxDetail'
 import CustomerPanel from './components/CustomerPanel'
 import './InboxFeature.css'
-import Icon from '../../shared/components/Icon'
 
 /** Map ?kind=message|comment → CrmInbox kind 1|2; khác/không có → null. */
 export function kindFromSearchParams(searchParams) {
@@ -809,21 +808,8 @@ export const InboxFeature = () => {
         onDetachTag={handleDetachTag}
         onNavigateCustomer={handleNavigateCustomer}
         linkedCustomerId={activeProfile?.linked ? activeProfile?.customer?.id : null}
+        onOpenCustomerPanel={showCustomerPanel ? undefined : toggleCustomerPanel}
       />
-
-      {/* Toggle button to open customer panel when closed */}
-      {!showCustomerPanel && (
-        <button
-          type="button"
-          className="crm-customer-toggle-btn crm-customer-toggle-btn--open"
-          data-testid="toggle-customer-panel"
-          onClick={toggleCustomerPanel}
-          aria-label="Mở hồ sơ"
-          title="Mở hồ sơ"
-        >
-          <Icon name="user" size={16} /> Mở hồ sơ
-        </button>
-      )}
 
       {/* Right Column: Customer Panel */}
       {showCustomerPanel && (

@@ -78,6 +78,7 @@ const InboxDetailBody = ({
   onDetachTag,
   onNavigateCustomer,
   linkedCustomerId,
+  onOpenCustomerPanel,
 }) => {
   const [replyText, setReplyText] = useState('')
   const [sending, setSending] = useState(false)
@@ -362,6 +363,7 @@ const InboxDetailBody = ({
               size="sm"
               onClick={onBack}
               data-testid="btn-back-to-list"
+              className="crm-back-to-list"
               style={{ padding: '6px 8px' }}
             >
               ← Danh sách
@@ -489,6 +491,19 @@ const InboxDetailBody = ({
                 )
               )}
             </>
+          )}
+          {/* Mở lại cột hồ sơ khách khi đang ẩn (nằm trong thanh thao tác, không đè lên header) */}
+          {onOpenCustomerPanel && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onOpenCustomerPanel}
+              data-testid="toggle-customer-panel"
+              aria-label="Mở hồ sơ"
+              title="Mở hồ sơ"
+            >
+              <Icon name="user" size={14} /> Mở hồ sơ
+            </Button>
           )}
         </div>
       </div>

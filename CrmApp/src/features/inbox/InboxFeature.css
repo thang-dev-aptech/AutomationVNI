@@ -143,20 +143,9 @@
   background: var(--crm-border);
 }
 
-.crm-customer-toggle-btn--open {
-  position: absolute;
-  right: 16px;
-  top: 14px;
-  z-index: 80;
-  background: var(--crm-primary);
-  color: #ffffff;
-  border-color: var(--crm-primary);
-  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.25);
-}
-
-.crm-customer-toggle-btn--open:hover {
-  background: var(--crm-primary-hover, #4338ca);
-  color: #ffffff;
+/* Nút quay lại danh sách chỉ cần ở bố cục một cột (điện thoại). */
+.crm-back-to-list {
+  display: none !important;
 }
 
 /* Pagination & sentinel */
@@ -215,6 +204,10 @@
 @media (max-width: 900px) {
   .crm-inbox-grid {
     grid-template-columns: 1fr !important;
+  }
+
+  .crm-back-to-list {
+    display: inline-flex !important;
   }
 
   .crm-inbox-grid.crm-inbox-mobile-list .crm-chat-pane,
