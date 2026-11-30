@@ -15,6 +15,8 @@ public class CrmCustomerListItemResponse
     public string DisplayName { get; set; } = string.Empty;
     public string? PhoneE164 { get; set; }
     public int IdentityCount { get; set; }
+    public DateTime? LastInteractionAt { get; set; }
+    public string? AssignedTo { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }
