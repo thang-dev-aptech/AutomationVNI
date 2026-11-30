@@ -199,12 +199,11 @@ describe('AC ui02-source-switcher-test (e)(f) — Thanh chọn nguồn hộp th�
       )
 
       await waitFor(() => {
-        expect(screen.getByTestId('source-tab-all')).toBeInTheDocument()
-        expect(screen.getByTestId('source-tab-facebook')).toBeInTheDocument()
+        expect(screen.getByTestId('filter-kind-all')).toBeInTheDocument()
+        expect(screen.getByTestId('select-filter-source')).toBeInTheDocument()
       })
 
-      // Bấm chip Facebook
-      fireEvent.click(screen.getByTestId('source-tab-facebook'))
+      fireEvent.change(screen.getByTestId('select-filter-source'), { target: { value: 'facebook' } })
 
       await waitFor(() => {
         expect(currentLocation?.search).toContain('source=facebook')
@@ -216,12 +215,9 @@ describe('AC ui02-source-switcher-test (e)(f) — Thanh chọn nguồn hộp th�
         )
       })
 
-      // Chip Facebook active
-      expect(screen.getByTestId('source-tab-facebook')).toHaveAttribute('aria-pressed', 'true')
-      expect(screen.getByTestId('source-tab-all')).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.getByTestId('select-filter-source')).toHaveValue('facebook')
 
-      // Bấm lại "Tất cả"
-      fireEvent.click(screen.getByTestId('source-tab-all'))
+      fireEvent.change(screen.getByTestId('select-filter-source'), { target: { value: '' } })
       await waitFor(() => {
         expect(currentLocation?.search).not.toContain('source=facebook')
         expect(filterSpy).toHaveBeenCalledWith(
@@ -246,11 +242,10 @@ describe('AC ui02-source-switcher-test (e)(f) — Thanh chọn nguồn hộp th�
       )
 
       await waitFor(() => {
-        expect(screen.getByTestId('source-tab-facebook')).toBeInTheDocument()
+        expect(screen.getByTestId('select-filter-source')).toHaveValue('facebook')
       })
 
-      expect(screen.getByTestId('source-tab-facebook')).toHaveAttribute('aria-pressed', 'true')
-      expect(screen.getByTestId('source-tab-all')).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.getByTestId('filter-kind-all')).toHaveAttribute('aria-selected', 'true')
       expect(filterSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           source: 'facebook',

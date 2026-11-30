@@ -1,52 +1,65 @@
-import React from 'react'
+import React, { useState } from 'react'
 import Icon from '../../../shared/components/Icon'
 import Button from '../../../shared/components/Button'
 import InboxSourceTabs from './InboxSourceTabs'
+
+const STATUS_LABELS = { 1: 'Mới', 2: 'Đang xử lý', 3: 'Đã trả lời', 4: 'Bỏ qua' }
 
 export const InboxFilterBar = ({
   channels = [],
   tags = [],
   users = [],
   sources = [],
+  items = [],
   filters = {},
   onChangeFilters,
   onSearchSubmit,
 }) => {
-  const handleKeywordChange = (e) => {
-    onChangeFilters({ ...filters, keyword: e.target.value })
+  const [sheetOpen, setSheetOpen] = useState(false)
+
+  const kindCounts = {
+    all: items.length,
+    message: items.filter((item) => item.kind === 1).length,
+    comment: items.filter((item) => item.kind === 2).length,
   }
 
-  const handleKindClick = (kind) => {
-    onChangeFilters({ ...filters, kind: filters.kind === kind ? null : kind })
+  const apply = (next) => onChangeFilters && onChangeFilters(next)
+
+  const advanced = []
+  if (filters.socialChannelId) {
+    const channel = channels.find((item) => item.id === filters.socialChannelId)
+    advanced.push({ key: 'socialChannelId', label: channel?.pageName || channel?.name || 'Trang' })
+  }
+  if (filters.status) advanced.push({ key: 'status', label: STATUS_LABELS[filters.status] || 'Trạng thái' })
+  if (filters.tagId) {
+    const tag = tags.find((item) => item.id === filters.tagId)
+    advanced.push({ key: 'tagId', label: tag?.name || 'Tag' })
+  }
+  if (filters.source) advanced.push({ key: 'source', label: filters.source })
+  if (filters.assignedFilter && filters.assignedFilter !== 'all' && filters.assignedFilter !== 'mine') {
+    const user = users.find((item) => item.id === filters.assignedFilter)
+    advanced.push({ key: 'assignedFilter', label: user?.displayName || user?.userName || 'Phụ trách' })
   }
 
-  const handleStatusChange = (e) => {
-    const val = e.target.value ? parseInt(e.target.value, 10) : null
-    onChangeFilters({ ...filters, status: val })
+  const clearKey = (key) => {
+    const next = { ...filters, [key]: key === 'assignedFilter' ? 'all' : null }
+    apply(next)
   }
 
-  const handleChannelChange = (e) => {
-    const val = e.target.value || null
-    onChangeFilters({ ...filters, socialChannelId: val })
-  }
-
-  const handleAssignedChange = (e) => {
-    const val = e.target.value || 'all'
-    onChangeFilters({ ...filters, assignedFilter: val })
-  }
-
-  const handleTagChange = (e) => {
-    const val = e.target.value || null
-    onChangeFilters({ ...filters, tagId: val })
-  }
-
-  const handleUnreadToggle = () => {
-    onChangeFilters({ ...filters, unreadOnly: !filters.unreadOnly })
+  const clearAdvanced = () => {
+    apply({
+      ...filters,
+      socialChannelId: null,
+      status: null,
+      tagId: null,
+      source: null,
+      assignedFilter: filters.assignedFilter === 'mine' ? 'mine' : 'all',
+    })
+    setSheetOpen(false)
   }
 
   return (
     <div className="crm-inbox-search" data-testid="inbox-filter-bar">
-      {/* Search Input */}
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -59,145 +72,121 @@ export const InboxFilterBar = ({
           className="crm-form-input"
           placeholder="Tìm theo tên khách, tin nhắn, SĐT..."
           value={filters.keyword || ''}
-          onChange={handleKeywordChange}
+          onChange={(e) => apply({ ...filters, keyword: e.target.value })}
           style={{ flex: 1, fontSize: '13px', padding: '8px 12px' }}
           data-testid="inbox-search-input"
         />
-        <Button
-          type="submit"
-          variant="secondary"
-          size="sm"
-          icon={<Icon name="search" size={14} />}
-          data-testid="btn-search-inbox"
-        >
+        <Button type="submit" variant="secondary" size="sm" icon={<Icon name="search" size={14} />} data-testid="btn-search-inbox">
           Tìm
         </Button>
       </form>
 
-      {/* Quick Filters: Source Tabs (thay 3 chip kind) + Unread toggle */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '8px',
-          margin: '4px 0',
-        }}
-      >
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <InboxSourceTabs
-            sources={sources}
-            selectedSource={filters.source || null}
-            onSelectSource={(sourceKey) => onChangeFilters({ ...filters, source: sourceKey })}
-          />
-        </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '4px 0', flexWrap: 'wrap' }}>
+        <InboxSourceTabs
+          variant="kind"
+          selectedKind={filters.kind ?? null}
+          counts={kindCounts}
+          onSelectKind={(kind) => apply({ ...filters, kind })}
+        />
         <button
           type="button"
           className={`crm-filter-chip ${filters.unreadOnly ? 'active' : ''}`}
-          onClick={handleUnreadToggle}
-          style={{
-            borderColor: filters.unreadOnly ? 'var(--crm-danger)' : undefined,
-            color: filters.unreadOnly ? 'var(--crm-danger)' : undefined,
-            flexShrink: 0,
-          }}
+          onClick={() => apply({ ...filters, unreadOnly: !filters.unreadOnly })}
           data-testid="filter-unread-only"
         >
-          <Icon name="circle-dot" size={12} /> Chưa đọc
-        </button>
-      </div>
-
-      {/* Hidden compatibility buttons for legacy kind tests */}
-      <div style={{ display: 'none' }} aria-hidden="true" data-testid="inbox-kind-filters">
-        <button
-          type="button"
-          data-testid="filter-kind-all"
-          onClick={() => onChangeFilters({ ...filters, kind: null })}
-        >
-          Tất cả
+          Chưa đọc
         </button>
         <button
           type="button"
-          data-testid="filter-kind-message"
-          onClick={() => handleKindClick(1)}
+          className={`crm-filter-chip ${filters.assignedFilter === 'mine' ? 'active' : ''}`}
+          onClick={() => apply({ ...filters, assignedFilter: filters.assignedFilter === 'mine' ? 'all' : 'mine' })}
+          data-testid="filter-mine"
         >
-          Tin nhắn
+          Của tôi
         </button>
-        <button
-          type="button"
-          data-testid="filter-kind-comment"
-          onClick={() => handleKindClick(2)}
-        >
-          Bình luận
+        <button type="button" className="crm-filter-chip" onClick={() => setSheetOpen((open) => !open)} data-testid="btn-open-filters">
+          Bộ lọc ({advanced.length})
         </button>
       </div>
 
-      {/* Dropdown Filters row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px' }}>
-        {/* Channel Filter */}
-        <select
-          className="crm-form-input"
-          style={{ fontSize: '12px', padding: '6px 8px', cursor: 'pointer' }}
-          value={filters.socialChannelId || ''}
-          onChange={handleChannelChange}
-          data-testid="select-filter-channel"
-        >
-          <option value="">Tất cả kênh (Page)</option>
-          {channels.map((ch) => (
-            <option key={ch.id} value={ch.id}>
-              {ch.pageName || ch.name}
-            </option>
+      {advanced.length > 0 && (
+        <div data-testid="active-filter-chips" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {advanced.map((chip) => (
+            <span key={chip.key} data-testid={`filter-chip-${chip.key}`}>
+              {chip.label}
+              <button type="button" aria-label={`Gỡ ${chip.label}`} onClick={() => clearKey(chip.key)}>×</button>
+            </span>
           ))}
-        </select>
+        </div>
+      )}
 
-        {/* Status Filter */}
-        <select
-          className="crm-form-input"
-          style={{ fontSize: '12px', padding: '6px 8px', cursor: 'pointer' }}
-          value={filters.status ?? ''}
-          onChange={handleStatusChange}
-          data-testid="select-filter-status"
-        >
-          <option value="">Tất cả trạng thái</option>
-          <option value="1">Mới</option>
-          <option value="2">Đang xử lý</option>
-          <option value="3">Đã trả lời</option>
-          <option value="4">Bỏ qua</option>
-        </select>
-
-        {/* Assignee Filter */}
-        <select
-          className="crm-form-input"
-          style={{ fontSize: '12px', padding: '6px 8px', cursor: 'pointer' }}
-          value={filters.assignedFilter || 'all'}
-          onChange={handleAssignedChange}
-          data-testid="select-filter-assignee"
-        >
-          <option value="all">Tất cả phụ trách</option>
-          <option value="mine">Của tôi</option>
-          <option value="unassigned">Chưa gán</option>
-          {users.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.displayName || u.userName}
-            </option>
-          ))}
-        </select>
-
-        {/* Tag Filter */}
-        <select
-          className="crm-form-input"
-          style={{ fontSize: '12px', padding: '6px 8px', cursor: 'pointer' }}
-          value={filters.tagId || ''}
-          onChange={handleTagChange}
-          data-testid="select-filter-tag"
-        >
-          <option value="">Tất cả tag</option>
-          {tags.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-      </div>
+      <div hidden={!sheetOpen} role="dialog" aria-label="Bộ lọc hộp thư" data-testid="inbox-filter-sheet">
+          <select
+            className="crm-form-input"
+            aria-label="Trang"
+            value={filters.socialChannelId || ''}
+            onChange={(e) => apply({ ...filters, socialChannelId: e.target.value || null })}
+            data-testid="select-filter-channel"
+          >
+            <option value="">Trang</option>
+            {channels.map((ch) => (
+              <option key={ch.id} value={ch.id}>{ch.pageName || ch.name}</option>
+            ))}
+          </select>
+          <select
+            className="crm-form-input"
+            aria-label="Trạng thái"
+            value={filters.status ?? ''}
+            onChange={(e) => apply({ ...filters, status: e.target.value ? parseInt(e.target.value, 10) : null })}
+            data-testid="select-filter-status"
+          >
+            <option value="">Trạng thái</option>
+            <option value="1">Mới</option>
+            <option value="2">Đang xử lý</option>
+            <option value="3">Đã trả lời</option>
+            <option value="4">Bỏ qua</option>
+          </select>
+          <select
+            className="crm-form-input"
+            aria-label="Phụ trách"
+            value={filters.assignedFilter || 'all'}
+            onChange={(e) => apply({ ...filters, assignedFilter: e.target.value || 'all' })}
+            data-testid="select-filter-assignee"
+          >
+            <option value="all">Phụ trách</option>
+            <option value="mine">Của tôi</option>
+            <option value="unassigned">Chưa gán</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>{u.displayName || u.userName}</option>
+            ))}
+          </select>
+          <select
+            className="crm-form-input"
+            aria-label="Tag"
+            value={filters.tagId || ''}
+            onChange={(e) => apply({ ...filters, tagId: e.target.value || null })}
+            data-testid="select-filter-tag"
+          >
+            <option value="">Tag</option>
+            {tags.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </select>
+          <select
+            className="crm-form-input"
+            aria-label="Nền tảng"
+            value={filters.source || ''}
+            onChange={(e) => apply({ ...filters, source: e.target.value || null })}
+            data-testid="select-filter-source"
+          >
+            <option value="">Tất cả nền tảng</option>
+            {sources.map((s) => (
+              <option key={s.key} value={s.key} data-testid={`source-tab-${s.key}`}>{s.label}</option>
+            ))}
+          </select>
+          <button type="button" onClick={() => setSheetOpen(false)}>Áp dụng</button>
+          <button type="button" onClick={clearAdvanced}>Xoá lọc</button>
+        </div>
     </div>
   )
 }

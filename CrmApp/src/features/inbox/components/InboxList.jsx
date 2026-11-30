@@ -84,7 +84,6 @@ export const InboxList = ({
             const statusInfo = STATUS_CONFIG[item.status] || { label: 'Khác', variant: 'default' }
             const name = item.displayName || 'Khách hàng'
             const initial = name.charAt(0).toUpperCase() || 'K'
-            const isMessage = item.kind === 1
 
             return (
               <div
@@ -92,27 +91,30 @@ export const InboxList = ({
                 className={`crm-conv-item ${isActive ? 'active' : ''}`}
                 onClick={() => onSelectItem && onSelectItem(item)}
                 data-testid={`conv-item-${item.id}`}
-                style={{ position: 'relative' }}
+                style={{ position: 'relative', padding: '8px 12px', gap: '8px' }}
               >
                 {/* Avatar with kind icon */}
                 <div
                   className="crm-conv-avatar"
                   style={{
-                    backgroundColor: isMessage ? '#EEF2FF' : '#F5F3FF',
-                    color: isMessage ? '#4F46E5' : '#7C3AED',
+                    backgroundColor: 'var(--crm-primary-light)',
+                    color: 'var(--crm-primary)',
                   }}
                 >
                   {initial}
-                  <SourceBadge item={item} variant="overlay" />
                 </div>
 
                 {/* Body */}
                 <div className="crm-conv-body">
                   <div className="crm-conv-header">
-                    <span className="crm-conv-name" data-testid={`conv-name-${item.id}`}>
+                    <span
+                      className="crm-conv-name"
+                      data-testid={`conv-name-${item.id}`}
+                      style={item.unreadCount > 0 ? { fontWeight: 700 } : undefined}
+                    >
                       {name}
                     </span>
-                    <span className="crm-conv-time">
+                    <span className="crm-conv-time" style={{ color: '#667085' }}>
                       {item.hasPendingScheduled && (
                         <span
                           data-testid={`scheduled-icon-${item.id}`}
@@ -127,107 +129,36 @@ export const InboxList = ({
                     </span>
                   </div>
 
-                  <div className="crm-conv-preview" data-testid={`conv-snippet-${item.id}`}>
+                  <div className="crm-conv-preview" data-testid={`conv-snippet-${item.id}`} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {item.snippet || 'Chưa có nội dung'}
                   </div>
 
-                  {/* Badges line */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px', alignItems: 'center' }}>
-                    {/* Kind */}
-                    <Badge variant={isMessage ? 'primary' : 'default'} size="sm">
-                      <><Icon name={isMessage ? 'message' : 'note'} size={12} /> {isMessage ? 'Tin nhắn' : 'Bình luận'}</>
-                    </Badge>
-
-                    {/* Channel */}
-                    {item.channelName && (
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          color: 'var(--crm-text-muted)',
-                          background: 'var(--crm-surface-subtle)',
-                          padding: '2px 6px',
-                          borderRadius: '4px',
-                          maxWidth: '120px',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                        title={item.channelName}
-                      >
-                        {item.channelName}
-                      </span>
-                    )}
-
-                    {/* Status */}
+                  <div style={{ display: 'flex', flexWrap: 'nowrap', gap: '4px', marginTop: '4px', alignItems: 'center', minWidth: 0 }}>
+                    <SourceBadge item={item} />
                     <Badge variant={statusInfo.variant} size="sm">
                       {statusInfo.label}
                     </Badge>
-
-                    {/* Assignee */}
-                    {item.assignedTo && (
+                    {item.tags && item.tags.slice(0, 2).map((t) => (
                       <span
+                        key={t.id}
                         style={{
                           fontSize: '11px',
-                          color: '#2563EB',
-                          background: '#EFF6FF',
-                          padding: '2px 6px',
+                          color: '#ffffff',
+                          backgroundColor: t.color || '#607D8B',
+                          padding: '1px 5px',
                           borderRadius: '4px',
                           fontWeight: 600,
                         }}
-                        title={`Người phụ trách: ${item.assignedTo}`}
                       >
-                        <Icon name="user" size={12} /> {item.assignedTo}
+                        {t.name}
                       </span>
+                    ))}
+                    {item.tags && item.tags.length > 2 && (
+                      <span data-testid={`conv-tag-more-${item.id}`}>+{item.tags.length - 2}</span>
                     )}
-
-                    {/* Tags */}
-                    {item.tags &&
-                      item.tags.map((t) => (
-                        <span
-                          key={t.id}
-                          style={{
-                            fontSize: '10px',
-                            color: '#ffffff',
-                            backgroundColor: t.color || '#607D8B',
-                            padding: '1px 5px',
-                            borderRadius: '4px',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {t.name}
-                        </span>
-                      ))}
-
-                    {/* 24h locked badge if Messenger beyond 24h */}
-                    {isMessage && item.canReply === false && (
-                      <span
-                        style={{
-                          fontSize: '10px',
-                          color: 'var(--crm-danger-text)',
-                          background: 'var(--crm-danger-light)',
-                          padding: '1px 5px',
-                          borderRadius: '4px',
-                          fontWeight: 700,
-                        }}
-                        title="Quá 24 giờ kể từ tin nhắn cuối của khách"
-                      >
-                        <Icon name="clock" size={12} /> Quá 24h
-                      </span>
-                    )}
-
-                    {/* Unread badge */}
                     {item.unreadCount > 0 && (
-                      <span
-                        style={{
-                          marginLeft: 'auto',
-                          backgroundColor: 'var(--crm-danger)',
-                          color: '#ffffff',
-                          fontSize: '10px',
-                          fontWeight: 700,
-                          padding: '1px 6px',
-                          borderRadius: '10px',
-                        }}
-                      >
+                      <span data-testid={`conv-unread-${item.id}`} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
+                        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: '#C2410C' }} />
                         {item.unreadCount}
                       </span>
                     )}

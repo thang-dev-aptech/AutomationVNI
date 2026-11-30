@@ -5,11 +5,53 @@ import PlatformLogo from './PlatformLogo'
  * Thanh chọn nguồn hội thoại (Tất cả / Messenger / Facebook / Instagram / ...)
  * Thay thế cho 3 chip loại tin (Tất cả / Tin nhắn / Bình luận).
  */
+const KIND_TABS = [
+  { key: 'all', label: 'Tất cả', kind: null },
+  { key: 'message', label: 'Tin nhắn', kind: 1 },
+  { key: 'comment', label: 'Bình luận', kind: 2 },
+]
+
 export const InboxSourceTabs = ({
   sources = [],
   selectedSource = null,
   onSelectSource,
+  variant = 'platform',
+  selectedKind = null,
+  onSelectKind,
+  counts = {},
 }) => {
+  if (variant === 'kind') {
+    return (
+      <div
+        className="crm-source-tabs crm-channel-filters"
+        role="tablist"
+        aria-label="Nguồn"
+        data-testid="inbox-source-tabs"
+        style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}
+      >
+        {KIND_TABS.map((tab) => {
+          const active = (selectedKind ?? null) === tab.kind
+          const count = Number(counts[tab.key]) || 0
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              className={`crm-filter-chip crm-source-chip ${active ? 'active' : ''}`}
+              aria-selected={active}
+              data-testid={tab.key === 'all' ? 'filter-kind-all' : `filter-kind-${tab.key}`}
+              onClick={() => onSelectKind && onSelectKind(tab.kind)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+            >
+              <span>{tab.label}</span>
+              <span data-testid={`source-kind-count-${tab.key}`}>{count}</span>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
+
   const tabsRef = useRef([])
 
   const totalUnread = sources.reduce((sum, s) => sum + (Number(s.unread) || 0), 0)
