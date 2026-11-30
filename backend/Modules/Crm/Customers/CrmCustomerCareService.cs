@@ -521,12 +521,11 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
 
         using var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         var text = await reader.ReadToEndAsync(ct);
-        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n')
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (lines.Length < 2)
+        var records = ReadCsvRecords(text);
+        if (records.Count < 2)
             throw new InvalidOperationException("CSV cần dòng tiêu đề và ít nhất một dòng dữ liệu");
 
-        var header = SplitCsv(lines[0]);
+        var header = records[0].Cells;
         var nameIdx = FindHeader(header, "tên", "ten", "name", "displayName", "họ tên");
         var phoneIdx = FindHeader(header, "số điện thoại", "so dien thoai", "phone", "phonee164", "sđt", "sdt");
         var noteIdx = FindHeader(header, "ghi chú", "ghi chu", "note", "notes");
@@ -544,10 +543,10 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
 
         var rows = new List<CrmCsvPreviewRow>();
         var seenInFile = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = 1; i < lines.Length; i++)
+        for (var i = 1; i < records.Count; i++)
         {
-            var cells = SplitCsv(lines[i]);
-            var row = new CrmCsvPreviewRow { LineNumber = i + 1 };
+            var cells = records[i].Cells;
+            var row = new CrmCsvPreviewRow { LineNumber = records[i].LineNumber };
             row.DisplayName = GetCell(cells, nameIdx).Trim();
             row.PhoneRaw = phoneIdx >= 0 ? GetCell(cells, phoneIdx).Trim() : null;
             row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim() : null;
@@ -668,33 +667,67 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
     private static string GetCell(string[] cells, int idx)
         => idx >= 0 && idx < cells.Length ? cells[idx] : "";
 
-    private static string[] SplitCsv(string line)
+    /// <summary>
+    /// Đọc CSV theo bản ghi, không theo dòng vật lý: xuống dòng nằm trong ô có ngoặc kép thuộc về ô đó (bug c3476984).
+    /// Dấu phân cách "," hoặc ";"; "" trong ngoặc kép là một dấu ". Xuống dòng chuẩn hoá thành \n. Bỏ bản ghi trống.
+    /// LineNumber là dòng vật lý bắt đầu bản ghi.
+    /// </summary>
+    internal static List<(int LineNumber, string[] Cells)> ReadCsvRecords(string text)
     {
-        var result = new List<string>();
+        var records = new List<(int, string[])>();
+        var cells = new List<string>();
         var sb = new StringBuilder();
         var inQuotes = false;
-        for (var i = 0; i < line.Length; i++)
+        var line = 1;
+        var recordStart = 1;
+
+        void EndRecord()
         {
-            var c = line[i];
+            cells.Add(sb.ToString());
+            sb.Clear();
+            if (cells.Any(c => !string.IsNullOrWhiteSpace(c)))
+                records.Add((recordStart, cells.ToArray()));
+            cells.Clear();
+        }
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '\r')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+                c = '\n';
+            }
+
             if (c == '"')
             {
-                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+                if (inQuotes && i + 1 < text.Length && text[i + 1] == '"')
                 {
                     sb.Append('"');
                     i++;
                 }
                 else inQuotes = !inQuotes;
             }
+            else if (c == '\n')
+            {
+                line++;
+                if (inQuotes) sb.Append('\n');
+                else
+                {
+                    EndRecord();
+                    recordStart = line;
+                }
+            }
             else if ((c == ',' || c == ';') && !inQuotes)
             {
-                result.Add(sb.ToString());
+                cells.Add(sb.ToString());
                 sb.Clear();
             }
             else sb.Append(c);
         }
 
-        result.Add(sb.ToString());
-        return result.ToArray();
+        EndRecord();
+        return records;
     }
 
     private static string Escape(string value)

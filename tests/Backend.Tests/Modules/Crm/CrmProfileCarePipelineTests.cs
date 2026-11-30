@@ -292,6 +292,56 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Bug c3476984: ô "Ghi chú" có xuống dòng trong ngoặc kép thuộc về đúng một khách; không cắt thành dòng CSV mới.
+    /// </summary>
+    [Fact]
+    public async Task Csv_QuotedMultilineNote_StaysInOneRow()
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\r\n"
+                  + "An,0912345678,\"Dòng 1\r\nDòng 2, có phẩy\nNói \"\"chào\"\"\"\r\n"
+                  + "\r\n"
+                  + "Bình,0987654321,một dòng\r\n";
+
+        using var previewContent = new MultipartFormDataContent();
+        previewContent.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "t.csv");
+        using var previewReq = new HttpRequestMessage(HttpMethod.Post, "/api/CrmCustomer/import/preview")
+        {
+            Content = previewContent
+        };
+        Authorize(previewReq, "Admin");
+        using var previewRes = await _client.SendAsync(previewReq);
+        Assert.Equal(HttpStatusCode.OK, previewRes.StatusCode);
+        var preview = (await previewRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal(2, preview.GetProperty("totalRows").GetInt32());
+        Assert.Equal(0, preview.GetProperty("invalidCount").GetInt32());
+        var rows = preview.GetProperty("rows").EnumerateArray().ToList();
+        Assert.Equal(2, rows[0].GetProperty("lineNumber").GetInt32());
+        Assert.Equal(6, rows[1].GetProperty("lineNumber").GetInt32());
+
+        using var commitContent = new MultipartFormDataContent();
+        commitContent.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "t.csv");
+        using var commitReq = new HttpRequestMessage(HttpMethod.Post, "/api/CrmCustomer/import/commit")
+        {
+            Content = commitContent
+        };
+        Authorize(commitReq, "Admin");
+        using var commitRes = await _client.SendAsync(commitReq);
+        Assert.Equal(HttpStatusCode.OK, commitRes.StatusCode);
+        var commit = (await commitRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal(2, commit.GetProperty("created").GetInt32());
+        Assert.Equal(0, commit.GetProperty("invalid").GetInt32());
+
+        await using var db = new AppDbContext(_options);
+        var an = await db.CrmCustomers.SingleAsync(x => x.DisplayName == "An");
+        Assert.Equal("+84912345678", an.PhoneE164);
+        var note = await db.CrmCustomerNotes.SingleAsync(x => x.CrmCustomerId == an.Id);
+        Assert.Equal("Dòng 1\nDòng 2, có phẩy\nNói \"chào\"", note.Body);
+        var binh = await db.CrmCustomers.SingleAsync(x => x.DisplayName == "Bình");
+        Assert.Equal("một dòng", (await db.CrmCustomerNotes.SingleAsync(x => x.CrmCustomerId == binh.Id)).Body);
+        Assert.Equal(2, await db.CrmCustomers.CountAsync(x => !x.IsDeleted));
+    }
+
     [Fact]
     public async Task SoftDelete_HidesFromList_HardDelete_RemovesChildrenAndLogs()
     {
