@@ -4,18 +4,14 @@ import { render, screen } from '@testing-library/react'
 import { contrastRatio, readableTextColor } from '../shared/utils/color'
 import InboxList from '../features/inbox/components/InboxList'
 
-const BACKGROUNDS = ['#0EA5E9', '#F97316', '#EC4899', '#10B981', '#607D8B', '#FFFFFF', '#0B1F4F']
+const BACKGROUNDS = ['#0EA5E9', '#F97316', '#EC4899', '#10B981', '#607D8B', '#8B5CF6', '#FFFFFF', '#0B1F4F']
 
 describe('CRM-UX-01 tag contrast', () => {
-  it('readableTextColor chọn màu tương phản cao hơn; các nền đạt 4.5 trừ #607D8B', () => {
+  it('readableTextColor luôn đạt ít nhất 4.5:1, kể cả nền tầm trung', () => {
     for (const background of BACKGROUNDS) {
       const chosen = readableTextColor(background)
-      const ratio = contrastRatio(chosen, background)
-      expect(ratio).toBeGreaterThanOrEqual(contrastRatio('#101828', background))
-      expect(ratio).toBeGreaterThanOrEqual(contrastRatio('#FFFFFF', background) - 0.001)
-      if (background !== '#607D8B') expect(ratio).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(chosen, background)).toBeGreaterThanOrEqual(4.5)
     }
-    expect(contrastRatio('#FFFFFF', '#607D8B')).toBeLessThan(4.5)
   })
 
   it('chip cam dùng chữ đậm, chip navy dùng chữ trắng', () => {

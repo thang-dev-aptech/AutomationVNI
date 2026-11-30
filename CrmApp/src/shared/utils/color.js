@@ -22,5 +22,10 @@ export function contrastRatio(foreground, background) {
 export function readableTextColor(bgHex) {
   const dark = '#101828'
   const light = '#FFFFFF'
-  return contrastRatio(dark, bgHex) >= contrastRatio(light, bgHex) ? dark : light
+  const darkRatio = contrastRatio(dark, bgHex)
+  const lightRatio = contrastRatio(light, bgHex)
+  if (darkRatio >= 4.5 || lightRatio >= 4.5) {
+    return darkRatio >= lightRatio ? dark : light
+  }
+  return '#000000'
 }
