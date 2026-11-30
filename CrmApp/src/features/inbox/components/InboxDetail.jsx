@@ -12,6 +12,7 @@ import { useAuth } from '../../../auth/useAuth'
 import ScheduleMessagePopover from './ScheduleMessagePopover'
 import ScheduledMessageList from './ScheduledMessageList'
 import ActionMenu from '../../../shared/components/ActionMenu'
+import { readableTextColor } from '../../../shared/utils/color'
 
 function useNarrowInbox() {
   const read = () =>
@@ -565,7 +566,7 @@ const InboxDetailBody = ({
                 padding: '2px 8px',
                 borderRadius: '4px',
                 backgroundColor: t.color || '#607D8B',
-                color: '#ffffff',
+                color: readableTextColor(t.color || '#607D8B'),
                 fontWeight: 600,
               }}
               data-testid={`tag-badge-${t.id}`}
@@ -578,7 +579,7 @@ const InboxDetailBody = ({
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: '#ffffff',
+                    color: readableTextColor(t.color || '#607D8B'),
                     cursor: 'pointer',
                     padding: 0,
                     marginLeft: '2px',

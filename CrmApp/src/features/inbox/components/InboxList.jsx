@@ -3,6 +3,7 @@ import Badge from '../../../shared/components/Badge'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import SourceBadge from './SourceBadge'
 import Icon from '../../../shared/components/Icon'
+import { readableTextColor } from '../../../shared/utils/color'
 
 const STATUS_CONFIG = {
   1: { label: 'Mới', variant: 'danger' },
@@ -143,7 +144,7 @@ export const InboxList = ({
                         key={t.id}
                         style={{
                           fontSize: '11px',
-                          color: '#ffffff',
+                          color: readableTextColor(t.color || '#607D8B'),
                           backgroundColor: t.color || '#607D8B',
                           padding: '1px 5px',
                           borderRadius: '4px',
