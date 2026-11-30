@@ -272,7 +272,9 @@ describe('CRM-007 — phân trang khách và bộ chọn Page', () => {
       fireEvent.click(screen.getByTestId('btn-next-page'))
       await waitFor(() => expect(screen.getByTestId('customer-name-cust-51')).toBeInTheDocument())
 
-      fireEvent.click(screen.getByTestId('btn-delete-cust-51'))
+      fireEvent.click(screen.getByTestId('customer-actions-cust-51'))
+      fireEvent.click(await screen.findByTestId('btn-hide-customer-cust-51'))
+      fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }))
 
       await waitFor(() => {
         const lastCall = filterSpy.mock.calls[filterSpy.mock.calls.length - 1][0]

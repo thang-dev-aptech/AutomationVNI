@@ -164,7 +164,8 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       expect(screen.getByTestId('btn-merge-customer')).toBeInTheDocument()
       expect(screen.getByTestId('btn-import-csv')).toBeInTheDocument()
       expect(screen.getByTestId('btn-export-customers')).toBeInTheDocument()
-      expect(screen.getByTestId('btn-delete-cust-1')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('customer-actions-cust-1'))
+      expect(await screen.findByRole('menuitem', { name: 'Ẩn khách hàng' })).toBeInTheDocument()
     })
 
     it('enables tag management in Settings for Admin', () => {

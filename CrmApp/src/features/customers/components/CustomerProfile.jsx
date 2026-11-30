@@ -4,6 +4,8 @@ import { useAuth } from '../../../auth/useAuth'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 import Icon from '../../../shared/components/Icon'
+import ActionMenu from '../../../shared/components/ActionMenu'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import MergeModal from './MergeModal'
 
@@ -29,6 +31,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
 
   // Merge modal state
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState(null)
 
   useEffect(() => {
     if (customerId) {
@@ -97,28 +100,27 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
   // Soft Delete
   const handleSoftDelete = async () => {
     if (!canManage) return
-    if (!window.confirm('Bạn có chắc chắn muốn xoá mềm khách hàng này khỏi danh sách?')) return
     try {
       await customerApi.softDelete(customerId)
-      alert('Đã xoá mềm khách hàng')
       if (onBack) onBack()
       if (onCustomerUpdated) onCustomerUpdated()
     } catch (err) {
       alert('Lỗi xoá mềm: ' + (err?.response?.data?.message || err?.message))
+    } finally {
+      setPendingDelete(null)
     }
   }
 
-  // Hard Delete (Admin Only)
   const handleHardDelete = async () => {
     if (!isAdmin) return
-    if (!window.confirm('CẢNH BÁO: Bạn đang thực hiện xoá hẳn dữ liệu cá nhân của khách hàng (bao gồm mọi danh tính, ghi chú và dữ liệu chăm sóc liên quan). Hành động này không thể hoàn tác! Bạn có chắc chắn?')) return
     try {
       await customerApi.hardDelete(customerId)
-      alert('Đã xoá vĩnh viễn dữ liệu khách hàng')
       if (onBack) onBack()
       if (onCustomerUpdated) onCustomerUpdated()
     } catch (err) {
       alert('Lỗi xoá hẳn: ' + (err?.response?.data?.message || err?.message))
+    } finally {
+      setPendingDelete(null)
     }
   }
 
@@ -204,7 +206,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
             {canCare && (
               <>
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="sm"
                   onClick={() => setEditOpen(true)}
                   data-testid="btn-edit-profile"
@@ -222,27 +224,27 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
               </>
             )}
 
-            {canManage && (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleSoftDelete}
-                data-testid="btn-soft-delete-profile"
-              >
-                Xoá mềm
-              </Button>
-            )}
-
-            {isAdmin && (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleHardDelete}
-                style={{ backgroundColor: '#991b1b' }}
-                data-testid="btn-hard-delete-profile"
-              >
-                Xoá hẳn dữ liệu
-              </Button>
+            {(canManage || isAdmin) && (
+              <ActionMenu
+                triggerLabel="Thao tác khác"
+                triggerTestId="profile-more-actions"
+                items={[
+                  canManage && {
+                    key: 'hide',
+                    label: 'Ẩn khách hàng',
+                    testId: 'btn-hide-customer',
+                    danger: true,
+                    onSelect: () => setPendingDelete('soft'),
+                  },
+                  isAdmin && {
+                    key: 'hard',
+                    label: 'Xoá hẳn dữ liệu',
+                    testId: 'btn-hard-delete-profile',
+                    danger: true,
+                    onSelect: () => setPendingDelete('hard'),
+                  },
+                ].filter(Boolean)}
+              />
             )}
           </div>
         </div>
@@ -536,6 +538,39 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
           if (onCustomerUpdated) onCustomerUpdated()
         }}
       />
+
+      {pendingDelete === 'soft' && (
+        <ConfirmDialog
+          title="Ẩn khách hàng"
+          variant="danger"
+          confirmLabel="Ẩn khách hàng"
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={handleSoftDelete}
+        >
+          <p>Ẩn {customer.displayName} khỏi danh sách đang dùng.</p>
+        </ConfirmDialog>
+      )}
+      {pendingDelete === 'hard' && (
+        <ConfirmDialog
+          title="Xoá hẳn dữ liệu"
+          variant="danger"
+          confirmLabel="Xoá hẳn"
+          requireText={customer.displayName}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={handleHardDelete}
+        >
+          <p>Hành động này xoá vĩnh viễn:</p>
+          <ul>
+            {(customer.identities || []).map((idnt) => (
+              <li key={idnt.id || idnt.externalId}>Danh tính: {idnt.displayName || idnt.externalId}</li>
+            ))}
+            {notes.map((note) => (
+              <li key={note.id}>Ghi chú: {note.body}</li>
+            ))}
+            <li>Cơ hội chăm sóc gắn với khách này</li>
+          </ul>
+        </ConfirmDialog>
+      )}
     </div>
   )
 }

@@ -4,6 +4,8 @@ import { useAuth } from '../../../auth/useAuth'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 import Icon from '../../../shared/components/Icon'
+import ActionMenu from '../../../shared/components/ActionMenu'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import CsvImportModal from './CsvImportModal'
 import MergeModal from './MergeModal'
@@ -30,6 +32,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
 
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
+  const [pendingHide, setPendingHide] = useState(null)
 
   const requestGenRef = useRef(0)
 
@@ -115,13 +118,13 @@ export const CustomerList = ({ onSelectCustomer }) => {
 
   const handleDeleteCustomer = async (id) => {
     if (!canManage) return
-    if (!window.confirm('Bạn có chắc muốn xoá khách hàng này?')) return
     try {
       await customerApi.softDelete(id)
-      // Tải lại trang hiện tại; nếu trống/total giảm, loadCustomers sẽ kéo về trang hợp lệ
       await loadCustomers(pageIndex, appliedKeyword)
     } catch (err) {
       alert('Lỗi xoá khách hàng: ' + (err?.response?.data?.message || err?.message))
+    } finally {
+      setPendingHide(null)
     }
   }
 
@@ -284,14 +287,18 @@ export const CustomerList = ({ onSelectCustomer }) => {
                         Xem hồ sơ
                       </Button>
                       {canManage && (
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => handleDeleteCustomer(c.id)}
-                          data-testid={`btn-delete-${c.id}`}
-                        >
-                          Xoá
-                        </Button>
+                        <ActionMenu
+                          triggerLabel="Thao tác khách hàng"
+                          trigger={<span aria-hidden="true">⋯</span>}
+                          triggerTestId={`customer-actions-${c.id}`}
+                          items={[{
+                            key: 'hide',
+                            label: 'Ẩn khách hàng',
+                            testId: `btn-hide-customer-${c.id}`,
+                            danger: true,
+                            onSelect: () => setPendingHide(c),
+                          }]}
+                        />
                       )}
                     </div>
                   </td>
@@ -398,6 +405,17 @@ export const CustomerList = ({ onSelectCustomer }) => {
           loadCustomers(1, appliedKeyword)
         }}
       />
+
+      {pendingHide && (
+        <ConfirmDialog
+          title="Ẩn khách hàng"
+          variant="danger"
+          onCancel={() => setPendingHide(null)}
+          onConfirm={() => handleDeleteCustomer(pendingHide.id)}
+        >
+          <p>Ẩn {pendingHide.displayName} khỏi danh sách đang dùng. Hồ sơ vẫn được giữ.</p>
+        </ConfirmDialog>
+      )}
     </div>
   )
 }
