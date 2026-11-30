@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { tagApi } from '../api/settingsApi'
 import Button from '../../../shared/components/Button'
 import Icon from '../../../shared/components/Icon'
-import { readableTextColor } from '../../../shared/utils/color'
+import { whiteTextBackground } from '../../../shared/utils/color'
 
 const PRESET_COLORS = [
   '#4F46E5', // Indigo
@@ -387,8 +387,8 @@ export const TagsSettings = ({ canManage = false }) => {
                   style={{
                     fontSize: '13px',
                     fontWeight: '600',
-                    backgroundColor: tag.color || '#607D8B',
-                    color: readableTextColor(tag.color || '#607D8B'),
+                    backgroundColor: whiteTextBackground(tag.color || '#607D8B'),
+                    color: '#FFFFFF',
                     padding: '2px 8px',
                     borderRadius: '4px',
                     whiteSpace: 'nowrap',

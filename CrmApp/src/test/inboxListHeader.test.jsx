@@ -112,7 +112,9 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
     expect(name.style.fontWeight).toBe('700')
     const unread = screen.getByTestId('conv-unread-m1')
     expect(unread).toHaveTextContent('2')
-    expect(unread.querySelector('span').style.background).toBe('rgb(194, 65, 12)')
+    // Badge số chưa đọc kiểu cũ: viên nền đỏ, chữ trắng (người dùng yêu cầu giữ như trước).
+    expect(unread.style.backgroundColor).toBe('var(--crm-danger)')
+    expect(unread.style.color).toBe('rgb(255, 255, 255)')
     expect(screen.getByTestId('conv-tag-more-m1')).toHaveTextContent('+1')
   })
 })
