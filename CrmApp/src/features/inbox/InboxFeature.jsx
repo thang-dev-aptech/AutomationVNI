@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { inboxApi } from './api/inboxApi'
 import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
+import InboxPlatformRail from './components/InboxPlatformRail'
 import InboxList from './components/InboxList'
 import InboxDetail, { canReplyTo, conversationKey } from './components/InboxDetail'
 import CustomerPanel from './components/CustomerPanel'
@@ -786,13 +787,18 @@ export const InboxFeature = () => {
       className={`crm-inbox-grid crm-inbox-mobile-${mobileView} ${!showCustomerPanel ? 'crm-inbox-grid--no-customer' : ''}`}
       data-testid="inbox-feature"
     >
-      {/* Left Column: Sidebar with Filter & List */}
-      <div className="crm-inbox-sidebar">
+      {/* Cột nền tảng rồi danh sách */}
+      <div className="crm-inbox-list-pane">
+        <InboxPlatformRail
+          sources={sources}
+          selected={filters.source}
+          onSelect={(source) => handleChangeFilters({ ...filters, source })}
+        />
+        <div className="crm-inbox-sidebar">
         <InboxFilterBar
           channels={channels}
           tags={tags}
           users={users}
-          sources={sources}
           filters={filters}
           onChangeFilters={handleChangeFilters}
           onSearchSubmit={() => loadList()}
@@ -812,6 +818,7 @@ export const InboxFeature = () => {
           onRetryPage={handleRetryPage}
           listRef={listRef}
         />
+        </div>
       </div>
 
       {/* Middle Column: Chat Detail */}

@@ -2,29 +2,17 @@ import React, { useState } from 'react'
 import Icon from '../../../shared/components/Icon'
 import Button from '../../../shared/components/Button'
 
-import InboxSourceTabs from './InboxSourceTabs'
-
 const STATUS_LABELS = { 1: 'Mới', 2: 'Đang xử lý', 3: 'Đã trả lời', 4: 'Bỏ qua' }
 
 export const InboxFilterBar = ({
   channels = [],
   tags = [],
   users = [],
-  sources = [],
   filters = {},
   onChangeFilters,
   onSearchSubmit,
 }) => {
   const [sheetOpen, setSheetOpen] = useState(false)
-
-  const unreadOf = (key) => Number(sources.find((source) => source.key === key)?.unread) || 0
-  const messageUnread = unreadOf('messenger')
-  const commentUnread = unreadOf('facebook')
-  const kindCounts = {
-    all: messageUnread + commentUnread,
-    message: messageUnread,
-    comment: commentUnread,
-  }
 
   const apply = (next) => onChangeFilters && onChangeFilters(next)
 
@@ -84,12 +72,6 @@ export const InboxFilterBar = ({
         </form>
 
         <div className="crm-inbox-quick">
-          <InboxSourceTabs
-            variant="kind"
-            selectedKind={filters.kind ?? null}
-            counts={kindCounts}
-            onSelectKind={(kind) => apply({ ...filters, kind })}
-          />
           <button
             type="button"
             className={`crm-filter-chip ${filters.unreadOnly ? 'active' : ''}`}
@@ -173,18 +155,6 @@ export const InboxFilterBar = ({
             <option value="">Tag</option>
             {tags.map((t) => (
               <option key={t.id} value={t.id}>{t.name}</option>
-            ))}
-          </select>
-          <select
-            className="crm-form-input"
-            aria-label="Nền tảng"
-            value={filters.source || ''}
-            onChange={(e) => apply({ ...filters, source: e.target.value || null })}
-            data-testid="select-filter-source"
-          >
-            <option value="">Tất cả nền tảng</option>
-            {sources.map((s) => (
-              <option key={s.key} value={s.key} data-testid={`source-tab-${s.key}`}>{s.label}</option>
             ))}
           </select>
           <Button type="button" variant="primary" size="sm" onClick={() => setSheetOpen(false)}>Áp dụng</Button>

@@ -37,10 +37,9 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
   it('tab nguồn là Tất cả, Tin nhắn, Bình luận kèm số và không còn chữ Tất cả kênh (Page)', async () => {
     render(<MemoryRouter><InboxFeature /></MemoryRouter>)
     expect(await screen.findByTestId('conv-item-m1')).toBeInTheDocument()
-    expect(screen.getByTestId('filter-kind-all')).toHaveTextContent('Tất cả')
-    expect(screen.getByTestId('filter-kind-message')).toHaveTextContent('Tin nhắn')
-    expect(screen.getByTestId('filter-kind-comment')).toHaveTextContent('Bình luận')
-    expect(screen.getByTestId('source-kind-count-message')).toHaveTextContent('1')
+    expect(screen.getByRole('tab', { name: 'Tất cả, 1 chưa đọc' })).toBeInTheDocument()
+    expect(screen.queryByTestId('filter-kind-message')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('filter-kind-comment')).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('Tất cả kênh (Page)')
     expect(screen.queryByRole('combobox', { name: 'Trang' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('btn-open-filters'))
@@ -56,9 +55,9 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
     render(<MemoryRouter><InboxFeature /></MemoryRouter>)
     expect(await screen.findByTestId('conv-item-m1')).toBeInTheDocument()
     await waitFor(() => {
-      expect(screen.getByTestId('source-kind-count-message')).toHaveTextContent('3')
-      expect(screen.getByTestId('source-kind-count-comment')).toHaveTextContent('26')
-      expect(screen.getByTestId('source-kind-count-all')).toHaveTextContent('29')
+      expect(screen.getByRole('tab', { name: 'Messenger, 3 chưa đọc' })).toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'Facebook, 26 chưa đọc' })).toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'Tất cả, 29 chưa đọc' })).toBeInTheDocument()
     })
   })
 

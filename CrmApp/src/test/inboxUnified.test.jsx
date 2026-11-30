@@ -147,6 +147,9 @@ describe('AC crm-inbox-list-test (56154ec6) — Unified Inbox Vitest', () => {
       items: [mockMessageItem, mockCommentItem],
       total: 2,
     })
+    vi.spyOn(inboxApi, 'getSources').mockResolvedValue([
+      { key: 'facebook', label: 'Facebook', unread: 2, platform: 1 },
+    ])
 
     render(
       <MemoryRouter>
@@ -159,16 +162,13 @@ describe('AC crm-inbox-list-test (56154ec6) — Unified Inbox Vitest', () => {
       expect(screen.getByTestId(`conv-item-${mockCommentItem.id}`)).toBeInTheDocument()
     })
 
-    expect(screen.getAllByText('Tin nhắn').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Bình luận').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Tuyển sinh').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Reviewer Care').length).toBeGreaterThan(0)
 
-    // Test filter kind: click 'Bình luận'
-    fireEvent.click(screen.getByTestId('filter-kind-comment'))
+    fireEvent.click(await screen.findByTestId('platform-rail-facebook'))
     await waitFor(() => {
       expect(filterSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: 2 }),
+        expect.objectContaining({ source: 'facebook' }),
       )
     })
 

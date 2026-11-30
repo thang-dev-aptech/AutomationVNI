@@ -199,11 +199,11 @@ describe('AC ui02-source-switcher-test (e)(f) — Thanh chọn nguồn hộp th�
       )
 
       await waitFor(() => {
-        expect(screen.getByTestId('filter-kind-all')).toBeInTheDocument()
-        expect(screen.getByTestId('select-filter-source')).toBeInTheDocument()
+        expect(screen.getByTestId('platform-rail-all')).toBeInTheDocument()
+        expect(screen.queryByTestId('select-filter-source')).not.toBeInTheDocument()
       })
 
-      fireEvent.change(screen.getByTestId('select-filter-source'), { target: { value: 'facebook' } })
+      fireEvent.click(screen.getByTestId('platform-rail-facebook'))
 
       await waitFor(() => {
         expect(currentLocation?.search).toContain('source=facebook')
@@ -215,9 +215,9 @@ describe('AC ui02-source-switcher-test (e)(f) — Thanh chọn nguồn hộp th�
         )
       })
 
-      expect(screen.getByTestId('select-filter-source')).toHaveValue('facebook')
+      expect(screen.getByTestId('platform-rail-facebook')).toHaveAttribute('aria-selected', 'true')
 
-      fireEvent.change(screen.getByTestId('select-filter-source'), { target: { value: '' } })
+      fireEvent.click(screen.getByTestId('platform-rail-all'))
       await waitFor(() => {
         expect(currentLocation?.search).not.toContain('source=facebook')
         expect(filterSpy).toHaveBeenCalledWith(
@@ -242,10 +242,10 @@ describe('AC ui02-source-switcher-test (e)(f) — Thanh chọn nguồn hộp th�
       )
 
       await waitFor(() => {
-        expect(screen.getByTestId('select-filter-source')).toHaveValue('facebook')
+        expect(screen.getByTestId('platform-rail-facebook')).toHaveAttribute('aria-selected', 'true')
       })
 
-      expect(screen.getByTestId('filter-kind-all')).toHaveAttribute('aria-selected', 'true')
+      expect(screen.queryByTestId('filter-kind-all')).not.toBeInTheDocument()
       expect(filterSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           source: 'facebook',

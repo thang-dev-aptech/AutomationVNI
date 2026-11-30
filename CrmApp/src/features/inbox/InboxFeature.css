@@ -280,6 +280,80 @@
   }
 }
 
+.crm-inbox-list-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.crm-inbox-list-pane > .crm-inbox-sidebar {
+  flex: 1;
+  min-width: 0;
+}
+
+.crm-platform-rail {
+  width: 72px;
+  flex: 0 0 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 6px;
+  background: #ffffff;
+  border-right: 1px solid #E4E7EC;
+  overflow-y: auto;
+}
+
+.crm-platform-rail__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 2px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #475467;
+  cursor: pointer;
+}
+
+.crm-platform-rail__item--active {
+  background: #EAF2FB;
+  box-shadow: inset 3px 0 0 #2867AC;
+}
+
+.crm-platform-rail__item--active .crm-platform-rail__label {
+  color: #1C4B7E;
+  font-weight: 700;
+}
+
+.crm-platform-rail__logo {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+}
+
+.crm-platform-rail__label {
+  font-size: 11px;
+  line-height: 1.2;
+  color: #475467;
+  text-align: center;
+}
+
+.crm-platform-rail__count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #C2410C;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
 .crm-inbox-search-line {
   display: flex;
   align-items: center;
@@ -322,6 +396,26 @@
     gap: 6px;
   }
 
+  .crm-inbox-list-pane {
+    flex-direction: column;
+  }
+
+  .crm-platform-rail--row {
+    width: 100%;
+    flex: 0 0 auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    overflow-x: hidden;
+    border-right: none;
+    border-bottom: 1px solid #E4E7EC;
+  }
+
+  .crm-platform-rail--row .crm-platform-rail__item {
+    width: auto;
+    flex: 1 1 72px;
+    max-width: 96px;
+  }
+
   .crm-inbox-grid {
     grid-template-columns: 1fr !important;
   }
@@ -348,7 +442,8 @@
     display: none !important;
   }
 
-  .crm-inbox-grid.crm-inbox-mobile-detail .crm-inbox-sidebar {
+  .crm-inbox-grid.crm-inbox-mobile-detail .crm-inbox-sidebar,
+  .crm-inbox-grid.crm-inbox-mobile-detail .crm-platform-rail {
     display: none !important;
   }
 }
