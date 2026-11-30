@@ -136,13 +136,14 @@ export const InboxList = ({
                     {item.snippet || 'Chưa có nội dung'}
                   </div>
 
-                  <div style={{ display: 'flex', flexWrap: 'nowrap', gap: '4px', marginTop: '4px', alignItems: 'center', minWidth: 0 }}>
+                  <div className="crm-conv-meta">
                     <Badge variant={statusInfo.variant} size="sm">
                       {statusInfo.label}
                     </Badge>
                     {item.tags && item.tags.slice(0, 2).map((t) => (
                       <span
                         key={t.id}
+                        className="crm-conv-tag"
                         style={{
                           fontSize: '11px',
                           color: readableTextColor(t.color || '#607D8B'),

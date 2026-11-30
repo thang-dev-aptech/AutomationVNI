@@ -91,6 +91,21 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
     expect(css).toMatch(/\.crm-conv-item--compact[\s\S]*padding:\s*6px/)
   })
 
+  it('cột danh sách rộng 340px khi có rail, giờ và tag nằm một hàng', () => {
+    const feature = readFileSync('src/features/inbox/InboxFeature.css', 'utf8')
+    const page = readFileSync('src/modules/inbox/InboxPage.css', 'utf8')
+    expect(feature).toMatch(/\.crm-inbox-grid\s*\{[^}]*grid-template-columns:\s*412px/)
+    expect(page).toMatch(/\.crm-inbox-grid\s*\{[^}]*grid-template-columns:\s*412px/)
+    expect(feature).toMatch(/\.crm-inbox-list-pane\s*\{[^}]*min-width:\s*412px/)
+    expect(page).toMatch(/\.crm-conv-time\s*\{[^}]*white-space:\s*nowrap/)
+    render(<InboxList items={[message]} total={1} />)
+    expect(document.querySelector('.crm-conv-time')).not.toBeNull()
+    const meta = document.querySelector('.crm-conv-meta')
+    expect(meta).not.toBeNull()
+    expect(meta.querySelectorAll('.crm-conv-tag')).toHaveLength(2)
+    expect(screen.getByTestId('conv-tag-more-m1')).toHaveTextContent('+1')
+  })
+
   it('hội thoại chưa đọc có tên đậm, chấm và số', () => {
     render(<InboxList items={[message]} total={1} />)
     const name = screen.getByTestId('conv-name-m1')
