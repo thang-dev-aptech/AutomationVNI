@@ -12,7 +12,7 @@ const customer = {
   displayName: 'Nguyễn Văn A',
   phoneE164: null,
   createdAt: '2026-10-06T10:00:00Z',
-  identities: [{ id: 'id-1', externalId: 'fb-1', displayName: 'A Facebook' }],
+  identities: [{ id: 'id-1', externalId: 'fb-1', displayName: 'A Facebook', channelName: 'Facebook' }],
 }
 
 describe('CRM-UX-01 safe-delete-test', () => {
@@ -63,7 +63,7 @@ describe('CRM-UX-01 safe-delete-test', () => {
     expect(confirm).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Nhập để xác nhận'), { target: { value: 'Nguyễn Văn A' } })
     expect(confirm).toBeEnabled()
-    expect(screen.getByRole('dialog')).toHaveTextContent('A Facebook')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Danh tính Facebook: A Facebook')
     expect(screen.getByRole('dialog')).toHaveTextContent('Ghi chú học phí')
   })
 

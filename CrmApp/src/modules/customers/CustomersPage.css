@@ -64,6 +64,21 @@
   flex-wrap: wrap;
 }
 
+@media (max-width: 600px) {
+  .crm-table th.crm-customer-actions-cell,
+  .crm-table td.crm-customer-actions-cell {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--crm-surface);
+  }
+
+  .crm-table th.crm-customer-actions-cell {
+    z-index: 2;
+    background: var(--crm-surface-subtle);
+  }
+}
+
 @media (max-width: 480px) {
   .crm-page-header {
     flex-direction: column;

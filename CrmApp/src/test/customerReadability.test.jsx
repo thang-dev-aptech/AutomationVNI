@@ -7,6 +7,7 @@ import CustomerList from '../features/customers/components/CustomerList'
 import CustomerProfile from '../features/customers/components/CustomerProfile'
 import { customerApi } from '../features/customers/api/customerApi'
 import { useAuthStore } from '../auth/authStore'
+import { readFileSync } from 'node:fs'
 
 const id = '11111111-2222-3333-4444-555555555555'
 
@@ -20,7 +21,8 @@ describe('CRM-UX-01 customer readability', () => {
         id,
         displayName: 'Nguyễn Văn A',
         phoneE164: '+84331766300',
-        assignedTo: 'Lan',
+        assignedTo: 'lan.pham',
+        assignedToDisplayName: 'Lan',
         lastInteractionAt: '2026-10-07T06:00:00Z',
       }],
       total: 1,
@@ -50,6 +52,10 @@ describe('CRM-UX-01 customer readability', () => {
     expect(screen.getByText('0331 766 300')).toBeInTheDocument()
     expect(screen.getByText('Phụ trách')).toBeInTheDocument()
     expect(screen.getByTestId(`customer-assignee-${id}`)).toHaveTextContent('Lan')
+    expect(screen.getByTestId(`customer-assignee-${id}`)).not.toHaveTextContent('lan.pham')
+    expect(screen.getByTestId(`customer-actions-${id}`).closest('td')).toHaveClass('crm-customer-actions-cell')
+    const css = readFileSync('src/modules/customers/CustomersPage.css', 'utf8')
+    expect(css).toMatch(/max-width:\s*600px[\s\S]*\.crm-customer-actions-cell[\s\S]*position:\s*sticky/)
     expect(screen.getByText('Liên hệ cuối')).toBeInTheDocument()
     expect(screen.getByTestId(`customer-last-contact-${id}`).textContent).not.toBe('—')
   })

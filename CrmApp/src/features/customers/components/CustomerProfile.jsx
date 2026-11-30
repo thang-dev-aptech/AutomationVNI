@@ -563,7 +563,9 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
           <p>Hành động này xoá vĩnh viễn:</p>
           <ul>
             {(customer.identities || []).map((idnt) => (
-              <li key={idnt.id || idnt.externalId}>Danh tính: {idnt.displayName || idnt.externalId}</li>
+              <li key={idnt.id || idnt.externalId}>
+                Danh tính{idnt.channelName ? ` ${idnt.channelName}` : ''}: {idnt.displayName || idnt.externalId}
+              </li>
             ))}
             {notes.map((note) => (
               <li key={note.id}>Ghi chú: {note.body}</li>

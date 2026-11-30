@@ -238,7 +238,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
               <th>Số điện thoại</th>
               <th>Phụ trách</th>
               <th>Liên hệ cuối</th>
-              <th>Thao tác</th>
+              <th className="crm-customer-actions-cell">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -275,12 +275,12 @@ export const CustomerList = ({ onSelectCustomer }) => {
                     )}
                   </td>
                   <td onClick={() => onSelectCustomer(c.id)} data-testid={`customer-assignee-${c.id}`}>
-                    {c.assignedTo || '—'}
+                    {c.assignedToDisplayName || c.assigneeDisplayName || c.assignedTo || '—'}
                   </td>
                   <td onClick={() => onSelectCustomer(c.id)} data-testid={`customer-last-contact-${c.id}`}>
                     {c.lastInteractionAt ? formatVietnamDateTime(c.lastInteractionAt) : '—'}
                   </td>
-                  <td>
+                  <td className="crm-customer-actions-cell">
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <Button
                         variant="secondary"
