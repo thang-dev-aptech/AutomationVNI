@@ -549,7 +549,8 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
             var row = new CrmCsvPreviewRow { LineNumber = records[i].LineNumber };
             row.DisplayName = GetCell(cells, nameIdx).Trim();
             row.PhoneRaw = phoneIdx >= 0 ? GetCell(cells, phoneIdx).Trim() : null;
-            row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim() : null;
+            // Chỉ cắt khoảng trắng ngang; xuống dòng đầu/cuối trong ô có ngoặc kép là dữ liệu của ghi chú.
+            row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim(' ', '\t') : null;
             if (string.IsNullOrWhiteSpace(row.Note)) row.Note = null;
 
             if (string.IsNullOrWhiteSpace(row.DisplayName))
@@ -725,6 +726,12 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
             }
             else sb.Append(c);
         }
+
+        // Ngoặc kép chưa đóng tới cuối tệp: bản ghi đó đã nuốt các dòng sau, không thể tách lại an toàn → từ chối
+        // cả tệp (preview và commit cùng lỗi) thay vì nhập dữ liệu sai.
+        if (inQuotes)
+            throw new InvalidOperationException(
+                $"CSV lỗi: ngoặc kép mở ở dòng {recordStart} chưa được đóng. Hãy sửa tệp rồi tải lại.");
 
         EndRecord();
         return records;

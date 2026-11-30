@@ -342,6 +342,46 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
         Assert.Equal(2, await db.CrmCustomers.CountAsync(x => !x.IsDeleted));
     }
 
+    /// <summary>Review CRM-FOLLOWUP2-REVIEW-e7e0c81-csv-multiline-note-test: xuống dòng đầu/cuối trong ô ghi chú được giữ.</summary>
+    [Fact]
+    public async Task Csv_QuotedNote_KeepsLeadingAndTrailingNewlines()
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\nCư,0913333333,\"\nnội dung\n\"\n";
+        var (status, json) = await PostCsvAsync("import/commit", csv);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(1, json.GetProperty("data").GetProperty("created").GetInt32());
+
+        await using var db = new AppDbContext(_options);
+        var id = (await db.CrmCustomers.SingleAsync(x => x.DisplayName == "Cư")).Id;
+        Assert.Equal("\nnội dung\n", (await db.CrmCustomerNotes.SingleAsync(x => x.CrmCustomerId == id)).Body);
+    }
+
+    /// <summary>Ngoặc kép chưa đóng tới cuối tệp: preview và commit đều từ chối, không tạo khách nào.</summary>
+    [Theory]
+    [InlineData("import/preview")]
+    [InlineData("import/commit")]
+    public async Task Csv_UnclosedQuote_RejectsFile_NothingCreated(string path)
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\nAn,0912345678,\"ghi chú quên đóng\nBình,0987654321,ok\n";
+        var (status, json) = await PostCsvAsync(path, csv);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("dòng 2", json.GetRawText());
+
+        await using var db = new AppDbContext(_options);
+        Assert.Equal(0, await db.CrmCustomers.CountAsync());
+        Assert.Equal(0, await db.CrmCustomerNotes.CountAsync());
+    }
+
+    private async Task<(HttpStatusCode Status, JsonElement Json)> PostCsvAsync(string path, string csv)
+    {
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "t.csv");
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/CrmCustomer/{path}") { Content = content };
+        Authorize(req, "Admin");
+        using var res = await _client.SendAsync(req);
+        return (res.StatusCode, await res.Content.ReadFromJsonAsync<JsonElement>());
+    }
+
     [Fact]
     public async Task SoftDelete_HidesFromList_HardDelete_RemovesChildrenAndLogs()
     {
