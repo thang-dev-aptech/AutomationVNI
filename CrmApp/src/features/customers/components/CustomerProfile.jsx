@@ -7,6 +7,7 @@ import Icon from '../../../shared/components/Icon'
 import ActionMenu from '../../../shared/components/ActionMenu'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
+import { formatVnPhone } from '../../../shared/utils/phone'
 import MergeModal from './MergeModal'
 
 export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
@@ -194,11 +195,11 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
                 {customer.displayName}
               </h2>
               <Badge variant={customer.phoneE164 ? 'success' : 'default'} size="md">
-                {customer.phoneE164 ? customer.phoneE164 : 'Chưa có SĐT'}
+                {customer.phoneE164 ? formatVnPhone(customer.phoneE164) : 'Chưa có SĐT'}
               </Badge>
             </div>
             <p style={{ margin: '6px 0 0', fontSize: '13px', color: 'var(--crm-text-muted)' }}>
-              Mã khách hàng: <code>{customer.id}</code> • Ngày tạo: {formatVietnamDateTime(customer.createdAt)}
+              Ngày tạo: {formatVietnamDateTime(customer.createdAt)}
             </p>
           </div>
 
@@ -342,10 +343,10 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Badge variant={item.kind === 'message' ? 'primary' : item.kind === 'note' ? 'warning' : 'default'} size="sm">
-                        {item.kind === 'message' ? 'Tin nhắn' : item.kind === 'note' ? 'Ghi chú' : item.kind}
+                      <Badge variant={item.kind === 'note' ? 'warning' : 'primary'} size="sm">
+                        {item.kind === 'note' ? 'Ghi chú' : 'Tin nhắn'}
                       </Badge>
-                      <strong style={{ fontSize: '14px' }}>{item.title}</strong>
+                      {item.title && item.title !== item.kind && <strong style={{ fontSize: '14px' }}>{item.title}</strong>}
                     </div>
                     <span style={{ fontSize: '12px', color: 'var(--crm-text-subtle)' }}>
                       {formatVietnamDateTime(item.at)}

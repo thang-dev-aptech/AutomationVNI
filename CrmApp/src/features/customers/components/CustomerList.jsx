@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import { customerApi } from '../api/customerApi'
 import { useAuth } from '../../../auth/useAuth'
 import Button from '../../../shared/components/Button'
@@ -7,6 +8,7 @@ import Icon from '../../../shared/components/Icon'
 import ActionMenu from '../../../shared/components/ActionMenu'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
+import { formatVnPhone } from '../../../shared/utils/phone'
 import CsvImportModal from './CsvImportModal'
 import MergeModal from './MergeModal'
 
@@ -229,13 +231,13 @@ export const CustomerList = ({ onSelectCustomer }) => {
       )}
 
       <div className="crm-table-container">
-        <table className="crm-table" data-testid="customer-table">
+        <table className="crm-table" data-testid="customer-table" style={{ width: '100%' }}>
           <thead>
             <tr>
               <th>Khách hàng</th>
               <th>Số điện thoại</th>
-              <th>Danh tính</th>
-              <th>Ngày tạo</th>
+              <th>Phụ trách</th>
+              <th>Liên hệ cuối</th>
               <th>Thao tác</th>
             </tr>
           </thead>
@@ -255,26 +257,28 @@ export const CustomerList = ({ onSelectCustomer }) => {
             ) : (
               customers.map((c) => (
                 <tr key={c.id} data-testid={`customer-row-${c.id}`} style={{ cursor: 'pointer' }}>
-                  <td onClick={() => onSelectCustomer(c.id)}>
-                    <div className="crm-customer-name" data-testid={`customer-name-${c.id}`}>{c.displayName}</div>
-                    <div className="crm-customer-sub">ID: {c.id}</div>
+                  <td>
+                    <Link
+                      className="crm-customer-name"
+                      data-testid={`customer-name-${c.id}`}
+                      to={`/customers/${c.id}`}
+                      style={{ color: 'var(--crm-primary)', fontWeight: 700, textDecoration: 'none' }}
+                    >
+                      {c.displayName}
+                    </Link>
                   </td>
                   <td onClick={() => onSelectCustomer(c.id)}>
                     {c.phoneE164 ? (
-                      <Badge variant="success" size="sm">{c.phoneE164}</Badge>
+                      <Badge variant="success" size="sm">{formatVnPhone(c.phoneE164)}</Badge>
                     ) : (
                       <span style={{ color: 'var(--crm-text-subtle)', fontSize: '13px' }}>—</span>
                     )}
                   </td>
-                  <td onClick={() => onSelectCustomer(c.id)}>
-                    <Badge variant="primary" size="sm">
-                      {c.identityCount || 1} kênh liên kết
-                    </Badge>
+                  <td onClick={() => onSelectCustomer(c.id)} data-testid={`customer-assignee-${c.id}`}>
+                    {c.assignedTo || '—'}
                   </td>
-                  <td onClick={() => onSelectCustomer(c.id)}>
-                    <span style={{ fontSize: '13px', color: 'var(--crm-text-muted)' }}>
-                      {formatVietnamDateTime(c.createdAt)}
-                    </span>
+                  <td onClick={() => onSelectCustomer(c.id)} data-testid={`customer-last-contact-${c.id}`}>
+                    {c.lastInteractionAt ? formatVietnamDateTime(c.lastInteractionAt) : '—'}
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '8px' }}>
