@@ -34,6 +34,7 @@ export const OpportunitiesFeature = () => {
   const [stages, setStages] = useState([])
   const [users, setUsers] = useState([])
   const [stats, setStats] = useState(null)
+  const [systemTotal, setSystemTotal] = useState(null)
   const [statsLoading, setStatsLoading] = useState(false)
 
   const [items, setItems] = useState([])
@@ -196,8 +197,19 @@ export const OpportunitiesFeature = () => {
     const generation = ++statsGeneration.current
     setStatsLoading(true)
     try {
+      const overall = await opportunityApi.stats({
+        assigneeFilter: 'all',
+        stageId: null,
+        keyword: null,
+        source: null,
+        status: null,
+        isArchived: false,
+      })
+      if (generation !== statsGeneration.current) return
       const data = await opportunityApi.stats(filterSnapshot)
-      if (generation === statsGeneration.current) setStats(data)
+      if (generation !== statsGeneration.current) return
+      setStats(data)
+      setSystemTotal(Number(overall?.total) || 0)
     } catch {
       // stats failure shouldn't block table
     } finally {
@@ -329,6 +341,11 @@ export const OpportunitiesFeature = () => {
     return count
   }, [stage, keyword, source, assignee])
 
+  const hasNarrowingFilter = Boolean(
+    keyword || stage || source || (assignee && assignee !== 'mine') || activeTab !== 'all',
+  )
+  const emptyKind = hasNarrowingFilter ? 'filtered' : systemTotal === 0 ? 'none' : 'unassigned'
+
   return (
     <div className="crm-opp-feature" data-testid="opportunities-feature">
       {/* 1. Header: Tiêu đề "Cơ hội", nút chuyển Bảng | Pipeline */}
@@ -358,8 +375,16 @@ export const OpportunitiesFeature = () => {
         </div>
       </header>
 
-      {/* 2. Thanh thống kê: Tổng, Đang mở, Thắng, Thua, Hoạt động, Doanh thu */}
-      <OpportunityStatsBar stats={stats} loading={statsLoading} />
+      {assignee === 'mine' && (
+        <div className="crm-opp-active-filters" data-testid="assignee-chip">
+          <span>Phụ trách: Tôi</span>
+          <button type="button" aria-label="Gỡ phụ trách" onClick={() => handleFilterChange({ assignee: 'all' })}>
+            ×
+          </button>
+        </div>
+      )}
+
+      {items.length > 0 && <OpportunityStatsBar stats={stats} loading={statsLoading} />}
 
       {/* 3. Main Content: Pipeline vs Bảng */}
       {view === 'pipeline' ? (
@@ -422,6 +447,9 @@ export const OpportunitiesFeature = () => {
           onUnarchive={handleUnarchive}
           onDelete={handleDelete}
           onPageChange={handlePageChange}
+          emptyKind={emptyKind}
+          onShowAll={() => handleFilterChange({ assignee: 'all' })}
+          onClearFilters={handleFilterReset}
           showFilters={showFilters}
           onToggleFilters={() => setShowFilters((prev) => !prev)}
           activeFilterCount={activeFilterCount}

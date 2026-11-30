@@ -28,6 +28,9 @@ export const OpportunityTable = ({
   onUnarchive,
   onDelete,
   onPageChange,
+  emptyKind = 'filtered',
+  onShowAll,
+  onClearFilters,
   showFilters,
   onToggleFilters,
   activeFilterCount = 0,
@@ -138,7 +141,7 @@ export const OpportunityTable = ({
             onClick={onToggleFilters}
             data-testid="btn-toggle-filters"
           >
-            <Icon name="search" size={16} /> Lọc
+            <Icon name="search" size={16} /> Lọc{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             {activeFilterCount > 0 && (
               <span className="crm-opp-filter-badge" data-testid="active-filter-badge">
                 {activeFilterCount}
@@ -202,7 +205,32 @@ export const OpportunityTable = ({
                     <td colSpan={10} className="crm-opp-table-state-cell">
                       <div className="crm-opp-empty-state" data-testid="table-empty-state">
                         <span className="crm-opp-empty-icon"><Icon name="inbox-empty" size={32} /></span>
-                        <p>Không có cơ hội nào phù hợp với bộ lọc.</p>
+                        {emptyKind === 'none' && (
+                          <>
+                            <p>Chưa có cơ hội nào</p>
+                            {!isReadOnly && (
+                              <button type="button" className="crm-opp-btn crm-opp-btn--primary" onClick={onOpenCreate}>
+                                Tạo cơ hội
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {emptyKind === 'unassigned' && (
+                          <>
+                            <p>Bạn chưa được giao cơ hội nào</p>
+                            <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onShowAll}>
+                              Xem tất cả cơ hội
+                            </button>
+                          </>
+                        )}
+                        {emptyKind === 'filtered' && (
+                          <>
+                            <p>Không tìm thấy cơ hội phù hợp</p>
+                            <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onClearFilters}>
+                              Xoá bộ lọc
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
