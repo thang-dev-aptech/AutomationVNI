@@ -20,7 +20,6 @@ export const Button = ({
     fontWeight: '600',
     border: '1px solid transparent',
     transition: 'all var(--crm-transition-fast)',
-    outline: 'none',
     userSelect: 'none',
     opacity: disabled || isLoading ? 0.6 : 1,
     cursor: disabled || isLoading ? 'not-allowed' : 'pointer',
@@ -31,7 +30,12 @@ export const Button = ({
     primary: {
       backgroundColor: 'var(--crm-primary)',
       color: '#ffffff',
-      boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
+      boxShadow: '0 2px 4px rgba(40, 103, 172, 0.25)',
+    },
+    accent: {
+      backgroundColor: 'var(--crm-accent)',
+      color: '#ffffff',
+      boxShadow: '0 2px 4px rgba(189, 87, 10, 0.25)',
     },
     secondary: {
       backgroundColor: 'var(--crm-surface-subtle)',
@@ -46,7 +50,7 @@ export const Button = ({
     danger: {
       backgroundColor: 'var(--crm-danger)',
       color: '#ffffff',
-      boxShadow: '0 2px 4px rgba(239, 68, 68, 0.25)',
+      boxShadow: '0 2px 4px rgba(217, 45, 32, 0.25)',
     },
     ghost: {
       backgroundColor: 'transparent',
