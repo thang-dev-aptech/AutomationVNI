@@ -425,7 +425,7 @@
   }
 
   .crm-inbox-quick {
-    overflow-x: hidden;
+    flex-wrap: wrap;
   }
 
   .crm-inbox-grid.crm-inbox-mobile-list .crm-chat-pane,

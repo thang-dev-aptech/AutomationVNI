@@ -354,9 +354,11 @@
   line-height: 16px;
 }
 
+/* Ô tìm một hàng, nút nhanh hàng dưới: cột danh sách ~340px không chứa đủ cả hai trên một hàng. */
 .crm-inbox-search-line {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   min-width: 0;
 }
@@ -364,7 +366,7 @@
 .crm-inbox-search-line > form {
   display: flex;
   gap: 6px;
-  flex: 1 1 140px;
+  flex: 0 0 auto;
   min-width: 0;
 }
 
@@ -380,8 +382,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  overflow-x: auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .crm-conv-item.crm-conv-item--compact {
@@ -397,22 +398,11 @@
   }
 
   .crm-inbox-search-line {
-    flex-direction: column;
-    align-items: stretch;
     gap: 4px;
-  }
-
-  .crm-inbox-search-line > form {
-    width: 100%;
   }
 
   .crm-inbox-search-submit {
     display: none;
-  }
-
-  .crm-inbox-quick {
-    width: 100%;
-    overflow-x: hidden;
   }
 
   .crm-inbox-list-pane {
