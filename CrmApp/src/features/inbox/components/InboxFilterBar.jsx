@@ -60,53 +60,53 @@ export const InboxFilterBar = ({
 
   return (
     <div className="crm-inbox-search" data-testid="inbox-filter-bar">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (onSearchSubmit) onSearchSubmit()
-        }}
-        style={{ display: 'flex', gap: '8px' }}
-      >
-        <input
-          type="text"
-          className="crm-form-input"
-          placeholder="Tìm theo tên khách, tin nhắn, SĐT..."
-          value={filters.keyword || ''}
-          onChange={(e) => apply({ ...filters, keyword: e.target.value })}
-          style={{ flex: 1, fontSize: '13px', padding: '8px 12px' }}
-          data-testid="inbox-search-input"
-        />
-        <Button type="submit" variant="secondary" size="sm" icon={<Icon name="search" size={14} />} data-testid="btn-search-inbox">
-          Tìm
-        </Button>
-      </form>
+      <div className="crm-inbox-search-line">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (onSearchSubmit) onSearchSubmit()
+          }}
+        >
+          <input
+            type="text"
+            className="crm-form-input"
+            placeholder="Tìm theo tên khách, tin nhắn, SĐT..."
+            value={filters.keyword || ''}
+            onChange={(e) => apply({ ...filters, keyword: e.target.value })}
+            data-testid="inbox-search-input"
+          />
+          <Button type="submit" variant="secondary" size="sm" icon={<Icon name="search" size={14} />} data-testid="btn-search-inbox">
+            Tìm
+          </Button>
+        </form>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '4px 0', flexWrap: 'wrap' }}>
-        <InboxSourceTabs
-          variant="kind"
-          selectedKind={filters.kind ?? null}
-          counts={kindCounts}
-          onSelectKind={(kind) => apply({ ...filters, kind })}
-        />
-        <button
-          type="button"
-          className={`crm-filter-chip ${filters.unreadOnly ? 'active' : ''}`}
-          onClick={() => apply({ ...filters, unreadOnly: !filters.unreadOnly })}
-          data-testid="filter-unread-only"
-        >
-          Chưa đọc
-        </button>
-        <button
-          type="button"
-          className={`crm-filter-chip ${filters.assignedFilter === 'mine' ? 'active' : ''}`}
-          onClick={() => apply({ ...filters, assignedFilter: filters.assignedFilter === 'mine' ? 'all' : 'mine' })}
-          data-testid="filter-mine"
-        >
-          Của tôi
-        </button>
-        <button type="button" className="crm-filter-chip" onClick={() => setSheetOpen((open) => !open)} data-testid="btn-open-filters">
-          Bộ lọc ({advanced.length})
-        </button>
+        <div className="crm-inbox-quick">
+          <InboxSourceTabs
+            variant="kind"
+            selectedKind={filters.kind ?? null}
+            counts={kindCounts}
+            onSelectKind={(kind) => apply({ ...filters, kind })}
+          />
+          <button
+            type="button"
+            className={`crm-filter-chip ${filters.unreadOnly ? 'active' : ''}`}
+            onClick={() => apply({ ...filters, unreadOnly: !filters.unreadOnly })}
+            data-testid="filter-unread-only"
+          >
+            Chưa đọc
+          </button>
+          <button
+            type="button"
+            className={`crm-filter-chip ${filters.assignedFilter === 'mine' ? 'active' : ''}`}
+            onClick={() => apply({ ...filters, assignedFilter: filters.assignedFilter === 'mine' ? 'all' : 'mine' })}
+            data-testid="filter-mine"
+          >
+            Của tôi
+          </button>
+          <button type="button" className="crm-filter-chip" onClick={() => setSheetOpen((open) => !open)} data-testid="btn-open-filters">
+            Bộ lọc ({advanced.length})
+          </button>
+        </div>
       </div>
 
       {advanced.length > 0 && (

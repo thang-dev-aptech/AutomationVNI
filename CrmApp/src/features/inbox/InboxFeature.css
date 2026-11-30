@@ -248,8 +248,48 @@
   }
 }
 
+.crm-inbox-search-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.crm-inbox-search-line > form {
+  display: flex;
+  gap: 6px;
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.crm-inbox-search-line .crm-form-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 6px 8px;
+}
+
+.crm-inbox-quick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+}
+
+.crm-conv-item.crm-conv-item--compact {
+  padding: 6px 10px;
+  gap: 6px;
+}
+
 /* Mobile responsive (<= 900px) */
 @media (max-width: 900px) {
+  .crm-inbox-search {
+    padding: 8px;
+    gap: 6px;
+  }
+
   .crm-inbox-grid {
     grid-template-columns: 1fr !important;
   }

@@ -6,6 +6,7 @@ import InboxFeature from '../features/inbox/InboxFeature'
 import InboxList from '../features/inbox/components/InboxList'
 import { inboxApi } from '../features/inbox/api/inboxApi'
 import { useAuthStore } from '../auth/authStore'
+import { readFileSync } from 'node:fs'
 
 describe('CRM-UX-01 inbox-list-header-test', () => {
   const message = {
@@ -54,6 +55,22 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
       expect(last.socialChannelId).toBeFalsy()
       expect(last.status).toBe(1)
     })
+  })
+
+  it('hàng tìm kiếm và bộ lọc nhanh nằm cùng một dòng, dòng hội thoại dùng class gọn', async () => {
+    render(<MemoryRouter><InboxFeature /></MemoryRouter>)
+    const item = await screen.findByTestId('conv-item-m1')
+    const line = document.querySelector('.crm-inbox-search-line')
+    expect(line).not.toBeNull()
+    expect(line.contains(screen.getByTestId('inbox-search-input'))).toBe(true)
+    expect(line.contains(screen.getByTestId('filter-unread-only'))).toBe(true)
+    expect(line.contains(screen.getByTestId('filter-mine'))).toBe(true)
+    expect(line.contains(screen.getByTestId('btn-open-filters'))).toBe(true)
+    expect(item.className).toContain('crm-conv-item--compact')
+    const css = readFileSync('src/features/inbox/InboxFeature.css', 'utf8')
+    expect(css).toMatch(/\.crm-inbox-search-line/)
+    expect(css).toMatch(/max-width:\s*900px[\s\S]*\.crm-inbox-search[\s\S]*padding:\s*8px/)
+    expect(css).toMatch(/\.crm-conv-item--compact[\s\S]*padding:\s*6px/)
   })
 
   it('hội thoại chưa đọc có tên đậm, chấm và số', () => {

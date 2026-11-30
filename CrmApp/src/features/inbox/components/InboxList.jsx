@@ -89,10 +89,10 @@ export const InboxList = ({
             return (
               <div
                 key={`${item.kind}:${item.id}`}
-                className={`crm-conv-item ${isActive ? 'active' : ''}`}
+                className={`crm-conv-item crm-conv-item--compact ${isActive ? 'active' : ''}`}
                 onClick={() => onSelectItem && onSelectItem(item)}
                 data-testid={`conv-item-${item.id}`}
-                style={{ position: 'relative', padding: '8px 12px', gap: '8px' }}
+                style={{ position: 'relative' }}
               >
                 {/* Avatar with kind icon */}
                 <div
