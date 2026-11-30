@@ -356,6 +356,27 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
         Assert.Equal("\nnội dung\n", (await db.CrmCustomerNotes.SingleAsync(x => x.CrmCustomerId == id)).Body);
     }
 
+    /// <summary>
+    /// Ô ghi chú không có ký tự hiển thị nào (chỉ xuống dòng/khoảng trắng) là ghi chú rỗng: preview note=null, commit
+    /// tạo khách nhưng không tạo bản ghi ghi chú trống (làm rõ invariant 601c04f8 sau review ac186bd).
+    /// </summary>
+    [Fact]
+    public async Task Csv_NoteWithOnlyNewlines_TreatedAsEmpty_NoBlankNoteCreated()
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\nDung,0914444444,\"\n\n\"\n";
+        var (previewStatus, preview) = await PostCsvAsync("import/preview", csv);
+        Assert.Equal(HttpStatusCode.OK, previewStatus);
+        var row = preview.GetProperty("data").GetProperty("rows")[0];
+        Assert.Equal("create", row.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("note").ValueKind);
+
+        var (commitStatus, _) = await PostCsvAsync("import/commit", csv);
+        Assert.Equal(HttpStatusCode.OK, commitStatus);
+        await using var db = new AppDbContext(_options);
+        var id = (await db.CrmCustomers.SingleAsync(x => x.DisplayName == "Dung")).Id;
+        Assert.Equal(0, await db.CrmCustomerNotes.CountAsync(x => x.CrmCustomerId == id));
+    }
+
     /// <summary>Ngoặc kép chưa đóng tới cuối tệp: preview và commit đều từ chối, không tạo khách nào.</summary>
     [Theory]
     [InlineData("import/preview")]

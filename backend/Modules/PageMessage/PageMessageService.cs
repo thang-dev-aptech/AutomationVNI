@@ -171,6 +171,9 @@ public class PageMessageService(
         var conversationCount = 0;
         var messageCount = 0;
         string? cursor = null;
+        // Tin khách MỚI theo hội thoại, gom qua mọi trang của lượt sync; áp luật mở lại sau trang cuối để so với
+        // lần Page trả lời cuối của cả lượt (cùng hội thoại có thể xuất hiện ở nhiều trang).
+        var newCustomerMessages = new Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)>();
         while (conversationCount < maxConversations)
         {
             var (items, next) = await provider.ListConversationsAsync(
@@ -195,11 +198,25 @@ public class PageMessageService(
                     if (isNewMessage && fromCustomer && (latestNewCustomerAt is null || sentAt > latestNewCustomerAt))
                         latestNewCustomerAt = sentAt;
                 }
-                await RefreshConversationStatsAsync(conversation, latestNewCustomerAt, ct);
+                await RefreshConversationStatsAsync(conversation, ct);
+                if (latestNewCustomerAt is { } at)
+                {
+                    newCustomerMessages[conversation.Id] =
+                        newCustomerMessages.TryGetValue(conversation.Id, out var pending) && pending.LatestAt > at
+                            ? pending
+                            : (conversation, at);
+                }
             }
 
             cursor = next;
             if (string.IsNullOrWhiteSpace(cursor)) break;
+        }
+
+        if (newCustomerMessages.Count > 0)
+        {
+            foreach (var (conversation, latestAt) in newCustomerMessages.Values)
+                ReopenOnCustomerMessage(conversation, latestAt);
+            await db.SaveChangesAsync(ct);
         }
         return (conversationCount, messageCount);
     }
@@ -636,10 +653,7 @@ public class PageMessageService(
         return isNew;
     }
 
-    private async Task RefreshConversationStatsAsync(
-        PageConversationModel conversation,
-        DateTime? latestNewCustomerAt,
-        CancellationToken ct)
+    private async Task RefreshConversationStatsAsync(PageConversationModel conversation, CancellationToken ct)
     {
         var messages = await db.PageMessages.AsNoTracking()
             .Where(x => x.PageConversationId == conversation.Id && !x.IsDeleted)
@@ -660,10 +674,8 @@ public class PageMessageService(
         conversation.LastCustomerMessageAt = customerDates.Count > 0 ? customerDates.Max() : null;
         conversation.LastPageMessageAt = pageDates.Count > 0 ? pageDates.Max() : null;
 
-        // Chỉ tin khách MỚI trong lượt sync này mới mở lại (không dùng Graph unread_count, không xét lại tin cũ
-        // đã có trong DB). Không đổi LastReadAtUtc (ui02-read-state).
-        if (latestNewCustomerAt.HasValue)
-            ReopenOnCustomerMessage(conversation, latestNewCustomerAt.Value);
+        // Mở lại do SyncChannelAsync áp sau trang cuối (chỉ tin khách mới, không dùng Graph unread_count).
+        // Không đổi LastReadAtUtc (ui02-read-state).
 
         var last = messages.Last();
         conversation.Snippet = last.Text ?? (last.AttachmentsJson is null ? "Tin nhắn" : "Tệp đính kèm");
