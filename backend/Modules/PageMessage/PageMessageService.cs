@@ -333,7 +333,6 @@ public class PageMessageService(
 
         // Hội thoại vừa được tự chia trong lượt webhook này: tin khách của chính lượt đó không đặt lại New
         // (tự chia đã chuyển sang InProgress cho người phụ trách).
-        var autoAssigned = new HashSet<Guid>();
 
         foreach (var entry in entries.EnumerateArray())
         {
@@ -377,8 +376,7 @@ public class PageMessageService(
                     };
                     db.PageConversations.Add(conversation);
                     await db.SaveChangesAsync(ct);
-                    if (await AutoAssignNewConversationAsync(conversation, ct))
-                        autoAssigned.Add(conversation.Id);
+                    await AutoAssignNewConversationAsync(conversation, ct);
                     await LinkConversationCustomerAsync(channel, conversation, ct);
                 }
 
@@ -420,8 +418,7 @@ public class PageMessageService(
                             conversation.LastCustomerMessageAt = timestamp;
                         if (!conversation.LastReadAtUtc.HasValue || timestamp > conversation.LastReadAtUtc.Value)
                             conversation.UnreadCount++;
-                        if (!autoAssigned.Contains(conversation.Id))
-                            conversation.InboxStatus = MessageInboxStatus.New;
+                        ReopenOnCustomerMessage(conversation);
                     }
                     conversation.UpdatedAt = DateTime.UtcNow;
                 }
@@ -538,6 +535,17 @@ public class PageMessageService(
     /// Tự chia ghi thẳng xuống DB (ExecuteUpdate). Khi gán thành công, nạp lại entity đang theo dõi để các lần
     /// SaveChanges sau (thống kê, mở lại) không ghi đè InboxStatus/người phụ trách bằng giá trị cũ (bug dd970855).
     /// </summary>
+    /// <summary>
+    /// Luật chung webhook + sync khi có tin khách mới (bug 91bcf6e5): chỉ hội thoại đã trả lời (Replied) mở lại
+    /// thành New. New giữ New; InProgress (đã có người xử lý, kể cả vừa tự chia) và Ignored (nhân viên chủ động bỏ
+    /// qua) giữ nguyên — tin mới vẫn tăng số chưa đọc nên vẫn hiện trên Inbox.
+    /// </summary>
+    internal static void ReopenOnCustomerMessage(PageConversationModel conversation)
+    {
+        if (conversation.InboxStatus == MessageInboxStatus.Replied)
+            conversation.InboxStatus = MessageInboxStatus.New;
+    }
+
     private async Task<bool> AutoAssignNewConversationAsync(PageConversationModel conversation, CancellationToken ct)
     {
         if (!await autoAssignService.TryAssignNewConversationAsync(conversation.Id, ct)) return false;
@@ -631,15 +639,13 @@ public class PageMessageService(
         conversation.LastCustomerMessageAt = customerDates.Count > 0 ? customerDates.Max() : null;
         conversation.LastPageMessageAt = pageDates.Count > 0 ? pageDates.Max() : null;
 
-        // Sync: mở lại Replied → New khi có tin khách thật sau lần Page trả lời cuối.
-        // Dựa vào tin trong DB, không dùng Graph unread_count. Không đụng Ignored/InProgress.
-        // Không đổi LastReadAtUtc (ui02-read-state).
-        if (conversation.InboxStatus == MessageInboxStatus.Replied
-            && conversation.LastCustomerMessageAt.HasValue
+        // Sync: mở lại khi có tin khách thật sau lần Page trả lời cuối (dựa vào tin trong DB, không dùng Graph
+        // unread_count). Không đổi LastReadAtUtc (ui02-read-state).
+        if (conversation.LastCustomerMessageAt.HasValue
             && (conversation.LastPageMessageAt is null
                 || conversation.LastCustomerMessageAt > conversation.LastPageMessageAt))
         {
-            conversation.InboxStatus = MessageInboxStatus.New;
+            ReopenOnCustomerMessage(conversation);
         }
 
         var last = messages.Last();
