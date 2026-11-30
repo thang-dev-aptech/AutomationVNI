@@ -10,6 +10,7 @@ const LOGIN_DEFAULTS = getDevLoginDefaults()
 export const LoginPage = () => {
   const [email, setEmail] = useState(LOGIN_DEFAULTS.email)
   const [password, setPassword] = useState(LOGIN_DEFAULTS.password)
+  const [showPassword, setShowPassword] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -80,29 +81,42 @@ export const LoginPage = () => {
             <label className="crm-form-label" htmlFor="password-input">
               Mật khẩu
             </label>
-            <input
-              id="password-input"
-              data-testid="password-input"
-              type="password"
-              className="crm-form-input"
-              placeholder="Nhập mật khẩu..."
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={submitting}
-              autoComplete="current-password"
-              required
-            />
+            <div className="crm-password-field">
+              <input
+                id="password-input"
+                data-testid="password-input"
+                type={showPassword ? 'text' : 'password'}
+                className="crm-form-input"
+                placeholder="Nhập mật khẩu..."
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={submitting}
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                className="crm-password-toggle"
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                onClick={() => setShowPassword((prev) => !prev)}
+              >
+                {showPassword ? 'Ẩn' : 'Hiện'}
+              </button>
+            </div>
           </div>
+
+          <p className="crm-login-help">Quên mật khẩu? Liên hệ quản trị viên</p>
 
           <Button
             type="submit"
-            variant="primary"
+            variant="accent"
             size="lg"
             style={{ width: '100%', marginTop: '8px' }}
             isLoading={submitting}
+            disabled={submitting}
             data-testid="login-submit-btn"
           >
-            Đăng nhập hệ thống
+            {submitting ? 'Đang đăng nhập…' : 'Đăng nhập'}
           </Button>
         </form>
       </div>
