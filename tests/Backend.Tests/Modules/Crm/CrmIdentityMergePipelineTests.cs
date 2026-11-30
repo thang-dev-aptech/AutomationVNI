@@ -443,6 +443,80 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Review CRM-FOLLOWUP-REVIEW-caab2d1-customer-delete-cascade-test: gộp → xoá mềm khách giữ lại → Page/PSID của
+    /// khách nguồn nhắn lại (liên kết khách mới) → tách phải thành công, không cướp liên kết của khách mới.
+    /// </summary>
+    [Fact]
+    public async Task Split_AfterKeptSoftDeleted_AndIdentityRelinked_KeepsNewLink()
+    {
+        var pageA = await SeedChannelAsync("Page A");
+        var pageB = await SeedChannelAsync("Page B");
+        Guid keepId, sourceId, oldIdentityId;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var svc = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            keepId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageA, "KEEP-R", "Keep", CrmIdentitySource.Message);
+            sourceId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageB, "SRC-R", "Source", CrmIdentitySource.Message);
+        }
+        await using (var db = new AppDbContext(_options))
+            oldIdentityId = (await db.CrmCustomerIdentities.SingleAsync(x => x.ExternalId == "SRC-R")).Id;
+
+        var record = await MergeAsync(keepId, sourceId);
+
+        Guid relinkedCustomerId;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>().SoftDeleteAsync(keepId);
+            relinkedCustomerId = await scope.ServiceProvider.GetRequiredService<CrmCustomerService>()
+                .EnsureLinkedAsync(SocialPlatform.Facebook, pageB, "SRC-R", "Source", CrmIdentitySource.Message);
+        }
+        Assert.NotEqual(sourceId, relinkedCustomerId);
+        Assert.NotEqual(keepId, relinkedCustomerId);
+
+        await SplitAsync(record, HttpStatusCode.OK);
+
+        await using var check = new AppDbContext(_options);
+        Assert.True(await check.CrmCustomers.AnyAsync(x => x.Id == sourceId && !x.IsDeleted));
+        var active = await check.CrmCustomerIdentities.SingleAsync(x =>
+            x.SocialChannelId == pageB && x.ExternalId == "SRC-R" && !x.IsDeleted);
+        Assert.Equal(relinkedCustomerId, active.CrmCustomerId);
+        var old = await check.CrmCustomerIdentities.SingleAsync(x => x.Id == oldIdentityId);
+        Assert.True(old.IsDeleted);
+        Assert.Equal(sourceId, old.CrmCustomerId);
+        Assert.True((await check.CrmCustomerMergeRecords.SingleAsync(x => x.Id == record)).IsUndone);
+    }
+
+    /// <summary>Khách giữ lại bị xoá mềm nhưng Page/PSID chưa liên kết lại: tách hồi sinh identity về khách nguồn.</summary>
+    [Fact]
+    public async Task Split_AfterKeptSoftDeleted_WithoutRelink_RevivesIdentityOnSource()
+    {
+        var pageA = await SeedChannelAsync("Page A");
+        var pageB = await SeedChannelAsync("Page B");
+        Guid keepId, sourceId;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var svc = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            keepId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageA, "KEEP-N", "Keep", CrmIdentitySource.Message);
+            sourceId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageB, "SRC-N", "Source", CrmIdentitySource.Message);
+        }
+        var record = await MergeAsync(keepId, sourceId);
+        await using (var scope = _host.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>().SoftDeleteAsync(keepId);
+
+        await SplitAsync(record, HttpStatusCode.OK);
+
+        await using var check = new AppDbContext(_options);
+        var identity = await check.CrmCustomerIdentities.SingleAsync(x => x.ExternalId == "SRC-N");
+        Assert.False(identity.IsDeleted);
+        Assert.Null(identity.DeletedAt);
+        Assert.Equal(sourceId, identity.CrmCustomerId);
+    }
+
     /// <summary>Opportunity tạo cho khách giữ lại sau khi gộp không bị tách sang khách nguồn.</summary>
     [Fact]
     public async Task Split_KeepsOpportunitiesCreatedOnKeptAfterMerge()

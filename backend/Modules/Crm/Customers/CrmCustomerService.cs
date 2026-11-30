@@ -630,12 +630,32 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         if (kept is not null)
             kept.PhoneE164 = snapshot.KeptPhoneBefore;
 
+        // Identity đã xoá mềm (ví dụ khi xoá khách giữ lại) mà Page/PSID đó nay đã liên kết với khách khác thì
+        // giữ nguyên trạng thái xoá: hồi sinh sẽ va unique index (Platform, SocialChannelId, ExternalId) và cướp
+        // liên kết của khách mới. Vẫn trả identity về khách nguồn để lịch sử gộp nhất quán.
+        var relinkedElsewhere = await db.CrmCustomerIdentities
+            .Where(x => snapshot.IdentityIds.Contains(x.Id) && x.IsDeleted
+                && db.CrmCustomerIdentities.Any(o => o.Id != x.Id && !o.IsDeleted
+                    && o.Platform == x.Platform
+                    && o.SocialChannelId == x.SocialChannelId
+                    && o.ExternalId == x.ExternalId))
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+
         await db.CrmCustomerIdentities
-            .Where(x => snapshot.IdentityIds.Contains(x.Id))
+            .Where(x => snapshot.IdentityIds.Contains(x.Id) && relinkedElsewhere.Contains(x.Id))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.CrmCustomerId, snapshot.SourceCustomerId)
+                .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
+
+        await db.CrmCustomerIdentities
+            .Where(x => snapshot.IdentityIds.Contains(x.Id) && !relinkedElsewhere.Contains(x.Id))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.CrmCustomerId, snapshot.SourceCustomerId)
                 .SetProperty(x => x.UpdatedAt, DateTime.UtcNow)
-                .SetProperty(x => x.IsDeleted, false), ct);
+                .SetProperty(x => x.IsDeleted, false)
+                .SetProperty(x => x.DeletedAt, (DateTime?)null)
+                .SetProperty(x => x.DeletedBy, (string?)null), ct);
 
         await db.CrmCustomerNotes
             .Where(x => snapshot.NoteIds.Contains(x.Id))
