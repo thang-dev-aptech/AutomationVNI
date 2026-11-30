@@ -143,9 +143,57 @@
   background: var(--crm-border);
 }
 
-/* Nút quay lại danh sách chỉ cần ở bố cục một cột (điện thoại). */
 .crm-back-to-list {
-  display: none !important;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-surface);
+  color: var(--crm-text);
+  font-size: 18px;
+}
+
+.crm-open-profile,
+.crm-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.crm-chat-input-box--compact {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.crm-chat-input-box--compact .crm-chat-input {
+  width: 100%;
+  min-width: 0;
+  flex: 1 0 auto;
+}
+
+.crm-reply-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.crm-reply-toolbar--inline {
+  display: contents;
+}
+
+.crm-reply-toolbar .crm-btn-accent,
+.crm-chat-actions .crm-action-menu-trigger {
+  min-height: 44px;
 }
 
 /* Pagination & sentinel */
@@ -208,6 +256,14 @@
 
   .crm-back-to-list {
     display: inline-flex !important;
+  }
+
+  .crm-chat-actions,
+  .crm-chat-input-box,
+  .crm-reply-toolbar {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
   }
 
   .crm-inbox-grid.crm-inbox-mobile-list .crm-chat-pane,

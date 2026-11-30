@@ -11,6 +11,24 @@ import { toast } from '../../../shared/utils/toast'
 import { useAuth } from '../../../auth/useAuth'
 import ScheduleMessagePopover from './ScheduleMessagePopover'
 import ScheduledMessageList from './ScheduledMessageList'
+import ActionMenu from '../../../shared/components/ActionMenu'
+
+function useNarrowInbox() {
+  const read = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 900px)').matches
+  const [narrow, setNarrow] = useState(read)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined
+    const mq = window.matchMedia('(max-width: 900px)')
+    const apply = () => setNarrow(mq.matches)
+    apply()
+    mq.addEventListener?.('change', apply)
+    return () => mq.removeEventListener?.('change', apply)
+  }, [])
+  return narrow
+}
 
 const STATUS_OPTIONS = [
   { value: 1, label: 'Mới', variant: 'danger' },
@@ -115,6 +133,7 @@ const InboxDetailBody = ({
   const auth = useAuth()
   const effectiveCanCare = canCare !== undefined ? canCare : auth.canCare
   const effectiveIsReadOnly = isReadOnly !== undefined ? isReadOnly : auth.isReadOnly
+  const narrow = useNarrowInbox()
   const canSuggestAi = effectiveCanCare && !effectiveIsReadOnly
 
   // Load scheduled messages for message conversation. Chỉ nhận phản hồi của lần tải mới nhất: lần tải lúc mở
@@ -358,16 +377,15 @@ const InboxDetailBody = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           {/* Mobile Back Button */}
           {onBack && (
-            <Button
-              variant="ghost"
-              size="sm"
+            <button
+              type="button"
               onClick={onBack}
               data-testid="btn-back-to-list"
               className="crm-back-to-list"
-              style={{ padding: '6px 8px' }}
+              aria-label="Quay lại danh sách"
             >
-              ← Danh sách
-            </Button>
+              {narrow ? '←' : '← Danh sách'}
+            </button>
           )}
 
           <div>
@@ -383,6 +401,19 @@ const InboxDetailBody = ({
               <span>Kênh: <strong>{item.channelName || 'Facebook'}</strong></span>
               <span>•</span>
               <span>Thời gian: {formatVietnamDateTime(item.lastCustomerActivityAt)}</span>
+
+              {narrow && onOpenCustomerPanel && (
+                <button
+                  type="button"
+                  onClick={onOpenCustomerPanel}
+                  data-testid="toggle-customer-panel"
+                  aria-label="Mở hồ sơ"
+                  title="Mở hồ sơ"
+                  className="crm-open-profile"
+                >
+                  <Icon name="user" size={18} />
+                </button>
+              )}
 
               {/* View Customer Profile Link — chỉ hiện khi đã liên kết hồ sơ */}
               {linkedCustomerId && onNavigateCustomer && (
@@ -411,16 +442,51 @@ const InboxDetailBody = ({
         </div>
 
         {/* Care Action Bar: Status, Assign, Note, Reminder, Tag */}
-        <div className="crm-chat-actions" data-testid="care-actions" style={{ flexWrap: 'wrap' }}>
-          {canCare && (
+        <div className="crm-chat-actions" data-testid="care-actions">
+          {narrow && canCare ? (
+            <ActionMenu
+              triggerLabel="Thao tác hội thoại"
+              triggerTestId="inbox-actions-menu"
+              trigger={<span aria-hidden="true">⋯</span>}
+              items={[
+                { type: 'header', label: 'Trạng thái', key: 'status-h' },
+                ...STATUS_OPTIONS.map((st) => ({
+                  key: `status-${st.value}`,
+                  label: st.label,
+                  onSelect: () => onChangeStatus?.(st.value, item),
+                })),
+                { type: 'header', label: 'Phụ trách', key: 'assign-h' },
+                {
+                  key: 'assign-none',
+                  label: 'Chưa gán',
+                  onSelect: () => onAssign?.(null, null, item),
+                },
+                ...users.map((u) => ({
+                  key: `assign-${u.id}`,
+                  label: u.displayName || u.userName,
+                  onSelect: () => onAssign?.(u.id, u.displayName || u.userName, item),
+                })),
+                { key: 'note', label: 'Ghi chú', onSelect: () => setNoteOpen(true) },
+                { key: 'tag', label: 'Tag', onSelect: () => setTagSelectOpen(true) },
+                openOpportunity
+                  ? { key: 'view-opp', label: 'Xem cơ hội', onSelect: handleViewOpportunity }
+                  : !effectiveIsReadOnly && {
+                      key: 'create-opp',
+                      label: 'Tạo cơ hội',
+                      onSelect: handleCreateOpportunity,
+                    },
+              ].filter(Boolean)}
+            />
+          ) : (
+            canCare && (
             <>
-              {/* Status Select */}
               <select
                 className="crm-form-input"
                 style={{ fontSize: '12px', padding: '6px 10px', width: 'auto', cursor: 'pointer' }}
                 value={item.status || 1}
                 onChange={handleStatusChange}
                 data-testid="select-change-status"
+                aria-label="Trạng thái"
               >
                 {STATUS_OPTIONS.map((st) => (
                   <option key={st.value} value={st.value}>
@@ -429,13 +495,13 @@ const InboxDetailBody = ({
                 ))}
               </select>
 
-              {/* Assignee Select */}
               <select
                 className="crm-form-input"
                 style={{ fontSize: '12px', padding: '6px 10px', width: 'auto', cursor: 'pointer' }}
                 value={item.assignedUserId || ''}
                 onChange={handleAssignChange}
                 data-testid="select-assign-user"
+                aria-label="Phụ trách"
               >
                 <option value="">Chưa gán</option>
                 {users.map((u) => (
@@ -445,7 +511,6 @@ const InboxDetailBody = ({
                 ))}
               </select>
 
-              {/* Add Note Button */}
               <Button
                 variant="secondary"
                 size="sm"
@@ -455,7 +520,6 @@ const InboxDetailBody = ({
                 Ghi chú
               </Button>
 
-              {/* Tag Button */}
               <Button
                 variant="ghost"
                 size="sm"
@@ -465,7 +529,6 @@ const InboxDetailBody = ({
                 <Icon name="tag" size={16} /> Thêm tag
               </Button>
 
-              {/* Opportunity Action: Xem cơ hội vs Tạo cơ hội */}
               {openOpportunity ? (
                 <Button
                   variant="outline"
@@ -491,9 +554,9 @@ const InboxDetailBody = ({
                 )
               )}
             </>
+            )
           )}
-          {/* Mở lại cột hồ sơ khách khi đang ẩn (nằm trong thanh thao tác, không đè lên header) */}
-          {onOpenCustomerPanel && (
+          {!narrow && onOpenCustomerPanel && (
             <Button
               variant="secondary"
               size="sm"
@@ -783,7 +846,11 @@ const InboxDetailBody = ({
             )}
 
             {/* Reply Form */}
-            <form onSubmit={handleSend} className="crm-chat-input-box" data-testid="reply-form">
+            <form
+              onSubmit={handleSend}
+              className={`crm-chat-input-box${narrow ? ' crm-chat-input-box--compact' : ''}`}
+              data-testid="reply-form"
+            >
               <input
                 type="text"
                 className="crm-chat-input"
@@ -803,44 +870,50 @@ const InboxDetailBody = ({
                 disabled={!canSend || sending}
                 data-testid="reply-input"
               />
-              {canSuggestAi && (
+              <div className={narrow ? 'crm-reply-toolbar' : 'crm-reply-toolbar crm-reply-toolbar--inline'}>
+                {canSuggestAi && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    onClick={handleSuggestAi}
+                    isLoading={aiLoading}
+                    disabled={aiLoading}
+                    data-testid="btn-ai-suggest"
+                    aria-label="AI gợi ý"
+                    title="AI gợi ý trả lời (chỉ tạo bản nháp)"
+                    className={narrow ? 'crm-icon-btn' : ''}
+                  >
+                    <Icon name="sparkles" size={16} /> {narrow ? null : 'AI gợi ý'}
+                  </Button>
+                )}
+                {isMessage && !effectiveIsReadOnly && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    disabled={!canSend || sending}
+                    onClick={handleOpenScheduleModal}
+                    data-testid="btn-schedule-send"
+                    aria-label="Hẹn giờ gửi"
+                    title="Hẹn giờ gửi tin nhắn"
+                    className={narrow ? 'crm-icon-btn' : ''}
+                  >
+                    <Icon name="clock" size={16} /> {narrow ? null : 'Hẹn giờ gửi'}
+                  </Button>
+                )}
                 <Button
-                  type="button"
-                  variant="secondary"
+                  type="submit"
+                  variant={narrow ? 'accent' : 'primary'}
                   size="md"
-                  onClick={handleSuggestAi}
-                  isLoading={aiLoading}
-                  disabled={aiLoading}
-                  data-testid="btn-ai-suggest"
-                  title="AI gợi ý trả lời (chỉ tạo bản nháp)"
-                >
-                  <Icon name="sparkles" size={16} /> AI gợi ý
-                </Button>
-              )}
-              {isMessage && !effectiveIsReadOnly && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="md"
+                  isLoading={sending}
                   disabled={!canSend || sending}
-                  onClick={handleOpenScheduleModal}
-                  data-testid="btn-schedule-send"
-                  title="Hẹn giờ gửi tin nhắn"
+                  icon={<Icon name="send" size={16} />}
+                  data-testid="btn-send-reply"
                 >
-                  <Icon name="clock" size={16} /> Hẹn giờ gửi
+                  {narrow ? 'Gửi' : 'Trả lời'}
                 </Button>
-              )}
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                isLoading={sending}
-                disabled={!canSend || sending}
-                icon={<Icon name="send" size={16} />}
-                data-testid="btn-send-reply"
-              >
-                Trả lời
-              </Button>
+              </div>
             </form>
           </>
         )}

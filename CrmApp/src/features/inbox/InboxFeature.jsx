@@ -16,6 +16,24 @@ export function kindFromSearchParams(searchParams) {
   return null
 }
 
+export function isNarrowInbox() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(max-width: 900px)').matches
+}
+
+export function useNarrowInbox() {
+  const [narrow, setNarrow] = useState(isNarrowInbox)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined
+    const mq = window.matchMedia('(max-width: 900px)')
+    const apply = () => setNarrow(mq.matches)
+    apply()
+    mq.addEventListener?.('change', apply)
+    return () => mq.removeEventListener?.('change', apply)
+  }, [])
+  return narrow
+}
+
 export function getInitialCustomerPanelOpen() {
   try {
     const saved = localStorage.getItem('crm_customer_panel_open')
@@ -124,8 +142,14 @@ export const InboxFeature = () => {
     activeDetailRef.current = { detail, loading: loadingDetail }
   })
 
-  // Customer panel & responsive
-  const [showCustomerPanel, setShowCustomerPanel] = useState(getInitialCustomerPanelOpen)
+  // Customer panel & responsive. Bố cục một cột không lấy trạng thái đã lưu từ desktop.
+  const narrow = useNarrowInbox()
+  const [showCustomerPanel, setShowCustomerPanel] = useState(() =>
+    isNarrowInbox() ? false : getInitialCustomerPanelOpen(),
+  )
+  useEffect(() => {
+    if (narrow) setShowCustomerPanel(false)
+  }, [narrow])
   const toggleCustomerPanel = () => {
     setShowCustomerPanel((prev) => {
       const next = !prev
