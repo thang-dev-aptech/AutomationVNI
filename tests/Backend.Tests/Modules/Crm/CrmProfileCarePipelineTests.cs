@@ -7,6 +7,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
@@ -75,6 +76,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<NotificationService>();
+                    services.AddScoped<CrmOpportunityService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });
@@ -290,6 +292,117 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Bug c3476984: ô "Ghi chú" có xuống dòng trong ngoặc kép thuộc về đúng một khách; không cắt thành dòng CSV mới.
+    /// </summary>
+    [Fact]
+    public async Task Csv_QuotedMultilineNote_StaysInOneRow()
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\r\n"
+                  + "An,0912345678,\"Dòng 1\r\nDòng 2, có phẩy\nNói \"\"chào\"\"\"\r\n"
+                  + "\r\n"
+                  + "Bình,0987654321,một dòng\r\n";
+
+        using var previewContent = new MultipartFormDataContent();
+        previewContent.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "t.csv");
+        using var previewReq = new HttpRequestMessage(HttpMethod.Post, "/api/CrmCustomer/import/preview")
+        {
+            Content = previewContent
+        };
+        Authorize(previewReq, "Admin");
+        using var previewRes = await _client.SendAsync(previewReq);
+        Assert.Equal(HttpStatusCode.OK, previewRes.StatusCode);
+        var preview = (await previewRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal(2, preview.GetProperty("totalRows").GetInt32());
+        Assert.Equal(0, preview.GetProperty("invalidCount").GetInt32());
+        var rows = preview.GetProperty("rows").EnumerateArray().ToList();
+        Assert.Equal(2, rows[0].GetProperty("lineNumber").GetInt32());
+        Assert.Equal(6, rows[1].GetProperty("lineNumber").GetInt32());
+
+        using var commitContent = new MultipartFormDataContent();
+        commitContent.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "t.csv");
+        using var commitReq = new HttpRequestMessage(HttpMethod.Post, "/api/CrmCustomer/import/commit")
+        {
+            Content = commitContent
+        };
+        Authorize(commitReq, "Admin");
+        using var commitRes = await _client.SendAsync(commitReq);
+        Assert.Equal(HttpStatusCode.OK, commitRes.StatusCode);
+        var commit = (await commitRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal(2, commit.GetProperty("created").GetInt32());
+        Assert.Equal(0, commit.GetProperty("invalid").GetInt32());
+
+        await using var db = new AppDbContext(_options);
+        var an = await db.CrmCustomers.SingleAsync(x => x.DisplayName == "An");
+        Assert.Equal("+84912345678", an.PhoneE164);
+        var note = await db.CrmCustomerNotes.SingleAsync(x => x.CrmCustomerId == an.Id);
+        Assert.Equal("Dòng 1\nDòng 2, có phẩy\nNói \"chào\"", note.Body);
+        var binh = await db.CrmCustomers.SingleAsync(x => x.DisplayName == "Bình");
+        Assert.Equal("một dòng", (await db.CrmCustomerNotes.SingleAsync(x => x.CrmCustomerId == binh.Id)).Body);
+        Assert.Equal(2, await db.CrmCustomers.CountAsync(x => !x.IsDeleted));
+    }
+
+    /// <summary>Review CRM-FOLLOWUP2-REVIEW-e7e0c81-csv-multiline-note-test: xuống dòng đầu/cuối trong ô ghi chú được giữ.</summary>
+    [Fact]
+    public async Task Csv_QuotedNote_KeepsLeadingAndTrailingNewlines()
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\nCư,0913333333,\"\nnội dung\n\"\n";
+        var (status, json) = await PostCsvAsync("import/commit", csv);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(1, json.GetProperty("data").GetProperty("created").GetInt32());
+
+        await using var db = new AppDbContext(_options);
+        var id = (await db.CrmCustomers.SingleAsync(x => x.DisplayName == "Cư")).Id;
+        Assert.Equal("\nnội dung\n", (await db.CrmCustomerNotes.SingleAsync(x => x.CrmCustomerId == id)).Body);
+    }
+
+    /// <summary>
+    /// Ô ghi chú không có ký tự hiển thị nào (chỉ xuống dòng/khoảng trắng) là ghi chú rỗng: preview note=null, commit
+    /// tạo khách nhưng không tạo bản ghi ghi chú trống (làm rõ invariant 601c04f8 sau review ac186bd).
+    /// </summary>
+    [Fact]
+    public async Task Csv_NoteWithOnlyNewlines_TreatedAsEmpty_NoBlankNoteCreated()
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\nDung,0914444444,\"\n\n\"\n";
+        var (previewStatus, preview) = await PostCsvAsync("import/preview", csv);
+        Assert.Equal(HttpStatusCode.OK, previewStatus);
+        var row = preview.GetProperty("data").GetProperty("rows")[0];
+        Assert.Equal("create", row.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("note").ValueKind);
+
+        var (commitStatus, _) = await PostCsvAsync("import/commit", csv);
+        Assert.Equal(HttpStatusCode.OK, commitStatus);
+        await using var db = new AppDbContext(_options);
+        var id = (await db.CrmCustomers.SingleAsync(x => x.DisplayName == "Dung")).Id;
+        Assert.Equal(0, await db.CrmCustomerNotes.CountAsync(x => x.CrmCustomerId == id));
+    }
+
+    /// <summary>Ngoặc kép chưa đóng tới cuối tệp: preview và commit đều từ chối, không tạo khách nào.</summary>
+    [Theory]
+    [InlineData("import/preview")]
+    [InlineData("import/commit")]
+    public async Task Csv_UnclosedQuote_RejectsFile_NothingCreated(string path)
+    {
+        var csv = "Tên,Số điện thoại,Ghi chú\nAn,0912345678,\"ghi chú quên đóng\nBình,0987654321,ok\n";
+        var (status, json) = await PostCsvAsync(path, csv);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("dòng 2", json.GetRawText());
+
+        await using var db = new AppDbContext(_options);
+        Assert.Equal(0, await db.CrmCustomers.CountAsync());
+        Assert.Equal(0, await db.CrmCustomerNotes.CountAsync());
+    }
+
+    private async Task<(HttpStatusCode Status, JsonElement Json)> PostCsvAsync(string path, string csv)
+    {
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "t.csv");
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/CrmCustomer/{path}") { Content = content };
+        Authorize(req, "Admin");
+        using var res = await _client.SendAsync(req);
+        return (res.StatusCode, await res.Content.ReadFromJsonAsync<JsonElement>());
+    }
+
     [Fact]
     public async Task SoftDelete_HidesFromList_HardDelete_RemovesChildrenAndLogs()
     {
@@ -340,6 +453,312 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
             Assert.Equal(0, await db.CrmCustomerReminders.CountAsync(x => x.CrmCustomerId == id));
             Assert.True(await db.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "HardDelete"));
         }
+    }
+
+    /// <summary>
+    /// CRM-005 — cơ hội chỉ phục vụ khi khách hiện hành còn tồn tại và chưa xoá. Khách xoá mềm hoặc dòng cũ trỏ
+    /// tới khách không còn: ẩn khỏi list/stats/pipeline/chi tiết/by-conversation, mọi lệnh ghi trả 404 và không
+    /// sửa dữ liệu.
+    /// AC crm-profile-care-test, opp-data-authz-test; bug 1bcd8f02; violation 97e9ea78.
+    /// </summary>
+    [Fact]
+    public async Task DeletedOrMissingCustomer_OpportunitiesHiddenFromReadsAndWrites_DataUntouched()
+    {
+        var deletedCustomer = await CreateCustomerAsync("Khách sẽ xoá");
+        var control = await CreateCustomerAsync("Khách đối chứng");
+        var convDeleted = Guid.NewGuid();
+        var convOrphan = Guid.NewGuid();
+        var watcherUser = Guid.NewGuid();
+        Guid oppDeleted, oppOrphan, oppControl;
+        await using (var db = new AppDbContext(_options))
+        {
+            oppDeleted = SeedOpportunity(db, deletedCustomer, "Cơ hội khách xoá", convDeleted);
+            oppOrphan = SeedOpportunity(db, Guid.NewGuid(), "Cơ hội mồ côi cũ", convOrphan);
+            oppControl = SeedOpportunity(db, control, "Cơ hội đối chứng", null);
+            db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+            {
+                Id = Guid.NewGuid(), OpportunityId = oppDeleted, UserId = watcherUser, CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{deletedCustomer}"))
+        {
+            Authorize(del, "Admin");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        var hidden = new[] { oppDeleted, oppOrphan };
+
+        var list = await PostJsonAsync("/api/CrmOpportunity/filter", "Viewer", new { index = 1, size = 50, isArchived = (bool?)null });
+        var ids = list.GetProperty("data").GetProperty("items").EnumerateArray()
+            .Select(x => x.GetProperty("id").GetGuid()).ToList();
+        Assert.Equal([oppControl], ids);
+        Assert.Equal(1, list.GetProperty("data").GetProperty("total").GetInt32());
+
+        var stats = await PostJsonAsync("/api/CrmOpportunity/stats", "Viewer", new { });
+        Assert.Equal(1, stats.GetProperty("data").GetProperty("total").GetInt32());
+
+        var pipeline = await PostJsonAsync("/api/CrmOpportunity/pipeline", "Viewer", new { perStage = 50 });
+        var pipelineIds = pipeline.GetProperty("data").GetProperty("columns").EnumerateArray()
+            .SelectMany(c => c.GetProperty("items").EnumerateArray()).Select(x => x.GetProperty("id").GetGuid()).ToList();
+        Assert.Equal([oppControl], pipelineIds);
+
+        var stage = await PostJsonAsync($"/api/CrmOpportunity/pipeline/{CrmOpportunityStageIds.Moi}", "Viewer", new { index = 1, size = 50 });
+        Assert.Equal(1, stage.GetProperty("data").GetProperty("total").GetInt32());
+
+        var keyword = await PostJsonAsync("/api/CrmOpportunity/filter", "Viewer", new { index = 1, size = 50, keyword = "Cơ hội" });
+        Assert.Equal(1, keyword.GetProperty("data").GetProperty("total").GetInt32());
+
+        foreach (var (conv, _) in new[] { (convDeleted, oppDeleted), (convOrphan, oppOrphan) })
+        {
+            using var byConv = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmOpportunity/by-conversation/message/{conv}");
+            Authorize(byConv, "Viewer");
+            using var res = await _client.SendAsync(byConv);
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(JsonValueKind.Null, json.GetProperty("data").ValueKind);
+        }
+
+        foreach (var id in hidden)
+        {
+            var writes = new List<(HttpMethod Method, string Url, object? Body)>
+            {
+                (HttpMethod.Get, $"/api/CrmOpportunity/{id}", null),
+                (HttpMethod.Put, $"/api/CrmOpportunity/{id}", new { title = "sửa", expectedValue = 1 }),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/move-stage", new { stageId = CrmOpportunityStageIds.DuDieuKien }),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/assign", new { assigneeUserId = Guid.NewGuid() }),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/watchers/{Guid.NewGuid()}", null),
+                (HttpMethod.Delete, $"/api/CrmOpportunity/{id}/watchers/{watcherUser}", null),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/archive", null),
+                (HttpMethod.Post, $"/api/CrmOpportunity/{id}/unarchive", null),
+                (HttpMethod.Delete, $"/api/CrmOpportunity/{id}", null)
+            };
+            foreach (var (method, url, body) in writes)
+            {
+                using var req = new HttpRequestMessage(method, url);
+                if (body is not null) req.Content = JsonContent.Create(body);
+                Authorize(req, "Admin");
+                using var res = await _client.SendAsync(req);
+                Assert.True(res.StatusCode == HttpStatusCode.NotFound, $"{method} {url} → {(int)res.StatusCode}");
+            }
+        }
+
+        await using (var db = new AppDbContext(_options))
+        {
+            // Dòng mồ côi cũ (khách không còn) không bị lệnh ghi nào sửa.
+            var orphan = await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == oppOrphan);
+            Assert.False(orphan.IsDeleted);
+            Assert.False(orphan.IsArchived);
+            Assert.Equal(CrmOpportunityStageIds.Moi, orphan.StageId);
+            Assert.Null(orphan.UpdatedAt);
+            Assert.Null(orphan.AssigneeUserId);
+            // Cơ hội của khách vừa xoá mềm bị xoá mềm theo (quyết định PCS), lệnh ghi sau đó không đổi gì thêm.
+            var deleted = await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == oppDeleted);
+            Assert.True(deleted.IsDeleted);
+            Assert.False(deleted.IsArchived);
+            Assert.Equal(CrmOpportunityStageIds.Moi, deleted.StageId);
+            Assert.Null(deleted.AssigneeUserId);
+            Assert.Equal(0, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppDeleted && !x.IsDeleted));
+            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppDeleted));
+        }
+
+        using (var ok = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmOpportunity/{oppControl}"))
+        {
+            Authorize(ok, "Viewer");
+            using var res = await _client.SendAsync(ok);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+    }
+
+    /// <summary>
+    /// Blocker 9abd7db1 — xoá mềm khách xoá mềm theo mọi cơ hội (Open/Won/Lost) và watcher của khách trong cùng
+    /// transaction; khách khác giữ nguyên; hội thoại được giải phóng để tạo cơ hội Open mới; audit chỉ ID + số lượng.
+    /// </summary>
+    [Fact]
+    public async Task SoftDeleteCustomer_CascadesOpportunitiesAndWatchers_OnlyForThatCustomer()
+    {
+        var customer = await CreateCustomerAsync("Khách xoá mềm Lan");
+        var control = await CreateCustomerAsync("Khách đối chứng");
+        var conv = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        Guid oppOpen, oppWon, oppControl;
+        await using (var db = new AppDbContext(_options))
+        {
+            oppOpen = SeedOpportunity(db, customer, "Open", conv);
+            oppWon = SeedOpportunity(db, customer, "Won", null);
+            oppControl = SeedOpportunity(db, control, "Đối chứng", null);
+            await db.SaveChangesAsync();
+            var won = await db.CrmOpportunities.SingleAsync(x => x.Id == oppWon);
+            won.Status = CrmOpportunityStatus.Won;
+            won.StageId = CrmOpportunityStageIds.DaMua;
+            foreach (var opp in new[] { oppOpen, oppWon, oppControl })
+                db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+                {
+                    Id = Guid.NewGuid(), OpportunityId = opp, UserId = user, CreatedAt = DateTime.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{customer}"))
+        {
+            Authorize(del, "ContentManager");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.All(await db.CrmOpportunities.AsNoTracking()
+                    .Where(x => x.Id == oppOpen || x.Id == oppWon).ToListAsync(),
+                o => { Assert.True(o.IsDeleted); Assert.NotNull(o.DeletedAt); });
+            Assert.Equal(0, await db.CrmOpportunityWatchers.CountAsync(x =>
+                (x.OpportunityId == oppOpen || x.OpportunityId == oppWon) && !x.IsDeleted));
+            Assert.False((await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == oppControl)).IsDeleted);
+            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppControl && !x.IsDeleted));
+
+            var log = await db.CrmCustomerActionLogs.AsNoTracking()
+                .SingleAsync(x => x.CrmCustomerId == customer && x.ActionType == "SoftDelete");
+            Assert.Contains(oppOpen.ToString(), log.PayloadJson);
+            Assert.Contains("\"opportunityCount\":2", log.PayloadJson);
+            Assert.Contains("\"watcherCount\":2", log.PayloadJson);
+            Assert.DoesNotContain("Lan", log.PayloadJson);
+
+            // Hội thoại đã được giải phóng: thêm một cơ hội Open mới cho cùng hội thoại không vướng unique index.
+            SeedOpportunity(db, control, "Cơ hội mới cùng hội thoại", conv);
+            await db.SaveChangesAsync();
+        }
+    }
+
+    /// <summary>
+    /// Review CRM-FOLLOWUP-REVIEW-42179a9-customer-delete-cascade-test: sau khi xoá mềm khách đã có cơ hội từ hội
+    /// thoại, tạo lại cơ hội từ chính hội thoại đó qua API phải thành công và gắn vào một khách mới (identity của
+    /// khách đã xoá bị xoá mềm theo), không trả 404 vì identity cũ còn trỏ tới khách đã xoá.
+    /// </summary>
+    [Fact]
+    public async Task SoftDeleteCustomer_ThenFromConversation_CreatesOpportunityForNewCustomer()
+    {
+        Guid conv;
+        await using (var db = new AppDbContext(_options))
+        {
+            var channelId = Guid.NewGuid();
+            db.SocialChannels.Add(new SocialChannelModel
+            {
+                Id = channelId, Platform = SocialPlatform.Facebook, ChannelType = SocialChannelType.Page,
+                PageName = "Page xoá", ExternalPageId = $"ext-{channelId:N}", AccessToken = "tok", IsActive = true,
+                CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            conv = Guid.NewGuid();
+            db.PageConversations.Add(new PageConversationModel
+            {
+                Id = conv, SocialChannelId = channelId, ExternalConversationId = $"t_{conv:N}",
+                ParticipantExternalId = $"psid-{conv:N}", ParticipantName = "Khách Hoa", InboxStatus = MessageInboxStatus.New,
+                LastCustomerMessageAt = DateTime.UtcNow, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var first = await PostJsonAsync("/api/CrmOpportunity/from-conversation", "Admin", new { kind = "message", id = conv, title = "Lần 1" });
+        var firstCustomer = first.GetProperty("data").GetProperty("crmCustomerId").GetGuid();
+        var firstOpp = first.GetProperty("data").GetProperty("id").GetGuid();
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{firstCustomer}"))
+        {
+            Authorize(del, "Admin");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        var second = await PostJsonAsync("/api/CrmOpportunity/from-conversation", "Admin", new { kind = "message", id = conv, title = "Lần 2" });
+        var secondCustomer = second.GetProperty("data").GetProperty("crmCustomerId").GetGuid();
+        Assert.NotEqual(firstCustomer, secondCustomer);
+        Assert.NotEqual(firstOpp, second.GetProperty("data").GetProperty("id").GetGuid());
+
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.True((await db.CrmOpportunities.AsNoTracking().SingleAsync(x => x.Id == firstOpp)).IsDeleted);
+            Assert.False(await db.CrmCustomerIdentities.AnyAsync(x => x.CrmCustomerId == firstCustomer && !x.IsDeleted));
+            Assert.True(await db.CrmCustomerIdentities.AnyAsync(x => x.CrmCustomerId == secondCustomer && !x.IsDeleted));
+            Assert.False((await db.CrmCustomers.AsNoTracking().SingleAsync(x => x.Id == secondCustomer)).IsDeleted);
+        }
+    }
+
+    /// <summary>
+    /// Blocker 9abd7db1 — xoá hẳn khách xoá vật lý mọi cơ hội của khách (kể cả đã xoá mềm) và watcher của chúng;
+    /// cơ hội/watcher của khách khác giữ nguyên; log HardDelete chỉ ID + số lượng.
+    /// </summary>
+    [Fact]
+    public async Task HardDeleteCustomer_RemovesOpportunitiesAndWatchers_OnlyForThatCustomer()
+    {
+        var customer = await CreateCustomerAsync("Khách xoá hẳn Minh");
+        var control = await CreateCustomerAsync("Khách đối chứng 2");
+        var user = Guid.NewGuid();
+        Guid oppLive, oppSoftDeleted, oppControl;
+        await using (var db = new AppDbContext(_options))
+        {
+            oppLive = SeedOpportunity(db, customer, "Live", Guid.NewGuid());
+            oppSoftDeleted = SeedOpportunity(db, customer, "Đã xoá mềm", null);
+            oppControl = SeedOpportunity(db, control, "Đối chứng", null);
+            await db.SaveChangesAsync();
+            (await db.CrmOpportunities.SingleAsync(x => x.Id == oppSoftDeleted)).IsDeleted = true;
+            foreach (var opp in new[] { oppLive, oppSoftDeleted, oppControl })
+                db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+                {
+                    Id = Guid.NewGuid(), OpportunityId = opp, UserId = user, CreatedAt = DateTime.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        using (var del = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{customer}/hard"))
+        {
+            Authorize(del, "Admin");
+            using var res = await _client.SendAsync(del);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        await using (var db = new AppDbContext(_options))
+        {
+            Assert.False(await db.CrmCustomers.AnyAsync(x => x.Id == customer));
+            Assert.False(await db.CrmOpportunities.AnyAsync(x => x.CrmCustomerId == customer));
+            Assert.False(await db.CrmOpportunityWatchers.AnyAsync(x =>
+                x.OpportunityId == oppLive || x.OpportunityId == oppSoftDeleted));
+            Assert.True(await db.CrmOpportunities.AnyAsync(x => x.Id == oppControl && !x.IsDeleted));
+            Assert.Equal(1, await db.CrmOpportunityWatchers.CountAsync(x => x.OpportunityId == oppControl));
+
+            var log = await db.CrmCustomerActionLogs.AsNoTracking()
+                .SingleAsync(x => x.CrmCustomerId == null && x.ActionType == "HardDelete");
+            Assert.Contains(customer.ToString(), log.PayloadJson);
+            Assert.Contains("\"opportunityCount\":2", log.PayloadJson);
+            Assert.Contains("\"watcherCount\":2", log.PayloadJson);
+            Assert.DoesNotContain("Minh", log.PayloadJson);
+        }
+    }
+
+    private static Guid SeedOpportunity(AppDbContext db, Guid customerId, string title, Guid? conversationId)
+    {
+        var id = Guid.NewGuid();
+        db.CrmOpportunities.Add(new CrmOpportunityModel
+        {
+            Id = id,
+            CrmCustomerId = customerId,
+            Title = title,
+            StageId = CrmOpportunityStageIds.Moi,
+            Status = CrmOpportunityStatus.Open,
+            Source = conversationId is null ? CrmOpportunitySource.Manual : CrmOpportunitySource.Message,
+            PageConversationId = conversationId,
+            LastActivityAtUtc = DateTime.UtcNow,
+            CreatedAt = DateTime.UtcNow
+        });
+        return id;
+    }
+
+    private async Task<JsonElement> PostJsonAsync(string url, string role, object body)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
+        Authorize(req, role);
+        using var res = await _client.SendAsync(req);
+        Assert.True(res.StatusCode == HttpStatusCode.OK, $"{url} → {(int)res.StatusCode} {await res.Content.ReadAsStringAsync()}");
+        return await res.Content.ReadFromJsonAsync<JsonElement>();
     }
 
     [Fact]

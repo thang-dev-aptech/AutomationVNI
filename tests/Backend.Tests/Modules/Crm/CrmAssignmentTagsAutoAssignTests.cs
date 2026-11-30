@@ -239,6 +239,29 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AutoAssign_SkipsConversationAssignedByNameOnly()
+    {
+        // Giao tay chỉ bằng tên (assignedTo, không có assignedUserId) cũng là đã có người phụ trách.
+        var u1 = await SeedUserAsync("auto1@vni.test", "Reviewer");
+        var u2 = await SeedUserAsync("auto2@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [u1, u2]);
+        var conversationId = await SeedConversationAsync(assignedUserId: null, assignedTo: "Chị Lan");
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var svc = scope.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        Assert.False(await svc.TryAssignNewConversationAsync(conversationId));
+
+        await using var db = new AppDbContext(_options);
+        var row = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
+        Assert.Null(row.AssignedUserId);
+        Assert.Equal("Chị Lan", row.AssignedTo);
+        Assert.False(await db.MessageActionLogs.AnyAsync(x =>
+            x.PageConversationId == conversationId && x.ActorUserName == "system:auto-assign"));
+        var settings = await db.CrmAutoAssignSettings.SingleAsync();
+        Assert.Equal(0, settings.NextIndex);
+    }
+
+    [Fact]
     public async Task AutoAssign_SkipsLockedOutAssignees()
     {
         var locked = await SeedUserAsync("locked@vni.test", "Reviewer", lockout: true);
@@ -253,6 +276,106 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
         await using var db = new AppDbContext(_options);
         var row = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
         Assert.Equal(active, row.AssignedUserId);
+    }
+
+    [Fact]
+    public async Task AutoAssign_InterleavedScopes_RoundRobinNotReusedFromTrackedIndex()
+    {
+        // Scope A đã nạp settings (EF theo dõi NextIndex=0) trước khi scope B gán xong một hội thoại;
+        // lượt kế của A phải đọc NextIndex mới, không gán trùng người. Violation 0cdb98ad.
+        var u1 = await SeedUserAsync("i1@vni.test", "Reviewer");
+        var u2 = await SeedUserAsync("i2@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [u1, u2]);
+        var c1 = await SeedConversationAsync(assignedUserId: null);
+        var c2 = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scopeA = _host.Services.CreateAsyncScope();
+        await using var scopeB = _host.Services.CreateAsyncScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        var svcB = scopeB.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+
+        await svcA.GetSettingsAsync();
+        Assert.True(await svcB.TryAssignNewConversationAsync(c1));
+        Assert.True(await svcA.TryAssignNewConversationAsync(c2));
+
+        await using var db = new AppDbContext(_options);
+        var a1 = (await db.PageConversations.SingleAsync(x => x.Id == c1)).AssignedUserId;
+        var a2 = (await db.PageConversations.SingleAsync(x => x.Id == c2)).AssignedUserId;
+        Assert.NotEqual(a1, a2);
+        Assert.Equal(new HashSet<Guid?> { u1, u2 }, new HashSet<Guid?> { a1, a2 });
+    }
+
+    [Fact]
+    public async Task AutoAssign_ScopeReadSettingsBeforeConfigChange_UsesNewAssigneeList()
+    {
+        // Scope A đã nạp cấu hình (danh sách [A]) rồi cấu hình đổi sang [B]; lượt gán kế của A phải theo
+        // danh sách mới trong DB. Violation 36ba08af (CRM-AUDIT-REVIEW-297bea8-crm-assignment-test).
+        var userA = await SeedUserAsync("cfgA@vni.test", "Reviewer");
+        var userB = await SeedUserAsync("cfgB@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [userA]);
+        var conversationId = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scopeA = _host.Services.CreateAsyncScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        await svcA.GetSettingsAsync();
+
+        await PutAutoAssignAsync(enabled: true, [userB]);
+
+        Assert.True(await svcA.TryAssignNewConversationAsync(conversationId));
+        await using var db = new AppDbContext(_options);
+        var row = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
+        Assert.Equal(userB, row.AssignedUserId);
+    }
+
+    [Fact]
+    public async Task AutoAssign_UserLockedAfterFirstAssign_SameScopeSkipsLockedUser()
+    {
+        // Cùng một scope: gán c1 cho A, rồi A bị khoá; các lượt sau không được chọn A dù EF đã theo dõi A
+        // với LockoutEnd cũ. Violation 0353c442 (CRM-AUDIT-REVIEW-e1feb85-crm-assignment-test).
+        var userA = await SeedUserAsync("lockA@vni.test", "Reviewer");
+        var userB = await SeedUserAsync("lockB@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [userA, userB]);
+        var c1 = await SeedConversationAsync(assignedUserId: null);
+        var c2 = await SeedConversationAsync(assignedUserId: null);
+        var c3 = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var svc = scope.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        Assert.True(await svc.TryAssignNewConversationAsync(c1));
+
+        await using (var lockDb = new AppDbContext(_options))
+        {
+            var a = await lockDb.Users.SingleAsync(u => u.Id == userA);
+            a.LockoutEnabled = true;
+            a.LockoutEnd = DateTimeOffset.UtcNow.AddDays(7);
+            await lockDb.SaveChangesAsync();
+        }
+
+        Assert.True(await svc.TryAssignNewConversationAsync(c2));
+        Assert.True(await svc.TryAssignNewConversationAsync(c3));
+
+        await using var db = new AppDbContext(_options);
+        Assert.Equal(userA, (await db.PageConversations.SingleAsync(x => x.Id == c1)).AssignedUserId);
+        Assert.Equal(userB, (await db.PageConversations.SingleAsync(x => x.Id == c2)).AssignedUserId);
+        Assert.Equal(userB, (await db.PageConversations.SingleAsync(x => x.Id == c3)).AssignedUserId);
+    }
+
+    [Fact]
+    public async Task AutoAssign_ScopeReadSettingsBeforeDisable_DoesNotAssign()
+    {
+        var userA = await SeedUserAsync("offA@vni.test", "Reviewer");
+        await PutAutoAssignAsync(enabled: true, [userA]);
+        var conversationId = await SeedConversationAsync(assignedUserId: null);
+
+        await using var scopeA = _host.Services.CreateAsyncScope();
+        var svcA = scopeA.ServiceProvider.GetRequiredService<CrmAutoAssignService>();
+        await svcA.GetSettingsAsync();
+
+        await PutAutoAssignAsync(enabled: false, [userA]);
+
+        Assert.False(await svcA.TryAssignNewConversationAsync(conversationId));
+        await using var db = new AppDbContext(_options);
+        Assert.Null((await db.PageConversations.SingleAsync(x => x.Id == conversationId)).AssignedUserId);
     }
 
     [Fact]

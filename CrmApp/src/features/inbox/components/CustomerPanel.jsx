@@ -1,19 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { useNavigate, useInRouterContext } from 'react-router-dom'
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { inboxApi } from '../api/inboxApi'
 import { PlatformLogo, PLATFORM_LABELS, platformKeyFromEnum } from './PlatformLogo'
 import { opportunityApi } from '../../opportunities/api/opportunityApi'
 import './CustomerPanel.css'
 import Icon from '../../../shared/components/Icon'
-
-function useSafeNavigate() {
-  const inRouter = useInRouterContext()
-  const nav = inRouter ? useNavigate() : null
-  return nav || ((to) => {
-    if (typeof window !== 'undefined') window.location.href = to
-  })
-}
 
 const MESSAGE_KIND = 1
 
@@ -56,7 +48,7 @@ export function CustomerPanel({
   onClose,
   onCustomerLoaded,
 }) {
-  const navigate = useSafeNavigate()
+  const navigate = useNavigate()
 
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -82,6 +74,24 @@ export function CustomerPanel({
   // Opportunity state
   const [openOpportunity, setOpenOpportunity] = useState(null)
   const [creatingOpportunity, setCreatingOpportunity] = useState(false)
+
+  // Đổi hội thoại: bỏ dữ liệu cũ ngay trong lần render này, không chờ effect. Trạng thái thu gọn
+  // của các mục là lựa chọn của người dùng nên giữ lại.
+  const panelKey = item?.id ? `${item.kind}:${item.id}` : null
+  const [stateKey, setStateKey] = useState(panelKey)
+  if (stateKey !== panelKey) {
+    setStateKey(panelKey)
+    setProfile(null)
+    setLoading(Boolean(panelKey))
+    setError(null)
+    setLightboxUrl(null)
+    setOpenOpportunity(null)
+    setCreatingOpportunity(false)
+  }
+  const panelKeyRef = useRef(panelKey)
+  useLayoutEffect(() => {
+    panelKeyRef.current = panelKey
+  })
 
   useEffect(() => {
     let active = true
@@ -114,17 +124,18 @@ export function CustomerPanel({
 
   const handleCreateOpportunity = async () => {
     if (creatingOpportunity || !item?.id || isReadOnly) return
+    const key = panelKey
     setCreatingOpportunity(true)
     try {
       const res = await opportunityApi.fromConversation({
         kind: item.kind === 2 ? 'comment' : 'message',
         id: item.id,
       })
-      setOpenOpportunity(res)
+      if (panelKeyRef.current === key) setOpenOpportunity(res)
     } catch {
       // ignore
     } finally {
-      setCreatingOpportunity(false)
+      if (panelKeyRef.current === key) setCreatingOpportunity(false)
     }
   }
 

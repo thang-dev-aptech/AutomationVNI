@@ -267,6 +267,178 @@ describe('AC crm-profile-care-test (925780ff) — CrmApp Vitest', () => {
     })
   })
 
+  // CRM-004 — xác nhận nhập chỉ dành cho đúng tệp đã xem trước, trong đúng vòng đời modal.
+  // AC crm-profile-care-test; bug 094ac58d; violation 2078025b.
+  describe('CRM-004 — CSV xác nhận ràng buộc tệp đã xem trước', () => {
+    const deferred = () => {
+      let resolve
+      let reject
+      const promise = new Promise((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+    const previewOf = (name, createCount = 1) => ({
+      totalRows: createCount,
+      createCount,
+      duplicatePhoneCount: 0,
+      invalidCount: 0,
+      rows: [{ lineNumber: 1, displayName: name, phoneE164: '+84911111111', status: 'create' }],
+    })
+    const csv = (body, name = 'khach.csv') => new File([body], name, { type: 'text/csv' })
+    const choose = (file) =>
+      fireEvent.change(screen.getByTestId('csv-file-input'), { target: { files: file ? [file] : [] } })
+    const flush = () => new Promise((r) => setTimeout(r, 0))
+
+    it('xem trước A đến muộn sau khi đã chọn B: không hiện xác nhận cho B, commit gửi đúng B', async () => {
+      const pending = { A: deferred(), B: deferred() }
+      const previewSpy = vi.spyOn(customerApi, 'importPreview').mockImplementation((f) => pending[f.label].promise)
+      const commitSpy = vi.spyOn(customerApi, 'importCommit').mockResolvedValue({ created: 1, skippedDuplicatePhone: 0 })
+      render(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+      const fileA = Object.assign(csv('name\nKhách A'), { label: 'A' })
+      const fileB = Object.assign(csv('name\nKhách B'), { label: 'B' })
+      choose(fileA)
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      choose(fileB)
+      pending.A.resolve(previewOf('Khách A'))
+      await flush()
+      expect(screen.queryByTestId('btn-csv-commit')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('csv-preview-pane')).not.toBeInTheDocument()
+      expect(screen.queryByText('Khách A')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      pending.B.resolve(previewOf('Khách B'))
+      await screen.findByTestId('btn-csv-commit')
+      expect(screen.getByText('Khách B')).toBeInTheDocument()
+      expect(previewSpy.mock.calls.map(([f]) => f)).toEqual([fileA, fileB])
+
+      fireEvent.click(screen.getByTestId('btn-csv-commit'))
+      await screen.findByTestId('csv-commit-success')
+      expect(commitSpy).toHaveBeenCalledTimes(1)
+      expect(commitSpy.mock.calls[0][0]).toBe(fileB)
+    })
+
+    it('hai tệp trùng tên khác nội dung: xem trước tệp cũ không mở xác nhận cho tệp mới', async () => {
+      const first = deferred()
+      vi.spyOn(customerApi, 'importPreview').mockReturnValueOnce(first.promise)
+      const commitSpy = vi.spyOn(customerApi, 'importCommit')
+      render(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+      choose(csv('name\nCũ'))
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      choose(csv('name\nMới'))
+      first.resolve(previewOf('Cũ'))
+      await flush()
+      expect(screen.queryByTestId('btn-csv-commit')).not.toBeInTheDocument()
+      expect(commitSpy).not.toHaveBeenCalled()
+    })
+
+    it('đổi tệp sau khi đã xem trước: nút xác nhận biến mất ngay', async () => {
+      vi.spyOn(customerApi, 'importPreview').mockResolvedValue(previewOf('Khách A'))
+      render(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+      choose(csv('a'))
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      await screen.findByTestId('btn-csv-commit')
+      choose(csv('b'))
+      expect(screen.queryByTestId('btn-csv-commit')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('csv-preview-pane')).not.toBeInTheDocument()
+    })
+
+    it('đóng rồi mở lại modal: không còn tệp, xem trước hay lỗi của vòng đời cũ', async () => {
+      const pending = deferred()
+      vi.spyOn(customerApi, 'importPreview')
+        .mockResolvedValueOnce(previewOf('Đã xem'))
+        .mockReturnValueOnce(pending.promise)
+      const commitSpy = vi.spyOn(customerApi, 'importCommit')
+      const { rerender } = render(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+      choose(csv('a'))
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      await screen.findByTestId('btn-csv-commit')
+      rerender(<CsvImportModal isOpen={false} onClose={vi.fn()} onSuccess={vi.fn()} />)
+      rerender(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+      expect(screen.queryByTestId('btn-csv-commit')).not.toBeInTheDocument()
+      expect(screen.getByTestId('btn-csv-preview')).toBeDisabled()
+
+      // Xem trước đang chờ lúc đóng modal không được hiện ở lần mở sau.
+      choose(csv('b'))
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      rerender(<CsvImportModal isOpen={false} onClose={vi.fn()} onSuccess={vi.fn()} />)
+      rerender(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+      pending.resolve(previewOf('Muộn'))
+      await flush()
+      expect(screen.queryByTestId('csv-preview-pane')).not.toBeInTheDocument()
+      expect(screen.queryByText('Muộn')).not.toBeInTheDocument()
+      expect(commitSpy).not.toHaveBeenCalled()
+    })
+
+    it('lỗi xem trước của tệp cũ không hiện trên tệp mới; lỗi của tệp hiện hành vẫn hiện', async () => {
+      const old = deferred()
+      vi.spyOn(customerApi, 'importPreview')
+        .mockReturnValueOnce(old.promise)
+        .mockRejectedValueOnce({ response: { data: { message: 'Tệp B sai định dạng' } } })
+      render(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} />)
+      choose(csv('a'))
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      choose(csv('b'))
+      old.reject({ response: { data: { message: 'Tệp A hỏng' } } })
+      await flush()
+      expect(screen.queryByText('Tệp A hỏng')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      expect(await screen.findByText('Tệp B sai định dạng')).toBeInTheDocument()
+      expect(screen.queryByTestId('btn-csv-commit')).not.toBeInTheDocument()
+    })
+
+    it('bấm xác nhận hai lần chỉ gửi một request; trong lúc ghi không đổi tệp hay đóng được', async () => {
+      vi.spyOn(customerApi, 'importPreview').mockResolvedValue(previewOf('Khách A'))
+      const pending = deferred()
+      const commitSpy = vi.spyOn(customerApi, 'importCommit').mockReturnValue(pending.promise)
+      const onClose = vi.fn()
+      const onSuccess = vi.fn()
+      render(<CsvImportModal isOpen onClose={onClose} onSuccess={onSuccess} />)
+      const file = csv('a')
+      choose(file)
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      await screen.findByTestId('btn-csv-commit')
+
+      fireEvent.click(screen.getByTestId('btn-csv-commit'))
+      fireEvent.click(screen.getByTestId('btn-csv-commit'))
+      choose(csv('khác'))
+      fireEvent.click(screen.getByTestId('btn-csv-close'))
+      fireEvent.click(screen.getByTestId('btn-csv-cancel'))
+      expect(commitSpy).toHaveBeenCalledTimes(1)
+      expect(commitSpy.mock.calls[0][0]).toBe(file)
+      expect(onClose).not.toHaveBeenCalled()
+
+      pending.resolve({ created: 1, skippedDuplicatePhone: 2 })
+      expect(await screen.findByTestId('csv-commit-success')).toHaveTextContent('Bỏ qua 2 số trùng lặp')
+      expect(onSuccess).toHaveBeenCalledTimes(1)
+    })
+
+    it('lỗi khi xác nhận giữ thông báo và cho thử lại cùng tệp', async () => {
+      vi.spyOn(customerApi, 'importPreview').mockResolvedValue(previewOf('Khách A'))
+      const commitSpy = vi.spyOn(customerApi, 'importCommit')
+        .mockRejectedValueOnce({ response: { data: { message: 'Không ghi được' } } })
+        .mockResolvedValueOnce({ created: 1, skippedDuplicatePhone: 0 })
+      const onSuccess = vi.fn()
+      render(<CsvImportModal isOpen onClose={vi.fn()} onSuccess={onSuccess} />)
+      const file = csv('a')
+      choose(file)
+      fireEvent.click(screen.getByTestId('btn-csv-preview'))
+      fireEvent.click(await screen.findByTestId('btn-csv-commit'))
+      expect(await screen.findByText('Không ghi được')).toBeInTheDocument()
+      expect(onSuccess).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByTestId('btn-csv-commit'))
+      await screen.findByTestId('csv-commit-success')
+      expect(commitSpy.mock.calls.map(([f]) => f)).toEqual([file, file])
+      expect(onSuccess).toHaveBeenCalledTimes(1)
+    })
+  })
+
   // 5. Merge Modal (Suggestions, Merge, Split)
   describe('Merge Modal (Gợi ý gộp, gộp, tách)', () => {
     it('lists merge suggestions and calls merge API', async () => {

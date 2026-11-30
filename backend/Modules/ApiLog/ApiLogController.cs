@@ -4,10 +4,11 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Backend.Modules.ApiLog;
 
-// ApiLog không expose Create/Update — chỉ đọc + filter
+// ApiLog không expose Create/Update — chỉ đọc + filter.
+// Chỉ Admin: log lịch sử có thể còn bản sao dữ liệu khách (trước CRM-003) và metadata vận hành.
 [ApiController]
 [Route("api/[controller]")]
-[Authorize]
+[Authorize(Roles = "Admin")]
 public class ApiLogController(ApiLogRepository repository) : ControllerBase
 {
     [HttpGet]

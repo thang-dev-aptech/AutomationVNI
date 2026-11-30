@@ -104,6 +104,12 @@ export const OpportunityFormModal = ({
 
   if (!isOpen) return null
 
+  // Ô lý do hiện theo giai đoạn ĐÍCH đang chọn (không phải giai đoạn ban đầu của cơ hội).
+  const targetStage = stages.find((st) => st.id === stageId)
+  const isTargetLost = targetStage
+    ? targetStage.kind === 3 || targetStage.kind === 'Lost'
+    : isEdit && stageId === initialData?.stageId && initialData?.status === 3
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!title.trim()) {
@@ -115,25 +121,28 @@ export const OpportunityFormModal = ({
       return
     }
 
+    const trimmedReason = lostReason.trim()
+    if (isTargetLost && !trimmedReason) {
+      setError('Vui lòng nhập lý do thất bại')
+      return
+    }
+
     setSaving(true)
     setError(null)
 
     try {
       const parsedVal = parseFloat(expectedValue) || 0
+      const lostReasonPayload = isTargetLost ? trimmedReason : null
 
       if (isEdit) {
+        // Một request duy nhất: backend lưu field + giai đoạn trong cùng transaction.
         await opportunityApi.update(initialData.id, {
           title: title.trim(),
           expectedValue: parsedVal,
           assigneeUserId: assigneeUserId || null,
-          lostReason: lostReason || null,
+          stageId: stageId || null,
+          lostReason: lostReasonPayload,
         })
-        if (stageId && stageId !== initialData.stageId) {
-          await opportunityApi.moveStage(initialData.id, {
-            stageId,
-            lostReason: lostReason || null,
-          })
-        }
       } else {
         await opportunityApi.create({
           crmCustomerId: selectedCustomer.id,
@@ -142,6 +151,7 @@ export const OpportunityFormModal = ({
           assigneeUserId: assigneeUserId || null,
           expectedValue: parsedVal,
           source: Number(source) || 1,
+          lostReason: lostReasonPayload,
         })
       }
 
@@ -361,8 +371,8 @@ export const OpportunityFormModal = ({
             )}
           </div>
 
-          {/* Lý do thất bại (nếu Lost) */}
-          {isEdit && initialData?.status === 3 && (
+          {/* Lý do thất bại (khi giai đoạn đích là Lost) */}
+          {isTargetLost && (
             <div className="crm-opp-form-group">
               <label className="crm-opp-form-label" htmlFor="opp-form-lost-reason">
                 Lý do thất bại

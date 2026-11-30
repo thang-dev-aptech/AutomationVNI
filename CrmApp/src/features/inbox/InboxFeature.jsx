@@ -4,7 +4,7 @@ import { inboxApi } from './api/inboxApi'
 import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
 import InboxList from './components/InboxList'
-import InboxDetail from './components/InboxDetail'
+import InboxDetail, { canReplyTo, conversationKey } from './components/InboxDetail'
 import CustomerPanel from './components/CustomerPanel'
 import './InboxFeature.css'
 import Icon from '../../shared/components/Icon'
@@ -70,21 +70,60 @@ const DEFAULT_INITIAL_DETAIL = {
   replyEndpoint: '/api/PageMessage/c1/send',
 }
 
+/**
+ * Mốc hoạt động khách của item (ms, theo đồng hồ server); không có/không hợp lệ → 0. Dấu "đã đọc" chỉ so
+ * với mốc này, không dùng giờ trình duyệt: đồng hồ client chạy trước không được che tin khách mới hơn.
+ */
+const activityMs = (item) => {
+  const t = item?.lastCustomerActivityAt ? new Date(item.lastCustomerActivityAt).getTime() : 0
+  return Number.isNaN(t) ? 0 : t
+}
+
+/** Chi tiết đang hiển thị trên màn hình (desktop luôn hiện; màn hẹp chỉ khi đang ở chế độ xem chi tiết). */
+const isDetailOnScreen = (mobileView) => {
+  if (mobileView === 'detail') return true
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+  return !window.matchMedia('(max-width: 900px)').matches
+}
+
 export const InboxFeature = () => {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { canCare, isReadOnly, isAdmin, isContentManager, isReviewer } = useAuth()
   // Tập "vừa đọc" key: `${kind}:${id}` -> timestamp (ms). Dùng để chống hồi sinh badge khi polling merge.
   const readTimestampsRef = useRef(new Map())
+  // Lượt đọc hiện hành theo kind:id (token tăng dần) để hoàn tác đúng lượt khi API từ chối.
+  const readAttemptsRef = useRef(new Map())
+  const readSeqRef = useRef(0)
+  const loadListRef = useRef(null)
 
   // State
   const [items, setItems] = useState([DEFAULT_INITIAL_ITEM])
   const [selectedItem, setSelectedItem] = useState(DEFAULT_INITIAL_ITEM)
-  const [customerProfile, setCustomerProfile] = useState(null)
-  const [detail, setDetail] = useState(DEFAULT_INITIAL_DETAIL)
+  // Hồ sơ và chi tiết luôn đi kèm khoá kind:id đã tải; lệch khoá đang chọn thì coi như chưa có.
+  const [customerProfile, setCustomerProfile] = useState({ key: null, data: null })
+  const [detailState, setDetailState] = useState({
+    key: conversationKey(DEFAULT_INITIAL_ITEM),
+    data: DEFAULT_INITIAL_DETAIL,
+    loading: false,
+  })
   const [loadingList, setLoadingList] = useState(false)
-  const [loadingDetail, setLoadingDetail] = useState(false)
   const [error, setError] = useState(null)
+
+  const activeKey = conversationKey(selectedItem)
+  const detailMatches = detailState.key === activeKey
+  const detail = detailMatches ? detailState.data : null
+  const loadingDetail = Boolean(activeKey) && (!detailMatches || detailState.loading)
+  const activeProfile = customerProfile.key === activeKey ? customerProfile.data : null
+
+  // Cho callback bất đồng bộ biết khoá và chi tiết đang hiển thị ở thời điểm chúng chạy.
+  const activeKeyRef = useRef(activeKey)
+  const activeDetailRef = useRef({ detail, loading: loadingDetail })
+  const detailReqRef = useRef(0)
+  useLayoutEffect(() => {
+    activeKeyRef.current = activeKey
+    activeDetailRef.current = { detail, loading: loadingDetail }
+  })
 
   // Customer panel & responsive
   const [showCustomerPanel, setShowCustomerPanel] = useState(getInitialCustomerPanelOpen)
@@ -173,6 +212,10 @@ export const InboxFeature = () => {
 
   // Responsive mobile state: 'list' | 'detail'
   const [mobileView, setMobileView] = useState('list')
+  const mobileViewRef = useRef(mobileView)
+  useLayoutEffect(() => {
+    mobileViewRef.current = mobileView
+  })
 
   const isMountedRef = useRef(true)
 
@@ -315,7 +358,13 @@ export const InboxFeature = () => {
             const targetId = searchParams?.get?.('id')
             const targetKind = kindFromSearchParams(searchParams) || (searchParams?.get?.('kind') === 'comment' ? 2 : 1)
 
-            let targetItem = targetId ? itemsToDisplay.find((it) => String(it.id) === String(targetId)) : null
+            // URL có kind thì phải khớp cả kind: tin nhắn và bình luận có thể trùng id.
+            const urlKind = kindFromSearchParams(searchParams)
+            let targetItem = targetId
+              ? itemsToDisplay.find(
+                  (it) => String(it.id) === String(targetId) && (!urlKind || it.kind === urlKind),
+                )
+              : null
 
             if (targetId && !targetItem) {
               try {
@@ -334,11 +383,13 @@ export const InboxFeature = () => {
                     channelName: conv.channelName || detailData.channelName || null,
                     displayName: conv.participantName || conv.authorName || conv.displayName || 'Khách hàng',
                     snippet: conv.snippet || conv.messages?.[0]?.text || conv.message || '',
-                    lastCustomerActivityAt: conv.lastCustomerActivityAt || conv.lastMessageAt || conv.commentedAt || new Date().toISOString(),
+                    // Chỉ dùng mốc của server: mốc này là dấu đã đọc khi tự chọn, không lấy giờ trình duyệt.
+                    lastCustomerActivityAt: conv.lastCustomerActivityAt || conv.lastMessageAt || conv.commentedAt || null,
                     status: conv.inboxStatus || conv.status || 1,
                     assignedUserId: conv.assignedUserId || null,
                     assignedTo: conv.assignedTo || null,
-                    unreadCount: conv.unreadCount || 0,
+                    // Chi tiết không trả số chưa đọc của danh sách: null = chưa biết, mở ra vẫn phải gọi /read.
+                    unreadCount: typeof conv.unreadCount === 'number' ? conv.unreadCount : null,
                     canReply: conv.canReply ?? false,
                     tags: detailData.tags || [],
                   }
@@ -351,17 +402,26 @@ export const InboxFeature = () => {
 
             if (myGen !== listGenRef.current) return
             setItems(itemsToDisplay)
+            // Hội thoại được tự chọn (từ URL hoặc item đầu) mà chi tiết hiện trên màn hình thì cũng là đã mở:
+            // đánh dấu đã đọc như khi bấm chọn (kể cả khi chưa biết số chưa đọc). Giữ nguyên lựa chọn cũ thì
+            // không đánh dấu lại.
+            const autoSelect = (item) =>
+              setSelectedItem(
+                item.unreadCount !== 0 && isDetailOnScreen(mobileViewRef.current)
+                  ? markItemReadRef.current(item)
+                  : item,
+              )
+            const current = itemsToDisplay.find((it) => conversationKey(it) === activeKeyRef.current)
             if (targetItem) {
-              setSelectedItem(targetItem)
+              if (conversationKey(targetItem) === activeKeyRef.current) setSelectedItem(targetItem)
+              else autoSelect(targetItem)
+            } else if (current) {
+              setSelectedItem(current)
             } else if (itemsToDisplay.length > 0) {
-              setSelectedItem((prev) => {
-                const found = itemsToDisplay.find((it) => it.id === prev?.id)
-                return found || itemsToDisplay[0]
-              })
+              autoSelect(itemsToDisplay[0])
             } else {
               setItems([])
               setSelectedItem(null)
-              setDetail(null)
             }
           }
         }
@@ -454,6 +514,10 @@ export const InboxFeature = () => {
     loadMore()
   }
 
+  useLayoutEffect(() => {
+    loadListRef.current = loadList
+  }, [loadList])
+
   useEffect(() => {
     loadList()
   }, [loadList])
@@ -487,138 +551,202 @@ export const InboxFeature = () => {
     }
   }, [loadList])
 
-  // 5. Fetch detail when selectedItem changes
-  const loadDetail = useCallback(async (item) => {
-    if (!item?.id) return
-    setLoadingDetail(true)
+  // 5. Tải chi tiết: mỗi lần đổi khoá tải một lần. Kết quả chỉ được nhận khi khoá vẫn đang chọn
+  // và đây là lượt tải mới nhất.
+  const loadDetail = useCallback(async (target) => {
+    const key = conversationKey(target)
+    if (!key || key !== activeKeyRef.current) return
+    const reqId = ++detailReqRef.current
+    setDetailState((prev) => ({ key, data: prev.key === key ? prev.data : null, loading: true }))
+    let data = null
     try {
-      let detailData = null
-      if (item.kind === 1) {
-        detailData = await inboxApi.getMessage(item.id)
-      } else {
-        detailData = await inboxApi.getComment(item.id)
-      }
-      if (isMountedRef.current) {
-        setDetail(detailData)
-      }
+      data = target.kind === 1 ? await inboxApi.getMessage(target.id) : await inboxApi.getComment(target.id)
     } catch {
-      if (isMountedRef.current) {
-        setDetail(null)
-      }
-    } finally {
-      if (isMountedRef.current) {
-        setLoadingDetail(false)
-      }
+      data = null
     }
+    if (!isMountedRef.current || reqId !== detailReqRef.current || key !== activeKeyRef.current) return
+    setDetailState({ key, data, loading: false })
   }, [])
 
+  const selectedId = selectedItem?.id
+  const selectedKind = selectedItem?.kind
   useEffect(() => {
-    if (selectedItem?.id && selectedItem.id !== DEFAULT_INITIAL_ITEM.id) {
-      loadDetail(selectedItem)
+    if (selectedId && selectedId !== DEFAULT_INITIAL_ITEM.id) {
+      loadDetail({ id: selectedId, kind: selectedKind })
     }
-  }, [selectedItem, loadDetail])
+  }, [selectedId, selectedKind, loadDetail])
 
   // Handlers
+
+  // Read bị từ chối: chỉ hoàn tác khi đây vẫn là lượt hiện hành của kind:id. Lượt cũ thất bại
+  // muộn không được gỡ marker của lượt mới hơn (đã/đang đọc); lượt mới thất bại sau khi các lượt
+  // trước đó cũng đã thất bại thì khôi phục về trạng thái trước lượt thất bại đầu tiên.
+  const rollbackReadAttempt = (key, attempt) => {
+    attempt.status = 'failed'
+    if (readAttemptsRef.current.get(key) !== attempt) return
+
+    let origin = attempt
+    while (origin.prev && origin.prev.status === 'failed') origin = origin.prev
+    if (origin.prev) readAttemptsRef.current.set(key, origin.prev)
+    else readAttemptsRef.current.delete(key)
+
+    if (!isMountedRef.current) return
+    const markers = readTimestampsRef.current
+    // Marker đã bị thay (vd. vừa gửi trả lời thành công): giữ nguyên, chỉ làm mới từ server.
+    if (markers.get(key) === attempt.marker) {
+      if (origin.priorMarker === undefined) markers.delete(key)
+      else markers.set(key, origin.priorMarker)
+
+      const restore = origin.priorUnread
+      if (restore > 0) {
+        const matches = (it) => it && `${it.kind}:${it.id}` === key
+        const withUnread = (it) => ({ ...it, unreadCount: Math.max(it.unreadCount || 0, restore) })
+        setItems((prev) => prev.map((it) => (matches(it) ? withUnread(it) : it)))
+        setSelectedItem((prev) => (matches(prev) ? withUnread(prev) : prev))
+      }
+    }
+    loadListRef.current?.(true)
+  }
+
+  const canMarkRead = !isReadOnly && (isAdmin || isContentManager || isReviewer || canCare)
+
+  // Đánh dấu đã đọc hội thoại vừa mở (bấm chọn hoặc tự chọn khi tải): gỡ badge lạc quan và gọi /read.
+  // Trả về item để đặt làm lựa chọn (badge 0 nếu đã đánh dấu).
+  const markItemRead = (item) => {
+    if (!canMarkRead) return item
+    const key = `${item.kind}:${item.id}`
+    const marker = activityMs(item)
+    // Lượt đọc này giữ lại trạng thái trước đó để hoàn tác nếu API từ chối.
+    const attempt = {
+      token: ++readSeqRef.current,
+      marker,
+      priorMarker: readTimestampsRef.current.get(key),
+      priorUnread: item.unreadCount > 0 ? item.unreadCount : 0,
+      prev: readAttemptsRef.current.get(key),
+      status: 'pending',
+    }
+    readAttemptsRef.current.set(key, attempt)
+    readTimestampsRef.current.set(key, marker)
+
+    if (item.unreadCount > 0) {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.kind === item.kind && it.id === item.id ? { ...it, unreadCount: 0 } : it,
+        ),
+      )
+    }
+
+    Promise.resolve(inboxApi.markRead(item.kind, item.id)).then(
+      () => {
+        attempt.status = 'ok'
+      },
+      (err) => {
+        console.warn('inboxApi.markRead error:', err)
+        rollbackReadAttempt(key, attempt)
+      },
+    )
+    return item.unreadCount !== 0 ? { ...item, unreadCount: 0 } : item
+  }
+  const markItemReadRef = useRef(markItemRead)
+  useLayoutEffect(() => {
+    markItemReadRef.current = markItemRead
+  })
+
   const handleSelectItem = (item) => {
     if (!item) return
     const key = `${item.kind}:${item.id}`
-    const canMarkRead = !isReadOnly && (isAdmin || isContentManager || isReviewer || canCare)
-
-    if (canMarkRead) {
-      const now = Date.now()
-      const parsedTime = item.lastCustomerActivityAt
-        ? new Date(item.lastCustomerActivityAt).getTime()
-        : 0
-      const activityTime = isNaN(parsedTime) ? 0 : parsedTime
-      readTimestampsRef.current.set(key, Math.max(now, activityTime))
-
-      if (item.unreadCount > 0) {
-        setItems((prev) =>
-          prev.map((it) =>
-            it.kind === item.kind && it.id === item.id ? { ...it, unreadCount: 0 } : it,
-          ),
-        )
-      }
-
-      inboxApi.markRead(item.kind, item.id).catch((err) => {
-        console.warn('inboxApi.markRead error:', err)
-      })
-    }
-
-    const nextSelected = canMarkRead && item.unreadCount > 0 ? { ...item, unreadCount: 0 } : item
+    const nextSelected = markItemRead(item)
     setSelectedItem(nextSelected)
-    setCustomerProfile(null)
     setMobileView('detail')
-    loadDetail(nextSelected)
+    // Đổi khoá thì effect tải; bấm lại đúng hội thoại đang mở thì làm mới tại đây.
+    if (key === activeKeyRef.current) loadDetail(nextSelected)
   }
 
   const handleBackToList = () => {
     setMobileView('list')
   }
 
-  const handleSendReply = async (text) => {
-    if (!selectedItem) return
-    if (selectedItem.kind === 1) {
-      await inboxApi.sendMessage(selectedItem.id, text)
-    } else {
-      await inboxApi.replyComment(selectedItem.id, text)
+  // Lệnh ghi nhận target do component đang hiển thị truyền vào, không đọc lại selectedItem sau
+  // await. Chỉ gửi khi target vẫn là hội thoại đang chọn; sau khi đã gửi, kết quả chỉ cập nhật
+  // hội thoại đó.
+  // Lệnh ghi xong sau await thì bộ lọc có thể đã đổi: làm mới bằng loadList mới nhất, không dùng
+  // bản đóng trên bộ lọc cũ của lần render tạo handler (bug 0c7ff9c5).
+  const refreshListInBackground = () => loadListRef.current?.(true)
+
+  const assertActive = (target) => {
+    if (!target?.id || conversationKey(target) !== activeKeyRef.current) {
+      throw new Error('Hội thoại đã thay đổi, thao tác chưa được thực hiện')
     }
-    if (selectedItem?.id) {
-      readTimestampsRef.current.set(`${selectedItem.kind}:${selectedItem.id}`, Date.now())
-    }
-    await loadDetail(selectedItem)
-    await loadList(true)
   }
 
-  const handleAddNote = async (note) => {
-    if (!selectedItem) return
-    if (selectedItem.kind === 1) {
-      await inboxApi.addMessageNote(selectedItem.id, note)
-    } else {
-      await inboxApi.addCommentNote(selectedItem.id, note)
-    }
-    await loadDetail(selectedItem)
+  const patchSelected = (target, patch) => {
+    const key = conversationKey(target)
+    setSelectedItem((prev) => (conversationKey(prev) === key ? { ...prev, ...patch } : prev))
   }
 
-  const handleChangeStatus = async (status) => {
-    if (!selectedItem) return
-    if (selectedItem.kind === 1) {
-      await inboxApi.setMessageStatus(selectedItem.id, status)
-    } else {
-      await inboxApi.setCommentStatus(selectedItem.id, status)
+  const handleSendReply = async (text, target) => {
+    assertActive(target)
+    const { detail: currentDetail, loading } = activeDetailRef.current
+    if (isReadOnly || !canReplyTo(target, currentDetail, loading)) {
+      throw new Error('Hội thoại chưa xác nhận được quyền trả lời')
     }
-    setSelectedItem((prev) => (prev ? { ...prev, status } : prev))
-    await loadList(true)
-    await loadDetail(selectedItem)
+    if (target.kind === 1) {
+      await inboxApi.sendMessage(target.id, text)
+    } else {
+      await inboxApi.replyComment(target.id, text)
+    }
+    readTimestampsRef.current.set(conversationKey(target), activityMs(target))
+    await loadDetail(target)
+    await refreshListInBackground()
   }
 
-  const handleAssign = async (userId, userName) => {
-    if (!selectedItem) return
+  const handleAddNote = async (note, target) => {
+    assertActive(target)
+    if (target.kind === 1) {
+      await inboxApi.addMessageNote(target.id, note)
+    } else {
+      await inboxApi.addCommentNote(target.id, note)
+    }
+    await loadDetail(target)
+  }
+
+  const handleChangeStatus = async (status, target) => {
+    assertActive(target)
+    if (target.kind === 1) {
+      await inboxApi.setMessageStatus(target.id, status)
+    } else {
+      await inboxApi.setCommentStatus(target.id, status)
+    }
+    patchSelected(target, { status })
+    await refreshListInBackground()
+    await loadDetail(target)
+  }
+
+  const handleAssign = async (userId, userName, target) => {
+    assertActive(target)
     const payload = { assignedUserId: userId, assignedTo: userName }
-    if (selectedItem.kind === 1) {
-      await inboxApi.assignMessage(selectedItem.id, payload)
+    if (target.kind === 1) {
+      await inboxApi.assignMessage(target.id, payload)
     } else {
-      await inboxApi.assignComment(selectedItem.id, payload)
+      await inboxApi.assignComment(target.id, payload)
     }
-    setSelectedItem((prev) => (prev ? { ...prev, assignedUserId: userId, assignedTo: userName } : prev))
-    await loadList(true)
-    await loadDetail(selectedItem)
+    patchSelected(target, payload)
+    await refreshListInBackground()
+    await loadDetail(target)
   }
 
-  const handleAttachTag = async (tagId) => {
-    if (!selectedItem) return
-    const targetType = selectedItem.kind === 1 ? 1 : 2
-    await inboxApi.attachTag(tagId, targetType, selectedItem.id)
-    await loadDetail(selectedItem)
-    await loadList(true)
+  const handleAttachTag = async (tagId, target) => {
+    assertActive(target)
+    await inboxApi.attachTag(tagId, target.kind === 1 ? 1 : 2, target.id)
+    await loadDetail(target)
+    await refreshListInBackground()
   }
 
-  const handleDetachTag = async (tagId) => {
-    if (!selectedItem) return
-    const targetType = selectedItem.kind === 1 ? 1 : 2
-    await inboxApi.detachTag(tagId, targetType, selectedItem.id)
-    await loadDetail(selectedItem)
-    await loadList(true)
+  const handleDetachTag = async (tagId, target) => {
+    assertActive(target)
+    await inboxApi.detachTag(tagId, target.kind === 1 ? 1 : 2, target.id)
+    await loadDetail(target)
+    await refreshListInBackground()
   }
 
   const handleNavigateCustomer = (target) => {
@@ -680,7 +808,7 @@ export const InboxFeature = () => {
         onAttachTag={handleAttachTag}
         onDetachTag={handleDetachTag}
         onNavigateCustomer={handleNavigateCustomer}
-        linkedCustomerId={customerProfile?.linked ? customerProfile?.customer?.id : null}
+        linkedCustomerId={activeProfile?.linked ? activeProfile?.customer?.id : null}
       />
 
       {/* Toggle button to open customer panel when closed */}
@@ -705,7 +833,7 @@ export const InboxFeature = () => {
           isReadOnly={isReadOnly}
           canCare={canCare}
           onClose={toggleCustomerPanel}
-          onCustomerLoaded={setCustomerProfile}
+          onCustomerLoaded={(data) => setCustomerProfile({ key: activeKey, data })}
         />
       )}
     </div>

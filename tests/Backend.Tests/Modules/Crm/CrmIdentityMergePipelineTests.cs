@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -359,6 +360,331 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
             Assert.Equal(sourceId, (await db.CrmCustomerReminders.SingleAsync(x => x.Id == reminderId)).CrmCustomerId);
             Assert.True(await db.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "Split"));
         }
+    }
+
+    // ── CRM-005: cơ hội đi theo khi gộp, trở về khi tách ─────────────────────
+    // AC crm-identity-merge-test, opp-data-authz-test, no-reminder-test; bug 1bcd8f02; violation 97e9ea78.
+
+    [Fact]
+    public async Task Merge_MovesAllSourceOpportunities_WatchersFollow_SplitReturnsThem_NoResurrection()
+    {
+        var (keepId, sourceId, controlId) = await SeedThreeCustomersAsync();
+        var watcher = Guid.NewGuid();
+        Guid open, won, archived, deletedBefore, deletedAfter, control, linkedNote, linkedReminder;
+        await using (var db = new AppDbContext(_options))
+        {
+            open = AddOpportunity(db, sourceId, CrmOpportunityStatus.Open);
+            won = AddOpportunity(db, sourceId, CrmOpportunityStatus.Won);
+            archived = AddOpportunity(db, sourceId, CrmOpportunityStatus.Lost, archived: true);
+            deletedBefore = AddOpportunity(db, sourceId, CrmOpportunityStatus.Open, deleted: true);
+            deletedAfter = AddOpportunity(db, sourceId, CrmOpportunityStatus.Open);
+            control = AddOpportunity(db, controlId, CrmOpportunityStatus.Open);
+            db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+            {
+                Id = Guid.NewGuid(), OpportunityId = open, UserId = watcher, CreatedAt = DateTime.UtcNow
+            });
+            linkedNote = Guid.NewGuid();
+            db.CrmCustomerNotes.Add(new CrmCustomerNoteModel
+            {
+                Id = linkedNote, CrmCustomerId = sourceId, CrmOpportunityId = open, Body = "ghi chú cơ hội", CreatedAt = DateTime.UtcNow
+            });
+            linkedReminder = Guid.NewGuid();
+            db.CrmCustomerReminders.Add(new CrmCustomerReminderModel
+            {
+                Id = linkedReminder, CrmCustomerId = sourceId, CrmOpportunityId = open, Title = "gọi lại",
+                DueAtUtc = DateTime.UtcNow.AddDays(1), CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        var sourceOpps = new[] { open, won, archived, deletedBefore, deletedAfter };
+
+        var mergeRecordId = await MergeAsync(keepId, sourceId);
+
+        await using (var db = new AppDbContext(_options))
+        {
+            foreach (var id in sourceOpps)
+                Assert.Equal(keepId, (await db.CrmOpportunities.SingleAsync(x => x.Id == id)).CrmCustomerId);
+            Assert.True((await db.CrmOpportunities.SingleAsync(x => x.Id == deletedBefore)).IsDeleted);
+            Assert.Equal(controlId, (await db.CrmOpportunities.SingleAsync(x => x.Id == control)).CrmCustomerId);
+            Assert.Equal(open, (await db.CrmOpportunityWatchers.SingleAsync(x => x.UserId == watcher)).OpportunityId);
+            var note = await db.CrmCustomerNotes.SingleAsync(x => x.Id == linkedNote);
+            Assert.Equal((keepId, (Guid?)open), (note.CrmCustomerId, note.CrmOpportunityId));
+            var reminder = await db.CrmCustomerReminders.SingleAsync(x => x.Id == linkedReminder);
+            Assert.Equal((keepId, (Guid?)open), (reminder.CrmCustomerId, reminder.CrmOpportunityId));
+
+            // Nhật ký hành động không chép snapshot cá nhân của khách nguồn.
+            var log = await db.CrmCustomerActionLogs.SingleAsync(x => x.ActionType == "Merge");
+            Assert.DoesNotContain("Source Me", log.PayloadJson);
+            Assert.Contains("\"opportunities\":5", log.PayloadJson);
+            Assert.Contains(mergeRecordId.ToString(), log.PayloadJson);
+
+            // Xoá một cơ hội sau khi gộp: tách không được hồi sinh nó.
+            var after = await db.CrmOpportunities.SingleAsync(x => x.Id == deletedAfter);
+            after.IsDeleted = true;
+            after.DeletedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        await SplitAsync(mergeRecordId, HttpStatusCode.OK);
+
+        await using (var db = new AppDbContext(_options))
+        {
+            foreach (var id in sourceOpps)
+                Assert.Equal(sourceId, (await db.CrmOpportunities.SingleAsync(x => x.Id == id)).CrmCustomerId);
+            Assert.True((await db.CrmOpportunities.SingleAsync(x => x.Id == deletedAfter)).IsDeleted);
+            Assert.True((await db.CrmOpportunities.SingleAsync(x => x.Id == deletedBefore)).IsDeleted);
+            Assert.False((await db.CrmOpportunities.SingleAsync(x => x.Id == open)).IsDeleted);
+            Assert.Equal(controlId, (await db.CrmOpportunities.SingleAsync(x => x.Id == control)).CrmCustomerId);
+            Assert.Equal(open, (await db.CrmOpportunityWatchers.SingleAsync(x => x.UserId == watcher)).OpportunityId);
+            Assert.Equal(sourceId, (await db.CrmCustomerNotes.SingleAsync(x => x.Id == linkedNote)).CrmCustomerId);
+            Assert.Equal(sourceId, (await db.CrmCustomerReminders.SingleAsync(x => x.Id == linkedReminder)).CrmCustomerId);
+            var log = await db.CrmCustomerActionLogs.SingleAsync(x => x.ActionType == "Split");
+            Assert.DoesNotContain("Source Me", log.PayloadJson);
+        }
+    }
+
+    /// <summary>
+    /// Review CRM-FOLLOWUP-REVIEW-caab2d1-customer-delete-cascade-test: gộp → xoá mềm khách giữ lại → Page/PSID của
+    /// khách nguồn nhắn lại (liên kết khách mới) → tách phải thành công, không cướp liên kết của khách mới.
+    /// </summary>
+    [Fact]
+    public async Task Split_AfterKeptSoftDeleted_AndIdentityRelinked_KeepsNewLink()
+    {
+        var pageA = await SeedChannelAsync("Page A");
+        var pageB = await SeedChannelAsync("Page B");
+        Guid keepId, sourceId, oldIdentityId;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var svc = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            keepId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageA, "KEEP-R", "Keep", CrmIdentitySource.Message);
+            sourceId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageB, "SRC-R", "Source", CrmIdentitySource.Message);
+        }
+        await using (var db = new AppDbContext(_options))
+            oldIdentityId = (await db.CrmCustomerIdentities.SingleAsync(x => x.ExternalId == "SRC-R")).Id;
+
+        var record = await MergeAsync(keepId, sourceId);
+
+        Guid relinkedCustomerId;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>().SoftDeleteAsync(keepId);
+            relinkedCustomerId = await scope.ServiceProvider.GetRequiredService<CrmCustomerService>()
+                .EnsureLinkedAsync(SocialPlatform.Facebook, pageB, "SRC-R", "Source", CrmIdentitySource.Message);
+        }
+        Assert.NotEqual(sourceId, relinkedCustomerId);
+        Assert.NotEqual(keepId, relinkedCustomerId);
+
+        await SplitAsync(record, HttpStatusCode.OK);
+
+        await using var check = new AppDbContext(_options);
+        Assert.True(await check.CrmCustomers.AnyAsync(x => x.Id == sourceId && !x.IsDeleted));
+        var active = await check.CrmCustomerIdentities.SingleAsync(x =>
+            x.SocialChannelId == pageB && x.ExternalId == "SRC-R" && !x.IsDeleted);
+        Assert.Equal(relinkedCustomerId, active.CrmCustomerId);
+        var old = await check.CrmCustomerIdentities.SingleAsync(x => x.Id == oldIdentityId);
+        Assert.True(old.IsDeleted);
+        Assert.Equal(sourceId, old.CrmCustomerId);
+        Assert.True((await check.CrmCustomerMergeRecords.SingleAsync(x => x.Id == record)).IsUndone);
+    }
+
+    /// <summary>Khách giữ lại bị xoá mềm nhưng Page/PSID chưa liên kết lại: tách hồi sinh identity về khách nguồn.</summary>
+    [Fact]
+    public async Task Split_AfterKeptSoftDeleted_WithoutRelink_RevivesIdentityOnSource()
+    {
+        var pageA = await SeedChannelAsync("Page A");
+        var pageB = await SeedChannelAsync("Page B");
+        Guid keepId, sourceId;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var svc = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            keepId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageA, "KEEP-N", "Keep", CrmIdentitySource.Message);
+            sourceId = await svc.EnsureLinkedAsync(
+                SocialPlatform.Facebook, pageB, "SRC-N", "Source", CrmIdentitySource.Message);
+        }
+        var record = await MergeAsync(keepId, sourceId);
+        await using (var scope = _host.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>().SoftDeleteAsync(keepId);
+
+        await SplitAsync(record, HttpStatusCode.OK);
+
+        await using var check = new AppDbContext(_options);
+        var identity = await check.CrmCustomerIdentities.SingleAsync(x => x.ExternalId == "SRC-N");
+        Assert.False(identity.IsDeleted);
+        Assert.Null(identity.DeletedAt);
+        Assert.Equal(sourceId, identity.CrmCustomerId);
+    }
+
+    /// <summary>Opportunity tạo cho khách giữ lại sau khi gộp không bị tách sang khách nguồn.</summary>
+    [Fact]
+    public async Task Split_KeepsOpportunitiesCreatedOnKeptAfterMerge()
+    {
+        var (keepId, sourceId, _) = await SeedThreeCustomersAsync();
+        Guid fromSource, keptOwn, createdAfter;
+        await using (var db = new AppDbContext(_options))
+        {
+            fromSource = AddOpportunity(db, sourceId, CrmOpportunityStatus.Open);
+            keptOwn = AddOpportunity(db, keepId, CrmOpportunityStatus.Open);
+            await db.SaveChangesAsync();
+        }
+        var record = await MergeAsync(keepId, sourceId);
+        await using (var db = new AppDbContext(_options))
+        {
+            createdAfter = AddOpportunity(db, keepId, CrmOpportunityStatus.Open);
+            await db.SaveChangesAsync();
+        }
+
+        await SplitAsync(record, HttpStatusCode.OK);
+
+        await using var check = new AppDbContext(_options);
+        Assert.Equal(sourceId, (await check.CrmOpportunities.SingleAsync(x => x.Id == fromSource)).CrmCustomerId);
+        Assert.Equal(keepId, (await check.CrmOpportunities.SingleAsync(x => x.Id == keptOwn)).CrmCustomerId);
+        Assert.Equal(keepId, (await check.CrmOpportunities.SingleAsync(x => x.Id == createdAfter)).CrmCustomerId);
+    }
+
+    /// <summary>Bản ghi gộp cũ (snapshot chưa có opportunityIds) vẫn tách được, không đụng cơ hội.</summary>
+    [Fact]
+    public async Task Split_LegacySnapshotWithoutOpportunityIds_StillWorks()
+    {
+        var (keepId, sourceId, _) = await SeedThreeCustomersAsync();
+        var record = await MergeAsync(keepId, sourceId);
+        Guid opp;
+        await using (var db = new AppDbContext(_options))
+        {
+            var row = await db.CrmCustomerMergeRecords.SingleAsync(x => x.Id == record);
+            var node = System.Text.Json.Nodes.JsonNode.Parse(row.SnapshotJson)!.AsObject();
+            Assert.True(node.Remove("opportunityIds"));
+            row.SnapshotJson = node.ToJsonString();
+            opp = AddOpportunity(db, keepId, CrmOpportunityStatus.Open);
+            await db.SaveChangesAsync();
+        }
+
+        await SplitAsync(record, HttpStatusCode.OK);
+
+        await using var check = new AppDbContext(_options);
+        Assert.True(await check.CrmCustomers.AnyAsync(x => x.Id == sourceId && !x.IsDeleted));
+        Assert.Equal(1, await check.CrmCustomerIdentities.CountAsync(x => !x.IsDeleted && x.CrmCustomerId == sourceId));
+        Assert.Equal(keepId, (await check.CrmOpportunities.SingleAsync(x => x.Id == opp)).CrmCustomerId);
+    }
+
+    /// <summary>
+    /// Gộp chồng (nguồn → giữ → khách thứ ba): tách lần gộp đầu bị từ chối và không ghi một phần nào.
+    /// </summary>
+    [Fact]
+    public async Task Split_AfterChainedMerge_Conflict_NoPartialWrite()
+    {
+        var (keepId, sourceId, thirdId) = await SeedThreeCustomersAsync();
+        Guid opp, note;
+        await using (var db = new AppDbContext(_options))
+        {
+            opp = AddOpportunity(db, sourceId, CrmOpportunityStatus.Open);
+            note = Guid.NewGuid();
+            db.CrmCustomerNotes.Add(new CrmCustomerNoteModel
+            {
+                Id = note, CrmCustomerId = sourceId, Body = "note", CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        var first = await MergeAsync(keepId, sourceId);
+        await MergeAsync(thirdId, keepId);
+
+        await SplitAsync(first, HttpStatusCode.BadRequest);
+
+        await using var check = new AppDbContext(_options);
+        Assert.False(await check.CrmCustomers.AnyAsync(x => x.Id == sourceId && !x.IsDeleted));
+        Assert.Equal(thirdId, (await check.CrmOpportunities.SingleAsync(x => x.Id == opp)).CrmCustomerId);
+        Assert.Equal(thirdId, (await check.CrmCustomerNotes.SingleAsync(x => x.Id == note)).CrmCustomerId);
+        Assert.Equal(0, await check.CrmCustomerIdentities.CountAsync(x => !x.IsDeleted && x.CrmCustomerId == sourceId));
+        Assert.False((await check.CrmCustomerMergeRecords.SingleAsync(x => x.Id == first)).IsUndone);
+        Assert.False(await check.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "Split"));
+    }
+
+    /// <summary>
+    /// Gộp chồng khi khách nguồn chỉ có SĐT (snapshot không có ID liên kết nào): tách lần gộp đầu vẫn phải bị
+    /// từ chối vì khách giữ lại đã bị gộp tiếp. Violation 15298642.
+    /// </summary>
+    [Fact]
+    public async Task Split_AfterChainedMerge_SourceWithPhoneOnly_Conflict()
+    {
+        var (keepId, _, thirdId) = await SeedThreeCustomersAsync();
+        var phoneOnly = Guid.NewGuid();
+        await using (var db = new AppDbContext(_options))
+        {
+            db.CrmCustomers.Add(new CrmCustomerModel
+            {
+                Id = phoneOnly, DisplayName = "Chỉ có số", PhoneE164 = "+84912345678", CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        var first = await MergeAsync(keepId, phoneOnly);
+        await MergeAsync(thirdId, keepId);
+
+        await SplitAsync(first, HttpStatusCode.BadRequest);
+
+        await using var check = new AppDbContext(_options);
+        Assert.False(await check.CrmCustomers.AnyAsync(x => x.Id == phoneOnly && !x.IsDeleted));
+        Assert.False((await check.CrmCustomerMergeRecords.SingleAsync(x => x.Id == first)).IsUndone);
+        Assert.False(await check.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "Split"));
+    }
+
+    private async Task<(Guid Keep, Guid Source, Guid Third)> SeedThreeCustomersAsync()
+    {
+        var pageA = await SeedChannelAsync("Page A");
+        var pageB = await SeedChannelAsync("Page B");
+        var pageC = await SeedChannelAsync("Page C");
+        await using var scope = _host.Services.CreateAsyncScope();
+        var svc = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+        return (
+            await svc.EnsureLinkedAsync(SocialPlatform.Facebook, pageA, "KEEP", "Keep Me", CrmIdentitySource.Message),
+            await svc.EnsureLinkedAsync(SocialPlatform.Facebook, pageB, "SRC", "Source Me", CrmIdentitySource.Comment),
+            await svc.EnsureLinkedAsync(SocialPlatform.Facebook, pageC, "THIRD", "Third One", CrmIdentitySource.Message));
+    }
+
+    private static Guid AddOpportunity(
+        AppDbContext db, Guid customerId, CrmOpportunityStatus status, bool archived = false, bool deleted = false)
+    {
+        var id = Guid.NewGuid();
+        db.CrmOpportunities.Add(new CrmOpportunityModel
+        {
+            Id = id,
+            CrmCustomerId = customerId,
+            Title = $"Cơ hội {status}",
+            StageId = status switch
+            {
+                CrmOpportunityStatus.Won => CrmOpportunityStageIds.DaMua,
+                CrmOpportunityStatus.Lost => CrmOpportunityStageIds.ThatBai,
+                _ => CrmOpportunityStageIds.Moi
+            },
+            Status = status,
+            IsArchived = archived,
+            IsDeleted = deleted,
+            DeletedAt = deleted ? DateTime.UtcNow : null,
+            CreatedAt = DateTime.UtcNow
+        });
+        return id;
+    }
+
+    private async Task<Guid> MergeAsync(Guid keptId, Guid sourceId)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/CrmCustomer/{keptId}/merge")
+        {
+            Content = JsonContent.Create(new { sourceCustomerId = sourceId })
+        };
+        Authorize(req, "Admin");
+        using var res = await _client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+        return json.GetProperty("data").GetProperty("mergeRecordId").GetGuid();
+    }
+
+    private async Task SplitAsync(Guid mergeRecordId, HttpStatusCode expected)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/CrmCustomer/merge/{mergeRecordId}/split");
+        Authorize(req, "Admin");
+        using var res = await _client.SendAsync(req);
+        Assert.True(res.StatusCode == expected, $"split → {(int)res.StatusCode} {await res.Content.ReadAsStringAsync()}");
     }
 
     [Fact]

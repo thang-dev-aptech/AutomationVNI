@@ -218,6 +218,31 @@ public sealed class CrmInboxSourceTests : IAsyncLifetime
         _ = igMsg;
     }
 
+    // CRM-011: badge unread đếm bằng COUNT SQL, vẫn khớp unreadOnly kể cả luồng bình luận có reply khách ----------
+    [Fact]
+    public async Task C2_Sources_UnreadCountsIncludeCommentThreadsWithNewCustomerReplies()
+    {
+        var (_, fbCmt, _, igCmt) = await SeedBaseAsync();
+        var fb = await SeedChannelAsync("FB Reply", SocialPlatform.Facebook);
+        var now = DateTime.UtcNow;
+        // Root đã đọc nhưng có reply khách mới hơn LastRead → vẫn unread; reply của Page không tính.
+        var readRoot = await SeedRootCommentAsync(fb, "đã đọc", CommentInboxStatus.New, now.AddHours(-5), now.AddHours(-4));
+        await SeedReplyCommentAsync(readRoot, fb, "khách trả lời", fromPage: false, at: now.AddHours(-1));
+        var pageOnly = await SeedRootCommentAsync(fb, "page reply", CommentInboxStatus.New, now.AddHours(-5), now.AddHours(-4));
+        await SeedReplyCommentAsync(pageOnly, fb, "page trả lời", fromPage: true, at: now.AddHours(-1));
+
+        var sources = (await ReadSourcesAsync(await SendAsync(HttpMethod.Get, "/api/CrmInbox/sources", "Admin")))
+            .ToDictionary(s => s.Key, s => s.Unread);
+        foreach (var key in sources.Keys)
+            Assert.Equal((await FilterIdsAsync(new { source = key, unreadOnly = true })).Count, sources[key]);
+
+        var facebookUnread = await FilterIdsAsync(new { source = "facebook", unreadOnly = true });
+        Assert.Contains(readRoot, facebookUnread);
+        Assert.DoesNotContain(pageOnly, facebookUnread);
+        Assert.Contains(fbCmt, facebookUnread);
+        _ = igCmt;
+    }
+
     // (d) registry: thêm nguồn giả không cần sửa CrmInboxService --------------------
     [Fact]
     public async Task D_RegistryEntries_HaveValidPlatform_AndFakeSourceWorksWithoutServiceChanges()

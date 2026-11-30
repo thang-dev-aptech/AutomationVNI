@@ -44,33 +44,51 @@ public class CrmInboxService(
                 ?? throw new ArgumentException($"Nguồn hộp thư không hợp lệ: {request.Source}");
         }
 
-        var keys = new List<InboxKey>();
-
         // Source ∩ Kind: nguồn quyết định (platform, loại item); Kind cũ giữ nguyên và lấy giao.
         var wantMessages = request.Kind is null or CrmInboxItemKind.Message
                            && (source is null || source.IncludesMessages);
         var wantComments = request.Kind is null or CrmInboxItemKind.Comment
                            && (source is null || source.IncludesComments);
 
+        // Bộ lọc giữ nguyên dạng IQueryable, hai loại cùng chiếu về một shape scalar (Kind/Id/SortAt)
+        // rồi UNION ALL: đếm, sắp xếp và cắt trang đều chạy trong SQLite trước khi hydrate.
+        IQueryable<InboxKeyRow>? keys = null;
         if (wantMessages)
-        {
-            keys.AddRange(await QueryMessageKeysAsync(
-                request, assignedFilter, keyword, source, ct));
-        }
-
+            keys = MessageKeysQuery(request, assignedFilter, keyword, source);
         if (wantComments)
         {
-            keys.AddRange(await QueryCommentKeysAsync(
-                request, assignedFilter, keyword, source, ct));
+            var commentKeys = CommentKeysQuery(request, assignedFilter, keyword, source);
+            keys = keys is null ? commentKeys : keys.Concat(commentKeys);
         }
 
-        var ordered = keys
-            .OrderByDescending(x => x.SortAt)
-            .ThenByDescending(x => x.Id)
-            .ToList();
+        var total = 0;
+        var pageKeys = new List<InboxKey>();
+        if (keys is not null)
+        {
+            // Giao dịch đọc ngắn để COUNT và trang khóa của cùng một request nhìn cùng một snapshot.
+            await using var readTx = db.Database.CurrentTransaction is null
+                ? await db.Database.BeginTransactionAsync(ct)
+                : null;
 
-        var total = ordered.Count;
-        var pageKeys = ordered.Skip((index - 1) * size).Take(size).ToList();
+            total = await keys.CountAsync(ct);
+
+            // Offset tính bằng long (index lớn không tràn int); quá Total → trang rỗng, không truy vấn khóa.
+            var offset = (long)(index - 1) * size;
+            if (offset < total)
+            {
+                var rows = await keys
+                    .OrderByDescending(x => x.SortAt)
+                    .ThenByDescending(x => x.Id)
+                    .ThenBy(x => x.Kind)
+                    .Skip((int)offset)
+                    .Take(size)
+                    .ToListAsync(ct);
+                pageKeys = rows
+                    .Select(x => new InboxKey((CrmInboxItemKind)x.Kind, x.Id, x.SortAt))
+                    .ToList();
+            }
+        }
+
         var items = await HydrateAsync(pageKeys, ct);
 
         return new PagedResult<CrmInboxListItemResponse>
@@ -102,10 +120,11 @@ public class CrmInboxService(
 
             var unreadRequest = new CrmInboxFilterRequest { UnreadOnly = true };
             var unread = 0;
+            // COUNT trong SQL trên đúng query unread của FilterAsync; không đưa khóa unread về .NET.
             if (source.IncludesMessages)
-                unread += (await QueryMessageKeysAsync(unreadRequest, null, null, source, ct)).Count;
+                unread += await MessageRootsQuery(unreadRequest, null, null, source).CountAsync(ct);
             if (source.IncludesComments)
-                unread += (await QueryCommentKeysAsync(unreadRequest, null, null, source, ct)).Count;
+                unread += await CommentRootsQuery(unreadRequest, null, null, source).CountAsync(ct);
 
             result.Add(new CrmInboxSourceResponse
             {
@@ -563,12 +582,27 @@ public class CrmInboxService(
         return "image";
     }
 
-    private async Task<List<InboxKey>> QueryMessageKeysAsync(
+    /// <summary>Khóa hội thoại tin nhắn khớp bộ lọc, chiếu về shape chung (Kind/Id/SortAt), chưa materialize.</summary>
+    private IQueryable<InboxKeyRow> MessageKeysQuery(
         CrmInboxFilterRequest request,
         Guid? assignedFilter,
         string? keyword,
-        InboxSource? source,
-        CancellationToken ct)
+        InboxSource? source)
+    {
+        return MessageRootsQuery(request, assignedFilter, keyword, source)
+            .Select(x => new InboxKeyRow
+            {
+                Kind = (int)CrmInboxItemKind.Message,
+                Id = x.Id,
+                SortAt = x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.UpdatedAt ?? x.CreatedAt
+            });
+    }
+
+    private IQueryable<PageConversationModel> MessageRootsQuery(
+        CrmInboxFilterRequest request,
+        Guid? assignedFilter,
+        string? keyword,
+        InboxSource? source)
     {
         var query = db.PageConversations.AsNoTracking().Where(x => !x.IsDeleted);
 
@@ -611,6 +645,9 @@ public class CrmInboxService(
 
         if (keyword is not null)
         {
+            // Từ khóa là SĐT di động VN hợp lệ: thêm nhánh khớp chính xác PhoneE164 đã xác nhận
+            // qua identity (Platform theo kênh, Page, ExternalId đã trim như customer panel).
+            var phoneE164 = TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.ParticipantName != null && x.ParticipantName.Contains(keyword))
                 || x.ParticipantExternalId.Contains(keyword)
@@ -620,23 +657,68 @@ public class CrmInboxService(
                     !m.IsDeleted
                     && m.PageConversationId == x.Id
                     && m.Text != null
-                    && m.Text.Contains(keyword)));
+                    && m.Text.Contains(keyword))
+                || (phoneE164 != null
+                    && db.CrmCustomerIdentities.Any(i =>
+                        !i.IsDeleted
+                        && i.SocialChannelId == x.SocialChannelId
+                        && i.ExternalId == x.ParticipantExternalId.Trim()
+                        && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
+                        && db.CrmCustomers.Any(c =>
+                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
         }
 
-        return await query
-            .Select(x => new InboxKey(
-                CrmInboxItemKind.Message,
-                x.Id,
-                x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.UpdatedAt ?? x.CreatedAt))
-            .ToListAsync(ct);
+        return query;
     }
 
-    private async Task<List<InboxKey>> QueryCommentKeysAsync(
+    /// <summary>
+    /// Khóa luồng bình luận khớp bộ lọc, chiếu về shape chung. Mốc hoạt động duy nhất cho sort, From/To
+    /// và DTO: MAX(CommentedAt) của root cùng các reply trực tiếp của khách còn hiệu lực (cùng định nghĩa
+    /// unread); không có thì CreatedAt của root.
+    /// </summary>
+    private IQueryable<InboxKeyRow> CommentKeysQuery(
         CrmInboxFilterRequest request,
         Guid? assignedFilter,
         string? keyword,
-        InboxSource? source,
-        CancellationToken ct)
+        InboxSource? source)
+    {
+        var stamped = CommentRootsQuery(request, assignedFilter, keyword, source)
+            .Select(root => new InboxKeyRow
+            {
+                Kind = (int)CrmInboxItemKind.Comment,
+                Id = root.Id,
+                SortAt = db.SocialComments
+                    .Where(c =>
+                        !c.IsDeleted
+                        && !c.IsDeletedOnPlatform
+                        && !c.IsFromPage
+                        && c.CommentedAt != null
+                        && (c.Id == root.Id
+                            || c.ParentCommentId == root.Id
+                            || db.SocialComments.Any(p => !p.IsDeleted && p.Id == c.ParentCommentId
+                                && (p.ParentCommentId == root.Id
+                                    || db.SocialComments.Any(g => !g.IsDeleted && g.Id == p.ParentCommentId
+                                        && g.ParentCommentId == root.Id)))))
+                    .Max(c => c.CommentedAt) ?? root.CreatedAt
+            });
+
+        if (request.From.HasValue)
+            stamped = stamped.Where(x => x.SortAt >= request.From.Value);
+        if (request.To.HasValue)
+            stamped = stamped.Where(x => x.SortAt <= request.To.Value);
+
+        return stamped;
+    }
+
+    /// <summary>
+    /// Luồng bình luận gốc khớp mọi bộ lọc trừ From/To (cần mốc hoạt động, xem <see cref="CommentKeysQuery"/>).
+    /// Dùng trực tiếp để COUNT badge nguồn (không có From/To).
+    /// </summary>
+    private IQueryable<SocialCommentModel> CommentRootsQuery(
+        CrmInboxFilterRequest request,
+        Guid? assignedFilter,
+        string? keyword,
+        InboxSource? source)
     {
         var query = db.SocialComments.AsNoTracking()
             .Where(x => !x.IsDeleted && !x.IsDeletedOnPlatform && !x.IsFromPage && x.ParentCommentId == null);
@@ -658,18 +740,20 @@ public class CrmInboxService(
         if (request.UnreadOnly == true)
         {
             // Unread = bình luận/trả lời của khách trong thread sau LastReadAtUtc (cùng phạm vi hiển thị).
+            // Thành viên luồng gồm trả lời lồng tới 3 tầng dưới gốc (SQL không đệ quy); badge dùng cây đầy đủ.
             query = query.Where(root => db.SocialComments.Any(c =>
                 !c.IsDeleted
                 && !c.IsDeletedOnPlatform
                 && !c.IsFromPage
-                && (c.Id == root.Id || c.ParentCommentId == root.Id)
+                && (c.Id == root.Id
+                    || c.ParentCommentId == root.Id
+                    || db.SocialComments.Any(p => !p.IsDeleted && p.Id == c.ParentCommentId
+                        && (p.ParentCommentId == root.Id
+                            || db.SocialComments.Any(g => !g.IsDeleted && g.Id == p.ParentCommentId
+                                && g.ParentCommentId == root.Id))))
                 && c.CommentedAt != null
                 && (root.LastReadAtUtc == null || c.CommentedAt > root.LastReadAtUtc)));
         }
-        if (request.From.HasValue)
-            query = query.Where(x => (x.CommentedAt ?? x.CreatedAt) >= request.From.Value);
-        if (request.To.HasValue)
-            query = query.Where(x => (x.CommentedAt ?? x.CreatedAt) <= request.To.Value);
         if (request.TagId.HasValue)
         {
             var tagId = request.TagId.Value;
@@ -682,20 +766,40 @@ public class CrmInboxService(
 
         if (keyword is not null)
         {
+            var phoneE164 = TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.Message != null && x.Message.Contains(keyword))
                 || (x.AuthorName != null && x.AuthorName.Contains(keyword))
                 || (x.AuthorUsername != null && x.AuthorUsername.Contains(keyword))
                 || (x.AuthorExternalId != null && x.AuthorExternalId.Contains(keyword))
-                || (x.AssignedTo != null && x.AssignedTo.Contains(keyword)));
+                || (x.AssignedTo != null && x.AssignedTo.Contains(keyword))
+                || (phoneE164 != null
+                    && x.AuthorExternalId != null
+                    && db.CrmCustomerIdentities.Any(i =>
+                        !i.IsDeleted
+                        && i.SocialChannelId == x.SocialChannelId
+                        && i.ExternalId == x.AuthorExternalId.Trim()
+                        && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
+                        && db.CrmCustomers.Any(c =>
+                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
         }
 
-        return await query
-            .Select(x => new InboxKey(
-                CrmInboxItemKind.Comment,
-                x.Id,
-                x.CommentedAt ?? x.UpdatedAt ?? x.CreatedAt))
-            .ToListAsync(ct);
+        return query;
+    }
+
+    /// <summary>
+    /// Từ khóa chỉ gồm chữ số/khoảng trắng/dấu phân tách và là SĐT di động VN hợp lệ → E.164.
+    /// Từ khóa có chữ ("abc 0912…") vẫn chỉ tìm theo văn bản.
+    /// </summary>
+    private static string? TryGetKeywordPhone(string keyword)
+    {
+        foreach (var ch in keyword)
+        {
+            if (!char.IsDigit(ch) && ch is not (' ' or '+' or '.' or '-' or '(' or ')'))
+                return null;
+        }
+
+        return VietnamesePhoneNormalizer.TryNormalize(keyword);
     }
 
     private async Task<List<CrmInboxListItemResponse>> HydrateAsync(
@@ -790,7 +894,8 @@ public class CrmInboxService(
                     Platform = platforms.GetValueOrDefault(cmt.SocialChannelId),
                     DisplayName = cmt.AuthorName ?? cmt.AuthorUsername,
                     Snippet = cmt.Message,
-                    LastCustomerActivityAt = cmt.CommentedAt,
+                    // Cùng mốc với sort/lọc ngày (key.SortAt), không dùng riêng CommentedAt của root.
+                    LastCustomerActivityAt = key.SortAt,
                     Status = (int)cmt.InboxStatus,
                     AssignedUserId = cmt.AssignedUserId,
                     AssignedTo = cmt.AssignedTo,
@@ -833,30 +938,32 @@ public class CrmInboxService(
         CancellationToken ct)
     {
         if (roots.Count == 0) return new Dictionary<Guid, int>();
+        // Cùng định nghĩa thành viên luồng với sort/From-To/unreadOnly (gốc + trả lời lồng tới 3 tầng), đếm trong
+        // SQL và chỉ cho các gốc của trang hiện tại.
         var rootIds = roots.Keys.ToList();
-        var rows = await db.SocialComments.AsNoTracking()
-            .Where(c =>
-                !c.IsDeleted
-                && !c.IsDeletedOnPlatform
-                && !c.IsFromPage
-                && c.CommentedAt != null
-                && (rootIds.Contains(c.Id)
-                    || (c.ParentCommentId != null && rootIds.Contains(c.ParentCommentId.Value))))
-            .Select(c => new
+        var counts = await db.SocialComments.AsNoTracking()
+            .Where(root => rootIds.Contains(root.Id))
+            .Select(root => new
             {
-                RootId = c.ParentCommentId ?? c.Id,
-                CommentedAt = c.CommentedAt!.Value
+                root.Id,
+                Unread = db.SocialComments.Count(c =>
+                    !c.IsDeleted
+                    && !c.IsDeletedOnPlatform
+                    && !c.IsFromPage
+                    && c.CommentedAt != null
+                    && (c.Id == root.Id
+                        || c.ParentCommentId == root.Id
+                        || db.SocialComments.Any(p => !p.IsDeleted && p.Id == c.ParentCommentId
+                            && (p.ParentCommentId == root.Id
+                                || db.SocialComments.Any(g => !g.IsDeleted && g.Id == p.ParentCommentId
+                                    && g.ParentCommentId == root.Id))))
+                    && (root.LastReadAtUtc == null || c.CommentedAt > root.LastReadAtUtc))
             })
             .ToListAsync(ct);
 
         var result = rootIds.ToDictionary(id => id, _ => 0);
-        foreach (var row in rows)
-        {
-            if (!roots.TryGetValue(row.RootId, out var root)) continue;
-            if (root.LastReadAtUtc is null || row.CommentedAt > root.LastReadAtUtc.Value)
-                result[row.RootId]++;
-        }
-
+        foreach (var row in counts)
+            result[row.Id] = row.Unread;
         return result;
     }
 
@@ -922,4 +1029,12 @@ public class CrmInboxService(
     }
 
     private sealed record InboxKey(CrmInboxItemKind Kind, Guid Id, DateTime SortAt);
+
+    /// <summary>Shape scalar chung của hai loại để EF dịch UNION ALL / ORDER BY / LIMIT trong SQL.</summary>
+    private sealed class InboxKeyRow
+    {
+        public int Kind { get; set; }
+        public Guid Id { get; set; }
+        public DateTime SortAt { get; set; }
+    }
 }

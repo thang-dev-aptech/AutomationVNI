@@ -687,4 +687,259 @@ describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Cust
       expect(screen.getByTestId('btn-retry-table')).toBeInTheDocument()
     })
   })
+
+  // =========================================================================
+  // CRM-008 (AC opp-ui-so9-test) — bộ lọc đồng nhất + lưu cơ hội nguyên tử
+  // =========================================================================
+  describe('CRM-008 — Bộ lọc đồng nhất giữa bảng và thống kê', () => {
+    const renderAt = (url) =>
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <LocationTracker />
+          <Routes>
+            <Route path="/tasks" element={<TasksPage />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+    const lastArg = (spy) => spy.mock.calls[spy.mock.calls.length - 1][0]
+    const withoutPaging = ({ index, size, ...rest }) => rest // eslint-disable-line no-unused-vars
+
+    it('stats và filter nhận cùng status/isArchived/stage/keyword/source/assignee theo từng tab', async () => {
+      renderAt('/tasks?stage=stg-2&keyword=abc&source=2&assignee=u-1')
+      expect(await screen.findByTestId('opportunity-table')).toBeInTheDocument()
+
+      const expectScope = async (status, isArchived) => {
+        await waitFor(() => {
+          const expected = expect.objectContaining({
+            status,
+            isArchived,
+            stageId: 'stg-2',
+            keyword: 'abc',
+            source: 2,
+            assigneeFilter: 'u-1',
+          })
+          expect(opportunityApi.filter).toHaveBeenLastCalledWith(expected)
+          expect(opportunityApi.stats).toHaveBeenLastCalledWith(expected)
+        })
+        expect(withoutPaging(lastArg(opportunityApi.stats))).toEqual(
+          withoutPaging(lastArg(opportunityApi.filter))
+        )
+      }
+
+      await expectScope(null, false) // Tất cả
+
+      fireEvent.click(screen.getByTestId('tab-open'))
+      await expectScope(1, false)
+
+      fireEvent.click(screen.getByTestId('tab-archived'))
+      await expectScope(null, true)
+
+      fireEvent.click(screen.getByTestId('tab-all'))
+      await expectScope(null, false)
+    })
+
+    it('đổi bộ lọc nhanh: response cũ của bảng và thống kê bị bỏ qua', async () => {
+      let resolveStaleFilter
+      let resolveStaleStats
+      opportunityApi.filter.mockImplementation((req) =>
+        req.isArchived
+          ? new Promise((resolve) => {
+              resolveStaleFilter = resolve
+            })
+          : Promise.resolve({ items: createMockOpportunities(2), total: 2, index: 1, size: 20 })
+      )
+      opportunityApi.stats.mockImplementation((req) =>
+        req.isArchived
+          ? new Promise((resolve) => {
+              resolveStaleStats = resolve
+            })
+          : Promise.resolve(mockStats)
+      )
+
+      renderAt('/tasks')
+      expect(await screen.findByTestId('opp-row-opp-1')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('tab-archived'))
+      await waitFor(() => expect(resolveStaleFilter).toBeTypeOf('function'))
+      fireEvent.click(screen.getByTestId('tab-all'))
+      expect(await screen.findByTestId('opp-row-opp-1')).toBeInTheDocument()
+
+      await act(async () => {
+        resolveStaleFilter({
+          items: [{ ...createMockOpportunities(1)[0], id: 'opp-stale', title: 'Cơ hội cũ' }],
+          total: 999,
+          index: 1,
+          size: 20,
+        })
+        resolveStaleStats({ ...mockStats, total: 999 })
+      })
+
+      expect(screen.queryByTestId('opp-row-opp-stale')).not.toBeInTheDocument()
+      expect(screen.getByTestId('opp-row-opp-1')).toBeInTheDocument()
+      expect(screen.getByTestId('stat-total-val')).toHaveTextContent('10')
+    })
+
+    it('Viewer vẫn tải giai đoạn cho bộ lọc dù không gọi danh sách người dùng', async () => {
+      useAuthStore.getState().setAuth('mock-token', {
+        id: 'u-viewer',
+        email: 'viewer@vni.local',
+        userName: 'Viewer ReadOnly',
+        roles: ['Viewer'],
+      })
+      opportunityApi.listUsers.mockRejectedValue(new Error('403'))
+
+      renderAt('/tasks')
+      expect(await screen.findByTestId('opportunity-table')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('btn-toggle-filters'))
+
+      const stageSelect = await screen.findByTestId('select-opp-stage')
+      await waitFor(() => {
+        expect(stageSelect).toHaveTextContent('Đủ điều kiện')
+        expect(stageSelect).toHaveTextContent('Thất bại')
+      })
+      expect(opportunityApi.listStages).toHaveBeenCalled()
+      expect(opportunityApi.listUsers).not.toHaveBeenCalled()
+    })
+
+    it('vai trò được phép (Admin) vẫn tải cả giai đoạn và người dùng', async () => {
+      renderAt('/tasks')
+      expect(await screen.findByTestId('opportunity-table')).toBeInTheDocument()
+      await waitFor(() => {
+        expect(opportunityApi.listStages).toHaveBeenCalledTimes(1)
+        expect(opportunityApi.listUsers).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    it('lookup người dùng lỗi không chặn việc tải giai đoạn', async () => {
+      opportunityApi.listUsers.mockRejectedValue(new Error('boom'))
+      renderAt('/tasks')
+      expect(await screen.findByTestId('opportunity-table')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('btn-toggle-filters'))
+      const stageSelect = await screen.findByTestId('select-opp-stage')
+      await waitFor(() => expect(stageSelect).toHaveTextContent('Thất bại'))
+    })
+  })
+
+  describe('CRM-008 — Form cơ hội lưu bằng một request', () => {
+    const renderAt = (url = '/tasks') =>
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route path="/tasks" element={<TasksPage />} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+    const openEdit = async (id) => {
+      expect(await screen.findByTestId(`opp-row-${id}`)).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId(`btn-actions-${id}`))
+      fireEvent.click(await screen.findByTestId(`action-edit-${id}`))
+      expect(await screen.findByTestId('opportunity-form-modal')).toBeInTheDocument()
+    }
+
+    it('sửa + đổi giai đoạn sang Thất bại: đúng một update kèm stageId/lostReason, không gọi moveStage', async () => {
+      renderAt()
+      await openEdit('opp-1')
+
+      expect(screen.queryByTestId('textarea-form-lost-reason')).not.toBeInTheDocument()
+      fireEvent.change(screen.getByTestId('select-form-stage'), { target: { value: 'stg-4' } })
+      // Ô lý do hiện theo giai đoạn ĐÍCH đang chọn
+      const reason = await screen.findByTestId('textarea-form-lost-reason')
+
+      // Thiếu lý do: chặn ở client, không ghi gì
+      fireEvent.click(screen.getByTestId('btn-submit-modal'))
+      expect(await screen.findByTestId('modal-error')).toBeInTheDocument()
+      expect(opportunityApi.update).not.toHaveBeenCalled()
+      expect(opportunityApi.moveStage).not.toHaveBeenCalled()
+
+      fireEvent.change(reason, { target: { value: '  Khách chọn đối thủ  ' } })
+      fireEvent.change(screen.getByTestId('input-form-title'), { target: { value: 'Tên mới' } })
+      fireEvent.click(screen.getByTestId('btn-submit-modal'))
+
+      await waitFor(() => expect(opportunityApi.update).toHaveBeenCalledTimes(1))
+      expect(opportunityApi.update).toHaveBeenCalledWith(
+        'opp-1',
+        expect.objectContaining({
+          title: 'Tên mới',
+          stageId: 'stg-4',
+          lostReason: 'Khách chọn đối thủ',
+        })
+      )
+      expect(opportunityApi.moveStage).not.toHaveBeenCalled()
+    })
+
+    it('update lỗi thì không gọi moveStage và giữ modal mở với thông báo', async () => {
+      opportunityApi.update.mockRejectedValue({
+        response: { data: { message: 'LostReason bắt buộc' } },
+      })
+      renderAt()
+      await openEdit('opp-1')
+
+      fireEvent.change(screen.getByTestId('select-form-stage'), { target: { value: 'stg-2' } })
+      fireEvent.click(screen.getByTestId('btn-submit-modal'))
+
+      expect(await screen.findByTestId('modal-error')).toHaveTextContent('LostReason bắt buộc')
+      expect(opportunityApi.update).toHaveBeenCalledTimes(1)
+      expect(opportunityApi.moveStage).not.toHaveBeenCalled()
+      expect(screen.getByTestId('opportunity-form-modal')).toBeInTheDocument()
+    })
+
+    it('cơ hội đang Thất bại đổi sang giai đoạn Open: ô lý do ẩn và không gửi lostReason', async () => {
+      opportunityApi.filter.mockResolvedValue({
+        items: [
+          {
+            ...createMockOpportunities(1)[0],
+            stageId: 'stg-4',
+            stageName: 'Thất bại',
+            status: 3,
+            lostReason: 'Giá cao',
+          },
+        ],
+        total: 1,
+        index: 1,
+        size: 20,
+      })
+      renderAt()
+      await openEdit('opp-1')
+
+      expect(screen.getByTestId('textarea-form-lost-reason')).toHaveValue('Giá cao')
+      fireEvent.change(screen.getByTestId('select-form-stage'), { target: { value: 'stg-1' } })
+      expect(screen.queryByTestId('textarea-form-lost-reason')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('btn-submit-modal'))
+      await waitFor(() => expect(opportunityApi.update).toHaveBeenCalledTimes(1))
+      expect(opportunityApi.update).toHaveBeenCalledWith(
+        'opp-1',
+        expect.objectContaining({ stageId: 'stg-1', lostReason: null })
+      )
+      expect(opportunityApi.moveStage).not.toHaveBeenCalled()
+    })
+
+    it('tạo mới trực tiếp ở giai đoạn Thất bại gửi kèm lostReason', async () => {
+      renderAt()
+      expect(await screen.findByTestId('opportunity-table')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('btn-create-opportunity'))
+      expect(await screen.findByTestId('opportunity-form-modal')).toBeInTheDocument()
+
+      fireEvent.change(screen.getByTestId('input-customer-search'), { target: { value: 'Khách' } })
+      fireEvent.click(await screen.findByTestId('customer-option-c-1'))
+      fireEvent.change(screen.getByTestId('input-form-title'), { target: { value: 'Cơ hội thua ngay' } })
+      fireEvent.change(screen.getByTestId('select-form-stage'), { target: { value: 'stg-4' } })
+
+      fireEvent.change(await screen.findByTestId('textarea-form-lost-reason'), {
+        target: { value: 'Không đủ ngân sách' },
+      })
+      fireEvent.click(screen.getByTestId('btn-submit-modal'))
+
+      await waitFor(() => expect(opportunityApi.create).toHaveBeenCalledTimes(1))
+      expect(opportunityApi.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          crmCustomerId: 'c-1',
+          stageId: 'stg-4',
+          lostReason: 'Không đủ ngân sách',
+        })
+      )
+    })
+  })
 })
