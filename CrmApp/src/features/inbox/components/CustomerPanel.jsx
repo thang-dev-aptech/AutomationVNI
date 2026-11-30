@@ -44,7 +44,7 @@ export function CustomerPanel({
   item,
   tags = [],
   isReadOnly = false,
-  canCare = true,
+  canCare: _canCare = true,
   onClose,
   onCustomerLoaded,
 }) {

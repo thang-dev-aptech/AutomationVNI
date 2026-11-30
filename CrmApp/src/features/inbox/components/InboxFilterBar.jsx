@@ -63,7 +63,7 @@ export const InboxFilterBar = ({
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          onSearchSubmit && onSearchSubmit()
+          if (onSearchSubmit) onSearchSubmit()
         }}
         style={{ display: 'flex', gap: '8px' }}
       >
@@ -140,7 +140,7 @@ export const InboxFilterBar = ({
             onChange={(e) => apply({ ...filters, status: e.target.value ? parseInt(e.target.value, 10) : null })}
             data-testid="select-filter-status"
           >
-            <option value="">Trạng thái</option>
+            <option value="">Mọi trạng thái</option>
             <option value="1">Mới</option>
             <option value="2">Đang xử lý</option>
             <option value="3">Đã trả lời</option>
@@ -153,7 +153,7 @@ export const InboxFilterBar = ({
             onChange={(e) => apply({ ...filters, assignedFilter: e.target.value || 'all' })}
             data-testid="select-filter-assignee"
           >
-            <option value="all">Phụ trách</option>
+            <option value="all">Mọi người</option>
             <option value="mine">Của tôi</option>
             <option value="unassigned">Chưa gán</option>
             {users.map((u) => (

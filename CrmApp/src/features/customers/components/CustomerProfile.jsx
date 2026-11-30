@@ -568,7 +568,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
             {notes.map((note) => (
               <li key={note.id}>Ghi chú: {note.body}</li>
             ))}
-            <li>Cơ hội chăm sóc gắn với khách này</li>
+            <li>Cơ hội chăm sóc và dữ liệu chăm sóc liên quan gắn với khách này</li>
           </ul>
         </ConfirmDialog>
       )}

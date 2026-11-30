@@ -20,6 +20,7 @@ export const InboxSourceTabs = ({
   onSelectKind,
   counts = {},
 }) => {
+  const tabsRef = useRef([])
   if (variant === 'kind') {
     return (
       <div
@@ -51,8 +52,6 @@ export const InboxSourceTabs = ({
       </div>
     )
   }
-
-  const tabsRef = useRef([])
 
   const totalUnread = sources.reduce((sum, s) => sum + (Number(s.unread) || 0), 0)
 

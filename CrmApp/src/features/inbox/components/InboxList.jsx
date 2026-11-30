@@ -103,6 +103,7 @@ export const InboxList = ({
                   }}
                 >
                   {initial}
+                  <SourceBadge item={item} variant="overlay" />
                 </div>
 
                 {/* Body */}
@@ -135,7 +136,6 @@ export const InboxList = ({
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'nowrap', gap: '4px', marginTop: '4px', alignItems: 'center', minWidth: 0 }}>
-                    <SourceBadge item={item} />
                     <Badge variant={statusInfo.variant} size="sm">
                       {statusInfo.label}
                     </Badge>
@@ -160,7 +160,7 @@ export const InboxList = ({
                     {item.unreadCount > 0 && (
                       <span data-testid={`conv-unread-${item.id}`} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
                         <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: '#C2410C' }} />
-                        {item.unreadCount}
+                        <span style={{ color: 'var(--crm-danger)' }}>{item.unreadCount}</span>
                       </span>
                     )}
                   </div>
