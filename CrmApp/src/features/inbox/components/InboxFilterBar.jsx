@@ -66,7 +66,7 @@ export const InboxFilterBar = ({
             onChange={(e) => apply({ ...filters, keyword: e.target.value })}
             data-testid="inbox-search-input"
           />
-          <Button type="submit" variant="secondary" size="sm" icon={<Icon name="search" size={14} />} data-testid="btn-search-inbox">
+          <Button type="submit" variant="secondary" size="sm" icon={<Icon name="search" size={14} />} className="crm-inbox-search-submit" data-testid="btn-search-inbox">
             Tìm
           </Button>
         </form>

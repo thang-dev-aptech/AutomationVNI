@@ -410,6 +410,24 @@
     grid-template-columns: 1fr !important;
   }
 
+  .crm-inbox-search {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .crm-inbox-search-line {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .crm-inbox-search-submit {
+    display: none;
+  }
+
+  .crm-inbox-quick {
+    overflow-x: hidden;
+  }
+
   .crm-inbox-grid.crm-inbox-mobile-list .crm-chat-pane,
   .crm-inbox-grid.crm-inbox-mobile-list .crm-customer-panel {
     display: none !important;

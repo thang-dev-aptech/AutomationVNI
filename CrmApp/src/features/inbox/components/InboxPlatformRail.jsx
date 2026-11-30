@@ -78,6 +78,7 @@ export function InboxPlatformRail({ sources = [], selected = null, onSelect }) {
             className={`crm-platform-rail__item${active ? ' crm-platform-rail__item--active' : ''}`}
             aria-selected={active}
             aria-label={`${item.label}, ${item.unread} chưa đọc`}
+            title={item.label}
             tabIndex={item.key === (focusKey || '') ? 0 : -1}
             data-testid={`platform-rail-${item.key || 'all'}`}
             onClick={() => {
@@ -88,7 +89,7 @@ export function InboxPlatformRail({ sources = [], selected = null, onSelect }) {
             <span className="crm-platform-rail__logo">
               {item.key
                 ? <PlatformLogo name={item.logo} />
-                : <Icon name="inbox" size={28} />}
+                : <Icon name="inbox" size={narrow ? 20 : 28} />}
             </span>
             <span className="crm-platform-rail__label">{item.label}</span>
             <span className="crm-platform-rail__count">{item.unread}</span>

@@ -87,7 +87,7 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
     expect(item.className).toContain('crm-conv-item--compact')
     const css = readFileSync('src/features/inbox/InboxFeature.css', 'utf8')
     expect(css).toMatch(/\.crm-inbox-search-line/)
-    expect(css).toMatch(/max-width:\s*900px[\s\S]*\.crm-inbox-search[\s\S]*padding:\s*8px/)
+    expect(css).toMatch(/max-width:\s*900px[\s\S]*\.crm-inbox-search[\s\S]*padding:\s*4px 8px/)
     expect(css).toMatch(/\.crm-conv-item--compact[\s\S]*padding:\s*6px/)
   })
 
