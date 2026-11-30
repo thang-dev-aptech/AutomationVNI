@@ -159,8 +159,24 @@
 
 .crm-open-profile,
 .crm-icon-btn {
-  min-width: 44px;
-  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  color: var(--crm-text);
+  cursor: pointer;
+}
+
+.crm-chip-remove {
+  background: transparent;
+  border: none;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--crm-text);
+  cursor: pointer;
+  line-height: 1;
 }
 
 .crm-chat-input-box--compact {
@@ -296,6 +312,11 @@
 
   .crm-back-to-list {
     display: inline-flex !important;
+  }
+
+  .crm-open-profile {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .crm-chat-actions,

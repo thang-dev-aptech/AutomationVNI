@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import Icon from '../../../shared/components/Icon'
 import Button from '../../../shared/components/Button'
+
 import InboxSourceTabs from './InboxSourceTabs'
 
 const STATUS_LABELS = { 1: 'Mới', 2: 'Đang xử lý', 3: 'Đã trả lời', 4: 'Bỏ qua' }
@@ -116,7 +117,7 @@ export const InboxFilterBar = ({
           {advanced.map((chip) => (
             <span key={chip.key} data-testid={`filter-chip-${chip.key}`}>
               {chip.label}
-              <button type="button" aria-label={`Gỡ ${chip.label}`} onClick={() => clearKey(chip.key)}>×</button>
+              <button type="button" className="crm-chip-remove" aria-label={`Gỡ ${chip.label}`} onClick={() => clearKey(chip.key)}>×</button>
             </span>
           ))}
         </div>
@@ -186,8 +187,8 @@ export const InboxFilterBar = ({
               <option key={s.key} value={s.key} data-testid={`source-tab-${s.key}`}>{s.label}</option>
             ))}
           </select>
-          <button type="button" onClick={() => setSheetOpen(false)}>Áp dụng</button>
-          <button type="button" onClick={clearAdvanced}>Xoá lọc</button>
+          <Button type="button" variant="primary" size="sm" onClick={() => setSheetOpen(false)}>Áp dụng</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={clearAdvanced}>Xoá lọc</Button>
         </div>
     </div>
   )

@@ -483,6 +483,16 @@
   border-radius: var(--crm-radius-sm, 6px);
 }
 
+.crm-chip-remove {
+  background: transparent;
+  border: none;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--crm-text);
+  cursor: pointer;
+  line-height: 1;
+}
+
 .crm-opp-empty-state {
   display: flex;
   flex-direction: column;

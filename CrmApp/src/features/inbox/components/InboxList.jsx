@@ -3,6 +3,7 @@ import Badge from '../../../shared/components/Badge'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import SourceBadge from './SourceBadge'
 import Icon from '../../../shared/components/Icon'
+import Button from '../../../shared/components/Button'
 import { readableTextColor } from '../../../shared/utils/color'
 
 const STATUS_CONFIG = {
@@ -184,15 +185,16 @@ export const InboxList = ({
           {/* Fallback button when not loading and more items exist */}
           {hasMore && !loadingMore && !pageError && (
             <div style={{ padding: '8px 16px', textAlign: 'center' }}>
-              <button
+              <Button
                 type="button"
-                className="crm-btn crm-btn-sm crm-btn-outline"
-                style={{ width: '100%', padding: '6px 12px', fontSize: '13px', cursor: 'pointer' }}
+                variant="outline"
+                size="sm"
+                style={{ width: '100%' }}
                 data-testid="btn-load-more"
                 onClick={onLoadMore}
               >
                 Tải thêm
-              </button>
+              </Button>
             </div>
           )}
 
@@ -200,15 +202,15 @@ export const InboxList = ({
           {pageError && (
             <div className="crm-conv-page-error" data-testid="page-error-container">
               <span>{pageError}</span>
-              <button
+              <Button
                 type="button"
-                className="crm-btn crm-btn-sm crm-btn-outline"
+                variant="outline"
+                size="sm"
                 data-testid="btn-retry-page"
                 onClick={onRetryPage}
-                style={{ cursor: 'pointer', padding: '4px 10px', fontSize: '12px' }}
               >
                 Thử lại
-              </button>
+              </Button>
             </div>
           )}
         </>

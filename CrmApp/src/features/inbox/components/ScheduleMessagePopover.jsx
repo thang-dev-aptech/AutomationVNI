@@ -233,43 +233,19 @@ export const ScheduleMessagePopover = ({
               Gợi ý thời gian gửi nhanh:
             </label>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-              <button
-                type="button"
-                className="crm-btn crm-btn-secondary"
-                data-testid="quick-schedule-30m"
-                onClick={() => handleQuickAddMinutes(30)}
-                style={{ fontSize: '12px', padding: '4px 10px', borderRadius: '14px' }}
-              >
+              <Button type="button" variant="secondary" size="sm" data-testid="quick-schedule-30m" onClick={() => handleQuickAddMinutes(30)}>
                 +30 phút
-              </button>
-              <button
-                type="button"
-                className="crm-btn crm-btn-secondary"
-                data-testid="quick-schedule-1h"
-                onClick={() => handleQuickAddMinutes(60)}
-                style={{ fontSize: '12px', padding: '4px 10px', borderRadius: '14px' }}
-              >
+              </Button>
+              <Button type="button" variant="secondary" size="sm" data-testid="quick-schedule-1h" onClick={() => handleQuickAddMinutes(60)}>
                 +1 giờ
-              </button>
-              <button
-                type="button"
-                className="crm-btn crm-btn-secondary"
-                data-testid="quick-schedule-3h"
-                onClick={() => handleQuickAddMinutes(180)}
-                style={{ fontSize: '12px', padding: '4px 10px', borderRadius: '14px' }}
-              >
+              </Button>
+              <Button type="button" variant="secondary" size="sm" data-testid="quick-schedule-3h" onClick={() => handleQuickAddMinutes(180)}>
                 +3 giờ
-              </button>
+              </Button>
               {windowClosesDate && (
-                <button
-                  type="button"
-                  className="crm-btn crm-btn-secondary"
-                  data-testid="quick-schedule-before-close"
-                  onClick={() => handleQuickBeforeClose(30)}
-                  style={{ fontSize: '12px', padding: '4px 10px', borderRadius: '14px' }}
-                >
+                <Button type="button" variant="secondary" size="sm" data-testid="quick-schedule-before-close" onClick={() => handleQuickBeforeClose(30)}>
                   Trước khi hết 24h 30 phút
-                </button>
+                </Button>
               )}
             </div>
           </div>

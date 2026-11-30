@@ -378,7 +378,7 @@ export const OpportunitiesFeature = () => {
       {assignee === 'mine' && (
         <div className="crm-opp-active-filters" data-testid="assignee-chip">
           <span>Phụ trách: Tôi</span>
-          <button type="button" aria-label="Gỡ phụ trách" onClick={() => handleFilterChange({ assignee: 'all' })}>
+          <button type="button" className="crm-chip-remove" aria-label="Gỡ phụ trách" onClick={() => handleFilterChange({ assignee: 'all' })}>
             ×
           </button>
         </div>
