@@ -167,7 +167,7 @@ export const CrmLayout = () => {
             style={{
               width: '100%',
               justifyContent: isCollapsed ? 'center' : 'flex-start',
-              color: 'var(--crm-primary)',
+              color: 'var(--crm-sidebar-text)',
               padding: isCollapsed ? '8px 0' : undefined,
             }}
             onClick={handleLogout}

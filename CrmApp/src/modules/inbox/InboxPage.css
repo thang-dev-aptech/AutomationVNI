@@ -190,7 +190,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  background-color: #fafbfd;
+  background: var(--crm-chat-bg);
+  color: #475467;
   min-height: 0;
 }
 
@@ -204,8 +205,8 @@
 
 .crm-msg-incoming {
   align-self: flex-start;
-  background: var(--crm-surface);
-  border: 1px solid var(--crm-border);
+  background: #ffffff;
+  border: 1px solid var(--crm-bubble-border);
   color: var(--crm-text);
 }
 
@@ -213,6 +214,10 @@
   align-self: flex-end;
   background: var(--crm-primary);
   color: #ffffff;
+}
+
+.crm-msg-outgoing span {
+  color: #DCE7F5;
 }
 
 .crm-chat-footer {

@@ -13,9 +13,9 @@
 /* Sidebar (Desktop) */
 .crm-sidebar {
   width: var(--crm-sidebar-width);
-  color: var(--crm-primary);
-  background: var(--crm-sidebar-bg, #ffffff);
-  border-right: 1px solid var(--crm-sidebar-border);
+  color: var(--crm-sidebar-text);
+  background: var(--crm-sidebar-bg);
+  border-right: none;
   display: flex;
   flex-direction: column;
   position: fixed;
@@ -43,7 +43,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-bottom: 1px solid var(--crm-sidebar-border);
+  background: var(--crm-sidebar-logo-bg);
+  border-bottom: none;
   transition: all var(--crm-transition-base, 0.25s ease);
 }
 
@@ -58,9 +59,9 @@
   width: 28px;
   height: 28px;
   border-radius: var(--crm-radius-sm);
-  background: var(--crm-primary-light);
-  border: 1px solid var(--crm-border);
-  color: var(--crm-primary);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: var(--crm-sidebar-text);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -70,8 +71,13 @@
 }
 
 .crm-sidebar-collapse:hover {
-  background: var(--crm-primary-light);
-  color: var(--crm-primary-hover);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.crm-sidebar :focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 /* Collapsed brand: logo centered, toggle button centered below */
@@ -118,7 +124,7 @@
 .crm-brand-title {
   font-size: 15px;
   font-weight: 800;
-  color: var(--crm-primary);
+  color: var(--crm-sidebar-text);
   letter-spacing: -0.02em;
 }
 
@@ -174,20 +180,20 @@
 }
 
 .crm-nav-link:hover {
-  color: var(--crm-sidebar-text-active);
-  background-color: var(--crm-sidebar-surface);
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
 }
 
 .crm-nav-link.active {
   position: relative;
-  color: var(--crm-primary);
-  background-color: var(--crm-primary-light);
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.14);
   font-weight: 700;
 }
 
 .crm-nav-link.active svg,
 .crm-nav-link:hover svg {
-  color: var(--crm-primary);
+  color: #ffffff;
 }
 
 .crm-nav-link.active::before {
@@ -198,7 +204,7 @@
   height: 100%;
   width: 3px;
   border-radius: 0 4px 4px 0;
-  background: var(--crm-primary);
+  background: #FF8A3D;
 }
 
 .crm-nav-link-badge {
@@ -226,6 +232,11 @@
 /* Sidebar Footer */
 .crm-sidebar-footer {
   transition: padding var(--crm-transition-base, 0.25s ease);
+}
+
+.crm-sidebar-footer .crm-btn {
+  color: var(--crm-sidebar-text) !important;
+  background: transparent !important;
 }
 
 .crm-sidebar.crm-sidebar--collapsed .crm-sidebar-footer,
@@ -266,8 +277,8 @@
 /* Header */
 .crm-header {
   height: var(--crm-header-height);
-  background-color: var(--crm-surface);
-  border-bottom: 1px solid var(--crm-border);
+  background-color: #ffffff;
+  border-bottom: 1px solid #E4E7EC;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -295,8 +306,8 @@
 
 .crm-header-title {
   font-size: 18px;
-  font-weight: 700;
-  color: var(--crm-text);
+  font-weight: 600;
+  color: #1C4B7E;
   margin: 0;
 }
 

@@ -81,6 +81,27 @@ describe('CRM-UX-01 brand-contrast-test — token VNI, focus, nhãn, một nút 
     expect(token(css, '--crm-accent')).not.toBe('#FF7A1A')
   })
 
+  it('sidebar navy và vùng chat dùng token, các cặp chữ đạt 4.5', () => {
+    const layout = fs.readFileSync(path.resolve(__dirname, '../layouts/CrmLayout.css'), 'utf8')
+    const inbox = fs.readFileSync(path.resolve(__dirname, '../features/inbox/InboxFeature.css'), 'utf8')
+    expect(token(css, '--crm-sidebar-bg')).toBe('#1C4B7E')
+    expect(token(css, '--crm-sidebar-logo-bg')).toBe('#163D66')
+    expect(token(css, '--crm-sidebar-text')).toBe('#C9D8EA')
+    expect(token(css, '--crm-chat-bg')).toBe('#E9EEF5')
+    expect(token(css, '--crm-bubble-border')).toBe('#D0D8E4')
+    expect(layout).toMatch(/\.crm-sidebar\s*\{[^}]*background:\s*var\(--crm-sidebar-bg\)/)
+    expect(layout).toMatch(/\.crm-sidebar-brand\s*\{[^}]*background:\s*var\(--crm-sidebar-logo-bg\)/)
+    expect(layout).toMatch(/\.crm-nav-link\.active[\s\S]*#FF8A3D/)
+    expect(layout).toMatch(/\.crm-header-title\s*\{[^}]*color:\s*#1C4B7E/)
+    expect(inbox).toMatch(/\.crm-chat-messages\s*\{[^}]*background(?:-color)?:\s*var\(--crm-chat-bg\)/)
+    expect(inbox).toMatch(/\.crm-msg-incoming[\s\S]*#D0D8E4|var\(--crm-bubble-border\)/)
+    expect(inbox).toMatch(/\.crm-msg-outgoing[\s\S]*#DCE7F5/)
+    expect(contrast('#C9D8EA', '#1C4B7E')).toBeGreaterThanOrEqual(4.5)
+    expect(contrast('#FFFFFF', '#1C4B7E')).toBeGreaterThanOrEqual(4.5)
+    expect(contrast('#475467', '#E9EEF5')).toBeGreaterThanOrEqual(4.5)
+    expect(contrast('#DCE7F5', '#2867AC')).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('Button variant accent dùng nền var(--crm-accent) và chữ trắng', () => {
     render(<Button variant="accent">Gửi</Button>)
     const button = screen.getByRole('button', { name: 'Gửi' })

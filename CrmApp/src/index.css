@@ -49,14 +49,17 @@
   --crm-info-text: #1C4B7E;
 
   /* Thanh điều hướng trắng */
-  --crm-sidebar-bg: #ffffff;
+  --crm-sidebar-bg: #1C4B7E;
+  --crm-sidebar-logo-bg: #163D66;
   --crm-sidebar-brand: #2867AC;
   --crm-sidebar-accent: #2867AC;
   --crm-sidebar-gradient: none;
-  --crm-sidebar-surface: #EAF2FB;
-  --crm-sidebar-text: #2867AC;
-  --crm-sidebar-text-active: #1C4B7E;
-  --crm-sidebar-border: #E4E7EC;
+  --crm-sidebar-surface: rgba(255, 255, 255, 0.14);
+  --crm-sidebar-text: #C9D8EA;
+  --crm-sidebar-text-active: #FFFFFF;
+  --crm-sidebar-border: transparent;
+  --crm-chat-bg: #E9EEF5;
+  --crm-bubble-border: #D0D8E4;
   --crm-sidebar-width: 250px;
   --crm-sidebar-collapsed-width: 72px;
 
