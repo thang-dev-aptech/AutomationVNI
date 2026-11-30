@@ -185,12 +185,17 @@ public class PageMessageService(
             {
                 var conversation = await UpsertConversationAsync(channel, item, ct);
                 conversationCount++;
+                DateTime? latestNewCustomerAt = null;
                 foreach (var message in item.Messages)
                 {
-                    await UpsertMessageAsync(channel, conversation, message, ct);
+                    var isNewMessage = await UpsertMessageAsync(channel, conversation, message, ct);
                     messageCount++;
+                    var fromCustomer = message.SenderExternalId != channel.ExternalPageId && !message.IsEcho;
+                    var sentAt = message.SentAt ?? DateTime.UtcNow;
+                    if (isNewMessage && fromCustomer && (latestNewCustomerAt is null || sentAt > latestNewCustomerAt))
+                        latestNewCustomerAt = sentAt;
                 }
-                await RefreshConversationStatsAsync(conversation, ct);
+                await RefreshConversationStatsAsync(conversation, latestNewCustomerAt, ct);
             }
 
             cursor = next;
@@ -331,8 +336,9 @@ public class PageMessageService(
         if (!root.TryGetProperty("entry", out var entries) || entries.ValueKind != JsonValueKind.Array)
             return;
 
-        // Hội thoại vừa được tự chia trong lượt webhook này: tin khách của chính lượt đó không đặt lại New
-        // (tự chia đã chuyển sang InProgress cho người phụ trách).
+        // Tin khách MỚI (lần đầu thấy mid) theo hội thoại: thời điểm gửi muộn nhất. Áp luật mở lại sau khi xử lý
+        // hết payload để so với lần Page trả lời cuối cùng, giống sync (bug 91bcf6e5).
+        var newCustomerMessages = new Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)>();
 
         foreach (var entry in entries.EnumerateArray())
         {
@@ -418,7 +424,10 @@ public class PageMessageService(
                             conversation.LastCustomerMessageAt = timestamp;
                         if (!conversation.LastReadAtUtc.HasValue || timestamp > conversation.LastReadAtUtc.Value)
                             conversation.UnreadCount++;
-                        ReopenOnCustomerMessage(conversation);
+                        newCustomerMessages[conversation.Id] =
+                            newCustomerMessages.TryGetValue(conversation.Id, out var pending) && pending.LatestAt > timestamp
+                                ? pending
+                                : (conversation, timestamp);
                     }
                     conversation.UpdatedAt = DateTime.UtcNow;
                 }
@@ -451,6 +460,11 @@ public class PageMessageService(
                 await db.SaveChangesAsync(ct);
             }
         }
+
+        if (newCustomerMessages.Count == 0) return;
+        foreach (var (conversation, latestAt) in newCustomerMessages.Values)
+            ReopenOnCustomerMessage(conversation, latestAt);
+        await db.SaveChangesAsync(ct);
     }
 
     public async Task SubscribeFacebookPagesAsync(CancellationToken ct)
@@ -532,19 +546,23 @@ public class PageMessageService(
     }
 
     /// <summary>
+    /// Luật chung webhook + sync (bug 91bcf6e5). Chỉ gọi khi lượt xử lý vừa lưu tin khách MỚI (lần đầu thấy mid);
+    /// <paramref name="latestNewCustomerAt"/> là thời điểm gửi muộn nhất của các tin đó. Mở lại Replied → New khi tin
+    /// đó gửi sau lần Page trả lời cuối. New giữ New; InProgress (đã có người xử lý, kể cả vừa tự chia) và Ignored
+    /// (nhân viên chủ động bỏ qua) giữ nguyên. Phát lại tin đã có hoặc tin đến trễ (gửi trước lần trả lời cuối)
+    /// không mở lại.
+    /// </summary>
+    internal static void ReopenOnCustomerMessage(PageConversationModel conversation, DateTime latestNewCustomerAt)
+    {
+        if (conversation.InboxStatus != MessageInboxStatus.Replied) return;
+        if (conversation.LastPageMessageAt is null || latestNewCustomerAt > conversation.LastPageMessageAt)
+            conversation.InboxStatus = MessageInboxStatus.New;
+    }
+
+    /// <summary>
     /// Tự chia ghi thẳng xuống DB (ExecuteUpdate). Khi gán thành công, nạp lại entity đang theo dõi để các lần
     /// SaveChanges sau (thống kê, mở lại) không ghi đè InboxStatus/người phụ trách bằng giá trị cũ (bug dd970855).
     /// </summary>
-    /// <summary>
-    /// Luật chung webhook + sync khi có tin khách mới (bug 91bcf6e5): chỉ hội thoại đã trả lời (Replied) mở lại
-    /// thành New. New giữ New; InProgress (đã có người xử lý, kể cả vừa tự chia) và Ignored (nhân viên chủ động bỏ
-    /// qua) giữ nguyên — tin mới vẫn tăng số chưa đọc nên vẫn hiện trên Inbox.
-    /// </summary>
-    internal static void ReopenOnCustomerMessage(PageConversationModel conversation)
-    {
-        if (conversation.InboxStatus == MessageInboxStatus.Replied)
-            conversation.InboxStatus = MessageInboxStatus.New;
-    }
 
     private async Task<bool> AutoAssignNewConversationAsync(PageConversationModel conversation, CancellationToken ct)
     {
@@ -618,7 +636,10 @@ public class PageMessageService(
         return isNew;
     }
 
-    private async Task RefreshConversationStatsAsync(PageConversationModel conversation, CancellationToken ct)
+    private async Task RefreshConversationStatsAsync(
+        PageConversationModel conversation,
+        DateTime? latestNewCustomerAt,
+        CancellationToken ct)
     {
         var messages = await db.PageMessages.AsNoTracking()
             .Where(x => x.PageConversationId == conversation.Id && !x.IsDeleted)
@@ -639,14 +660,10 @@ public class PageMessageService(
         conversation.LastCustomerMessageAt = customerDates.Count > 0 ? customerDates.Max() : null;
         conversation.LastPageMessageAt = pageDates.Count > 0 ? pageDates.Max() : null;
 
-        // Sync: mở lại khi có tin khách thật sau lần Page trả lời cuối (dựa vào tin trong DB, không dùng Graph
-        // unread_count). Không đổi LastReadAtUtc (ui02-read-state).
-        if (conversation.LastCustomerMessageAt.HasValue
-            && (conversation.LastPageMessageAt is null
-                || conversation.LastCustomerMessageAt > conversation.LastPageMessageAt))
-        {
-            ReopenOnCustomerMessage(conversation);
-        }
+        // Chỉ tin khách MỚI trong lượt sync này mới mở lại (không dùng Graph unread_count, không xét lại tin cũ
+        // đã có trong DB). Không đổi LastReadAtUtc (ui02-read-state).
+        if (latestNewCustomerAt.HasValue)
+            ReopenOnCustomerMessage(conversation, latestNewCustomerAt.Value);
 
         var last = messages.Last();
         conversation.Snippet = last.Text ?? (last.AttachmentsJson is null ? "Tin nhắn" : "Tệp đính kèm");
