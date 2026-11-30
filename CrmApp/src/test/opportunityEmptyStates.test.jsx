@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { OpportunitiesFeature } from '../features/opportunities/OpportunitiesFeature'
 import { opportunityApi } from '../features/opportunities/api/opportunityApi'
 import { useAuthStore } from '../auth/authStore'
+import { readFileSync } from 'node:fs'
 
 describe('CRM-UX-01 opportunity-empty-state-test', () => {
   beforeEach(() => {
@@ -69,6 +70,21 @@ describe('CRM-UX-01 opportunity-empty-state-test', () => {
         expect.objectContaining({ assigneeFilter: 'all' }),
       )
     })
+  })
+
+  it('trạng thái trống nằm ngoài bảng và nhãn cột ẩn khi màn hẹp', async () => {
+    render(
+      <MemoryRouter>
+        <OpportunitiesFeature />
+      </MemoryRouter>,
+    )
+    const empty = await screen.findByTestId('table-empty-state')
+    expect(empty.closest('td')).toBeNull()
+    expect(empty.closest('.crm-opp-table-wrap')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Xem tất cả cơ hội' }).closest('td')).toBeNull()
+    expect(screen.getByTestId('btn-column-settings').querySelector('.crm-opp-col-settings-label')).not.toBeNull()
+    const css = readFileSync('src/features/opportunities/OpportunitiesFeature.css', 'utf8')
+    expect(css).toMatch(/max-width:\s*360px[\s\S]*\.crm-opp-col-settings-label[\s\S]*display:\s*none/)
   })
 
   it('từ khoá loại hết hiện Không tìm thấy và Xoá bộ lọc về mặc định', async () => {

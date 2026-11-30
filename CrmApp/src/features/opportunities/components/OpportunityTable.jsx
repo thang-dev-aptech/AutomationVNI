@@ -154,8 +154,39 @@ export const OpportunityTable = ({
       </div>
 
       {childrenFilters}
+      {!loading && !error && items.length === 0 && (
+        <div className="crm-opp-empty-state" data-testid="table-empty-state">
+          <span className="crm-opp-empty-icon"><Icon name="inbox-empty" size={32} /></span>
+          {emptyKind === 'none' && (
+            <>
+              <p>Chưa có cơ hội nào</p>
+              {!isReadOnly && (
+                <button type="button" className="crm-opp-btn crm-opp-btn--primary" onClick={onOpenCreate}>
+                  Tạo cơ hội
+                </button>
+              )}
+            </>
+          )}
+          {emptyKind === 'unassigned' && (
+            <>
+              <p>Bạn chưa được giao cơ hội nào</p>
+              <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onShowAll}>
+                Xem tất cả cơ hội
+              </button>
+            </>
+          )}
+          {emptyKind === 'filtered' && (
+            <>
+              <p>Không tìm thấy cơ hội phù hợp</p>
+              <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onClearFilters}>
+                Xoá bộ lọc
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {/* Main Table Body */}
-          <div className="crm-opp-table-wrap">
+          {(loading || error || items.length > 0) && <div className="crm-opp-table-wrap">
             <table className="crm-opp-table" data-testid="opportunity-table">
               <thead>
                 <tr>
@@ -195,42 +226,6 @@ export const OpportunityTable = ({
                         >
                           Thử lại
                         </button>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-
-                {!loading && !error && items.length === 0 && (
-                  <tr>
-                    <td colSpan={10} className="crm-opp-table-state-cell">
-                      <div className="crm-opp-empty-state" data-testid="table-empty-state">
-                        <span className="crm-opp-empty-icon"><Icon name="inbox-empty" size={32} /></span>
-                        {emptyKind === 'none' && (
-                          <>
-                            <p>Chưa có cơ hội nào</p>
-                            {!isReadOnly && (
-                              <button type="button" className="crm-opp-btn crm-opp-btn--primary" onClick={onOpenCreate}>
-                                Tạo cơ hội
-                              </button>
-                            )}
-                          </>
-                        )}
-                        {emptyKind === 'unassigned' && (
-                          <>
-                            <p>Bạn chưa được giao cơ hội nào</p>
-                            <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onShowAll}>
-                              Xem tất cả cơ hội
-                            </button>
-                          </>
-                        )}
-                        {emptyKind === 'filtered' && (
-                          <>
-                            <p>Không tìm thấy cơ hội phù hợp</p>
-                            <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onClearFilters}>
-                              Xoá bộ lọc
-                            </button>
-                          </>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -420,7 +415,7 @@ export const OpportunityTable = ({
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
 
           {/* Phân trang dạng "x - y / tổng" */}
           <div className="crm-opp-pagination-bar" data-testid="opportunity-pagination">

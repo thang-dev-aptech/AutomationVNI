@@ -489,6 +489,23 @@
   align-items: center;
   gap: 8px;
   color: var(--crm-text-muted);
+  padding: 32px 16px;
+  max-width: 100%;
+}
+
+@media (max-width: 360px) {
+  .crm-opp-col-settings-label {
+    display: none;
+  }
+
+  .crm-opp-toolbar {
+    padding: 8px;
+  }
+
+  .crm-opp-toolbar-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
 }
 
 .crm-opp-empty-icon {
