@@ -10,17 +10,19 @@ export const InboxFilterBar = ({
   tags = [],
   users = [],
   sources = [],
-  items = [],
   filters = {},
   onChangeFilters,
   onSearchSubmit,
 }) => {
   const [sheetOpen, setSheetOpen] = useState(false)
 
+  const unreadOf = (key) => Number(sources.find((source) => source.key === key)?.unread) || 0
+  const messageUnread = unreadOf('messenger')
+  const commentUnread = unreadOf('facebook')
   const kindCounts = {
-    all: items.length,
-    message: items.filter((item) => item.kind === 1).length,
-    comment: items.filter((item) => item.kind === 2).length,
+    all: messageUnread + commentUnread,
+    message: messageUnread,
+    comment: commentUnread,
   }
 
   const apply = (next) => onChangeFilters && onChangeFilters(next)

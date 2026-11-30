@@ -793,7 +793,6 @@ export const InboxFeature = () => {
           tags={tags}
           users={users}
           sources={sources}
-          items={items}
           filters={filters}
           onChangeFilters={handleChangeFilters}
           onSearchSubmit={() => loadList()}

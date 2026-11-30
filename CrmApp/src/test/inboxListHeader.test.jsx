@@ -26,7 +26,11 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
     vi.spyOn(inboxApi, 'listChannels').mockResolvedValue([{ id: 'ch1', pageName: 'Page VNI' }])
     vi.spyOn(inboxApi, 'listUsers').mockResolvedValue([])
     vi.spyOn(inboxApi, 'listTags').mockResolvedValue([{ id: 'tag-1', name: 'Học phí' }])
-    vi.spyOn(inboxApi, 'getSources').mockResolvedValue([])
+    vi.spyOn(inboxApi, 'getSources').mockResolvedValue([
+      { key: 'messenger', unread: 1 },
+      { key: 'facebook', unread: 0 },
+    ])
+    vi.spyOn(inboxApi, 'markRead').mockResolvedValue({})
     vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [message], total: 1 })
   })
 
@@ -41,6 +45,21 @@ describe('CRM-UX-01 inbox-list-header-test', () => {
     expect(screen.queryByRole('combobox', { name: 'Trang' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('btn-open-filters'))
     expect(screen.getByRole('combobox', { name: 'Trang' })).toBeInTheDocument()
+  })
+
+  it('số tab lấy unread của sources, không đếm item đã tải', async () => {
+    inboxApi.getSources.mockResolvedValue([
+      { key: 'messenger', label: 'Messenger', unread: 3 },
+      { key: 'facebook', label: 'Facebook', unread: 26 },
+    ])
+    inboxApi.filter.mockResolvedValue({ items: [message], total: 1 })
+    render(<MemoryRouter><InboxFeature /></MemoryRouter>)
+    expect(await screen.findByTestId('conv-item-m1')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByTestId('source-kind-count-message')).toHaveTextContent('3')
+      expect(screen.getByTestId('source-kind-count-comment')).toHaveTextContent('26')
+      expect(screen.getByTestId('source-kind-count-all')).toHaveTextContent('29')
+    })
   })
 
   it('hai bộ lọc hiện Bộ lọc (2) và gỡ một chip bỏ tham số đó khỏi inboxApi.filter', async () => {
