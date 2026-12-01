@@ -4,6 +4,7 @@ using Backend.Modules.ApiLog;
 using Backend.Modules.Auth;
 using Backend.Modules.Category;
 using Backend.Modules.ContentCrawl;
+using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.GoogleDrive;
@@ -158,32 +159,10 @@ builder.Services.AddHostedService<AiImageFolderBackfillService>();
 builder.Services.AddScoped<IPublishPipelineService, PublishPipelineService>();
 builder.Services.AddScoped<PublishLogRepository>();
 builder.Services.AddScoped<SocialCommentService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Assignment.CrmAutoAssignService>();
-builder.Services.AddScoped<PageMessageService>();
+builder.Services.AddPageMessaging();
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Tags.CrmTagService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Inbox.CrmInboxService>();
 builder.Services.AddScoped<Backend.Modules.Inbox.InboxSuggestService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
-builder.Services.AddSingleton<Backend.Modules.Crm.Inbox.IInboxSourceRegistry, Backend.Modules.Crm.Inbox.DefaultInboxSourceRegistry>();
-builder.Services.AddScoped<Backend.Modules.Crm.Reminders.CrmReminderService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Audit.CrmAuditService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Opportunities.CrmOpportunityStageService>();
-builder.Services.AddScoped<Backend.Modules.Crm.Opportunities.CrmOpportunityService>();
-builder.Services.Configure<Backend.Modules.Crm.Reminders.CrmReminderWorkerOptions>(
-    builder.Configuration.GetSection("CrmReminderWorker"));
-builder.Services.AddHostedService<Backend.Modules.Crm.Reminders.CrmReminderWorker>();
-builder.Services.Configure<Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorkerOptions>(
-    builder.Configuration.GetSection("CrmScheduledMessageWorker"));
-builder.Services.AddScoped<Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService>();
-builder.Services.AddHostedService<Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorker>();
-builder.Services.AddHttpClient<FacebookPageMessagingProvider>();
-// TẠM THỜI (demo): Messenger giả cho kênh không gắn kết nối Meta. Mặc định tắt (CrmMockMessaging:Enabled).
-builder.Services.Configure<Backend.Modules.Crm.MockMessaging.CrmMockMessagingOptions>(
-    builder.Configuration.GetSection("CrmMockMessaging"));
-builder.Services.AddSingleton<Backend.Modules.Crm.MockMessaging.CrmMockMessagingService>();
-builder.Services.AddHostedService<Backend.Modules.Crm.MockMessaging.CrmMockMessagingWorker>();
+builder.Services.AddCrmModule(builder.Configuration);
 builder.Services.AddScoped<ISocialCommentProvider, FacebookCommentProvider>();
 builder.Services.AddScoped<ISocialCommentProvider, ThreadsCommentProvider>();
 builder.Services.AddHttpClient(nameof(FacebookCommentProvider));
