@@ -1302,3 +1302,18 @@
     max-width: 100%;
   }
 }
+
+/* Thanh tab + nút của bảng: tab bên trái, nút bên phải, cùng chiều cao */
+.crm-opp-tabs-bar .crm-opp-tab {
+  padding: 6px 12px;
+  min-height: 34px;
+}
+
+.crm-opp-toolbar-actions .crm-opp-btn {
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
+.crm-opp-toolbar-actions .crm-opp-btn--primary {
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+}

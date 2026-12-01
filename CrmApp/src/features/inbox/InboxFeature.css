@@ -492,3 +492,30 @@
     display: none !important;
   }
 }
+
+/* Panel bộ lọc nâng cao: các ô chọn xếp dọc, hàng nút tách riêng có khoảng cách */
+.crm-inbox-filter-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md, 8px);
+  background: var(--crm-surface);
+}
+
+.crm-inbox-filter-sheet[hidden] {
+  display: none;
+}
+
+.crm-inbox-filter-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--crm-border);
+}
+
+.crm-inbox-filter-sheet-actions .crm-btn {
+  min-width: 88px;
+}

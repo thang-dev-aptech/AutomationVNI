@@ -74,7 +74,7 @@ export const OpportunityTable = ({
   return (
     <div className="crm-opp-table-container" data-testid="opportunity-table-container">
       {/* Tabs Header */}
-      <div className="crm-opp-tabs-bar">
+      <div className="crm-opp-toolbar crm-opp-tabs-bar">
         <div className="crm-opp-tabs" role="tablist">
           <button
             type="button"

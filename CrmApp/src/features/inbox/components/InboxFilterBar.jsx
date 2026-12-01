@@ -105,7 +105,7 @@ export const InboxFilterBar = ({
         </div>
       )}
 
-      <div hidden={!sheetOpen} role="dialog" aria-label="Bộ lọc hộp thư" data-testid="inbox-filter-sheet">
+      <div hidden={!sheetOpen} className="crm-inbox-filter-sheet" role="dialog" aria-label="Bộ lọc hộp thư" data-testid="inbox-filter-sheet">
           <select
             className="crm-form-input"
             aria-label="Trang"
@@ -157,8 +157,10 @@ export const InboxFilterBar = ({
               <option key={t.id} value={t.id}>{t.name}</option>
             ))}
           </select>
-          <Button type="button" variant="primary" size="sm" onClick={() => setSheetOpen(false)}>Áp dụng</Button>
-          <Button type="button" variant="secondary" size="sm" onClick={clearAdvanced}>Xoá lọc</Button>
+          <div className="crm-inbox-filter-sheet-actions">
+            <Button type="button" variant="ghost" size="sm" onClick={clearAdvanced}>Xoá lọc</Button>
+            <Button type="button" variant="primary" size="sm" onClick={() => setSheetOpen(false)}>Áp dụng</Button>
+          </div>
         </div>
     </div>
   )
