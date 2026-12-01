@@ -1,0 +1,69 @@
+using Backend.Modules.Crm.Assignment;
+using Backend.Modules.PageMessage.Application;
+using Backend.Modules.Crm.Audit;
+using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.MockMessaging;
+using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Opportunities.Application;
+using Backend.Modules.Crm.Opportunities.Infrastructure;
+using Backend.Modules.Crm.Reminders;
+using Backend.Modules.Crm.ScheduledMessages;
+using Backend.Modules.Crm.Tags;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Backend.Modules.Crm;
+
+public static class CrmModuleRegistration
+{
+    /// <summary>
+    /// Đăng ký dịch vụ giả lập tin và gateway Mock. Không đăng ký options hay worker.
+    /// </summary>
+    public static IServiceCollection AddCrmMockMessagingCore(this IServiceCollection services)
+    {
+        services.AddSingleton<CrmMockMessagingService>();
+        services.AddScoped<CrmMockIncomingService>();
+        services.AddScoped<IMessagingGateway, MockMessagingGateway>();
+        services.Replace(ServiceDescriptor.Singleton<IMessagingModePolicy, CrmMockModePolicy>());
+        return services;
+    }
+
+    /// <summary>
+    /// Đăng ký cơ hội và giai đoạn. Host phải cấp CrmCustomerService, IUserContext và AppDbContext.
+    /// </summary>
+    public static IServiceCollection AddCrmOpportunities(this IServiceCollection services)
+    {
+        services.AddScoped<ICrmOpportunityQueries, EfCrmOpportunityQueries>();
+        services.AddScoped<IOpportunitySourceLookup, EfOpportunitySourceLookup>();
+        services.AddScoped<ICustomerIdentityLinker, CrmCustomerIdentityLinker>();
+        services.AddScoped<ICrmOpportunityStore, EfCrmOpportunityStore>();
+        services.AddScoped<CrmOpportunityService>();
+        services.AddScoped<CrmOpportunityStageService>();
+        return services;
+    }
+
+    public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddScoped<CrmAutoAssignService>();
+        services.AddScoped<CrmTagService>();
+        services.AddScoped<CrmInboxService>();
+        services.AddScoped<CrmCustomerService>();
+        services.AddScoped<CrmCustomerCareService>();
+        services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
+        services.AddScoped<CrmReminderService>();
+        services.AddScoped<CrmAuditService>();
+        services.AddCrmOpportunities();
+        services.Configure<CrmReminderWorkerOptions>(configuration.GetSection("CrmReminderWorker"));
+        services.AddHostedService<CrmReminderWorker>();
+        services.Configure<CrmScheduledMessageWorkerOptions>(configuration.GetSection("CrmScheduledMessageWorker"));
+        services.AddScoped<CrmScheduledMessageService>();
+        services.AddHostedService<CrmScheduledMessageWorker>();
+        // TẠM THỜI (demo): Messenger giả cho kênh không gắn kết nối Meta. Mặc định tắt (CrmMockMessaging:Enabled).
+        services.Configure<CrmMockMessagingOptions>(configuration.GetSection("CrmMockMessaging"));
+        services.AddCrmMockMessagingCore();
+        services.AddHostedService<CrmMockMessagingWorker>();
+        return services;
+    }
+}

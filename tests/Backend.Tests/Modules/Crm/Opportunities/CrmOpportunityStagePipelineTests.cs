@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
+using Backend.Modules.Crm;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
@@ -85,8 +86,7 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
                     services.AddScoped<CrmCustomerService>();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmInboxService>();
-                    services.AddScoped<CrmOpportunityService>();
-                    services.AddScoped<CrmOpportunityStageService>();
+                    services.AddCrmOpportunities();
                     services.AddSingleton(Options.Create(new SocialPublishOptions
                     {
                         Facebook = new FacebookPublishOptions
@@ -98,9 +98,7 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
-                    services.AddHttpClient<FacebookPageMessagingProvider>()
-                        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler());
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler()));
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

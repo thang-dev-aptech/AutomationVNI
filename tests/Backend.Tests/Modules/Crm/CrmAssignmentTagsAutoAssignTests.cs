@@ -79,8 +79,7 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerService>();
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
-                    services.AddHttpClient<FacebookPageMessagingProvider>();
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

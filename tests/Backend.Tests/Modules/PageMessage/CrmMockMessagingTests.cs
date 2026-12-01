@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Text;
 using Backend.Data;
+using Backend.Modules.Crm;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.MockMessaging;
@@ -75,10 +76,9 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
             Facebook = new FacebookPublishOptions { GraphBaseUrl = "https://graph.facebook.com", GraphVersion = "v21.0" },
         }));
         var handler = _http;
-        services.AddHttpClient<FacebookPageMessagingProvider>().ConfigurePrimaryHttpMessageHandler(() => handler);
+        services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
         services.AddSingleton(Options.Create(new CrmMockMessagingOptions { Enabled = mockEnabled, AutoReply = true, ReplyDelaySeconds = 0 }));
-        services.AddSingleton<CrmMockMessagingService>();
-        services.AddScoped<PageMessageService>();
+        services.AddCrmMockMessagingCore();
         return services.BuildServiceProvider();
     }
 
@@ -161,7 +161,7 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
         await using var sp = BuildServices(mockEnabled: true);
         await using (var scope = sp.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<PageMessageService>()
+            await scope.ServiceProvider.GetRequiredService<CrmMockIncomingService>()
                 .IngestMockCustomerMessageAsync(convId, "Dạ em đăng ký ạ");
         }
 
@@ -186,13 +186,13 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
         await using (var scope = off.CreateAsyncScope())
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider
-                .GetRequiredService<PageMessageService>().IngestMockCustomerMessageAsync(mockConv, "x"));
+                .GetRequiredService<CrmMockIncomingService>().IngestMockCustomerMessageAsync(mockConv, "x"));
         }
         await using (var on = BuildServices(mockEnabled: true))
         await using (var scope = on.CreateAsyncScope())
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider
-                .GetRequiredService<PageMessageService>().IngestMockCustomerMessageAsync(realConv, "x"));
+                .GetRequiredService<CrmMockIncomingService>().IngestMockCustomerMessageAsync(realConv, "x"));
         }
     }
 

@@ -151,7 +151,7 @@ public class CrmMockMessagingWorker(
     private async Task DeliverAsync(CrmMockIncoming job, CancellationToken ct)
     {
         using var scope = scopeFactory.CreateScope();
-        var service = scope.ServiceProvider.GetRequiredService<PageMessageService>();
+        var service = scope.ServiceProvider.GetRequiredService<CrmMockIncomingService>();
         await service.IngestMockCustomerMessageAsync(job.ConversationId, job.Text, ct);
     }
 }

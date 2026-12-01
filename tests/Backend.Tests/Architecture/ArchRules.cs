@@ -1,0 +1,301 @@
+using System.Reflection;
+using Microsoft.AspNetCore.Mvc;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using NetArchTest.Rules;
+
+namespace Backend.Tests.Architecture;
+
+/// <summary>
+/// Bộ dò ranh giới dùng chung cho production và ArchFixture.
+/// Phân loại theo segment đầu tiên sau namespace gốc.
+/// </summary>
+public static class ArchRules
+{
+    public static readonly string[] ControllerDbContextExceptions =
+        ["Dashboard", "NewsSite", "PageMetrics"];
+
+    public readonly record struct ModulePair(string From, string To)
+    {
+        public override string ToString() => $"{From}→{To}";
+    }
+
+    public sealed record PairCheck(bool Passed, string Message);
+
+    public static IReadOnlyList<string> ControllersUsingAppDbContext(
+        Assembly assembly,
+        string rootNamespace,
+        IReadOnlySet<string> allowedModules)
+    {
+        var result = Types.InAssembly(assembly)
+            .That()
+            .ResideInNamespaceStartingWith(rootNamespace + ".")
+            .And()
+            .Inherit(typeof(ControllerBase))
+            .Should()
+            .NotHaveDependencyOn("Backend.Data.AppDbContext")
+            .GetResult();
+
+        if (result.IsSuccessful)
+            return [];
+
+        return result.FailingTypeNames
+            .Where(name => !allowedModules.Contains(ModuleOf(name, rootNamespace)))
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    public static IReadOnlySet<ModulePair> ModulePairs(Assembly assembly, string rootNamespace)
+    {
+        using var module = ModuleDefinition.ReadModule(
+            assembly.Location,
+            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+
+        var pairs = new HashSet<ModulePair>();
+        foreach (var type in module.GetTypes())
+        {
+            var from = ModuleOf(type.FullName, rootNamespace);
+            if (from.Length == 0)
+                continue;
+            foreach (var reference in TypeReferences(type))
+            {
+                var to = ModuleOf(reference, rootNamespace);
+                if (to.Length == 0 || to == from)
+                    continue;
+                pairs.Add(new ModulePair(from, to));
+            }
+        }
+
+        return pairs;
+    }
+
+    public static int TypeCount(Assembly assembly, string rootNamespace)
+    {
+        using var module = ModuleDefinition.ReadModule(
+            assembly.Location,
+            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+        return module.GetTypes().Count(type => ModuleOf(type.FullName, rootNamespace).Length > 0);
+    }
+
+    private static IEnumerable<string> TypeReferences(TypeDefinition type)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        Collect(type.BaseType, found);
+        if (type.HasInterfaces)
+        {
+            foreach (var iface in type.Interfaces)
+                Collect(iface.InterfaceType, found);
+        }
+
+        if (type.HasFields)
+        {
+            foreach (var field in type.Fields)
+                Collect(field.FieldType, found);
+        }
+
+        if (type.HasProperties)
+        {
+            foreach (var property in type.Properties)
+                Collect(property.PropertyType, found);
+        }
+
+        if (type.HasEvents)
+        {
+            foreach (var evt in type.Events)
+                Collect(evt.EventType, found);
+        }
+
+        if (type.HasCustomAttributes)
+            CollectAttributes(type.CustomAttributes, found);
+
+        if (type.HasMethods)
+        {
+            foreach (var method in type.Methods)
+                CollectMethod(method, found);
+        }
+
+        return found;
+    }
+
+    private static void CollectMethod(MethodDefinition method, HashSet<string> found)
+    {
+        Collect(method.ReturnType, found);
+        if (method.HasParameters)
+        {
+            foreach (var parameter in method.Parameters)
+                Collect(parameter.ParameterType, found);
+        }
+
+        if (method.HasCustomAttributes)
+            CollectAttributes(method.CustomAttributes, found);
+
+        if (!method.HasBody)
+            return;
+
+        foreach (var variable in method.Body.Variables)
+            Collect(variable.VariableType, found);
+        foreach (var handler in method.Body.ExceptionHandlers)
+            Collect(handler.CatchType, found);
+        foreach (var instruction in method.Body.Instructions)
+        {
+            switch (instruction.Operand)
+            {
+                case TypeReference typeReference:
+                    Collect(typeReference, found);
+                    break;
+                case MemberReference member:
+                    Collect(member.DeclaringType, found);
+                    if (member is MethodReference called)
+                    {
+                        Collect(called.ReturnType, found);
+                        foreach (var parameter in called.Parameters)
+                            Collect(parameter.ParameterType, found);
+                    }
+                    else if (member is FieldReference field)
+                    {
+                        Collect(field.FieldType, found);
+                    }
+
+                    break;
+                case VariableDefinition variable:
+                    Collect(variable.VariableType, found);
+                    break;
+                case ParameterDefinition parameter:
+                    Collect(parameter.ParameterType, found);
+                    break;
+            }
+        }
+    }
+
+    private static void CollectAttributes(IEnumerable<CustomAttribute> attributes, HashSet<string> found)
+    {
+        foreach (var attribute in attributes)
+        {
+            Collect(attribute.AttributeType, found);
+            if (!attribute.HasConstructorArguments)
+                continue;
+            foreach (var argument in attribute.ConstructorArguments)
+            {
+                if (argument.Value is TypeReference typeReference)
+                    Collect(typeReference, found);
+            }
+        }
+    }
+
+    private static void Collect(TypeReference? type, HashSet<string> found)
+    {
+        if (type is null)
+            return;
+        switch (type)
+        {
+            case GenericInstanceType generic:
+                Collect(generic.ElementType, found);
+                foreach (var argument in generic.GenericArguments)
+                    Collect(argument, found);
+                return;
+            case ByReferenceType byRef:
+                Collect(byRef.ElementType, found);
+                return;
+            case ArrayType array:
+                Collect(array.ElementType, found);
+                return;
+            case PointerType pointer:
+                Collect(pointer.ElementType, found);
+                return;
+            case RequiredModifierType required:
+                Collect(required.ElementType, found);
+                return;
+            case OptionalModifierType optional:
+                Collect(optional.ElementType, found);
+                return;
+        }
+
+        if (!string.IsNullOrEmpty(type.FullName))
+            found.Add(type.FullName);
+    }
+
+    public static PairCheck CheckPairs(
+        IReadOnlyCollection<ModulePair> actual,
+        IReadOnlySet<string> baseline)
+    {
+        var extras = actual
+            .Select(pair => pair.ToString())
+            .Where(pair => !baseline.Contains(pair))
+            .OrderBy(pair => pair, StringComparer.Ordinal)
+            .ToList();
+        if (extras.Count == 0)
+            return new PairCheck(true, "");
+        return new PairCheck(false, string.Join(Environment.NewLine, extras));
+    }
+
+    public static readonly string[] PageMessageApplicationForbidden =
+    [
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.AspNetCore",
+        "System.Net.Http",
+        "Backend.Data",
+        "Backend.Modules.Crm",
+    ];
+
+    public static int TypeCountInNamespace(Assembly assembly, string namespaceName)
+    {
+        using var module = ModuleDefinition.ReadModule(
+            assembly.Location,
+            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+        return module.GetTypes().Count(type => InNamespace(type.FullName, namespaceName));
+    }
+
+    public static IReadOnlyList<string> ApplicationLayerViolations(
+        Assembly assembly,
+        string applicationNamespace,
+        IReadOnlyList<string> forbiddenPrefixes)
+    {
+        using var module = ModuleDefinition.ReadModule(
+            assembly.Location,
+            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+
+        var hits = new List<string>();
+        foreach (var type in module.GetTypes())
+        {
+            if (!InNamespace(type.FullName, applicationNamespace))
+                continue;
+
+            foreach (var reference in TypeReferences(type))
+            {
+                if (!forbiddenPrefixes.Any(prefix => MatchesPrefix(reference, prefix)))
+                    continue;
+                hits.Add(type.Name);
+                break;
+            }
+        }
+
+        return hits;
+    }
+
+    private static bool InNamespace(string fullName, string namespaceName)
+    {
+        var name = fullName.Replace('/', '.');
+        return name == namespaceName
+            || name.StartsWith(namespaceName + ".", StringComparison.Ordinal)
+            || name.StartsWith(namespaceName + "+", StringComparison.Ordinal);
+    }
+
+    private static bool MatchesPrefix(string fullName, string prefix)
+    {
+        var name = fullName.Replace('/', '.');
+        return name == prefix
+            || name.StartsWith(prefix + ".", StringComparison.Ordinal)
+            || name.StartsWith(prefix + "+", StringComparison.Ordinal);
+    }
+
+    public static string ModuleOf(string fullName, string rootNamespace)
+    {
+        var prefix = rootNamespace + ".";
+        var name = fullName.Replace('/', '.');
+        if (!name.StartsWith(prefix, StringComparison.Ordinal))
+            return "";
+        var rest = name[prefix.Length..];
+        var dot = rest.IndexOf('.');
+        return dot < 0 ? rest : rest[..dot];
+    }
+}

@@ -1,4 +1,3 @@
-using Backend.Modules.PageMessage;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,7 +16,7 @@ public class CrmMockIncomingRequest
 [Authorize]
 public class CrmMockMessagingController(
     CrmMockMessagingService mock,
-    PageMessageService messages) : ControllerBase
+    CrmMockIncomingService incoming) : ControllerBase
 {
     [HttpGet("status")]
     [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
@@ -33,7 +32,7 @@ public class CrmMockMessagingController(
         try
         {
             return Ok(ApiResponse.Ok(
-                await messages.IngestMockCustomerMessageAsync(id, request?.Text, ct),
+                await incoming.IngestMockCustomerMessageAsync(id, request?.Text, ct),
                 "Đã tạo tin khách giả"));
         }
         catch (KeyNotFoundException ex)

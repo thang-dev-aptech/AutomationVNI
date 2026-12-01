@@ -92,8 +92,7 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
-                    services.AddHttpClient<FacebookPageMessagingProvider>();
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging();
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

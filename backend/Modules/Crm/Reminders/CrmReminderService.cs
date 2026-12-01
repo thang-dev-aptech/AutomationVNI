@@ -1,6 +1,6 @@
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
-using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Modules.Notification;
 using Backend.Shared;
 using Backend.Shared.Repositories;
@@ -24,7 +24,7 @@ public class CrmReminderService(
         var title = (request.Title ?? "").Trim();
         if (string.IsNullOrWhiteSpace(title))
             throw new InvalidOperationException("Tiêu đề nhắc việc bắt buộc");
-        await CrmOpportunityService.EnsureLinkableAsync(db, request.CrmOpportunityId, request.CrmCustomerId, ct);
+        await CrmOpportunityLinks.EnsureLinkableAsync(db, request.CrmOpportunityId, request.CrmCustomerId, ct);
 
         var entity = new CrmCustomerReminderModel
         {
@@ -38,7 +38,7 @@ public class CrmReminderService(
             CreatedBy = userContext.GetCurrentUserName()
         };
         db.CrmCustomerReminders.Add(entity);
-        await CrmOpportunityService.TouchActivityAsync(db, entity.CrmOpportunityId, ct);
+        await CrmOpportunityLinks.TouchActivityAsync(db, entity.CrmOpportunityId, ct);
         await db.SaveChangesAsync(ct);
         await customers.AddLogAsync(entity.CrmCustomerId, "CreateReminder", entity.Id.ToString(), ct);
         return await ToResponseAsync(entity, ct);
@@ -75,7 +75,7 @@ public class CrmReminderService(
         entity.CompletedAtUtc = DateTime.UtcNow;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await CrmOpportunityService.TouchActivityAsync(db, entity.CrmOpportunityId, ct);
+        await CrmOpportunityLinks.TouchActivityAsync(db, entity.CrmOpportunityId, ct);
         await db.SaveChangesAsync(ct);
         await customers.AddLogAsync(entity.CrmCustomerId, "CompleteReminder", id.ToString(), ct);
     }

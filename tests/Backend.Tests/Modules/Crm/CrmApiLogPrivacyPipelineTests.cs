@@ -94,8 +94,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
-                    services.AddHttpClient<FacebookPageMessagingProvider>();
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging();
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)

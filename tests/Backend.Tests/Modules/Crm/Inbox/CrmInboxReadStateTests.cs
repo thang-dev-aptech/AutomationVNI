@@ -99,9 +99,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
-                    services.AddHttpClient<FacebookPageMessagingProvider>()
-                        .ConfigurePrimaryHttpMessageHandler(() => handler);
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

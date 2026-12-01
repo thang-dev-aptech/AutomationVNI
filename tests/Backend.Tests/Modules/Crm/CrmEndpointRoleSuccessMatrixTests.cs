@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
+using Backend.Modules.Crm;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
@@ -101,19 +102,17 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<CrmAuditService>();
-                    services.AddScoped<CrmOpportunityService>();
-                    services.AddScoped<CrmOpportunityStageService>();
+                    services.AddCrmOpportunities();
                     services.AddScoped<CrmScheduledMessageService>();
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
-                    services.AddHttpClient<FacebookPageMessagingProvider>();
+                    services.AddPageMessaging();
                     // Kênh seed không gắn kết nối Meta → mock áp dụng; tắt tự trả lời để không có việc nền.
                     services.AddSingleton(Options.Create(new CrmMockMessagingOptions { Enabled = true, AutoReply = false }));
-                    services.AddSingleton<CrmMockMessagingService>();
-                    services.AddScoped<PageMessageService>();
+                    services.AddCrmMockMessagingCore();
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });

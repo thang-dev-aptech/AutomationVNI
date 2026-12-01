@@ -88,8 +88,7 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerService>();
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
-                    services.AddHttpClient<FacebookPageMessagingProvider>();
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging();
                     services.AddScoped<SocialCommentService>();
                     services.AddSingleton<Backend.Shared.SocialComment.ISocialCommentProvider, StubFacebookCommentProvider>();
                     services.AddSingleton(Options.Create(new Backend.Shared.Meta.MetaOAuthOptions()));
