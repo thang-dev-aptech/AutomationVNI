@@ -9,6 +9,7 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
@@ -109,6 +110,9 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
                     services.AddHttpClient<FacebookPageMessagingProvider>();
+                    // Kênh seed không gắn kết nối Meta → mock áp dụng; tắt tự trả lời để không có việc nền.
+                    services.AddSingleton(Options.Create(new CrmMockMessagingOptions { Enabled = true, AutoReply = false }));
+                    services.AddSingleton<CrmMockMessagingService>();
                     services.AddScoped<PageMessageService>();
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
@@ -313,6 +317,10 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
             await AdminDataAsync(HttpMethod.Post, $"api/CrmTag/{tag}/attach", body);
             return new Call($"api/CrmTag/{tag}/detach", Json(body));
         },
+
+        ["GET api/CrmMockMessaging/status"] = () => Url("api/CrmMockMessaging/status"),
+        ["POST api/CrmMockMessaging/conversations/{id:guid}/incoming"] = async () =>
+            new Call($"api/CrmMockMessaging/conversations/{await SeedConversationAsync()}/incoming", Json(new { text = "khách giả" })),
 
         ["GET api/Users"] = () => Url("api/Users"),
     };
