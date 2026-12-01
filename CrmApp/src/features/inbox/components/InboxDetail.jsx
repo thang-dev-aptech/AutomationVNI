@@ -919,7 +919,7 @@ const InboxDetailBody = ({
                 <Button
                   type="submit"
                   variant={narrow ? 'accent' : 'primary'}
-                  size="md"
+                  size={narrow ? 'lg' : 'md'}
                   isLoading={sending}
                   disabled={!canSend || sending}
                   icon={<Icon name="send" size={16} />}

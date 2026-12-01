@@ -138,10 +138,11 @@ input, select, textarea {
   background: #94a3b8;
 }
 
-/* Tên kênh (Fanpage) dùng đúng sắc cam của nút "Đăng ký tư vấn" bên vni-website
-   (--color-cta-orange #F56400, cũng là màu chữ header của website). */
+/* Tên kênh (Fanpage): cùng họ cam với nút "Đăng ký tư vấn" bên vni-website (#F56400) nhưng
+   đậm hơn để chữ 13px đạt ≥4.5:1 trên mọi nền của CRM (trắng 5.72, #F5F7FB 5.33, #EAF2FB 5.06).
+   #F56400 chỉ đạt 3.13 trên nền trắng nên không dùng làm màu chữ. */
 :root {
-  --crm-channel-name: #F56400;
+  --crm-channel-name: #A84B05;
 }
 
 .crm-channel-name {
