@@ -5,6 +5,8 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Opportunities.Application;
+using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
@@ -33,6 +35,7 @@ public static class CrmModuleRegistration
     /// </summary>
     public static IServiceCollection AddCrmOpportunities(this IServiceCollection services)
     {
+        services.AddScoped<ICrmOpportunityQueries, EfCrmOpportunityQueries>();
         services.AddScoped<CrmOpportunityService>();
         services.AddScoped<CrmOpportunityStageService>();
         return services;
