@@ -108,9 +108,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
                     }));
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
-                    services.AddHttpClient<FacebookPageMessagingProvider>()
-                        .ConfigurePrimaryHttpMessageHandler(() => graph);
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => graph));
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

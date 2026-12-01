@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
+using Backend.Modules.Crm;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Reminders;
@@ -76,7 +77,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<NotificationService>();
-                    services.AddScoped<CrmOpportunityService>();
+                    services.AddCrmOpportunities();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Text;
 using Backend.Data;
+using Backend.Modules.Crm;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.MockMessaging;
@@ -75,10 +76,9 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
             Facebook = new FacebookPublishOptions { GraphBaseUrl = "https://graph.facebook.com", GraphVersion = "v21.0" },
         }));
         var handler = _http;
-        services.AddHttpClient<FacebookPageMessagingProvider>().ConfigurePrimaryHttpMessageHandler(() => handler);
+        services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
         services.AddSingleton(Options.Create(new CrmMockMessagingOptions { Enabled = mockEnabled, AutoReply = true, ReplyDelaySeconds = 0 }));
-        services.AddSingleton<CrmMockMessagingService>();
-        services.AddScoped<PageMessageService>();
+        services.AddCrmMockMessagingCore();
         return services.BuildServiceProvider();
     }
 

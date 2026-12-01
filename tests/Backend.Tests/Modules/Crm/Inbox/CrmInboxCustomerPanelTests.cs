@@ -122,9 +122,7 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
-                    services.AddHttpClient<FacebookPageMessagingProvider>()
-                        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler());
-                    services.AddScoped<PageMessageService>();
+                    services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler()));
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
