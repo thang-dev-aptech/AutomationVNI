@@ -188,6 +188,21 @@ export const OpportunitiesFeature = () => {
     }
   }, [isPipelineView, activeTab, assignee, stage, keyword, source])
 
+  // Thống kê và số trên tab là bức tranh tổng của phạm vi "Tất cả" (chưa lưu trữ, mọi trạng thái):
+  // theo phụ trách/giai đoạn/từ khoá/nguồn nhưng KHÔNG theo tab — bấm "Đang mở" chỉ lọc bảng,
+  // không làm Thắng/Doanh thu/số "Tất cả" về 0 (người dùng báo lỗi 2026-12-01).
+  const statsSnapshot = useMemo(
+    () => ({
+      assigneeFilter: assignee || 'mine',
+      stageId: stage || null,
+      keyword: keyword || null,
+      source: source || null,
+      status: null,
+      isArchived: false,
+    }),
+    [assignee, stage, keyword, source],
+  )
+
   // Generation counter: response của lần tải cũ (đã đổi bộ lọc/tab/view) bị bỏ qua.
   const statsGeneration = useRef(0)
   const tableGeneration = useRef(0)
@@ -206,7 +221,7 @@ export const OpportunitiesFeature = () => {
         isArchived: false,
       })
       if (generation !== statsGeneration.current) return
-      const data = await opportunityApi.stats(filterSnapshot)
+      const data = await opportunityApi.stats(statsSnapshot)
       if (generation !== statsGeneration.current) return
       setStats(data)
       setSystemTotal(Number(overall?.total) || 0)
@@ -215,7 +230,7 @@ export const OpportunitiesFeature = () => {
     } finally {
       if (generation === statsGeneration.current) setStatsLoading(false)
     }
-  }, [filterSnapshot])
+  }, [statsSnapshot])
 
   // Load opportunities table items
   const fetchOpportunities = useCallback(async () => {
