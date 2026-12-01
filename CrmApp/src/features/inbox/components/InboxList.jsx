@@ -4,7 +4,7 @@ import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import SourceBadge from './SourceBadge'
 import Icon from '../../../shared/components/Icon'
 import Button from '../../../shared/components/Button'
-import { readableTextColor } from '../../../shared/utils/color'
+import { whiteTextBackground } from '../../../shared/utils/color'
 
 const STATUS_CONFIG = {
   1: { label: 'Mới', variant: 'danger' },
@@ -146,8 +146,8 @@ export const InboxList = ({
                         className="crm-conv-tag"
                         style={{
                           fontSize: '11px',
-                          color: readableTextColor(t.color || '#607D8B'),
-                          backgroundColor: t.color || '#607D8B',
+                          color: '#FFFFFF',
+                          backgroundColor: whiteTextBackground(t.color || '#607D8B'),
                           padding: '1px 5px',
                           borderRadius: '4px',
                           fontWeight: 600,
@@ -160,9 +160,20 @@ export const InboxList = ({
                       <span data-testid={`conv-tag-more-${item.id}`}>+{item.tags.length - 2}</span>
                     )}
                     {item.unreadCount > 0 && (
-                      <span data-testid={`conv-unread-${item.id}`} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
-                        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: '#C2410C' }} />
-                        <span style={{ color: 'var(--crm-danger)' }}>{item.unreadCount}</span>
+                      <span
+                        data-testid={`conv-unread-${item.id}`}
+                        aria-label={`${item.unreadCount} tin chưa đọc`}
+                        style={{
+                          marginLeft: 'auto',
+                          backgroundColor: 'var(--crm-danger)',
+                          color: '#ffffff',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          padding: '1px 6px',
+                          borderRadius: '10px',
+                        }}
+                      >
+                        {item.unreadCount}
                       </span>
                     )}
                   </div>

@@ -705,29 +705,24 @@ describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Cust
     const lastArg = (spy) => spy.mock.calls[spy.mock.calls.length - 1][0]
     const withoutPaging = ({ index, size, ...rest }) => rest // eslint-disable-line no-unused-vars
 
-    it('stats và filter nhận cùng status/isArchived/stage/keyword/source/assignee theo từng tab', async () => {
+    it('bảng lọc theo tab; thống kê và số trên tab luôn là phạm vi Tất cả với cùng stage/keyword/source/assignee', async () => {
       renderAt('/tasks?stage=stg-2&keyword=abc&source=2&assignee=u-1')
       expect(await screen.findByTestId('opportunity-table')).toBeInTheDocument()
 
+      const shared = { stageId: 'stg-2', keyword: 'abc', source: 2, assigneeFilter: 'u-1' }
       const expectScope = async (status, isArchived) => {
         await waitFor(() => {
-          const expected = expect.objectContaining({
-            status,
-            isArchived,
-            stageId: 'stg-2',
-            keyword: 'abc',
-            source: 2,
-            assigneeFilter: 'u-1',
-          })
-          expect(opportunityApi.filter).toHaveBeenLastCalledWith(expected)
-          expect(opportunityApi.stats).toHaveBeenLastCalledWith(expected)
+          expect(opportunityApi.filter).toHaveBeenLastCalledWith(
+            expect.objectContaining({ ...shared, status, isArchived }),
+          )
+          expect(opportunityApi.stats).toHaveBeenLastCalledWith(
+            expect.objectContaining({ ...shared, status: null, isArchived: false }),
+          )
         })
-        expect(withoutPaging(lastArg(opportunityApi.stats))).toEqual(
-          withoutPaging(lastArg(opportunityApi.filter))
-        )
       }
 
       await expectScope(null, false) // Tất cả
+      const statsCalls = opportunityApi.stats.mock.calls.length
 
       fireEvent.click(screen.getByTestId('tab-open'))
       await expectScope(1, false)
@@ -737,6 +732,8 @@ describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Cust
 
       fireEvent.click(screen.getByTestId('tab-all'))
       await expectScope(null, false)
+      // Đổi tab không tải lại thống kê.
+      expect(opportunityApi.stats.mock.calls.length).toBe(statsCalls)
     })
 
     it('đổi bộ lọc nhanh: response cũ của bảng và thống kê bị bỏ qua', async () => {
@@ -749,21 +746,25 @@ describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Cust
             })
           : Promise.resolve({ items: createMockOpportunities(2), total: 2, index: 1, size: 20 })
       )
+      // Thống kê không theo tab nên lượt cũ được tạo bằng bộ lọc phụ trách (u-1), rồi gỡ chip.
       opportunityApi.stats.mockImplementation((req) =>
-        req.isArchived
+        req.assigneeFilter === 'u-1'
           ? new Promise((resolve) => {
               resolveStaleStats = resolve
             })
           : Promise.resolve(mockStats)
       )
 
-      renderAt('/tasks')
+      renderAt('/tasks?assignee=u-1')
       expect(await screen.findByTestId('opp-row-opp-1')).toBeInTheDocument()
+      await waitFor(() => expect(resolveStaleStats).toBeTypeOf('function'))
 
       fireEvent.click(screen.getByTestId('tab-archived'))
       await waitFor(() => expect(resolveStaleFilter).toBeTypeOf('function'))
       fireEvent.click(screen.getByTestId('tab-all'))
       expect(await screen.findByTestId('opp-row-opp-1')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Gỡ phụ trách' }))
+      await waitFor(() => expect(screen.getByTestId('stat-total-val')).toHaveTextContent('10'))
 
       await act(async () => {
         resolveStaleFilter({

@@ -200,21 +200,23 @@ describe('Requirement d39fd882, AC c13c971d — Nền tảng Icon lucide-react t
   })
 
   describe('AC c13c971d (d) — SourceBadge và PlatformLogo vẫn render logo thương hiệu SVG riêng', () => {
-    it('PlatformLogo render logo thương hiệu riêng bằng SVG nội bộ, không phụ thuộc lucide-react', () => {
+    it('PlatformLogo render logo chính thức của hãng, không phụ thuộc lucide-react', () => {
       const { container: cMessenger, unmount: u1 } = render(<PlatformLogo name="messenger" />)
-      const svgMessenger = cMessenger.querySelector('svg')
+      const svgMessenger = cMessenger.querySelector('[data-testid^="platform-logo-"]')
       expect(svgMessenger).toHaveAttribute('data-testid', 'platform-logo-messenger')
-      expect(svgMessenger.querySelector('linearGradient')).not.toBeNull()
+      // Logo chính thức của hãng (file trong src/assets/platforms), không vẽ lại.
+      expect(svgMessenger.tagName).toBe('IMG')
+      expect(svgMessenger.getAttribute('src')).toMatch(/messenger\.svg|^data:image\/svg\+xml/)
       u1()
 
       const { container: cFacebook, unmount: u2 } = render(<PlatformLogo name="facebook" />)
-      const svgFacebook = cFacebook.querySelector('svg')
+      const svgFacebook = cFacebook.querySelector('[data-testid^="platform-logo-"]')
       expect(svgFacebook).toHaveAttribute('data-testid', 'platform-logo-facebook')
-      expect(svgFacebook.querySelector('circle')).toHaveAttribute('fill', '#1877F2')
+      expect(svgFacebook.tagName).toBe('IMG')
       u2()
 
       const { container: cInstagram, unmount: u3 } = render(<PlatformLogo name="instagram" />)
-      const svgInstagram = cInstagram.querySelector('svg')
+      const svgInstagram = cInstagram.querySelector('[data-testid^="platform-logo-"]')
       expect(svgInstagram).toHaveAttribute('data-testid', 'platform-logo-instagram')
       u3()
     })
@@ -236,7 +238,7 @@ describe('Requirement d39fd882, AC c13c971d — Nền tảng Icon lucide-react t
     it('SourceBadge render logo thương hiệu qua PlatformLogo', () => {
       const item = { channelType: 1 } // Facebook
       const { container } = render(<SourceBadge item={item} />)
-      const svg = container.querySelector('svg')
+      const svg = container.querySelector('[data-testid^="platform-logo-"]')
       expect(svg).toHaveAttribute('data-testid', 'platform-logo-facebook')
     })
   })

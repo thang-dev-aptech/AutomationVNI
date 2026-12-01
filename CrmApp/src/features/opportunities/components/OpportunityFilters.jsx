@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import Icon from '../../../shared/components/Icon'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 export const OpportunityFilters = ({
   filters,
@@ -60,7 +61,7 @@ export const OpportunityFilters = ({
       {/* Stage Dropdown */}
       <div className="crm-opp-filter-item">
         <label className="crm-opp-filter-lbl" htmlFor="opp-stage-select">Giai đoạn</label>
-        <select
+        <SearchableSelect
           id="opp-stage-select"
           className="crm-opp-select"
           value={filters.stageId || filters.stage || ''}
@@ -73,13 +74,13 @@ export const OpportunityFilters = ({
               {st.name}
             </option>
           ))}
-        </select>
+        </SearchableSelect>
       </div>
 
       {/* Assignee Filter */}
       <div className="crm-opp-filter-item">
         <label className="crm-opp-filter-lbl" htmlFor="opp-assignee-select">Phụ trách</label>
-        <select
+        <SearchableSelect
           id="opp-assignee-select"
           className="crm-opp-select"
           value={filters.assignee || 'mine'}
@@ -98,13 +99,13 @@ export const OpportunityFilters = ({
               ))}
             </optgroup>
           )}
-        </select>
+        </SearchableSelect>
       </div>
 
       {/* Source Filter */}
       <div className="crm-opp-filter-item">
         <label className="crm-opp-filter-lbl" htmlFor="opp-source-select">Nguồn</label>
-        <select
+        <SearchableSelect
           id="opp-source-select"
           className="crm-opp-select"
           value={filters.source || ''}
@@ -115,7 +116,7 @@ export const OpportunityFilters = ({
           <option value="1">Thủ công</option>
           <option value="2">Tin nhắn</option>
           <option value="3">Bình luận</option>
-        </select>
+        </SearchableSelect>
       </div>
 
       {/* Reset button */}

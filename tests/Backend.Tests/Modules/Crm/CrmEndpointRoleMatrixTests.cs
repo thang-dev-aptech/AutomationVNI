@@ -100,6 +100,9 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("PUT", "api/CrmOpportunityStage/{id:guid}", Manage),
         ("DELETE", "api/CrmOpportunityStage/{id:guid}", Manage),
         ("POST", "api/CrmOpportunityStage/reorder", Manage),
+        // TẠM THỜI (demo): Messenger giả.
+        ("GET", "api/CrmMockMessaging/status", Read),
+        ("POST", "api/CrmMockMessaging/conversations/{id:guid}/incoming", Care),
 
         ("GET", "api/CrmReminder/buckets", Read),
         ("GET", "api/CrmReminder/by-customer/{customerId:guid}", Read),

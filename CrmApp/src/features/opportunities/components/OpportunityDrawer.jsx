@@ -6,6 +6,7 @@ import { formatCurrencyVnd } from './OpportunityStatsBar'
 import { SourceBadge } from '../../inbox/components/SourceBadge'
 import Icon from '../../../shared/components/Icon'
 import './OpportunityDrawer.css'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 export const OpportunityDrawer = ({
   opportunityId,
@@ -212,7 +213,7 @@ export const OpportunityDrawer = ({
                               id: data.id,
                             }}
                           />
-                          <span>{data.channelName || 'Mạng xã hội'}</span>
+                          <span className="crm-channel-name">{data.channelName || 'Mạng xã hội'}</span>
                           {(data.pageConversationId || data.socialCommentId) && (
                             <Link
                               to={`/inbox?kind=${data.source === 2 ? 'message' : 'comment'}&id=${data.pageConversationId || data.socialCommentId}`}
@@ -292,7 +293,7 @@ export const OpportunityDrawer = ({
 
                 {!isReadOnly && addingWatcher && (
                   <div className="crm-opp-add-watcher-box">
-                    <select
+                    <SearchableSelect
                       className="crm-opp-select crm-opp-select--sm"
                       value={selectedWatcherId}
                       onChange={(e) => setSelectedWatcherId(e.target.value)}
@@ -306,7 +307,7 @@ export const OpportunityDrawer = ({
                             {u.displayName || u.userName}
                           </option>
                         ))}
-                    </select>
+                    </SearchableSelect>
                     <button
                       type="button"
                       className="crm-opp-btn crm-opp-btn--primary crm-opp-btn--sm"

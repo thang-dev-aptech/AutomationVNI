@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import Icon from '../../../shared/components/Icon'
 import Button from '../../../shared/components/Button'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 const STATUS_LABELS = { 1: 'Mới', 2: 'Đang xử lý', 3: 'Đã trả lời', 4: 'Bỏ qua' }
 
@@ -26,7 +27,7 @@ export const InboxFilterBar = ({
     const tag = tags.find((item) => item.id === filters.tagId)
     advanced.push({ key: 'tagId', label: tag?.name || 'Tag' })
   }
-  if (filters.source) advanced.push({ key: 'source', label: filters.source })
+  // Nguồn (Messenger/Facebook…) đã hiện ở cột logo bên trái nên không lặp lại thành chip.
   if (filters.assignedFilter && filters.assignedFilter !== 'all' && filters.assignedFilter !== 'mine') {
     const user = users.find((item) => item.id === filters.assignedFilter)
     advanced.push({ key: 'assignedFilter', label: user?.displayName || user?.userName || 'Phụ trách' })
@@ -43,7 +44,6 @@ export const InboxFilterBar = ({
       socialChannelId: null,
       status: null,
       tagId: null,
-      source: null,
       assignedFilter: filters.assignedFilter === 'mine' ? 'mine' : 'all',
     })
     setSheetOpen(false)
@@ -105,8 +105,8 @@ export const InboxFilterBar = ({
         </div>
       )}
 
-      <div hidden={!sheetOpen} role="dialog" aria-label="Bộ lọc hộp thư" data-testid="inbox-filter-sheet">
-          <select
+      <div hidden={!sheetOpen} className="crm-inbox-filter-sheet" role="dialog" aria-label="Bộ lọc hộp thư" data-testid="inbox-filter-sheet">
+          <SearchableSelect
             className="crm-form-input"
             aria-label="Trang"
             value={filters.socialChannelId || ''}
@@ -117,8 +117,8 @@ export const InboxFilterBar = ({
             {channels.map((ch) => (
               <option key={ch.id} value={ch.id}>{ch.pageName || ch.name}</option>
             ))}
-          </select>
-          <select
+          </SearchableSelect>
+          <SearchableSelect
             className="crm-form-input"
             aria-label="Trạng thái"
             value={filters.status ?? ''}
@@ -130,8 +130,8 @@ export const InboxFilterBar = ({
             <option value="2">Đang xử lý</option>
             <option value="3">Đã trả lời</option>
             <option value="4">Bỏ qua</option>
-          </select>
-          <select
+          </SearchableSelect>
+          <SearchableSelect
             className="crm-form-input"
             aria-label="Phụ trách"
             value={filters.assignedFilter || 'all'}
@@ -144,8 +144,8 @@ export const InboxFilterBar = ({
             {users.map((u) => (
               <option key={u.id} value={u.id}>{u.displayName || u.userName}</option>
             ))}
-          </select>
-          <select
+          </SearchableSelect>
+          <SearchableSelect
             className="crm-form-input"
             aria-label="Tag"
             value={filters.tagId || ''}
@@ -156,9 +156,11 @@ export const InboxFilterBar = ({
             {tags.map((t) => (
               <option key={t.id} value={t.id}>{t.name}</option>
             ))}
-          </select>
-          <Button type="button" variant="primary" size="sm" onClick={() => setSheetOpen(false)}>Áp dụng</Button>
-          <Button type="button" variant="secondary" size="sm" onClick={clearAdvanced}>Xoá lọc</Button>
+          </SearchableSelect>
+          <div className="crm-inbox-filter-sheet-actions">
+            <Button type="button" variant="ghost" size="sm" onClick={clearAdvanced}>Xoá lọc</Button>
+            <Button type="button" variant="primary" size="sm" onClick={() => setSheetOpen(false)}>Áp dụng</Button>
+          </div>
         </div>
     </div>
   )

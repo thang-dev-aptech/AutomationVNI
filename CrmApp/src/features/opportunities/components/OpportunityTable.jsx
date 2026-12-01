@@ -5,6 +5,7 @@ import { ActionMenu } from '../../../shared/components/ActionMenu'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { formatCurrencyVnd } from './OpportunityStatsBar'
 import Icon from '../../../shared/components/Icon'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 export const OpportunityTable = ({
   items = [],
@@ -74,7 +75,7 @@ export const OpportunityTable = ({
   return (
     <div className="crm-opp-table-container" data-testid="opportunity-table-container">
       {/* Tabs Header */}
-      <div className="crm-opp-tabs-bar">
+      <div className="crm-opp-toolbar crm-opp-tabs-bar">
         <div className="crm-opp-tabs" role="tablist">
           <button
             type="button"
@@ -142,11 +143,6 @@ export const OpportunityTable = ({
             data-testid="btn-toggle-filters"
           >
             <Icon name="search" size={16} /> Lọc{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-            {activeFilterCount > 0 && (
-              <span className="crm-opp-filter-badge" data-testid="active-filter-badge">
-                {activeFilterCount}
-              </span>
-            )}
           </button>
 
           {childrenHeaderRight}
@@ -287,7 +283,7 @@ export const OpportunityTable = ({
                                 id: opp.id,
                               }}
                             />
-                            <span>{opp.channelName || 'Kênh'}</span>
+                            <span className="crm-channel-name">{opp.channelName || 'Kênh'}</span>
                           </span>
                         ) : (
                           <span className="crm-opp-source-tag"><Icon name="pencil" size={12} /> Thủ công</span>
@@ -479,7 +475,7 @@ export const OpportunityTable = ({
                 <label className="crm-opp-form-label" htmlFor="move-stage-select">
                   Chọn giai đoạn đích
                 </label>
-                <select
+                <SearchableSelect
                   id="move-stage-select"
                   className="crm-opp-form-control"
                   value={targetStageId}
@@ -491,7 +487,7 @@ export const OpportunityTable = ({
                       {st.name} ({st.kind === 2 ? 'Won' : st.kind === 3 ? 'Lost' : 'Open'})
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </div>
 
               {/* Nếu chọn giai đoạn Lost, bắt buộc nhập LostReason */}

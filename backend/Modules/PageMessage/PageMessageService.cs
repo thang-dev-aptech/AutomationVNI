@@ -2,6 +2,7 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.Users;
@@ -22,7 +23,8 @@ public class PageMessageService(
     CrmAutoAssignService autoAssignService,
     CrmCustomerService customerService,
     IOptions<SocialPublishOptions> publishOptions,
-    ILogger<PageMessageService> logger)
+    ILogger<PageMessageService> logger,
+    CrmMockMessagingService? mockMessaging = null)
 {
     private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
 
@@ -240,12 +242,15 @@ public class PageMessageService(
                 "Không dùng thẻ HUMAN_AGENT — hãy chờ khách nhắn lại hoặc dùng Private Reply từ bình luận.");
         }
 
-        var sendResult = await provider.SendTextAsync(
-            channel.ExternalPageId,
-            channel.AccessToken,
-            conversation.ParticipantExternalId,
-            request.Text,
-            ct);
+        // TẠM THỜI (demo): kênh không gắn kết nối Meta + cờ CrmMockMessaging bật → gửi giả, không gọi Graph.
+        var sendResult = mockMessaging?.AppliesTo(channel) == true
+            ? mockMessaging.FakeSend(conversation.Id, conversation.ParticipantExternalId, request.Text.Trim())
+            : await provider.SendTextAsync(
+                channel.ExternalPageId,
+                channel.AccessToken,
+                conversation.ParticipantExternalId,
+                request.Text,
+                ct);
 
         await AddActionLogAsync(
             conversation.Id,
@@ -340,6 +345,29 @@ public class PageMessageService(
         await db.SaveChangesAsync(ct);
         await AddActionLogAsync(id, MessageActionType.AddNote, conversation.InternalNote, true, null, null, ct);
         return (await GetAsync(id, ct))!;
+    }
+
+    /// <summary>
+    /// TẠM THỜI (demo): tạo một tin khách gửi tới hội thoại bằng webhook giả, đi qua đúng luồng nhận thật.
+    /// Chỉ cho kênh mock (xem <see cref="CrmMockMessagingService.AppliesTo"/>).
+    /// </summary>
+    public async Task<PageConversationResponse> IngestMockCustomerMessageAsync(
+        Guid conversationId, string? text, CancellationToken ct = default)
+    {
+        var conversation = await GetConversationOrThrow(conversationId, ct);
+        var channel = await GetChannelOrThrow(conversation.SocialChannelId, ct);
+        if (mockMessaging?.AppliesTo(channel) != true)
+            throw new InvalidOperationException("Kênh này không ở chế độ tin nhắn giả");
+
+        var body = string.IsNullOrWhiteSpace(text)
+            ? CrmMockMessagingService.ReplyFor(string.Empty)
+            : text.Trim();
+        var payload = CrmMockMessagingService.BuildWebhookPayload(
+            channel.ExternalPageId, conversation.ParticipantExternalId, body, DateTime.UtcNow);
+        await IngestMetaWebhookAsync(payload, ct);
+
+        var fresh = await db.PageConversations.AsNoTracking().FirstAsync(x => x.Id == conversationId, ct);
+        return ToResponse(fresh, channel.PageName);
     }
 
     public async Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct)

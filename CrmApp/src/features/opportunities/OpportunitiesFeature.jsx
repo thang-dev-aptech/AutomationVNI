@@ -188,6 +188,21 @@ export const OpportunitiesFeature = () => {
     }
   }, [isPipelineView, activeTab, assignee, stage, keyword, source])
 
+  // Thống kê và số trên tab là bức tranh tổng của phạm vi "Tất cả" (chưa lưu trữ, mọi trạng thái):
+  // theo phụ trách/giai đoạn/từ khoá/nguồn nhưng KHÔNG theo tab — bấm "Đang mở" chỉ lọc bảng,
+  // không làm Thắng/Doanh thu/số "Tất cả" về 0 (người dùng báo lỗi 2026-12-01).
+  const statsSnapshot = useMemo(
+    () => ({
+      assigneeFilter: assignee || 'mine',
+      stageId: stage || null,
+      keyword: keyword || null,
+      source: source || null,
+      status: null,
+      isArchived: false,
+    }),
+    [assignee, stage, keyword, source],
+  )
+
   // Generation counter: response của lần tải cũ (đã đổi bộ lọc/tab/view) bị bỏ qua.
   const statsGeneration = useRef(0)
   const tableGeneration = useRef(0)
@@ -206,7 +221,7 @@ export const OpportunitiesFeature = () => {
         isArchived: false,
       })
       if (generation !== statsGeneration.current) return
-      const data = await opportunityApi.stats(filterSnapshot)
+      const data = await opportunityApi.stats(statsSnapshot)
       if (generation !== statsGeneration.current) return
       setStats(data)
       setSystemTotal(Number(overall?.total) || 0)
@@ -215,7 +230,7 @@ export const OpportunitiesFeature = () => {
     } finally {
       if (generation === statsGeneration.current) setStatsLoading(false)
     }
-  }, [filterSnapshot])
+  }, [statsSnapshot])
 
   // Load opportunities table items
   const fetchOpportunities = useCallback(async () => {
@@ -346,6 +361,13 @@ export const OpportunitiesFeature = () => {
   )
   const emptyKind = hasNarrowingFilter ? 'filtered' : systemTotal === 0 ? 'none' : 'unassigned'
 
+  const assigneeChipLabel = (() => {
+    if (assignee === 'mine') return 'Phụ trách: Tôi'
+    if (assignee === 'unassigned') return 'Phụ trách: Chưa gán'
+    const user = users.find((u) => u.id === assignee)
+    return `Phụ trách: ${user ? (user.displayName || user.userName) : 'Nhân viên đã chọn'}`
+  })()
+
   return (
     <div className="crm-opp-feature" data-testid="opportunities-feature">
       {/* 1. Header: Tiêu đề "Cơ hội", nút chuyển Bảng | Pipeline */}
@@ -375,12 +397,28 @@ export const OpportunitiesFeature = () => {
         </div>
       </header>
 
-      {assignee === 'mine' && (
-        <div className="crm-opp-active-filters" data-testid="assignee-chip">
-          <span>Phụ trách: Tôi</span>
-          <button type="button" className="crm-chip-remove" aria-label="Gỡ phụ trách" onClick={() => handleFilterChange({ assignee: 'all' })}>
-            ×
-          </button>
+      {assignee && assignee !== 'all' && (
+        <div
+          className="crm-opp-active-filters"
+          data-testid="assignee-chip"
+          role="group"
+          aria-label="Bộ lọc đang áp dụng"
+        >
+          <span className="crm-opp-active-filters-lbl">
+            <Icon name="filter" size={14} /> Đang lọc
+          </span>
+          <span className="crm-opp-filter-chip">
+            <span>{assigneeChipLabel}</span>
+            <button
+              type="button"
+              className="crm-chip-remove crm-opp-filter-chip-remove"
+              aria-label="Gỡ phụ trách"
+              title="Gỡ bộ lọc, xem cơ hội của mọi người"
+              onClick={() => handleFilterChange({ assignee: 'all' })}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          </span>
         </div>
       )}
 

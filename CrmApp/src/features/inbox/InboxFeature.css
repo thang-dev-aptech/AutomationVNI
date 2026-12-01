@@ -492,3 +492,78 @@
     display: none !important;
   }
 }
+
+/* Panel bộ lọc nâng cao: các ô chọn xếp dọc, hàng nút tách riêng có khoảng cách */
+.crm-inbox-filter-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md, 8px);
+  background: var(--crm-surface);
+}
+
+.crm-inbox-filter-sheet[hidden] {
+  display: none;
+}
+
+.crm-inbox-filter-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--crm-border);
+}
+
+.crm-inbox-filter-sheet-actions .crm-btn {
+  min-width: 88px;
+}
+
+/* TẠM THỜI (demo): thanh báo chế độ tin nhắn mẫu trên ô soạn tin */
+.crm-mock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--crm-primary);
+  border-radius: var(--crm-radius-sm, 8px);
+  background: var(--crm-primary-light);
+  color: var(--crm-primary-text, var(--crm-primary));
+  font-size: 12px;
+}
+
+.crm-mock-banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.crm-mock-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--crm-primary);
+  border-radius: var(--crm-radius-full, 9999px);
+  background: var(--crm-surface);
+  color: var(--crm-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.crm-mock-banner-btn:hover:not(:disabled) {
+  background: var(--crm-primary);
+  color: #fff;
+}
+
+.crm-mock-banner-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

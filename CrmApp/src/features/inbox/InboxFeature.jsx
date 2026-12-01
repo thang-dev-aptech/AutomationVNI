@@ -708,6 +708,32 @@ export const InboxFeature = () => {
     setSelectedItem((prev) => (conversationKey(prev) === key ? { ...prev, ...patch } : prev))
   }
 
+  // TẠM THỜI (demo): server bật Messenger giả thì gửi không tới Facebook và khách giả tự trả lời sau vài giây.
+  const [mockMessaging, setMockMessaging] = useState(false)
+  useEffect(() => {
+    let alive = true
+    inboxApi.mockStatus?.().then((on) => { if (alive) setMockMessaging(Boolean(on)) })
+    return () => { alive = false }
+  }, [])
+
+  const refreshAfterMockReply = (target) => {
+    setTimeout(() => {
+      if (activeKeyRef.current !== conversationKey(target)) {
+        refreshListInBackground()
+        return
+      }
+      loadDetail(target)
+      refreshListInBackground()
+    }, 5500)
+  }
+
+  const handleMockIncoming = async (target, text) => {
+    assertActive(target)
+    await inboxApi.mockIncoming(target.id, text)
+    await loadDetail(target)
+    await refreshListInBackground()
+  }
+
   const handleSendReply = async (text, target) => {
     assertActive(target)
     const { detail: currentDetail, loading } = activeDetailRef.current
@@ -722,6 +748,7 @@ export const InboxFeature = () => {
     readTimestampsRef.current.set(conversationKey(target), activityMs(target))
     await loadDetail(target)
     await refreshListInBackground()
+    if (mockMessaging && target.kind === 1) refreshAfterMockReply(target)
   }
 
   const handleAddNote = async (note, target) => {
@@ -840,6 +867,8 @@ export const InboxFeature = () => {
         onNavigateCustomer={handleNavigateCustomer}
         linkedCustomerId={activeProfile?.linked ? activeProfile?.customer?.id : null}
         onOpenCustomerPanel={showCustomerPanel ? undefined : toggleCustomerPanel}
+        mockMessaging={mockMessaging}
+        onMockIncoming={handleMockIncoming}
       />
 
       {/* Right Column: Customer Panel */}

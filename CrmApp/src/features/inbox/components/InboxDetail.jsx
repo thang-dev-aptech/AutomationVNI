@@ -12,7 +12,8 @@ import { useAuth } from '../../../auth/useAuth'
 import ScheduleMessagePopover from './ScheduleMessagePopover'
 import ScheduledMessageList from './ScheduledMessageList'
 import ActionMenu from '../../../shared/components/ActionMenu'
-import { readableTextColor } from '../../../shared/utils/color'
+import { whiteTextBackground } from '../../../shared/utils/color'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 function useNarrowInbox() {
   const read = () =>
@@ -96,8 +97,11 @@ const InboxDetailBody = ({
   onAttachTag,
   onDetachTag,
   onOpenCustomerPanel,
+  mockMessaging = false,
+  onMockIncoming,
 }) => {
   const [replyText, setReplyText] = useState('')
+  const [mockBusy, setMockBusy] = useState(false)
   const [sending, setSending] = useState(false)
   const [noteOpen, setNoteOpen] = useState(false)
   const [noteText, setNoteText] = useState('')
@@ -397,7 +401,7 @@ const InboxDetailBody = ({
               </Badge>
             </div>
             <div style={{ fontSize: '13px', color: 'var(--crm-text-muted)', marginTop: '2px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span>Kênh: <strong>{item.channelName || 'Facebook'}</strong></span>
+              <span>Kênh: <strong className="crm-channel-name">{item.channelName || 'Facebook'}</strong></span>
               <span>•</span>
               <span>Thời gian: {formatVietnamDateTime(item.lastCustomerActivityAt)}</span>
 
@@ -458,7 +462,7 @@ const InboxDetailBody = ({
           ) : (
             canCare && (
             <>
-              <select
+              <SearchableSelect
                 className="crm-form-input"
                 style={{ fontSize: '12px', padding: '6px 10px', width: 'auto', cursor: 'pointer' }}
                 value={item.status || 1}
@@ -471,9 +475,9 @@ const InboxDetailBody = ({
                     {st.label}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
 
-              <select
+              <SearchableSelect
                 className="crm-form-input"
                 style={{ fontSize: '12px', padding: '6px 10px', width: 'auto', cursor: 'pointer' }}
                 value={item.assignedUserId || ''}
@@ -487,7 +491,7 @@ const InboxDetailBody = ({
                     {u.displayName || u.userName}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
 
               <Button
                 variant="secondary"
@@ -565,8 +569,8 @@ const InboxDetailBody = ({
                 fontSize: '11px',
                 padding: '2px 8px',
                 borderRadius: '4px',
-                backgroundColor: t.color || '#607D8B',
-                color: readableTextColor(t.color || '#607D8B'),
+                backgroundColor: whiteTextBackground(t.color || '#607D8B'),
+                color: '#FFFFFF',
                 fontWeight: 600,
               }}
               data-testid={`tag-badge-${t.id}`}
@@ -579,7 +583,7 @@ const InboxDetailBody = ({
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: readableTextColor(t.color || '#607D8B'),
+                    color: '#FFFFFF',
                     cursor: 'pointer',
                     padding: 0,
                     marginLeft: '2px',
@@ -598,7 +602,7 @@ const InboxDetailBody = ({
 
         {/* Tag Selection Dropdown */}
         {tagSelectOpen && canCare && (
-          <select
+          <SearchableSelect
             className="crm-form-input"
             style={{ fontSize: '11px', padding: '4px 8px', width: 'auto', cursor: 'pointer' }}
             onChange={handleAttachTagSelect}
@@ -611,7 +615,7 @@ const InboxDetailBody = ({
                 + {t.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         )}
       </div>
 
@@ -653,7 +657,8 @@ const InboxDetailBody = ({
               return (
                 <div
                   key={m.id || m.externalMessageId}
-                  className={`crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                  className={`crm-thread-item crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                  data-direction={isOutgoing ? 'out' : 'in'}
                   data-testid={`msg-bubble-${m.id || m.externalMessageId}`}
                 >
                   <p style={{ margin: 0 }}>{m.text}</p>
@@ -678,10 +683,12 @@ const InboxDetailBody = ({
           )
         ) : (
           /* Comment Thread */
-          <div>
+          <div className="crm-comment-thread">
             {/* Post Preview Info */}
             {thread?.postMessage && (
               <div
+                className="crm-thread-item crm-comment-post"
+                data-direction="context"
                 style={{
                   background: 'var(--crm-surface)',
                   border: '1px solid var(--crm-border)',
@@ -710,7 +717,8 @@ const InboxDetailBody = ({
 
             {/* Main Customer Comment */}
             <div
-              className="crm-msg-bubble crm-msg-incoming"
+              className="crm-thread-item crm-msg-bubble crm-msg-incoming crm-comment-main"
+              data-direction="in"
               style={{ width: '100%', maxWidth: '100%', marginBottom: '12px' }}
               data-testid="main-comment-bubble"
             >
@@ -726,14 +734,15 @@ const InboxDetailBody = ({
 
             {/* Replies List */}
             {thread?.replies && thread.replies.length > 0 && (
-              <div style={{ paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div className="crm-comment-replies" style={{ paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--crm-text-muted)' }}>
                   Các câu trả lời ({thread.replies.length}):
                 </div>
                 {thread.replies.map((rep) => (
                   <div
                     key={rep.id || rep.externalCommentId}
-                    className={`crm-msg-bubble ${rep.isFromPage ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                    className={`crm-thread-item crm-msg-bubble ${rep.isFromPage ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                    data-direction={rep.isFromPage ? 'out' : 'in'}
                     style={{ maxWidth: '85%' }}
                     data-testid={`comment-reply-${rep.id}`}
                   >
@@ -770,6 +779,33 @@ const InboxDetailBody = ({
           </div>
         ) : (
           <>
+            {/* TẠM THỜI (demo): Messenger giả */}
+            {mockMessaging && item?.kind === 1 && canCare && (
+              <div className="crm-mock-banner" data-testid="mock-messaging-banner">
+                <span className="crm-mock-banner-text">
+                  <Icon name="sparkles" size={14} /> Chế độ tin nhắn mẫu: tin gửi không tới Facebook, khách mẫu sẽ tự trả lời sau vài giây.
+                </span>
+                <button
+                  type="button"
+                  className="crm-mock-banner-btn"
+                  data-testid="btn-mock-incoming"
+                  disabled={mockBusy}
+                  onClick={async () => {
+                    setMockBusy(true)
+                    try {
+                      await onMockIncoming?.(item)
+                    } catch (err) {
+                      toast.error('Không tạo được tin khách mẫu: ' + (err?.response?.data?.message || err?.message))
+                    } finally {
+                      if (mountedRef.current) setMockBusy(false)
+                    }
+                  }}
+                >
+                  <Icon name="message" size={14} /> {mockBusy ? 'Đang tạo…' : 'Giả lập khách nhắn'}
+                </button>
+              </div>
+            )}
+
             {/* 24h locked banner when window is confirmed closed */}
             {isWindowClosed && (
               <div

@@ -456,7 +456,7 @@ export function CustomerPanel({
                               <PlatformLogo name={logoKey} />
                             </span>
                             <div className="crm-customer-identity-info">
-                              <span className="crm-customer-identity-channel">
+                              <span className="crm-customer-identity-channel crm-channel-name">
                                 {idnt.channelName || platLabel}
                               </span>
                               <span className="crm-customer-identity-name">

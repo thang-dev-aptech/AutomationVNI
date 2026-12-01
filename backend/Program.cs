@@ -179,6 +179,11 @@ builder.Services.Configure<Backend.Modules.Crm.ScheduledMessages.CrmScheduledMes
 builder.Services.AddScoped<Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService>();
 builder.Services.AddHostedService<Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorker>();
 builder.Services.AddHttpClient<FacebookPageMessagingProvider>();
+// TẠM THỜI (demo): Messenger giả cho kênh không gắn kết nối Meta. Mặc định tắt (CrmMockMessaging:Enabled).
+builder.Services.Configure<Backend.Modules.Crm.MockMessaging.CrmMockMessagingOptions>(
+    builder.Configuration.GetSection("CrmMockMessaging"));
+builder.Services.AddSingleton<Backend.Modules.Crm.MockMessaging.CrmMockMessagingService>();
+builder.Services.AddHostedService<Backend.Modules.Crm.MockMessaging.CrmMockMessagingWorker>();
 builder.Services.AddScoped<ISocialCommentProvider, FacebookCommentProvider>();
 builder.Services.AddScoped<ISocialCommentProvider, ThreadsCommentProvider>();
 builder.Services.AddHttpClient(nameof(FacebookCommentProvider));

@@ -1302,3 +1302,74 @@
     max-width: 100%;
   }
 }
+
+/* Thanh tab + nút của bảng: tab bên trái, nút bên phải, cùng chiều cao */
+.crm-opp-tabs-bar .crm-opp-tab {
+  padding: 6px 12px;
+  min-height: 34px;
+}
+
+.crm-opp-toolbar-actions .crm-opp-btn {
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
+.crm-opp-toolbar-actions .crm-opp-btn--primary {
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+}
+
+/* Thanh "Đang lọc": chip bộ lọc phụ trách đang áp dụng, nhìn rõ là một bộ lọc đang bật */
+.crm-opp-active-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.crm-opp-active-filters-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--crm-text-muted);
+}
+
+.crm-opp-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--crm-primary);
+  border-radius: var(--crm-radius-full, 9999px);
+  background: var(--crm-primary-light);
+  color: var(--crm-primary-text, var(--crm-primary));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.crm-opp-filter-chip .crm-opp-filter-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.crm-opp-filter-chip .crm-opp-filter-chip-remove:hover {
+  background: rgba(40, 103, 172, 0.15);
+}
+
+.crm-opp-filter-chip .crm-opp-filter-chip-remove:focus-visible {
+  outline: 2px solid var(--crm-primary);
+  outline-offset: 1px;
+}
