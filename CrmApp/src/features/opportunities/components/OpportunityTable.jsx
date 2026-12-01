@@ -143,11 +143,6 @@ export const OpportunityTable = ({
             data-testid="btn-toggle-filters"
           >
             <Icon name="search" size={16} /> Lọc{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-            {activeFilterCount > 0 && (
-              <span className="crm-opp-filter-badge" data-testid="active-filter-badge">
-                {activeFilterCount}
-              </span>
-            )}
           </button>
 
           {childrenHeaderRight}
