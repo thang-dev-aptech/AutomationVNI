@@ -8,7 +8,6 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.Users;
 using Backend.Shared;
 using Backend.Shared.Repositories;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Opportunities;
@@ -101,7 +100,7 @@ public class CrmOpportunityService(
         if (request.StageId.HasValue && request.StageId.Value != entity.StageId)
         {
             targetStage = await RequireStageAsync(request.StageId.Value, ct);
-            await ValidateStageTransitionAsync(entity, targetStage, request.LostReason, ct);
+            await OpportunityStageTransition.ValidateAsync(entity, targetStage, request.LostReason, store, ct);
         }
 
         var assigneeName = await ResolveAssigneeNameAsync(request.AssigneeUserId, ct);
@@ -128,13 +127,7 @@ public class CrmOpportunityService(
         object logPayload = targetStage is null
             ? new { entity.Id }
             : new { entity.Id, stageId = targetStage.Id, kind = targetStage.Kind };
-        await using (var tx = await db.Database.BeginTransactionAsync(ct))
-        {
-            await SaveWithOpenConflictAsync(ct);
-            await customers.AddLogAsync(entity.CrmCustomerId, "OppUpdate",
-                JsonSerializer.Serialize(logPayload, JsonOpts), ct);
-            await tx.CommitAsync(ct);
-        }
+        await store.SaveInTransactionAsync(entity, entity.CrmCustomerId, "OppUpdate", logPayload, ct);
 
         return await GetAsync(entity.Id, ct);
     }
@@ -147,7 +140,7 @@ public class CrmOpportunityService(
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
 
         var stage = await RequireStageAsync(request.StageId, ct);
-        await ValidateStageTransitionAsync(entity, stage, request.LostReason, ct);
+        await OpportunityStageTransition.ValidateAsync(entity, stage, request.LostReason, store, ct);
 
         var now = DateTime.UtcNow;
         OpportunityStageRules.ApplyStageOutcome(entity, stage, request.LostReason, now);
@@ -155,13 +148,12 @@ public class CrmOpportunityService(
         entity.UpdatedAt = now;
         entity.UpdatedBy = userContext.GetCurrentUserName();
 
-        await using (var tx = await db.Database.BeginTransactionAsync(ct))
-        {
-            await SaveWithOpenConflictAsync(ct);
-            await customers.AddLogAsync(entity.CrmCustomerId, "OppMoveStage",
-                JsonSerializer.Serialize(new { opportunityId = entity.Id, stageId = stage.Id, kind = stage.Kind }, JsonOpts), ct);
-            await tx.CommitAsync(ct);
-        }
+        await store.SaveInTransactionAsync(
+            entity,
+            entity.CrmCustomerId,
+            "OppMoveStage",
+            new { opportunityId = entity.Id, stageId = stage.Id, kind = stage.Kind },
+            ct);
 
         return (await GetAsync(entity.Id, ct))!;
     }
@@ -242,7 +234,7 @@ public class CrmOpportunityService(
             .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
         if (entity.Status == CrmOpportunityStatus.Open)
-            await EnsureOpenUniqueAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
+            await store.ExistsOtherOpenAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
         entity.IsArchived = false;
         entity.LastActivityAtUtc = DateTime.UtcNow;
         entity.UpdatedAt = DateTime.UtcNow;
@@ -297,22 +289,6 @@ public class CrmOpportunityService(
         => queries.GetByConversationAsync(kind, id, ct);
 
     /// <summary>
-    /// Quy tắc chuyển giai đoạn dùng chung cho PUT (có StageId) và move-stage. Chỉ kiểm, KHÔNG sửa entity.
-    /// Quay về giai đoạn Open không được tạo ra 2 cơ hội Open cho cùng hội thoại/thread.
-    /// </summary>
-    private async Task ValidateStageTransitionAsync(
-        CrmOpportunityModel entity, CrmOpportunityStageModel stage, string? lostReason, CancellationToken ct)
-    {
-        OpportunityStageRules.RequireLostReason(stage, lostReason);
-        if (stage.Kind == CrmOpportunityStageKind.Open && !entity.IsArchived)
-            await EnsureOpenUniqueAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
-    }
-
-    /// <summary>
-    /// Lưu thay đổi; unique index Open (đua giữa kiểm tra và ghi) trả 400 như kiểm tra thường,
-    /// mọi lỗi khác giữ nguyên.
-    /// </summary>
-    /// <summary>
     /// Lưu thay đổi đang theo dõi cùng đúng một dòng audit trong một SaveChanges (nguyên tử): audit lỗi thì
     /// không ghi gì.
     /// </summary>
@@ -320,44 +296,6 @@ public class CrmOpportunityService(
     {
         customers.StageLog(customerId, action, JsonSerializer.Serialize(payload, JsonOpts));
         await db.SaveChangesAsync(ct);
-    }
-
-    private async Task SaveWithOpenConflictAsync(CancellationToken ct)
-    {
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
-        {
-            throw new InvalidOperationException("Hội thoại/luồng bình luận đã có cơ hội đang mở");
-        }
-    }
-
-    private async Task EnsureOpenUniqueAsync(
-        Guid? pageConversationId, Guid? socialCommentId, Guid? excludeId, CancellationToken ct)
-    {
-        if (pageConversationId.HasValue)
-        {
-            var dup = await db.CrmOpportunities.AnyAsync(x =>
-                !x.IsDeleted && !x.IsArchived
-                && x.Status == CrmOpportunityStatus.Open
-                && x.PageConversationId == pageConversationId
-                && (excludeId == null || x.Id != excludeId), ct);
-            if (dup)
-                throw new InvalidOperationException("Hội thoại đã có cơ hội đang mở");
-        }
-
-        if (socialCommentId.HasValue)
-        {
-            var dup = await db.CrmOpportunities.AnyAsync(x =>
-                !x.IsDeleted && !x.IsArchived
-                && x.Status == CrmOpportunityStatus.Open
-                && x.SocialCommentId == socialCommentId
-                && (excludeId == null || x.Id != excludeId), ct);
-            if (dup)
-                throw new InvalidOperationException("Luồng bình luận đã có cơ hội đang mở");
-        }
     }
 
     /// <summary>Tên hiển thị người phụ trách (giống inbox: UsersService.ResolveDisplayName).</summary>

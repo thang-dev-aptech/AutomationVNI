@@ -40,7 +40,7 @@ public class EfCrmOpportunityStore(
             .FirstOrDefaultAsync(x => x.Id == stageId && !x.IsDeleted, ct)
             ?? throw new KeyNotFoundException("Giai đoạn không tồn tại");
         OpportunityStageRules.RequireLostReason(stage, request.LostReason);
-        await EnsureOpenUniqueAsync(request.PageConversationId, request.SocialCommentId, excludeId: null, ct);
+        await ExistsOtherOpenAsync(request.PageConversationId, request.SocialCommentId, excludeId: null, ct);
 
         var now = DateTime.UtcNow;
         var entity = new CrmOpportunityModel
@@ -82,27 +82,40 @@ public class EfCrmOpportunityStore(
         return entity.Id;
     }
 
-    public async Task<InsertResult> TryInsertFromConversationAsync(
-        CreateCrmOpportunityRequest request, CancellationToken ct = default)
+    public async Task SaveInTransactionAsync(
+        CrmOpportunityModel trackedEntity,
+        Guid customerId,
+        string auditAction,
+        object payload,
+        CancellationToken ct = default)
     {
+        if (db.Entry(trackedEntity).State == EntityState.Detached)
+            throw new InvalidOperationException("Cơ hội chưa được context theo dõi");
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
-            return new InsertResult(await InsertNewAsync(request, ct), null);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+            {
+                throw new InvalidOperationException("Hội thoại/luồng bình luận đã có cơ hội đang mở");
+            }
+
+            await customers.AddLogAsync(customerId, auditAction, JsonSerializer.Serialize(payload, JsonOpts), ct);
+            await tx.CommitAsync(ct);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        catch
         {
-            db.ChangeTracker.Clear();
-            var kind = request.PageConversationId.HasValue ? "message" : "comment";
-            var sourceId = request.PageConversationId ?? request.SocialCommentId!.Value;
-            var existing = await queries.GetByConversationAsync(kind, sourceId, ct);
-            if (existing is not null)
-                return new InsertResult(null, existing.Id);
+            await tx.RollbackAsync(ct);
             throw;
         }
     }
 
-    private async Task EnsureOpenUniqueAsync(
-        Guid? pageConversationId, Guid? socialCommentId, Guid? excludeId, CancellationToken ct)
+    public async Task ExistsOtherOpenAsync(
+        Guid? pageConversationId, Guid? socialCommentId, Guid? excludeId, CancellationToken ct = default)
     {
         if (pageConversationId.HasValue)
         {
@@ -124,6 +137,25 @@ public class EfCrmOpportunityStore(
                 && (excludeId == null || x.Id != excludeId), ct);
             if (dup)
                 throw new InvalidOperationException("Luồng bình luận đã có cơ hội đang mở");
+        }
+    }
+
+    public async Task<InsertResult> TryInsertFromConversationAsync(
+        CreateCrmOpportunityRequest request, CancellationToken ct = default)
+    {
+        try
+        {
+            return new InsertResult(await InsertNewAsync(request, ct), null);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        {
+            db.ChangeTracker.Clear();
+            var kind = request.PageConversationId.HasValue ? "message" : "comment";
+            var sourceId = request.PageConversationId ?? request.SocialCommentId!.Value;
+            var existing = await queries.GetByConversationAsync(kind, sourceId, ct);
+            if (existing is not null)
+                return new InsertResult(null, existing.Id);
+            throw;
         }
     }
 
