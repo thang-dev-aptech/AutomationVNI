@@ -22,6 +22,7 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmMockMessagingCore(this IServiceCollection services)
     {
         services.AddSingleton<CrmMockMessagingService>();
+        services.AddScoped<CrmMockIncomingService>();
         services.AddScoped<IMessagingGateway, MockMessagingGateway>();
         services.Replace(ServiceDescriptor.Singleton<IMessagingModePolicy, CrmMockModePolicy>());
         return services;

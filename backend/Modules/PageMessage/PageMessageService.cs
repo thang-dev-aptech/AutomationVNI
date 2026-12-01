@@ -2,7 +2,6 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
-using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -25,8 +24,7 @@ public class PageMessageService(
     CrmCustomerService customerService,
     IOptions<SocialPublishOptions> publishOptions,
     ILogger<PageMessageService> logger,
-    MessagingGatewayResolver resolver,
-    CrmMockMessagingService? mockMessaging = null)
+    MessagingGatewayResolver resolver)
 {
     private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
 
@@ -231,8 +229,8 @@ public class PageMessageService(
         SendPageMessageRequest request,
         CancellationToken ct = default)
     {
-        var conversation = await GetConversationOrThrow(conversationId, ct);
-        var channel = await GetChannelOrThrow(conversation.SocialChannelId, ct);
+        var conversation = await GetConversationOrThrowAsync(conversationId, ct);
+        var channel = await GetChannelOrThrowAsync(conversation.SocialChannelId, ct);
         if (string.IsNullOrWhiteSpace(request.Text))
             throw new ArgumentException("Nội dung tin nhắn không được để trống");
 
@@ -293,7 +291,7 @@ public class PageMessageService(
         MessageInboxStatus status,
         CancellationToken ct)
     {
-        var conversation = await GetConversationOrThrow(id, ct);
+        var conversation = await GetConversationOrThrowAsync(id, ct);
         conversation.InboxStatus = status;
         conversation.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -307,7 +305,7 @@ public class PageMessageService(
         string? assignedTo,
         CancellationToken ct)
     {
-        var conversation = await GetConversationOrThrow(id, ct);
+        var conversation = await GetConversationOrThrowAsync(id, ct);
         await ApplyAssigneeAsync(conversation, assignedUserId, assignedTo, ct);
         if (conversation.InboxStatus == MessageInboxStatus.New)
             conversation.InboxStatus = MessageInboxStatus.InProgress;
@@ -338,7 +336,7 @@ public class PageMessageService(
 
     public async Task<PageConversationResponse> NoteAsync(Guid id, string? note, CancellationToken ct)
     {
-        var conversation = await GetConversationOrThrow(id, ct);
+        var conversation = await GetConversationOrThrowAsync(id, ct);
         conversation.InternalNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
         conversation.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -346,26 +344,10 @@ public class PageMessageService(
         return (await GetAsync(id, ct))!;
     }
 
-    /// <summary>
-    /// TẠM THỜI (demo): tạo một tin khách gửi tới hội thoại bằng webhook giả, đi qua đúng luồng nhận thật.
-    /// Chỉ cho kênh mock (xem <see cref="CrmMockMessagingService.AppliesTo"/>).
-    /// </summary>
-    public async Task<PageConversationResponse> IngestMockCustomerMessageAsync(
-        Guid conversationId, string? text, CancellationToken ct = default)
+    public async Task<PageConversationResponse> GetConversationSummaryAsync(Guid id, CancellationToken ct = default)
     {
-        var conversation = await GetConversationOrThrow(conversationId, ct);
-        var channel = await GetChannelOrThrow(conversation.SocialChannelId, ct);
-        if (mockMessaging?.AppliesTo(channel) != true)
-            throw new InvalidOperationException("Kênh này không ở chế độ tin nhắn giả");
-
-        var body = string.IsNullOrWhiteSpace(text)
-            ? CrmMockMessagingService.ReplyFor(string.Empty)
-            : text.Trim();
-        var payload = CrmMockMessagingService.BuildWebhookPayload(
-            channel.ExternalPageId, conversation.ParticipantExternalId, body, DateTime.UtcNow);
-        await IngestMetaWebhookAsync(payload, ct);
-
-        var fresh = await db.PageConversations.AsNoTracking().FirstAsync(x => x.Id == conversationId, ct);
+        var fresh = await db.PageConversations.AsNoTracking().FirstAsync(x => x.Id == id, ct);
+        var channel = await GetChannelOrThrowAsync(fresh.SocialChannelId, ct);
         return ToResponse(fresh, channel.PageName);
     }
 
@@ -810,11 +792,11 @@ public class PageMessageService(
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task<PageConversationModel> GetConversationOrThrow(Guid id, CancellationToken ct)
+    public async Task<PageConversationModel> GetConversationOrThrowAsync(Guid id, CancellationToken ct)
         => await db.PageConversations.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
            ?? throw new KeyNotFoundException("Hội thoại không tồn tại");
 
-    private async Task<SocialChannelModel> GetChannelOrThrow(Guid id, CancellationToken ct)
+    public async Task<SocialChannelModel> GetChannelOrThrowAsync(Guid id, CancellationToken ct)
         => await db.SocialChannels.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
            ?? throw new KeyNotFoundException("Facebook Page không tồn tại");
 

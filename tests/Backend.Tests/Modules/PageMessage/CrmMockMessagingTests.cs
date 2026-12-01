@@ -161,7 +161,7 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
         await using var sp = BuildServices(mockEnabled: true);
         await using (var scope = sp.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<PageMessageService>()
+            await scope.ServiceProvider.GetRequiredService<CrmMockIncomingService>()
                 .IngestMockCustomerMessageAsync(convId, "Dạ em đăng ký ạ");
         }
 
@@ -186,13 +186,13 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
         await using (var scope = off.CreateAsyncScope())
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider
-                .GetRequiredService<PageMessageService>().IngestMockCustomerMessageAsync(mockConv, "x"));
+                .GetRequiredService<CrmMockIncomingService>().IngestMockCustomerMessageAsync(mockConv, "x"));
         }
         await using (var on = BuildServices(mockEnabled: true))
         await using (var scope = on.CreateAsyncScope())
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => scope.ServiceProvider
-                .GetRequiredService<PageMessageService>().IngestMockCustomerMessageAsync(realConv, "x"));
+                .GetRequiredService<CrmMockIncomingService>().IngestMockCustomerMessageAsync(realConv, "x"));
         }
     }
 
