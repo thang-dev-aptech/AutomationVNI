@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Opportunities.Domain;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
@@ -236,7 +237,7 @@ public class CrmOpportunityService(
 
         var stageId = request.StageId ?? CrmOpportunityStageIds.Moi;
         var stage = await RequireStageAsync(stageId, ct);
-        RequireLostReason(stage, request.LostReason);
+        OpportunityStageRules.RequireLostReason(stage, request.LostReason);
         await EnsureOpenUniqueAsync(request.PageConversationId, request.SocialCommentId, excludeId: null, ct);
 
         var now = DateTime.UtcNow;
@@ -246,7 +247,7 @@ public class CrmOpportunityService(
             CrmCustomerId = customer.Id,
             Title = title,
             StageId = stage.Id,
-            Status = StatusFromKind(stage.Kind),
+            Status = OpportunityStageRules.StatusFromKind(stage.Kind),
             IsArchived = false,
             AssigneeUserId = request.AssigneeUserId,
             AssignedTo = await ResolveAssigneeNameAsync(request.AssigneeUserId, ct),
@@ -260,7 +261,7 @@ public class CrmOpportunityService(
             CreatedBy = userContext.GetCurrentUserName()
         };
         // Cùng quy tắc ClosedAtUtc/LostReason với MoveStage.
-        ApplyStageOutcome(entity, stage, request.LostReason, now);
+        OpportunityStageRules.ApplyStageOutcome(entity, stage, request.LostReason, now);
         db.CrmOpportunities.Add(entity);
 
         foreach (var uid in (request.WatcherUserIds ?? []).Distinct())
@@ -312,7 +313,7 @@ public class CrmOpportunityService(
         entity.AssignedTo = assigneeName;
         if (targetStage is not null)
         {
-            ApplyStageOutcome(entity, targetStage, request.LostReason, now);
+            OpportunityStageRules.ApplyStageOutcome(entity, targetStage, request.LostReason, now);
         }
         else if (request.LostReason is not null)
         {
@@ -349,7 +350,7 @@ public class CrmOpportunityService(
         await ValidateStageTransitionAsync(entity, stage, request.LostReason, ct);
 
         var now = DateTime.UtcNow;
-        ApplyStageOutcome(entity, stage, request.LostReason, now);
+        OpportunityStageRules.ApplyStageOutcome(entity, stage, request.LostReason, now);
         entity.LastActivityAtUtc = now;
         entity.UpdatedAt = now;
         entity.UpdatedBy = userContext.GetCurrentUserName();
@@ -463,7 +464,7 @@ public class CrmOpportunityService(
     public async Task<CrmOpportunityDetailResponse> FromConversationAsync(
         CrmOpportunityFromConversationRequest request, CancellationToken ct = default)
     {
-        if (!TryParseKind(request.Kind, out var kind))
+        if (!OpportunityStageRules.TryParseKind(request.Kind, out var kind))
             throw new InvalidOperationException("Kind phải là message hoặc comment");
 
         SocialPlatform platform;
@@ -587,7 +588,7 @@ public class CrmOpportunityService(
     public async Task<CrmOpportunityDetailResponse?> GetByConversationAsync(
         string kind, Guid id, CancellationToken ct = default)
     {
-        if (!TryParseKind(kind, out var parsed))
+        if (!OpportunityStageRules.TryParseKind(kind, out var parsed))
             return null;
 
         CrmOpportunityModel? existing = null;
@@ -611,13 +612,6 @@ public class CrmOpportunityService(
         return existing is null ? null : await GetAsync(existing.Id, ct);
     }
 
-    /// <summary>Giai đoạn Thất bại bắt buộc có lý do (dùng chung Create/Update/MoveStage).</summary>
-    private static void RequireLostReason(CrmOpportunityStageModel stage, string? lostReason)
-    {
-        if (stage.Kind == CrmOpportunityStageKind.Lost && string.IsNullOrWhiteSpace(lostReason))
-            throw new InvalidOperationException("LostReason bắt buộc khi chuyển sang giai đoạn Thất bại");
-    }
-
     /// <summary>
     /// Quy tắc chuyển giai đoạn dùng chung cho PUT (có StageId) và move-stage. Chỉ kiểm, KHÔNG sửa entity.
     /// Quay về giai đoạn Open không được tạo ra 2 cơ hội Open cho cùng hội thoại/thread.
@@ -625,32 +619,9 @@ public class CrmOpportunityService(
     private async Task ValidateStageTransitionAsync(
         CrmOpportunityModel entity, CrmOpportunityStageModel stage, string? lostReason, CancellationToken ct)
     {
-        RequireLostReason(stage, lostReason);
+        OpportunityStageRules.RequireLostReason(stage, lostReason);
         if (stage.Kind == CrmOpportunityStageKind.Open && !entity.IsArchived)
             await EnsureOpenUniqueAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
-    }
-
-    /// <summary>Gán giai đoạn/Status/ClosedAtUtc/LostReason theo Kind (đã validate trước đó).</summary>
-    private static void ApplyStageOutcome(
-        CrmOpportunityModel entity, CrmOpportunityStageModel stage, string? lostReason, DateTime now)
-    {
-        entity.StageId = stage.Id;
-        entity.Status = StatusFromKind(stage.Kind);
-        if (stage.Kind == CrmOpportunityStageKind.Won)
-        {
-            entity.ClosedAtUtc = now;
-            entity.LostReason = null;
-        }
-        else if (stage.Kind == CrmOpportunityStageKind.Lost)
-        {
-            entity.ClosedAtUtc = now;
-            entity.LostReason = lostReason!.Trim();
-        }
-        else
-        {
-            entity.ClosedAtUtc = null;
-            entity.LostReason = null;
-        }
     }
 
     /// <summary>
@@ -893,31 +864,6 @@ public class CrmOpportunityService(
         => await db.CrmOpportunityStages.AsNoTracking()
                .FirstOrDefaultAsync(x => x.Id == stageId && !x.IsDeleted, ct)
            ?? throw new KeyNotFoundException("Giai đoạn không tồn tại");
-
-    private static CrmOpportunityStatus StatusFromKind(CrmOpportunityStageKind kind) => kind switch
-    {
-        CrmOpportunityStageKind.Won => CrmOpportunityStatus.Won,
-        CrmOpportunityStageKind.Lost => CrmOpportunityStatus.Lost,
-        _ => CrmOpportunityStatus.Open
-    };
-
-    private static bool TryParseKind(string? kind, out string parsed)
-    {
-        if (string.Equals(kind, "message", StringComparison.OrdinalIgnoreCase))
-        {
-            parsed = "message";
-            return true;
-        }
-
-        if (string.Equals(kind, "comment", StringComparison.OrdinalIgnoreCase))
-        {
-            parsed = "comment";
-            return true;
-        }
-
-        parsed = "";
-        return false;
-    }
 
     private static CrmOpportunityFilterRequest CloneFilter(CrmOpportunityFilterRequest src) => new()
     {
