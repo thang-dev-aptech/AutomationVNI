@@ -6,7 +6,7 @@ import InboxSourceTabs from '../features/inbox/components/InboxSourceTabs'
 import InboxFeature from '../features/inbox/InboxFeature'
 import { inboxApi } from '../features/inbox/api/inboxApi'
 import { useAuthStore } from '../auth/authStore'
-import { INBOX_SOURCES, resolveInboxSource } from '../features/inbox/components/SourceBadge'
+import { INBOX_SOURCES, resolveInboxSource } from '../features/inbox/components/sourceBadgeHelpers'
 
 describe('AC ui02-source-switcher-test (e)(f) — Thanh chọn nguồn hộp thư (InboxSourceTabs)', () => {
   const mockSources = [

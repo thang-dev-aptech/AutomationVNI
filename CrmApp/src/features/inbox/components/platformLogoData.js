@@ -1,0 +1,25 @@
+// SocialPlatform của backend (backend/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
+export const PLATFORM = { Facebook: 1, LinkedIn: 2, Instagram: 3, TikTok: 4, Threads: 5 }
+
+const PLATFORM_KEYS = {
+  [PLATFORM.Facebook]: 'facebook',
+  [PLATFORM.LinkedIn]: 'linkedin',
+  [PLATFORM.Instagram]: 'instagram',
+  [PLATFORM.TikTok]: 'tiktok',
+  [PLATFORM.Threads]: 'threads',
+}
+
+export const PLATFORM_LABELS = {
+  messenger: 'Messenger',
+  facebook: 'Facebook',
+  instagram: 'Instagram',
+  linkedin: 'LinkedIn',
+  tiktok: 'TikTok',
+  threads: 'Threads',
+  generic: 'Mạng xã hội',
+}
+
+/** Giá trị SocialPlatform → key logo; giá trị lạ → 'generic'. */
+export function platformKeyFromEnum(platform) {
+  return PLATFORM_KEYS[Number(platform)] || 'generic'
+}

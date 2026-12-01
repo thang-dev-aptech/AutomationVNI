@@ -2,7 +2,7 @@ import React from 'react'
 import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { InboxList } from '../features/inbox/components/InboxList'
-import { resolveInboxSource } from '../features/inbox/components/SourceBadge'
+import { resolveInboxSource } from '../features/inbox/components/sourceBadgeHelpers'
 
 const items = [
   { id: 'm1', kind: 1, platform: 1, displayName: 'Khách Messenger', status: 1 },
