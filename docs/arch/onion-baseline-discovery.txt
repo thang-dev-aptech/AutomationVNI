@@ -1,0 +1,1091 @@
+Test run for /home/phat/Projects/1. Projects/arch-onion-01/tests/Backend.Tests/bin/Debug/net10.0/Backend.Tests.dll (.NETCoreApp,Version=v10.0)
+VSTest version 18.0.2-dev (x64)
+
+The following Tests are available:
+    Backend.Tests.Shared.Logging.ElasticsearchLoggingOptionsTests.FromConfiguration_ReadsFromAppsettingsWhenNoEnvironmentVariableSet
+    Backend.Tests.Shared.Logging.ElasticsearchLoggingOptionsTests.FromConfiguration_EnvironmentVariableOverridesAppsettingsValue
+    Backend.Tests.Shared.Logging.ElasticsearchLoggingOptionsTests.FromConfiguration_MissingBothSources_NotReady_DoesNotThrow
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.IsSensitiveKey_MatchesCommonSecretNames(key: "password")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.IsSensitiveKey_MatchesCommonSecretNames(key: "Token")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.IsSensitiveKey_MatchesCommonSecretNames(key: "authorization")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.IsSensitiveKey_MatchesCommonSecretNames(key: "api_key")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.IsSensitiveKey_MatchesCommonSecretNames(key: "COOKIE")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.IsSensitiveKey_MatchesCommonSecretNames(key: "client_secret")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.RedactExtra_ReplacesSensitiveValues
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.RedactMessage_MasksInlineAssignments
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.RedactMessage_MasksEverySensitiveKeyAssignment
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.RedactMessage_MasksPreviouslyMissingKeys(key: "id_token", value: "jwt-abc")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.RedactMessage_MasksPreviouslyMissingKeys(key: "secret_key", value: "sk-live")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.RedactMessage_MasksPreviouslyMissingKeys(key: "connectionstring", value: "DataSource=/secret.db")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.RedactMessage_MasksPreviouslyMissingKeys(key: "cf-access-client-secret", value: "cf-secret-xyz")
+    Backend.Tests.Shared.Logging.LogFieldRedactorTests.Queue_DropsWhenFull_IncrementsDroppedCount_DoesNotThrow
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.ListUsers_AllowedRoles_ReturnOnlySafeFields(role: "Admin")
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.ListUsers_AllowedRoles_ReturnOnlySafeFields(role: "ContentManager")
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.ListUsers_AllowedRoles_ReturnOnlySafeFields(role: "Reviewer")
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.ListUsers_Viewer_Returns403
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.ListUsers_Unauthenticated_Returns401
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.ListUsers_ExcludesLockedOutUsers
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.ListUsers_RevertToProve_RawUserEntityWouldExposeSecrets
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.AssignMessage_ByUserId_StoresIdAndDisplayName
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.AssignComment_ByUserId_StoresIdAndDisplayName
+    Backend.Tests.Modules.Users.CrmAssignmentUsersPipelineTests.AssignMessage_LegacyAssignedToOnly_KeepsNameWithoutUserId
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.GetAll_ListsVniFirstThenAlphabetical
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.Filter_AppliesOrderBeforePaging_AcrossPages
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.Filter_KeepsKeywordFilterAndOrder
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.OtherRepositoriesUsingPaginateAsync_KeepCreatedAtDescending
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.PageRoots_KeepDriveRowFirstThenVniFirst_AcrossPages
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.WritablePages_AdminSeesAllVniFirst_AndWithoutRootKeepsFilterAndOrder
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.WritablePages_NonAdminKeepsOwnershipFilterAndOrder
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.ChungChiEligiblePages_VniFirstAndOnlyEligible
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.ConnectionChannels_VniFirstRegardlessOfChannelType
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.PageContextFilter_OrdersByChannelNameNotBrandName_AcrossPages
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.PageContextFilter_KeepsKeywordFilter_AndFallsBackToBrandNameWithoutChannel
+    Backend.Tests.Modules.SocialChannel.PageOrderingTests.TelegramPageList_VniFirstAndSkipsInactive
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_CannotWrite_DatabaseUnchanged(role: null, expected: Unauthorized)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_CannotWrite_DatabaseUnchanged(role: "Viewer", expected: Forbidden)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_CannotWrite_DatabaseUnchanged(role: "Reviewer", expected: Forbidden)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_CannotWrite_DatabaseUnchanged(role: "ContentManager", expected: Forbidden)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_InvalidPayloadOrUnknownId_StillBlockedByRole(role: null, expected: Unauthorized)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_InvalidPayloadOrUnknownId_StillBlockedByRole(role: "Viewer", expected: Forbidden)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_InvalidPayloadOrUnknownId_StillBlockedByRole(role: "Reviewer", expected: Forbidden)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.NonAdmin_InvalidPayloadOrUnknownId_StillBlockedByRole(role: "ContentManager", expected: Forbidden)
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.Admin_Create_Update_SoftDelete_KeepStatusCodesAndPersist
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.Admin_UnknownId_Returns404
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.EveryRole_CanRead_WithoutTokens(role: "Viewer")
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.EveryRole_CanRead_WithoutTokens(role: "Reviewer")
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.EveryRole_CanRead_WithoutTokens(role: "ContentManager")
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.EveryRole_CanRead_WithoutTokens(role: "Admin")
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.Anonymous_CannotRead
+    Backend.Tests.Modules.SocialChannel.SocialChannelWriteAuthorizationPipelineTests.Endpoints_AreUnique_AndOnlyWritesRequireAdmin
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.CancelSchedule_AdminOrContentManager_CancelsAnyScheduledPost(role: "Admin")
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.CancelSchedule_AdminOrContentManager_CancelsAnyScheduledPost(role: "ContentManager")
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.CancelSchedule_NonPrivileged_OwnOk_OtherForbidden_StaysScheduled(role: "Reviewer")
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.CancelSchedule_NonPrivileged_OwnOk_OtherForbidden_StaysScheduled(role: "Viewer")
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.CancelSchedule_WrongStatus_ReturnsStatusError_NoChange
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.CancelSchedule_RevertToProve_WithoutOwnershipCheck_OtherPostWouldSucceed
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.PublishNow_Viewer_AllDenied_NoPostBecomesPublishing
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.PublishNow_RevertToProve_WithoutRoleCheck_ViewerCouldPublish
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.PublishNow_AllowedRoles_MovesToPublishing(role: "Admin")
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.PublishNow_AllowedRoles_MovesToPublishing(role: "Reviewer")
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.PublishNow_AllowedRoles_MovesToPublishing(role: "ContentManager")
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.PublishNow_PipelineFailure_RevertsFromPublishing
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.Delete_SoftDeletes_LikeSingleDelete
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.Delete_Scheduled_Blocked
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.MixedBatch_ValidSucceeds_InvalidFails_PerItem
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.OverLimit_101Ids_Returns400_NoChange
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.MissingOrDeleted_ReturnsNotFoundForThatItem
+    Backend.Tests.Modules.Post.PostBulkActionAuthPipelineTests.Unauthenticated_Returns401
+    Backend.Tests.Modules.Post.PostBulkCreateChungChiTests.BulkCreateChungChiAsync_FansOutQueuedPostsPerIdeaAndChannel
+    Backend.Tests.Modules.Post.PostBulkCreateChungChiTests.BulkCreateChungChiAsync_AllMode_DoesNotPersistRandomCount
+    Backend.Tests.Modules.Post.PostBulkCreateChungChiTests.BulkCreateChungChiAsync_EmptyIdeas_Throws
+    Backend.Tests.Modules.Post.PostBulkCreateChungChiTests.BulkCreateChungChiAsync_WhenAnyPageIsIneligible_RejectsWholeBatch
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.StatusFilter_ReturnsOnlyMatching
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.ChannelFilter_OrWithinGroup
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.ChannelGroup_ResolvesActiveMembers_DeletedGroupEmpty
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.AndAcrossFilterGroups_OrWithin
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.SoftDeleted_AndOutsideRange_Excluded_HalfOpenBounds
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.List_Pagination_Order_Keyword
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Facets_ReturnAuthorsAndCategoriesInRange
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Response_HasEnrichmentFields
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.PostTypeFilter_MatchesClassifier
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.NoNewFilters_SameIdsAsLegacyTimeChannelStatus
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Keyword_Vietnamese_TitleLowercaseQuery_FindsUppercaseTitle
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Keyword_Vietnamese_UppercaseQuery_FindsLowercaseTitle
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Keyword_Vietnamese_ContentCaseInsensitive
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Keyword_Vietnamese_WithoutDiacritics_DoesNotMatch
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Keyword_RevertToProve_AsciiToLower_MissesVietnameseUppercase
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.List_WithoutPostType_UsesSqlLimitOffsetAndCount
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Calendar_WithoutPostType_UsesSqlLimit1000
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.Facets_WithoutPostType_UsesSqlGroupBy
+    Backend.Tests.Modules.Post.PostCalendarFiltersTests.List_WithPostType_StillPagesCorrectly
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.AllowedRoles_Return200(role: "Admin")
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.AllowedRoles_Return200(role: "ContentManager")
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.ForbiddenRoles_Return403AndCreateNothing(role: "Viewer")
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.ForbiddenRoles_Return403AndCreateNothing(role: "Reviewer")
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.Unauthenticated_Returns401AndCreatesNothing
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.ForeignPage_Returns404WithoutLeakingNameOrId_AndCreatesNothing
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.MixedWritableAndForeignPage_Returns404AndCreatesNothing
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.Admin_CanCreateOnAnotherUsersPage
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.MissingPage_Returns404
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.OnePage_ThreeImages_ApprovesExactOrder_WithoutChangingAssetsOrCallingAi
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.ThreePages_ShareBatchId_AndEachPostHasTheGallery
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.InvalidMediaOrContent_Returns400AndCreatesNothing
+    Backend.Tests.Modules.Post.PostFromMediaPipelineTests.MissingOrDeletedCategory_Returns400AndCreatesNothing
+    Backend.Tests.Modules.Post.PostTypeClassifierTests.Classify_MatchesPriorityTable
+    Backend.Tests.Modules.Post.PostTypeClassifierTests.News_Beats_ShortVideo
+    Backend.Tests.Modules.Post.PostTypeClassifierTests.ReelsRequested_WithoutVideo_IsImageOrText
+    Backend.Tests.Modules.PageMessage.CrmMockMessagingTests.Mock_channel_send_succeeds_without_calling_Graph_and_queues_customer_reply
+    Backend.Tests.Modules.PageMessage.CrmMockMessagingTests.Channel_connected_to_Meta_still_sends_through_Graph_when_mock_enabled
+    Backend.Tests.Modules.PageMessage.CrmMockMessagingTests.Mock_incoming_message_goes_through_webhook_flow_unread_and_reply_window
+    Backend.Tests.Modules.PageMessage.CrmMockMessagingTests.Mock_incoming_rejected_when_mock_disabled_or_channel_is_real
+    Backend.Tests.Modules.PageMessage.CrmMockMessagingTests.Reply_follows_keyword_of_sent_text(sent: "Học phí là 2.200.000đ", expected: "học phí")
+    Backend.Tests.Modules.PageMessage.CrmMockMessagingTests.Reply_follows_keyword_of_sent_text(sent: "Lớp khai giảng 07/12 ạ", expected: "lịch")
+    Backend.Tests.Modules.PageMessage.CrmMockMessagingTests.Reply_follows_keyword_of_sent_text(sent: "Chị chuyển khoản theo số tài khoản này nhé", expected: "chuyển khoản")
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.A_Replied_SyncNewCustomerMessage_ReopensToNew_PreservesLastReadAt
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.B_SyncOnlyOldOrPageMessages_StaysReplied
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.C_GraphUnreadCountAlone_DoesNotReopen
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.D_IgnoredAndInProgress_NotChangedByNewCustomerMessage
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.E_NewConversationAutoAssigned_StatsSaveKeepsInProgressAndAssignee(unreadCount: 0)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.E_NewConversationAutoAssigned_StatsSaveKeepsInProgressAndAssignee(unreadCount: 1)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.F_WebhookFirstCustomerMessage_AutoAssigned_KeepsInProgress(messagesInPayload: 1)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.F_WebhookFirstCustomerMessage_AutoAssigned_KeepsInProgress(messagesInPayload: 2)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.G_WebhookCustomerMessage_ExistingConversation_FollowsSyncReopenRule(before: New, expected: New)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.G_WebhookCustomerMessage_ExistingConversation_FollowsSyncReopenRule(before: InProgress, expected: InProgress)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.G_WebhookCustomerMessage_ExistingConversation_FollowsSyncReopenRule(before: Replied, expected: New)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.G_WebhookCustomerMessage_ExistingConversation_FollowsSyncReopenRule(before: Ignored, expected: Ignored)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.H_LateCustomerMessage_BeforeLastPageReply_StaysReplied(viaWebhook: True)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.H_LateCustomerMessage_BeforeLastPageReply_StaysReplied(viaWebhook: False)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.I_ReplayedExistingCustomerMessage_AfterManualReplied_StaysReplied(viaWebhook: True)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.I_ReplayedExistingCustomerMessage_AfterManualReplied_StaysReplied(viaWebhook: False)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.J_CustomerThenPageReplyInSameBatch_StaysReplied(viaWebhook: True)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.J_CustomerThenPageReplyInSameBatch_StaysReplied(viaWebhook: False)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.K_SyncPagination_CustomerOnPage1_LaterPageReplyOnPage2_StaysReplied
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.L_SyncPagination_PageReplyOnPage1_LaterCustomerOnPage2_ReopensNew
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.M_SyncFailsOnPage2_ReopenFromPage1StillApplied_RetryKeepsNew
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.N_WebhookFailsOnSecondMessage_ReopenFromFirstStillApplied
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.O_CustomerLinkFailsAfterMessageSaved_ReopenStillApplied(viaWebhook: True)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.O_CustomerLinkFailsAfterMessageSaved_ReopenStillApplied(viaWebhook: False)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.P_AfterReopen_LaterSaveInSameScope_DoesNotOverwriteStatus
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.Q_ReopenWriteFailsForOneConversation_OtherConversationStillReopened(viaWebhook: True)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.Q_ReopenWriteFailsForOneConversation_OtherConversationStillReopened(viaWebhook: False)
+    Backend.Tests.Modules.PageMessage.PageMessageSyncReopenTests.R_WebhookCustomerLinkFails_UnreadCountPersistedOnce
+    Backend.Tests.Modules.PageContext.PageContextTopicsExclusionsTests.CreateUpdateResponse_CarryTopicsExclusions
+    Backend.Tests.Modules.PageContext.PageContextTopicsExclusionsTests.OldClientWithoutNewFields_StillWorks
+    Backend.Tests.Modules.PageContext.PageContextTopicsExclusionsTests.UpdateWithoutNewFields_KeepsExistingTopicsAndExclusions
+    Backend.Tests.Modules.PageContext.PageProfileSnapshotTests.Build_Twice_SameTextAndHash
+    Backend.Tests.Modules.PageContext.PageProfileSnapshotTests.ChangingBrandColorsHotlineWebsite_DoesNotChangeHash
+    Backend.Tests.Modules.PageContext.PageProfileSnapshotTests.ChangingToneTopicsExclusionsBrandCta_ChangesHash
+    Backend.Tests.Modules.PageContext.PageProfileSnapshotTests.WhitespaceOnlyDifferences_SameTextAndHash
+    Backend.Tests.Modules.PageContext.PageProfileSnapshotTests.EmptyTopicsAndTone_NotScoreable
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.PageContextWins_AndValuesAreTrimmed
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.WithoutPageContext_BrandIsTheChannelName_AndTheRestUsesDefaults
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.NoPageAtAll_UsesThePlaceholderBrand_WhichIsNotARealBrand
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.WebsiteFallsBackToTheCtaUrl
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.FallbackHashtags_AreBuiltFromTheCategory(category: "Tin tức/Khuyến mãi", expected: "#Tin_tức_Khuyến_mãi #Facebook #Marketing #BanHang")
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.FallbackHashtags_AreBuiltFromTheCategory(category: "  Thời   trang  ", expected: "#Thời_trang #Facebook #Marketing #BanHang")
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.FallbackHashtags_AreBuiltFromTheCategory(category: "!!!", expected: "#Facebook #Marketing #BanHang")
+    Backend.Tests.Modules.PageContext.PromptContextDefaultsTests.FallbackHashtags_AreBuiltFromTheCategory(category: "", expected: "#Facebook #Marketing #BanHang")
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.BreadcrumbAndSearch_PageAccess_HidesUnauthorizedMetadata
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.GetBreadcrumb_OrderIsRootToTarget_Inclusive
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.GetBreadcrumb_BrokenCrossPageParentChain_IsIndistinguishableFromMissing
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.SearchFolders_OnlyReturnsFoldersOnRequestedPage
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.SearchFolders_MatchesWithAndWithoutVietnameseDiacritics
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.SearchFolders_DistinguishesDuplicateNamesByFullPath
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.SearchFolders_PaginationIsStable
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.SearchFolders_CountsMatchChildrenApi_ExcludingSoftDeleted
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.GetBreadcrumb_MissingCrossPageOrSoftDeleted_ReturnsNotFoundWithoutLeak
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.SearchFolders_ExcludesSoftDeletedAndBrokenCrossPageParentChain
+    Backend.Tests.Modules.MediaFolder.MediaFolderBreadcrumbSearchTests.Controller_SearchAndBreadcrumb_ReturnOk
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkAuthPipelineTests.BulkCreate_AllowedRoles_ReturnOkAndPersist(role: "Admin")
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkAuthPipelineTests.BulkCreate_AllowedRoles_ReturnOkAndPersist(role: "ContentManager")
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkAuthPipelineTests.BulkCreate_ForbiddenRoles_Return403AndDoNotPersist(role: "Viewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkAuthPipelineTests.BulkCreate_ForbiddenRoles_Return403AndDoNotPersist(role: "Reviewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkAuthPipelineTests.BulkCreate_Unauthenticated_Return401AndDoNotPersist
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_PageAccess_AllowsOwnerAndRejectsOtherPageAtomically
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_Hierarchy_CreatesCorrectParentChildTree
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_AllNodes_InheritSocialChannelId_NoPerNodePageField
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_ParentBelongingToDifferentPage_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_Cycle_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_InvalidClientRefOrParentRef_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_DuplicatePolicy_Error_ThrowsException
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_DuplicatePolicy_Skip_ReusesExistingAndSkips
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_LimitsExceeded_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_Atomicity_RollbackOnFailure
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.Controller_BulkCreate_HasAuthorizeAdminOrContentManager
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_ResponseMapping_MatchesClientRefToId
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_ValidateOnly_ReturnsPreviewWithoutSaving
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_ValidateOnly_DuplicatePolicy_Error_RejectsExistingWithoutSaving
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_ValidateOnly_DuplicatePolicy_Skip_ReusesExistingIdsWithoutSaving
+    Backend.Tests.Modules.MediaFolder.MediaFolderBulkCreateTests.BulkCreate_PersistenceFailure_RollsBackEntireBatch
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_PageAccess_AllowsOwnerAndHidesOtherPage
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_Root_OnlyBelongsToRequestedPage
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_Children_OnlyDirectOneLevel
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_ChildFolderCount_IsAccurate
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_DirectAssetCount_IsAccurate
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_PaginationAndSorting_StableWith500Folders
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_ParentBelongingToDifferentPage_IsIndistinguishableFromMissing
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_NonExistentParentOrChannel_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.Controller_HasAuthorizeAttribute_WithRequiredRoles
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.Controller_GetChildren_ReturnsOkResult
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.GetChildren_NoDescendantsLoaded_InResponse
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.Controller_PostChildren_ReturnsOkResult
+    Backend.Tests.Modules.MediaFolder.MediaFolderChildrenTests.FilterAsync_ScopesBySocialChannelId
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesAuthPipelineTests.AllowedRoles_ReturnOkAndCreate(role: "Admin")
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesAuthPipelineTests.AllowedRoles_ReturnOkAndCreate(role: "ContentManager")
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesAuthPipelineTests.ForbiddenRoles_Return403(role: "Viewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesAuthPipelineTests.ForbiddenRoles_Return403(role: "Reviewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesAuthPipelineTests.Unauthenticated_Returns401
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_MultiplePages_CreatesRootFolderNamedPerPage
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_InaccessiblePage_FailsThatPageOnly_DoesNotBlockOthers
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_OneItemHasEmptyName_FailsThatItemOnly_DoesNotBlockOthers
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_AdminRole_CanTargetAnyExistingPage
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_EmptyItemList_Throws
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_ExceedsMaxPages_Throws
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_Idempotent_RerunningDoesNotCreateDuplicates
+    Backend.Tests.Modules.MediaFolder.MediaFolderCreateAcrossPagesTests.CreateAcrossPages_PerPageAtomicity_FailureLeaksNothing
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.PageRoots_NonAdmin_SeesOnlyOwnWritablePages_WhenSecondUsersPagePresent
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.PageRoots_ReturnsPageName_SoSameNamedFoldersAreDistinguishable
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.PageRoots_OmitsWritablePagesThatHaveNoActiveRoot
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.GlobalSearch_ReturnsNoFolderFromPageCallerCannotWrite
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.PageScopedSearch_StillReturnsOnlyRequestedPage_AfterGlobalHelperExtract
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.GlobalSearch_BrokenCrossPageParent_DoesNotResolveViaOtherPageIdMap
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.WritablePages_WithoutRoot_ReturnsOnlyPagesWithNoActiveRoot
+    Backend.Tests.Modules.MediaFolder.MediaFolderCrossPageReadsTests.ChungChiEligiblePages_RequiresOwnedPageDirectActiveImageInNamedChild
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Create_AllowedRoles_ReturnOkAndPersist(role: "Admin")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Create_AllowedRoles_ReturnOkAndPersist(role: "ContentManager")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Create_ForbiddenRoles_Return403AndDoNotPersist(role: "Viewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Create_ForbiddenRoles_Return403AndDoNotPersist(role: "Reviewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Create_Unauthenticated_Return401AndDoNotPersist
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Update_AllowedRoles_ReturnOkAndPersist(role: "Admin")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Update_AllowedRoles_ReturnOkAndPersist(role: "ContentManager")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Update_ForbiddenRoles_Return403AndDoNotPersist(role: "Viewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Update_ForbiddenRoles_Return403AndDoNotPersist(role: "Reviewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Delete_AllowedRoles_ReturnOkAndDelete(role: "Admin")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Delete_AllowedRoles_ReturnOkAndDelete(role: "ContentManager")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Delete_ForbiddenRoles_Return403AndDoNotDelete(role: "Viewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Delete_ForbiddenRoles_Return403AndDoNotDelete(role: "Reviewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleAuthPipelineTests.Delete_Unauthenticated_Return401AndDoesNotDelete
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.CreateAsync_Root_UsesGivenSocialChannelId
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.CreateAsync_Child_NoSocialChannelGiven_InheritsFromParent
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.CreateAsync_Child_SocialChannelMismatchWithParent_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.CreateAsync_MissingParent_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.CreateAsync_EmptyName_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_NotFound_ReturnsNull
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_NameDescriptionSortOrder_UpdateFields_WithoutTouchingParent
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_Reparent_ToNonExistentParent_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_Reparent_ToDifferentPageParent_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_Reparent_SelfAsParent_IsRejectedAsCycle
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_Reparent_DescendantAsParent_IsRejectedAsCycle
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_Reparent_ToValidSiblingBranch_Succeeds
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_Reparent_ToRoot_SettingParentNull_Succeeds
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.CreateAsync_SecondRoot_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_Reparent_ToRoot_WhenRootExists_IsRejected
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.SoftDeleteAsync_FolderWithChildren_IsBlocked_AndFolderRemainsActive
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.SoftDeleteAsync_FolderWithDirectAssets_SetsAssetsFolderIdToNull_AndKeepsAssetsUndeleted
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.SoftDeleteAsync_FolderWithoutChildrenOrAssets_SoftDeletesSuccessfully
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.SoftDeleteAsync_NotFound_ReturnsFalse
+    Backend.Tests.Modules.MediaFolder.MediaFolderLifecycleTests.UpdateAsync_ChangingSocialChannelId_WithoutReparent_DoesNotRevalidateAgainstCurrentParent
+    Backend.Tests.Modules.MediaFolder.MediaFolderPageBoundaryTests.PageAActor_CanOnlyReadAndWritePageA_AcrossChildrenSearchBreadcrumbAndBulk
+    Backend.Tests.Modules.MediaFolder.MediaFolderRepositoryTests.DedicatedFolder_AppearsFirstInPageRoots_AndChildrenBreadcrumbDoNotThrow
+    Backend.Tests.Modules.MediaFolder.MediaFolderRepositoryTests.PageLessTree_BrowsesRealSubfoldersAtEveryDepth_ChildrenAndBreadcrumb
+    Backend.Tests.Modules.MediaFolder.MediaFolderRepositoryTests.PageOwnedFolder_StillRequiresSocialChannelId_NotTreatedAsPageLess
+    Backend.Tests.Modules.MediaFolder.MediaFolderRepositoryTests.CreateAsync_RejectsRealPageFolderAsChildOfDedicatedRoot
+    Backend.Tests.Modules.MediaFolder.MediaFolderRepositoryTests.UpdateAsync_RejectsMovingRealPageFolderUnderDedicatedRoot
+    Backend.Tests.Modules.MediaFolder.MediaFolderRepositoryTests.ExistingMixedFolder_StillRequiresRealSocialChannelId_DefenseInDepth
+    Backend.Tests.Modules.MediaFolder.MediaFolderScaleIntegrationTests.MEDIA_08_AC1_Children_AtScale_OnlyReturnsRequestedPage
+    Backend.Tests.Modules.MediaFolder.MediaFolderScaleIntegrationTests.MEDIA_08_AC2_OpeningRootThenExpandingOneFolder_Issues2PaginatedRequests_NotFullTreeDump
+    Backend.Tests.Modules.MediaFolder.MediaFolderScaleIntegrationTests.MEDIA_08_AC1_Search_AtScale_DistinguishesSameNameAcrossPages_WithFullPath
+    Backend.Tests.Modules.MediaFolder.MediaFolderScaleIntegrationTests.MEDIA_08_AC1_Breadcrumb_AtScale_CrossPageIsNotFound_NoMetadataLeak
+    Backend.Tests.Modules.MediaFolder.MediaFolderScaleIntegrationTests.MEDIA_08_AC1_UnauthorizedActor_AtScale_GetsUniformNotFound_AcrossChildrenSearchBreadcrumb(role: "Viewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderScaleIntegrationTests.MEDIA_08_AC1_UnauthorizedActor_AtScale_GetsUniformNotFound_AcrossChildrenSearchBreadcrumb(role: "Reviewer")
+    Backend.Tests.Modules.MediaFolder.MediaFolderScaleIntegrationTests.MEDIA_08_AC1_BulkCreate_AtScale_StaysWithinRequestedPage
+    Backend.Tests.Modules.MediaCaption.MediaCaptionDeadlineTests.GenerateCaptionAsync_DeadlineExpiresExactlyDuringSaveChanges_CommitsSuccessfullyAndReturnsCaption
+    Backend.Tests.Modules.MediaCaption.MediaCaptionDeadlineTests.GenerateCaptionAsync_SaveExceedsItsOwnLimit_ReportsUnknownOutcomeNotUnchanged
+    Backend.Tests.Modules.MediaCaption.MediaCaptionDeadlineTests.WorkerDefaultWaitCoversTheLongestMarkerHoldIncludingSave
+    Backend.Tests.Modules.MediaCaption.MediaCaptionDeadlineTests.WorkerWaitUsesInjectedTimeoutConfiguration
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobAuthPipelineTests.AllowedRoles_AllEndpointsReturn2xx(role: "Admin")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobAuthPipelineTests.AllowedRoles_AllEndpointsReturn2xx(role: "ContentManager")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobAuthPipelineTests.ForbiddenRoles_AllEndpointsReturn403AndDoNotMutate(role: "Viewer")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobAuthPipelineTests.ForbiddenRoles_AllEndpointsReturn403AndDoNotMutate(role: "Reviewer")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobAuthPipelineTests.Unauthenticated_AllEndpointsReturn401AndDoNotMutate
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobServiceTests.CreateAsync_CollectsOnlyActiveImagesInDriveSubtree_AndSkipsExistingCaption
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobServiceTests.CreateAsync_RejectsPageFolderMissingAndDeleted
+    Backend.Tests.Modules.MediaCaption.MediaCaptionJobServiceTests.CreateAsync_ReusesActiveJob_AndRetryOnlyAllowsFailedItems
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WorkerDoesNotOverwriteCaptionWrittenBySingleGenerateWhenWaitIsSkippedAndBothAiCallsAreInFlight
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WorkerStillWritesCaptionWhenNobodyElseDid
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WorkerWaitsForSingleGenerateAndDoesNotCallAiASecondTime
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WorkerGeneratesWhenSingleGenerateFailedAndLeftNoCaption
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.SingleGenerateIsRejectedAndAiNotCalledWhenAJobQueuedTheImageFirst
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WhitespaceOnlyCaptionIsTreatedAsEmptyEverywhere(existing: "   ")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WhitespaceOnlyCaptionIsTreatedAsEmptyEverywhere(existing: "\t")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WhitespaceOnlyCaptionIsTreatedAsEmptyEverywhere(existing: "\n")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WhitespaceOnlyCaptionIsTreatedAsEmptyEverywhere(existing: "\r\n")
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.WorkerNeverOverwritesRealCaptionChangedFromWhitespaceWhileAiRuns
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.DefaultInFlightWaitOutlastsTheSingleGenerateDeadline
+    Backend.Tests.Modules.MediaCaption.MediaCaptionRaceTests.SlowStorageHitsSingleGenerateDeadline_ReleasesMarker_AndWorkerCallsAiOnce
+    Backend.Tests.Modules.MediaCaption.MediaCaptionWorkerTests.RecoverRunningAsync_ReturnsInterruptedItemsToPending
+    Backend.Tests.Modules.MediaCaption.MediaCaptionWorkerTests.ProcessOneAsync_FailureDoesNotStopLaterItems_AndReconcilesJob
+    Backend.Tests.Modules.MediaCaption.MediaCaptionWorkerTests.RetryFailedAsync_CompletedJobReturnsToRunningAndProcessesAgain
+    Backend.Tests.Modules.MediaCaption.MediaCaptionWorkerTests.ProcessOneAsync_UserCaptionAddedWhileQueued_SkipsWithoutAiCall
+    Backend.Tests.Modules.MediaCaption.MediaCaptionWorkerTests.ProcessOneAsync_ItemSkipAddsToInitialSkippedCount
+    Backend.Tests.Modules.MediaCaption.MediaCaptionWorkerTests.ProcessOneAsync_ValidCaptionChangesOnlyCaption_AndCallsAreSequential
+    Backend.Tests.Modules.MediaCaption.MediaCaptionWorkerTests.ProcessOneAsync_InvalidCaptionFailurePreservesExistingFields
+    Backend.Tests.Modules.MediaAsset.MediaAiTimeoutTests.DefaultsKeepEveryPathAt120SecondsAndHttpClientHasNoSharedTimeout
+    Backend.Tests.Modules.MediaAsset.MediaAiTimeoutTests.ShortCaptionTimeoutDoesNotShortenAnalysis
+    Backend.Tests.Modules.MediaAsset.MediaAiTimeoutTests.ShortAnalysisTimeoutDoesNotShortenCaption
+    Backend.Tests.Modules.MediaAsset.MediaAiTimeoutTests.CallerCancellationIsNotReportedAsTimeout
+    Backend.Tests.Modules.MediaAsset.MediaAnalysisStorageTimeoutTests.AnalyzeAndSave_StorageReadTimeout_ThrowsAndKeepsMetadata
+    Backend.Tests.Modules.MediaAsset.MediaAnalysisStorageTimeoutTests.AnalyzeAll_OneStorageReadTimeout_FailsOneAndContinuesWithOthers
+    Backend.Tests.Modules.MediaAsset.MediaAnalysisStorageTimeoutTests.AnalyzeAndSave_CallerCancellation_IsNotReportedAsStorageTimeout
+    Backend.Tests.Modules.MediaAsset.MediaAnalysisStorageTimeoutTests.AnalyzeAndSave_AiTimeoutAfterReadDeadline_IsNotReportedAsStorageTimeout
+    Backend.Tests.Modules.MediaAsset.MediaAnalysisStorageTimeoutTests.CaptionPath_IsNotLimitedByStorageReadTimeout
+    Backend.Tests.Modules.MediaAsset.MediaAssetFilterSocialChannelTests.FilterAsync_AssetInFolder_ReturnsFolderSocialChannelId
+    Backend.Tests.Modules.MediaAsset.MediaAssetFilterSocialChannelTests.FilterAsync_UnassignedAsset_SocialChannelIdIsNull
+    Backend.Tests.Modules.MediaAsset.MediaAssetFilterSocialChannelTests.FilterAsync_AssetsAcrossDifferentPages_EachGetsItsOwnFoldersChannelId
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Delete_AllowedRoles_ReturnOkAndDelete(role: "Admin")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Delete_AllowedRoles_ReturnOkAndDelete(role: "ContentManager")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Delete_ForbiddenRoles_Return403AndDoNotDelete(role: "Viewer")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Delete_ForbiddenRoles_Return403AndDoNotDelete(role: "Reviewer")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Delete_Unauthenticated_Return401AndDoesNotDelete
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Move_AllowedRoles_ReturnOkAndPersist(role: "Admin")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Move_AllowedRoles_ReturnOkAndPersist(role: "ContentManager")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Move_ForbiddenRoles_Return403AndDoNotPersist(role: "Viewer")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Move_ForbiddenRoles_Return403AndDoNotPersist(role: "Reviewer")
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Move_Unauthenticated_Return401AndDoNotPersist
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Move_ContentManager_UnwritablePage_Returns404WithoutLeakingFolderMetadata
+    Backend.Tests.Modules.MediaAsset.MediaAssetLifecycleAuthPipelineTests.Move_Admin_OtherUsersPage_Succeeds
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_ToExistingFolder_SetsFolderIdOnAllGivenAssets
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_ToNull_ReturnsAssetsToUnclassified
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_NonExistentTargetFolder_ThrowsAndMovesNothing
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_SoftDeletedTargetFolder_ThrowsAndMovesNothing
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_EmptyIdList_ReturnsZero_NoOp
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_IgnoresNonExistentOrSoftDeletedAssetIds_ReturnsCountActuallyMoved
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_DeduplicatesRepeatedIds_CountsEachAssetOnce
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_OwnedPageFolder_SucceedsForContentManager
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_UnwritablePageFolder_ThrowsKeyNotFound_AndMovesNothing
+    Backend.Tests.Modules.MediaAsset.MediaAssetMoveTests.MoveAsync_OtherUsersPage_SucceedsForAdmin
+    Backend.Tests.Modules.MediaAsset.MediaAssetRepositoryGoogleDriveTests.CreateFromGoogleDriveAsync_SetsDedicatedFolderIdSourceAndOriginalFileName
+    Backend.Tests.Modules.MediaAsset.MediaAssetRepositoryGoogleDriveTests.ExistsByGoogleDriveFileIdAsync_TrueOnlyAfterImport
+    Backend.Tests.Modules.MediaAsset.MediaBulkStorageCircuitTests.AnalyzeAll_ThreeConsecutiveStorageTimeouts_SkipsRestAndDoesNotTouchThem
+    Backend.Tests.Modules.MediaAsset.MediaBulkStorageCircuitTests.AnalyzeLayout_ThreeConsecutiveStorageTimeouts_SkipsRest
+    Backend.Tests.Modules.MediaAsset.MediaBulkStorageCircuitTests.AnalyzeLayout_ConsecutiveAiTimeouts_DoNotTripCircuit
+    Backend.Tests.Modules.MediaAsset.MediaBulkStorageCircuitTests.AnalyzeAll_CallerCancellationDuringStorageHang_PropagatesAndStops
+    Backend.Tests.Modules.MediaAsset.MediaBulkStorageCircuitTests.AnalyzeLayout_CallerCancellationDuringStorageHang_PropagatesAndStops
+    Backend.Tests.Modules.MediaAsset.MediaBulkStorageCircuitTests.AnalyzeAll_InterleavedStorageTimeouts_DoNotTripCircuit
+    Backend.Tests.Modules.MediaAsset.MediaBulkStorageCircuitTests.AnalyzeAll_ConsecutiveAiTimeouts_DoNotTripCircuit
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.AllowedRoles_Return200AndSaveCaption(role: "Admin")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.AllowedRoles_Return200AndSaveCaption(role: "ContentManager")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.ForbiddenRoles_Return403AndKeepCaption(role: "Viewer")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.ForbiddenRoles_Return403AndKeepCaption(role: "Reviewer")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.Unauthenticated_Returns401AndKeepsCaption
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.UnknownMedia_Returns404
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.NonImage_Returns400
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.AiNetworkFailure_Returns400AndKeepsCaption
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.AiTimeout_Returns400AndKeepsCaption
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.AiMalformedResponse_Returns400AndKeepsCaption(rawBody: "{\"foo\":1}")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.AiMalformedResponse_Returns400AndKeepsCaption(rawBody: "<html>gateway</html>")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionAuthPipelineTests.AiMalformedResponse_Returns400AndKeepsCaption(rawBody: "{\"choices\":[]}")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_CaptionWhileQueued_Returns409_AndNothingInRequestIsApplied(status: Pending)
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_CaptionWhileQueued_Returns409_AndNothingInRequestIsApplied(status: Running)
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_CaptionWhenItemFinished_Succeeds(status: Succeeded)
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_CaptionWhenItemFinished_Succeeds(status: Failed)
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_CaptionWhenItemFinished_Succeeds(status: Skipped)
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_CaptionWhenJobDeleted_Succeeds
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_CaptionWhenItemDeleted_Succeeds
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.Put_WithoutCaptionWhileQueued_Succeeds_AndResponseKeepsCaptionQueued
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.GenerateCaption_WhileQueued_Returns409_AndDoesNotCallAi
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.GenerateCaption_WhenNotQueued_StillWorks
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.GetById_And_Filter_ReturnCaptionQueuedFlag
+    Backend.Tests.Modules.MediaAsset.MediaCaptionLockPipelineTests.WorkerPath_GenerateCaptionIfEmptyAsync_IsNotBlockedByLock
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.ExplicitPage_SendsThatPagesContext_NotTheFolderPages
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.NoPageGiven_UsesTheFolderPagesContext
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.ImageOutsideAnyPage_UsesGenericDefaultsAndNoPagesContext(inDriveTree: True)
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.ImageOutsideAnyPage_UsesGenericDefaultsAndNoPagesContext(inDriveTree: False)
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.ForeignPage_Returns404WithoutLeakingAnythingAndWithoutCallingAi
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.NonexistentPage_IsIndistinguishableFromAForeignOne
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.AdminMayUseAnyPage
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.FolderPageOutsideTheCallersRights_FallsBackToGenericContext
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.ForbiddenRoles_Return403(role: "Viewer")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.ForbiddenRoles_Return403(role: "Reviewer")
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.Unauthenticated_Returns401
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextPipelineTests.ImageInACaptionJob_Returns409WithoutCallingAi
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextServiceTests.ManualPath_DefaultsToTheFolderPagesContext
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextServiceTests.ExplicitNullPage_UsesNoPageContextEvenInsideAPagesFolder
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextServiceTests.WorkerPath_UsesTheFolderPagesContext
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextServiceTests.WorkerPath_StillCompareAndSwaps_WhenTheUserWritesDuringAi
+    Backend.Tests.Modules.MediaAsset.MediaCaptionPageContextServiceTests.FolderPageId_IsNullForImagesWithoutAPage
+    Backend.Tests.Modules.MediaAsset.MediaCaptionTimeoutPipelineTests.StorageDeadline_Returns400MediaCaptionFailed_AndKeepsCaption
+    Backend.Tests.Modules.MediaAsset.MediaCaptionTimeoutPipelineTests.AiPerCallTimeout_Returns400MediaCaptionFailed_AndKeepsCaption
+    Backend.Tests.Modules.MediaAsset.MediaCaptionTimeoutPipelineTests.ClientCancellation_IsNotMappedToTimeout400_AndKeepsCaption
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.ValidJson_IsComposedByTheFullAiHelper
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.MissingCtaAndHashtags_FallBackToFullAiDefaults
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.FencedJson_StringHashtags_AndCaseInsensitiveKeys_AreAccepted
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.MoreThanEightHashtags_AreCapped
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.InvalidThenValid_RetriesOnceAndSucceeds(invalidFirstReply: "{\"caption\":\"   \"}")
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.InvalidThenValid_RetriesOnceAndSucceeds(invalidFirstReply: "{\"hashtags\":[\"#a\"]}")
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.InvalidThenValid_RetriesOnceAndSucceeds(invalidFirstReply: "không phải JSON")
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.InvalidThenValid_RetriesOnceAndSucceeds(invalidFirstReply: "[\"mảng\"]")
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.InvalidThenValid_RetriesOnceAndSucceeds(invalidFirstReply: "{\"lines\":[\"định\",\"dạng\",\"cũ\",\"5\",\"dòng\"···)
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.InvalidTwice_ThrowsAndKeepsOldCaption
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.Success_DoesNotTouchTagsAltTextDescription
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.FolderName_IsSentAsContext_WithImageDataUrl
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.NoFolder_SendsNoFolderName
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.DedicatedGoogleDriveRoot_SendsNoFolderName
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.DeletedFolder_SendsNoFolderName
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.SystemPrompt_CarriesTheFullAiRulesAndTheImageGuardrails
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.NonImage_ThrowsArgumentException_WithoutCallingAi
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.Update_WithCaption_ChangesOnlyCaption
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.Update_WithoutCaption_KeepsCaption
+    Backend.Tests.Modules.MediaAsset.MediaIntelligenceCaptionTests.Migration_AddMediaAssetCaption_HasCodeAndDesignerFiles
+    Backend.Tests.Modules.MediaAsset.MediaLayoutStorageTimeoutTests.AnalyzeLayoutAsync_StorageReadTimeout_ThrowsAndKeepsTags
+    Backend.Tests.Modules.MediaAsset.MediaLayoutStorageTimeoutTests.AnalyzeLayoutFolderAsync_OneStorageReadTimeout_FailsOneAndContinues
+    Backend.Tests.Modules.MediaAsset.MediaLayoutStorageTimeoutTests.AnalyzeLayoutAsync_CallerCancellation_IsNotReportedAsStorageTimeout
+    Backend.Tests.Modules.MediaAsset.MediaLayoutStorageTimeoutTests.AnalyzeLayoutFolderAsync_CallerCancellation_StopsAndDoesNotSwallow
+    Backend.Tests.Modules.Inbox.InboxRemovedRoutesTests.RemovedInboxRoutes_Return404
+    Backend.Tests.Modules.Inbox.InboxRemovedRoutesTests.SuggestReply_StillMapped
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_AllowedRoles_ReturnDraft(role: "Admin")
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_AllowedRoles_ReturnDraft(role: "ContentManager")
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_AllowedRoles_ReturnDraft(role: "Reviewer")
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_Viewer_403_Unauthenticated_401
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_AiRequest_OnlyThisConversationAndPageContext_NoToken
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_RevertToProve_B_WithoutConversationFilter_WouldLeakOtherThread
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_DoesNotWriteDb_OrChangeStatusAssign
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_AiError_Returns400_ClearMessage
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_AiUnavailable_Returns400
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_OutOfScope_404
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_Comment_UsesThreadOnly_AndPageContext
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_Comment_ExcludesHiddenPendingDeletedOnPlatform
+    Backend.Tests.Modules.Inbox.InboxSuggestReplyPipelineTests.Suggest_Comment_RevertToProve_WithoutSafetyFilter_WouldLeakHiddenPending
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveApiClientTests.DescribeConfigIssue_ReportsMissingFolderId
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveApiClientTests.DescribeConfigIssue_ReportsMissingCredentialsPath
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveApiClientTests.DescribeConfigIssue_ReportsMissingCredentialsFile
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveApiClientTests.IsConfigured_TrueWhenFolderIdSetAndCredentialsFileExists
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveApiClientTests.ListChangesAsync_ThrowsOnEmptyPageToken_EvenWhenUnconfigured
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveApiClientTests.GetStartPageTokenAsync_ThrowsConfigIssue_WhenNotConfigured
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveApiClientTests.DownloadFileAsync_ThrowsConfigIssue_WhenNotConfigured
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveControllerTests.ScanNowEndpoint_EnforcesRoles
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveControllerTests.ScanNowEndpoint_ReturnsDisabledMessage_WhenStateDisabled
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveControllerTests.PipelineState_ExhaustedCountIsUncapped_AndPostReturnsSameCount
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveControllerTests.PipelineStateEndpoints_EnforceAuthenticationAndRolesWithoutForbiddenWrites
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.GetSyncStateAsync_ReturnsSeededSingleton
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.UpdateSyncStateAsync_AdvancesPageTokenEvenWhenImportedCountIsZero
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.SetEnabledAsync_TogglesFlagAndRecordsUpdatedBy
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.UpsertFailureAsync_CreatesThenIncrementsAttemptCount
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.GetRetryableFailuresAsync_ExcludesRowsAtOrAboveMaxAttempts
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.DeleteFailureAsync_RemovesRowAfterSuccess
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.GetOrCreateDedicatedFolderAsync_ResyncsRootMapping_WhenItPointsToSoftDeletedFolder
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveRepositoryTests.GetKnownFolderMapAsync_ResolvesRootToCurrentDedicatedFolder_AfterResync
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_SkipsAllPhasesWhenDisabled_ThenResumesWithoutRestart
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_ReturnsDisabledResult_AndMakesNoClientCallsWhenStateDisabled
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_ConcurrentCalls_DoNotInterleave_AndLeaveConsistentState
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_FirstScanImportsExistingTree_ThenLaterScanUsesChanges
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_ExistingCursorWithoutSnapshot_BackfillsTreeAndContinuesChanges
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_SuccessfulRetryIsIncludedInImportedCount
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_SoftDeletedDriveAsset_IsNotReimported_AndDoesNotAbortTick
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_SaveFailureOnOneFile_DoesNotAbortTick
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_FileUploadedDuringSnapshot_IsImportedOnNextChangesTick
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_TransientTreeFailure_DoesNotCompleteSnapshotUntilChildFileImports
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_SnapshotLargerThanMaxFilesPerTick_ImportsOneBatchPerTick
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_ExhaustedFailure_StaysVisible_AndScanNowDoesNotRetry
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_PersistentSaveFailure_DoesNotAbortTick_AndStopsAtMaxAttempts
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_DeltaFailureThenSuccess_DeletesFailureAndLaterTickDoesNotThrow
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_SnapshotFailureThenSuccess_RetriesOncePerTickAndDeletesFailure
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_OversizedFiles_DoNotBlockSmallerFileOrChanges
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_ExhaustedFileImportedByDelta_ScanNowDoesNotThrow
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunScanNowAsync_DoesNotDownloadOrIncrementExhaustedFailure
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_SnapshotChildFile_RetryImportsIntoChildFolder
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_ChangesChildFile_RetryImportsIntoChildFolder
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_FailureRowWriteError_DoesNotAbortChangesCursor
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_FailureRowWriteError_DoesNotSpoilNextFile
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_RetryableFailureInChanges_DownloadsOncePerTick
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_AdvancesPageTokenOnEmptyPage_AndSkipsAlreadyImportedFile
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_RejectsZipAtExtensionValidation_NoAssetNoFailureRow
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_BoundedRetry_StopsAppearingAfterMaxAttempts
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_BoundedRetry_SuccessMidwayDeletesFailureAndCreatesAsset
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_BacklogLargerThanMaxFilesPerTick_ProcessesEveryFileAcrossTicks
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_ChildFolderAndFileSameTick_ImportsFileImmediately
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_GrandchildFolderAndFileSameTick_ImportsFileImmediately
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_UnrelatedFolderAndFile_AreExcluded
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_TrashedChildFolder_IsNotAddedToKnownSet
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_NewChildFolder_CreatesMappedMediaFolderWithCorrectNameAndParent
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_KnownFolderRenamed_UpdatesMediaFolderName
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_KnownFolderMovedWithinTree_UpdatesParentFolderId
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_MultilevelNewFoldersSameTick_CreatesCorrectParentChildTree
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_FileUnderMappedChild_UsesChildMediaFolderId
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_LegacyKnownFolderWithEmptyMediaFolderId_StillImportsNewFile
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_TrashedKnownFolder_CascadeDeletesOnlyThatBranch
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_KnownFolderMovedOutsideTrackedTree_CascadeDeletesBranch
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.RunTickAsync_TrashedSingleFile_OnlyThatAssetSoftDeleted
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.ReconcileFullTreeOnceAsync_RunTwice_DoesNotDuplicateKnownFolderRows
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.ReconcileFullTreeOnceAsync_MovesFlatLegacyAssetsIntoRealSubfolder
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.ReconcileFullTreeOnceAsync_TruePartialFailureMidRun_CompletesWithoutDuplicating
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.GetOrCreateDedicatedFolderAsync_IsIdempotent_AndCreateUsesThatFolder
+    Backend.Tests.Modules.GoogleDrive.GoogleDriveSyncServiceTests.GetOrCreateDedicatedFolderAsync_BackfillsOrphanGoogleDriveAssets
+    Backend.Tests.Modules.GenerationJob.AiImageFolderTests.SequentialCalls_CreateOnlyOneAiFolder
+    Backend.Tests.Modules.GenerationJob.AiImageFolderTests.ParallelCalls_CreateOnlyOneAiFolder
+    Backend.Tests.Modules.GenerationJob.AiImageFolderTests.ExistingUserFolder_IsReused
+    Backend.Tests.Modules.GenerationJob.AiImageFolderTests.MissingRoot_ReturnsNullAndCreatesNothing
+    Backend.Tests.Modules.GenerationJob.AiImageFolderTests.Backfill_MovesOnlyUnambiguousAiImages
+    Backend.Tests.Modules.GenerationJob.AiImageFolderTests.ProcessImageGeneration_AssignsPageAiFolder_AndKeepsNullWithoutRoot
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.FullPost_TitleBodyCtaAndNormalizedHashtags
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.MissingAiCta_UsesRequestCtaTrimmed
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.MissingAiAndRequestCta_UsesTheDefaultCta
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.EmptyRequestCta_IsKeptEmptyAndOmitted
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.TitleLongerThan80Chars_IsOmitted
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.TitleAlreadyStartingTheBody_IsNotRepeated
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.TitleKeepsVietnameseUppercaseAndTrimsTrailingPunctuation
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.CtaAlreadyInsideTheBody_IsNotAppended
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.HashtagsAlreadyInsideTheBody_AreNotAppended
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.MoreThanEightHashtags_AreCappedAtEight
+    Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.NewsStyle_DropsCtaAndHashtagLinesAndSalesNoise
+    Backend.Tests.Modules.GenerationJob.FullAiSystemPromptTests.FullAiSystemPrompt_IsByteIdenticalToTheVersionBeforeSharing
+    Backend.Tests.Modules.GenerationJob.FullAiSystemPromptTests.BothPrompts_EmbedTheSameStructureBlock
+    Backend.Tests.Modules.GenerationJob.GenerationJobChungChiGalleryTests.GenerateFromChungChiAsync_Random_AttachesExactCountFromChungChiOnly
+    Backend.Tests.Modules.GenerationJob.GenerationJobChungChiGalleryTests.GenerateFromChungChiAsync_All_AttachesEveryActiveAssetIncludingOverPageCap
+    Backend.Tests.Modules.GenerationJob.GenerationJobChungChiGalleryTests.GenerateFromChungChiAsync_MissingFolder_SetsNeedFix
+    Backend.Tests.Modules.GenerationJob.GenerationJobChungChiGalleryTests.GenerateFromChungChiAsync_EmptyFolder_SetsNeedFix
+    Backend.Tests.Modules.GenerationJob.GenerationJobChungChiGalleryTests.GenerateFromChungChiAsync_RandomNotEnoughCandidates_SetsNeedFix
+    Backend.Tests.Modules.GenerationJob.GenerationJobTemplateFolderResolveTests.ResolvePageSubfolderAsync_WithRootTemplateAndChungChi_ReturnsTemplateNotRootOrChungChi
+    Backend.Tests.Modules.GenerationJob.GenerationJobTemplateFolderResolveTests.ResolvePageSubfolderAsync_MissingTemplateChild_ReturnsNull
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmCustomer/filter")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "GET", path: "/api/CrmCustomer/export")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmCustomer/import/preview")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmCustomer/import/commit")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmInbox/filter")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmOpportunity/filter")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmOpportunity/from-conversation")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "GET", path: "/api/CrmOpportunityStage")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmReminder")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmScheduledMessage")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/CrmTag")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "PUT", path: "/api/CrmAutoAssign")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "GET", path: "/api/CrmAudit")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/Inbox/message/7b0f7a52-0f0d-4f0e-8f27-0d5f0f6"···)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/PageMessage/filter")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/PageMessage/7b0f7a52-0f0d-4f0e-8f27-0d5f0f6a0"···)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/SocialComment/filter")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/SocialComment/7b0f7a52-0f0d-4f0e-8f27-0d5f0f6"···)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/API/crmcustomer/FILTER")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "PATCH", path: "/api/CrmCustomer/filter")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/ApiLog/filter")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "GET", path: "/api/Notification")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.AnonymousRequest_LogsMetadataOnly(method: "POST", path: "/api/Notification/read-all")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UnmatchedCustomerDataPath_DoesNotLogPathValues(path: "/api/CrmCustomer/0912777331")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UnmatchedCustomerDataPath_DoesNotLogPathValues(path: "/api/CrmKhong/MARKER-KHACH-7731")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UnmatchedCustomerDataPath_DoesNotLogPathValues(path: "/api/crmkhong/MARKER-KHACH-7731")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UnmatchedCustomerDataPath_DoesNotLogPathValues(path: "/api/webhooks/MARKER-KHACH-7731")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UnmatchedCustomerDataPath_DoesNotLogPathValues(path: "/api/Crm0912777331")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UnmatchedCustomerDataPath_DoesNotLogPathValues(path: "/api/PageMessage/MARKER-KHACH-7731/send")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UnmatchedCustomerDataPath_DoesNotLogPathValues(path: "/api/Inbox/MARKER-KHACH-7731")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.CustomerCreateFilterDetail_ReturnFullData_ButLogHasNone
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ValidationError_ReturnsMessageToCaller_ButLogHasNone
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.CsvImportAndExport_KeepBytes_ButLogHasNone
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ExceptionMessage_IsNotLogged_OnlyTypeAndStatus500
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.CustomerDataRoute_StreamsResponse_AndDoesNotBufferRequest
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.Webhook_LogsMetadataOnly(path: "/api/webhooks/meta", template: "/api/webhooks/meta")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.Webhook_LogsMetadataOnly(path: "/API/Webhooks/Threads", template: "/api/webhooks/threads")
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.NotificationFeed_ReturnsCustomerName_ButLogHasNone
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.UsersList_CalledByCrm_LogHasNoStaffData
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.NonCrmRoute_KeepsExistingLogging
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.LookalikePrefix_IsNotTreatedAsCustomerData
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ApiLog_ReadIsAdminOnly(role: null, expected: Unauthorized)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ApiLog_ReadIsAdminOnly(role: "Viewer", expected: Forbidden)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ApiLog_ReadIsAdminOnly(role: "Reviewer", expected: Forbidden)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ApiLog_ReadIsAdminOnly(role: "ContentManager", expected: Forbidden)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ApiLog_ReadIsAdminOnly(role: "Admin", expected: OK)
+    Backend.Tests.Modules.Crm.CrmApiLogPrivacyPipelineTests.ReadingHistoricalLog_DoesNotCopyPayloadIntoNewLog_AndKeepsHistory
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.Tag_ReviewerCreate_Returns403
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.Tag_ReviewerAttach_Returns200
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.Tag_ManageRoles_CanCreate(role: "Admin")
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.Tag_ManageRoles_CanCreate(role: "ContentManager")
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_Disabled_DoesNotAssign
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_Enabled_RoundRobin_ThreeUsers_NineConversations
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_SkipsAlreadyAssigned
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_SkipsConversationAssignedByNameOnly
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_SkipsLockedOutAssignees
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_InterleavedScopes_RoundRobinNotReusedFromTrackedIndex
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_ScopeReadSettingsBeforeConfigChange_UsesNewAssigneeList
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_UserLockedAfterFirstAssign_SameScopeSkipsLockedUser
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_ScopeReadSettingsBeforeDisable_DoesNotAssign
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_Parallel_Cas_OnlyOneWins
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_Parallel_RevertToProve_WithoutCasBothOverwrite
+    Backend.Tests.Modules.Crm.CrmAssignmentTagsAutoAssignTests.AutoAssign_Config_Reviewer_Returns403
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "GET", url: "/api/Users")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "GET", url: "/api/CrmTag")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "GET", url: "/api/CrmAutoAssign")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "POST", url: "/api/CrmInbox/filter")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "POST", url: "/api/CrmCustomer/filter")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "GET", url: "/api/CrmReminder/buckets")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "GET", url: "/api/CrmAudit")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Unauthenticated_Returns401(method: "GET", url: "/api/CrmCustomer/export")
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Viewer_CanRead_CannotWriteOrExport
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.Reviewer_CanCare_CannotManageCsvTagConfigHardDelete
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.ContentManager_CanManage_ButNotHardDelete_AdminCanHardDelete
+    Backend.Tests.Modules.Crm.CrmAuthRolesPipelineTests.CsvImport_ReviewerForbidden_AdminOk
+    Backend.Tests.Modules.Crm.CrmCustomerListActivityTests.TwoConversations_LastInteraction_IsNewestMessage_AndAssigneeOfThatConversation
+    Backend.Tests.Modules.Crm.CrmCustomerListActivityTests.NewerComment_RaisesLastInteraction_ButAssigneeStaysOnNewestConversation
+    Backend.Tests.Modules.Crm.CrmCustomerListActivityTests.DeletedIdentity_OrDeletedConversation_OrDeletedComment_DoNotContribute
+    Backend.Tests.Modules.Crm.CrmCustomerListActivityTests.CustomerWithoutConversationOrComment_ReturnsNullActivity
+    Backend.Tests.Modules.Crm.CrmCustomerListActivityTests.DeletedCustomer_IsExcluded_AndPagingTotalUnchanged
+    Backend.Tests.Modules.Crm.CrmCustomerListActivityTests.FilterSqlCount_DoesNotGrowWhenPageGrowsFrom3To30
+    Backend.Tests.Modules.Crm.CrmCustomerTimelineMarkReadTests.A_Timeline_ExcludesMarkRead_KeepsReplyHideAssign
+    Backend.Tests.Modules.Crm.CrmCustomerTimelineMarkReadTests.B_CommentAction_Titles_AreVietnamese_NotRawEnum
+    Backend.Tests.Modules.Crm.CrmCustomerTimelineMarkReadTests.C_MarkRead_LogsRemainInDb_AfterTimeline
+    Backend.Tests.Modules.Crm.CrmCustomerTimelineMarkReadTests.D_HttpTimeline_AlsoExcludesMarkRead
+    Backend.Tests.Modules.Crm.CrmEndpointRoleMatrixTests.Matrix_CoversEveryCrmEndpoint_WithExactRoles_AndFollowsRoleRules
+    Backend.Tests.Modules.Crm.CrmEndpointRoleMatrixTests.EveryEndpoint_ForbiddenRolesGet403_AnonymousGets401_DbUnchanged
+    Backend.Tests.Modules.Crm.CrmEndpointRoleSuccessMatrixTests.SuccessCases_CoverEveryEndpointOfTheMatrix
+    Backend.Tests.Modules.Crm.CrmEndpointRoleSuccessMatrixTests.EveryEndpoint_EveryAllowedRole_Succeeds
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.EnsureLinked_NewIdentity_CreatesOneCustomer_Idempotent
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.SamePage_MessageAndComment_SameExternalId_OneCustomer
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.DifferentPage_SameExternalId_DoesNotAutoMerge_AppearsInSuggestions
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.SameNameOrPhone_DoesNotAutoMerge_AppearsInSuggestions
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.RevertToProve_B_UnsafeCrossPageAutoMergeWouldCollapseCustomers
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Merge_TransfersIdentitiesNotesRemindersTags_SplitRestores
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Merge_MovesAllSourceOpportunities_WatchersFollow_SplitReturnsThem_NoResurrection
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Split_AfterKeptSoftDeleted_AndIdentityRelinked_KeepsNewLink
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Split_AfterKeptSoftDeleted_WithoutRelink_RevivesIdentityOnSource
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Split_KeepsOpportunitiesCreatedOnKeptAfterMerge
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Split_LegacySnapshotWithoutOpportunityIds_StillWorks
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Split_AfterChainedMerge_Conflict_NoPartialWrite
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Split_AfterChainedMerge_SourceWithPhoneOnly_Conflict
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.DuplicateIdentity_UniqueIndex_BlocksSecondRow
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.PhoneNormalize_AcceptsMobileVariants(raw: "0912 345 678", expected: "+84912345678")
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.PhoneNormalize_AcceptsMobileVariants(raw: "+84912345678", expected: "+84912345678")
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.PhoneNormalize_AcceptsMobileVariants(raw: "0912.345.678", expected: "+84912345678")
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.PhoneNormalize_RejectsMoneyYearLandline(raw: "5.000.000đ")
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.PhoneNormalize_RejectsMoneyYearLandline(raw: "2026")
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.PhoneNormalize_RejectsMoneyYearLandline(raw: "0241234567")
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.PhoneSuggestion_ExtractedButNotAutoSaved_UntilConfirm
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Backfill_IsIdempotent
+    Backend.Tests.Modules.Crm.CrmIdentityMergePipelineTests.Filter_FindsByNameAndPhone
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_MixedMessageAndComment_SortedByCustomerActivity
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_ItemsCarryChannelPlatform_ForSourceBadge
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_ByPage_AndUnassigned_AndMine
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_ByTag_AndKeywordPhone_AndStatus
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_Pagination_StableNoDupOrGap
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_PageBeyondTotal_AndHugeIndex_ReturnEmptyItemsWithTotal
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.MessageDetail_ReturnsCanReplyAndReplyEndpoint
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Send_Outside24h_ReturnsClearError_AndDoesNotCallGraph
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Send_Within24h_CallsGraphEndpoint
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.CommentReply_GoesThroughSocialComment_AndLogsAction
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_CombinedPageStatusUnread
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_CommentActivity_NestedCustomerReply_MovesActivity
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_CommentActivity_UsesLatestValidCustomerReply_ForSortDateFilterAndDto
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_CommentActivity_FallsBackToRootCreatedAt_WhenNothingCounts
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_KeywordPhone_MatchesConfirmedCustomerIdentity_OnlyExactPlatformPageAndSender
+    Backend.Tests.Modules.Crm.CrmInboxListPipelineTests.Filter_KeywordPhone_StillMatchesTextAndIgnoresNonPhoneKeywords
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Timeline_MergesMessagesCommentsNotesInOrder
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Reminder_NotifyDue_OnceOnly_WhenWorkerRunsTwice
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Reminder_Buckets_RespectVietnamDayBoundary
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Csv_PreviewDoesNotWrite_CommitCreates_DuplicatePhoneSkipped
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Csv_QuotedMultilineNote_StaysInOneRow
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Csv_QuotedNote_KeepsLeadingAndTrailingNewlines
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Csv_NoteWithOnlyNewlines_TreatedAsEmpty_NoBlankNoteCreated
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Csv_UnclosedQuote_RejectsFile_NothingCreated(path: "import/preview")
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.Csv_UnclosedQuote_RejectsFile_NothingCreated(path: "import/commit")
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.SoftDelete_HidesFromList_HardDelete_RemovesChildrenAndLogs
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.DeletedOrMissingCustomer_OpportunitiesHiddenFromReadsAndWrites_DataUntouched
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.SoftDeleteCustomer_CascadesOpportunitiesAndWatchers_OnlyForThatCustomer
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.SoftDeleteCustomer_ThenFromConversation_CreatesOpportunityForNewCustomer
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.HardDeleteCustomer_RemovesOpportunitiesAndWatchers_OnlyForThatCustomer
+    Backend.Tests.Modules.Crm.CrmProfileCarePipelineTests.ExportCsv_WritesAuditLog
+    Backend.Tests.Modules.Crm.CrmOpportunityActivityLinksTests.Reminder_WithOpportunityOfOtherCustomer_Is400_AndNoRow
+    Backend.Tests.Modules.Crm.CrmOpportunityActivityLinksTests.Reminder_WithMissingOrDeletedOpportunity_Is400
+    Backend.Tests.Modules.Crm.CrmOpportunityActivityLinksTests.Reminder_SameCustomerOpportunity_Ok_TouchesLastActivity_AndResponseHasOpportunity
+    Backend.Tests.Modules.Crm.CrmOpportunityActivityLinksTests.CompleteReminder_AndAddNote_WithOpportunity_TouchLastActivity
+    Backend.Tests.Modules.Crm.CrmOpportunityActivityLinksTests.Note_WithOpportunityOfOtherCustomer_Is400_AndNoRow
+    Backend.Tests.Modules.Crm.CrmOpportunityActivityLinksTests.LegacyReminderWithoutOpportunity_StillInBuckets_AndNotInByOpportunity
+    Backend.Tests.Modules.Crm.CrmOpportunityActivityLinksTests.Stats_Activity_CountsLinkedNotesOnly_NotRemindersOrDeletedOrUnlinked
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.A_Create_Validation_AndRoles
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.B_UpdateAndCancel_OnlyPending
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.C2_SentMessageId_IsProviderIdOfThisSend_NotNewestEcho
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.C_NotDue_NoSend_Due_SendsOnce_WithEchoAndReplied
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.D_WindowClosedAtSendTime_Failed_NoGraphCall
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.D_ProviderThrows_Failed_AndWorkerContinuesWithNextMessage
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.D_ChannelWithoutToken_Failed_NoGraphCall
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.E_TwoWorkersInParallel_SendExactlyOnce
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.F_StuckSendingAtStartup_BecomesFailed_NotResent
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.F2_SendingBelowThresholdAtRestart_FailedOnLaterTick_NotResent
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.F3_RecoveryErrorInOneTick_DoesNotBlockSendingOrNextRecovery
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.F4_LiveClaimRenewsLease_OtherWorkerDoesNotFailOrResend
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.F5_ClaimLostWhileSending_StaysFailed_NoSecondSend
+    Backend.Tests.Modules.Crm.ScheduledMessages.CrmScheduledMessageTests.InboxList_HasPendingScheduled_OnlyForConversationsWithPending
+    Backend.Tests.Modules.Crm.Reminders.CrmReminderWorkerOptionsTests.Options_Default_EnabledIsFalse_Interval60
+    Backend.Tests.Modules.Crm.Reminders.CrmReminderWorkerOptionsTests.ExecuteAsync_WhenDisabled_ExitsImmediately_NoNotification_NoPendingModelChanges
+    Backend.Tests.Modules.Crm.Reminders.CrmReminderWorkerOptionsTests.RunOnce_WhenEnabled_CreatesCrmReminderDueNotification
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.A_WriteRoles_CanCreateUpdateMoveAssignWatchArchiveDelete(role: "Admin")
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.A_WriteRoles_CanCreateUpdateMoveAssignWatchArchiveDelete(role: "ContentManager")
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.A_WriteRoles_CanCreateUpdateMoveAssignWatchArchiveDelete(role: "Reviewer")
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.A_ViewerWrite_Forbidden_AnonymousUnauthorized_ViewerReadOk_StageWriteForbidden
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.B_Create_MissingOrDeletedCustomer_Returns404_NoRow
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.C_FromConversation_MessageAndComment_IdentityExact_NoWrongLink_EnsureLinked_Idempotent
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.C2_SameExternalIdOnOtherPage_CreatesNewCustomer_NotLinkedToOtherPageCustomer
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.N1_MoveStageBackToOpen_WhenAnotherOpenExistsForConversation_Is400
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.N1_Unarchive_WhenAnotherOpenExistsForConversation_Is400
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.N1_ConcurrentFromConversation_UniqueIndexLoser_ReturnsWinnersOpportunity_NotServerError
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.E_AuditWriteFails_WriteRolledBack_NoPartialState
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.N1_FromConversation_AssigneeIsConversationOwner_ElseCreator
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.N1_FromConversation_Comment_AssigneeIsCommentOwner_ElseCreator
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.AssignedTo_IsUserDisplayName_NotHexId_IncludingLegacyRows
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.D_SeedingConversationAlone_DoesNotCreateOpportunity
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.E_EachWrite_CreatesCustomerActionLog
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityAuthzPipelineTests.F_Response_NoAccessToken_SoftDelete_GoneFromFilter
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.A_EnsureCreated_SeedsExactlySixStagesWithCorrectKinds
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.B_MoveStage_WonLostReason_AndBackToOpen
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.C_DeleteStage_WithOppOrLastWonLost_Returns400
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.D_Stats_OpenWonLostRev_AndAssigneeMineFilter
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.E_Filter_ClampKeywordSortAssignee
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.F_Pipeline_PerStageLimit_AndStagePagination
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.G_Create_LostStageWithoutReason_Returns400_AndWritesNothing
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.H_Update_InvalidStageChange_Returns4xx_AndLeavesDbUnchanged
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.I_Update_ValidStageChange_AppliesAllInOneWrite_SingleOppUpdateLog
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.J_Update_BackToOpen_WhenConversationAlreadyHasOpen_Returns400_AndLeavesDbUnchanged
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.K_Update_LegacyWithoutStageId_KeepsStage_AndKanbanMoveStageStillLogsOppMoveStage
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.L_Update_Viewer_IsForbidden_AndLeavesDbUnchanged
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.M_Pipeline_StageFilter_ReturnsOnlySelectedColumn_AndStagePageUsesIntersection
+    Backend.Tests.Modules.Crm.Opportunities.CrmOpportunityStagePipelineTests.N_TableFilterAndStats_AgreeForAllOpenArchivedScopes_AndPipelineMatchesNonArchived
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxCustomerPanelTests.A_MatchingIdentity_ReturnsLinkedCustomerWithStatsMediaActivities
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxCustomerPanelTests.B_SameNameOrPhone_DifferentExternalIdOrPage_NotLinked
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxCustomerPanelTests.C_GetDoesNotCreateOrMerge_RowCountsUnchanged
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxCustomerPanelTests.D_InvalidIdOrKind_404_ViewerOk_AnonymousUnauthorized
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxCustomerPanelTests.E_StatsAndMedia_OnlyFromThisConversation_NoAccessToken
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxCustomerPanelTests.Comment_MatchingAuthor_ReturnsLinked_AndEmptyMedia
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.A_MessageUnread_MarkRead_ThenNewCustomerMessage
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.B2_NestedCustomerReplies_CountAsUnread_LikeThreadDetail
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.B_CommentInProgress_NoFakeUnread_CustomerRepliesCount
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.C_SyncGraphUnreadCount_DoesNotOverrideReadState
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.D_ViewerForbidden_AnonUnauthorized_ReadPreservesStatusAssign_PageReplyClears
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.E_UnreadOnly_Filter_UsesRealUnreadDefinition
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.F_CommentActivityStamp_SameMarkAsUnreadBadge_AfterRead
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxReadStateTests.G_CommentRead_ViewerForbidden_AnonUnauthorized_AndLeavesUnreadIntact
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSourceTests.A_FilterBySource_MessengerFacebookInstagram_NoSource_AndUnknown400
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSourceTests.B_SourceCombinedWithChannelStatusUnreadAndKind
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSourceTests.C_Sources_OnlyActiveChannelPlatforms_UnreadMatches_AndRoles
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSourceTests.C2_Sources_UnreadCountsIncludeCommentThreadsWithNewCustomerReplies
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSourceTests.D_RegistryEntries_HaveValidPlatform_AndFakeSourceWorksWithoutServiceChanges
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Oracle_LargeMixedFixture_AllPagesAndFilters_MatchDotNetSort
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Oracle_TiesAndSameIdAcrossKinds_UseSortAtThenIdDescThenKindAsc
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Offset_BeyondTotal_ReturnsEmptyPage_AndKeepsIndexSizeShape
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.UnknownSource_Throws_AndNoQueryRuns
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Sql_MixedKinds_CountAndOrderedLimitedKeys_RunInSqlite_BeforeHydrate
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Sql_SingleKind_DoesNotUnion_ButStillCountsAndLimitsInSql
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Sql_Page1_MaterializedKeysDoNotGrowWithMatchingRows
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Sources_UnreadBadge_UsesCountOnly_AndMatchesUnreadOnlyFilter
+    Backend.Tests.Modules.Crm.Inbox.CrmInboxSqlPaginationTests.Sources_CountStatementsDoNotGrowWithData
+    Backend.Tests.Modules.ContentCrawl.ContentCrawlPipelineStateTests.Worker_DisabledSkipsAllSteps_ThenEnabledRunsAllStepsWithoutRestart
+    Backend.Tests.Modules.ContentCrawl.ContentCrawlPipelineStateTests.Repository_StateSurvivesFreshDbContext
+    Backend.Tests.Modules.ContentCrawl.ContentCrawlPipelineStateTests.PipelineStateEndpoints_EnforceAuthenticationAndRolesWithoutForbiddenWrites
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ProcessPending_Off_ScoresButNeverAutoApprovesToWebsite
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ProcessPending_On_AutoApprovesHighScoreToWebsiteQueue_AsBefore
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ProcessPending_Off_LowScoreIsStillFiltered
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Approve_Off_RejectsBeforeTouchingTheArticle
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Approve_On_QueuesWebsiteArticle_AsBefore
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Sweep_Off_RejectsAndApprovesNothing
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ComposeQueued_Off_LeavesQueuedArticleUntouchedAndCallsNoAi
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Worker_Off_StillCrawlsAndScores_ButSkipsComposing
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.NewsPublisher_Off_RefusesQueueAndPublish
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Defaults_MissingKeyKeepsOldBehavior_ShippedConfigTurnsItOff
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.TelegramApprove_Off_RepliesDisabledAndLeavesArticlePending(command: "/dang 7")
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.TelegramApprove_Off_RepliesDisabledAndLeavesArticlePending(command: "/duyet 7")
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Http_Off_ApproveSweepAndComposeReturn400_SummaryReportsFlag
+    Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Http_On_SummaryReportsFlagTrue
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Get_AuthenticatedRoles_Return200(role: "Admin")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Get_AuthenticatedRoles_Return200(role: "ContentManager")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Get_AuthenticatedRoles_Return200(role: "Reviewer")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Get_AuthenticatedRoles_Return200(role: "Viewer")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Get_Unauthenticated_Returns401
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Mutating_AllowedRoles_Succeed(role: "Admin")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Mutating_AllowedRoles_Succeed(role: "ContentManager")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Mutating_ForbiddenRoles_Return403_AndDoNotPersist(role: "Viewer")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Mutating_ForbiddenRoles_Return403_AndDoNotPersist(role: "Reviewer")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Create_EmptyName_Returns400
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Create_DuplicateName_CaseInsensitive_Returns400
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Create_DuplicateChannelIdsInRequest_AreDeduped
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Create_MissingOrDeletedChannel_Returns400
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Get_OmitsSoftDeletedChannels
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Delete_SoftDeletesGroup_LeavesChannelsAndPosts
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.Get_ChannelsOrderedVniFirst
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupAuthPipelineTests.ResolveChannelIdsAsync_SkipsDeletedGroupAndChannel
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Import_ForbiddenRoles_Return403_AndDoNotPersist(role: "Viewer")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Import_ForbiddenRoles_Return403_AndDoNotPersist(role: "Reviewer")
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Import_Unauthenticated_Returns401
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_ReadsBom_Delimiter_AndCaseInsensitiveHeader(withBom: True, delimiter: ',')
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_ReadsBom_Delimiter_AndCaseInsensitiveHeader(withBom: False, delimiter: ',')
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_ReadsBom_Delimiter_AndCaseInsensitiveHeader(withBom: True, delimiter: ';')
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_ReadsBom_Delimiter_AndCaseInsensitiveHeader(withBom: False, delimiter: ';')
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_QuotedFields_AndVietnameseNamePreserved
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_MissingRequiredColumns_Returns400
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_TooManyRows_Returns400
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_FileTooLarge_Returns400
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_NonCsvFile_Returns400
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_ListsRowErrors_AndDoesNotWriteDb
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Preview_RevertToProve_CommitWouldWriteDb
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Commit_Merge_CreatesNew_AndKeepsExistingPlusAdds
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Commit_Replace_SetsExactSet_AndAllErrorGroupNotEmptied
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Commit_Replace_RevertToProve_EmptyChannelIdsWouldEmptyGroup
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Commit_DoesNotTouchGroupsAbsentFromFile
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Commit_MidFailure_RollsBackEntireTransaction
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Commit_UsesLatestFile_NotStalePreview
+    Backend.Tests.Modules.ChannelGroup.ChannelGroupImportAuthPipelineTests.Template_ReturnsUtf8BomCsv_WithRequiredHeaders
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.A_ByWeekday_TwoPages_CreatesExpectedSlots_OnlyMonWed
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.A_AllWeek_CreatesEveryDayInHorizon
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.B_PastSlots_EndDate_FutureStart_Skipped
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.C_JitterWithinRange_NotInPast
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.D_SecondRunAndParallel_NoDuplicates
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.D_RevertToProve_WithoutExistingSlotCheck_WouldDuplicate_IfUniqueRemoved
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.E_ImageFilter_ExcludesVideoOnly_VideoFilter_RequiresVideo
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.E_RevertToProve_WithoutMediaFilter_ImageCampaignWouldPickVideo
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.F_ChannelGroup_AddAndRemove_AffectsGeneration
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.G_NoSource_ZeroPosts_WritesWarning
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.H_PausedEndedDeleted_CreateNothing
+    Backend.Tests.Modules.Campaign.CampaignGenerationTests.Recycle_Regression_StillCreatesWithoutMediaFilter
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Get_AuthenticatedRoles_Return200(role: "Admin")
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Get_AuthenticatedRoles_Return200(role: "ContentManager")
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Get_AuthenticatedRoles_Return200(role: "Reviewer")
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Get_AuthenticatedRoles_Return200(role: "Viewer")
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Get_Unauthenticated_Returns401
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Mutating_ForbiddenRoles_Return403_AndDoNotPersist(role: "Viewer")
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Mutating_ForbiddenRoles_Return403_AndDoNotPersist(role: "Reviewer")
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Create_EmptyName_Returns400
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Create_NoChannelOrGroup_Returns400
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Create_ByWeekdayWithoutDays_Returns400
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Create_DuplicateOrBadTime_Returns400
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Create_JitterOutOfRange_Or_EndBeforeStart_Returns400
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Pause_CancelsOwnFutureScheduledApprovedQueued_LeavesOthers
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Pause_RevertToProve_WithoutCampaignFilter_WouldCancelOtherPosts
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Resume_FromPaused_SetsRunning_DoesNotReviveCancelled
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Update_ScheduleChange_CancelsFuture_NameOnly_DoesNot
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.End_CancelsFuture_AndCannotResume
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Delete_SoftDeletes_CancelsFuture_KeepsPublished
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Pause_WhenSaveFails_RollsBackStatusAndPosts
+    Backend.Tests.Modules.Campaign.CampaignLifecyclePipelineTests.Create_SetsCreatedByUserId_FromAuthenticatedUser
+    Backend.Tests.Modules.Campaign.CampaignMissingAuthorLogOnceTests.A_NullAuthor_ThreePages_LogsWarningOnce_PostsUseEmptyUserId
+    Backend.Tests.Modules.Campaign.CampaignMissingAuthorLogOnceTests.B_TwoCampaignsMissingAuthor_TwoWarnings
+    Backend.Tests.Modules.Campaign.CampaignMissingAuthorLogOnceTests.C_CampaignWithAuthor_NoMissingAuthorWarning
+    Backend.Tests.Modules.Campaign.CampaignQueryTests.ListSummaries_MixedCampaigns_CorrectCounts_AndIsolation
+    Backend.Tests.Modules.Campaign.CampaignQueryTests.Detail_PerPageStats_NextPost_Warnings_IsolateOtherCampaign
+    Backend.Tests.Modules.Campaign.CampaignQueryTests.PagePosts_Pagination_AndIsolation_AndMediaSnippet
+    Backend.Tests.Modules.Campaign.CampaignQueryTests.Detail_MissingCampaign_ReturnsNull
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.PickRandom_ExcludesPostsCreatedFromNews_RevertToProve
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.B1_ImageExcludesMixed_VideoAllowsMixed_RepeatAndRevertToProve
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.NB1_UniqueConflict_KeepsSiblingWarnings_AndContinuesSlots
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.NB1_RevertToProve_ChangeTrackerClear_DropsCampaignTracking
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.NB3_IsUniqueViolation_OnlyExtendedUniqueOrPrimaryKey
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.NB3_NotNullConstraint_IsNotSwallowedAsSkipped
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.NB2_CreateSetsCreatedByUserId_WorkerCopiesToPost_UpdateKeepsAuthor
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.NB2_NullCreatedByUserId_UsesEmpty_AndDoesNotCrash
+    Backend.Tests.Modules.Campaign.CampaignReviewFixesTests.NB2_BackfillSql_MatchesAspNetUsersUserName
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.ResetFailed_FailedBecomesPending_ClearsAttemptsAndReason
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.ResetFailed_NonFailedUnchanged_ReturnsFalse
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.ResetFailed_KeepsStoredScores
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.ResetFailed_ThenPickNext_ProcessesAgain
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_OnlyChangedPageIsScored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_NewPage_Scored_OldPagesNotCalled
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_AllHashesUnchanged_NoScorerCall_StaysRejected
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_LegacyScoreWithoutProfileHash_Rescored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_ChangedPagePasses_BothPassesRequired_CreatesPostOnlyForThatPage
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_CostAccumulatesNotOverwritten
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_StillNoVisionCall
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Rescore_MaxRescores_BlocksFurtherRescore
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineNaNbTests.Migration_AddFullMediaScoreProfileHash_Exists
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelinePostOnlyTests.PostOnly_ProfileUnchanged_PostsAsBefore
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelinePostOnlyTests.PostOnly_ProfileChangedWhileWaiting_NoPost_RescoredNextRun_NoVisionCall
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelinePostOnlyTests.PostOnly_OnePageChanged_OnlyUnchangedPagePosted
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelinePostOnlyTests.PostOnly_PageBecomesUnscoreable_NotPosted
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelinePostOnlyTests.PostOnly_LegacyScoreWithoutProfileHash_NotPosted_Rescored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelinePostOnlyTests.PostOnly_ScoreDroppedBelowThreshold_NotPosted
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelinePostOnlyTests.PostOnly_ProfileChanged_DoesNotConsumeMaxPendingAttempts
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.TwoImages_SamePage_ConsecutiveFreeSlots
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.TwoImages_SamePage_ThreePagesFanOut_EachImageOneSharedSlot
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.NoFreeSlot_StaysPending_NoRescoreNoVisionCall
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.SlotRace_RetriesNextFreeSlot
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.PartialPagesAlreadyPosted_OnlyMissingPageGetsPost
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.NoRepeat_SamePage_DirectCheck
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.CircuitBreaker_OpensAfterNConsecutiveInfraFailures
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.CircuitBreaker_SuccessResetsCounter
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.CircuitBreaker_OpenCallsNoAi_ClosesAfterCooldown
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.Pending_BackoffGrows
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.Pending_MaxAttempts_BecomesFailedAndNotifiesOnce
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.WaitingReasons_DoNotConsumeAttempts
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.DailyCost_CountsOnlyTodaysSpend
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.DailyCostCap_StopsNextImage
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.RejectedSameInputHash_NotRescored_ViaProcessDue
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.ProcessDue_Disabled_ZeroCalls
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.PausedCampaign_NotPicked_ByPickNext
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineReviewFixTests.PausedAfterClaim_ReleasesPending_CampaignPaused
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.ThresholdBoundary_0939Rejects_094Accepts
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.FitThreshold_SingleComparisonSite_UsesGreaterOrEqual
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.TwoPassConsensus_Pass1OnlyNotAccepted_VisionBNotCalledWhenRejected
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.TwoPassConsensus_Pass1OkPass2Fail_Rejected
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.FanOut_ThreePages_ThreeScheduledPostsSameSlotJitter
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.NoRepeatOnSamePage
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.CaptionFailureIsolated
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.AllPagesEmptyProfile_StaysPending
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.SomeEmptyProfile_SkippedOthersScored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.ScorerPermanentFailure_StaysPending_NoPost
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.RejectedNotRescoredSameInputHash
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.RescoredOnProfileHashChange_NoVisionCall
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.MaxRescores_DefaultPositive_AndOptionsBound
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.VisionABSameModel_NeverAccepted_StaysPending
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.WorkerDisabled_ZeroCalls
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.WorkerEnabled_DefaultFalse_InOptionsAndAppsettings
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.ImageThrows_LoopSurvives
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.HungProvider_TimesOut
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.CircuitBreaker_Configured_AndWorkerChecks
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.StoppingToken_StopsFast
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.StuckRunning_ResetOnStart
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.QualityPaused_Skipped
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.Caps_PerTickPerDayCost
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.SequentialOnly_NoTaskRunInPipeline
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.TwoWorkers_ClaimOnce
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.UserWriteDuringHeldAiCall_NoSqliteBusy
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.ClaimUses_ExecuteUpdateAsync
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.AddFullMediaPipeline_ResolvesPipelineAndWorker
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.Program_Calls_AddFullMediaPipeline
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.GenerationFlow_FullMedia_IsNine
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests.Migration_ModeDefault_IsRecycle
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.PostOnly_OneValidOneUnknown_NoPostYet_PendingScoresNeedRescore
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.WaitingReason_ScoresNeedRescore_DoesNotConsumeAttemptsFirstTime
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.PostOnly_UnknownPage_RescoredOnly_NoVisionCall_NoExtraRequestsForValidPages
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.PostOnly_ThresholdLowered_UnknownPageNowAccepted_BothPagesPostedSameSlotAndJitter
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.PostOnly_ThresholdLowered_UnknownPageStillFails_OnlyValidPosted
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.PostOnly_NoUnknown_BehaviourUnchanged
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.PostOnly_ScoresNeedRescore_SecondConsecutive_CountsTowardMaxPendingAttempts
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaPostOnlyRescoreTests.PostOnly_ScoresNeedRescore_SecondConsecutive_MaxAttempts_BecomesFailed_NotifiesOnce
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_CompleteScore_Reused(min: 0.29999999999999999)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_CompleteScore_Reused(min: 0.66000000000000003)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_CompleteScore_Reused(min: 0.93999999999999995)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_CompleteScore_Reused(min: 1)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_NullVotes_TreatedAsComplete
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_EarlyExitScore_StillBelowThreshold_Reused
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_EarlyExitScore_ThresholdLowered_Rescored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_ThresholdRaised_StillReusesEarlyExit
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_UpperBound_CountsRemainingVotesAsYes
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_BoundaryUpperEqualsThreshold_Rescored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_VotesTotalZeroOrAbnormal_FailClosed_Rescored(yes: 0, cast: 0, total: 0)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_VotesTotalZeroOrAbnormal_FailClosed_Rescored(yes: 0, cast: 0, total: -3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_VotesTotalZeroOrAbnormal_FailClosed_Rescored(yes: 1, cast: 4, total: 3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_VotesTotalZeroOrAbnormal_FailClosed_Rescored(yes: 3, cast: 2, total: 3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_VotesTotalZeroOrAbnormal_FailClosed_Rescored(yes: -1, cast: 1, total: 3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_VotesTotalZeroOrAbnormal_FailClosed_Rescored(yes: 0, cast: -1, total: 3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_PartialNulls_FailClosed_Rescored(yes: 1, cast: null, total: null)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_PartialNulls_FailClosed_Rescored(yes: null, cast: 2, total: 3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Reuse_PartialNulls_FailClosed_Rescored(yes: 1, cast: 2, total: null)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_AllValid_V
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_DefinitiveFail_R
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_EarlyExitNowReachable_U
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_EarlyExitStillBelow_R
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_MissingScore_U
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_ProfileHashChanged_U
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_NullVotesTreatedComplete_ByRule
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_Boundary_UpperEqualsThreshold_U
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_BadVotesData_FailClosed_U(yes: 0, cast: 0, total: 0)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_BadVotesData_FailClosed_U(yes: 1, cast: 4, total: 3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_BadVotesData_FailClosed_U(yes: 3, cast: 2, total: 3)
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.Classify_SingleThresholdSite_UsesFitThresholdPasses
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreReuseTests.NoPageSilentlyDropped_Invariant
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.PersistScores_WritesVotesColumns_AndUpdatesExistingRow
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Reuse_EarlyExitScore_StillBelowThreshold_Reused
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Reuse_EarlyExitScore_ThresholdLowered_Rescored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Reuse_ThresholdRaised_StillReusesEarlyExit
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Reuse_ProfileHashChanged_Rescored
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Rescore_ThresholdUnchanged_NoExtraScorerCalls
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Rescore_ThresholdLowered_PageNowAccepted_CreatesPost
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Passed_NotTrustedFromStoredRow
+    Backend.Tests.Modules.Campaign.FullMedia.FullMediaScoreVotesTests.Migration_AddFullMediaScoreVotes_ColumnsNullable_ExistingRowsUnchanged
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.DescribeTwice_SameFileHash_CallsVisionOnce
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.FileHashChanged_RefreshesCache
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.UnclearDescription_RetriesFallbackThenUnusable
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.TagsContradict_FallbackThenUnusable
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.OversizedImage_Rejected_NoAiCall
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.NotAnImage_Rejected_NoAiCall
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.UnusableNeverReturnedAsUsable
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.GetUsableTwice_OnUnusable_DoesNotRecallAi
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.GetUsableTwice_OnUsableAfterFallback_DoesNotRecallAi
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.Enabled_SameModel_PassB_FailsWithoutAi
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.Enabled_DistinctModels_BothPassesRun
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.Enabled_EmptyModels_FallsBackToDefault_FailsIndependence
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.Disabled_SameEffectiveModel_StillRuns
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.GetUsable_Consistent_ReturnsUsable
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.GetUsable_UnclearThenFallbackGood_ReturnsUsable
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.GetUsable_LowConfidenceAlone_TriggersFallback
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.PassBNotServedFromPassACache_AndEachUsesItsModel
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.GetUsable_NoFallbackModel_ImmediatelyUnusable_NoExtraCall
+    Backend.Tests.Modules.Campaign.FullMedia.MediaVisionServiceTests.Di_MediaVisionService_And_IMediaVisionDescriber_SameInstance
+    Backend.Tests.Modules.Campaign.FullMedia.TagConsistencyTests.EmptyMediaTags_IsConsistent
+    Backend.Tests.Modules.Campaign.FullMedia.TagConsistencyTests.EmptyVisionTokens_IsConsistent
+    Backend.Tests.Modules.Campaign.FullMedia.TagConsistencyTests.OverlappingTokens_CaseAndDiacritics_IsConsistent
+    Backend.Tests.Modules.Campaign.FullMedia.TagConsistencyTests.NoOverlappingTokens_IsInconsistent
+    Backend.Tests.Modules.Campaign.FullMedia.TagConsistencyTests.ToState_FixedFormat
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.RequestShape_LogprobsMaxTokensTemperature_AndAuth
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.RequestShape_UsesProviderModel_WhenPageFitModelEmpty
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.ScoreFromTopLogprobs_Formula(yes: 0.90000000000000002, no: 0.10000000000000001, expected: 0.90000000000000002)
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.ScoreFromTopLogprobs_Formula(yes: 0.93999999999999995, no: 0.059999999999999998, expected: 0.93999999999999995)
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.VoteTally_NullForLogprobsScorer
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.OnlyYes_ScoreOne_OnlyNo_ScoreZero
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.InterleavedOtherTokens_StillScoresCorrectly
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.CaseAndWhitespaceVariants_AreAccumulated
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.NoYesNoToken_Transient
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.MissingLogprobs_PermanentFailClosed_NoScoreFromContent
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.EmptyTopLogprobs_PermanentFailClosed
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Http400_Permanent_LogprobsUnsupportedOrBadRequest
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Http401_403_PermanentNoRetry(status: Unauthorized)
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Http401_403_PermanentNoRetry(status: Forbidden)
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Http500_Transient
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Timeout_Transient
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.RateLimit_HonorsRetryAfter_ThenSucceeds
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.RateLimit_ExhaustsMaxRetries_Transient
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.RequestsAreSequential_WithMinDelay
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.BodyContainsNoImageOrDataUrl_OnlyMarkers
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.ApiKeyNotLogged_OnSuccessOrError
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.MultiPage_MapsChannelIdToScore_EmptyPagesZeroRequests
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.EstimatedCostUsd_FromUsage_AndZeroWhenMissing
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Cancellation_StopsWithoutPageFitException
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.MissingProviderOrKey_Permanent
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Di_AddFullMediaPageFit_ResolvesScorer_AndBindsOptions
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.PageFitProviderOverride_UsesNamedProvider
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Program_Calls_AddFullMediaPageFit
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.OnePageFails_DoesNotReturnPartialScores
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Http200_HtmlBody_TransientInvalidResponse
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.Http200_UsagePromptTokensAsString_TransientInvalidResponse
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests.RateLimit_RetryAfterCappedAtMaxRetryAfterSeconds
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.VoteScore_ThreeYes_IsOne
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.VoteScore_TwoOfThree_NotAboveThreshold
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.VoteScore_OneYes_ThirdOrZero
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.VoteConsensus_N3_PossibleValues_OnlyUnanimousPassesThreshold
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.AnswerNormalization_ScalarVariants(raw: "YES", expected: "YES")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.AnswerNormalization_ScalarVariants(raw: "yes", expected: "YES")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.AnswerNormalization_ScalarVariants(raw: " Yes. ", expected: "YES")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.AnswerNormalization_ScalarVariants(raw: "NO!", expected: "NO")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.AnswerNormalization_ScalarVariants(raw: "\"NO\"", expected: "NO")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.AnswerNormalization_ArrayTextContent
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.UnparseableAnswer_Transient_NoPartialScores(content: "")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.UnparseableAnswer_Transient_NoPartialScores(content: "I cannot")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.UnparseableAnswer_Transient_NoPartialScores(content: "YES because it fits")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.UnparseableAnswer_NullContent_MissingChoices
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.NeverTreatsUnknownAsYes
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.RequestShape_Vote_NoLogprobs_CorrectModels
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.RequestCount_IsModelsTimesPages_Sequential
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.FewerThanMinVoters_Permanent_NoNetwork
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.DuplicateModels_Permanent_NoNetwork
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EmptyModelName_Permanent
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.ProviderMissing_Permanent
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.PageFitProviderOverride_UsesNamedProvider
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Http401_403_400_404_422_Permanent_NoRetry(status: Unauthorized, reason: "auth")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Http401_403_400_404_422_Permanent_NoRetry(status: Forbidden, reason: "auth")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Http401_403_400_404_422_Permanent_NoRetry(status: BadRequest, reason: "bad_request_or_model_unavailable")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Http401_403_400_404_422_Permanent_NoRetry(status: NotFound, reason: "bad_request_or_model_unavailable")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Http401_403_400_404_422_Permanent_NoRetry(status: UnprocessableEntity, reason: "bad_request_or_model_unavailable")
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Http500_Timeout_InvalidJson200_Transient
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.RateLimit_HonorsRetryAfterCapped_ThenSucceeds
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.RateLimit_Exhausted_Transient
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.OneVoterFails_NoPartialScores
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.BodyContainsNoImageOrDataUrl_OnlyMarkers
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.ApiKeyNotLogged_OnSuccessOrError
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.MultiPage_MapsChannelIdToScore
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EmptyPages_ZeroRequests
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.CostAccumulatesAcrossAllVotes
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.MissingUsage_ZeroCost
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Cancellation_Stops_NotWrapped
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Di_ModeVote_ResolvesVotingScorer
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Di_ModeLogprobs_ResolvesLogprobScorer
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Di_InvalidMode_Fails
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Di_ResolvesFullMediaPipelineOptions_ForVotingScorer
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_FirstNo_SkipsRemainingVotes_ForThatPage
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_TwoNos_AfterTwoVotes_Stops
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_NotTriggered_WhenThresholdStillReachable
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_AllYes_RunsAllVotes_ScoreOne
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_ScoreIsLowerBound_YesOverN
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_AcceptReject_EquivalentToExhaustive
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_PerPage_IndependentAcrossPages
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_DelayAppliedBetweenSentRequestsOnly
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_UnparseableVoteBeforeExit_StillTransient
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_SkippedVotesNeverCalled
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExit_CostCountsOnlySentRequests
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Exhaustive_AlwaysSendsAllVotes
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.VoteTally_Recorded_ForEveryPage_CastLessThanTotalOnEarlyExit
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.VoteTally_CastExcludesSkippedVotes_YesOverCastMatchesScore
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.VoteTally_ExhaustiveOrEarlyExitOff_CastEqualsTotal
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.EarlyExitDisabled_ByOption_SendsAllVotes
+    Backend.Tests.Modules.Campaign.FullMedia.Scoring.VotingPageFitScorerTests.Threshold_SingleComparisonSite_UsesFitThresholdPasses

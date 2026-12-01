@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Results>
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 1)" outcome="Passed" />
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 2)" outcome="Passed" />
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 3)" outcome="Passed" />
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 4)" outcome="Passed" />
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 5)" outcome="Passed" />
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 6)" outcome="Passed" />
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 7)" outcome="Passed" />
+    <UnitTestResult testName="Backend.Tests.Modules.Sample.Classify_MatchesPriorityTable(priority: 8)" outcome="Passed" />
+  </Results>
+  <ResultSummary outcome="Completed">
+    <Counters total="8" executed="8" passed="8" />
+  </ResultSummary>
+</TestRun>
