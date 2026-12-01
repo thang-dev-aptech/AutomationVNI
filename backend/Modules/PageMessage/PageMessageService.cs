@@ -3,6 +3,7 @@ using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.MockMessaging;
+using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.Users;
@@ -24,6 +25,7 @@ public class PageMessageService(
     CrmCustomerService customerService,
     IOptions<SocialPublishOptions> publishOptions,
     ILogger<PageMessageService> logger,
+    MessagingGatewayResolver resolver,
     CrmMockMessagingService? mockMessaging = null)
 {
     private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
@@ -242,15 +244,12 @@ public class PageMessageService(
                 "Không dùng thẻ HUMAN_AGENT — hãy chờ khách nhắn lại hoặc dùng Private Reply từ bình luận.");
         }
 
-        // TẠM THỜI (demo): kênh không gắn kết nối Meta + cờ CrmMockMessaging bật → gửi giả, không gọi Graph.
-        var sendResult = mockMessaging?.AppliesTo(channel) == true
-            ? mockMessaging.FakeSend(conversation.Id, conversation.ParticipantExternalId, request.Text.Trim())
-            : await provider.SendTextAsync(
-                channel.ExternalPageId,
-                channel.AccessToken,
-                conversation.ParticipantExternalId,
-                request.Text,
-                ct);
+        var sendResult = await resolver.Resolve(channel).SendTextAsync(
+            conversation.Id,
+            channel,
+            conversation.ParticipantExternalId,
+            request.Text.Trim(),
+            ct);
 
         await AddActionLogAsync(
             conversation.Id,

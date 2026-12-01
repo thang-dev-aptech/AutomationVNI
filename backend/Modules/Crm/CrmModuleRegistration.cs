@@ -1,4 +1,5 @@
 using Backend.Modules.Crm.Assignment;
+using Backend.Modules.PageMessage.Application;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
@@ -9,17 +10,20 @@ using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Backend.Modules.Crm;
 
 public static class CrmModuleRegistration
 {
     /// <summary>
-    /// Đăng ký dịch vụ giả lập tin. Không đăng ký options hay worker.
+    /// Đăng ký dịch vụ giả lập tin và gateway Mock. Không đăng ký options hay worker.
     /// </summary>
     public static IServiceCollection AddCrmMockMessagingCore(this IServiceCollection services)
     {
         services.AddSingleton<CrmMockMessagingService>();
+        services.AddScoped<IMessagingGateway, MockMessagingGateway>();
+        services.Replace(ServiceDescriptor.Singleton<IMessagingModePolicy, CrmMockModePolicy>());
         return services;
     }
 
