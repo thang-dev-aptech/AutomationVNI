@@ -82,7 +82,7 @@ export const OpportunityFormModal = ({
         })
         const items = res?.items || []
         setCustomerResults(items)
-      } catch (err) {
+      } catch {
         // ignore search error
       } finally {
         setSearchingCustomer(false)

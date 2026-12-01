@@ -1,7 +1,7 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
-import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
+import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { TasksPage } from '../modules/tasks/TasksPage'
 import { opportunityApi } from '../features/opportunities/api/opportunityApi'
 import { useAuthStore } from '../auth/authStore'
@@ -158,12 +158,6 @@ describe('AC fd9216b3 (c)(d) — Opportunities Pipeline Kanban', () => {
         },
       ],
     }
-  }
-
-  // Component to inspect URL
-  const LocationTracker = () => {
-    const loc = useLocation()
-    return <div data-testid="location-tracker">{loc.pathname}{loc.search}</div>
   }
 
   beforeEach(() => {

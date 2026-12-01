@@ -370,7 +370,7 @@ describe('AC e68ba436 & AC 34bde757 — CrmApp Inbox Layout & Paging', () => {
       const page2 = createMockItems(31, 30)
       let shouldFailPage2 = true
 
-      const filterSpy = vi.spyOn(inboxApi, 'filter').mockImplementation(async (req) => {
+      vi.spyOn(inboxApi, 'filter').mockImplementation(async (req) => {
         if (req.index === 1) return { items: page1, total: 75 }
         if (req.index === 2) {
           if (shouldFailPage2) {

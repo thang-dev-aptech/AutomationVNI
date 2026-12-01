@@ -15,7 +15,6 @@ export const OpportunityDrawer = ({
   onEdit,
   onOpportunityUpdated,
   isReadOnly = false,
-  stages = [],
   users = [],
 }) => {
   const [data, setData] = useState(null)

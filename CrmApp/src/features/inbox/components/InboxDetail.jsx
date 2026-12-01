@@ -124,7 +124,7 @@ const InboxDetailBody = ({
 
   const navigate = useNavigate()
   const [openOpportunity, setOpenOpportunity] = useState(null)
-  const [loadingOpportunity, setLoadingOpportunity] = useState(false)
+  const [, setLoadingOpportunity] = useState(false)
   const [creatingOpportunity, setCreatingOpportunity] = useState(false)
 
   // Scheduled messages state
