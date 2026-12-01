@@ -43,6 +43,24 @@ public interface ICrmOpportunityStore
 
     Task ExistsOtherOpenAsync(
         Guid? pageConversationId, Guid? socialCommentId, Guid? excludeId, CancellationToken ct = default);
+
+    Task<CrmOpportunityModel?> FindLiveTrackedAsync(Guid id, CancellationToken ct = default);
+
+    Task<CrmOpportunityStageModel> RequireStageAsync(Guid stageId, CancellationToken ct = default);
+
+    Task<string?> ResolveAssigneeNameAsync(Guid? userId, CancellationToken ct = default);
+
+    Task AssignAsync(Guid id, AssignCrmOpportunityRequest request, CancellationToken ct = default);
+
+    Task AddWatcherAsync(Guid id, Guid userId, CancellationToken ct = default);
+
+    Task RemoveWatcherAsync(Guid id, Guid userId, CancellationToken ct = default);
+
+    Task ArchiveAsync(Guid id, CancellationToken ct = default);
+
+    Task UnarchiveAsync(Guid id, CancellationToken ct = default);
+
+    Task SoftDeleteAsync(Guid id, CancellationToken ct = default);
 }
 
 public static class OpportunityStageTransition

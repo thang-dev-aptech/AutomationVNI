@@ -46,4 +46,29 @@ public sealed class OpportunityLayerTests
 
         Assert.Equal(["BadRule"], violations);
     }
+
+    [Fact]
+    public void Backend_Application_HasNoForbiddenDependencies()
+    {
+        var assembly = typeof(OpportunityStageRules).Assembly;
+        const string ns = "Backend.Modules.Crm.Opportunities.Application";
+        var forbidden = Forbidden.Concat(
+        [
+            "Backend.Modules.Crm.Opportunities.Infrastructure",
+        ]).ToArray();
+
+        Assert.True(ArchRules.TypeCountInNamespace(assembly, ns) > 0);
+        Assert.Empty(ArchRules.ApplicationLayerViolations(assembly, ns, forbidden));
+    }
+
+    [Fact]
+    public void Fixture_Application_ReportsBadUseCase()
+    {
+        var violations = ArchRules.ApplicationLayerViolations(
+            typeof(ArchFixtureMarker).Assembly,
+            "Fixture.Modules.Crm.Opportunities.Application",
+            Forbidden);
+
+        Assert.Equal(["BadUseCase"], violations);
+    }
 }

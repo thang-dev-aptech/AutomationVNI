@@ -3,6 +3,7 @@ using Backend.Modules.Crm;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Notification;

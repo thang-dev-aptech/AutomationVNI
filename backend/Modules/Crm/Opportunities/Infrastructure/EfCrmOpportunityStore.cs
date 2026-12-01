@@ -159,10 +159,110 @@ public class EfCrmOpportunityStore(
         }
     }
 
-    private async Task<string?> ResolveAssigneeNameAsync(Guid? userId, CancellationToken ct)
+    public Task<CrmOpportunityModel?> FindLiveTrackedAsync(Guid id, CancellationToken ct = default)
+        => db.CrmOpportunities.FirstOrDefaultAsync(x =>
+            x.Id == id
+            && !x.IsDeleted
+            && db.CrmCustomers.Any(c => c.Id == x.CrmCustomerId && !c.IsDeleted), ct);
+
+    public async Task<CrmOpportunityStageModel> RequireStageAsync(Guid stageId, CancellationToken ct = default)
+        => await db.CrmOpportunityStages.AsNoTracking()
+               .FirstOrDefaultAsync(x => x.Id == stageId && !x.IsDeleted, ct)
+           ?? throw new KeyNotFoundException("Giai đoạn không tồn tại");
+
+    public async Task<string?> ResolveAssigneeNameAsync(Guid? userId, CancellationToken ct = default)
     {
         if (userId is null) return null;
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
         return user is null ? userId.Value.ToString("N") : UsersService.ResolveDisplayName(user);
+    }
+
+    public async Task AssignAsync(Guid id, AssignCrmOpportunityRequest request, CancellationToken ct = default)
+    {
+        var entity = await FindLiveTrackedAsync(id, ct)
+            ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
+        entity.AssigneeUserId = request.AssigneeUserId;
+        entity.AssignedTo = string.IsNullOrWhiteSpace(request.AssignedTo)
+            ? await ResolveAssigneeNameAsync(request.AssigneeUserId, ct)
+            : request.AssignedTo.Trim();
+        entity.LastActivityAtUtc = DateTime.UtcNow;
+        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedBy = userContext.GetCurrentUserName();
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppAssign", new { entity.Id, entity.AssigneeUserId }, ct);
+    }
+
+    public async Task AddWatcherAsync(Guid id, Guid userId, CancellationToken ct = default)
+    {
+        var entity = await FindLiveTrackedAsync(id, ct)
+            ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
+        var existing = await db.CrmOpportunityWatchers
+            .FirstOrDefaultAsync(x => x.OpportunityId == id && x.UserId == userId && !x.IsDeleted, ct);
+        if (existing is not null) return;
+
+        db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
+        {
+            Id = Guid.NewGuid(),
+            OpportunityId = id,
+            UserId = userId,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = userContext.GetCurrentUserName()
+        });
+        entity.LastActivityAtUtc = DateTime.UtcNow;
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppAddWatcher", new { id, userId }, ct);
+    }
+
+    public async Task RemoveWatcherAsync(Guid id, Guid userId, CancellationToken ct = default)
+    {
+        var entity = await FindLiveTrackedAsync(id, ct)
+            ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
+        var watcher = await db.CrmOpportunityWatchers
+            .FirstOrDefaultAsync(x => x.OpportunityId == id && x.UserId == userId && !x.IsDeleted, ct);
+        if (watcher is null) return;
+
+        watcher.IsDeleted = true;
+        watcher.DeletedAt = DateTime.UtcNow;
+        watcher.DeletedBy = userContext.GetCurrentUserName();
+        entity.LastActivityAtUtc = DateTime.UtcNow;
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppRemoveWatcher", new { id, userId }, ct);
+    }
+
+    public async Task ArchiveAsync(Guid id, CancellationToken ct = default)
+    {
+        var entity = await FindLiveTrackedAsync(id, ct)
+            ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
+        entity.IsArchived = true;
+        entity.LastActivityAtUtc = DateTime.UtcNow;
+        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedBy = userContext.GetCurrentUserName();
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppArchive", new { id }, ct);
+    }
+
+    public async Task UnarchiveAsync(Guid id, CancellationToken ct = default)
+    {
+        var entity = await FindLiveTrackedAsync(id, ct)
+            ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
+        if (entity.Status == CrmOpportunityStatus.Open)
+            await ExistsOtherOpenAsync(entity.PageConversationId, entity.SocialCommentId, entity.Id, ct);
+        entity.IsArchived = false;
+        entity.LastActivityAtUtc = DateTime.UtcNow;
+        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedBy = userContext.GetCurrentUserName();
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppUnarchive", new { id }, ct);
+    }
+
+    public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
+    {
+        var entity = await FindLiveTrackedAsync(id, ct)
+            ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
+        entity.IsDeleted = true;
+        entity.DeletedAt = DateTime.UtcNow;
+        entity.DeletedBy = userContext.GetCurrentUserName();
+        await SaveWithLogAsync(entity.CrmCustomerId, "OppSoftDelete", new { id }, ct);
+    }
+
+    private async Task SaveWithLogAsync(Guid customerId, string action, object payload, CancellationToken ct)
+    {
+        customers.StageLog(customerId, action, JsonSerializer.Serialize(payload, JsonOpts));
+        await db.SaveChangesAsync(ct);
     }
 }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Backend.Data;
 using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
@@ -215,7 +216,7 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
         var body = (request.Body ?? "").Trim();
         if (string.IsNullOrWhiteSpace(body))
             throw new InvalidOperationException("Nội dung ghi chú bắt buộc");
-        await CrmOpportunityService.EnsureLinkableAsync(db, request.CrmOpportunityId, customerId, ct);
+        await CrmOpportunityLinks.EnsureLinkableAsync(db, request.CrmOpportunityId, customerId, ct);
 
         var note = new CrmCustomerNoteModel
         {
@@ -227,7 +228,7 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
             CreatedBy = userContext.GetCurrentUserName()
         };
         db.CrmCustomerNotes.Add(note);
-        await CrmOpportunityService.TouchActivityAsync(db, note.CrmOpportunityId, ct);
+        await CrmOpportunityLinks.TouchActivityAsync(db, note.CrmOpportunityId, ct);
         await db.SaveChangesAsync(ct);
         await customers.AddLogAsync(customerId, "AddNote", note.Id.ToString(), ct);
         return ToNote(note);

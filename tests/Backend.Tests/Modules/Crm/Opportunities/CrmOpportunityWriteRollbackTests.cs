@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Shared.Repositories;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
