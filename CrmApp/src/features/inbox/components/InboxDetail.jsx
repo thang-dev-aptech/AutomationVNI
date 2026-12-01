@@ -13,6 +13,7 @@ import ScheduleMessagePopover from './ScheduleMessagePopover'
 import ScheduledMessageList from './ScheduledMessageList'
 import ActionMenu from '../../../shared/components/ActionMenu'
 import { whiteTextBackground } from '../../../shared/utils/color'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 function useNarrowInbox() {
   const read = () =>
@@ -458,7 +459,7 @@ const InboxDetailBody = ({
           ) : (
             canCare && (
             <>
-              <select
+              <SearchableSelect
                 className="crm-form-input"
                 style={{ fontSize: '12px', padding: '6px 10px', width: 'auto', cursor: 'pointer' }}
                 value={item.status || 1}
@@ -471,9 +472,9 @@ const InboxDetailBody = ({
                     {st.label}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
 
-              <select
+              <SearchableSelect
                 className="crm-form-input"
                 style={{ fontSize: '12px', padding: '6px 10px', width: 'auto', cursor: 'pointer' }}
                 value={item.assignedUserId || ''}
@@ -487,7 +488,7 @@ const InboxDetailBody = ({
                     {u.displayName || u.userName}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
 
               <Button
                 variant="secondary"
@@ -598,7 +599,7 @@ const InboxDetailBody = ({
 
         {/* Tag Selection Dropdown */}
         {tagSelectOpen && canCare && (
-          <select
+          <SearchableSelect
             className="crm-form-input"
             style={{ fontSize: '11px', padding: '4px 8px', width: 'auto', cursor: 'pointer' }}
             onChange={handleAttachTagSelect}
@@ -611,7 +612,7 @@ const InboxDetailBody = ({
                 + {t.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         )}
       </div>
 

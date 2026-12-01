@@ -11,6 +11,7 @@ import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { formatVnPhone } from '../../../shared/utils/phone'
 import CsvImportModal from './CsvImportModal'
 import MergeModal from './MergeModal'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 const PAGE_SIZE = 50
 
@@ -208,7 +209,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
           style={{ maxWidth: '360px', flex: 1 }}
           data-testid="customer-search-input"
         />
-        <select
+        <SearchableSelect
           className="crm-form-input"
           style={{ width: 'auto', cursor: 'pointer' }}
           value={hasPhoneFilter}
@@ -218,7 +219,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
           <option value="all">Tất cả khách hàng</option>
           <option value="true">Có số điện thoại</option>
           <option value="false">Chưa có số điện thoại</option>
-        </select>
+        </SearchableSelect>
         <Button type="submit" variant="secondary" icon={<Icon name="search" size={16} />} data-testid="btn-search-customer">
           Tìm kiếm
         </Button>

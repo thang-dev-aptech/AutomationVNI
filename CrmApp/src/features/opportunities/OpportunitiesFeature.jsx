@@ -346,6 +346,13 @@ export const OpportunitiesFeature = () => {
   )
   const emptyKind = hasNarrowingFilter ? 'filtered' : systemTotal === 0 ? 'none' : 'unassigned'
 
+  const assigneeChipLabel = (() => {
+    if (assignee === 'mine') return 'Phụ trách: Tôi'
+    if (assignee === 'unassigned') return 'Phụ trách: Chưa gán'
+    const user = users.find((u) => u.id === assignee)
+    return `Phụ trách: ${user ? (user.displayName || user.userName) : 'Nhân viên đã chọn'}`
+  })()
+
   return (
     <div className="crm-opp-feature" data-testid="opportunities-feature">
       {/* 1. Header: Tiêu đề "Cơ hội", nút chuyển Bảng | Pipeline */}
@@ -375,12 +382,28 @@ export const OpportunitiesFeature = () => {
         </div>
       </header>
 
-      {assignee === 'mine' && (
-        <div className="crm-opp-active-filters" data-testid="assignee-chip">
-          <span>Phụ trách: Tôi</span>
-          <button type="button" className="crm-chip-remove" aria-label="Gỡ phụ trách" onClick={() => handleFilterChange({ assignee: 'all' })}>
-            ×
-          </button>
+      {assignee && assignee !== 'all' && (
+        <div
+          className="crm-opp-active-filters"
+          data-testid="assignee-chip"
+          role="group"
+          aria-label="Bộ lọc đang áp dụng"
+        >
+          <span className="crm-opp-active-filters-lbl">
+            <Icon name="filter" size={14} /> Đang lọc
+          </span>
+          <span className="crm-opp-filter-chip">
+            <span>{assigneeChipLabel}</span>
+            <button
+              type="button"
+              className="crm-chip-remove crm-opp-filter-chip-remove"
+              aria-label="Gỡ phụ trách"
+              title="Gỡ bộ lọc, xem cơ hội của mọi người"
+              onClick={() => handleFilterChange({ assignee: 'all' })}
+            >
+              <Icon name="x" size={12} />
+            </button>
+          </span>
         </div>
       )}
 

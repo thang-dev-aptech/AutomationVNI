@@ -5,6 +5,7 @@ import { ActionMenu } from '../../../shared/components/ActionMenu'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { formatCurrencyVnd } from './OpportunityStatsBar'
 import Icon from '../../../shared/components/Icon'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 export const OpportunityTable = ({
   items = [],
@@ -479,7 +480,7 @@ export const OpportunityTable = ({
                 <label className="crm-opp-form-label" htmlFor="move-stage-select">
                   Chọn giai đoạn đích
                 </label>
-                <select
+                <SearchableSelect
                   id="move-stage-select"
                   className="crm-opp-form-control"
                   value={targetStageId}
@@ -491,7 +492,7 @@ export const OpportunityTable = ({
                       {st.name} ({st.kind === 2 ? 'Won' : st.kind === 3 ? 'Lost' : 'Open'})
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </div>
 
               {/* Nếu chọn giai đoạn Lost, bắt buộc nhập LostReason */}
