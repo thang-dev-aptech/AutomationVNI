@@ -36,6 +36,9 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmOpportunities(this IServiceCollection services)
     {
         services.AddScoped<ICrmOpportunityQueries, EfCrmOpportunityQueries>();
+        services.AddScoped<IOpportunitySourceLookup, EfOpportunitySourceLookup>();
+        services.AddScoped<ICustomerIdentityLinker, CrmCustomerIdentityLinker>();
+        services.AddScoped<ICrmOpportunityStore, EfCrmOpportunityStore>();
         services.AddScoped<CrmOpportunityService>();
         services.AddScoped<CrmOpportunityStageService>();
         return services;

@@ -5,7 +5,6 @@ using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Domain;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel.Enums;
-using Backend.Modules.SocialComment;
 using Backend.Modules.Users;
 using Backend.Shared;
 using Backend.Shared.Repositories;
@@ -18,7 +17,10 @@ public class CrmOpportunityService(
     AppDbContext db,
     IUserContext userContext,
     CrmCustomerService customers,
-    ICrmOpportunityQueries queries)
+    ICrmOpportunityQueries queries,
+    IOpportunitySourceLookup sources,
+    ICustomerIdentityLinker identities,
+    ICrmOpportunityStore store)
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -75,61 +77,8 @@ public class CrmOpportunityService(
     public async Task<CrmOpportunityDetailResponse> CreateAsync(
         CreateCrmOpportunityRequest request, CancellationToken ct = default)
     {
-        var customer = await db.CrmCustomers.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == request.CrmCustomerId && !x.IsDeleted, ct)
-            ?? throw new KeyNotFoundException("Khách hàng không tồn tại");
-
-        if (request.ExpectedValue < 0)
-            throw new InvalidOperationException("ExpectedValue phải >= 0");
-
-        var title = (request.Title ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(title))
-            throw new InvalidOperationException("Tiêu đề cơ hội bắt buộc");
-
-        var stageId = request.StageId ?? CrmOpportunityStageIds.Moi;
-        var stage = await RequireStageAsync(stageId, ct);
-        OpportunityStageRules.RequireLostReason(stage, request.LostReason);
-        await EnsureOpenUniqueAsync(request.PageConversationId, request.SocialCommentId, excludeId: null, ct);
-
-        var now = DateTime.UtcNow;
-        var entity = new CrmOpportunityModel
-        {
-            Id = Guid.NewGuid(),
-            CrmCustomerId = customer.Id,
-            Title = title,
-            StageId = stage.Id,
-            Status = OpportunityStageRules.StatusFromKind(stage.Kind),
-            IsArchived = false,
-            AssigneeUserId = request.AssigneeUserId,
-            AssignedTo = await ResolveAssigneeNameAsync(request.AssigneeUserId, ct),
-            Source = request.Source,
-            SocialChannelId = request.SocialChannelId,
-            PageConversationId = request.PageConversationId,
-            SocialCommentId = request.SocialCommentId,
-            ExpectedValue = request.ExpectedValue,
-            LastActivityAtUtc = now,
-            CreatedAt = now,
-            CreatedBy = userContext.GetCurrentUserName()
-        };
-        // Cùng quy tắc ClosedAtUtc/LostReason với MoveStage.
-        OpportunityStageRules.ApplyStageOutcome(entity, stage, request.LostReason, now);
-        db.CrmOpportunities.Add(entity);
-
-        foreach (var uid in (request.WatcherUserIds ?? []).Distinct())
-        {
-            db.CrmOpportunityWatchers.Add(new CrmOpportunityWatcherModel
-            {
-                Id = Guid.NewGuid(),
-                OpportunityId = entity.Id,
-                UserId = uid,
-                CreatedAt = now,
-                CreatedBy = userContext.GetCurrentUserName()
-            });
-        }
-
-        // Dòng cơ hội + người theo dõi + audit cùng một transaction; mọi validate (kể cả LostReason) đã xong trước đó.
-        await SaveWithLogAsync(customer.Id, "OppCreate", new { entity.Id, entity.Title }, ct);
-        return (await GetAsync(entity.Id, ct))!;
+        var id = await store.InsertNewAsync(request, ct);
+        return (await GetAsync(id, ct))!;
     }
 
     public async Task<CrmOpportunityDetailResponse?> UpdateAsync(
@@ -318,122 +267,29 @@ public class CrmOpportunityService(
         if (!OpportunityStageRules.TryParseKind(request.Kind, out var kind))
             throw new InvalidOperationException("Kind phải là message hoặc comment");
 
-        SocialPlatform platform;
-        Guid socialChannelId;
-        string externalId;
-        string? displayName;
-        string? avatarUrl;
-        Guid? pageConversationId = null;
-        Guid? socialCommentId = null;
-        CrmOpportunitySource source;
-        string? channelName = null;
-        Guid? conversationAssigneeId;
+        var source = await sources.FindAsync(kind, request.Id, ct);
+        var sourceId = source.PageConversationId ?? source.SocialCommentId!.Value;
+        var existing = await GetByConversationAsync(kind, sourceId, ct);
+        if (existing is not null)
+            return existing;
 
-        if (kind == "message")
-        {
-            var conv = await db.PageConversations
-                .FirstOrDefaultAsync(x => x.Id == request.Id && !x.IsDeleted, ct)
-                ?? throw new KeyNotFoundException("Hội thoại không tồn tại");
-            var channel = await db.SocialChannels
-                .FirstOrDefaultAsync(x => x.Id == conv.SocialChannelId, ct)
-                ?? throw new KeyNotFoundException("Kênh không tồn tại");
-            if (string.IsNullOrWhiteSpace(conv.ParticipantExternalId))
-                throw new InvalidOperationException("Hội thoại thiếu ParticipantExternalId");
-
-            platform = channel.Platform;
-            socialChannelId = channel.Id;
-            externalId = conv.ParticipantExternalId.Trim();
-            displayName = conv.ParticipantName;
-            avatarUrl = conv.ParticipantAvatarUrl;
-            pageConversationId = conv.Id;
-            conversationAssigneeId = conv.AssignedUserId;
-            source = CrmOpportunitySource.Message;
-            channelName = channel.PageName;
-
-            var existing = await LiveOpportunities.AsNoTracking()
-                .FirstOrDefaultAsync(x =>
-                    !x.IsArchived
-                    && x.Status == CrmOpportunityStatus.Open
-                    && x.PageConversationId == conv.Id, ct);
-            if (existing is not null)
-                return (await GetAsync(existing.Id, ct))!;
-        }
-        else
-        {
-            var comment = await db.SocialComments
-                .FirstOrDefaultAsync(x => x.Id == request.Id && !x.IsDeleted, ct)
-                ?? throw new KeyNotFoundException("Bình luận không tồn tại");
-            var root = comment;
-            while (root.ParentCommentId.HasValue)
-            {
-                var parent = await db.SocialComments
-                    .FirstOrDefaultAsync(x => x.Id == root.ParentCommentId.Value && !x.IsDeleted, ct);
-                if (parent is null) break;
-                root = parent;
-            }
-
-            var channel = await db.SocialChannels
-                .FirstOrDefaultAsync(x => x.Id == root.SocialChannelId, ct)
-                ?? throw new KeyNotFoundException("Kênh không tồn tại");
-            if (string.IsNullOrWhiteSpace(root.AuthorExternalId))
-                throw new InvalidOperationException("Bình luận thiếu AuthorExternalId");
-
-            platform = channel.Platform;
-            socialChannelId = channel.Id;
-            externalId = root.AuthorExternalId.Trim();
-            displayName = root.AuthorName ?? root.AuthorUsername;
-            avatarUrl = null;
-            socialCommentId = root.Id;
-            conversationAssigneeId = root.AssignedUserId ?? comment.AssignedUserId;
-            source = CrmOpportunitySource.Comment;
-            channelName = channel.PageName;
-
-            var existing = await LiveOpportunities.AsNoTracking()
-                .FirstOrDefaultAsync(x =>
-                    !x.IsArchived
-                    && x.Status == CrmOpportunityStatus.Open
-                    && x.SocialCommentId == root.Id, ct);
-            if (existing is not null)
-                return (await GetAsync(existing.Id, ct))!;
-        }
-
-        // Khớp chính xác identity — EnsureLinked khi chưa có (hành động ghi chủ động).
-        var customerId = await customers.EnsureLinkedAsync(
-            platform,
-            socialChannelId,
-            externalId,
-            displayName,
-            kind == "message" ? CrmIdentitySource.Message : CrmIdentitySource.Comment,
-            avatarUrl,
-            ct);
-
+        var customerId = await identities.EnsureLinkedAsync(source, kind, ct);
         var title = string.IsNullOrWhiteSpace(request.Title)
-            ? $"Cơ hội — {displayName ?? externalId}"
+            ? $"Cơ hội — {source.DisplayName ?? source.ExternalId}"
             : request.Title.Trim();
-
-        try
+        var inserted = await store.TryInsertFromConversationAsync(new CreateCrmOpportunityRequest
         {
-            return await CreateAsync(new CreateCrmOpportunityRequest
-            {
-                CrmCustomerId = customerId,
-                Title = title,
-                StageId = CrmOpportunityStageIds.Moi,
-                // Người phụ trách hội thoại; chưa có thì người đang tạo (để hiện ở "Việc của tôi").
-                AssigneeUserId = conversationAssigneeId ?? userContext.GetCurrentUserId(),
-                Source = source,
-                SocialChannelId = socialChannelId,
-                PageConversationId = pageConversationId,
-                SocialCommentId = socialCommentId
-            }, ct);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
-        {
-            // Bấm 2 lần / request song song: unique index chặn dòng thứ hai → trả cơ hội đang mở.
-            db.ChangeTracker.Clear();
-            var existing = await GetByConversationAsync(kind, pageConversationId ?? socialCommentId!.Value, ct);
-            if (existing is not null) return existing;
-            throw;
-        }
+            CrmCustomerId = customerId,
+            Title = title,
+            StageId = CrmOpportunityStageIds.Moi,
+            AssigneeUserId = source.AssigneeUserId ?? userContext.GetCurrentUserId(),
+            Source = source.Source,
+            SocialChannelId = source.SocialChannelId,
+            PageConversationId = source.PageConversationId,
+            SocialCommentId = source.SocialCommentId
+        }, ct);
+        var id = inserted.ExistingWinner ?? inserted.Created!.Value;
+        return (await GetAsync(id, ct))!;
     }
 
     public Task<CrmOpportunityDetailResponse?> GetByConversationAsync(
