@@ -657,7 +657,8 @@ const InboxDetailBody = ({
               return (
                 <div
                   key={m.id || m.externalMessageId}
-                  className={`crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                  className={`crm-thread-item crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                  data-direction={isOutgoing ? 'out' : 'in'}
                   data-testid={`msg-bubble-${m.id || m.externalMessageId}`}
                 >
                   <p style={{ margin: 0 }}>{m.text}</p>
@@ -682,10 +683,12 @@ const InboxDetailBody = ({
           )
         ) : (
           /* Comment Thread */
-          <div>
+          <div className="crm-comment-thread">
             {/* Post Preview Info */}
             {thread?.postMessage && (
               <div
+                className="crm-thread-item crm-comment-post"
+                data-direction="context"
                 style={{
                   background: 'var(--crm-surface)',
                   border: '1px solid var(--crm-border)',
@@ -714,7 +717,8 @@ const InboxDetailBody = ({
 
             {/* Main Customer Comment */}
             <div
-              className="crm-msg-bubble crm-msg-incoming"
+              className="crm-thread-item crm-msg-bubble crm-msg-incoming crm-comment-main"
+              data-direction="in"
               style={{ width: '100%', maxWidth: '100%', marginBottom: '12px' }}
               data-testid="main-comment-bubble"
             >
@@ -730,14 +734,15 @@ const InboxDetailBody = ({
 
             {/* Replies List */}
             {thread?.replies && thread.replies.length > 0 && (
-              <div style={{ paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div className="crm-comment-replies" style={{ paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--crm-text-muted)' }}>
                   Các câu trả lời ({thread.replies.length}):
                 </div>
                 {thread.replies.map((rep) => (
                   <div
                     key={rep.id || rep.externalCommentId}
-                    className={`crm-msg-bubble ${rep.isFromPage ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                    className={`crm-thread-item crm-msg-bubble ${rep.isFromPage ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                    data-direction={rep.isFromPage ? 'out' : 'in'}
                     style={{ maxWidth: '85%' }}
                     data-testid={`comment-reply-${rep.id}`}
                   >

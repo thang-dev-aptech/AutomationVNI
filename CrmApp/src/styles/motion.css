@@ -181,14 +181,33 @@
 
 /* ───────────────── 5. Nội dung xuất hiện ───────────────── */
 
-/* Tin nhắn mới trượt lên từ phía người gửi (chỉ vài tin cuối để mở hội thoại dài không rung cả màn). */
-.crm-chat-messages > .crm-msg-incoming:nth-last-child(-n + 4) {
-  animation: crm-msg-in-left 280ms var(--crm-ease-spring) backwards;
+/*
+ * Luồng hội thoại — QUY ƯỚC CHUNG cho mọi nền tảng (Messenger, bình luận Facebook, sau này Zalo…):
+ * mỗi phần tử trong luồng gắn class `crm-thread-item` và `data-direction`:
+ *   - "in"      tin/bình luận của khách      → trượt lên từ trái
+ *   - "out"     tin/trả lời của trang        → trượt lên từ phải
+ *   - "context" bài viết gốc, thông tin kèm  → hiện mờ dần và nhô lên
+ * Không phụ thuộc lồng thẻ hay class riêng của nền tảng. Chỉ vài phần tử cuối mỗi nhóm có
+ * hiệu ứng để mở hội thoại dài không rung cả màn hình.
+ */
+.crm-chat-messages .crm-thread-item:nth-last-child(-n + 4) {
+  animation: crm-rise-in 280ms var(--crm-ease-out) backwards;
 }
 
-.crm-chat-messages > .crm-msg-outgoing:nth-last-child(-n + 4) {
-  animation: crm-msg-in-right 280ms var(--crm-ease-spring) backwards;
+.crm-chat-messages .crm-thread-item[data-direction='in']:nth-last-child(-n + 4) {
+  animation-name: crm-msg-in-left;
+  animation-timing-function: var(--crm-ease-spring);
 }
+
+.crm-chat-messages .crm-thread-item[data-direction='out']:nth-last-child(-n + 4) {
+  animation-name: crm-msg-in-right;
+  animation-timing-function: var(--crm-ease-spring);
+}
+
+/* So le nhẹ trong cùng một nhóm: phần tử cuối hiện sau cùng. */
+.crm-chat-messages .crm-thread-item:nth-last-child(3) { animation-delay: 40ms; }
+.crm-chat-messages .crm-thread-item:nth-last-child(2) { animation-delay: 80ms; }
+.crm-chat-messages .crm-thread-item:nth-last-child(1) { animation-delay: 120ms; }
 
 /* Danh sách hội thoại, dòng bảng, thẻ pipeline, thẻ thống kê: hiện so le khi tải. */
 .crm-conv-item,
