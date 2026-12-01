@@ -17,7 +17,7 @@ public sealed class MockMessagingGateway(CrmMockMessagingService mock) : IMessag
         string recipientId,
         string text,
         CancellationToken ct) =>
-        Task.FromResult(mock.FakeSend(conversationId, recipientId, text));
+        Task.FromResult(mock.FakeSend(conversationId, recipientId, text.Trim()));
 }
 
 public sealed class CrmMockModePolicy(IOptions<CrmMockMessagingOptions> options) : IMessagingModePolicy

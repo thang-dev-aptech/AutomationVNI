@@ -246,7 +246,7 @@ public class PageMessageService(
             conversation.Id,
             channel,
             conversation.ParticipantExternalId,
-            request.Text.Trim(),
+            request.Text,
             ct);
 
         await AddActionLogAsync(

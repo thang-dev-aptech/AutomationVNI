@@ -16,6 +16,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Net;
 using System.Security.Claims;
@@ -50,6 +52,47 @@ public sealed class MessagingWiringTests : IAsyncDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => SendAsync(sp, convId));
 
         Assert.Equal(1, _http.Calls);
+    }
+
+    [Fact]
+    public async Task Whitespace_LiveGatewayReceivesRawText_MockSendIsTrimmed()
+    {
+        const string raw = "  xin chào \n";
+        var live = new RecordingGateway(SocialPlatform.Facebook, MessagingMode.Live);
+        var liveConv = await SeedAsync(SocialPlatform.Facebook, connected: true, DateTime.UtcNow.AddHours(-1));
+        await using (var liveHost = Build(
+            mockEnabled: true,
+            registerMock: true,
+            after: services =>
+            {
+                services.RemoveAll<IMessagingGateway>();
+                services.AddSingleton(live);
+                services.AddSingleton<IMessagingGateway>(live);
+            }))
+        {
+            await using var scope = liveHost.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<PageMessageService>()
+                .SendWithMessageIdAsync(liveConv, new SendPageMessageRequest { Text = raw });
+        }
+
+        Assert.Equal(raw, live.LastText);
+
+        var logs = new List<string>();
+        var mockConv = await SeedAsync(SocialPlatform.Facebook, connected: false, DateTime.UtcNow.AddHours(-1));
+        await using var mockHost = Build(
+            mockEnabled: true,
+            registerMock: true,
+            after: services => services.AddSingleton<ILoggerProvider>(new ListLoggerProvider(logs)));
+        await using (var scope = mockHost.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PageMessageService>()
+                .SendWithMessageIdAsync(mockConv, new SendPageMessageRequest { Text = raw });
+        }
+
+        var trimmed = raw.Trim();
+        var written = string.Join('\n', logs);
+        Assert.Contains($"({trimmed.Length} ký tự)", written);
+        Assert.DoesNotContain($"({raw.Length} ký tự)", written);
     }
 
     [Fact]
@@ -351,9 +394,30 @@ public sealed class MessagingWiringTests : IAsyncDisposable
         }
     }
 
+    private sealed class ListLoggerProvider(List<string> sink) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new ListLogger(sink);
+        public void Dispose() { }
+    }
+
+    private sealed class ListLogger(List<string> sink) : ILogger
+    {
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => sink.Add(formatter(state, exception));
+
+        private sealed class NullScope : IDisposable
+        {
+            public static readonly NullScope Instance = new();
+            public void Dispose() { }
+        }
+    }
+
     private sealed class RecordingGateway(SocialPlatform platform, MessagingMode mode) : IMessagingGateway
     {
         public int Calls;
+        public string? LastText;
         public SocialPlatform Platform { get; } = platform;
         public MessagingMode Mode { get; } = mode;
 
@@ -365,6 +429,7 @@ public sealed class MessagingWiringTests : IAsyncDisposable
             CancellationToken ct)
         {
             Calls++;
+            LastText = text;
             return Task.FromResult(new SendPageMessageResult
             {
                 Success = true,
