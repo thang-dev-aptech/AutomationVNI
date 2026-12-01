@@ -6,11 +6,8 @@ import { OpportunityStatsBar } from './components/OpportunityStatsBar'
 import { OpportunityTable } from './components/OpportunityTable'
 import { OpportunityPipeline } from './components/OpportunityPipeline'
 import { OpportunityFilters } from './components/OpportunityFilters'
-import {
-  ColumnSettings,
-  getStoredColumns,
-  setStoredColumns,
-} from './components/ColumnSettings'
+import { ColumnSettings } from './components/ColumnSettings'
+import { getStoredColumns, setStoredColumns } from './components/columnSettingsConfig'
 import { OpportunityDrawer } from './components/OpportunityDrawer'
 import { OpportunityFormModal } from './components/OpportunityFormModal'
 import { Icon } from '../../shared/components/Icon'
