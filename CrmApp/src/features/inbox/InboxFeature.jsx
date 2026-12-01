@@ -573,7 +573,7 @@ export const InboxFeature = () => {
       window.removeEventListener('focus', handleFocus)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [loadList])
+  }, [loadList, loadSources])
 
   // 5. Tải chi tiết: mỗi lần đổi khoá tải một lần. Kết quả chỉ được nhận khi khoá vẫn đang chọn
   // và đây là lượt tải mới nhất.
