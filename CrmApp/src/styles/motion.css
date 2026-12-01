@@ -1,0 +1,135 @@
+/*
+ * Chuyển động dùng chung cho CrmApp.
+ * Thời lượng theo khuyến nghị NN/g (100–500ms tuỳ độ lớn thay đổi):
+ *   - phản hồi hover/nhấn: 120ms   (đủ thấy, không gây chờ)
+ *   - menu, danh sách xổ, panel nhỏ: 180ms
+ *   - modal, ngăn trượt (drawer): 240ms
+ * Vào dùng ease-out (nhanh lúc đầu, dịu lúc cuối). Người dùng bật "giảm chuyển động"
+ * trong hệ điều hành thì tắt gần như toàn bộ (cuối file).
+ */
+:root {
+  --crm-motion-fast: 120ms;
+  --crm-motion-base: 180ms;
+  --crm-motion-slow: 240ms;
+  --crm-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --crm-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 1. Phản hồi hover / focus / nhấn cho mọi phần tử tương tác.
+ * Bọc trong :where() để độ ưu tiên = 0: rule riêng của component luôn thắng. */
+:where(
+  button,
+  a[href],
+  summary,
+  [role='button'],
+  [role='tab'],
+  [role='option'],
+  [role='menuitem'],
+  .crm-filter-chip,
+  .crm-conv-item,
+  .crm-nav-link,
+  .crm-opp-card,
+  .crm-opp-table tbody tr
+) {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: var(--crm-motion-fast);
+  transition-timing-function: var(--crm-ease-standard);
+}
+
+:where(input, select, textarea) {
+  transition-property: border-color, box-shadow, background-color;
+  transition-duration: var(--crm-motion-fast);
+  transition-timing-function: var(--crm-ease-standard);
+}
+
+/* Nhấn: lún nhẹ 3%. Vẫn ưu tiên 0 nên nút đang dùng transform để căn vị trí không bị lệch. */
+:where(
+  button:not(:disabled):active,
+  [role='button']:not([aria-disabled='true']):active,
+  [role='tab']:active,
+  .crm-filter-chip:active
+) {
+  transform: scale(0.97);
+}
+
+/* 2. Hiệu ứng xuất hiện */
+@keyframes crm-motion-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes crm-motion-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes crm-motion-dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes crm-motion-drawer-in {
+  from { opacity: 0.6; transform: translateX(24px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Danh sách xổ, menu, dropdown */
+.crm-ss-list,
+.crm-action-menu-dropdown,
+.crm-opp-col-settings-dropdown,
+.crm-opp-customer-results-dropdown {
+  animation: crm-motion-pop-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+  transform-origin: top center;
+}
+
+/* Panel bộ lọc inbox, bộ lọc cơ hội */
+.crm-inbox-filter-sheet:not([hidden]),
+.crm-opp-filters {
+  animation: crm-motion-pop-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+}
+
+/* Lớp nền modal / lightbox */
+.crm-opp-modal-backdrop,
+.crm-opp-form-modal-backdrop,
+.crm-opp-drawer-backdrop,
+.crm-confirm-backdrop,
+.crm-customer-lightbox-backdrop,
+.crm-mobile-backdrop.crm-backdrop-open {
+  animation: crm-motion-fade-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+}
+
+/* Hộp thoại */
+.crm-opp-modal-content,
+.crm-opp-form-modal-content,
+.crm-confirm-backdrop > [role='dialog'],
+.crm-customer-lightbox-content {
+  animation: crm-motion-dialog-in var(--crm-motion-slow) var(--crm-ease-out) backwards;
+}
+
+/* Ngăn chi tiết trượt từ phải */
+.crm-opp-drawer {
+  animation: crm-motion-drawer-in var(--crm-motion-slow) var(--crm-ease-out) backwards;
+}
+
+/* Thông báo */
+.crm-opp-toast {
+  animation: crm-motion-pop-in var(--crm-motion-slow) var(--crm-ease-out) backwards;
+}
+
+/* Khung chi tiết hội thoại và hồ sơ khi đổi lựa chọn */
+.crm-inbox-detail-pane > *,
+.crm-customer-panel-body {
+  animation: crm-motion-fade-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+}
+
+/* 3. Tôn trọng thiết lập giảm chuyển động */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -283,7 +283,7 @@ export const OpportunityTable = ({
                                 id: opp.id,
                               }}
                             />
-                            <span>{opp.channelName || 'Kênh'}</span>
+                            <span className="crm-channel-name">{opp.channelName || 'Kênh'}</span>
                           </span>
                         ) : (
                           <span className="crm-opp-source-tag"><Icon name="pencil" size={12} /> Thủ công</span>

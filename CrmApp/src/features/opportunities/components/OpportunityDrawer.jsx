@@ -213,7 +213,7 @@ export const OpportunityDrawer = ({
                               id: data.id,
                             }}
                           />
-                          <span>{data.channelName || 'Mạng xã hội'}</span>
+                          <span className="crm-channel-name">{data.channelName || 'Mạng xã hội'}</span>
                           {(data.pageConversationId || data.socialCommentId) && (
                             <Link
                               to={`/inbox?kind=${data.source === 2 ? 'message' : 'comment'}&id=${data.pageConversationId || data.socialCommentId}`}

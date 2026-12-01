@@ -355,7 +355,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
                   {item.body && <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--crm-text)' }}>{item.body}</p>}
                   <div style={{ fontSize: '12px', color: 'var(--crm-text-muted)', marginTop: '4px' }}>
                     {item.actor && <span>Thực hiện: {item.actor}</span>}
-                    {item.channelName && <span> • Kênh: {item.channelName}</span>}
+                    {item.channelName && <span> • Kênh: <span className="crm-channel-name">{item.channelName}</span></span>}
                   </div>
                 </div>
               ))}

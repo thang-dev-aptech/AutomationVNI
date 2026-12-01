@@ -398,7 +398,7 @@ const InboxDetailBody = ({
               </Badge>
             </div>
             <div style={{ fontSize: '13px', color: 'var(--crm-text-muted)', marginTop: '2px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span>Kênh: <strong>{item.channelName || 'Facebook'}</strong></span>
+              <span>Kênh: <strong className="crm-channel-name">{item.channelName || 'Facebook'}</strong></span>
               <span>•</span>
               <span>Thời gian: {formatVietnamDateTime(item.lastCustomerActivityAt)}</span>
 

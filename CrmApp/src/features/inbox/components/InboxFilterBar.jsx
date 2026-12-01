@@ -27,7 +27,7 @@ export const InboxFilterBar = ({
     const tag = tags.find((item) => item.id === filters.tagId)
     advanced.push({ key: 'tagId', label: tag?.name || 'Tag' })
   }
-  if (filters.source) advanced.push({ key: 'source', label: filters.source })
+  // Nguồn (Messenger/Facebook…) đã hiện ở cột logo bên trái nên không lặp lại thành chip.
   if (filters.assignedFilter && filters.assignedFilter !== 'all' && filters.assignedFilter !== 'mine') {
     const user = users.find((item) => item.id === filters.assignedFilter)
     advanced.push({ key: 'assignedFilter', label: user?.displayName || user?.userName || 'Phụ trách' })
@@ -44,7 +44,6 @@ export const InboxFilterBar = ({
       socialChannelId: null,
       status: null,
       tagId: null,
-      source: null,
       assignedFilter: filters.assignedFilter === 'mine' ? 'mine' : 'all',
     })
     setSheetOpen(false)
