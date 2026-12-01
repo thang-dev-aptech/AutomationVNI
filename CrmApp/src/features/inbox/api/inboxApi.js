@@ -142,6 +142,21 @@ export const inboxApi = {
     return res.data?.data || res.data
   },
 
+  // TẠM THỜI (demo): Messenger giả. Tắt ở server thì status trả enabled=false hoặc 404.
+  mockStatus: async () => {
+    try {
+      const res = await crmApi.get('/CrmMockMessaging/status')
+      return Boolean((res.data?.data || res.data)?.enabled)
+    } catch {
+      return false
+    }
+  },
+
+  mockIncoming: async (id, text) => {
+    const res = await crmApi.post(`/CrmMockMessaging/conversations/${id}/incoming`, { text: text || null })
+    return res.data?.data || res.data
+  },
+
   getSources: async () => {
     const res = await crmApi.get('/CrmInbox/sources')
     return res.data?.data || res.data || []

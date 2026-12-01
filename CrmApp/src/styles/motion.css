@@ -1,22 +1,28 @@
 /*
  * Chuyển động dùng chung cho CrmApp.
- * Thời lượng theo khuyến nghị NN/g (100–500ms tuỳ độ lớn thay đổi):
- *   - phản hồi hover/nhấn: 120ms   (đủ thấy, không gây chờ)
- *   - menu, danh sách xổ, panel nhỏ: 180ms
- *   - modal, ngăn trượt (drawer): 240ms
- * Vào dùng ease-out (nhanh lúc đầu, dịu lúc cuối). Người dùng bật "giảm chuyển động"
- * trong hệ điều hành thì tắt gần như toàn bộ (cuối file).
+ *
+ * Nguyên tắc (Emil Kowalski "animations on the web", Radix UI, NN/g):
+ *  - Vào/ra dùng ease-out MẠNH; đường cong có sẵn của CSS quá yếu nên dùng cubic-bezier riêng.
+ *  - Không bắt đầu từ scale(0): menu từ 0.95, modal từ 0.96, luôn kèm opacity.
+ *  - Menu/danh sách xổ mở ra TỪ phía nút kích hoạt (transform-origin), modal mở từ giữa.
+ *  - Nhấn nút: lún scale(0.97) ~160ms để có cảm giác "bấm được".
+ *  - Thời lượng: phản hồi 160ms, menu 200ms, modal 260ms, drawer 360ms; danh sách so le 30–40ms/mục.
+ *  - Tôn trọng "giảm chuyển động" của hệ điều hành (cuối file).
  */
 :root {
-  --crm-motion-fast: 120ms;
-  --crm-motion-base: 180ms;
-  --crm-motion-slow: 240ms;
-  --crm-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --crm-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --crm-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --crm-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --crm-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --crm-motion-press: 160ms;
+  --crm-motion-fast: 160ms;
+  --crm-motion-menu: 200ms;
+  --crm-motion-dialog: 260ms;
+  --crm-motion-drawer: 360ms;
 }
 
-/* 1. Phản hồi hover / focus / nhấn cho mọi phần tử tương tác.
- * Bọc trong :where() để độ ưu tiên = 0: rule riêng của component luôn thắng. */
+/* ───────────────── 1. Phản hồi hover / nhấn ───────────────── */
+
+/* :where() giữ độ ưu tiên 0 để transition riêng của component vẫn thắng. */
 :where(
   button,
   a[href],
@@ -29,105 +35,214 @@
   .crm-conv-item,
   .crm-nav-link,
   .crm-opp-card,
-  .crm-opp-table tbody tr
+  .crm-opp-stat-card,
+  .crm-platform-rail__item
 ) {
   transition-property: color, background-color, border-color, box-shadow, opacity, transform;
   transition-duration: var(--crm-motion-fast);
-  transition-timing-function: var(--crm-ease-standard);
+  transition-timing-function: ease;
 }
 
 :where(input, select, textarea) {
-  transition-property: border-color, box-shadow, background-color;
-  transition-duration: var(--crm-motion-fast);
-  transition-timing-function: var(--crm-ease-standard);
+  transition: border-color var(--crm-motion-fast) ease, box-shadow var(--crm-motion-fast) ease,
+    background-color var(--crm-motion-fast) ease;
 }
 
-/* Nhấn: lún nhẹ 3%. Vẫn ưu tiên 0 nên nút đang dùng transform để căn vị trí không bị lệch. */
+/* Nút lún khi nhấn. */
 :where(
   button:not(:disabled):active,
   [role='button']:not([aria-disabled='true']):active,
   [role='tab']:active,
-  .crm-filter-chip:active
+  .crm-filter-chip:active,
+  .crm-platform-rail__item:active
 ) {
   transform: scale(0.97);
+  transition-duration: 80ms;
 }
 
-/* 2. Hiệu ứng xuất hiện */
-@keyframes crm-motion-fade-in {
+/* Nút chính và thẻ nổi nhẹ khi rê chuột (chỉ thiết bị có chuột thật, tránh "kẹt hover" trên cảm ứng). */
+@media (hover: hover) and (pointer: fine) {
+  .crm-btn-primary:not(:disabled):hover,
+  .crm-btn-accent:not(:disabled):hover,
+  .crm-opp-btn--primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 14px -6px rgba(40, 103, 172, 0.55);
+  }
+
+  .crm-opp-card:hover,
+  .crm-opp-stat-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -12px rgba(16, 24, 40, 0.28);
+  }
+
+  .crm-platform-rail__item:hover .crm-platform-rail__logo {
+    transform: scale(1.08);
+  }
+}
+
+.crm-platform-rail__logo {
+  transition: transform 220ms var(--crm-ease-spring);
+}
+
+/* Mũi tên ô chọn xoay mượt. */
+.crm-ss-chevron,
+.crm-customer-section-chevron {
+  transition: transform 220ms var(--crm-ease-out);
+}
+
+/* ───────────────── 2. Keyframes ───────────────── */
+
+@keyframes crm-fade-in {
   from { opacity: 0; }
-  to { opacity: 1; }
 }
 
-@keyframes crm-motion-pop-in {
-  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
-  to { opacity: 1; transform: none; }
+@keyframes crm-menu-in {
+  from { opacity: 0; transform: scale(0.95); }
 }
 
-@keyframes crm-motion-dialog-in {
-  from { opacity: 0; transform: translateY(8px) scale(0.97); }
-  to { opacity: 1; transform: none; }
+@keyframes crm-rise-in {
+  from { opacity: 0; transform: translateY(6px); }
 }
 
-@keyframes crm-motion-drawer-in {
-  from { opacity: 0.6; transform: translateX(24px); }
-  to { opacity: 1; transform: none; }
+@keyframes crm-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
 }
 
-/* Danh sách xổ, menu, dropdown */
-.crm-ss-list,
-.crm-action-menu-dropdown,
-.crm-opp-col-settings-dropdown,
-.crm-opp-customer-results-dropdown {
-  animation: crm-motion-pop-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+@keyframes crm-drawer-in {
+  from { transform: translateX(100%); }
+}
+
+@keyframes crm-msg-in-left {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); transform-origin: bottom left; }
+}
+
+@keyframes crm-msg-in-right {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); transform-origin: bottom right; }
+}
+
+@keyframes crm-badge-pop {
+  0% { transform: scale(0.4); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+@keyframes crm-shimmer {
+  from { background-position: -200% 0; }
+  to { background-position: 200% 0; }
+}
+
+/* ───────────────── 3. Menu, danh sách xổ, popover ───────────────── */
+
+:root .crm-ss-list,
+:root .crm-action-menu-dropdown,
+:root .crm-opp-col-settings-dropdown,
+:root .crm-opp-customer-results-dropdown {
+  animation: crm-menu-in var(--crm-motion-menu) var(--crm-ease-out) backwards;
   transform-origin: top center;
 }
 
-/* Panel bộ lọc inbox, bộ lọc cơ hội */
-.crm-inbox-filter-sheet:not([hidden]),
-.crm-opp-filters {
-  animation: crm-motion-pop-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+/* Danh sách ô chọn bị lật lên trên thì mở ra từ đáy (phía ô chọn). */
+:root .crm-ss-list[data-placement='top'] {
+  transform-origin: bottom center;
 }
 
-/* Lớp nền modal / lightbox */
+/* Panel bộ lọc */
+.crm-inbox-filter-sheet:not([hidden]),
+.crm-opp-filters {
+  animation: crm-rise-in var(--crm-motion-menu) var(--crm-ease-out) backwards;
+}
+
+/* ───────────────── 4. Modal, hộp xác nhận, drawer, toast ───────────────── */
+
 .crm-opp-modal-backdrop,
 .crm-opp-form-modal-backdrop,
 .crm-opp-drawer-backdrop,
 .crm-confirm-backdrop,
 .crm-customer-lightbox-backdrop,
 .crm-mobile-backdrop.crm-backdrop-open {
-  animation: crm-motion-fade-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+  animation: crm-fade-in var(--crm-motion-menu) ease-out backwards;
 }
 
-/* Hộp thoại */
 .crm-opp-modal-content,
 .crm-opp-form-modal-content,
 .crm-confirm-backdrop > [role='dialog'],
 .crm-customer-lightbox-content {
-  animation: crm-motion-dialog-in var(--crm-motion-slow) var(--crm-ease-out) backwards;
+  animation: crm-dialog-in var(--crm-motion-dialog) var(--crm-ease-spring) backwards;
+  transform-origin: center;
 }
 
-/* Ngăn chi tiết trượt từ phải */
-.crm-opp-drawer {
-  animation: crm-motion-drawer-in var(--crm-motion-slow) var(--crm-ease-out) backwards;
+:root .crm-opp-drawer {
+  animation: crm-drawer-in var(--crm-motion-drawer) var(--crm-ease-spring) backwards;
 }
 
-/* Thông báo */
-.crm-opp-toast {
-  animation: crm-motion-pop-in var(--crm-motion-slow) var(--crm-ease-out) backwards;
+:root .crm-opp-toast {
+  animation: crm-dialog-in var(--crm-motion-dialog) var(--crm-ease-spring) backwards;
 }
 
-/* Khung chi tiết hội thoại và hồ sơ khi đổi lựa chọn */
-.crm-inbox-detail-pane > *,
-.crm-customer-panel-body {
-  animation: crm-motion-fade-in var(--crm-motion-base) var(--crm-ease-out) backwards;
+/* ───────────────── 5. Nội dung xuất hiện ───────────────── */
+
+/* Tin nhắn mới trượt lên từ phía người gửi (chỉ vài tin cuối để mở hội thoại dài không rung cả màn). */
+.crm-chat-messages > .crm-msg-incoming:nth-last-child(-n + 4) {
+  animation: crm-msg-in-left 280ms var(--crm-ease-spring) backwards;
 }
 
-/* 3. Tôn trọng thiết lập giảm chuyển động */
+.crm-chat-messages > .crm-msg-outgoing:nth-last-child(-n + 4) {
+  animation: crm-msg-in-right 280ms var(--crm-ease-spring) backwards;
+}
+
+/* Danh sách hội thoại, dòng bảng, thẻ pipeline, thẻ thống kê: hiện so le khi tải. */
+.crm-conv-item,
+.crm-opp-table tbody tr,
+.crm-opp-card,
+.crm-opp-stat-card {
+  animation: crm-rise-in 320ms var(--crm-ease-out) backwards;
+}
+
+.crm-conv-item:nth-child(2), .crm-opp-table tbody tr:nth-child(2), .crm-opp-card:nth-child(2), .crm-opp-stat-card:nth-child(2) { animation-delay: 30ms; }
+.crm-conv-item:nth-child(3), .crm-opp-table tbody tr:nth-child(3), .crm-opp-card:nth-child(3), .crm-opp-stat-card:nth-child(3) { animation-delay: 60ms; }
+.crm-conv-item:nth-child(4), .crm-opp-table tbody tr:nth-child(4), .crm-opp-card:nth-child(4), .crm-opp-stat-card:nth-child(4) { animation-delay: 90ms; }
+.crm-conv-item:nth-child(5), .crm-opp-table tbody tr:nth-child(5), .crm-opp-card:nth-child(5), .crm-opp-stat-card:nth-child(5) { animation-delay: 120ms; }
+.crm-conv-item:nth-child(6), .crm-opp-table tbody tr:nth-child(6), .crm-opp-card:nth-child(6), .crm-opp-stat-card:nth-child(6) { animation-delay: 150ms; }
+.crm-conv-item:nth-child(7), .crm-opp-table tbody tr:nth-child(7), .crm-opp-card:nth-child(7) { animation-delay: 180ms; }
+.crm-conv-item:nth-child(8), .crm-opp-table tbody tr:nth-child(8), .crm-opp-card:nth-child(8) { animation-delay: 210ms; }
+.crm-conv-item:nth-child(n + 9), .crm-opp-table tbody tr:nth-child(n + 9), .crm-opp-card:nth-child(n + 9) { animation-delay: 240ms; }
+
+/* Khung chi tiết, hồ sơ khách, mục hồ sơ mở ra */
+.crm-customer-section--expanded .crm-customer-section-body,
+.crm-mock-banner {
+  animation: crm-rise-in 240ms var(--crm-ease-out) backwards;
+}
+
+/* Số chưa đọc và chip "Đang lọc" bật lên khi xuất hiện */
+.crm-platform-rail__count,
+.crm-nav-link-badge,
+.crm-opp-filter-chip {
+  animation: crm-badge-pop 360ms var(--crm-ease-spring) backwards;
+}
+
+/* Skeleton: dải sáng chạy ngang thay vì nhấp nháy */
+:root .crm-opp-stat-skeleton,
+:root .crm-customer-skeleton-line,
+:root .crm-customer-skeleton-avatar,
+:root .crm-customer-skeleton-card {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: crm-shimmer 1.4s linear infinite;
+}
+
+/* ───────────────── 6. Giảm chuyển động ───────────────── */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;

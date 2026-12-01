@@ -347,6 +347,7 @@ export const SearchableSelect = React.forwardRef(function SearchableSelect(
         id={listId}
         role="listbox"
         aria-label={ariaLabel || title || undefined}
+        data-placement={position.bottom !== undefined ? 'top' : 'bottom'}
         className="crm-ss-list"
         style={{
           left: position.left,

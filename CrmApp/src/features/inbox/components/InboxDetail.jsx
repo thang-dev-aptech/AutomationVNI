@@ -97,8 +97,11 @@ const InboxDetailBody = ({
   onAttachTag,
   onDetachTag,
   onOpenCustomerPanel,
+  mockMessaging = false,
+  onMockIncoming,
 }) => {
   const [replyText, setReplyText] = useState('')
+  const [mockBusy, setMockBusy] = useState(false)
   const [sending, setSending] = useState(false)
   const [noteOpen, setNoteOpen] = useState(false)
   const [noteText, setNoteText] = useState('')
@@ -771,6 +774,33 @@ const InboxDetailBody = ({
           </div>
         ) : (
           <>
+            {/* TẠM THỜI (demo): Messenger giả */}
+            {mockMessaging && item?.kind === 1 && canCare && (
+              <div className="crm-mock-banner" data-testid="mock-messaging-banner">
+                <span className="crm-mock-banner-text">
+                  <Icon name="sparkles" size={14} /> Chế độ tin nhắn mẫu: tin gửi không tới Facebook, khách mẫu sẽ tự trả lời sau vài giây.
+                </span>
+                <button
+                  type="button"
+                  className="crm-mock-banner-btn"
+                  data-testid="btn-mock-incoming"
+                  disabled={mockBusy}
+                  onClick={async () => {
+                    setMockBusy(true)
+                    try {
+                      await onMockIncoming?.(item)
+                    } catch (err) {
+                      toast.error('Không tạo được tin khách mẫu: ' + (err?.response?.data?.message || err?.message))
+                    } finally {
+                      if (mountedRef.current) setMockBusy(false)
+                    }
+                  }}
+                >
+                  <Icon name="message" size={14} /> {mockBusy ? 'Đang tạo…' : 'Giả lập khách nhắn'}
+                </button>
+              </div>
+            )}
+
             {/* 24h locked banner when window is confirmed closed */}
             {isWindowClosed && (
               <div
