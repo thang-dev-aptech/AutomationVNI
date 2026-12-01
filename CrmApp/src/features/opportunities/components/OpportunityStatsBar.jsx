@@ -42,12 +42,12 @@ export const OpportunityStatsBar = ({ stats = null, loading = false }) => {
       </div>
 
       <div className="crm-opp-stat-card crm-opp-stat-card--won" data-testid="stat-won">
-        <span className="crm-opp-stat-lbl">Thắng (Won)</span>
+        <span className="crm-opp-stat-lbl">Thắng</span>
         <strong className="crm-opp-stat-val" data-testid="stat-won-val">{s.won ?? 0}</strong>
       </div>
 
       <div className="crm-opp-stat-card crm-opp-stat-card--lost" data-testid="stat-lost">
-        <span className="crm-opp-stat-lbl">Thất bại (Lost)</span>
+        <span className="crm-opp-stat-lbl">Thất bại</span>
         <strong className="crm-opp-stat-val" data-testid="stat-lost-val">{s.lost ?? 0}</strong>
       </div>
 

@@ -546,7 +546,8 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
 
       // Verify InboxDetail has "Xem hồ sơ khách →" because customer is linked
       await waitFor(() => {
-        expect(screen.getByTestId('btn-view-customer-profile')).toBeInTheDocument()
+        expect(screen.getByTestId('btn-open-customer-profile')).toBeInTheDocument()
+        expect(screen.queryByTestId('btn-view-customer-profile')).not.toBeInTheDocument()
       })
     })
   })

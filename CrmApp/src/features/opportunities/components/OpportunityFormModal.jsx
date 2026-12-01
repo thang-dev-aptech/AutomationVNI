@@ -3,6 +3,7 @@ import { customerApi } from '../../customers/api/customerApi'
 import { opportunityApi } from '../api/opportunityApi'
 import Icon from '../../../shared/components/Icon'
 import './OpportunityFormModal.css'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 export const OpportunityFormModal = ({
   isOpen = false,
@@ -294,7 +295,7 @@ export const OpportunityFormModal = ({
               <label className="crm-opp-form-label" htmlFor="opp-form-stage">
                 Giai đoạn
               </label>
-              <select
+              <SearchableSelect
                 id="opp-form-stage"
                 className="crm-opp-form-control"
                 value={stageId}
@@ -306,7 +307,7 @@ export const OpportunityFormModal = ({
                     {st.name}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </div>
 
             {/* Giá trị dự kiến */}
@@ -334,7 +335,7 @@ export const OpportunityFormModal = ({
               <label className="crm-opp-form-label" htmlFor="opp-form-assignee">
                 Người phụ trách
               </label>
-              <select
+              <SearchableSelect
                 id="opp-form-assignee"
                 className="crm-opp-form-control"
                 value={assigneeUserId}
@@ -347,7 +348,7 @@ export const OpportunityFormModal = ({
                     {u.displayName || u.userName}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </div>
 
             {/* Kênh nguồn */}
@@ -356,7 +357,7 @@ export const OpportunityFormModal = ({
                 <label className="crm-opp-form-label" htmlFor="opp-form-source">
                   Nguồn
                 </label>
-                <select
+                <SearchableSelect
                   id="opp-form-source"
                   className="crm-opp-form-control"
                   value={source}
@@ -366,7 +367,7 @@ export const OpportunityFormModal = ({
                   <option value={1}>Thủ công</option>
                   <option value={2}>Tin nhắn</option>
                   <option value={3}>Bình luận</option>
-                </select>
+                </SearchableSelect>
               </div>
             )}
           </div>

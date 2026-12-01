@@ -82,11 +82,13 @@ export const ColumnSettings = ({ columns = DEFAULT_COLUMNS, onChange }) => {
         type="button"
         className="crm-opp-btn crm-opp-btn--secondary"
         data-testid="btn-column-settings"
+        aria-label="Hiển thị cột"
         onClick={() => setOpen(!open)}
         aria-haspopup="true"
         aria-expanded={open}
       >
-        <Icon name="settings" size={16} /> Hiển thị cột
+        <Icon name="settings" size={16} />
+        <span className="crm-opp-col-settings-label">Hiển thị cột</span>
       </button>
 
       {open && (

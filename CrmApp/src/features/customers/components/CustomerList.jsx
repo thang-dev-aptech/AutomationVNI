@@ -1,12 +1,17 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import { customerApi } from '../api/customerApi'
 import { useAuth } from '../../../auth/useAuth'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 import Icon from '../../../shared/components/Icon'
+import ActionMenu from '../../../shared/components/ActionMenu'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
+import { formatVnPhone } from '../../../shared/utils/phone'
 import CsvImportModal from './CsvImportModal'
 import MergeModal from './MergeModal'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 const PAGE_SIZE = 50
 
@@ -30,6 +35,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
 
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
+  const [pendingHide, setPendingHide] = useState(null)
 
   const requestGenRef = useRef(0)
 
@@ -115,13 +121,13 @@ export const CustomerList = ({ onSelectCustomer }) => {
 
   const handleDeleteCustomer = async (id) => {
     if (!canManage) return
-    if (!window.confirm('Bạn có chắc muốn xoá khách hàng này?')) return
     try {
       await customerApi.softDelete(id)
-      // Tải lại trang hiện tại; nếu trống/total giảm, loadCustomers sẽ kéo về trang hợp lệ
       await loadCustomers(pageIndex, appliedKeyword)
     } catch (err) {
       alert('Lỗi xoá khách hàng: ' + (err?.response?.data?.message || err?.message))
+    } finally {
+      setPendingHide(null)
     }
   }
 
@@ -203,7 +209,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
           style={{ maxWidth: '360px', flex: 1 }}
           data-testid="customer-search-input"
         />
-        <select
+        <SearchableSelect
           className="crm-form-input"
           style={{ width: 'auto', cursor: 'pointer' }}
           value={hasPhoneFilter}
@@ -213,7 +219,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
           <option value="all">Tất cả khách hàng</option>
           <option value="true">Có số điện thoại</option>
           <option value="false">Chưa có số điện thoại</option>
-        </select>
+        </SearchableSelect>
         <Button type="submit" variant="secondary" icon={<Icon name="search" size={16} />} data-testid="btn-search-customer">
           Tìm kiếm
         </Button>
@@ -226,14 +232,14 @@ export const CustomerList = ({ onSelectCustomer }) => {
       )}
 
       <div className="crm-table-container">
-        <table className="crm-table" data-testid="customer-table">
+        <table className="crm-table" data-testid="customer-table" style={{ width: '100%' }}>
           <thead>
             <tr>
               <th>Khách hàng</th>
               <th>Số điện thoại</th>
-              <th>Danh tính</th>
-              <th>Ngày tạo</th>
-              <th>Thao tác</th>
+              <th>Phụ trách</th>
+              <th>Liên hệ cuối</th>
+              <th className="crm-customer-actions-cell">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -252,28 +258,30 @@ export const CustomerList = ({ onSelectCustomer }) => {
             ) : (
               customers.map((c) => (
                 <tr key={c.id} data-testid={`customer-row-${c.id}`} style={{ cursor: 'pointer' }}>
-                  <td onClick={() => onSelectCustomer(c.id)}>
-                    <div className="crm-customer-name" data-testid={`customer-name-${c.id}`}>{c.displayName}</div>
-                    <div className="crm-customer-sub">ID: {c.id}</div>
+                  <td>
+                    <Link
+                      className="crm-customer-name"
+                      data-testid={`customer-name-${c.id}`}
+                      to={`/customers/${c.id}`}
+                      style={{ color: 'var(--crm-primary)', fontWeight: 700, textDecoration: 'none' }}
+                    >
+                      {c.displayName}
+                    </Link>
                   </td>
                   <td onClick={() => onSelectCustomer(c.id)}>
                     {c.phoneE164 ? (
-                      <Badge variant="success" size="sm">{c.phoneE164}</Badge>
+                      <Badge variant="success" size="sm">{formatVnPhone(c.phoneE164)}</Badge>
                     ) : (
                       <span style={{ color: 'var(--crm-text-subtle)', fontSize: '13px' }}>—</span>
                     )}
                   </td>
-                  <td onClick={() => onSelectCustomer(c.id)}>
-                    <Badge variant="primary" size="sm">
-                      {c.identityCount || 1} kênh liên kết
-                    </Badge>
+                  <td onClick={() => onSelectCustomer(c.id)} data-testid={`customer-assignee-${c.id}`}>
+                    {c.assignedToDisplayName || c.assigneeDisplayName || c.assignedTo || '—'}
                   </td>
-                  <td onClick={() => onSelectCustomer(c.id)}>
-                    <span style={{ fontSize: '13px', color: 'var(--crm-text-muted)' }}>
-                      {formatVietnamDateTime(c.createdAt)}
-                    </span>
+                  <td onClick={() => onSelectCustomer(c.id)} data-testid={`customer-last-contact-${c.id}`}>
+                    {c.lastInteractionAt ? formatVietnamDateTime(c.lastInteractionAt) : '—'}
                   </td>
-                  <td>
+                  <td className="crm-customer-actions-cell">
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <Button
                         variant="secondary"
@@ -284,14 +292,18 @@ export const CustomerList = ({ onSelectCustomer }) => {
                         Xem hồ sơ
                       </Button>
                       {canManage && (
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => handleDeleteCustomer(c.id)}
-                          data-testid={`btn-delete-${c.id}`}
-                        >
-                          Xoá
-                        </Button>
+                        <ActionMenu
+                          triggerLabel="Thao tác khách hàng"
+                          trigger={<span aria-hidden="true">⋯</span>}
+                          triggerTestId={`customer-actions-${c.id}`}
+                          items={[{
+                            key: 'hide',
+                            label: 'Ẩn khách hàng',
+                            testId: `btn-hide-customer-${c.id}`,
+                            danger: true,
+                            onSelect: () => setPendingHide(c),
+                          }]}
+                        />
                       )}
                     </div>
                   </td>
@@ -398,6 +410,17 @@ export const CustomerList = ({ onSelectCustomer }) => {
           loadCustomers(1, appliedKeyword)
         }}
       />
+
+      {pendingHide && (
+        <ConfirmDialog
+          title="Ẩn khách hàng"
+          variant="danger"
+          onCancel={() => setPendingHide(null)}
+          onConfirm={() => handleDeleteCustomer(pendingHide.id)}
+        >
+          <p>Ẩn {pendingHide.displayName} khỏi danh sách đang dùng. Hồ sơ vẫn được giữ.</p>
+        </ConfirmDialog>
+      )}
     </div>
   )
 }

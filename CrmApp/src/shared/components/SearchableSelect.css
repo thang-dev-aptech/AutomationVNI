@@ -1,0 +1,114 @@
+/* SearchableSelect: khung bao giữ chỗ như <select>, ô nhập mang class cũ của select. */
+.crm-ss {
+  position: relative;
+  display: grid;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.crm-ss--auto {
+  display: inline-grid;
+  vertical-align: middle;
+}
+
+.crm-ss > .crm-ss-input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-right: 30px !important;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.crm-ss.is-open > .crm-ss-input {
+  cursor: text;
+  border-color: var(--crm-primary);
+}
+
+.crm-ss > .crm-ss-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.crm-ss-chevron {
+  grid-area: 1 / 1;
+  justify-self: end;
+  margin-right: 10px;
+  color: var(--crm-text-muted);
+  pointer-events: none;
+  transition: transform var(--crm-transition-fast, 0.15s ease);
+}
+
+.crm-ss.is-open .crm-ss-chevron {
+  transform: rotate(180deg);
+}
+
+.crm-ss-list {
+  position: fixed;
+  z-index: 3000;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--crm-surface, #fff);
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-sm, 8px);
+  box-shadow: var(--crm-shadow-lg);
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.crm-ss-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--crm-text);
+  cursor: pointer;
+}
+
+.crm-ss-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-ss-option.is-active {
+  background: var(--crm-surface-subtle);
+}
+
+.crm-ss-option.is-selected {
+  color: var(--crm-primary);
+  font-weight: 600;
+}
+
+.crm-ss-option.is-disabled {
+  color: var(--crm-text-muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.crm-ss-check {
+  flex: none;
+}
+
+.crm-ss-group {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--crm-text-muted);
+}
+
+.crm-ss-empty {
+  padding: 10px;
+  color: var(--crm-text-muted);
+  text-align: center;
+}

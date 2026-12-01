@@ -291,3 +291,8 @@
     grid-template-columns: 100px minmax(0, 1fr);
   }
 }
+
+.crm-opp-add-watcher-box .crm-ss {
+  flex: 1;
+  min-width: 0;
+}

@@ -167,7 +167,7 @@ export const CrmLayout = () => {
             style={{
               width: '100%',
               justifyContent: isCollapsed ? 'center' : 'flex-start',
-              color: '#94a3b8',
+              color: 'var(--crm-sidebar-text)',
               padding: isCollapsed ? '8px 0' : undefined,
             }}
             onClick={handleLogout}
@@ -192,7 +192,7 @@ export const CrmLayout = () => {
                 type="button"
                 className="crm-mobile-toggle"
                 onClick={() => setMobileOpen(!mobileOpen)}
-                aria-label="Toggle menu"
+                aria-label={mobileOpen ? 'Đóng menu' : 'Mở menu'}
                 data-testid="mobile-menu-btn"
               >
                 <Icon name={mobileOpen ? 'close' : 'menu'} size={20} />
@@ -211,15 +211,6 @@ export const CrmLayout = () => {
                 </div>
               </div>
 
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleLogout}
-                icon={<Icon name="logout" size={16} />}
-                data-testid="header-logout-btn"
-              >
-                Thoát
-              </Button>
             </div>
           </header>
 

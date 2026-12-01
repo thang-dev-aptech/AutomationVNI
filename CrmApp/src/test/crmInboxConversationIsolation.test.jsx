@@ -633,15 +633,14 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       renderInbox()
       expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
       fireEvent.click(screen.getByTestId('btn-create-opportunity'))
-      fireEvent.click(await screen.findByTestId('btn-create-opportunity-panel'))
-      expect(from).toHaveBeenCalledTimes(2)
+      expect(from).toHaveBeenCalledTimes(1)
       expect(from).toHaveBeenCalledWith({ kind: 'message', id: 'aaaa' })
       select('bbbb')
       expect(await screen.findByText('nội dung bbbb')).toBeInTheDocument()
       await settle(() => opp.resolve({ id: 'opp-A', status: 1 }))
       expect(screen.queryByTestId('btn-view-opportunity')).not.toBeInTheDocument()
       expect(screen.queryByTestId('btn-view-opportunity-panel')).not.toBeInTheDocument()
-      expect(await screen.findByTestId('btn-create-opportunity-panel')).toBeEnabled()
+      expect(await screen.findByTestId('btn-create-opportunity')).toBeEnabled()
     })
   })
 
@@ -664,7 +663,7 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       select('bbbb')
       expect(await screen.findByText('nội dung bbbb')).toBeInTheDocument()
       await settle(() => a.resolve(profile('cust-A', 'Hồ sơ A')))
-      expect(screen.queryByTestId('btn-view-customer-profile')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('btn-open-customer-profile')).not.toBeInTheDocument()
       expect(screen.queryByText('Hồ sơ A')).not.toBeInTheDocument()
     })
 
@@ -676,10 +675,10 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       // Chờ chi tiết A trước rồi mới chờ liên kết hồ sơ với hạn rộng hơn: lượt chạy toàn bộ dưới tải từng
       // vượt hạn mặc định 1s của findBy (violation 66f9ad0f).
       expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
-      expect(await screen.findByTestId('btn-view-customer-profile', {}, { timeout: 5000 })).toBeInTheDocument()
+      expect(await screen.findByTestId('btn-open-customer-profile', {}, { timeout: 5000 })).toBeInTheDocument()
       select('bbbb')
       expect(detailName()).toBe('Khách B')
-      expect(screen.queryByTestId('btn-view-customer-profile')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('btn-open-customer-profile')).not.toBeInTheDocument()
     })
 
     it('chọn lại cùng hội thoại không làm mất liên kết hồ sơ', async () => {
@@ -688,10 +687,10 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       // Chờ chi tiết A trước rồi mới chờ liên kết hồ sơ với hạn rộng hơn: lượt chạy toàn bộ dưới tải từng
       // vượt hạn mặc định 1s của findBy (violation 66f9ad0f).
       expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
-      expect(await screen.findByTestId('btn-view-customer-profile', {}, { timeout: 5000 })).toBeInTheDocument()
+      expect(await screen.findByTestId('btn-open-customer-profile', {}, { timeout: 5000 })).toBeInTheDocument()
       select('aaaa')
       await settle()
-      expect(screen.getByTestId('btn-view-customer-profile')).toBeInTheDocument()
+      expect(screen.getByTestId('btn-open-customer-profile')).toBeInTheDocument()
     })
 
     it('CustomerPanel: lần commit đổi hội thoại không còn hồ sơ và cơ hội của A', async () => {

@@ -1,7 +1,7 @@
 /* Unified Inbox 3-Column Full-Screen Layout */
 .crm-inbox-grid {
   display: grid;
-  grid-template-columns: 340px 1fr 340px;
+  grid-template-columns: 412px minmax(0, 1fr) 268px;
   gap: 0;
   height: calc(100vh - var(--crm-header-height));
   height: calc(100dvh - var(--crm-header-height));
@@ -13,7 +13,7 @@
 }
 
 .crm-inbox-grid.crm-inbox-grid--no-customer {
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 412px minmax(0, 1fr);
 }
 
 /* Column 1: Sidebar */
@@ -69,8 +69,24 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  background-color: #fafbfd;
+  background: var(--crm-chat-bg);
+  color: #475467;
   min-height: 0;
+}
+
+.crm-msg-incoming {
+  background: #ffffff;
+  border: 1px solid var(--crm-bubble-border);
+  color: var(--crm-text);
+}
+
+.crm-msg-outgoing {
+  background: var(--crm-primary);
+  color: #ffffff;
+}
+
+.crm-msg-outgoing span {
+  color: #DCE7F5;
 }
 
 .crm-chat-footer {
@@ -143,9 +159,73 @@
   background: var(--crm-border);
 }
 
-/* Nút quay lại danh sách chỉ cần ở bố cục một cột (điện thoại). */
 .crm-back-to-list {
-  display: none !important;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-surface);
+  color: var(--crm-text);
+  font-size: 18px;
+}
+
+.crm-open-profile,
+.crm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  color: var(--crm-text);
+  cursor: pointer;
+}
+
+.crm-chip-remove {
+  background: transparent;
+  border: none;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--crm-text);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.crm-chat-input-box--compact {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.crm-chat-input-box--compact .crm-chat-input {
+  width: 100%;
+  min-width: 0;
+  flex: 1 0 auto;
+}
+
+.crm-reply-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.crm-reply-toolbar--inline {
+  display: contents;
+}
+
+.crm-reply-toolbar .crm-btn-accent,
+.crm-chat-actions .crm-action-menu-trigger {
+  min-height: 44px;
 }
 
 /* Pagination & sentinel */
@@ -185,7 +265,7 @@
 /* Drawer mode below 1280px */
 @media (max-width: 1279px) {
   .crm-inbox-grid {
-    grid-template-columns: 340px 1fr !important;
+    grid-template-columns: 412px minmax(0, 1fr) !important;
   }
 
   .crm-customer-panel {
@@ -200,8 +280,187 @@
   }
 }
 
+.crm-inbox-list-pane {
+  display: flex;
+  min-width: 412px;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.crm-inbox-list-pane > .crm-inbox-sidebar {
+  flex: 1 1 340px;
+  min-width: 320px;
+}
+
+.crm-platform-rail {
+  width: 72px;
+  flex: 0 0 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 6px;
+  background: #ffffff;
+  border-right: 1px solid #E4E7EC;
+  overflow-y: auto;
+}
+
+.crm-platform-rail__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 2px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #475467;
+  cursor: pointer;
+}
+
+.crm-platform-rail__item--active {
+  background: #EAF2FB;
+  box-shadow: inset 3px 0 0 #2867AC;
+}
+
+.crm-platform-rail__item--active .crm-platform-rail__label {
+  color: #1C4B7E;
+  font-weight: 700;
+}
+
+.crm-platform-rail__logo {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+}
+
+.crm-platform-rail__label {
+  font-size: 11px;
+  line-height: 1.2;
+  color: #475467;
+  text-align: center;
+}
+
+.crm-platform-rail__count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #C2410C;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
+/* Ô tìm một hàng, nút nhanh hàng dưới: cột danh sách ~340px không chứa đủ cả hai trên một hàng. */
+.crm-inbox-search-line {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.crm-inbox-search-line > form {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.crm-inbox-search-line .crm-form-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 6px 8px;
+}
+
+.crm-inbox-quick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.crm-conv-item.crm-conv-item--compact {
+  padding: 6px 10px;
+  gap: 6px;
+}
+
 /* Mobile responsive (<= 900px) */
 @media (max-width: 900px) {
+  .crm-inbox-search {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .crm-inbox-search-line {
+    gap: 4px;
+  }
+
+  .crm-inbox-search-submit {
+    display: none;
+  }
+
+  .crm-inbox-list-pane {
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .crm-inbox-list-pane > .crm-inbox-sidebar {
+    min-width: 0;
+  }
+
+  .crm-platform-rail--row {
+    width: 100%;
+    flex: 0 0 auto;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    max-height: 40px;
+    gap: 4px;
+    padding: 4px 8px;
+    overflow-x: hidden;
+    border-right: none;
+    border-bottom: 1px solid #E4E7EC;
+  }
+
+  .crm-platform-rail--row .crm-platform-rail__item {
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    max-width: none;
+    flex: 0 1 auto;
+    height: 32px;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+
+  .crm-platform-rail--row .crm-platform-rail__logo {
+    width: 20px;
+    height: 20px;
+  }
+
+  .crm-platform-rail--row .crm-platform-rail__logo svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .crm-platform-rail--row .crm-platform-rail__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
   .crm-inbox-grid {
     grid-template-columns: 1fr !important;
   }
@@ -210,12 +469,101 @@
     display: inline-flex !important;
   }
 
+  .crm-open-profile {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .crm-chat-actions,
+  .crm-chat-input-box,
+  .crm-reply-toolbar {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+
   .crm-inbox-grid.crm-inbox-mobile-list .crm-chat-pane,
   .crm-inbox-grid.crm-inbox-mobile-list .crm-customer-panel {
     display: none !important;
   }
 
-  .crm-inbox-grid.crm-inbox-mobile-detail .crm-inbox-sidebar {
+  .crm-inbox-grid.crm-inbox-mobile-detail .crm-inbox-sidebar,
+  .crm-inbox-grid.crm-inbox-mobile-detail .crm-platform-rail {
     display: none !important;
   }
+}
+
+/* Panel bộ lọc nâng cao: các ô chọn xếp dọc, hàng nút tách riêng có khoảng cách */
+.crm-inbox-filter-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md, 8px);
+  background: var(--crm-surface);
+}
+
+.crm-inbox-filter-sheet[hidden] {
+  display: none;
+}
+
+.crm-inbox-filter-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--crm-border);
+}
+
+.crm-inbox-filter-sheet-actions .crm-btn {
+  min-width: 88px;
+}
+
+/* TẠM THỜI (demo): thanh báo chế độ tin nhắn mẫu trên ô soạn tin */
+.crm-mock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--crm-primary);
+  border-radius: var(--crm-radius-sm, 8px);
+  background: var(--crm-primary-light);
+  color: var(--crm-primary-text, var(--crm-primary));
+  font-size: 12px;
+}
+
+.crm-mock-banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.crm-mock-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--crm-primary);
+  border-radius: var(--crm-radius-full, 9999px);
+  background: var(--crm-surface);
+  color: var(--crm-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.crm-mock-banner-btn:hover:not(:disabled) {
+  background: var(--crm-primary);
+  color: #fff;
+}
+
+.crm-mock-banner-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }

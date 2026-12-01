@@ -3,6 +3,8 @@ import Badge from '../../../shared/components/Badge'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import SourceBadge from './SourceBadge'
 import Icon from '../../../shared/components/Icon'
+import Button from '../../../shared/components/Button'
+import { whiteTextBackground } from '../../../shared/utils/color'
 
 const STATUS_CONFIG = {
   1: { label: 'Mới', variant: 'danger' },
@@ -84,12 +86,11 @@ export const InboxList = ({
             const statusInfo = STATUS_CONFIG[item.status] || { label: 'Khác', variant: 'default' }
             const name = item.displayName || 'Khách hàng'
             const initial = name.charAt(0).toUpperCase() || 'K'
-            const isMessage = item.kind === 1
 
             return (
               <div
                 key={`${item.kind}:${item.id}`}
-                className={`crm-conv-item ${isActive ? 'active' : ''}`}
+                className={`crm-conv-item crm-conv-item--compact ${isActive ? 'active' : ''}`}
                 onClick={() => onSelectItem && onSelectItem(item)}
                 data-testid={`conv-item-${item.id}`}
                 style={{ position: 'relative' }}
@@ -98,8 +99,8 @@ export const InboxList = ({
                 <div
                   className="crm-conv-avatar"
                   style={{
-                    backgroundColor: isMessage ? '#EEF2FF' : '#F5F3FF',
-                    color: isMessage ? '#4F46E5' : '#7C3AED',
+                    backgroundColor: 'var(--crm-primary-light)',
+                    color: 'var(--crm-primary)',
                   }}
                 >
                   {initial}
@@ -109,10 +110,14 @@ export const InboxList = ({
                 {/* Body */}
                 <div className="crm-conv-body">
                   <div className="crm-conv-header">
-                    <span className="crm-conv-name" data-testid={`conv-name-${item.id}`}>
+                    <span
+                      className="crm-conv-name"
+                      data-testid={`conv-name-${item.id}`}
+                      style={item.unreadCount > 0 ? { fontWeight: 700 } : undefined}
+                    >
                       {name}
                     </span>
-                    <span className="crm-conv-time">
+                    <span className="crm-conv-time" style={{ color: '#667085' }}>
                       {item.hasPendingScheduled && (
                         <span
                           data-testid={`scheduled-icon-${item.id}`}
@@ -127,97 +132,37 @@ export const InboxList = ({
                     </span>
                   </div>
 
-                  <div className="crm-conv-preview" data-testid={`conv-snippet-${item.id}`}>
+                  <div className="crm-conv-preview" data-testid={`conv-snippet-${item.id}`} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {item.snippet || 'Chưa có nội dung'}
                   </div>
 
-                  {/* Badges line */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px', alignItems: 'center' }}>
-                    {/* Kind */}
-                    <Badge variant={isMessage ? 'primary' : 'default'} size="sm">
-                      <><Icon name={isMessage ? 'message' : 'note'} size={12} /> {isMessage ? 'Tin nhắn' : 'Bình luận'}</>
-                    </Badge>
-
-                    {/* Channel */}
-                    {item.channelName && (
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          color: 'var(--crm-text-muted)',
-                          background: 'var(--crm-surface-subtle)',
-                          padding: '2px 6px',
-                          borderRadius: '4px',
-                          maxWidth: '120px',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                        title={item.channelName}
-                      >
-                        {item.channelName}
-                      </span>
-                    )}
-
-                    {/* Status */}
+                  <div className="crm-conv-meta">
                     <Badge variant={statusInfo.variant} size="sm">
                       {statusInfo.label}
                     </Badge>
-
-                    {/* Assignee */}
-                    {item.assignedTo && (
+                    {item.tags && item.tags.slice(0, 2).map((t) => (
                       <span
+                        key={t.id}
+                        className="crm-conv-tag"
                         style={{
                           fontSize: '11px',
-                          color: '#2563EB',
-                          background: '#EFF6FF',
-                          padding: '2px 6px',
+                          color: '#FFFFFF',
+                          backgroundColor: whiteTextBackground(t.color || '#607D8B'),
+                          padding: '1px 5px',
                           borderRadius: '4px',
                           fontWeight: 600,
                         }}
-                        title={`Người phụ trách: ${item.assignedTo}`}
                       >
-                        <Icon name="user" size={12} /> {item.assignedTo}
+                        {t.name}
                       </span>
+                    ))}
+                    {item.tags && item.tags.length > 2 && (
+                      <span data-testid={`conv-tag-more-${item.id}`}>+{item.tags.length - 2}</span>
                     )}
-
-                    {/* Tags */}
-                    {item.tags &&
-                      item.tags.map((t) => (
-                        <span
-                          key={t.id}
-                          style={{
-                            fontSize: '10px',
-                            color: '#ffffff',
-                            backgroundColor: t.color || '#607D8B',
-                            padding: '1px 5px',
-                            borderRadius: '4px',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {t.name}
-                        </span>
-                      ))}
-
-                    {/* 24h locked badge if Messenger beyond 24h */}
-                    {isMessage && item.canReply === false && (
-                      <span
-                        style={{
-                          fontSize: '10px',
-                          color: 'var(--crm-danger-text)',
-                          background: 'var(--crm-danger-light)',
-                          padding: '1px 5px',
-                          borderRadius: '4px',
-                          fontWeight: 700,
-                        }}
-                        title="Quá 24 giờ kể từ tin nhắn cuối của khách"
-                      >
-                        <Icon name="clock" size={12} /> Quá 24h
-                      </span>
-                    )}
-
-                    {/* Unread badge */}
                     {item.unreadCount > 0 && (
                       <span
+                        data-testid={`conv-unread-${item.id}`}
+                        aria-label={`${item.unreadCount} tin chưa đọc`}
                         style={{
                           marginLeft: 'auto',
                           backgroundColor: 'var(--crm-danger)',
@@ -252,15 +197,16 @@ export const InboxList = ({
           {/* Fallback button when not loading and more items exist */}
           {hasMore && !loadingMore && !pageError && (
             <div style={{ padding: '8px 16px', textAlign: 'center' }}>
-              <button
+              <Button
                 type="button"
-                className="crm-btn crm-btn-sm crm-btn-outline"
-                style={{ width: '100%', padding: '6px 12px', fontSize: '13px', cursor: 'pointer' }}
+                variant="outline"
+                size="sm"
+                style={{ width: '100%' }}
                 data-testid="btn-load-more"
                 onClick={onLoadMore}
               >
                 Tải thêm
-              </button>
+              </Button>
             </div>
           )}
 
@@ -268,15 +214,15 @@ export const InboxList = ({
           {pageError && (
             <div className="crm-conv-page-error" data-testid="page-error-container">
               <span>{pageError}</span>
-              <button
+              <Button
                 type="button"
-                className="crm-btn crm-btn-sm crm-btn-outline"
+                variant="outline"
+                size="sm"
                 data-testid="btn-retry-page"
                 onClick={onRetryPage}
-                style={{ cursor: 'pointer', padding: '4px 10px', fontSize: '12px' }}
               >
                 Thử lại
-              </button>
+              </Button>
             </div>
           )}
         </>

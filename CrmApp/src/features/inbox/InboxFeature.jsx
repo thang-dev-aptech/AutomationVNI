@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { inboxApi } from './api/inboxApi'
 import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
+import InboxPlatformRail from './components/InboxPlatformRail'
 import InboxList from './components/InboxList'
 import InboxDetail, { canReplyTo, conversationKey } from './components/InboxDetail'
 import CustomerPanel from './components/CustomerPanel'
@@ -14,6 +15,24 @@ export function kindFromSearchParams(searchParams) {
   if (raw === 'message') return 1
   if (raw === 'comment') return 2
   return null
+}
+
+export function isNarrowInbox() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(max-width: 900px)').matches
+}
+
+export function useNarrowInbox() {
+  const [narrow, setNarrow] = useState(isNarrowInbox)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return undefined
+    const mq = window.matchMedia('(max-width: 900px)')
+    const apply = () => setNarrow(mq.matches)
+    apply()
+    mq.addEventListener?.('change', apply)
+    return () => mq.removeEventListener?.('change', apply)
+  }, [])
+  return narrow
 }
 
 export function getInitialCustomerPanelOpen() {
@@ -124,8 +143,14 @@ export const InboxFeature = () => {
     activeDetailRef.current = { detail, loading: loadingDetail }
   })
 
-  // Customer panel & responsive
-  const [showCustomerPanel, setShowCustomerPanel] = useState(getInitialCustomerPanelOpen)
+  // Customer panel & responsive. Bố cục một cột không lấy trạng thái đã lưu từ desktop.
+  const narrow = useNarrowInbox()
+  const [showCustomerPanel, setShowCustomerPanel] = useState(() =>
+    isNarrowInbox() ? false : getInitialCustomerPanelOpen(),
+  )
+  useEffect(() => {
+    if (narrow) setShowCustomerPanel(false)
+  }, [narrow])
   const toggleCustomerPanel = () => {
     setShowCustomerPanel((prev) => {
       const next = !prev
@@ -683,6 +708,32 @@ export const InboxFeature = () => {
     setSelectedItem((prev) => (conversationKey(prev) === key ? { ...prev, ...patch } : prev))
   }
 
+  // TẠM THỜI (demo): server bật Messenger giả thì gửi không tới Facebook và khách giả tự trả lời sau vài giây.
+  const [mockMessaging, setMockMessaging] = useState(false)
+  useEffect(() => {
+    let alive = true
+    inboxApi.mockStatus?.().then((on) => { if (alive) setMockMessaging(Boolean(on)) })
+    return () => { alive = false }
+  }, [])
+
+  const refreshAfterMockReply = (target) => {
+    setTimeout(() => {
+      if (activeKeyRef.current !== conversationKey(target)) {
+        refreshListInBackground()
+        return
+      }
+      loadDetail(target)
+      refreshListInBackground()
+    }, 5500)
+  }
+
+  const handleMockIncoming = async (target, text) => {
+    assertActive(target)
+    await inboxApi.mockIncoming(target.id, text)
+    await loadDetail(target)
+    await refreshListInBackground()
+  }
+
   const handleSendReply = async (text, target) => {
     assertActive(target)
     const { detail: currentDetail, loading } = activeDetailRef.current
@@ -697,6 +748,7 @@ export const InboxFeature = () => {
     readTimestampsRef.current.set(conversationKey(target), activityMs(target))
     await loadDetail(target)
     await refreshListInBackground()
+    if (mockMessaging && target.kind === 1) refreshAfterMockReply(target)
   }
 
   const handleAddNote = async (note, target) => {
@@ -762,13 +814,18 @@ export const InboxFeature = () => {
       className={`crm-inbox-grid crm-inbox-mobile-${mobileView} ${!showCustomerPanel ? 'crm-inbox-grid--no-customer' : ''}`}
       data-testid="inbox-feature"
     >
-      {/* Left Column: Sidebar with Filter & List */}
-      <div className="crm-inbox-sidebar">
+      {/* Cột nền tảng rồi danh sách */}
+      <div className="crm-inbox-list-pane">
+        <InboxPlatformRail
+          sources={sources}
+          selected={filters.source}
+          onSelect={(source) => handleChangeFilters({ ...filters, source })}
+        />
+        <div className="crm-inbox-sidebar">
         <InboxFilterBar
           channels={channels}
           tags={tags}
           users={users}
-          sources={sources}
           filters={filters}
           onChangeFilters={handleChangeFilters}
           onSearchSubmit={() => loadList()}
@@ -788,6 +845,7 @@ export const InboxFeature = () => {
           onRetryPage={handleRetryPage}
           listRef={listRef}
         />
+        </div>
       </div>
 
       {/* Middle Column: Chat Detail */}
@@ -809,6 +867,8 @@ export const InboxFeature = () => {
         onNavigateCustomer={handleNavigateCustomer}
         linkedCustomerId={activeProfile?.linked ? activeProfile?.customer?.id : null}
         onOpenCustomerPanel={showCustomerPanel ? undefined : toggleCustomerPanel}
+        mockMessaging={mockMessaging}
+        onMockIncoming={handleMockIncoming}
       />
 
       {/* Right Column: Customer Panel */}

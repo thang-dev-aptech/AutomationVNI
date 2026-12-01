@@ -248,22 +248,91 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
             .GroupBy(x => x.CrmCustomerId)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var activity = await LoadListActivityAsync(ids, ct);
 
         return new PagedResult<CrmCustomerListItemResponse>
         {
-            Items = page.Select(x => new CrmCustomerListItemResponse
+            Items = page.Select(x =>
             {
-                Id = x.Id,
-                DisplayName = x.DisplayName,
-                PhoneE164 = x.PhoneE164,
-                IdentityCount = counts.GetValueOrDefault(x.Id),
-                CreatedAt = x.CreatedAt,
-                UpdatedAt = x.UpdatedAt
+                var (lastInteractionAt, assignedTo) = activity.GetValueOrDefault(x.Id);
+                return new CrmCustomerListItemResponse
+                {
+                    Id = x.Id,
+                    DisplayName = x.DisplayName,
+                    PhoneE164 = x.PhoneE164,
+                    IdentityCount = counts.GetValueOrDefault(x.Id),
+                    LastInteractionAt = lastInteractionAt,
+                    AssignedTo = assignedTo,
+                    CreatedAt = x.CreatedAt,
+                    UpdatedAt = x.UpdatedAt
+                };
             }).ToList(),
             Total = total,
             Index = index,
             Size = size
         };
+    }
+
+    /// <summary>
+    /// Một truy vấn hội thoại và một truy vấn bình luận cho đúng trang khách.
+    /// LastInteractionAt = max(LastMessageAt, CommentedAt) qua danh tính chưa xoá,
+    /// khớp Platform (của kênh) + SocialChannelId + ExternalId. AssignedTo lấy từ
+    /// hội thoại có LastMessageAt mới nhất, không lấy từ bình luận.
+    /// </summary>
+    private async Task<Dictionary<Guid, (DateTime? LastInteractionAt, string? AssignedTo)>> LoadListActivityAsync(
+        List<Guid> ids, CancellationToken ct)
+    {
+        var result = ids.ToDictionary(id => id, _ => ((DateTime?)null, (string?)null));
+        if (ids.Count == 0) return result;
+
+        var conversations = await (
+            from i in db.CrmCustomerIdentities.AsNoTracking()
+            join ch in db.SocialChannels.AsNoTracking() on i.SocialChannelId equals ch.Id
+            join c in db.PageConversations.AsNoTracking() on i.SocialChannelId equals c.SocialChannelId
+            where ids.Contains(i.CrmCustomerId)
+                && !i.IsDeleted
+                && !ch.IsDeleted
+                && !c.IsDeleted
+                && i.Platform == ch.Platform
+                && c.ParticipantExternalId != null
+                && i.ExternalId == c.ParticipantExternalId.Trim()
+            select new { i.CrmCustomerId, c.LastMessageAt, c.AssignedTo }
+        ).ToListAsync(ct);
+
+        var comments = await (
+            from i in db.CrmCustomerIdentities.AsNoTracking()
+            join ch in db.SocialChannels.AsNoTracking() on i.SocialChannelId equals ch.Id
+            join c in db.SocialComments.AsNoTracking() on i.SocialChannelId equals c.SocialChannelId
+            where ids.Contains(i.CrmCustomerId)
+                && !i.IsDeleted
+                && !ch.IsDeleted
+                && !c.IsDeleted
+                && c.AuthorExternalId != null
+                && i.Platform == ch.Platform
+                && i.Platform == c.Platform
+                && i.ExternalId == c.AuthorExternalId.Trim()
+            select new { i.CrmCustomerId, c.CommentedAt }
+        ).ToListAsync(ct);
+
+        foreach (var id in ids)
+        {
+            var newest = conversations
+                .Where(x => x.CrmCustomerId == id && x.LastMessageAt.HasValue)
+                .OrderByDescending(x => x.LastMessageAt)
+                .ThenBy(x => x.AssignedTo)
+                .FirstOrDefault();
+            DateTime? last = newest?.LastMessageAt;
+            DateTime? commentLast = comments
+                .Where(x => x.CrmCustomerId == id && x.CommentedAt.HasValue)
+                .Select(x => x.CommentedAt)
+                .DefaultIfEmpty(null)
+                .Max();
+            if (commentLast.HasValue && (!last.HasValue || commentLast > last))
+                last = commentLast;
+            result[id] = (last, newest?.AssignedTo);
+        }
+
+        return result;
     }
 
     public async Task<CrmCustomerDetailResponse?> GetAsync(Guid id, CancellationToken ct = default)

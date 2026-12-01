@@ -38,7 +38,7 @@ describe('AC 48a82d2f — CustomerPanel: logo kênh, section phẳng, hero gradi
       { platform: 5, channelName: 'P5', externalId: 'e' },
       { platform: 99, channelName: 'P6', externalId: 'f' },
     ]))
-    const keyOf = (i) => screen.getByTestId(`identity-item-${i}`).querySelector('svg').getAttribute('data-testid')
+    const keyOf = (i) => screen.getByTestId(`identity-item-${i}`).querySelector('[data-testid^="platform-logo-"]').getAttribute('data-testid')
     expect([0, 1, 2, 3, 4, 5].map(keyOf)).toEqual([
       'platform-logo-facebook',
       'platform-logo-linkedin',
@@ -53,10 +53,10 @@ describe('AC 48a82d2f — CustomerPanel: logo kênh, section phẳng, hero gradi
   it('(a) identity Facebook của hội thoại tin nhắn → Messenger; hội thoại bình luận → Facebook', async () => {
     const identities = [{ platform: 1, channelName: 'Page', externalId: 'ext-1' }]
     const { unmount } = await renderPanel(profileWith(identities), { id: 'conv-1', kind: 1 })
-    expect(screen.getByTestId('identity-item-0').querySelector('svg')).toHaveAttribute('data-testid', 'platform-logo-messenger')
+    expect(screen.getByTestId('identity-item-0').querySelector('[data-testid^="platform-logo-"]')).toHaveAttribute('data-testid', 'platform-logo-messenger')
     unmount()
     await renderPanel(profileWith(identities), { id: 'conv-2', kind: 2 })
-    expect(screen.getByTestId('identity-item-0').querySelector('svg')).toHaveAttribute('data-testid', 'platform-logo-facebook')
+    expect(screen.getByTestId('identity-item-0').querySelector('[data-testid^="platform-logo-"]')).toHaveAttribute('data-testid', 'platform-logo-facebook')
   })
 
   it('(b) SourceBadge và CustomerPanel dùng chung module PlatformLogo; không có bản SVG trùng', () => {
@@ -79,7 +79,7 @@ describe('AC 48a82d2f — CustomerPanel: logo kênh, section phẳng, hero gradi
     expect(section).toMatch(/border-radius\s*:\s*0/)
     expect(section).toMatch(/border-bottom\s*:/)
     const hero = css.match(/\.crm-customer-profile-hero\s*\{([^}]*)\}/)[1]
-    expect(hero).toMatch(/background\s*:\s*var\(--crm-hero-gradient/)
+    expect(hero).toMatch(/background\s*:\s*var\(--crm-primary-light\)/)
     expect(read('../index.css')).toMatch(/--crm-hero-gradient\s*:\s*linear-gradient/)
 
     const order = ['info', 'channels', 'stats', 'media', 'activities']

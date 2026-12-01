@@ -1,6 +1,6 @@
 .crm-inbox-grid {
   display: grid;
-  grid-template-columns: 340px 1fr 340px;
+  grid-template-columns: 412px minmax(0, 1fr) 268px;
   gap: 0;
   height: calc(100vh - var(--crm-header-height));
   height: calc(100dvh - var(--crm-header-height));
@@ -12,7 +12,7 @@
 }
 
 .crm-inbox-grid.crm-inbox-grid--no-customer {
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 412px minmax(0, 1fr);
 }
 
 .crm-inbox-sidebar {
@@ -139,11 +139,30 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
 }
 
 .crm-conv-time {
   font-size: 11px;
   color: var(--crm-text-subtle);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.crm-conv-meta {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-top: 4px;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.crm-conv-tag {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .crm-conv-preview {
@@ -190,7 +209,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  background-color: #fafbfd;
+  background: var(--crm-chat-bg);
+  color: #475467;
   min-height: 0;
 }
 
@@ -204,8 +224,8 @@
 
 .crm-msg-incoming {
   align-self: flex-start;
-  background: var(--crm-surface);
-  border: 1px solid var(--crm-border);
+  background: #ffffff;
+  border: 1px solid var(--crm-bubble-border);
   color: var(--crm-text);
 }
 
@@ -213,6 +233,10 @@
   align-self: flex-end;
   background: var(--crm-primary);
   color: #ffffff;
+}
+
+.crm-msg-outgoing span {
+  color: #DCE7F5;
 }
 
 .crm-chat-footer {
@@ -365,7 +389,7 @@
 /* Drawer mode below 1280px */
 @media (max-width: 1279px) {
   .crm-inbox-grid {
-    grid-template-columns: 340px 1fr !important;
+    grid-template-columns: 412px minmax(0, 1fr) !important;
   }
 
   .crm-customer-panel {
@@ -384,6 +408,24 @@
 @media (max-width: 900px) {
   .crm-inbox-grid {
     grid-template-columns: 1fr !important;
+  }
+
+  .crm-inbox-search {
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .crm-inbox-search-line {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .crm-inbox-search-submit {
+    display: none;
+  }
+
+  .crm-inbox-quick {
+    flex-wrap: wrap;
   }
 
   .crm-inbox-grid.crm-inbox-mobile-list .crm-chat-pane,

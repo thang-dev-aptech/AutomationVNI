@@ -5,6 +5,7 @@ import { ActionMenu } from '../../../shared/components/ActionMenu'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { formatCurrencyVnd } from './OpportunityStatsBar'
 import Icon from '../../../shared/components/Icon'
+import SearchableSelect from '../../../shared/components/SearchableSelect'
 
 export const OpportunityTable = ({
   items = [],
@@ -28,6 +29,9 @@ export const OpportunityTable = ({
   onUnarchive,
   onDelete,
   onPageChange,
+  emptyKind = 'filtered',
+  onShowAll,
+  onClearFilters,
   showFilters,
   onToggleFilters,
   activeFilterCount = 0,
@@ -71,7 +75,7 @@ export const OpportunityTable = ({
   return (
     <div className="crm-opp-table-container" data-testid="opportunity-table-container">
       {/* Tabs Header */}
-      <div className="crm-opp-tabs-bar">
+      <div className="crm-opp-toolbar crm-opp-tabs-bar">
         <div className="crm-opp-tabs" role="tablist">
           <button
             type="button"
@@ -138,12 +142,7 @@ export const OpportunityTable = ({
             onClick={onToggleFilters}
             data-testid="btn-toggle-filters"
           >
-            <Icon name="search" size={16} /> Lọc
-            {activeFilterCount > 0 && (
-              <span className="crm-opp-filter-badge" data-testid="active-filter-badge">
-                {activeFilterCount}
-              </span>
-            )}
+            <Icon name="search" size={16} /> Lọc{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
           </button>
 
           {childrenHeaderRight}
@@ -151,8 +150,39 @@ export const OpportunityTable = ({
       </div>
 
       {childrenFilters}
+      {!loading && !error && items.length === 0 && (
+        <div className="crm-opp-empty-state" data-testid="table-empty-state">
+          <span className="crm-opp-empty-icon"><Icon name="inbox-empty" size={32} /></span>
+          {emptyKind === 'none' && (
+            <>
+              <p>Chưa có cơ hội nào</p>
+              {!isReadOnly && (
+                <button type="button" className="crm-opp-btn crm-opp-btn--primary" onClick={onOpenCreate}>
+                  Tạo cơ hội
+                </button>
+              )}
+            </>
+          )}
+          {emptyKind === 'unassigned' && (
+            <>
+              <p>Bạn chưa được giao cơ hội nào</p>
+              <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onShowAll}>
+                Xem tất cả cơ hội
+              </button>
+            </>
+          )}
+          {emptyKind === 'filtered' && (
+            <>
+              <p>Không tìm thấy cơ hội phù hợp</p>
+              <button type="button" className="crm-opp-btn crm-opp-btn--secondary" onClick={onClearFilters}>
+                Xoá bộ lọc
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {/* Main Table Body */}
-          <div className="crm-opp-table-wrap">
+          {(loading || error || items.length > 0) && <div className="crm-opp-table-wrap">
             <table className="crm-opp-table" data-testid="opportunity-table">
               <thead>
                 <tr>
@@ -192,17 +222,6 @@ export const OpportunityTable = ({
                         >
                           Thử lại
                         </button>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-
-                {!loading && !error && items.length === 0 && (
-                  <tr>
-                    <td colSpan={10} className="crm-opp-table-state-cell">
-                      <div className="crm-opp-empty-state" data-testid="table-empty-state">
-                        <span className="crm-opp-empty-icon"><Icon name="inbox-empty" size={32} /></span>
-                        <p>Không có cơ hội nào phù hợp với bộ lọc.</p>
                       </div>
                     </td>
                   </tr>
@@ -264,7 +283,7 @@ export const OpportunityTable = ({
                                 id: opp.id,
                               }}
                             />
-                            <span>{opp.channelName || 'Kênh'}</span>
+                            <span className="crm-channel-name">{opp.channelName || 'Kênh'}</span>
                           </span>
                         ) : (
                           <span className="crm-opp-source-tag"><Icon name="pencil" size={12} /> Thủ công</span>
@@ -392,7 +411,7 @@ export const OpportunityTable = ({
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
 
           {/* Phân trang dạng "x - y / tổng" */}
           <div className="crm-opp-pagination-bar" data-testid="opportunity-pagination">
@@ -456,7 +475,7 @@ export const OpportunityTable = ({
                 <label className="crm-opp-form-label" htmlFor="move-stage-select">
                   Chọn giai đoạn đích
                 </label>
-                <select
+                <SearchableSelect
                   id="move-stage-select"
                   className="crm-opp-form-control"
                   value={targetStageId}
@@ -468,7 +487,7 @@ export const OpportunityTable = ({
                       {st.name} ({st.kind === 2 ? 'Won' : st.kind === 3 ? 'Lost' : 'Open'})
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </div>
 
               {/* Nếu chọn giai đoạn Lost, bắt buộc nhập LostReason */}

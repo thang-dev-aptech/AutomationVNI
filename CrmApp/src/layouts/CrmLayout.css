@@ -13,8 +13,9 @@
 /* Sidebar (Desktop) */
 .crm-sidebar {
   width: var(--crm-sidebar-width);
-  color: #eaf1f9;
-  background: linear-gradient(180deg, var(--crm-sidebar-brand) 0%, var(--crm-sidebar-bg) 100%);
+  color: var(--crm-sidebar-text);
+  background: var(--crm-sidebar-bg);
+  border-right: none;
   display: flex;
   flex-direction: column;
   position: fixed;
@@ -25,13 +26,8 @@
   transition: width var(--crm-transition-base, 0.25s ease), transform var(--crm-transition-base);
 }
 
-/* Dải chữ ký tri-color của thương hiệu (giống ClientApp) */
 .crm-sidebar::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 4px;
-  background: var(--crm-sidebar-gradient);
+  content: none;
 }
 
 /* Collapsed sidebar (desktop) */
@@ -47,7 +43,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-bottom: 1px solid var(--crm-sidebar-border);
+  background: var(--crm-sidebar-logo-bg);
+  border-bottom: none;
   transition: all var(--crm-transition-base, 0.25s ease);
 }
 
@@ -62,8 +59,8 @@
   width: 28px;
   height: 28px;
   border-radius: var(--crm-radius-sm);
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   color: var(--crm-sidebar-text);
   display: grid;
   place-items: center;
@@ -74,8 +71,13 @@
 }
 
 .crm-sidebar-collapse:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
+}
+
+.crm-sidebar :focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 /* Collapsed brand: logo centered, toggle button centered below */
@@ -103,14 +105,14 @@
   width: 36px;
   height: 36px;
   border-radius: var(--crm-radius-md);
-  background: linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%);
+  background: var(--crm-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #ffffff;
   font-weight: 800;
   font-size: 16px;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
+  box-shadow: none;
   flex-shrink: 0;
 }
 
@@ -122,7 +124,7 @@
 .crm-brand-title {
   font-size: 15px;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--crm-sidebar-text);
   letter-spacing: -0.02em;
 }
 
@@ -178,32 +180,31 @@
 }
 
 .crm-nav-link:hover {
-  color: var(--crm-sidebar-text-active);
-  background-color: var(--crm-sidebar-surface);
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
 }
 
 .crm-nav-link.active {
   position: relative;
   color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 1px 0 rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.14);
+  font-weight: 700;
 }
 
 .crm-nav-link.active svg,
 .crm-nav-link:hover svg {
-  color: var(--crm-sidebar-accent);
+  color: #ffffff;
 }
 
 .crm-nav-link.active::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 20%;
-  height: 60%;
+  top: 0;
+  height: 100%;
   width: 3px;
   border-radius: 0 4px 4px 0;
-  background: var(--crm-sidebar-accent);
-  box-shadow: 0 0 10px var(--crm-sidebar-accent);
+  background: #FFB37A;
 }
 
 .crm-nav-link-badge {
@@ -231,6 +232,11 @@
 /* Sidebar Footer */
 .crm-sidebar-footer {
   transition: padding var(--crm-transition-base, 0.25s ease);
+}
+
+.crm-sidebar-footer .crm-btn {
+  color: var(--crm-sidebar-text) !important;
+  background: transparent !important;
 }
 
 .crm-sidebar.crm-sidebar--collapsed .crm-sidebar-footer,
@@ -271,8 +277,8 @@
 /* Header */
 .crm-header {
   height: var(--crm-header-height);
-  background-color: var(--crm-surface);
-  border-bottom: 1px solid var(--crm-border);
+  background-color: #ffffff;
+  border-bottom: 1px solid #E4E7EC;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -300,8 +306,8 @@
 
 .crm-header-title {
   font-size: 18px;
-  font-weight: 700;
-  color: var(--crm-text);
+  font-weight: 600;
+  color: #1C4B7E;
   margin: 0;
 }
 
