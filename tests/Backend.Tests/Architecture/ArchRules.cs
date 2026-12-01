@@ -228,6 +228,66 @@ public static class ArchRules
         return new PairCheck(false, string.Join(Environment.NewLine, extras));
     }
 
+    public static readonly string[] PageMessageApplicationForbidden =
+    [
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.AspNetCore",
+        "System.Net.Http",
+        "Backend.Data",
+        "Backend.Modules.Crm",
+    ];
+
+    public static int TypeCountInNamespace(Assembly assembly, string namespaceName)
+    {
+        using var module = ModuleDefinition.ReadModule(
+            assembly.Location,
+            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+        return module.GetTypes().Count(type => InNamespace(type.FullName, namespaceName));
+    }
+
+    public static IReadOnlyList<string> ApplicationLayerViolations(
+        Assembly assembly,
+        string applicationNamespace,
+        IReadOnlyList<string> forbiddenPrefixes)
+    {
+        using var module = ModuleDefinition.ReadModule(
+            assembly.Location,
+            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+
+        var hits = new List<string>();
+        foreach (var type in module.GetTypes())
+        {
+            if (!InNamespace(type.FullName, applicationNamespace))
+                continue;
+
+            foreach (var reference in TypeReferences(type))
+            {
+                if (!forbiddenPrefixes.Any(prefix => MatchesPrefix(reference, prefix)))
+                    continue;
+                hits.Add(type.Name);
+                break;
+            }
+        }
+
+        return hits;
+    }
+
+    private static bool InNamespace(string fullName, string namespaceName)
+    {
+        var name = fullName.Replace('/', '.');
+        return name == namespaceName
+            || name.StartsWith(namespaceName + ".", StringComparison.Ordinal)
+            || name.StartsWith(namespaceName + "+", StringComparison.Ordinal);
+    }
+
+    private static bool MatchesPrefix(string fullName, string prefix)
+    {
+        var name = fullName.Replace('/', '.');
+        return name == prefix
+            || name.StartsWith(prefix + ".", StringComparison.Ordinal)
+            || name.StartsWith(prefix + "+", StringComparison.Ordinal);
+    }
+
     public static string ModuleOf(string fullName, string rootNamespace)
     {
         var prefix = rootNamespace + ".";
