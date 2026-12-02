@@ -45,9 +45,11 @@ export const TagsSettings = ({ canManage = false }) => {
   }, [])
 
   useEffect(() => {
-    if (canManage) {
-      loadTags()
+    if (!canManage) return
+    async function load() {
+      await loadTags()
     }
+    void load()
   }, [canManage, loadTags])
 
   const handleCreateTag = async (e) => {
