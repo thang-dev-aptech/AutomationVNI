@@ -19,17 +19,27 @@ export const ScheduleMessagePopover = ({
 }) => {
   const [text, setText] = useState(initialText)
   const [datetimeLocal, setDatetimeLocal] = useState('')
+  const [nowMs, setNowMs] = useState(0)
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return undefined
+    let active = true
+    async function applyDefaults() {
+      const now = Date.now()
+      if (!active) return
+      setNowMs(now)
       setText(initialText)
-      if (initialScheduledAt) {
-        setDatetimeLocal(toVietnamDateTimeLocalString(initialScheduledAt))
-      } else {
-        // Default to now + 1 hour
-        const defaultDate = new Date(Date.now() + 60 * 60 * 1000)
-        setDatetimeLocal(toVietnamDateTimeLocalString(defaultDate))
-      }
+      const defaultDate = initialScheduledAt
+        ? initialScheduledAt
+        : new Date(now + 60 * 60 * 1000)
+      setDatetimeLocal(toVietnamDateTimeLocalString(defaultDate))
+    }
+    async function run() {
+      await applyDefaults()
+    }
+    void run()
+    return () => {
+      active = false
     }
   }, [isOpen, initialText, initialScheduledAt])
 
@@ -55,9 +65,9 @@ export const ScheduleMessagePopover = ({
 
   // Check if selected time is too soon (< now + 1m)
   const isTooSoon = useMemo(() => {
-    if (!selectedDateUtc) return true
-    return selectedDateUtc.getTime() < Date.now() + 50 * 1000
-  }, [selectedDateUtc])
+    if (!selectedDateUtc || !nowMs) return true
+    return selectedDateUtc.getTime() < nowMs + 50 * 1000
+  }, [selectedDateUtc, nowMs])
 
   const canConfirm = Boolean(
     text.trim() &&

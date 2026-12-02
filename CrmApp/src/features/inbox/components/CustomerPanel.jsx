@@ -88,34 +88,37 @@ export function CustomerPanel({
     setOpenOpportunity(null)
   }
   const panelKeyRef = useRef(panelKey)
+  const onCustomerLoadedRef = useRef(onCustomerLoaded)
   useLayoutEffect(() => {
     panelKeyRef.current = panelKey
+    onCustomerLoadedRef.current = onCustomerLoaded
   })
 
   useEffect(() => {
+    if (!item?.id) return undefined
     let active = true
-    if (!item?.id) {
-      setOpenOpportunity(null)
-      return
-    }
-    const checkOpp = async () => {
+    const kind = item.kind
+    const id = item.id
+    async function checkOpp() {
       try {
         const opp = await opportunityApi.byConversation(
-          item.kind === 2 ? 'comment' : 'message',
-          item.id,
+          kind === 2 ? 'comment' : 'message',
+          id,
         )
-        if (active) {
-          if (opp && (opp.status === 1 || !opp.status) && !opp.isArchived) {
-            setOpenOpportunity(opp)
-          } else {
-            setOpenOpportunity(null)
-          }
+        if (!active) return
+        if (opp && (opp.status === 1 || !opp.status) && !opp.isArchived) {
+          setOpenOpportunity(opp)
+        } else {
+          setOpenOpportunity(null)
         }
       } catch {
         if (active) setOpenOpportunity(null)
       }
     }
-    checkOpp()
+    async function run() {
+      await checkOpp()
+    }
+    void run()
     return () => {
       active = false
     }
@@ -147,39 +150,35 @@ export function CustomerPanel({
   }
 
   useEffect(() => {
-    if (!item?.id) {
-      setProfile(null)
-      setLoading(false)
-      setError(null)
-      return
-    }
-
-    // Immediately clear previous customer data and set loading
-    setProfile(null)
-    setLoading(true)
-    setError(null)
+    if (!item?.id) return undefined
+    let active = true
     const reqId = ++currentReqRef.current
+    const kind = item.kind
+    const id = item.id
 
-    const run = async () => {
+    async function run() {
+      setLoading(true)
+      setError(null)
       try {
-        const data = await inboxApi.getCustomer(item.kind, item.id)
-        if (currentReqRef.current === reqId) {
-          setProfile(data)
-          setLoading(false)
-          onCustomerLoaded?.(data)
-        }
+        const data = await inboxApi.getCustomer(kind, id)
+        if (!active || currentReqRef.current !== reqId) return
+        setProfile(data)
+        setLoading(false)
+        onCustomerLoadedRef.current?.(data)
       } catch (err) {
-        if (currentReqRef.current === reqId) {
-          setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
-          setLoading(false)
-        }
+        if (!active || currentReqRef.current !== reqId) return
+        setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
+        setLoading(false)
       }
     }
 
-    run()
+    async function start() {
+      await run()
+    }
+    void start()
 
     return () => {
-      currentReqRef.current++
+      active = false
     }
   }, [item?.id, item?.kind])
 

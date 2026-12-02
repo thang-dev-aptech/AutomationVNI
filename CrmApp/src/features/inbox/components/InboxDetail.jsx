@@ -123,45 +123,51 @@ const InboxDetailBody = ({
   // Load scheduled messages for message conversation. Chỉ nhận phản hồi của lần tải mới nhất: lần tải lúc mở
   // và lần tải lại sau lệnh ghi có thể về không theo thứ tự.
   const scheduleReqRef = useRef(0)
+  const itemId = item?.id ?? null
+  const itemKind = item?.kind
   const loadScheduledMessages = useCallback(async () => {
     const req = ++scheduleReqRef.current
-    if (!item?.id || item.kind !== 1 || effectiveIsReadOnly) {
+    if (!itemId || itemKind !== 1 || effectiveIsReadOnly) {
       setScheduledMessages([])
       return
     }
     let list = []
     try {
-      const data = await scheduledMessageApi.listByConversation(item.id)
+      const data = await scheduledMessageApi.listByConversation(itemId)
       list = Array.isArray(data) ? data : []
     } catch {
       list = []
     }
     if (req === scheduleReqRef.current && mountedRef.current) setScheduledMessages(list)
-  }, [item?.id, item?.kind, effectiveIsReadOnly])
-
-  useEffect(() => {
-    loadScheduledMessages()
-  }, [loadScheduledMessages, lateWrites])
+  }, [itemId, itemKind, effectiveIsReadOnly])
 
   useEffect(() => {
     let active = true
-    if (!item?.id) {
-      setOpenOpportunity(null)
-      return
+    async function load() {
+      await loadScheduledMessages()
+      if (!active) return
     }
-    const checkOpp = async () => {
+    void load()
+    return () => {
+      active = false
+    }
+  }, [loadScheduledMessages, lateWrites])
+
+  useEffect(() => {
+    if (!itemId) return undefined
+    let active = true
+    async function checkOpp() {
       setLoadingOpportunity(true)
       try {
         const opp = await opportunityApi.byConversation(
-          item.kind === 2 ? 'comment' : 'message',
-          item.id,
+          itemKind === 2 ? 'comment' : 'message',
+          itemId,
         )
-        if (active) {
-          if (opp && (opp.status === 1 || !opp.status) && !opp.isArchived) {
-            setOpenOpportunity(opp)
-          } else {
-            setOpenOpportunity(null)
-          }
+        if (!active) return
+        if (opp && (opp.status === 1 || !opp.status) && !opp.isArchived) {
+          setOpenOpportunity(opp)
+        } else {
+          setOpenOpportunity(null)
         }
       } catch {
         if (active) setOpenOpportunity(null)
@@ -169,11 +175,14 @@ const InboxDetailBody = ({
         if (active) setLoadingOpportunity(false)
       }
     }
-    checkOpp()
+    async function run() {
+      await checkOpp()
+    }
+    void run()
     return () => {
       active = false
     }
-  }, [item?.id, item?.kind, lateWrites])
+  }, [itemId, itemKind, lateWrites])
 
   const handleCreateOpportunity = async () => {
     if (creatingOpportunity || !item?.id || effectiveIsReadOnly) return
@@ -411,6 +420,8 @@ const InboxDetailBody = ({
               triggerLabel="Thao tác hội thoại"
               triggerTestId="inbox-actions-menu"
               trigger={<span aria-hidden="true">⋯</span>}
+              // handleCreateOpportunity đọc mountedRef sau khi await: body unmount theo key hội thoại thì gọi onLateWrite, không setState.
+              // oxlint-disable-next-line react/refs
               items={[
                 { type: 'header', label: 'Trạng thái', key: 'status-h' },
                 ...STATUS_OPTIONS.map((st) => ({
