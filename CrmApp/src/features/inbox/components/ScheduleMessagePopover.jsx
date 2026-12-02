@@ -1,48 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import Button from '../../../shared/components/Button'
 import Icon from '../../../shared/components/Icon'
-
-// Format Date / ISO to Vietnam local string YYYY-MM-DDTHH:mm for datetime-local input
-export function toVietnamDateTimeLocalString(date) {
-  if (!date) return ''
-  const d = new Date(date)
-  if (isNaN(d.getTime())) return ''
-  // Vietnam time is UTC+7
-  const utcMs = d.getTime() + d.getTimezoneOffset() * 60000
-  const vnDate = new Date(utcMs + 7 * 3600000)
-  const pad = (n) => String(n).padStart(2, '0')
-  const YYYY = vnDate.getFullYear()
-  const MM = pad(vnDate.getMonth() + 1)
-  const DD = pad(vnDate.getDate())
-  const HH = pad(vnDate.getHours())
-  const mm = pad(vnDate.getMinutes())
-  return `${YYYY}-${MM}-${DD}T${HH}:${mm}`
-}
-
-// Format Vietnam datetime string to UTC Date
-export function fromVietnamDateTimeLocalString(str) {
-  if (!str) return null
-  const [datePart, timePart] = str.split('T')
-  if (!datePart || !timePart) return null
-  const [y, m, d] = datePart.split('-').map(Number)
-  const [h, min] = timePart.split(':').map(Number)
-  return new Date(Date.UTC(y, m - 1, d, h - 7, min, 0))
-}
-
-// Format "Cửa sổ 24h đóng lúc HH:mm dd/MM" in Vietnam time (UTC+7)
-export function formatWindowClosesAt(closesAtStr) {
-  if (!closesAtStr) return ''
-  const d = new Date(closesAtStr)
-  if (isNaN(d.getTime())) return ''
-  const utcMs = d.getTime() + d.getTimezoneOffset() * 60000
-  const vnDate = new Date(utcMs + 7 * 3600000)
-  const pad = (n) => String(n).padStart(2, '0')
-  const HH = pad(vnDate.getHours())
-  const mm = pad(vnDate.getMinutes())
-  const dd = pad(vnDate.getDate())
-  const MM = pad(vnDate.getMonth() + 1)
-  return `Cửa sổ 24h đóng lúc ${HH}:${mm} ${dd}/${MM}`
-}
+import {
+  toVietnamDateTimeLocalString,
+  fromVietnamDateTimeLocalString,
+  formatWindowClosesAt,
+} from './scheduleMessageOptions'
 
 export const ScheduleMessagePopover = ({
   isOpen,
@@ -56,17 +19,27 @@ export const ScheduleMessagePopover = ({
 }) => {
   const [text, setText] = useState(initialText)
   const [datetimeLocal, setDatetimeLocal] = useState('')
+  const [nowMs, setNowMs] = useState(0)
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return undefined
+    let active = true
+    async function applyDefaults() {
+      const now = Date.now()
+      if (!active) return
+      setNowMs(now)
       setText(initialText)
-      if (initialScheduledAt) {
-        setDatetimeLocal(toVietnamDateTimeLocalString(initialScheduledAt))
-      } else {
-        // Default to now + 1 hour
-        const defaultDate = new Date(Date.now() + 60 * 60 * 1000)
-        setDatetimeLocal(toVietnamDateTimeLocalString(defaultDate))
-      }
+      const defaultDate = initialScheduledAt
+        ? initialScheduledAt
+        : new Date(now + 60 * 60 * 1000)
+      setDatetimeLocal(toVietnamDateTimeLocalString(defaultDate))
+    }
+    async function run() {
+      await applyDefaults()
+    }
+    void run()
+    return () => {
+      active = false
     }
   }, [isOpen, initialText, initialScheduledAt])
 
@@ -92,9 +65,9 @@ export const ScheduleMessagePopover = ({
 
   // Check if selected time is too soon (< now + 1m)
   const isTooSoon = useMemo(() => {
-    if (!selectedDateUtc) return true
-    return selectedDateUtc.getTime() < Date.now() + 50 * 1000
-  }, [selectedDateUtc])
+    if (!selectedDateUtc || !nowMs) return true
+    return selectedDateUtc.getTime() < nowMs + 50 * 1000
+  }, [selectedDateUtc, nowMs])
 
   const canConfirm = Boolean(
     text.trim() &&
@@ -104,14 +77,17 @@ export const ScheduleMessagePopover = ({
       !isLoading,
   )
 
-  // Quick suggestions handlers
+  // Quick suggestions handlers. Mốc "quá sớm" lấy lúc người dùng đổi giờ, không lấy lúc mở hộp thoại.
   const handleQuickAddMinutes = (minutes) => {
-    const nextDate = new Date(Date.now() + minutes * 60 * 1000)
+    const now = Date.now()
+    setNowMs(now)
+    const nextDate = new Date(now + minutes * 60 * 1000)
     setDatetimeLocal(toVietnamDateTimeLocalString(nextDate))
   }
 
   const handleQuickBeforeClose = (minutesBefore = 30) => {
     if (!windowClosesDate) return
+    setNowMs(Date.now())
     const nextDate = new Date(windowClosesDate.getTime() - minutesBefore * 60 * 1000)
     setDatetimeLocal(toVietnamDateTimeLocalString(nextDate))
   }
@@ -270,7 +246,10 @@ export const ScheduleMessagePopover = ({
               className="crm-form-input"
               data-testid="schedule-datetime-input"
               value={datetimeLocal}
-              onChange={(e) => setDatetimeLocal(e.target.value)}
+              onChange={(e) => {
+                setNowMs(Date.now())
+                setDatetimeLocal(e.target.value)
+              }}
               style={{
                 width: '100%',
                 padding: '8px 12px',

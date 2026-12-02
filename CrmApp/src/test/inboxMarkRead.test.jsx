@@ -226,9 +226,7 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
           roles: ['Admin'],
         })
 
-        let filterCallCount = 0
         const filterSpy = vi.spyOn(inboxApi, 'filter').mockImplementation(async () => {
-          filterCallCount++
           return {
             items: [leadItem,
               {

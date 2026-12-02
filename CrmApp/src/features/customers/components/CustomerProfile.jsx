@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { customerApi } from '../api/customerApi'
 import { useAuth } from '../../../auth/useAuth'
 import Button from '../../../shared/components/Button'
@@ -34,13 +34,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState(null)
 
-  useEffect(() => {
-    if (customerId) {
-      loadCustomerData()
-    }
-  }, [customerId])
-
-  const loadCustomerData = async () => {
+  const loadCustomerData = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
@@ -63,7 +57,15 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
     } finally {
       setLoading(false)
     }
-  }
+  }, [customerId])
+
+  useEffect(() => {
+    if (!customerId) return
+    async function load() {
+      await loadCustomerData()
+    }
+    void load()
+  }, [customerId, loadCustomerData])
 
   // Confirm Phone Suggestion
   const handleConfirmPhone = async (suggestion) => {

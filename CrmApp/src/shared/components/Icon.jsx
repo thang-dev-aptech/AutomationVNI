@@ -69,6 +69,8 @@ import {
   CircleDot,
 } from 'lucide-react'
 
+// ICON_MAP ở lại file này: iconSystem.test.jsx bắt chỉ Icon.jsx được import lucide-react.
+// oxlint-disable-next-line react/only-export-components
 export const ICON_MAP = {
   // Tên cũ đã dùng trong CrmApp
   inbox: Inbox,

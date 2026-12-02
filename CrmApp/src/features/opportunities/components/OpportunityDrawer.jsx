@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { opportunityApi } from '../api/opportunityApi'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
-import { formatCurrencyVnd } from './OpportunityStatsBar'
+import { formatCurrencyVnd } from './opportunityStats'
 import { SourceBadge } from '../../inbox/components/SourceBadge'
 import Icon from '../../../shared/components/Icon'
 import './OpportunityDrawer.css'
@@ -15,7 +15,6 @@ export const OpportunityDrawer = ({
   onEdit,
   onOpportunityUpdated,
   isReadOnly = false,
-  stages = [],
   users = [],
 }) => {
   const [data, setData] = useState(null)
@@ -24,28 +23,40 @@ export const OpportunityDrawer = ({
 
   const [addingWatcher, setAddingWatcher] = useState(false)
   const [selectedWatcherId, setSelectedWatcherId] = useState('')
-
-  useEffect(() => {
-    if (!isOpen || !opportunityId) {
+  const openKey = isOpen && opportunityId ? String(opportunityId) : ''
+  const [seenOpenKey, setSeenOpenKey] = useState(openKey)
+  if (seenOpenKey !== openKey) {
+    setSeenOpenKey(openKey)
+    if (!openKey) {
       setData(null)
       setError(null)
-      return
     }
+  }
 
-    const loadDetail = async () => {
+  useEffect(() => {
+    if (!isOpen || !opportunityId) return undefined
+    let active = true
+    async function loadDetail() {
       setLoading(true)
       setError(null)
       try {
         const detail = await opportunityApi.get(opportunityId)
+        if (!active) return
         setData(detail)
       } catch (err) {
+        if (!active) return
         setError(err?.response?.data?.message || err?.message || 'Không thể tải chi tiết cơ hội')
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
-
-    loadDetail()
+    async function run() {
+      await loadDetail()
+    }
+    void run()
+    return () => {
+      active = false
+    }
   }, [isOpen, opportunityId])
 
   if (!isOpen) return null

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import Icon from '../../../shared/components/Icon'
-import PlatformLogo, { PLATFORM_LABELS, platformKeyFromEnum } from './PlatformLogo'
+import PlatformLogo from './PlatformLogo'
+import { PLATFORM_LABELS, platformKeyFromEnum } from './platformLogoData'
 
 function useNarrowRail() {
   const read = () => (

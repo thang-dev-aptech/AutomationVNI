@@ -6,11 +6,8 @@ import { OpportunityStatsBar } from './components/OpportunityStatsBar'
 import { OpportunityTable } from './components/OpportunityTable'
 import { OpportunityPipeline } from './components/OpportunityPipeline'
 import { OpportunityFilters } from './components/OpportunityFilters'
-import {
-  ColumnSettings,
-  getStoredColumns,
-  setStoredColumns,
-} from './components/ColumnSettings'
+import { ColumnSettings } from './components/ColumnSettings'
+import { getStoredColumns, setStoredColumns } from './components/columnSettingsConfig'
 import { OpportunityDrawer } from './components/OpportunityDrawer'
 import { OpportunityFormModal } from './components/OpportunityFormModal'
 import { Icon } from '../../shared/components/Icon'
@@ -33,6 +30,11 @@ export const OpportunitiesFeature = () => {
   // Local state
   const [stages, setStages] = useState([])
   const [users, setUsers] = useState([])
+  const [seenCanCare, setSeenCanCare] = useState(canCare)
+  if (seenCanCare !== canCare) {
+    setSeenCanCare(canCare)
+    if (!canCare) setUsers([])
+  }
   const [stats, setStats] = useState(null)
   const [systemTotal, setSystemTotal] = useState(null)
   const [statsLoading, setStatsLoading] = useState(false)
@@ -53,12 +55,14 @@ export const OpportunitiesFeature = () => {
 
   // Sync ?opportunity=<id> URL parameter to auto-open drawer
   const oppParam = searchParams.get('opportunity')
-  useEffect(() => {
+  const [seenOppParam, setSeenOppParam] = useState(null)
+  if (oppParam !== seenOppParam) {
+    setSeenOppParam(oppParam)
     if (oppParam) {
       setSelectedOpportunityId(oppParam)
       setIsDrawerOpen(true)
     }
-  }, [oppParam])
+  }
 
   // Giai đoạn luôn tải (Viewer vẫn cần để lọc/hiển thị); người dùng chỉ tải khi vai trò được phép
   // (GET /Users từ chối Viewer). Hai lookup độc lập: một bên lỗi không chặn bên kia.
@@ -78,10 +82,7 @@ export const OpportunitiesFeature = () => {
   }, [])
 
   useEffect(() => {
-    if (!canCare) {
-      setUsers([])
-      return undefined
-    }
+    if (!canCare) return undefined
     let mounted = true
     opportunityApi
       .listUsers()
@@ -257,7 +258,10 @@ export const OpportunitiesFeature = () => {
 
   // Reload when filters/tab/view change; cleanup vô hiệu hoá response đang bay.
   useEffect(() => {
-    fetchStats()
+    async function load() {
+      await fetchStats()
+    }
+    void load()
     const generations = statsGeneration
     return () => {
       generations.current += 1
@@ -270,7 +274,10 @@ export const OpportunitiesFeature = () => {
       tableGeneration.current += 1
       return undefined
     }
-    fetchOpportunities()
+    async function load() {
+      await fetchOpportunities()
+    }
+    void load()
     const generations = tableGeneration
     return () => {
       generations.current += 1

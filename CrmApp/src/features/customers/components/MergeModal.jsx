@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { customerApi } from '../api/customerApi'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
@@ -15,15 +15,17 @@ export const MergeModal = ({ isOpen, onClose, onSuccess, initialCustomerId = nul
   const [manualKeptId, setManualKeptId] = useState(initialCustomerId || '')
   const [manualSourceId, setManualSourceId] = useState('')
   const [splitRecordId, setSplitRecordId] = useState('')
+  const [wasOpen, setWasOpen] = useState(isOpen)
+  const [seenInitialId, setSeenInitialId] = useState(initialCustomerId)
+  if (isOpen && (!wasOpen || seenInitialId !== initialCustomerId)) {
+    setWasOpen(true)
+    setSeenInitialId(initialCustomerId)
+    if (initialCustomerId) setManualKeptId(initialCustomerId)
+  } else if (!isOpen && wasOpen) {
+    setWasOpen(false)
+  }
 
-  useEffect(() => {
-    if (isOpen) {
-      loadSuggestions()
-      if (initialCustomerId) setManualKeptId(initialCustomerId)
-    }
-  }, [isOpen, initialCustomerId])
-
-  const loadSuggestions = async () => {
+  const loadSuggestions = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
@@ -34,7 +36,15 @@ export const MergeModal = ({ isOpen, onClose, onSuccess, initialCustomerId = nul
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen) return
+    async function load() {
+      await loadSuggestions()
+    }
+    void load()
+  }, [isOpen, initialCustomerId, loadSuggestions])
 
   const handleMerge = async (keptId, sourceId) => {
     if (!keptId || !sourceId || keptId === sourceId) {

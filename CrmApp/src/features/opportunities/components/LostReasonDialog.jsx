@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { Icon } from '../../../shared/components/Icon'
 
 export const LostReasonDialog = ({
@@ -10,13 +10,14 @@ export const LostReasonDialog = ({
 }) => {
   const [reason, setReason] = useState('')
   const [error, setError] = useState(null)
-
-  useEffect(() => {
-    if (isOpen) {
-      setReason('')
-      setError(null)
-    }
-  }, [isOpen])
+  const [wasOpen, setWasOpen] = useState(false)
+  if (isOpen && !wasOpen) {
+    setWasOpen(true)
+    setReason('')
+    setError(null)
+  } else if (!isOpen && wasOpen) {
+    setWasOpen(false)
+  }
 
   if (!isOpen || !opportunity) return null
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Button from './Button'
 
 export const ConfirmDialog = ({
@@ -15,8 +15,11 @@ export const ConfirmDialog = ({
   const onCancelRef = useRef(onCancel)
   const onConfirmRef = useRef(onConfirm)
   const [typed, setTyped] = useState('')
-  onCancelRef.current = onCancel
-  onConfirmRef.current = onConfirm
+
+  useLayoutEffect(() => {
+    onCancelRef.current = onCancel
+    onConfirmRef.current = onConfirm
+  })
 
   useEffect(() => {
     const previous = document.activeElement

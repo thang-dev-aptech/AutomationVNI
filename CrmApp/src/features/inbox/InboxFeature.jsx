@@ -5,50 +5,16 @@ import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
 import InboxPlatformRail from './components/InboxPlatformRail'
 import InboxList from './components/InboxList'
-import InboxDetail, { canReplyTo, conversationKey } from './components/InboxDetail'
+import InboxDetail from './components/InboxDetail'
+import { canReplyTo, conversationKey } from './components/inboxDetailHelpers'
 import CustomerPanel from './components/CustomerPanel'
+import {
+  getInitialCustomerPanelOpen,
+  isNarrowInbox,
+  kindFromSearchParams,
+  useNarrowInbox,
+} from './inboxHelpers'
 import './InboxFeature.css'
-
-/** Map ?kind=message|comment → CrmInbox kind 1|2; khác/không có → null. */
-export function kindFromSearchParams(searchParams) {
-  const raw = searchParams?.get?.('kind')
-  if (raw === 'message') return 1
-  if (raw === 'comment') return 2
-  return null
-}
-
-export function isNarrowInbox() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-  return window.matchMedia('(max-width: 900px)').matches
-}
-
-export function useNarrowInbox() {
-  const [narrow, setNarrow] = useState(isNarrowInbox)
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return undefined
-    const mq = window.matchMedia('(max-width: 900px)')
-    const apply = () => setNarrow(mq.matches)
-    apply()
-    mq.addEventListener?.('change', apply)
-    return () => mq.removeEventListener?.('change', apply)
-  }, [])
-  return narrow
-}
-
-export function getInitialCustomerPanelOpen() {
-  try {
-    const saved = localStorage.getItem('crm_customer_panel_open')
-    if (saved !== null) {
-      return saved === 'true'
-    }
-  } catch {
-    // ignore
-  }
-  if (typeof window !== 'undefined' && window.innerWidth && window.innerWidth < 1280 && window.innerWidth !== 1024) {
-    return false
-  }
-  return true
-}
 
 const DEFAULT_INITIAL_ITEM = {
   id: 'c1',
@@ -114,6 +80,8 @@ export const InboxFeature = () => {
   const readAttemptsRef = useRef(new Map())
   const readSeqRef = useRef(0)
   const loadListRef = useRef(null)
+  const markItemReadRef = useRef(null)
+  const searchParamsRef = useRef(searchParams)
 
   // State
   const [items, setItems] = useState([DEFAULT_INITIAL_ITEM])
@@ -143,14 +111,20 @@ export const InboxFeature = () => {
     activeDetailRef.current = { detail, loading: loadingDetail }
   })
 
+  useLayoutEffect(() => {
+    searchParamsRef.current = searchParams
+  })
+
   // Customer panel & responsive. Bố cục một cột không lấy trạng thái đã lưu từ desktop.
   const narrow = useNarrowInbox()
   const [showCustomerPanel, setShowCustomerPanel] = useState(() =>
     isNarrowInbox() ? false : getInitialCustomerPanelOpen(),
   )
-  useEffect(() => {
+  const [seenNarrow, setSeenNarrow] = useState(narrow)
+  if (narrow !== seenNarrow) {
+    setSeenNarrow(narrow)
     if (narrow) setShowCustomerPanel(false)
-  }, [narrow])
+  }
   const toggleCustomerPanel = () => {
     setShowCustomerPanel((prev) => {
       const next = !prev
@@ -209,17 +183,20 @@ export const InboxFeature = () => {
     keyword: '',
   })
 
-  // Đồng bộ URL khi URL query thay đổi từ ngoài (back/forward)
-  useEffect(() => {
-    const urlSource = searchParams?.get?.('source') || null
-    const urlKind = kindFromSearchParams(searchParams)
+  // Đồng bộ URL khi URL query thay đổi từ ngoài (back/forward), ngay trong lúc render.
+  const urlSource = searchParams?.get?.('source') || null
+  const urlKind = kindFromSearchParams(searchParams)
+  const urlStamp = `${urlSource ?? ''}\0${urlKind ?? ''}`
+  const [seenUrlStamp, setSeenUrlStamp] = useState(urlStamp)
+  if (seenUrlStamp !== urlStamp) {
+    setSeenUrlStamp(urlStamp)
     setFilters((prev) => {
       if (prev.source !== urlSource || prev.kind !== urlKind) {
         return { ...prev, source: urlSource, kind: urlKind }
       }
       return prev
     })
-  }, [searchParams])
+  }
 
   const handleChangeFilters = (nextFilters) => {
     if (nextFilters.source !== filters.source) {
@@ -273,8 +250,14 @@ export const InboxFeature = () => {
         // ignore in mock environments
       }
     }
-    loadMetadata()
-    loadSources()
+    async function loadMeta() {
+      await loadMetadata()
+    }
+    async function loadSrc() {
+      await loadSources()
+    }
+    void loadMeta()
+    void loadSrc()
 
     return () => {
       isMountedRef.current = false
@@ -284,6 +267,7 @@ export const InboxFeature = () => {
   // 2. Fetch list of conversations & comments (foreground: index=1, size=30; background: index=1, merge)
   const loadList = useCallback(
     async (isBackground = false) => {
+      const paramsAtCall = searchParamsRef.current
       if (!isBackground) {
         listGenRef.current++
         // loadMore của bộ lọc cũ (nếu còn treo) không được chặn loadMore của bộ lọc mới.
@@ -379,11 +363,11 @@ export const InboxFeature = () => {
               }
               return it
             })
-            const targetId = searchParams?.get?.('id')
-            const targetKind = kindFromSearchParams(searchParams) || (searchParams?.get?.('kind') === 'comment' ? 2 : 1)
+            const targetId = paramsAtCall?.get?.('id')
+            const targetKind = kindFromSearchParams(paramsAtCall) || (paramsAtCall?.get?.('kind') === 'comment' ? 2 : 1)
 
             // URL có kind thì phải khớp cả kind: tin nhắn và bình luận có thể trùng id.
-            const urlKind = kindFromSearchParams(searchParams)
+            const urlKind = kindFromSearchParams(paramsAtCall)
             let targetItem = targetId
               ? itemsToDisplay.find(
                   (it) => String(it.id) === String(targetId) && (!urlKind || it.kind === urlKind),
@@ -543,7 +527,10 @@ export const InboxFeature = () => {
   }, [loadList])
 
   useEffect(() => {
-    loadList()
+    async function load() {
+      await loadList()
+    }
+    void load()
   }, [loadList])
 
   // 4. Auto-refresh periodically (20s) & when returning to tab
@@ -573,7 +560,7 @@ export const InboxFeature = () => {
       window.removeEventListener('focus', handleFocus)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [loadList])
+  }, [loadList, loadSources])
 
   // 5. Tải chi tiết: mỗi lần đổi khoá tải một lần. Kết quả chỉ được nhận khi khoá vẫn đang chọn
   // và đây là lượt tải mới nhất.
@@ -671,7 +658,6 @@ export const InboxFeature = () => {
     )
     return item.unreadCount !== 0 ? { ...item, unreadCount: 0 } : item
   }
-  const markItemReadRef = useRef(markItemRead)
   useLayoutEffect(() => {
     markItemReadRef.current = markItemRead
   })

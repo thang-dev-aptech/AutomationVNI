@@ -1,28 +1,7 @@
 import React from 'react'
-import { PlatformLogo, PLATFORM_LABELS } from './PlatformLogo'
-
-// Giá trị SocialPlatform của backend (backend/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
-const PLATFORM_INSTAGRAM = 3
-
-const MESSAGE_KIND = 1
-
-export const INBOX_SOURCES = {
-  MESSENGER: 'messenger',
-  FACEBOOK: 'facebook',
-  INSTAGRAM: 'instagram',
-}
-
-/**
- * Nguồn của một item inbox:
- * - Instagram: kênh có Platform = Instagram (tin nhắn hoặc bình luận).
- * - Messenger: tin nhắn của kênh Facebook.
- * - Facebook: bình luận của kênh Facebook.
- * Chưa có Zalo vì backend chưa có SocialPlatform Zalo.
- */
-export function resolveInboxSource(item) {
-  if (Number(item?.platform) === PLATFORM_INSTAGRAM) return INBOX_SOURCES.INSTAGRAM
-  return item?.kind === MESSAGE_KIND ? INBOX_SOURCES.MESSENGER : INBOX_SOURCES.FACEBOOK
-}
+import { PlatformLogo } from './PlatformLogo'
+import { PLATFORM_LABELS } from './platformLogoData'
+import { resolveInboxSource } from './sourceBadgeHelpers'
 
 /**
  * Badge tròn nhỏ cho biết nguồn hội thoại.

@@ -1,0 +1,6 @@
+LINT-CRM-01 — CrmApp oxlint
+
+Baseline đo trên origin/main 9198e7eb5df72f14420940d03708eba4f53de781: 71 cảnh báo.
+Plan ghi mốc 70 với điều kiện PR #15 (49c38dd) đã merge. PR đó chưa nằm trên main.
+
+Sau t0–t7: 0 cảnh báo và 0 lỗi. `npm run lint` chạy `oxlint --deny-warnings`.

@@ -1,7 +1,7 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter } from 'react-router-dom'
 import fs from 'fs'
 import path from 'path'
 
@@ -15,7 +15,6 @@ import SettingsFeature from '../features/settings/SettingsFeature'
 
 import { opportunityApi } from '../features/opportunities/api/opportunityApi'
 import { customerApi } from '../features/customers/api/customerApi'
-import { inboxApi } from '../features/inbox/api/inboxApi'
 import { useAuthStore } from '../auth/authStore'
 
 describe('AC 3f6105db (a)(b)(c) — Gỡ toàn bộ UI nhắc việc khỏi CrmApp', () => {

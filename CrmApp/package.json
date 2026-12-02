@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/build-publish.js",
-    "lint": "oxlint && node scripts/check-separation.js",
+    "lint": "oxlint --deny-warnings && node scripts/check-separation.js",
     "check:separation": "node scripts/check-separation.js",
     "preview": "vite preview",
     "test": "vitest run",

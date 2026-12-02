@@ -45,9 +45,11 @@ export const AutoAssignSettings = ({ canManage = false }) => {
   }, [])
 
   useEffect(() => {
-    if (canManage) {
-      loadData()
+    if (!canManage) return
+    async function load() {
+      await loadData()
     }
+    void load()
   }, [canManage, loadData])
 
   const handleToggleUser = (userId) => {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useLayoutEffect } from 'react'
 import Icon from '../../../shared/components/Icon'
 import SearchableSelect from '../../../shared/components/SearchableSelect'
 
@@ -11,21 +11,28 @@ export const OpportunityFilters = ({
   isOpen = true,
   onReset,
 }) => {
-  const [searchTerm, setSearchTerm] = useState(filters.keyword || '')
+  const keyword = filters.keyword || ''
+  const [searchTerm, setSearchTerm] = useState(keyword)
+  const [seenKeyword, setSeenKeyword] = useState(keyword)
+  if (seenKeyword !== keyword) {
+    setSeenKeyword(keyword)
+    setSearchTerm(keyword)
+  }
 
-  useEffect(() => {
-    setSearchTerm(filters.keyword || '')
-  }, [filters.keyword])
+  const onChangeRef = useRef(onChange)
+  useLayoutEffect(() => {
+    onChangeRef.current = onChange
+  })
 
-  // Debounce search term
+  // Debounce search term. onChange của cha thường là hàm mới mỗi render nên không đưa vào deps.
   useEffect(() => {
     const handler = setTimeout(() => {
       if ((filters.keyword || '') !== searchTerm) {
-        onChange({ keyword: searchTerm || null, index: 1 })
+        onChangeRef.current({ keyword: searchTerm || null, index: 1 })
       }
     }, 300)
     return () => clearTimeout(handler)
-  }, [searchTerm])
+  }, [searchTerm, filters.keyword])
 
   if (!isOpen) return null
 

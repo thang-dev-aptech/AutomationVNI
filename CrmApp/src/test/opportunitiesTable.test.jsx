@@ -2,7 +2,6 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
-import { OpportunitiesFeature } from '../features/opportunities/OpportunitiesFeature'
 import { TasksPage } from '../modules/tasks/TasksPage'
 import { opportunityApi } from '../features/opportunities/api/opportunityApi'
 import { customerApi } from '../features/customers/api/customerApi'
@@ -702,7 +701,6 @@ describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Cust
         </MemoryRouter>
       )
 
-    const lastArg = (spy) => spy.mock.calls[spy.mock.calls.length - 1][0]
     const withoutPaging = ({ index, size, ...rest }) => rest // eslint-disable-line no-unused-vars
 
     it('bảng lọc theo tab; thống kê và số trên tab luôn là phạm vi Tất cả với cùng stage/keyword/source/assignee', async () => {

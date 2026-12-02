@@ -42,8 +42,14 @@ export const CustomerList = ({ onSelectCustomer }) => {
   const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1)
   const startItem = total === 0 ? 0 : (pageIndex - 1) * PAGE_SIZE + 1
   const endItem = total === 0 ? 0 : Math.min(pageIndex * PAGE_SIZE, total)
+  const filterStamp = `${hasPhoneFilter}\0${appliedKeyword}`
+  const [seenFilterStamp, setSeenFilterStamp] = useState(filterStamp)
+  if (seenFilterStamp !== filterStamp) {
+    setSeenFilterStamp(filterStamp)
+    setPageIndex(1)
+  }
 
-  const loadCustomers = useCallback(async (index = pageIndex, keyword = appliedKeyword) => {
+  const loadCustomers = useCallback(async function loadCustomers(index, keyword = appliedKeyword) {
     const gen = ++requestGenRef.current
     setLoading(true)
     setError(null)
@@ -83,10 +89,12 @@ export const CustomerList = ({ onSelectCustomer }) => {
     }
   }, [appliedKeyword, hasPhoneFilter])
 
-  // Đổi hasPhone hoặc appliedKeyword → về trang 1
+  // Đổi hasPhone hoặc appliedKeyword → tải lại trang 1. Trang được đưa về 1 trong lúc render.
   useEffect(() => {
-    setPageIndex(1)
-    loadCustomers(1, appliedKeyword)
+    async function loadFirstPage() {
+      await loadCustomers(1, appliedKeyword)
+    }
+    void loadFirstPage()
   }, [hasPhoneFilter, appliedKeyword, loadCustomers])
 
   const handleSearchSubmit = (e) => {

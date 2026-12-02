@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { SourceBadge } from '../../inbox/components/SourceBadge'
 import { ActionMenu } from '../../../shared/components/ActionMenu'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
-import { formatCurrencyVnd } from './OpportunityStatsBar'
+import { formatCurrencyVnd } from './opportunityStats'
 import Icon from '../../../shared/components/Icon'
 import SearchableSelect from '../../../shared/components/SearchableSelect'
 
