@@ -160,4 +160,20 @@ describe('LINT-CRM-01 t5 — effect component Inbox', () => {
     expect(screen.getByTestId('schedule-text-input')).toHaveValue('')
     expect(errorSpy).not.toHaveBeenCalled()
   })
+
+  it('đổi giờ gửi so với thời điểm hiện tại, không với mốc lúc mở', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-15T00:00:00.000Z'))
+
+    render(<ScheduleMessagePopover isOpen onClose={vi.fn()} onConfirm={vi.fn()} />)
+    await screen.findByTestId('schedule-datetime-input')
+    fireEvent.change(screen.getByTestId('schedule-text-input'), { target: { value: 'xin chào' } })
+
+    vi.setSystemTime(new Date('2026-06-15T00:10:00.000Z'))
+    const fivePastSeven = toVietnamDateTimeLocalString(new Date('2026-06-15T00:05:00.000Z'))
+    fireEvent.change(screen.getByTestId('schedule-datetime-input'), { target: { value: fivePastSeven } })
+
+    expect(screen.getByTestId('btn-confirm-schedule')).toBeDisabled()
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
 })

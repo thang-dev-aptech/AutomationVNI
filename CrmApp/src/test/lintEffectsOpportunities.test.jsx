@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { OpportunitiesFeature } from '../features/opportunities/OpportunitiesFeature'
 import { OpportunityFormModal } from '../features/opportunities/components/OpportunityFormModal'
 import { OpportunityDrawer } from '../features/opportunities/components/OpportunityDrawer'
@@ -164,6 +164,51 @@ describe('LINT-CRM-01 t6 — effect cụm Cơ hội', () => {
     expect(await screen.findByText('Cơ hội B', { selector: '[data-testid="drawer-opp-title"]' })).toBeInTheDocument()
     expect(get).toHaveBeenCalledTimes(2)
     expect(get).toHaveBeenLastCalledWith('opp-b')
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it('đóng drawer rồi mở lại cùng ?opportunity= thì tải lại chi tiết', async () => {
+    const get = vi.spyOn(opportunityApi, 'get').mockResolvedValue({
+      id: 'opp-a',
+      title: 'Cơ hội A',
+      stageName: 'Mới',
+      status: 1,
+      expectedValue: 0,
+      source: 1,
+      watcherUserIds: [],
+    })
+    vi.spyOn(opportunityApi, 'filter').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(opportunityApi, 'stats').mockResolvedValue({ total: 0, open: 0, won: 0, lost: 0 })
+    vi.spyOn(opportunityApi, 'pipeline').mockResolvedValue({ columns: [] })
+    vi.spyOn(opportunityApi, 'listStages').mockResolvedValue(stages)
+    vi.spyOn(opportunityApi, 'listUsers').mockResolvedValue([])
+
+    function Reopen() {
+      const [, setSearchParams] = useSearchParams()
+      return (
+        <>
+          <button type="button" onClick={() => setSearchParams({ opportunity: 'opp-a' })}>mở lại query</button>
+          <OpportunitiesFeature />
+        </>
+      )
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/tasks?opportunity=opp-a']}>
+        <Reopen />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Cơ hội A', { selector: '[data-testid="drawer-opp-title"]' })).toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('btn-close-drawer'))
+    await waitFor(() => expect(screen.queryByTestId('opportunity-drawer')).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: 'mở lại query' }))
+    expect(await screen.findByText('Cơ hội A', { selector: '[data-testid="drawer-opp-title"]' })).toBeInTheDocument()
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+    expect(get).toHaveBeenLastCalledWith('opp-a')
     expect(errorSpy).not.toHaveBeenCalled()
   })
 })

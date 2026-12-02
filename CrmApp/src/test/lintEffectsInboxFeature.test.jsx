@@ -110,4 +110,26 @@ describe('LINT-CRM-01 t4 — effect InboxFeature', () => {
     expect(channelsSpy).toHaveBeenCalledTimes(1)
     expect(errorSpy).not.toHaveBeenCalled()
   })
+
+  it('getSources chạy song song, không chờ listChannels', async () => {
+    let releaseChannels
+    const channelsSpy = vi.spyOn(inboxApi, 'listChannels').mockImplementation(
+      () => new Promise((resolve) => {
+        releaseChannels = resolve
+      }),
+    )
+    const sourcesSpy = vi.spyOn(inboxApi, 'getSources').mockResolvedValue([])
+    vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [], total: 0 })
+
+    render(
+      <MemoryRouter initialEntries={['/inbox']}>
+        <InboxFeature />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(sourcesSpy).toHaveBeenCalledTimes(1))
+    expect(channelsSpy).toHaveBeenCalledTimes(1)
+    releaseChannels([])
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
 })
