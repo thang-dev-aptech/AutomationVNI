@@ -90,7 +90,10 @@ export const OpportunityPipeline = ({
   }, [requestFilters])
 
   useEffect(() => {
-    fetchPipeline()
+    async function load() {
+      await fetchPipeline()
+    }
+    void load()
     const generations = generationRef
     return () => {
       generations.current += 1

@@ -32,9 +32,25 @@ export const OpportunityFormModal = ({
   const [error, setError] = useState(null)
 
   const customerPickerRef = useRef(null)
-
-  // Initialize form state
-  useEffect(() => {
+  const stageStamp = stages.map((st) => st.id).join(',')
+  const dataStamp = initialData
+    ? [
+        initialData.id || '',
+        initialData.title || '',
+        initialData.stageId || '',
+        initialData.expectedValue ?? '',
+        initialData.assigneeUserId || '',
+        initialData.source || '',
+        initialData.lostReason || '',
+        initialData.crmCustomerId || '',
+        initialData.customerName || '',
+        initialData.customerPhoneE164 || '',
+      ].join('\0')
+    : ''
+  const formStamp = `${isOpen ? 1 : 0}\0${dataStamp}\0${stageStamp}`
+  const [seenFormStamp, setSeenFormStamp] = useState(null)
+  if (seenFormStamp !== formStamp) {
+    setSeenFormStamp(formStamp)
     if (initialData) {
       setTitle(initialData.title || '')
       setStageId(initialData.stageId || (stages[0]?.id || ''))
@@ -63,14 +79,16 @@ export const OpportunityFormModal = ({
     setCustomerSearch('')
     setCustomerResults([])
     setError(null)
-  }, [initialData, stages, isOpen])
+  }
+
+  const searchActive = Boolean(customerSearch.trim() && customerPickerOpen)
+  if (!searchActive && customerResults.length > 0) {
+    setCustomerResults([])
+  }
 
   // Customer search with debounce via customerApi.filter({ keyword, index: 1, size: 20 })
   useEffect(() => {
-    if (!customerSearch.trim() || !customerPickerOpen) {
-      setCustomerResults([])
-      return
-    }
+    if (!searchActive) return undefined
 
     const timer = setTimeout(async () => {
       setSearchingCustomer(true)
@@ -90,7 +108,7 @@ export const OpportunityFormModal = ({
     }, 300)
 
     return () => clearTimeout(timer)
-  }, [customerSearch, customerPickerOpen])
+  }, [customerSearch, customerPickerOpen, searchActive])
 
   // Close customer dropdown on outside click
   useEffect(() => {
