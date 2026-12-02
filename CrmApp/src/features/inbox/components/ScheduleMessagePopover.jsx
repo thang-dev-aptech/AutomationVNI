@@ -77,14 +77,17 @@ export const ScheduleMessagePopover = ({
       !isLoading,
   )
 
-  // Quick suggestions handlers
+  // Quick suggestions handlers. Mốc "quá sớm" lấy lúc người dùng đổi giờ, không lấy lúc mở hộp thoại.
   const handleQuickAddMinutes = (minutes) => {
-    const nextDate = new Date(Date.now() + minutes * 60 * 1000)
+    const now = Date.now()
+    setNowMs(now)
+    const nextDate = new Date(now + minutes * 60 * 1000)
     setDatetimeLocal(toVietnamDateTimeLocalString(nextDate))
   }
 
   const handleQuickBeforeClose = (minutesBefore = 30) => {
     if (!windowClosesDate) return
+    setNowMs(Date.now())
     const nextDate = new Date(windowClosesDate.getTime() - minutesBefore * 60 * 1000)
     setDatetimeLocal(toVietnamDateTimeLocalString(nextDate))
   }
@@ -243,7 +246,10 @@ export const ScheduleMessagePopover = ({
               className="crm-form-input"
               data-testid="schedule-datetime-input"
               value={datetimeLocal}
-              onChange={(e) => setDatetimeLocal(e.target.value)}
+              onChange={(e) => {
+                setNowMs(Date.now())
+                setDatetimeLocal(e.target.value)
+              }}
               style={{
                 width: '100%',
                 padding: '8px 12px',

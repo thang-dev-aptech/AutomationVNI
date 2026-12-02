@@ -250,11 +250,14 @@ export const InboxFeature = () => {
         // ignore in mock environments
       }
     }
-    async function load() {
+    async function loadMeta() {
       await loadMetadata()
+    }
+    async function loadSrc() {
       await loadSources()
     }
-    void load()
+    void loadMeta()
+    void loadSrc()
 
     return () => {
       isMountedRef.current = false

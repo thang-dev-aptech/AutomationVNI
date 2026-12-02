@@ -56,10 +56,12 @@ export const OpportunitiesFeature = () => {
   // Sync ?opportunity=<id> URL parameter to auto-open drawer
   const oppParam = searchParams.get('opportunity')
   const [seenOppParam, setSeenOppParam] = useState(null)
-  if (oppParam && seenOppParam !== oppParam) {
+  if (oppParam !== seenOppParam) {
     setSeenOppParam(oppParam)
-    setSelectedOpportunityId(oppParam)
-    setIsDrawerOpen(true)
+    if (oppParam) {
+      setSelectedOpportunityId(oppParam)
+      setIsDrawerOpen(true)
+    }
   }
 
   // Giai đoạn luôn tải (Viewer vẫn cần để lọc/hiển thị); người dùng chỉ tải khi vai trò được phép
