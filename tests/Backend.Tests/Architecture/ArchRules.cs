@@ -172,6 +172,8 @@ public static class ArchRules
         if (type.HasCustomAttributes)
             CollectAttributes(type.CustomAttributes, found);
 
+        CollectConstraints(type.GenericParameters, found);
+
         if (type.HasMethods)
         {
             foreach (var method in type.Methods)
@@ -192,6 +194,7 @@ public static class ArchRules
 
         if (method.HasCustomAttributes)
             CollectAttributes(method.CustomAttributes, found);
+        CollectConstraints(method.GenericParameters, found);
 
         if (!method.HasBody)
             return;
@@ -214,6 +217,9 @@ public static class ArchRules
                         Collect(called.ReturnType, found);
                         foreach (var parameter in called.Parameters)
                             Collect(parameter.ParameterType, found);
+                        if (called is GenericInstanceMethod genericCall)
+                            foreach (var argument in genericCall.GenericArguments)
+                                Collect(argument, found);
                     }
                     else if (member is FieldReference field)
                     {
@@ -228,6 +234,15 @@ public static class ArchRules
                     Collect(parameter.ParameterType, found);
                     break;
             }
+        }
+    }
+
+    private static void CollectConstraints(IEnumerable<GenericParameter> parameters, HashSet<string> found)
+    {
+        foreach (var parameter in parameters)
+        {
+            foreach (var constraint in parameter.Constraints)
+                Collect(constraint.ConstraintType, found);
         }
     }
 

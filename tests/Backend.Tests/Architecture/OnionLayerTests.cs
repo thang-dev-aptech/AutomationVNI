@@ -66,6 +66,22 @@ public sealed class OnionLayerTests
     }
 
     [Fact]
+    public void GenericArgumentsAndConstraints_AreCollected()
+    {
+        var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
+        ArchRules.LayerViolation[] expected =
+        [
+            new("OnionGenericFixture.Modules.Alpha.Domain.MethodConstraint", "System.Net.Http.HttpClient"),
+            new("OnionGenericFixture.Modules.Alpha.Domain.TypeConstraint`1", "System.Net.Http.HttpClient"),
+            new("OnionGenericFixture.Modules.PageMessage.Application.UsesCrmNestedGenericSignature", "OnionGenericFixture.Modules.Crm.Sub.Outer`1.Inner`1"),
+            new("OnionGenericFixture.Modules.PageMessage.Application.UsesCrmViaGenericCall", "OnionGenericFixture.Modules.Crm.Sub.Outer`1.Inner`1"),
+        ];
+        var actual = ArchRules.OnionLayerViolations(assembly, "OnionGenericFixture.Modules");
+        Assert.True(expected.ToHashSet().SetEquals(actual),
+            $"Expected: {string.Join(", ", expected)}; actual: {string.Join(", ", actual)}");
+    }
+
+    [Fact]
     public void NewFixture_WaiverAppliesOnlyToSpecifiedPairAndCall()
     {
         var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;

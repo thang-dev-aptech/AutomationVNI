@@ -106,3 +106,46 @@ namespace OnionCrmFixture.Modules.PageMessage.Application
         public static void Accept(OnionCrmFixture.Modules.Crm value, OnionCrmFixture.Modules.Crm.Contact nested) { }
     }
 }
+
+namespace OnionGenericFixture.Modules.Crm.Sub
+{
+    public class Outer<T>
+    {
+        public class Inner<U>;
+    }
+}
+
+namespace OnionGenericFixture.Modules.Crmish
+{
+    public sealed class Customer;
+}
+
+namespace OnionGenericFixture.Modules.PageMessage.Application
+{
+    public static class UsesCrmViaGenericCall
+    {
+        private static T? Take<T>() => default;
+        public static void Run() => Take<OnionGenericFixture.Modules.Crm.Sub.Outer<int>.Inner<string>>();
+    }
+
+    public static class UsesCrmNestedGenericSignature
+    {
+        public static void Accept(OnionGenericFixture.Modules.Crm.Sub.Outer<int>.Inner<string> value) { }
+    }
+
+    public static class UsesCrmishViaGenericCall
+    {
+        private static T? Take<T>() => default;
+        public static void Run() => Take<OnionGenericFixture.Modules.Crmish.Customer>();
+    }
+}
+
+namespace OnionGenericFixture.Modules.Alpha.Domain
+{
+    public static class MethodConstraint
+    {
+        public static void Use<T>() where T : System.Net.Http.HttpClient { }
+    }
+
+    public sealed class TypeConstraint<T> where T : System.Net.Http.HttpClient;
+}
