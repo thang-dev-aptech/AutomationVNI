@@ -90,3 +90,19 @@ namespace OnionFixture.Modules.Alpha.Application
         public static object Create() => new OnionFixture.Modules.Beta.Infrastructure.Storage();
     }
 }
+
+namespace OnionCrmFixture.Modules
+{
+    public class Crm
+    {
+        public class Contact;
+    }
+}
+
+namespace OnionCrmFixture.Modules.PageMessage.Application
+{
+    public static class UsesCrmNamedClass
+    {
+        public static void Accept(OnionCrmFixture.Modules.Crm value, OnionCrmFixture.Modules.Crm.Contact nested) { }
+    }
+}

@@ -58,6 +58,14 @@ public sealed class OnionLayerTests
     }
 
     [Fact]
+    public void PageMessageCrmRule_MatchesNamespaceNotTypeName()
+    {
+        var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
+        Assert.True(ArchRules.TypeCountInNamespace(assembly, "OnionCrmFixture.Modules.PageMessage.Application") > 0);
+        Assert.Empty(ArchRules.OnionLayerViolations(assembly, "OnionCrmFixture.Modules"));
+    }
+
+    [Fact]
     public void NewFixture_WaiverAppliesOnlyToSpecifiedPairAndCall()
     {
         var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;

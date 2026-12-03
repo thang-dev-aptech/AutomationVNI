@@ -4,7 +4,7 @@
 
 Baseline B của ARCH-ONION-02 là commit `540c7c4adf61910c9cb2866cfa7308ca170cb987`. Kết quả full suite tại B nằm ở [baseline.trx](arch-onion-02/baseline.trx); [rename-map.txt](arch-onion-02/rename-map.txt) ánh xạ tên lớp test cũ sang tên mới. Đây là baseline của pha 02, không dùng lại TRX pha 01.
 
-Chuẩn bị checkout sạch và restore dependency trước khi làm việc offline. Từ root repository, sau restore, chạy tuần tự trên từng commit của pha:
+Chuẩn bị checkout sạch và restore dependency trước khi làm việc offline. Từ root repository, sau restore, chạy tuần tự trên merge commit của từng task và trên SHA cuối của pha (commit test đỏ trung gian của luồng tester-first được loại trừ):
 
 ```sh
 dotnet test tests/Backend.Tests --no-restore --logger 'trx;LogFileName=current.trx' --results-directory /tmp/arch-onion-results

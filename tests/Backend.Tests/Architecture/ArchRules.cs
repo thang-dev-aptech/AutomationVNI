@@ -75,7 +75,8 @@ public static class ArchRules
                     forbidden |= layer == "Application" && targetParts[targetLayer] == "Infrastructure";
                 }
                 if (parts[0] == "PageMessage" && layer == "Application")
-                    forbidden |= MatchesPrefix(target, prefix + "Crm");
+                    forbidden |= targetNamespace == prefix + "Crm"
+                        || targetNamespace.StartsWith(prefix + "Crm.", StringComparison.Ordinal);
                 var hit = new LayerViolation(source, target);
                 if (forbidden && !allowlist.ContainsKey(hit))
                     hits.Add(hit);
