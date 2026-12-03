@@ -68,16 +68,16 @@ public sealed class OnionLayerTests
         Assert.True(NewFixtureExpected.ToHashSet().SetEquals(ArchRules.OnionLayerViolations(assembly, "OnionFixture.Modules")));
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("  ")]
-    public void NewFixture_WaiverRequiresNonBlankReason(string reason)
+    [Fact]
+    public void NewFixture_WaiverRequiresNonBlankReason()
     {
         var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
         var waived = new ArchRules.LayerViolation("OnionFixture.Modules.Alpha.Application.Forbidden", "OnionFixture.Modules.Alpha.Infrastructure.Storage");
-        var allowlist = new Dictionary<ArchRules.LayerViolation, string> { [waived] = reason };
-
-        Assert.Throws<ArgumentException>(() => ArchRules.OnionLayerViolations(assembly, "OnionFixture.Modules", allowlist));
+        foreach (var reason in new[] { "", "  " })
+        {
+            var allowlist = new Dictionary<ArchRules.LayerViolation, string> { [waived] = reason };
+            Assert.Throws<ArgumentException>(() => ArchRules.OnionLayerViolations(assembly, "OnionFixture.Modules", allowlist));
+        }
     }
 
     [Fact]
