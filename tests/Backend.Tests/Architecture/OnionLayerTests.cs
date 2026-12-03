@@ -33,6 +33,41 @@ public sealed class OnionLayerTests
         Assert.Empty(Detect(assembly, "Backend.Modules"));
     }
 
+    private static readonly ArchRules.LayerViolation[] NewFixtureExpected =
+    [
+        new("OnionFixture.Modules.Alpha.Domain.Nested.Forbidden", "Microsoft.EntityFrameworkCore.DbContext"),
+        new("OnionFixture.Modules.Alpha.Domain.Nested.Forbidden", "Microsoft.AspNetCore.Mvc.ControllerBase"),
+        new("OnionFixture.Modules.Alpha.Domain.Nested.Forbidden", "System.Net.Http.HttpClient"),
+        new("OnionFixture.Modules.Alpha.Domain.Nested.Forbidden", "Backend.Data.AppDbContext"),
+        new("OnionFixture.Modules.Alpha.Domain.Nested.Forbidden", "OnionFixture.Modules.Alpha.Application.Service"),
+        new("OnionFixture.Modules.Alpha.Domain.Nested.Forbidden", "OnionFixture.Modules.Beta.Infrastructure.Storage"),
+        new("OnionFixture.Modules.Alpha.Application.Forbidden", "OnionFixture.Modules.Alpha.Infrastructure.Storage"),
+        new("OnionFixture.Modules.Alpha.Application.Forbidden", "OnionFixture.Modules.Beta.Infrastructure.Storage"),
+        new("OnionFixture.Modules.Alpha.Application.Other", "OnionFixture.Modules.Alpha.Infrastructure.Storage"),
+        new("OnionFixture.Modules.PageMessage.Application.Nested.Forbidden", "OnionFixture.Modules.Crm.Customer"),
+    ];
+
+    [Fact]
+    public void NewFixture_ReportsExactlyForbiddenPairs()
+    {
+        var actual = ArchRules.OnionLayerViolations(typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly, "OnionFixture.Modules");
+        Assert.True(NewFixtureExpected.ToHashSet().SetEquals(actual),
+            $"Expected: {string.Join(", ", NewFixtureExpected)}; actual: {string.Join(", ", actual)}");
+    }
+
+    [Fact]
+    public void NewFixture_WaiverAppliesOnlyToSpecifiedPairAndCall()
+    {
+        var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
+        var waived = new ArchRules.LayerViolation("OnionFixture.Modules.Alpha.Application.Forbidden", "OnionFixture.Modules.Alpha.Infrastructure.Storage");
+        var allowlist = new Dictionary<ArchRules.LayerViolation, string> { [waived] = "fixture waiver" };
+        var method = typeof(ArchRules).GetMethod("OnionLayerViolations", [typeof(Assembly), typeof(string), typeof(IReadOnlyDictionary<ArchRules.LayerViolation, string>)]);
+        Assert.NotNull(method);
+        var actual = Assert.IsAssignableFrom<IEnumerable<ArchRules.LayerViolation>>(method.Invoke(null, [assembly, "OnionFixture.Modules", allowlist]));
+        Assert.True(NewFixtureExpected.Where(hit => hit != waived).ToHashSet().SetEquals(actual));
+        Assert.True(NewFixtureExpected.ToHashSet().SetEquals(ArchRules.OnionLayerViolations(assembly, "OnionFixture.Modules")));
+    }
+
     [Fact]
     public void Fixture_ReportsForbiddenSourceAndTargetTypesInStableOrder()
     {

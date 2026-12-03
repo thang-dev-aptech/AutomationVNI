@@ -28,6 +28,10 @@ public static class ArchRules
         new Dictionary<LayerViolation, string>();
 
     public static IReadOnlyList<LayerViolation> OnionLayerViolations(Assembly assembly, string rootNamespace)
+        => OnionLayerViolations(assembly, rootNamespace, OnionLayerAllowlist);
+
+    public static IReadOnlyList<LayerViolation> OnionLayerViolations(
+        Assembly assembly, string rootNamespace, IReadOnlyDictionary<LayerViolation, string> allowlist)
     {
         using var module = ModuleDefinition.ReadModule(
             assembly.Location,
@@ -64,7 +68,7 @@ public static class ArchRules
                 if (parts[0] == "PageMessage" && layer == "Application")
                     forbidden |= MatchesPrefix(target, prefix + "Crm");
                 var hit = new LayerViolation(source, target);
-                if (forbidden && !OnionLayerAllowlist.ContainsKey(hit))
+                if (forbidden && !allowlist.ContainsKey(hit))
                     hits.Add(hit);
             }
         }
