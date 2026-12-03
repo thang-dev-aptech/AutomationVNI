@@ -1,4 +1,4 @@
-using System.Collections;
+using Mono.Cecil;
 using System.Reflection;
 using Backend.Modules.Crm.Opportunities.Domain;
 using Fixture.Modules;
@@ -9,19 +9,7 @@ namespace Backend.Tests.Architecture;
 public sealed class OnionLayerTests
 {
     private static (string Source, string Target)[] Detect(Assembly assembly, string root)
-    {
-        var method = typeof(ArchRules).GetMethod("OnionLayerViolations", [typeof(Assembly), typeof(string)]);
-        Assert.NotNull(method);
-        var result = Assert.IsAssignableFrom<IEnumerable>(method.Invoke(null, [assembly, root]));
-        return result.Cast<object>().Select(hit =>
-        {
-            var source = hit.GetType().GetProperty("SourceType");
-            var target = hit.GetType().GetProperty("TargetType");
-            Assert.NotNull(source);
-            Assert.NotNull(target);
-            return (Assert.IsType<string>(source.GetValue(hit)), Assert.IsType<string>(target.GetValue(hit)));
-        }).ToArray();
-    }
+        => ArchRules.OnionLayerViolations(assembly, root).Select(hit => (hit.SourceType, hit.TargetType)).ToArray();
 
     [Fact]
     public void Backend_LayersHaveTypesAndNoViolations()
@@ -79,6 +67,82 @@ public sealed class OnionLayerTests
         var actual = ArchRules.OnionLayerViolations(assembly, "OnionGenericFixture.Modules");
         Assert.True(expected.ToHashSet().SetEquals(actual),
             $"Expected: {string.Join(", ", expected)}; actual: {string.Join(", ", actual)}");
+    }
+
+    private const string AttrRoot = "OnionAttrFixture.Modules";
+    private const string AttrSource = "OnionAttrFixture.Modules.PageMessage.Application.";
+    private const string AttrCustomer = "OnionAttrFixture.Modules.Crm.Customer";
+
+    private static readonly ArchRules.LayerViolation[] AttrFixtureExpected =
+    [
+        new(AttrSource + "ArrayArgument", AttrCustomer),
+        new(AttrSource + "BoxedArgument", AttrCustomer),
+        new(AttrSource + "EnumArgument", "OnionAttrFixture.Modules.Crm.Kind"),
+        new(AttrSource + "EventSite", AttrCustomer),
+        new(AttrSource + "FieldSite", AttrCustomer),
+        new(AttrSource + "MethodGenericParameterSite", AttrCustomer),
+        new(AttrSource + "NamedFieldArgument", AttrCustomer),
+        new(AttrSource + "NamedPropertyArgument", AttrCustomer),
+        new(AttrSource + "ParameterSite", AttrCustomer),
+        new(AttrSource + "PropertySite", AttrCustomer),
+        new(AttrSource + "ReturnSite", AttrCustomer),
+        new(AttrSource + "TypeGenericParameterSite`1", AttrCustomer),
+        new(AttrSource + "UsesBothCases", AttrCustomer),
+        new(AttrSource + "UsesBothCases", "OnionAttrFixture.Modules.Crm.CUSTOMER"),
+    ];
+
+    [Fact]
+    public void AttributesAtEveryMetadataSiteAndArgumentForm_AreCollected()
+    {
+        var actual = ArchRules.OnionLayerViolations(typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly, AttrRoot);
+        Assert.True(AttrFixtureExpected.ToHashSet().SetEquals(actual),
+            $"Expected: {string.Join(", ", AttrFixtureExpected)}; actual: {string.Join(", ", actual)}");
+    }
+
+    private sealed class IgnoreCaseComparer : IEqualityComparer<ArchRules.LayerViolation>
+    {
+        public bool Equals(ArchRules.LayerViolation x, ArchRules.LayerViolation y)
+            => StringComparer.OrdinalIgnoreCase.Equals(x.SourceType, y.SourceType)
+                && StringComparer.OrdinalIgnoreCase.Equals(x.TargetType, y.TargetType);
+
+        public int GetHashCode(ArchRules.LayerViolation value)
+            => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(value.SourceType),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(value.TargetType));
+    }
+
+    [Fact]
+    public void Waiver_MatchesExactPairOrdinalRegardlessOfDictionaryComparer()
+    {
+        var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
+        var waived = new ArchRules.LayerViolation(AttrSource + "UsesBothCases", AttrCustomer);
+        var allowlist = new Dictionary<ArchRules.LayerViolation, string>(new IgnoreCaseComparer()) { [waived] = "fixture waiver" };
+        var actual = ArchRules.OnionLayerViolations(assembly, AttrRoot, allowlist);
+        Assert.True(AttrFixtureExpected.Where(hit => hit != waived).ToHashSet().SetEquals(actual),
+            $"actual: {string.Join(", ", actual)}");
+    }
+
+    [Fact]
+    public void NestedTypeNamedLikeFrameworkNamespace_IsClassifiedByMetadataNamespace()
+    {
+        using var module = ModuleDefinition.CreateModule("probe", ModuleKind.Dll);
+        var http = new TypeReference("System.Net", "Http", module, null);
+        var local = new TypeReference("", "LocalType", module, null) { DeclaringType = http };
+        var client = new TypeReference("System.Net.Http", "HttpClient", module, null);
+        var nestedClient = new TypeReference("", "Inner", module, null) { DeclaringType = client };
+
+        Assert.Equal("System.Net", ArchRules.NamespaceOf(local));
+        Assert.False(ArchRules.IsForbiddenFramework(ArchRules.NamespaceOf(local)));
+        Assert.True(ArchRules.IsForbiddenFramework(ArchRules.NamespaceOf(client)));
+        Assert.True(ArchRules.IsForbiddenFramework(ArchRules.NamespaceOf(nestedClient)));
+        Assert.False(ArchRules.IsForbiddenFramework("System.Net.HttpX"));
+    }
+
+    [Fact]
+    public void TypeCountInNamespace_IgnoresClassNamedLikeLayer()
+    {
+        var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
+        Assert.Equal(0, ArchRules.TypeCountInNamespace(assembly, "OnionFixture.Modules.Gamma.Application"));
+        Assert.True(ArchRules.TypeCountInNamespace(assembly, "OnionFixture.Modules.Gamma") > 0);
     }
 
     [Fact]

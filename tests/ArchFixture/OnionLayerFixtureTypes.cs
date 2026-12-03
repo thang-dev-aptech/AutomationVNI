@@ -149,3 +149,85 @@ namespace OnionGenericFixture.Modules.Alpha.Domain
 
     public sealed class TypeConstraint<T> where T : System.Net.Http.HttpClient;
 }
+
+namespace OnionAttrFixture.Modules.Crm
+{
+    public sealed class Customer;
+    public sealed class CUSTOMER;
+    public enum Kind { A }
+}
+
+namespace OnionAttrFixture.Modules.Shared
+{
+    [AttributeUsage(AttributeTargets.All, AllowMultiple = true)]
+    public sealed class MarkerAttribute : Attribute
+    {
+        public MarkerAttribute() { }
+        public MarkerAttribute(object value) { }
+        public MarkerAttribute(Type[] types) { }
+        public Type? Named;
+        public object? NamedValue { get; set; }
+    }
+}
+
+namespace OnionAttrFixture.Modules.PageMessage.Application
+{
+    using OnionAttrFixture.Modules.Shared;
+
+    [Marker(Named = typeof(OnionAttrFixture.Modules.Crm.Customer))]
+    public static class NamedFieldArgument { }
+
+    [Marker(NamedValue = typeof(OnionAttrFixture.Modules.Crm.Customer))]
+    public static class NamedPropertyArgument { }
+
+    [Marker(new[] { typeof(OnionAttrFixture.Modules.Crm.Customer) })]
+    public static class ArrayArgument { }
+
+    [Marker((object)typeof(OnionAttrFixture.Modules.Crm.Customer))]
+    public static class BoxedArgument { }
+
+    [Marker(OnionAttrFixture.Modules.Crm.Kind.A)]
+    public static class EnumArgument { }
+
+    public static class FieldSite
+    {
+        [Marker(typeof(OnionAttrFixture.Modules.Crm.Customer))]
+        public static int Value;
+    }
+
+    public static class PropertySite
+    {
+        [Marker(typeof(OnionAttrFixture.Modules.Crm.Customer))]
+        public static int Value { get; set; }
+    }
+
+    public static class EventSite
+    {
+        [Marker(typeof(OnionAttrFixture.Modules.Crm.Customer))]
+        public static event Action? Changed;
+        public static void Raise() => Changed?.Invoke();
+    }
+
+    public static class ParameterSite
+    {
+        public static void Use([Marker(typeof(OnionAttrFixture.Modules.Crm.Customer))] int value) { }
+    }
+
+    public static class ReturnSite
+    {
+        [return: Marker(typeof(OnionAttrFixture.Modules.Crm.Customer))]
+        public static int Use() => 0;
+    }
+
+    public sealed class TypeGenericParameterSite<[Marker(typeof(OnionAttrFixture.Modules.Crm.Customer))] T>;
+
+    public static class MethodGenericParameterSite
+    {
+        public static void Use<[Marker(typeof(OnionAttrFixture.Modules.Crm.Customer))] T>() { }
+    }
+
+    public static class UsesBothCases
+    {
+        public static void Use(OnionAttrFixture.Modules.Crm.Customer lower, OnionAttrFixture.Modules.Crm.CUSTOMER upper) { }
+    }
+}
