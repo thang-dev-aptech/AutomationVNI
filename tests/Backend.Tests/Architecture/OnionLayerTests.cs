@@ -61,8 +61,8 @@ public sealed class OnionLayerTests
         [
             new("OnionGenericFixture.Modules.Alpha.Domain.MethodConstraint", "System.Net.Http.HttpClient"),
             new("OnionGenericFixture.Modules.Alpha.Domain.TypeConstraint`1", "System.Net.Http.HttpClient"),
-            new("OnionGenericFixture.Modules.PageMessage.Application.UsesCrmNestedGenericSignature", "OnionGenericFixture.Modules.Crm.Sub.Outer`1.Inner`1"),
-            new("OnionGenericFixture.Modules.PageMessage.Application.UsesCrmViaGenericCall", "OnionGenericFixture.Modules.Crm.Sub.Outer`1.Inner`1"),
+            new("OnionGenericFixture.Modules.PageMessage.Application.UsesCrmNestedGenericSignature", "OnionGenericFixture.Modules.Crm.Sub.Outer`1+Inner`1"),
+            new("OnionGenericFixture.Modules.PageMessage.Application.UsesCrmViaGenericCall", "OnionGenericFixture.Modules.Crm.Sub.Outer`1+Inner`1"),
         ];
         var actual = ArchRules.OnionLayerViolations(assembly, "OnionGenericFixture.Modules");
         Assert.True(expected.ToHashSet().SetEquals(actual),
@@ -143,6 +143,41 @@ public sealed class OnionLayerTests
         var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
         Assert.Equal(0, ArchRules.TypeCountInNamespace(assembly, "OnionFixture.Modules.Gamma.Application"));
         Assert.True(ArchRules.TypeCountInNamespace(assembly, "OnionFixture.Modules.Gamma") > 0);
+    }
+
+    private const string KindsSource = "OnionKindsFixture.Modules.PageMessage.Application.";
+    private const string KindsCustomer = "OnionKindsFixture.Modules.Crm.Customer";
+
+    [Fact]
+    public void EachReferenceKind_IsCollected()
+    {
+        ArchRules.LayerViolation[] expected =
+        [
+            new(KindsSource + "ArraySite", KindsCustomer),
+            new(KindsSource + "BaseTypeSite", KindsCustomer),
+            new(KindsSource + "ByRefSite", KindsCustomer),
+            new(KindsSource + "CatchSite", "OnionKindsFixture.Modules.Crm.CustomerException"),
+            new(KindsSource + "InterfaceSite", "OnionKindsFixture.Modules.Crm.ICustomer"),
+            new(KindsSource + "LocalVariableSite", KindsCustomer),
+            new(KindsSource + "MethodAttributeSite", KindsCustomer),
+            new(KindsSource + "NestedTargetSite", "OnionKindsFixture.Modules.Crm.Holder+Target"),
+        ];
+        var actual = ArchRules.OnionLayerViolations(
+            typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly, "OnionKindsFixture.Modules");
+        Assert.True(expected.ToHashSet().SetEquals(actual),
+            $"Expected: {string.Join(", ", expected)}; actual: {string.Join(", ", actual)}");
+    }
+
+    [Fact]
+    public void NestedTypeName_DoesNotCollideWithNamespaceTypeName()
+    {
+        using var module = ModuleDefinition.CreateModule("probe", ModuleKind.Dll);
+        var outer = new TypeReference("Root.Modules.Crm", "Collision", module, null);
+        var nested = new TypeReference("", "Target", module, null) { DeclaringType = outer };
+        var namespaced = new TypeReference("Root.Modules.Crm.Collision", "Target", module, null);
+
+        Assert.Equal("Root.Modules.Crm.Collision+Target", ArchRules.DisplayName(nested));
+        Assert.Equal("Root.Modules.Crm.Collision.Target", ArchRules.DisplayName(namespaced));
     }
 
     [Fact]

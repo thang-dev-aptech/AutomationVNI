@@ -64,13 +64,13 @@ public static class ArchRules
             var sourceNamespace = NamespaceOf(type);
             if (LayerOf(sourceNamespace, rootNamespace) is not { } source || source.Layer == "Infrastructure")
                 continue;
-            var sourceName = type.FullName.Replace('/', '.');
+            var sourceName = DisplayName(type);
             foreach (var (name, reference) in TypeReferences(type))
             {
                 var targetNamespace = NamespaceOf(reference);
                 if (!IsForbidden(source, targetNamespace, rootNamespace))
                     continue;
-                var violation = new LayerViolation(sourceName, name.Replace('/', '.'));
+                var violation = new LayerViolation(sourceName, DisplayName(reference));
                 if (!waivers.Contains(violation))
                     hits.TryAdd(violation, new LayerHit(violation, type.Name, sourceNamespace, targetNamespace));
             }
@@ -115,6 +115,9 @@ public static class ArchRules
 
     internal static bool IsForbiddenFramework(string namespaceName)
         => ForbiddenFrameworkNamespaces.Any(parent => IsSameOrChildNamespace(namespaceName, parent));
+
+    /// <summary>Tên hiển thị của type: type lồng nối bằng '+' (quy ước CLR) để không trùng với type trong namespace con.</summary>
+    internal static string DisplayName(TypeReference type) => type.FullName.Replace('/', '+');
 
     /// <summary>Namespace của type ngoài cùng (type lồng mang namespace rỗng trong metadata).</summary>
     internal static string NamespaceOf(TypeReference type)

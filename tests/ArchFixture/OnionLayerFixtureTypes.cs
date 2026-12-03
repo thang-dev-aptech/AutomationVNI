@@ -231,3 +231,67 @@ namespace OnionAttrFixture.Modules.PageMessage.Application
         public static void Use(OnionAttrFixture.Modules.Crm.Customer lower, OnionAttrFixture.Modules.Crm.CUSTOMER upper) { }
     }
 }
+
+namespace OnionKindsFixture.Modules.Crm
+{
+    public class Customer;
+    public interface ICustomer;
+    public sealed class CustomerException : Exception;
+    public static class Holder
+    {
+        public sealed class Target;
+    }
+}
+
+namespace OnionKindsFixture.Modules.PageMessage.Application
+{
+    using OnionAttrFixture.Modules.Shared;
+
+    public class BaseTypeSite : OnionKindsFixture.Modules.Crm.Customer;
+
+    public sealed class InterfaceSite : OnionKindsFixture.Modules.Crm.ICustomer;
+
+    public static class LocalVariableSite
+    {
+        public static bool Use(object value)
+        {
+            var customer = value as OnionKindsFixture.Modules.Crm.Customer;
+            return customer is not null;
+        }
+    }
+
+    public static class CatchSite
+    {
+        public static void Use(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (OnionKindsFixture.Modules.Crm.CustomerException)
+            {
+            }
+        }
+    }
+
+    public static class ArraySite
+    {
+        public static void Use(OnionKindsFixture.Modules.Crm.Customer[] items) { }
+    }
+
+    public static class ByRefSite
+    {
+        public static void Use(ref OnionKindsFixture.Modules.Crm.Customer item) { }
+    }
+
+    public static class MethodAttributeSite
+    {
+        [Marker(typeof(OnionKindsFixture.Modules.Crm.Customer))]
+        public static void Use() { }
+    }
+
+    public static class NestedTargetSite
+    {
+        public static void Use(OnionKindsFixture.Modules.Crm.Holder.Target target) { }
+    }
+}
