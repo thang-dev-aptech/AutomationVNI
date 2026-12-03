@@ -48,7 +48,6 @@ public static class ArchRules
             if (layerIndex < 1)
                 continue;
             var layer = parts[layerIndex];
-            var modulePrefix = prefix + string.Join(".", parts.Take(layerIndex));
             foreach (var reference in TypeReferences(type))
             {
                 var target = reference.Replace('/', '.');
@@ -61,7 +60,6 @@ public static class ArchRules
                 var targetLayer = Array.FindIndex(targetParts, part => part is "Domain" or "Application" or "Infrastructure");
                 if (targetLayer >= 1)
                 {
-                    var targetModule = prefix + string.Join(".", targetParts.Take(targetLayer));
                     forbidden |= layer == "Domain" && targetParts[targetLayer] is "Application" or "Infrastructure";
                     forbidden |= layer == "Application" && targetParts[targetLayer] == "Infrastructure";
                 }
@@ -299,6 +297,9 @@ public static class ArchRules
         return module.GetTypes().Count(type => InNamespace(type.FullName, namespaceName));
     }
 
+    /// <summary>
+    /// Adapter lọc kết quả OnionLayerViolations theo namespace nguồn và prefix đích, không phải bộ luật riêng.
+    /// </summary>
     public static IReadOnlyList<string> ApplicationLayerViolations(
         Assembly assembly,
         string applicationNamespace,
