@@ -22,6 +22,56 @@ public static class ArchRules
 
     public sealed record PairCheck(bool Passed, string Message);
 
+    public readonly record struct LayerViolation(string SourceType, string TargetType);
+
+    public static readonly IReadOnlyDictionary<LayerViolation, string> OnionLayerAllowlist =
+        new Dictionary<LayerViolation, string>();
+
+    public static IReadOnlyList<LayerViolation> OnionLayerViolations(Assembly assembly, string rootNamespace)
+    {
+        using var module = ModuleDefinition.ReadModule(
+            assembly.Location,
+            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+        var hits = new HashSet<LayerViolation>();
+        foreach (var type in module.GetTypes())
+        {
+            var source = type.FullName.Replace('/', '.');
+            var prefix = rootNamespace + ".";
+            if (!source.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
+            var parts = source[prefix.Length..].Split('.');
+            var layerIndex = Array.FindIndex(parts, part => part is "Domain" or "Application");
+            if (layerIndex < 1)
+                continue;
+            var layer = parts[layerIndex];
+            var modulePrefix = prefix + string.Join(".", parts.Take(layerIndex));
+            foreach (var reference in TypeReferences(type))
+            {
+                var target = reference.Replace('/', '.');
+                var forbidden = MatchesPrefix(target, "Microsoft.EntityFrameworkCore")
+                    || MatchesPrefix(target, "Microsoft.AspNetCore")
+                    || MatchesPrefix(target, "System.Net.Http")
+                    || MatchesPrefix(target, "Backend.Data");
+                var targetParts = target.StartsWith(prefix, StringComparison.Ordinal)
+                    ? target[prefix.Length..].Split('.') : [];
+                var targetLayer = Array.FindIndex(targetParts, part => part is "Domain" or "Application" or "Infrastructure");
+                if (targetLayer >= 1)
+                {
+                    var targetModule = prefix + string.Join(".", targetParts.Take(targetLayer));
+                    forbidden |= layer == "Domain" && targetParts[targetLayer] is "Application" or "Infrastructure";
+                    forbidden |= layer == "Application" && targetParts[targetLayer] == "Infrastructure";
+                }
+                if (parts[0] == "PageMessage" && layer == "Application")
+                    forbidden |= MatchesPrefix(target, prefix + "Crm");
+                var hit = new LayerViolation(source, target);
+                if (forbidden && !OnionLayerAllowlist.ContainsKey(hit))
+                    hits.Add(hit);
+            }
+        }
+        return hits.OrderBy(hit => hit.SourceType, StringComparer.Ordinal)
+            .ThenBy(hit => hit.TargetType, StringComparer.Ordinal).ToList();
+    }
+
     public static IReadOnlyList<string> ControllersUsingAppDbContext(
         Assembly assembly,
         string rootNamespace,
