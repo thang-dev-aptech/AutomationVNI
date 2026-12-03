@@ -65,7 +65,7 @@ public static class ArchRules
             if (LayerOf(sourceNamespace, rootNamespace) is not { } source || source.Layer == "Infrastructure")
                 continue;
             var sourceName = DisplayName(type);
-            foreach (var (name, reference) in TypeReferences(type))
+            foreach (var reference in TypeReferences(type).Values)
             {
                 var targetNamespace = NamespaceOf(reference);
                 if (!IsForbidden(source, targetNamespace, rootNamespace))
@@ -199,7 +199,7 @@ public static class ArchRules
     }
 
     /// <summary>Mọi type được tham chiếu, khoá theo FullName (dạng Cecil, type lồng dùng '/').</summary>
-    private static Dictionary<string, TypeReference> TypeReferences(TypeDefinition type)
+    internal static Dictionary<string, TypeReference> TypeReferences(TypeDefinition type)
     {
         var found = new Dictionary<string, TypeReference>(StringComparer.Ordinal);
         Collect(type.BaseType, found);

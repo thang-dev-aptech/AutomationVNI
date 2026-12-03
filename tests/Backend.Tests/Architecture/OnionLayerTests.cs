@@ -168,6 +168,54 @@ public sealed class OnionLayerTests
             $"Expected: {string.Join(", ", expected)}; actual: {string.Join(", ", actual)}");
     }
 
+    /// <summary>
+    /// Mỗi loại khai báo được kiểm riêng trên type dựng bằng Cecil, vì C# luôn sinh thêm operand IL
+    /// (vd. lời gọi constructor lớp cha, isinst) làm che việc bỏ sót loại khai báo đó.
+    /// </summary>
+    [Theory]
+    [InlineData("BaseType")]
+    [InlineData("Field")]
+    [InlineData("Property")]
+    [InlineData("Event")]
+    [InlineData("LocalVariable")]
+    public void DeclarationKind_IsCollectedInIsolation(string kind)
+    {
+        using var module = ModuleDefinition.CreateModule("probe", ModuleKind.Dll);
+        var target = new TypeReference("Root.Modules.Crm", "Customer", module, null);
+        var source = new TypeDefinition("Root.Modules.PageMessage.Application", "Isolated",
+            Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, module.TypeSystem.Object);
+        switch (kind)
+        {
+            case "BaseType":
+                source.BaseType = target;
+                break;
+            case "Field":
+                source.Fields.Add(new FieldDefinition("Value", Mono.Cecil.FieldAttributes.Public, target));
+                break;
+            case "Property":
+                source.Properties.Add(new PropertyDefinition("Value", Mono.Cecil.PropertyAttributes.None, target));
+                break;
+            case "Event":
+                source.Events.Add(new EventDefinition("Changed", Mono.Cecil.EventAttributes.None, target));
+                break;
+            case "LocalVariable":
+                var method = new MethodDefinition("Use", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+                method.Body.Variables.Add(new Mono.Cecil.Cil.VariableDefinition(target));
+                method.Body.GetILProcessor().Emit(Mono.Cecil.Cil.OpCodes.Ret);
+                source.Methods.Add(method);
+                break;
+        }
+
+        module.Types.Add(source);
+        var names = ArchRules.TypeReferences(source).Keys.ToHashSet();
+        Assert.Contains("Root.Modules.Crm.Customer", names);
+
+        var control = new TypeDefinition("Root.Modules.PageMessage.Application", "Control",
+            Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, module.TypeSystem.Object);
+        module.Types.Add(control);
+        Assert.DoesNotContain("Root.Modules.Crm.Customer", ArchRules.TypeReferences(control).Keys);
+    }
+
     [Fact]
     public void NestedTypeName_DoesNotCollideWithNamespaceTypeName()
     {
