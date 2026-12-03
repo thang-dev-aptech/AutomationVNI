@@ -33,6 +33,9 @@ public static class ArchRules
     public static IReadOnlyList<LayerViolation> OnionLayerViolations(
         Assembly assembly, string rootNamespace, IReadOnlyDictionary<LayerViolation, string> allowlist)
     {
+        if (allowlist.Values.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException("Waiver reasons must not be blank.", nameof(allowlist));
+
         using var module = ModuleDefinition.ReadModule(
             assembly.Location,
             new ReaderParameters { ReadingMode = ReadingMode.Deferred });
@@ -41,11 +44,15 @@ public static class ArchRules
         {
             var source = type.FullName.Replace('/', '.');
             var prefix = rootNamespace + ".";
-            if (!source.StartsWith(prefix, StringComparison.Ordinal))
+            var outerType = type;
+            while (outerType.DeclaringType is not null)
+                outerType = outerType.DeclaringType;
+            var sourceNamespace = outerType.Namespace;
+            if (!sourceNamespace.StartsWith(prefix, StringComparison.Ordinal))
                 continue;
-            var parts = source[prefix.Length..].Split('.');
-            var layerIndex = Array.FindIndex(parts, part => part is "Domain" or "Application");
-            if (layerIndex < 1)
+            var parts = sourceNamespace[prefix.Length..].Split('.');
+            var layerIndex = Array.FindIndex(parts, 1, part => part is "Domain" or "Application" or "Infrastructure");
+            if (layerIndex < 0 || parts[layerIndex] == "Infrastructure")
                 continue;
             var layer = parts[layerIndex];
             foreach (var reference in TypeReferences(type))
@@ -55,9 +62,13 @@ public static class ArchRules
                     || MatchesPrefix(target, "Microsoft.AspNetCore")
                     || MatchesPrefix(target, "System.Net.Http")
                     || MatchesPrefix(target, "Backend.Data");
-                var targetParts = target.StartsWith(prefix, StringComparison.Ordinal)
-                    ? target[prefix.Length..].Split('.') : [];
-                var targetLayer = Array.FindIndex(targetParts, part => part is "Domain" or "Application" or "Infrastructure");
+                var outerTarget = reference.Split('/')[0];
+                var lastDot = outerTarget.LastIndexOf('.');
+                var targetNamespace = lastDot < 0 ? "" : outerTarget[..lastDot];
+                var targetParts = targetNamespace.StartsWith(prefix, StringComparison.Ordinal)
+                    ? targetNamespace[prefix.Length..].Split('.') : [];
+                var targetLayer = targetParts.Length > 1
+                    ? Array.FindIndex(targetParts, 1, part => part is "Domain" or "Application" or "Infrastructure") : -1;
                 if (targetLayer >= 1)
                 {
                     forbidden |= layer == "Domain" && targetParts[targetLayer] is "Application" or "Infrastructure";
