@@ -304,26 +304,19 @@ public static class ArchRules
         string applicationNamespace,
         IReadOnlyList<string> forbiddenPrefixes)
     {
-        using var module = ModuleDefinition.ReadModule(
-            assembly.Location,
-            new ReaderParameters { ReadingMode = ReadingMode.Deferred });
+        var segments = applicationNamespace.Split('.');
+        var modulesIndex = Array.IndexOf(segments, "Modules");
+        if (modulesIndex < 0)
+            throw new ArgumentException("Namespace must contain a Modules segment.", nameof(applicationNamespace));
 
-        var hits = new List<string>();
-        foreach (var type in module.GetTypes())
-        {
-            if (!InNamespace(type.FullName, applicationNamespace))
-                continue;
-
-            foreach (var reference in TypeReferences(type))
-            {
-                if (!forbiddenPrefixes.Any(prefix => MatchesPrefix(reference, prefix)))
-                    continue;
-                hits.Add(type.Name);
-                break;
-            }
-        }
-
-        return hits;
+        var root = string.Join(".", segments.Take(modulesIndex + 1));
+        return OnionLayerViolations(assembly, root)
+            .Where(hit => InNamespace(hit.SourceType, applicationNamespace)
+                && forbiddenPrefixes.Any(prefix => MatchesPrefix(hit.TargetType, prefix)))
+            .Select(hit => hit.SourceType[(hit.SourceType.LastIndexOfAny(['.', '+']) + 1)..])
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
     }
 
     private static bool InNamespace(string fullName, string namespaceName)
