@@ -1,0 +1,52 @@
+namespace OnionFixture.Modules
+{
+    public static class OnionFixtureMarker;
+}
+
+namespace OnionFixture.Modules.Alpha.Domain.Nested
+{
+    public static class Forbidden
+    {
+        public static void Signature(Microsoft.EntityFrameworkCore.DbContext db, Microsoft.AspNetCore.Mvc.ControllerBase controller, System.Net.Http.HttpClient client, Backend.Data.AppDbContext context, OnionFixture.Modules.Alpha.Application.Service service, OnionFixture.Modules.Beta.Infrastructure.Storage storage) { }
+    }
+
+    public static class Allowed
+    {
+        public static void Signature(OnionFixture.Modules.Beta.Domain.Entity entity, OnionFixture.Modules.Alpha.Applicationish.Service service) { }
+    }
+}
+
+namespace OnionFixture.Modules.Alpha.Application
+{
+    public sealed class Service;
+    public static class Forbidden
+    {
+        public static void Signature(OnionFixture.Modules.Alpha.Infrastructure.Storage local, OnionFixture.Modules.Beta.Infrastructure.Storage remote) { }
+        public static object Body() => new OnionFixture.Modules.Beta.Infrastructure.Storage();
+    }
+    public static class Other
+    {
+        public static void Signature(OnionFixture.Modules.Alpha.Infrastructure.Storage local) { }
+    }
+}
+
+namespace OnionFixture.Modules.Alpha.Infrastructure { public sealed class Storage; }
+namespace OnionFixture.Modules.Beta.Infrastructure { public sealed class Storage; }
+namespace OnionFixture.Modules.Beta.Domain { public sealed class Entity; }
+namespace OnionFixture.Modules.Alpha.Applicationish { public sealed class Service; }
+namespace OnionFixture.Modules.PageMessage.Application.Nested
+{
+    public static class Forbidden
+    {
+        public static void Signature(OnionFixture.Modules.Crm.Customer customer, OnionFixture.Modules.Crmish.Customer other) { }
+    }
+}
+namespace OnionFixture.Modules.Crm { public sealed class Customer; }
+namespace OnionFixture.Modules.Crmish { public sealed class Customer; }
+namespace OnionFixture.Modules.Alpha.Domainish
+{
+    public static class Allowed
+    {
+        public static void Signature(System.Net.Http.HttpClient client) { }
+    }
+}
