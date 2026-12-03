@@ -45,6 +45,8 @@ public sealed class OnionLayerTests
         new("OnionFixture.Modules.Alpha.Application.Forbidden", "OnionFixture.Modules.Beta.Infrastructure.Storage"),
         new("OnionFixture.Modules.Alpha.Application.Other", "OnionFixture.Modules.Alpha.Infrastructure.Storage"),
         new("OnionFixture.Modules.PageMessage.Application.Nested.Forbidden", "OnionFixture.Modules.Crm.Customer"),
+        new("OnionFixture.Modules.Application.Domain.ModuleNamedApplication", "Backend.Data.AppDbContext"),
+        new("OnionFixture.Modules.Alpha.Application.BodyOnly", "OnionFixture.Modules.Beta.Infrastructure.Storage"),
     ];
 
     [Fact]
@@ -61,11 +63,21 @@ public sealed class OnionLayerTests
         var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
         var waived = new ArchRules.LayerViolation("OnionFixture.Modules.Alpha.Application.Forbidden", "OnionFixture.Modules.Alpha.Infrastructure.Storage");
         var allowlist = new Dictionary<ArchRules.LayerViolation, string> { [waived] = "fixture waiver" };
-        var method = typeof(ArchRules).GetMethod("OnionLayerViolations", [typeof(Assembly), typeof(string), typeof(IReadOnlyDictionary<ArchRules.LayerViolation, string>)]);
-        Assert.NotNull(method);
-        var actual = Assert.IsAssignableFrom<IEnumerable<ArchRules.LayerViolation>>(method.Invoke(null, [assembly, "OnionFixture.Modules", allowlist]));
+        var actual = ArchRules.OnionLayerViolations(assembly, "OnionFixture.Modules", allowlist);
         Assert.True(NewFixtureExpected.Where(hit => hit != waived).ToHashSet().SetEquals(actual));
         Assert.True(NewFixtureExpected.ToHashSet().SetEquals(ArchRules.OnionLayerViolations(assembly, "OnionFixture.Modules")));
+    }
+
+    [Fact]
+    public void NewFixture_WaiverRequiresNonBlankReason()
+    {
+        var assembly = typeof(OnionFixture.Modules.OnionFixtureMarker).Assembly;
+        var waived = new ArchRules.LayerViolation("OnionFixture.Modules.Alpha.Application.Forbidden", "OnionFixture.Modules.Alpha.Infrastructure.Storage");
+        foreach (var reason in new[] { "", "  " })
+        {
+            var allowlist = new Dictionary<ArchRules.LayerViolation, string> { [waived] = reason };
+            Assert.Throws<ArgumentException>(() => ArchRules.OnionLayerViolations(assembly, "OnionFixture.Modules", allowlist));
+        }
     }
 
     [Fact]

@@ -50,3 +50,43 @@ namespace OnionFixture.Modules.Alpha.Domainish
         public static void Signature(System.Net.Http.HttpClient client) { }
     }
 }
+
+namespace OnionFixture.Modules.Gamma
+{
+    public sealed class Application
+    {
+        public void Use(System.Net.Http.HttpClient client) { }
+    }
+}
+
+namespace OnionFixture.Modules.Alpha.Infrastructure.Application
+{
+    public static class InfrastructureFirst
+    {
+        public static void Use(System.Net.Http.HttpClient client) { }
+    }
+}
+
+namespace OnionFixture.Modules.Application.Domain
+{
+    public static class ModuleNamedApplication
+    {
+        public static void Use(Backend.Data.AppDbContext context) { }
+    }
+}
+
+namespace OnionFixture.Modules.Alpha.Domain
+{
+    public static class PlainTypeTarget
+    {
+        public static void Use(OnionFixture.Modules.Gamma.Application target) { }
+    }
+}
+
+namespace OnionFixture.Modules.Alpha.Application
+{
+    public static class BodyOnly
+    {
+        public static object Create() => new OnionFixture.Modules.Beta.Infrastructure.Storage();
+    }
+}
