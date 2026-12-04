@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.Users;
@@ -26,103 +27,16 @@ public class PageMessageService(
 {
     private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
 
-    public async Task<PagedResult<PageConversationResponse>> FilterAsync(
+    public Task<PagedResult<PageConversationResponse>> FilterAsync(
         PageConversationFilterRequest request,
         CancellationToken ct = default)
-    {
-        var query = db.PageConversations.AsNoTracking().Where(x => !x.IsDeleted);
-        if (request.SocialChannelId.HasValue)
-            query = query.Where(x => x.SocialChannelId == request.SocialChannelId.Value);
-        if (request.InboxStatus.HasValue)
-            query = query.Where(x => x.InboxStatus == request.InboxStatus.Value);
-        if (request.UnreadOnly == true)
-        {
-            query = query.Where(x => db.PageMessages.Any(m =>
-                !m.IsDeleted
-                && m.PageConversationId == x.Id
-                && !m.IsFromPage
-                && m.SentAt != null
-                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc)));
-        }
-        if (request.OpenWindowOnly == true)
-        {
-            var cutoff = DateTime.UtcNow.Subtract(StandardReplyWindow);
-            query = query.Where(x => x.LastCustomerMessageAt >= cutoff);
-        }
-        if (!string.IsNullOrWhiteSpace(request.Keyword))
-        {
-            var keyword = request.Keyword.Trim();
-            query = query.Where(x =>
-                (x.ParticipantName != null && x.ParticipantName.Contains(keyword))
-                || x.ParticipantExternalId.Contains(keyword)
-                || (x.Snippet != null && x.Snippet.Contains(keyword)));
-        }
+        => new PageConversationQueries(new EfPageConversationReadStore(db)).FilterAsync(request, ct);
 
-        var total = await query.CountAsync(ct);
-        var index = Math.Max(1, request.Index);
-        var size = Math.Clamp(request.Size, 1, 100);
-        var entities = await query
-            .OrderByDescending(x => x.LastMessageAt ?? x.UpdatedAt ?? x.CreatedAt)
-            .Skip((index - 1) * size)
-            .Take(size)
-            .ToListAsync(ct);
+    public Task<MessageInboxSummaryResponse> SummaryAsync(CancellationToken ct = default)
+        => new PageConversationQueries(new EfPageConversationReadStore(db)).SummaryAsync(ct);
 
-        var channelIds = entities.Select(x => x.SocialChannelId).Distinct().ToList();
-        var channels = await db.SocialChannels.AsNoTracking()
-            .Where(x => channelIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, x => x.PageName, ct);
-
-        return new PagedResult<PageConversationResponse>
-        {
-            Items = entities.Select(x => ToResponse(x, channels.GetValueOrDefault(x.SocialChannelId))).ToList(),
-            Total = total,
-            Index = index,
-            Size = size
-        };
-    }
-
-    public async Task<MessageInboxSummaryResponse> SummaryAsync(CancellationToken ct = default)
-    {
-        var query = db.PageConversations.AsNoTracking().Where(x => !x.IsDeleted);
-        var cutoff = DateTime.UtcNow.Subtract(StandardReplyWindow);
-        return new MessageInboxSummaryResponse
-        {
-            Total = await query.CountAsync(ct),
-            NewCount = await query.CountAsync(x => x.InboxStatus == MessageInboxStatus.New, ct),
-            InProgress = await query.CountAsync(x => x.InboxStatus == MessageInboxStatus.InProgress, ct),
-            Unread = await query.CountAsync(x => db.PageMessages.Any(m =>
-                !m.IsDeleted
-                && m.PageConversationId == x.Id
-                && !m.IsFromPage
-                && m.SentAt != null
-                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc)), ct),
-            ReplyWindowOpen = await query.CountAsync(x => x.LastCustomerMessageAt >= cutoff, ct)
-        };
-    }
-
-    public async Task<PageConversationResponse?> GetAsync(Guid id, CancellationToken ct = default)
-    {
-        var conversation = await db.PageConversations.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
-        if (conversation is null) return null;
-
-        var channelName = await db.SocialChannels.AsNoTracking()
-            .Where(x => x.Id == conversation.SocialChannelId)
-            .Select(x => x.PageName)
-            .FirstOrDefaultAsync(ct);
-        var messages = await db.PageMessages.AsNoTracking()
-            .Where(x => x.PageConversationId == id && !x.IsDeleted)
-            .OrderBy(x => x.SentAt ?? x.CreatedAt)
-            .ToListAsync(ct);
-
-        var result = ToResponse(conversation, channelName);
-        result.UnreadCount = messages.Count(m =>
-            !m.IsFromPage
-            && m.SentAt.HasValue
-            && (conversation.LastReadAtUtc is null || m.SentAt > conversation.LastReadAtUtc));
-        result.Messages = messages.Select(ToMessageResponse).ToList();
-        return result;
-    }
+    public Task<PageConversationResponse?> GetAsync(Guid id, CancellationToken ct = default)
+        => new PageConversationQueries(new EfPageConversationReadStore(db)).GetAsync(id, ct);
 
     public async Task<SyncPageMessagesResult> SyncAsync(
         SyncPageMessagesRequest request,
@@ -342,12 +256,8 @@ public class PageMessageService(
         return (await GetAsync(id, ct))!;
     }
 
-    public async Task<PageConversationResponse> GetConversationSummaryAsync(Guid id, CancellationToken ct = default)
-    {
-        var fresh = await db.PageConversations.AsNoTracking().FirstAsync(x => x.Id == id, ct);
-        var channel = await GetChannelOrThrowAsync(fresh.SocialChannelId, ct);
-        return ToResponse(fresh, channel.PageName);
-    }
+    public Task<PageConversationResponse> GetConversationSummaryAsync(Guid id, CancellationToken ct = default)
+        => new PageConversationQueries(new EfPageConversationReadStore(db)).GetConversationSummaryAsync(id, ct);
 
     public async Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct)
     {
@@ -799,51 +709,6 @@ public class PageMessageService(
     private static bool IsReplyWindowOpen(PageConversationModel conversation)
         => conversation.LastCustomerMessageAt.HasValue
            && conversation.LastCustomerMessageAt.Value.Add(StandardReplyWindow) > DateTime.UtcNow;
-
-    private static PageConversationResponse ToResponse(PageConversationModel entity, string? channelName)
-    {
-        var closesAt = entity.LastCustomerMessageAt?.Add(StandardReplyWindow);
-        return new PageConversationResponse
-        {
-            Id = entity.Id,
-            SocialChannelId = entity.SocialChannelId,
-            ChannelName = channelName,
-            ExternalConversationId = entity.ExternalConversationId,
-            ParticipantExternalId = entity.ParticipantExternalId,
-            ParticipantName = entity.ParticipantName,
-            ParticipantAvatarUrl = entity.ParticipantAvatarUrl,
-            Snippet = entity.Snippet,
-            LastMessageAt = entity.LastMessageAt,
-            LastCustomerMessageAt = entity.LastCustomerMessageAt,
-            LastPageMessageAt = entity.LastPageMessageAt,
-            ReplyWindowClosesAt = closesAt,
-            IsReplyWindowOpen = closesAt > DateTime.UtcNow,
-            CanReply = closesAt > DateTime.UtcNow,
-            UnreadCount = entity.UnreadCount,
-            MessageCount = entity.MessageCount,
-            InboxStatus = entity.InboxStatus,
-            AssignedUserId = entity.AssignedUserId,
-            AssignedTo = entity.AssignedTo,
-            InternalNote = entity.InternalNote,
-            CreatedAt = entity.CreatedAt,
-            UpdatedAt = entity.UpdatedAt
-        };
-    }
-
-    private static PageMessageResponse ToMessageResponse(PageMessageModel entity) => new()
-    {
-        Id = entity.Id,
-        ExternalMessageId = entity.ExternalMessageId,
-        SenderExternalId = entity.SenderExternalId,
-        RecipientExternalId = entity.RecipientExternalId,
-        Text = entity.Text,
-        AttachmentsJson = entity.AttachmentsJson,
-        IsFromPage = entity.IsFromPage,
-        IsEcho = entity.IsEcho,
-        IsDelivered = entity.IsDelivered,
-        IsRead = entity.IsRead,
-        SentAt = entity.SentAt
-    };
 
     private static string? GetString(JsonElement root, string name)
         => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
