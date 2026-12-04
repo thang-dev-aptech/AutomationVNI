@@ -15,6 +15,17 @@ Dùng thư mục kết quả riêng cho mỗi lượt, tránh chạy đồng th�
 
 PCS tạo commit cho mỗi task; điều phối viên xác nhận SHA rồi chạy lại full suite và compare tuần tự trên chính commit đó. Kết quả worktree trước commit không thay thế gate trên commit. Trước khi ghi evidence, đồng bộ commit vào PCS root, reindex và xác nhận `get_index_status` nhận đúng SHA, worktree sạch. Review độc lập phải chỉ rõ cùng SHA, requirement, invariant, AC và `review_ref`; chỉ ghi evidence sau khi thực sự chạy hoặc review. Hoàn tất requirement khi compliance và close gate đã cấu hình đều pass; nếu chưa, giữ trạng thái đang làm hoặc blocked và nêu phần thiếu.
 
+### Pha 03
+
+Baseline B của ARCH-ONION-03 là commit `c40abd887066e2ab36d407fc9d9d2051f72a988f` (merge PR #17, cây code giống `c4d9e66`). Kết quả full suite tại B nằm ở [baseline.trx](arch-onion-03/baseline.trx); [rename-map.txt](arch-onion-03/rename-map.txt) rỗng. Gate trên mỗi merge commit của task và SHA cuối của pha:
+
+```sh
+dotnet test tests/Backend.Tests --no-restore --logger 'trx;LogFileName=current.trx' --results-directory <dir>
+python3 tests/tools/compare-trx.py --baseline docs/arch/arch-onion-03/baseline.trx --current <dir>/current.trx --rename-map docs/arch/arch-onion-03/rename-map.txt
+```
+
+Sau pha 03, đồ thị module còn 89 cạnh và `ModuleCycleRules.Baseline` còn 23 chu trình (bỏ `PageMessage→Crm`, `SocialComment→Crm` và ba chu trình đi qua hai cạnh đó).
+
 ## Tổ chức module
 
 Ví dụ cấu trúc namespace khi chuyển một module:
