@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Backend.Data;
-using Backend.Modules.Crm.Customers;
+using Backend.Modules.SocialComment.Application;
 using Backend.Modules.Post;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -24,7 +24,7 @@ public class SocialCommentService(
     IEnumerable<ISocialCommentProvider> providers,
     IUserContext userContext,
     UsersService usersService,
-    CrmCustomerService customerService,
+    ICommentAuthorLinkPort authorLink,
     IOptions<MetaOAuthOptions> metaOptions,
     IOptions<ThreadsOAuthOptions> threadsOptions,
     IOptions<SocialPublishOptions> publishOptions,
@@ -405,19 +405,9 @@ public class SocialCommentService(
 
         if (!dto.IsFromPage && !string.IsNullOrWhiteSpace(dto.AuthorExternalId))
         {
-            var customerId = await customerService.EnsureLinkedAsync(
-                channel.Platform,
-                channel.Id,
-                dto.AuthorExternalId,
-                dto.AuthorName,
-                CrmIdentitySource.Comment,
-                avatarUrl: null,
-                ct);
-            if (isNew)
-            {
-                await customerService.SuggestPhonesFromTextAsync(
-                    customerId, dto.Message, sourceCommentId: entity.Id, ct: ct);
-            }
+            await authorLink.LinkAuthorAsync(
+                channel.Platform, channel.Id, dto.AuthorExternalId, dto.AuthorName,
+                dto.Message, entity.Id, isNew, ct);
         }
 
         return entity;

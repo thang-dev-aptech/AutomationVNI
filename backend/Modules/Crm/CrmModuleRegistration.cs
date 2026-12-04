@@ -2,6 +2,7 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
@@ -46,6 +47,7 @@ public static class CrmModuleRegistration
 
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddCrmMessagingAdapters();
         services.AddScoped<CrmAutoAssignService>();
         services.AddScoped<CrmTagService>();
         services.AddScoped<CrmInboxService>();

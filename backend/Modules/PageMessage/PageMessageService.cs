@@ -1,7 +1,5 @@
 using System.Text.Json;
 using Backend.Data;
-using Backend.Modules.Crm.Assignment;
-using Backend.Modules.Crm.Customers;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -20,8 +18,8 @@ public class PageMessageService(
     FacebookPageMessagingProvider provider,
     IUserContext userContext,
     UsersService usersService,
-    CrmAutoAssignService autoAssignService,
-    CrmCustomerService customerService,
+    IConversationAssignmentPort autoAssignService,
+    IConversationCustomerLinkPort customerLink,
     IOptions<SocialPublishOptions> publishOptions,
     ILogger<PageMessageService> logger,
     MessagingGatewayResolver resolver)
@@ -661,12 +659,11 @@ public class PageMessageService(
         if (string.IsNullOrWhiteSpace(conversation.ParticipantExternalId))
             return Guid.Empty;
 
-        return await customerService.EnsureLinkedAsync(
+        return await customerLink.LinkParticipantAsync(
             channel.Platform,
             channel.Id,
             conversation.ParticipantExternalId,
             conversation.ParticipantName,
-            CrmIdentitySource.Message,
             conversation.ParticipantAvatarUrl,
             ct);
     }
@@ -728,8 +725,7 @@ public class PageMessageService(
             var customerId = await LinkConversationCustomerAsync(channel, conversation, ct);
             if (customerId != Guid.Empty)
             {
-                await customerService.SuggestPhonesFromTextAsync(
-                    customerId, dto.Text, sourceMessageId: message.Id, ct: ct);
+                await customerLink.SuggestPhonesFromMessageAsync(customerId, dto.Text, message.Id, ct);
             }
         }
 
