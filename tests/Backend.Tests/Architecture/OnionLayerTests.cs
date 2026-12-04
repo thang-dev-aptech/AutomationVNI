@@ -1,4 +1,5 @@
 using Mono.Cecil;
+using Mono.Cecil.Cil;
 using System.Reflection;
 using Backend.Modules.Crm.Opportunities.Domain;
 using Fixture.Modules;
@@ -214,6 +215,81 @@ public sealed class OnionLayerTests
             Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, module.TypeSystem.Object);
         module.Types.Add(control);
         Assert.DoesNotContain("Root.Modules.Crm.Customer", ArchRules.TypeReferences(control).Keys);
+    }
+
+    [Theory]
+    [InlineData("Castclass")]
+    [InlineData("Ldtoken")]
+    [InlineData("CalledMethodReturn")]
+    [InlineData("CalledMethodParameter")]
+    [InlineData("AccessedFieldType")]
+    [InlineData("NestedGenericArgument")]
+    public void OperandAndNestedGenericKinds_AreCollectedInIsolation(string kind)
+    {
+        using var module = ModuleDefinition.CreateModule("probe", ModuleKind.Dll);
+        var source = CreateSource("Isolated", "Root.Modules.Crm");
+        var control = CreateSource("Control", "Root.Modules.Crmish");
+
+        Assert.Contains("Root.Modules.Crm.Customer", ArchRules.TypeReferences(source).Keys);
+        var controlNames = ArchRules.TypeReferences(control).Keys;
+        Assert.DoesNotContain("Root.Modules.Crm.Customer", controlNames);
+        Assert.Contains("Root.Modules.Crmish.Customer", controlNames);
+
+        TypeDefinition CreateSource(string name, string targetNamespace)
+        {
+            var target = new TypeReference(targetNamespace, "Customer", module, null);
+            var sourceType = new TypeDefinition("Root.Modules.PageMessage.Application", name,
+                Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, module.TypeSystem.Object);
+            module.Types.Add(sourceType);
+
+            if (kind == "NestedGenericArgument")
+            {
+                var box = new TypeReference("Root.Modules.Shared", "Box`1", module, null);
+                var inner = new GenericInstanceType(box);
+                inner.GenericArguments.Add(target);
+                var outer = new GenericInstanceType(box);
+                outer.GenericArguments.Add(inner);
+                sourceType.Fields.Add(new FieldDefinition("Value", Mono.Cecil.FieldAttributes.Public, outer));
+                return sourceType;
+            }
+
+            var helper = new TypeReference("Root.Modules.Shared", "Helper", module, null);
+            var method = new MethodDefinition("Use",
+                Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+            sourceType.Methods.Add(method);
+            var il = method.Body.GetILProcessor();
+            switch (kind)
+            {
+                case "Castclass":
+                    il.Emit(OpCodes.Ldnull);
+                    il.Emit(OpCodes.Castclass, target);
+                    il.Emit(OpCodes.Pop);
+                    break;
+                case "Ldtoken":
+                    il.Emit(OpCodes.Ldtoken, target);
+                    il.Emit(OpCodes.Pop);
+                    break;
+                case "CalledMethodReturn":
+                    il.Emit(OpCodes.Call, new MethodReference("Get", target, helper));
+                    il.Emit(OpCodes.Pop);
+                    break;
+                case "CalledMethodParameter":
+                    var called = new MethodReference("Set", module.TypeSystem.Void, helper);
+                    called.Parameters.Add(new ParameterDefinition(target));
+                    il.Emit(OpCodes.Ldnull);
+                    il.Emit(OpCodes.Call, called);
+                    break;
+                case "AccessedFieldType":
+                    il.Emit(OpCodes.Ldsfld, new FieldReference("Value", target, helper));
+                    il.Emit(OpCodes.Pop);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
+            }
+
+            il.Emit(OpCodes.Ret);
+            return sourceType;
+        }
     }
 
     [Fact]
