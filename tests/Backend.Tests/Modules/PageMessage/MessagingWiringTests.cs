@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Application;
@@ -300,6 +301,7 @@ public sealed class MessagingWiringTests : IAsyncDisposable
         services.AddScoped<UsersService>();
         services.AddScoped<CrmAutoAssignService>();
         services.AddScoped<CrmCustomerService>();
+        services.AddCrmMessagingAdapters();
         services.AddSingleton(Options.Create(new SocialPublishOptions
         {
             Facebook = new FacebookPublishOptions

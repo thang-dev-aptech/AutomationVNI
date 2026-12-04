@@ -5,6 +5,7 @@ using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
@@ -78,6 +79,7 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
         var handler = _http;
         services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
         services.AddSingleton(Options.Create(new CrmMockMessagingOptions { Enabled = mockEnabled, AutoReply = true, ReplyDelaySeconds = 0 }));
+        services.AddCrmMessagingAdapters();
         services.AddCrmMockMessagingCore();
         return services.BuildServiceProvider();
     }

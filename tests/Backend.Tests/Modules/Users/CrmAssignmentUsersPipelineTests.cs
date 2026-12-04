@@ -11,6 +11,7 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
 using Backend.Modules.Crm.Assignment;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Users;
 using Backend.Shared;
 using Backend.Shared.PageMessage;
@@ -88,6 +89,7 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerService>();
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();
                     services.AddScoped<SocialCommentService>();
                     services.AddSingleton<Backend.Shared.SocialComment.ISocialCommentProvider, StubFacebookCommentProvider>();
