@@ -1,6 +1,6 @@
-using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel.Enums;
@@ -22,42 +22,20 @@ public class CrmInboxService(
 {
     private readonly IInboxSourceRegistry _sources = sourceRegistry ?? new DefaultInboxSourceRegistry();
 
-    private static readonly TimeSpan MessageReplyWindow = TimeSpan.FromHours(24);
-
     public async Task<PagedResult<CrmInboxListItemResponse>> FilterAsync(
         CrmInboxFilterRequest request,
         CancellationToken ct = default)
     {
-        var index = Math.Max(1, request.Index);
-        var size = Math.Clamp(request.Size, 1, 100);
-        var keyword = string.IsNullOrWhiteSpace(request.Keyword) ? null : request.Keyword.Trim();
-        var mineId = userContext.GetCurrentUserId();
-
-        Guid? assignedFilter = request.AssignedUserId;
-        if (request.AssignedMine == true)
-            assignedFilter = mineId;
-
-        InboxSource? source = null;
-        if (!string.IsNullOrWhiteSpace(request.Source))
-        {
-            source = _sources.Find(request.Source)
-                ?? throw new ArgumentException($"Nguồn hộp thư không hợp lệ: {request.Source}");
-        }
-
-        // Source ∩ Kind: nguồn quyết định (platform, loại item); Kind cũ giữ nguyên và lấy giao.
-        var wantMessages = request.Kind is null or CrmInboxItemKind.Message
-                           && (source is null || source.IncludesMessages);
-        var wantComments = request.Kind is null or CrmInboxItemKind.Comment
-                           && (source is null || source.IncludesComments);
+        var filter = CrmInboxQueries.Normalize(request, userContext, _sources);
 
         // Bộ lọc giữ nguyên dạng IQueryable, hai loại cùng chiếu về một shape scalar (Kind/Id/SortAt)
         // rồi UNION ALL: đếm, sắp xếp và cắt trang đều chạy trong SQLite trước khi hydrate.
         IQueryable<InboxKeyRow>? keys = null;
-        if (wantMessages)
-            keys = MessageKeysQuery(request, assignedFilter, keyword, source);
-        if (wantComments)
+        if (filter.IncludeMessages)
+            keys = MessageKeysQuery(request, filter.AssignedUserId, filter.Keyword, filter.Source);
+        if (filter.IncludeComments)
         {
-            var commentKeys = CommentKeysQuery(request, assignedFilter, keyword, source);
+            var commentKeys = CommentKeysQuery(request, filter.AssignedUserId, filter.Keyword, filter.Source);
             keys = keys is null ? commentKeys : keys.Concat(commentKeys);
         }
 
@@ -73,7 +51,7 @@ public class CrmInboxService(
             total = await keys.CountAsync(ct);
 
             // Offset tính bằng long (index lớn không tràn int); quá Total → trang rỗng, không truy vấn khóa.
-            var offset = (long)(index - 1) * size;
+            var offset = (long)(filter.Index - 1) * filter.Size;
             if (offset < total)
             {
                 var rows = await keys
@@ -81,7 +59,7 @@ public class CrmInboxService(
                     .ThenByDescending(x => x.Id)
                     .ThenBy(x => x.Kind)
                     .Skip((int)offset)
-                    .Take(size)
+                    .Take(filter.Size)
                     .ToListAsync(ct);
                 pageKeys = rows
                     .Select(x => new InboxKey((CrmInboxItemKind)x.Kind, x.Id, x.SortAt))
@@ -95,8 +73,8 @@ public class CrmInboxService(
         {
             Items = items,
             Total = total,
-            Index = index,
-            Size = size
+            Index = filter.Index,
+            Size = filter.Size
         };
     }
 
@@ -262,7 +240,7 @@ public class CrmInboxService(
             .ToListAsync(ct);
 
         var now = DateTime.UtcNow;
-        var closesAt = conversation.LastCustomerMessageAt?.Add(MessageReplyWindow);
+        var closesAt = conversation.LastCustomerMessageAt?.Add(CrmInboxQueries.MessageReplyWindow);
         var firstAt = messages.Count > 0
             ? messages.Min(m => m.SentAt ?? m.CreatedAt)
             : conversation.CreatedAt;
@@ -292,7 +270,7 @@ public class CrmInboxService(
                 AssignedTo = conversation.AssignedTo,
                 InboxStatus = (int)conversation.InboxStatus
             },
-            Media = ExtractMedia(messages.Select(m => (m.AttachmentsJson, m.SentAt ?? m.CreatedAt)), max: 30)
+            Media = CrmInboxQueries.ExtractMedia(messages.Select(m => (m.AttachmentsJson, m.SentAt ?? m.CreatedAt)), max: 30)
         };
 
         await AttachCustomerAsync(panel, platform, conversation.SocialChannelId, externalId, ct);
@@ -328,7 +306,7 @@ public class CrmInboxService(
             .Select(x => new { x.Id, x.ParentCommentId, x.CommentedAt, x.CreatedAt })
             .ToListAsync(ct);
 
-        var threadIds = CollectThreadIds(root.Id, onPost.Select(x => (x.Id, x.ParentCommentId)));
+        var threadIds = CrmInboxQueries.CollectThreadIds(root.Id, onPost.Select(x => (x.Id, x.ParentCommentId)));
         var threadTimes = onPost
             .Where(x => threadIds.Contains(x.Id))
             .Select(x => x.CommentedAt ?? x.CreatedAt)
@@ -449,139 +427,6 @@ public class CrmInboxService(
         panel.Activities = timeline.Take(20).ToList();
     }
 
-    private static HashSet<Guid> CollectThreadIds(
-        Guid rootId,
-        IEnumerable<(Guid Id, Guid? ParentCommentId)> rows)
-    {
-        var byParent = rows
-            .Where(x => x.ParentCommentId.HasValue)
-            .GroupBy(x => x.ParentCommentId!.Value)
-            .ToDictionary(g => g.Key, g => g.Select(x => x.Id).ToList());
-
-        var result = new HashSet<Guid> { rootId };
-        var queue = new Queue<Guid>();
-        queue.Enqueue(rootId);
-        while (queue.Count > 0)
-        {
-            var current = queue.Dequeue();
-            if (!byParent.TryGetValue(current, out var kids)) continue;
-            foreach (var kid in kids)
-            {
-                if (result.Add(kid))
-                    queue.Enqueue(kid);
-            }
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Parse AttachmentsJson Facebook Graph (data[].image_data/file_url/video_data/mime_type).
-    /// </summary>
-    private static List<CrmInboxMediaItemResponse> ExtractMedia(
-        IEnumerable<(string? AttachmentsJson, DateTime SentAt)> messages,
-        int max)
-    {
-        var media = new List<CrmInboxMediaItemResponse>();
-        foreach (var (json, sentAt) in messages)
-        {
-            if (media.Count >= max) break;
-            if (string.IsNullOrWhiteSpace(json)) continue;
-
-            try
-            {
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-                var items = root.ValueKind == JsonValueKind.Object
-                            && root.TryGetProperty("data", out var data)
-                    ? data
-                    : root.ValueKind == JsonValueKind.Array
-                        ? root
-                        : default;
-                if (items.ValueKind != JsonValueKind.Array) continue;
-
-                foreach (var item in items.EnumerateArray())
-                {
-                    if (media.Count >= max) break;
-                    var url = GetAttachmentUrl(item);
-                    if (string.IsNullOrWhiteSpace(url)) continue;
-                    var type = GetAttachmentType(item, url);
-                    if (type is not ("image" or "video")) continue;
-                    media.Add(new CrmInboxMediaItemResponse
-                    {
-                        Url = url,
-                        Type = type,
-                        SentAt = sentAt
-                    });
-                }
-            }
-            catch (JsonException)
-            {
-                // Bỏ qua JSON lỗi — không crash panel.
-            }
-        }
-
-        return media;
-    }
-
-    private static string? GetAttachmentUrl(JsonElement item)
-    {
-        if (item.TryGetProperty("image_data", out var imageData)
-            && imageData.TryGetProperty("url", out var imageUrl)
-            && imageUrl.ValueKind == JsonValueKind.String)
-            return imageUrl.GetString();
-
-        if (item.TryGetProperty("video_data", out var videoData)
-            && videoData.TryGetProperty("url", out var videoUrl)
-            && videoUrl.ValueKind == JsonValueKind.String)
-            return videoUrl.GetString();
-
-        if (item.TryGetProperty("file_url", out var fileUrl)
-            && fileUrl.ValueKind == JsonValueKind.String)
-            return fileUrl.GetString();
-
-        if (item.TryGetProperty("payload", out var payload)
-            && payload.TryGetProperty("url", out var payloadUrl)
-            && payloadUrl.ValueKind == JsonValueKind.String)
-            return payloadUrl.GetString();
-
-        if (item.TryGetProperty("url", out var url)
-            && url.ValueKind == JsonValueKind.String)
-            return url.GetString();
-
-        return null;
-    }
-
-    private static string GetAttachmentType(JsonElement item, string url)
-    {
-        if (item.TryGetProperty("type", out var typeEl)
-            && typeEl.ValueKind == JsonValueKind.String)
-        {
-            var t = typeEl.GetString()?.Trim().ToLowerInvariant();
-            if (t is "image" or "video") return t;
-            if (t?.Contains("image", StringComparison.Ordinal) == true) return "image";
-            if (t?.Contains("video", StringComparison.Ordinal) == true) return "video";
-        }
-
-        if (item.TryGetProperty("mime_type", out var mimeEl)
-            && mimeEl.ValueKind == JsonValueKind.String)
-        {
-            var mime = mimeEl.GetString()?.ToLowerInvariant() ?? "";
-            if (mime.StartsWith("image/", StringComparison.Ordinal)) return "image";
-            if (mime.StartsWith("video/", StringComparison.Ordinal)) return "video";
-        }
-
-        if (item.TryGetProperty("image_data", out _)) return "image";
-        if (item.TryGetProperty("video_data", out _)) return "video";
-
-        var lower = url.ToLowerInvariant();
-        if (lower.Contains(".mp4", StringComparison.Ordinal)
-            || lower.Contains(".mov", StringComparison.Ordinal)
-            || lower.Contains("video", StringComparison.Ordinal))
-            return "video";
-        return "image";
-    }
-
     /// <summary>Khóa hội thoại tin nhắn khớp bộ lọc, chiếu về shape chung (Kind/Id/SortAt), chưa materialize.</summary>
     private IQueryable<InboxKeyRow> MessageKeysQuery(
         CrmInboxFilterRequest request,
@@ -647,7 +492,7 @@ public class CrmInboxService(
         {
             // Từ khóa là SĐT di động VN hợp lệ: thêm nhánh khớp chính xác PhoneE164 đã xác nhận
             // qua identity (Platform theo kênh, Page, ExternalId đã trim như customer panel).
-            var phoneE164 = TryGetKeywordPhone(keyword);
+            var phoneE164 = CrmInboxQueries.TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.ParticipantName != null && x.ParticipantName.Contains(keyword))
                 || x.ParticipantExternalId.Contains(keyword)
@@ -766,7 +611,7 @@ public class CrmInboxService(
 
         if (keyword is not null)
         {
-            var phoneE164 = TryGetKeywordPhone(keyword);
+            var phoneE164 = CrmInboxQueries.TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.Message != null && x.Message.Contains(keyword))
                 || (x.AuthorName != null && x.AuthorName.Contains(keyword))
@@ -785,21 +630,6 @@ public class CrmInboxService(
         }
 
         return query;
-    }
-
-    /// <summary>
-    /// Từ khóa chỉ gồm chữ số/khoảng trắng/dấu phân tách và là SĐT di động VN hợp lệ → E.164.
-    /// Từ khóa có chữ ("abc 0912…") vẫn chỉ tìm theo văn bản.
-    /// </summary>
-    private static string? TryGetKeywordPhone(string keyword)
-    {
-        foreach (var ch in keyword)
-        {
-            if (!char.IsDigit(ch) && ch is not (' ' or '+' or '.' or '-' or '(' or ')'))
-                return null;
-        }
-
-        return VietnamesePhoneNormalizer.TryNormalize(keyword);
     }
 
     private async Task<List<CrmInboxListItemResponse>> HydrateAsync(
@@ -854,61 +684,8 @@ public class CrmInboxService(
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();
 
-        var now = DateTime.UtcNow;
-        var result = new List<CrmInboxListItemResponse>(pageKeys.Count);
-        foreach (var key in pageKeys)
-        {
-            if (key.Kind == CrmInboxItemKind.Message
-                && messages.TryGetValue(key.Id, out var msg))
-            {
-                var closesAt = msg.LastCustomerMessageAt?.Add(MessageReplyWindow);
-                result.Add(new CrmInboxListItemResponse
-                {
-                    Kind = CrmInboxItemKind.Message,
-                    Id = msg.Id,
-                    SocialChannelId = msg.SocialChannelId,
-                    ChannelName = channels.GetValueOrDefault(msg.SocialChannelId),
-                    Platform = platforms.GetValueOrDefault(msg.SocialChannelId),
-                    DisplayName = msg.ParticipantName,
-                    Snippet = msg.Snippet,
-                    LastCustomerActivityAt = msg.LastCustomerMessageAt ?? msg.LastMessageAt,
-                    Status = (int)msg.InboxStatus,
-                    AssignedUserId = msg.AssignedUserId,
-                    AssignedTo = msg.AssignedTo,
-                    UnreadCount = messageUnread.GetValueOrDefault(msg.Id),
-                    CanReply = closesAt > now,
-                    ReplyWindowClosesAt = closesAt,
-                    HasPendingScheduled = pendingScheduled.Contains(msg.Id),
-                    Tags = allTags.GetValueOrDefault((CrmTagTargetType.PageConversation, msg.Id)) ?? []
-                });
-            }
-            else if (key.Kind == CrmInboxItemKind.Comment
-                     && comments.TryGetValue(key.Id, out var cmt))
-            {
-                result.Add(new CrmInboxListItemResponse
-                {
-                    Kind = CrmInboxItemKind.Comment,
-                    Id = cmt.Id,
-                    SocialChannelId = cmt.SocialChannelId,
-                    ChannelName = channels.GetValueOrDefault(cmt.SocialChannelId),
-                    Platform = platforms.GetValueOrDefault(cmt.SocialChannelId),
-                    DisplayName = cmt.AuthorName ?? cmt.AuthorUsername,
-                    Snippet = cmt.Message,
-                    // Cùng mốc với sort/lọc ngày (key.SortAt), không dùng riêng CommentedAt của root.
-                    LastCustomerActivityAt = key.SortAt,
-                    Status = (int)cmt.InboxStatus,
-                    AssignedUserId = cmt.AssignedUserId,
-                    AssignedTo = cmt.AssignedTo,
-                    UnreadCount = commentUnread.GetValueOrDefault(cmt.Id),
-                    // Bình luận trả lời qua SocialComment (không khoá cửa sổ Messenger 24h).
-                    CanReply = true,
-                    ReplyWindowClosesAt = null,
-                    Tags = allTags.GetValueOrDefault((CrmTagTargetType.SocialComment, cmt.Id)) ?? []
-                });
-            }
-        }
-
-        return result;
+        return CrmInboxQueries.BuildListItems(
+            pageKeys, messages, comments, channels, platforms, allTags, messageUnread, commentUnread, pendingScheduled);
     }
 
     private async Task<Dictionary<Guid, int>> CountMessageUnreadAsync(
@@ -1027,8 +804,6 @@ public class CrmInboxService(
 
         return result;
     }
-
-    private sealed record InboxKey(CrmInboxItemKind Kind, Guid Id, DateTime SortAt);
 
     /// <summary>Shape scalar chung của hai loại để EF dịch UNION ALL / ORDER BY / LIMIT trong SQL.</summary>
     private sealed class InboxKeyRow
