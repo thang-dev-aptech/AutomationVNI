@@ -4,6 +4,7 @@ using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment.Application;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Backend.Modules.Crm.Integration;
 
@@ -12,9 +13,7 @@ public sealed class CrmConversationAssignmentAdapter(CrmAutoAssignService servic
     private readonly CrmAutoAssignService _service = service;
 
     public Task<bool> TryAssignNewConversationAsync(Guid conversationId, CancellationToken ct)
-    {
-        throw new System.NotImplementedException();
-    }
+        => _service.TryAssignNewConversationAsync(conversationId, ct);
 }
 
 public sealed class CrmConversationCustomerLinkAdapter(CrmCustomerService customers) : IConversationCustomerLinkPort
@@ -22,23 +21,22 @@ public sealed class CrmConversationCustomerLinkAdapter(CrmCustomerService custom
     private readonly CrmCustomerService _customers = customers;
 
     public Task<Guid> LinkParticipantAsync(SocialPlatform platform, Guid socialChannelId, string participantExternalId, string? participantName, string? avatarUrl, CancellationToken ct)
-    {
-        throw new System.NotImplementedException();
-    }
+        => _customers.EnsureLinkedAsync(platform, socialChannelId, participantExternalId, participantName, CrmIdentitySource.Message, avatarUrl, ct);
 
     public Task SuggestPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId, CancellationToken ct)
-    {
-        throw new System.NotImplementedException();
-    }
+        => _customers.SuggestPhonesFromTextAsync(customerId, messageText, sourceMessageId: messageId, ct: ct);
 }
 
 public sealed class CrmCommentAuthorLinkAdapter(CrmCustomerService customers) : ICommentAuthorLinkPort
 {
     private readonly CrmCustomerService _customers = customers;
 
-    public Task LinkAuthorAsync(SocialPlatform platform, Guid socialChannelId, string authorExternalId, string? authorName, string? commentText, Guid commentId, bool isNewComment, CancellationToken ct)
+    public async Task LinkAuthorAsync(SocialPlatform platform, Guid socialChannelId, string authorExternalId, string? authorName, string? commentText, Guid commentId, bool isNewComment, CancellationToken ct)
     {
-        throw new System.NotImplementedException();
+        var customerId = await _customers.EnsureLinkedAsync(
+            platform, socialChannelId, authorExternalId, authorName, CrmIdentitySource.Comment, avatarUrl: null, ct: ct);
+        if (isNewComment)
+            await _customers.SuggestPhonesFromTextAsync(customerId, commentText, sourceCommentId: commentId, ct: ct);
     }
 }
 
@@ -46,6 +44,9 @@ public static class CrmMessagingAdapterRegistration
 {
     public static IServiceCollection AddCrmMessagingAdapters(this IServiceCollection services)
     {
-        throw new System.NotImplementedException();
+        services.TryAddScoped<IConversationAssignmentPort, CrmConversationAssignmentAdapter>();
+        services.TryAddScoped<IConversationCustomerLinkPort, CrmConversationCustomerLinkAdapter>();
+        services.TryAddScoped<ICommentAuthorLinkPort, CrmCommentAuthorLinkAdapter>();
+        return services;
     }
 }
