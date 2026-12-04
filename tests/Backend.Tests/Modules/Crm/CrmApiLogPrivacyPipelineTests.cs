@@ -95,6 +95,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddScoped<SocialCommentService>();
