@@ -223,6 +223,9 @@ public sealed class OnionLayerTests
     [InlineData("CalledMethodReturn")]
     [InlineData("CalledMethodParameter")]
     [InlineData("AccessedFieldType")]
+    [InlineData("AccessedFieldDeclaringType")]
+    [InlineData("OwnMethodReturnType")]
+    [InlineData("AttributeType")]
     [InlineData("NestedGenericArgument")]
     public void OperandAndNestedGenericKinds_AreCollectedInIsolation(string kind)
     {
@@ -241,6 +244,13 @@ public sealed class OnionLayerTests
             var sourceType = new TypeDefinition("Root.Modules.PageMessage.Application", name,
                 Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class, module.TypeSystem.Object);
             module.Types.Add(sourceType);
+
+            if (kind == "AttributeType")
+            {
+                var constructor = new MethodReference(".ctor", module.TypeSystem.Void, target) { HasThis = true };
+                sourceType.CustomAttributes.Add(new CustomAttribute(constructor));
+                return sourceType;
+            }
 
             if (kind == "NestedGenericArgument")
             {
@@ -282,6 +292,14 @@ public sealed class OnionLayerTests
                 case "AccessedFieldType":
                     il.Emit(OpCodes.Ldsfld, new FieldReference("Value", target, helper));
                     il.Emit(OpCodes.Pop);
+                    break;
+                case "AccessedFieldDeclaringType":
+                    il.Emit(OpCodes.Ldsfld, new FieldReference("Value", module.TypeSystem.Int32, target));
+                    il.Emit(OpCodes.Pop);
+                    break;
+                case "OwnMethodReturnType":
+                    method.ReturnType = target;
+                    il.Emit(OpCodes.Ldnull);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
