@@ -25,8 +25,6 @@ public class PageMessageService(
     ILogger<PageMessageService> logger,
     MessagingGatewayResolver resolver)
 {
-    private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
-
     public Task<PagedResult<PageConversationResponse>> FilterAsync(
         PageConversationFilterRequest request,
         CancellationToken ct = default)
@@ -129,6 +127,8 @@ public class PageMessageService(
         return (conversationCount, messageCount);
     }
 
+    private PageConversationCommands Commands => new(new EfPageConversationStore(db, userContext, usersService), resolver, new EchoRecorder(this, db));
+
     public async Task<PageConversationResponse> SendAsync(
         Guid conversationId,
         SendPageMessageRequest request,
@@ -140,121 +140,23 @@ public class PageMessageService(
         Guid conversationId,
         SendPageMessageRequest request,
         CancellationToken ct = default)
-    {
-        var conversation = await GetConversationOrThrowAsync(conversationId, ct);
-        var channel = await GetChannelOrThrowAsync(conversation.SocialChannelId, ct);
-        if (string.IsNullOrWhiteSpace(request.Text))
-            throw new ArgumentException("Nội dung tin nhắn không được để trống");
-
-        if (!IsReplyWindowOpen(conversation))
-        {
-            // CRM t1: không HUMAN_AGENT — khoá gửi ngoài 24h, không gọi Graph.
-            throw new ReplyWindowClosedException(
-                "Cửa sổ gửi tin 24 giờ đã đóng (kể từ tin cuối của khách). " +
-                "Không dùng thẻ HUMAN_AGENT — hãy chờ khách nhắn lại hoặc dùng Private Reply từ bình luận.");
-        }
-
-        var sendResult = await resolver.Resolve(channel).SendTextAsync(
-            conversation.Id,
-            channel,
-            conversation.ParticipantExternalId,
-            request.Text,
-            ct);
-
-        await AddActionLogAsync(
-            conversation.Id,
-            MessageActionType.Reply,
-            request.Text.Trim(),
-            sendResult.Success,
-            sendResult.ErrorMessage,
-            sendResult.MessageId,
-            ct);
-
-        if (!sendResult.Success)
-            throw new InvalidOperationException(sendResult.ErrorMessage ?? "Gửi tin nhắn thất bại");
-
-        if (!string.IsNullOrWhiteSpace(sendResult.MessageId))
-        {
-            await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
-            {
-                ExternalMessageId = sendResult.MessageId,
-                SenderExternalId = channel.ExternalPageId,
-                RecipientExternalId = conversation.ParticipantExternalId,
-                Text = request.Text.Trim(),
-                SentAt = DateTime.UtcNow,
-                IsEcho = true
-            }, ct);
-        }
-
-        conversation.Snippet = request.Text.Trim();
-        conversation.LastMessageAt = DateTime.UtcNow;
-        conversation.LastPageMessageAt = DateTime.UtcNow;
-        conversation.InboxStatus = MessageInboxStatus.Replied;
-        conversation.LastReadAtUtc = DateTime.UtcNow;
-        conversation.UnreadCount = 0;
-        conversation.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        var sentMessageId = string.IsNullOrWhiteSpace(sendResult.MessageId) ? null : sendResult.MessageId;
-        return ((await GetAsync(conversation.Id, ct))!, sentMessageId);
-    }
+        => await Commands.SendWithMessageIdAsync(conversationId, request, ct);
 
     public async Task<PageConversationResponse> SetStatusAsync(
         Guid id,
         MessageInboxStatus status,
         CancellationToken ct)
-    {
-        var conversation = await GetConversationOrThrowAsync(id, ct);
-        conversation.InboxStatus = status;
-        conversation.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        await AddActionLogAsync(id, MessageActionType.SetStatus, status.ToString(), true, null, null, ct);
-        return (await GetAsync(id, ct))!;
-    }
+        => await Commands.SetStatusAsync(id, status, ct);
 
     public async Task<PageConversationResponse> AssignAsync(
         Guid id,
         Guid? assignedUserId,
         string? assignedTo,
         CancellationToken ct)
-    {
-        var conversation = await GetConversationOrThrowAsync(id, ct);
-        await ApplyAssigneeAsync(conversation, assignedUserId, assignedTo, ct);
-        if (conversation.InboxStatus == MessageInboxStatus.New)
-            conversation.InboxStatus = MessageInboxStatus.InProgress;
-        conversation.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        await AddActionLogAsync(id, MessageActionType.Assign, conversation.AssignedTo, true, null, null, ct);
-        return (await GetAsync(id, ct))!;
-    }
-
-    private async Task ApplyAssigneeAsync(
-        PageConversationModel conversation,
-        Guid? assignedUserId,
-        string? assignedTo,
-        CancellationToken ct)
-    {
-        if (assignedUserId.HasValue)
-        {
-            var user = await usersService.FindActiveByIdAsync(assignedUserId.Value, ct)
-                ?? throw new InvalidOperationException("Người dùng không tồn tại hoặc đã bị khoá");
-            conversation.AssignedUserId = user.Id;
-            conversation.AssignedTo = UsersService.ResolveDisplayName(user);
-            return;
-        }
-
-        conversation.AssignedUserId = null;
-        conversation.AssignedTo = string.IsNullOrWhiteSpace(assignedTo) ? null : assignedTo.Trim();
-    }
+        => await Commands.AssignAsync(id, assignedUserId, assignedTo, ct);
 
     public async Task<PageConversationResponse> NoteAsync(Guid id, string? note, CancellationToken ct)
-    {
-        var conversation = await GetConversationOrThrowAsync(id, ct);
-        conversation.InternalNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
-        conversation.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        await AddActionLogAsync(id, MessageActionType.AddNote, conversation.InternalNote, true, null, null, ct);
-        return (await GetAsync(id, ct))!;
-    }
+        => await Commands.NoteAsync(id, note, ct);
 
     public Task<PageConversationResponse> GetConversationSummaryAsync(Guid id, CancellationToken ct = default)
         => new PageConversationQueries(new EfPageConversationReadStore(db)).GetConversationSummaryAsync(id, ct);
@@ -673,31 +575,6 @@ public class PageMessageService(
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task AddActionLogAsync(
-        Guid conversationId,
-        MessageActionType action,
-        string? payload,
-        bool success,
-        string? error,
-        string? externalResultId,
-        CancellationToken ct)
-    {
-        db.MessageActionLogs.Add(new MessageActionLogModel
-        {
-            Id = Guid.NewGuid(),
-            PageConversationId = conversationId,
-            ActionType = action,
-            ActorUserId = userContext.GetCurrentUserId(),
-            ActorUserName = userContext.GetCurrentUserName(),
-            PayloadJson = payload,
-            Success = success,
-            ErrorMessage = error,
-            ExternalResultId = externalResultId,
-            CreatedAt = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync(ct);
-    }
-
     public async Task<PageConversationModel> GetConversationOrThrowAsync(Guid id, CancellationToken ct)
         => await db.PageConversations.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
            ?? throw new KeyNotFoundException("Hội thoại không tồn tại");
@@ -705,10 +582,6 @@ public class PageMessageService(
     public async Task<SocialChannelModel> GetChannelOrThrowAsync(Guid id, CancellationToken ct)
         => await db.SocialChannels.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
            ?? throw new KeyNotFoundException("Facebook Page không tồn tại");
-
-    private static bool IsReplyWindowOpen(PageConversationModel conversation)
-        => conversation.LastCustomerMessageAt.HasValue
-           && conversation.LastCustomerMessageAt.Value.Add(StandardReplyWindow) > DateTime.UtcNow;
 
     private static string? GetString(JsonElement root, string name)
         => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
@@ -729,4 +602,31 @@ public class PageMessageService(
         => root.TryGetProperty(name, out var value) && value.TryGetInt64(out var raw)
             ? DateTimeOffset.FromUnixTimeMilliseconds(raw).UtcDateTime
             : null;
+    private sealed class EchoRecorder(PageMessageService service, AppDbContext db) : IPageMessageEchoRecorder
+    {
+        public async Task<PageConversationResponse> RecordAsync(
+            SocialChannelModel channel,
+            PageConversationModel conversation,
+            string? messageId,
+            string text,
+            Action updateConversation,
+            CancellationToken ct)
+        {
+            if (!string.IsNullOrWhiteSpace(messageId))
+            {
+                await service.UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
+                {
+                    ExternalMessageId = messageId,
+                    SenderExternalId = channel.ExternalPageId,
+                    RecipientExternalId = conversation.ParticipantExternalId,
+                    Text = text,
+                    SentAt = DateTime.UtcNow,
+                    IsEcho = true
+                }, ct);
+            }
+            updateConversation();
+            await db.SaveChangesAsync(ct);
+            return (await service.GetAsync(conversation.Id, ct))!;
+        }
+    }
 }
