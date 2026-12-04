@@ -9,6 +9,7 @@ using Backend.Modules.ApiLog;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;

@@ -9,6 +9,7 @@ using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.ScheduledMessages;
 using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Modules.Crm.Tags;
@@ -108,6 +109,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
                     }));
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => graph));
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

@@ -8,6 +8,7 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -85,6 +86,7 @@ public sealed class PageMessageSendContractTests : IAsyncLifetime
                             GraphVersion = "v21.0",
                         },
                     }));
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

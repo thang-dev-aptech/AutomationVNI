@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -79,6 +80,7 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerService>();
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

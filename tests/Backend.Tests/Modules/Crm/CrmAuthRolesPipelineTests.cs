@@ -9,6 +9,7 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;
@@ -92,6 +93,7 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)

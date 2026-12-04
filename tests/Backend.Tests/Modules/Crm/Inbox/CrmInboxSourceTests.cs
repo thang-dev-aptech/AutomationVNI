@@ -9,6 +9,7 @@ using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -102,6 +103,7 @@ public sealed class CrmInboxSourceTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
