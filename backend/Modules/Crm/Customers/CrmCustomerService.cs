@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Backend.Data;
+using Backend.Modules.Crm.Customers.Application;
+using Backend.Modules.Crm.Customers.Infrastructure;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;
@@ -27,76 +29,8 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         string? avatarUrl = null,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(externalId))
-            throw new ArgumentException("ExternalId bắt buộc", nameof(externalId));
-
-        var ext = externalId.Trim();
-        var existing = await db.CrmCustomerIdentities
-            .FirstOrDefaultAsync(x =>
-                !x.IsDeleted
-                && x.Platform == platform
-                && x.SocialChannelId == socialChannelId
-                && x.ExternalId == ext, ct);
-
-        if (existing is not null)
-        {
-            var touched = false;
-            if (!string.IsNullOrWhiteSpace(displayName)
-                && !string.Equals(existing.DisplayName, displayName, StringComparison.Ordinal))
-            {
-                existing.DisplayName = displayName.Trim();
-                touched = true;
-            }
-
-            if (!string.IsNullOrWhiteSpace(avatarUrl) && existing.AvatarUrl != avatarUrl)
-            {
-                existing.AvatarUrl = avatarUrl;
-                touched = true;
-            }
-
-            existing.Source = source;
-            if (touched)
-            {
-                existing.UpdatedAt = DateTime.UtcNow;
-                var customer = await db.CrmCustomers
-                    .FirstOrDefaultAsync(c => c.Id == existing.CrmCustomerId && !c.IsDeleted, ct);
-                if (customer is not null
-                    && !string.IsNullOrWhiteSpace(displayName)
-                    && customer.DisplayName == existing.ExternalId)
-                {
-                    customer.DisplayName = displayName.Trim();
-                    customer.UpdatedAt = DateTime.UtcNow;
-                }
-            }
-
-            await db.SaveChangesAsync(ct);
-            return existing.CrmCustomerId;
-        }
-
-        var name = string.IsNullOrWhiteSpace(displayName) ? ext : displayName.Trim();
-        var customerEntity = new CrmCustomerModel
-        {
-            Id = Guid.NewGuid(),
-            DisplayName = name,
-            CreatedAt = DateTime.UtcNow,
-            CreatedBy = "system:identity-link"
-        };
-        db.CrmCustomers.Add(customerEntity);
-        db.CrmCustomerIdentities.Add(new CrmCustomerIdentityModel
-        {
-            Id = Guid.NewGuid(),
-            CrmCustomerId = customerEntity.Id,
-            Platform = platform,
-            SocialChannelId = socialChannelId,
-            ExternalId = ext,
-            Source = source,
-            DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
-            AvatarUrl = avatarUrl,
-            CreatedAt = DateTime.UtcNow,
-            CreatedBy = "system:identity-link"
-        });
-        await db.SaveChangesAsync(ct);
-        return customerEntity.Id;
+        var useCase = new CustomerIdentityLinking(new EfCustomerIdentityStore(db));
+        return await useCase.EnsureLinkedAsync(platform, socialChannelId, externalId, displayName, source, avatarUrl, ct);
     }
 
     public async Task SuggestPhonesFromTextAsync(
@@ -106,32 +40,8 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         Guid? sourceCommentId = null,
         CancellationToken ct = default)
     {
-        if (!await db.CrmCustomers.AnyAsync(x => x.Id == customerId && !x.IsDeleted, ct))
-            return;
-
-        foreach (var (e164, raw) in VietnamesePhoneNormalizer.ExtractFromText(text))
-        {
-            var exists = await db.CrmCustomerPhoneSuggestions.AnyAsync(x =>
-                !x.IsDeleted
-                && x.CrmCustomerId == customerId
-                && x.PhoneE164 == e164
-                && !x.IsDismissed, ct);
-            if (exists) continue;
-
-            db.CrmCustomerPhoneSuggestions.Add(new CrmCustomerPhoneSuggestionModel
-            {
-                Id = Guid.NewGuid(),
-                CrmCustomerId = customerId,
-                PhoneE164 = e164,
-                RawMatched = raw,
-                SourceMessageId = sourceMessageId,
-                SourceCommentId = sourceCommentId,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = "system:phone-extract"
-            });
-        }
-
-        await db.SaveChangesAsync(ct);
+        var useCase = new CustomerIdentityLinking(new EfCustomerIdentityStore(db));
+        await useCase.SuggestPhonesFromTextAsync(customerId, text, sourceMessageId, sourceCommentId, ct);
     }
 
     public async Task<CrmCustomerBackfillResult> BackfillAsync(CancellationToken ct = default)
