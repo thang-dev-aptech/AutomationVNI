@@ -175,7 +175,7 @@ def remove_worktree(path, keep_as=None):
         worktrees.discard(path)
 
 PROJECT_DIRS = [
-    "backend",
+    "src/Backend.Api",
     "src/Backend.Core",
     "src/Backend.Application",
     "src/Backend.Infrastructure",

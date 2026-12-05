@@ -1,5 +1,5 @@
 // Tài khoản điền sẵn ở màn đăng nhập. Mật khẩu CHỈ điền khi chạy dev (vite dev / vitest).
-// Mặc định trùng DevSeedOptions của backend (backend/Shared/DevSeedOptions.cs);
+// Mặc định trùng DevSeedOptions của backend (src/Backend.Application/Shared/DevSeedOptions.cs);
 // đổi qua VITE_DEV_LOGIN_EMAIL / VITE_DEV_LOGIN_PASSWORD trong .env.local.
 // Production giữ hành vi cũ: chỉ điền email admin@vni.local, không điền mật khẩu.
 // So sánh trực tiếp import.meta.env.DEV để Vite thay bằng false khi build production và

@@ -23,7 +23,7 @@ chép obj/bin dùng reflink nên gần như miễn phí. Mỗi job cần khoản
 {
   "id": "T1",
   "description": "Ngưỡng dùng > thay vì >=",
-  "file": "backend/Modules/Campaign/FullMedia/FitThreshold.cs",
+  "file": "src/Backend.Core/Modules/Campaign/FullMedia/FitThreshold.cs",
   "original": "=> score >= minFitScore;",
   "replacement": "=> score > minFitScore;",
   "filter": "FullyQualifiedName~Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests",

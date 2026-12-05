@@ -1,6 +1,6 @@
 # Deploy VNI Automation lên VPS bằng Docker
 
-Deploy **1 image duy nhất**: backend .NET 10 phục vụ cả API lẫn React SPA (build sẵn vào `wwwroot/dist`). Một domain HTTPS cho tất cả — web, `/api/*`, `/api/meta/callback`, `/api/threads/callback`.
+Deploy **1 image duy nhất**: `Backend.Api.dll` (.NET 10) phục vụ cả API lẫn React SPA. Docker build SPA vào `src/Backend.Api/wwwroot/dist` ở stage frontend rồi đưa vào `wwwroot/dist` của image runtime. Một domain HTTPS cho tất cả — web, `/api/*`, `/api/meta/callback`, `/api/threads/callback`.
 
 File liên quan: [`Dockerfile`](../Dockerfile), [`docker-compose.yml`](../docker-compose.yml), [`.dockerignore`](../.dockerignore), [`.env.example`](../.env.example).
 

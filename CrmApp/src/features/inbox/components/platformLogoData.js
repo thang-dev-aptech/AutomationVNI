@@ -1,4 +1,4 @@
-// SocialPlatform của backend (backend/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
+// SocialPlatform của backend (src/Backend.Core/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
 export const PLATFORM = { Facebook: 1, LinkedIn: 2, Instagram: 3, TikTok: 4, Threads: 5 }
 
 const PLATFORM_KEYS = {

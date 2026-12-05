@@ -384,7 +384,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
     {
         Assert.False(new FullMediaPipelineOptions().Enabled);
         var appsettings = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "backend", "appsettings.json"));
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Backend.Api", "appsettings.json"));
         var json = File.ReadAllText(appsettings);
         Assert.Contains("\"FullMediaPipeline\"", json);
         Assert.Matches(@"""Enabled""\s*:\s*false", json);
@@ -643,7 +643,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
     {
         // T25 — phải là lời gọi thật, không chỉ chuỗi trong comment.
         var programPath = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "backend", "Program.cs"));
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Backend.Api", "Program.cs"));
         var text = File.ReadAllText(programPath);
         Assert.Contains("builder.Services.AddFullMediaPipeline(builder.Configuration);", text);
         Assert.DoesNotContain("AddScoped<Backend.Modules.Campaign.FullMedia.MediaVisionService>()", text);

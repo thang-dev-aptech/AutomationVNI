@@ -5,7 +5,7 @@ Checklist kiểm tra end-to-end FE sau khi build/lint pass.
 
 ## Chuẩn bị
 
-- [ ] Backend đang chạy (`dotnet run` trong `backend/`)
+- [ ] Backend đang chạy (`dotnet run` trong `src/Backend.Api/`)
 - [ ] FE đã build hoặc chạy `npm run dev` trong `ClientApp/`
 - [ ] Có tài khoản seed (ít nhất Admin). Ví dụ: `admin@vni.local` / `Admin@123`
 - [ ] (Tuỳ chọn) Có user các role: ContentManager, Reviewer, Viewer để test RBAC

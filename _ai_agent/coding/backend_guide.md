@@ -73,27 +73,30 @@ Nếu `_ai_agent/database` chưa có schema cho model mới → **đề xuất s
 ## 4. Cấu trúc file cho một module mới
 
 ```text
-backend/
-  Modules/
-    {ModuleName}/
+src/
+  Backend.Core/
+    Modules/{ModuleName}/
       {ModuleName}Model.cs          # Entity
+      Enums/{ModuleName}Enums.cs     # (optional)
+    Shared/BaseEntity.cs
+  Backend.Application/
+    Modules/{ModuleName}/
       {ModuleName}Dtos.cs           # Request/Response DTOs
       {ModuleName}Repository.cs     # Kế thừa GenericRepository, logic nghiệp vụ
-      {ModuleName}Controller.cs     # API endpoints
-      Enums/
-        {ModuleName}Enums.cs        # (optional)
-  Shared/
-    BaseEntity.cs
-    ApiResponse.cs
-    PagedFilterRequest.cs
-    PagedResult.cs
-    Repositories/
-      IGenericRepository.cs
-      GenericRepository.cs
-      IUserContext.cs
-      HttpUserContext.cs
-  Data/
-    AppDbContext.cs
+    Shared/
+      PagedFilterRequest.cs
+      PagedResult.cs
+      Repositories/
+        IGenericRepository.cs
+        GenericRepository.cs
+        IUserContext.cs
+  Backend.Infrastructure/
+    Data/AppDbContext.cs
+  Backend.Api/
+    Modules/{ModuleName}/{ModuleName}Controller.cs # API endpoints
+    Shared/
+      ApiResponse.cs
+      Repositories/HttpUserContext.cs
 ```
 
 Nếu project chưa có thư mục `Modules/` hoặc `Shared/` → đã scaffold sẵn, các model sau reuse.
@@ -510,9 +513,10 @@ builder.Services.AddAuthorization();
 ## 12. Bước 8 — Migration
 
 ```bash
-cd backend
-dotnet ef migrations add AddPostModule
-dotnet ef database update
+cd src/Backend.Api
+dotnet tool restore
+dotnet ef migrations add AddPostModule --project ../Backend.Infrastructure --startup-project .
+dotnet ef database update --project ../Backend.Infrastructure --startup-project .
 ```
 
 Quy tắc:
@@ -581,20 +585,20 @@ Sau mỗi task thêm model, agent liệt kê:
 ## Model: Post
 
 ### Files created
-- backend/Modules/Post/PostModel.cs
-- backend/Modules/Post/PostDtos.cs
-- backend/Modules/Post/PostRepository.cs
-- backend/Modules/Post/PostController.cs
-- backend/Modules/Post/Enums/PostEnums.cs
+- src/Backend.Core/Modules/Post/PostModel.cs
+- src/Backend.Application/Modules/Post/PostDtos.cs
+- src/Backend.Application/Modules/Post/PostRepository.cs
+- src/Backend.Api/Modules/Post/PostController.cs
+- src/Backend.Core/Modules/Post/Enums/PostEnums.cs
 
 ### Files modified
-- backend/Data/AppDbContext.cs
-- backend/Program.cs
+- src/Backend.Infrastructure/Data/AppDbContext.cs
+- src/Backend.Api/Program.cs
 - _ai_agent/database
 
 ### Shared (đã có sẵn, không tạo lại)
-- backend/Shared/Repositories/IGenericRepository.cs
-- backend/Shared/Repositories/GenericRepository.cs
+- src/Backend.Application/Shared/Repositories/IGenericRepository.cs
+- src/Backend.Application/Shared/Repositories/GenericRepository.cs
 
 ### Endpoints
 - GET    /api/post
@@ -646,4 +650,4 @@ _ai_agent/business/           → Yêu cầu nghiệp vụ chi tiết (nếu có
 2. `_ai_agent/database` + business docs
 3. `sysPromptCoding_Backend.md`
 4. `backend_guide.md` (file này)
-5. Code hiện có trong `backend/`
+5. Code hiện có trong `src/`

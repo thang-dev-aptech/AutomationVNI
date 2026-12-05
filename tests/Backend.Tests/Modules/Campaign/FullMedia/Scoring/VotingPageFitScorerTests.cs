@@ -714,7 +714,7 @@ public sealed class VotingPageFitScorerTests
     {
         var root = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        var scoringDir = Path.Combine(root, "backend", "Modules", "Campaign", "FullMedia", "Scoring");
+        var scoringDir = Path.Combine(root, "src", "Backend.Api", "Modules", "Campaign", "FullMedia", "Scoring");
         Assert.True(Directory.Exists(scoringDir));
         var infrastructureScoringDir = Path.Combine(
             root, "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "Scoring");

@@ -312,7 +312,7 @@
     {
       "id": "T25",
       "description": "Program.cs không gọi AddFullMediaPipeline",
-      "file": "backend/Program.cs",
+      "file": "src/Backend.Api/Program.cs",
       "original": "builder.Services.AddFullMediaPipeline(builder.Configuration);\n",
       "replacement": "\n",
       "filter": "FullyQualifiedName~Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests|FullyQualifiedName~Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests",
@@ -324,7 +324,7 @@
     {
       "id": "T25b",
       "description": "Program.cs chỉ còn lời gọi AddFullMediaPipeline trong comment",
-      "file": "backend/Program.cs",
+      "file": "src/Backend.Api/Program.cs",
       "original": "builder.Services.AddFullMediaPipeline(builder.Configuration);\n",
       "replacement": "// builder.Services.AddFullMediaPipeline(builder.Configuration);\n",
       "filter": "FullyQualifiedName~Backend.Tests.Modules.Campaign.FullMedia.FullMediaPipelineTests|FullyQualifiedName~Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests",
@@ -1091,7 +1091,7 @@
     {
       "id": "VOTE20",
       "description": "Program/extension không đăng ký AddFullMediaPageFit",
-      "file": "backend/Modules/Campaign/FullMedia/FullMediaPipelineServiceCollectionExtensions.cs",
+      "file": "src/Backend.Api/Modules/Campaign/FullMedia/FullMediaPipelineServiceCollectionExtensions.cs",
       "original": "        services.AddFullMediaPageFit(configuration);\n",
       "replacement": "\n",
       "filter": "FullyQualifiedName~Backend.Tests.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorerTests",

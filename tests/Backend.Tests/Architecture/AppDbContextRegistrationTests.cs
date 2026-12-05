@@ -10,7 +10,7 @@ using Xunit;
 
 // The worktree has no solution file until t3. The factory finds the entry assembly here.
 [assembly: WebApplicationFactoryContentRoot(
-    "backend, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null", ".", "backend.dll", "0")]
+    "Backend.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null", ".", "Backend.Api.dll", "0")]
 
 namespace Backend.Tests.Architecture;
 

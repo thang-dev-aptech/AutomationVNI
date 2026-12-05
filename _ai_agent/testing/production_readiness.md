@@ -119,7 +119,7 @@ Ghi nhận yêu cầu và hạn chế trước khi đưa MVP lên production. **
 ## Document references
 
 - [Root README](../../README.md)
-- [Backend README](../../backend/README.md)
+- [Backend README](../../src/Backend.Api/README.md)
 - [Deployment guide](../../docs/DEPLOYMENT.md)
 - [E2E checklist](e2e_checklist.md)
 - [Frontend smoke test](../coding/frontend_smoke_test.md)

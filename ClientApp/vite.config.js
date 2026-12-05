@@ -19,7 +19,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../backend/wwwroot/dist',
+    outDir: '../src/Backend.Api/wwwroot/dist',
     emptyOutDir: true,
   },
   test: {

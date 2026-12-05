@@ -60,7 +60,7 @@
 ## 2. Hiện trạng chi tiết (đối chiếu code)
 
 ### 2.1 Pipeline sinh nội dung — `GenerateForPostAsync`
-`backend/Modules/GenerationJob/GenerationJobPipelineService.cs:57`
+`src/Backend.Application/Modules/GenerationJob/GenerationJobPipelineService.cs`
 
 ```
 GenerateForPostAsync(postId):
@@ -78,7 +78,7 @@ GenerateForPostAsync(postId):
 - Ảnh AI được `ReplaceCoverAsync` (dòng 879) → luôn **thay** cover, chỉ 1 cover.
 
 ### 2.2 Media matching (nhánh 2) — hiện chỉ THỦ CÔNG & 1 tầng
-`backend/Modules/MediaAsset/MediaIntelligenceService.cs`
+`src/Backend.Infrastructure/Modules/MediaAsset/MediaIntelligenceService.cs`
 
 - `RecommendAsync` (dòng 194): `ExtractQueryKeywordsAsync` (1 lần call LLM, fallback lexical) →
   lấy ≤500 candidate → **chấm điểm lexical** (`keywordScore*0.7 + tokenOverlap*0.22 + analyzedBoost`) → top N.

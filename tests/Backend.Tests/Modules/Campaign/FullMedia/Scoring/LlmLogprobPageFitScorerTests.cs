@@ -410,13 +410,13 @@ public sealed class LlmLogprobPageFitScorerTests
         // N1: Program chỉ gọi AddFullMediaPipeline; PageFit được đăng ký bên trong extension.
         var root = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        var programPath = Path.Combine(root, "backend", "Program.cs");
+        var programPath = Path.Combine(root, "src", "Backend.Api", "Program.cs");
         Assert.True(File.Exists(programPath), $"Program.cs not found at {programPath}");
         var program = File.ReadAllText(programPath);
         Assert.Contains("AddFullMediaPipeline", program);
         Assert.DoesNotContain("AddFullMediaPageFit(builder.Configuration)", program);
 
-        var extPath = Path.Combine(root, "backend", "Modules", "Campaign", "FullMedia",
+        var extPath = Path.Combine(root, "src", "Backend.Api", "Modules", "Campaign", "FullMedia",
             "FullMediaPipelineServiceCollectionExtensions.cs");
         Assert.True(File.Exists(extPath));
         Assert.Contains("AddFullMediaPageFit", File.ReadAllText(extPath));

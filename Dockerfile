@@ -3,7 +3,7 @@
 # Build context = repo root.  Target host: any Docker host with a volume (see docker-compose.yml).
 
 # ---------------------------------------------------------------------------
-# 1) Build the React SPA (Vite) → outputs to backend/wwwroot/dist
+# 1) Build the React SPA (Vite) → outputs to /app/src/Backend.Api/wwwroot/dist
 # ---------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /app/ClientApp
@@ -19,12 +19,15 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY backend/backend.csproj backend/
-RUN dotnet restore backend/backend.csproj
-COPY backend/ backend/
+COPY src/Backend.Core/Backend.Core.csproj src/Backend.Core/
+COPY src/Backend.Application/Backend.Application.csproj src/Backend.Application/
+COPY src/Backend.Infrastructure/Backend.Infrastructure.csproj src/Backend.Infrastructure/
+COPY src/Backend.Api/Backend.Api.csproj src/Backend.Api/
+RUN dotnet restore src/Backend.Api/Backend.Api.csproj
+COPY src/ src/
 # Bring the compiled SPA into wwwroot/dist before publish so it ships in the image.
-COPY --from=frontend /app/backend/wwwroot/dist backend/wwwroot/dist
-RUN dotnet publish backend/backend.csproj -c Release -o /app/publish /p:UseAppHost=false
+COPY --from=frontend /app/src/Backend.Api/wwwroot/dist src/Backend.Api/wwwroot/dist
+RUN dotnet publish src/Backend.Api/Backend.Api.csproj -c Release -o /app/publish /p:UseAppHost=false
 
 # ---------------------------------------------------------------------------
 # 3) Runtime
@@ -42,4 +45,4 @@ ENV ASPNETCORE_ENVIRONMENT=Production
 # Kestrel binds to $PORT so the port can be overridden from .env without rebuilding.
 ENV PORT=8080
 EXPOSE 8080
-ENTRYPOINT ["sh", "-c", "dotnet backend.dll --urls http://0.0.0.0:${PORT:-8080}"]
+ENTRYPOINT ["sh", "-c", "exec dotnet Backend.Api.dll --urls http://0.0.0.0:${PORT:-8080}"]

@@ -60,7 +60,7 @@ export default function PostCreateForm({
     return map
   }, [channels])
 
-  // SocialPlatform.TikTok = 4 (backend/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
+  // SocialPlatform.TikTok = 4 (src/Backend.Core/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
   const hasTikTokSelected = channelIds.some((id) => channelById.get(id)?.platform === 4)
   const allSelectedAreTikTok = channelIds.length > 0
     && channelIds.every((id) => channelById.get(id)?.platform === 4)

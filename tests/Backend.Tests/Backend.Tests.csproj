@@ -21,7 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\backend\backend.csproj" />
+    <ProjectReference Include="..\..\src\Backend.Api\Backend.Api.csproj" />
     <ProjectReference Include="..\..\src\Backend.Core\Backend.Core.csproj" />
     <ProjectReference Include="..\..\src\Backend.Application\Backend.Application.csproj" />
     <ProjectReference Include="..\..\src\Backend.Infrastructure\Backend.Infrastructure.csproj" />
