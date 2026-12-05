@@ -241,9 +241,53 @@ pg_restore --exit-on-error --no-owner --no-privileges \
    ```
 
 4. Chạy công cụ chuyển dữ liệu trên bản sao SQLite vào PostgreSQL rỗng.
-   Xem Task 3 / `tools/Backend.DataMigration` để lấy lệnh chạy.
-5. Đọc báo cáo. Chỉ tiếp tục khi công cụ exit 0 và số dòng, checksum của mọi
-   bảng khớp giữa nguồn và đích.
+   Từ thư mục gốc của repo, tạo thư mục làm việc riêng và nhập mật khẩu
+   `vni_app` đã đặt ở mục 3. Dùng image SDK để build và chạy công cụ trên VPS.
+
+   ```bash
+   sqlite_work="${sqlite_backup}-work"
+   install -d -m 700 "$sqlite_work"
+   cp "$sqlite_backup/vni_automation.db" "$sqlite_work/"
+   for suffix in -wal -shm; do
+     if [ -f "$sqlite_backup/vni_automation.db$suffix" ]; then
+       cp "$sqlite_backup/vni_automation.db$suffix" "$sqlite_work/"
+     fi
+   done
+   (cd "$sqlite_work" && sha256sum vni_automation.db > source.sha256)
+   read -rsp 'Mật khẩu PostgreSQL của vni_app: ' pg_password
+   printf '\n'
+   pg_password="${pg_password//\\/\\\\}"
+   pg_password="${pg_password//:/\\:}"
+   (umask 077; printf 'host.docker.internal:5432:vni_automation:vni_app:%s\n' "$pg_password" > "$sqlite_work/pgpass")
+   unset pg_password
+
+   copy_exit=0
+   docker run --rm --add-host host.docker.internal:host-gateway \
+     --network automationvni_default --user "$(id -u):$(id -g)" \
+     --mount "type=bind,src=$PWD,dst=/repo,readonly" \
+     --mount "type=bind,src=$sqlite_work,dst=/work" \
+     --env DOTNET_CLI_HOME=/work --env NUGET_PACKAGES=/work/nuget --env PGPASSFILE=/work/pgpass \
+     --workdir /repo mcr.microsoft.com/dotnet/sdk:10.0 \
+     dotnet run --project tools/Backend.DataMigration --artifacts-path /work/build -- \
+       --source /work/vni_automation.db \
+       --target 'Host=host.docker.internal;Port=5432;Database=vni_automation;Username=vni_app' \
+       --report /work/report.json || copy_exit=$?
+   rm -- "$sqlite_work/pgpass"
+   (cd "$sqlite_work" && sha256sum --check source.sha256)
+   printf 'Data migration exit code: %s\n' "$copy_exit"
+   ```
+
+   Dùng tên mạng Compose đã xác định ở mục 3 và một đường dẫn báo cáo mới
+   cho mỗi lần chuyển. Exit `2` báo đích đã có dữ liệu, `3` báo migration
+   mới nhất của SQLite không đúng, `4` báo đối chiếu lệch.
+5. Đọc `"$sqlite_work/report.json"`. Chỉ tiếp tục khi công cụ exit `0`,
+   SHA-256 của bản sao giữ nguyên và số dòng, checksum của mọi bảng chuyển
+   đều khớp. Xem `droppedSourceColumns` và `droppedSourceTables` để biết phần
+   schema SQLite bỏ qua cùng số dòng khác NULL theo cột. Các cột chỉ có ở
+   đích được liệt kê trong `targetOnlyColumns` và giữ giá trị mặc định của
+   PostgreSQL khi COPY. `normalizedTextColumns` đếm các dòng payload API log
+   có ký tự NUL được lưu dưới dạng `\u0000` để PostgreSQL đọc được. Công cụ
+   dừng nếu cột cần chuyển đổi đã có chuỗi escape đó.
 6. Lưu cấu hình SQLite hiện tại ở nơi bảo mật, rồi sửa `.env.production` để
    `ConnectionStrings__Default` trỏ tới PostgreSQL theo mục 2–3.
    Nếu dùng Jenkins, cập nhật cả bản gốc mà job chép vào workspace.

@@ -26,5 +26,6 @@
     <ProjectReference Include="..\..\src\Backend.Application\Backend.Application.csproj" />
     <ProjectReference Include="..\..\src\Backend.Infrastructure\Backend.Infrastructure.csproj" />
     <ProjectReference Include="..\ArchFixture\ArchFixture.csproj" />
+    <ProjectReference Include="..\..\tools\Backend.DataMigration\Backend.DataMigration.csproj" />
   </ItemGroup>
 </Project>

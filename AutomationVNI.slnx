@@ -5,4 +5,5 @@
   <Project Path="src/Backend.Infrastructure/Backend.Infrastructure.csproj" />
   <Project Path="tests/Backend.Tests/Backend.Tests.csproj" />
   <Project Path="tests/ArchFixture/ArchFixture.csproj" />
+  <Project Path="tools/Backend.DataMigration/Backend.DataMigration.csproj" />
 </Solution>
