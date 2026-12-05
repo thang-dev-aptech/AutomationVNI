@@ -1,27 +1,17 @@
 using Backend.Modules.Crm.Assignment;
-using Backend.Modules.Crm.Assignment.Application;
-using Backend.Modules.Crm.Assignment.Infrastructure;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
-using Backend.Modules.Crm.Customers.Application;
-using Backend.Modules.Crm.Customers.Infrastructure;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Inbox.Application;
-using Backend.Modules.Crm.Inbox.Infrastructure;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
-using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Modules.Crm.QuickReplies.Application;
-using Backend.Modules.Crm.QuickReplies.Infrastructure;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
-using Backend.Modules.PageMessage;
-using Backend.Modules.SocialComment;
-using Backend.Shared.Repositories;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -43,14 +33,11 @@ public static class CrmModuleRegistration
     }
 
     /// <summary>
-    /// Đăng ký cơ hội và giai đoạn. Host phải cấp CrmCustomerService, IUserContext và AppDbContext.
+    /// Đăng ký cơ hội và giai đoạn. Host phải cấp CrmCustomerService, IUserContext và persistence.
     /// </summary>
     public static IServiceCollection AddCrmOpportunities(this IServiceCollection services)
     {
-        services.AddScoped<ICrmOpportunityQueries, EfCrmOpportunityQueries>();
-        services.AddScoped<IOpportunitySourceLookup, EfOpportunitySourceLookup>();
-        services.AddScoped<ICustomerIdentityLinker, CrmCustomerIdentityLinker>();
-        services.AddScoped<ICrmOpportunityStore, EfCrmOpportunityStore>();
+        services.AddCrmOpportunityStores();
         services.AddScoped<CrmOpportunityService>();
         services.AddScoped<CrmOpportunityStageService>();
         return services;
@@ -58,7 +45,7 @@ public static class CrmModuleRegistration
 
     public static IServiceCollection AddCrmQuickReplies(this IServiceCollection services)
     {
-        services.AddScoped<ICrmQuickReplyStore, EfCrmQuickReplyStore>();
+        services.AddCrmQuickReplyStore();
         services.AddScoped<CrmQuickReplyService>();
         return services;
     }
@@ -90,28 +77,20 @@ public static class CrmModuleRegistration
 
     public static IServiceCollection AddCrmAutoAssign(this IServiceCollection services)
     {
-        services.AddScoped<IAutoAssignStore, EfAutoAssignStore>();
+        services.AddCrmAutoAssignStore();
         services.AddScoped<CrmAutoAssignService>();
         return services;
     }
 
     public static IServiceCollection AddCrmCustomers(this IServiceCollection services)
     {
-        services.AddScoped<ICustomerIdentityStore, EfCustomerIdentityStore>();
+        services.AddCrmCustomerIdentityStore();
         services.AddScoped<CrmCustomerService>();
         return services;
     }
 
     public static IServiceCollection AddCrmInbox(this IServiceCollection services)
     {
-        services.AddScoped<ICrmInboxQueries, EfCrmInboxQueries>();
-        services.AddScoped<ISocialCommentThreadReader>(sp => sp.GetRequiredService<SocialCommentService>());
-        services.AddScoped(sp => new CrmInboxService(
-            sp.GetRequiredService<ICrmInboxQueries>(),
-            sp.GetRequiredService<PageMessageService>(),
-            sp.GetRequiredService<ISocialCommentThreadReader>(),
-            sp.GetRequiredService<IUserContext>(),
-            sp.GetService<IInboxSourceRegistry>()));
-        return services;
+        return services.AddCrmInboxPersistence();
     }
 }

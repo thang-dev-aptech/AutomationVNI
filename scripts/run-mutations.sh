@@ -11,13 +11,13 @@
 #   --workdir <dir> (thư mục tạm, mặc định $MUTATION_TMPDIR hoặc ~/.cache/automationvni-mutations),
 #   --skip-baseline (bỏ bước kiểm các bộ lọc test xanh trên HEAD chưa đột biến),
 #   --keep (không xoá worktree khi xong, để debug), --timeout <giây> (mặc định 600/mutation),
-#   --full-build (biên dịch cả backend/Migrations; mặc định bỏ qua qua tests/mutations/fast-build.targets,
-#   tự bật lại khi có mutation nằm trong backend/Migrations/).
+#   --full-build (biên dịch cả migration của Infrastructure; mặc định bỏ qua qua
+#   tests/mutations/fast-build.targets, tự bật lại khi có mutation nằm trong thư mục Migrations).
 #
 # Cách chạy: mỗi mutation có một git worktree RIÊNG tạo từ HEAD (cây làm việc chính không bao giờ bị
 # sửa). Để không phải build nguội mỗi lần, mỗi job có một đường dẫn "khe" cố định: build mẫu một lần ở
 # đó rồi cất obj/bin; mỗi mutation tạo worktree mới đúng đường dẫn khe đó, chép obj/bin mẫu (reflink
-# nếu filesystem hỗ trợ), áp mutation và build tăng dần — chỉ backend biên dịch lại. Phân loại:
+# nếu filesystem hỗ trợ), áp mutation và build tăng dần. Phân loại:
 #   RED              đỏ, có ít nhất một test đỏ nằm trong expect_red
 #   RED-UNEXPECTED   đỏ nhưng không test nào trong expect_red đỏ (lỗi nếu không có allow_unexpected)
 #   GREEN            mọi test xanh — lỗ hổng test (lỗi)
@@ -107,7 +107,7 @@ if dirty:
         print("   ", l, file=sys.stderr)
 
 runnable = [m for m in muts if not m.get("equivalent") and not m.get("stale")]
-touches_migrations = any(f.startswith("backend/Migrations/")
+touches_migrations = any(f.startswith("src/Backend.Infrastructure/Migrations/")
                          for m in runnable for f in [m["file"], *[e["file"] for e in m.get("extra_edits", [])]])
 full_build = args.full_build or touches_migrations
 if not full_build:
@@ -174,7 +174,15 @@ def remove_worktree(path, keep_as=None):
     with wt_lock:
         worktrees.discard(path)
 
-OUT_DIRS = ["backend/obj", "backend/bin", f"{TEST_PROJ}/obj", f"{TEST_PROJ}/bin"]
+PROJECT_DIRS = [
+    "backend",
+    "src/Backend.Core",
+    "src/Backend.Application",
+    "src/Backend.Infrastructure",
+    "tests/ArchFixture",
+    TEST_PROJ,
+]
+OUT_DIRS = [f"{project}/{output}" for project in PROJECT_DIRS for output in ("obj", "bin")]
 
 OLD_MTIME = "@946684800"  # 2000-01-01: cũ hơn mọi output của build mẫu
 
@@ -186,7 +194,7 @@ def copy_tree(src, dst):
 def age_sources(wt):
     # File vừa checkout có mtime "bây giờ", mới hơn output mẫu → MSBuild sẽ build lại tất cả. Đưa mọi
     # file đã track về một mốc cũ cố định (nội dung giống hệt lúc build mẫu, cùng HEAD); file đột biến
-    # ghi sau đó sẽ là file duy nhất mới hơn output → chỉ backend biên dịch lại.
+    # ghi sau đó sẽ là file duy nhất mới hơn output, để MSBuild chỉ build lại phần có thay đổi.
     files = subprocess.run(["git", "ls-files", "-z"], cwd=wt, check=True, capture_output=True).stdout
     subprocess.run(["xargs", "-0", "touch", "-h", "-d", OLD_MTIME], cwd=wt, input=files, check=True)
 

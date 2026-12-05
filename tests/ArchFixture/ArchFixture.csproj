@@ -10,6 +10,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\backend\backend.csproj" />
+    <ProjectReference Include="..\..\src\Backend.Infrastructure\Backend.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

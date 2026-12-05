@@ -79,8 +79,8 @@ thì dừng, vì khi đó "đỏ" không còn ý nghĩa.
 ## Build nhanh (bỏ Migrations)
 
 Mặc định runner nạp `fast-build.targets` (qua `-p:CustomAfterMicrosoftCommonTargets`) để bỏ
-`backend/Migrations/**` khỏi biên dịch — khoảng 77% số dòng của backend; một lần build mutation giảm từ
-~21s xuống ~7s. Test không chạy migration. Test cần ModelSnapshot (`HasPendingModelChanges`) sẽ đỏ ở
+`src/Backend.Infrastructure/Migrations/**` khỏi biên dịch. Test không chạy migration.
+Test cần ModelSnapshot (`HasPendingModelChanges`) sẽ đỏ ở
 bước baseline nếu lọt vào bộ lọc; khi đó chạy `--full-build`. Runner tự dùng build đầy đủ nếu mutation
-nằm trong `backend/Migrations/`. `-p:RunAnalyzers=false` cũng chỉ áp cho runner (analyzer không đổi IL).
+nằm trong thư mục migration. `-p:RunAnalyzers=false` cũng chỉ áp cho runner (analyzer không đổi IL).
 `dotnet build`/`dotnet test` bình thường không bị ảnh hưởng.

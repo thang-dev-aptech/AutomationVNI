@@ -14,18 +14,25 @@ public sealed class AppDbContextRatchetTests
         var expected = File.ReadAllLines(FindBaseline());
         Assert.Equal(expected.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), expected);
 
-        var actual = FindConsumers(ProductionAssemblies.All);
+        var actual = FindConsumers(ProductionAssemblies.All, typeof(IAppDbContext));
         Assert.NotEmpty(actual);
         var (unexpected, missing) = Compare(expected, actual);
         Assert.True(unexpected.Length == 0 && missing.Length == 0,
             $"Unexpected: [{string.Join(", ", unexpected)}]\nMissing: [{string.Join(", ", missing)}]");
+
+        Assert.Same(ProductionAssemblies.Infrastructure, typeof(AppDbContext).Assembly);
+        var outsideInfrastructure = ProductionAssemblies.All
+            .Where(assembly => assembly != ProductionAssemblies.Infrastructure);
+        var concreteConsumers = FindConsumers(outsideInfrastructure, typeof(AppDbContext));
+        Assert.True(concreteConsumers.Length == 0,
+            $"AppDbContext dependencies outside Infrastructure: [{string.Join(", ", concreteConsumers)}]");
     }
 
     [Fact]
     public void NewConsumerIsReportedUnderItsSourceType()
     {
         var fixtureName = typeof(UnexpectedConsumer<>).FullName!;
-        var actual = FindConsumers([typeof(UnexpectedConsumer<>).Assembly])
+        var actual = FindConsumers([typeof(UnexpectedConsumer<>).Assembly], typeof(IAppDbContext))
             .Where(name => name.StartsWith(fixtureName, StringComparison.Ordinal));
 
         var (unexpected, missing) = Compare([], actual);
@@ -44,9 +51,9 @@ public sealed class AppDbContextRatchetTests
         Assert.Equal(["Fixture.RemovedConsumer"], missing);
     }
 
-    private static string[] FindConsumers(IEnumerable<Assembly> assemblies)
+    private static string[] FindConsumers(IEnumerable<Assembly> assemblies, Type context)
     {
-        var contextName = typeof(IAppDbContext).FullName!;
+        var contextName = context.FullName!;
         var consumers = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var assembly in assemblies)
         {

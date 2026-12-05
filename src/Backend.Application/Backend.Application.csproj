@@ -30,7 +30,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Backend.Infrastructure" />
     <InternalsVisibleTo Include="Backend.Tests" />
-    <!-- t4: EF mapping, adapter callbacks and DI factories still compile in the backend assembly. -->
+    <!-- Api's AddPageMessaging entry point retains the scoped factory for the internal PageMessageService constructor. -->
     <InternalsVisibleTo Include="backend" />
   </ItemGroup>
 </Project>

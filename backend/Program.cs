@@ -21,20 +21,16 @@ using Backend.Modules.SocialConnection;
 using Backend.Shared;
 using Backend.Shared.Ai;
 using Backend.Shared.Meta;
-using Backend.Shared.PageMessage;
 using Backend.Shared.Threads;
 using Backend.Shared.TikTok;
 using Backend.Shared.SocialPublish;
-using Backend.Shared.SocialComment;
 using Backend.Shared.DevSeed;
 using Backend.Shared.Logging;
 using Backend.Shared.Middleware;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
@@ -76,22 +72,7 @@ if (string.IsNullOrWhiteSpace(jwtSettings.SecretKey))
     throw new InvalidOperationException(
         "Jwt:SecretKey is required. Set via user-secrets, environment variable Jwt__SecretKey, or appsettings.Development.json for local dev.");
 
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("Default")));
-builder.Services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
-
-builder.Services
-    .AddIdentity<ApplicationUser, ApplicationRole>(options =>
-    {
-        options.Password.RequireDigit = true;
-        options.Password.RequiredLength = 8;
-        options.Password.RequireNonAlphanumeric = false;
-        options.Password.RequireUppercase = false;
-        options.Password.RequireLowercase = false;
-        options.User.RequireUniqueEmail = true;
-    })
-    .AddEntityFrameworkStores<AppDbContext>()
-    .AddDefaultTokenProviders();
+builder.Services.AddBackendPersistence(builder.Configuration);
 
 builder.Services.AddAuthentication(options =>
 {
@@ -149,10 +130,7 @@ builder.Services.AddScoped<Backend.Modules.MusicTrack.MusicTrackRepository>();
 // 60s không đủ cho model vision họ Claude qua gateway (đo thực tế: opus-4.6 ~24s cho prompt text,
 // ảnh còn nặng hơn). Timeout quá chặt làm phân tích media fail hàng loạt.
 builder.Services.AddSingleton(MediaAiTimeouts.Default);
-builder.Services.AddHttpClient<MediaIntelligenceService>(client =>
-    client.Timeout = MediaIntelligenceService.HttpClientTimeout);
-builder.Services.AddTransient<IMediaStructuredVision>(sp => sp.GetRequiredService<MediaIntelligenceService>());
-builder.Services.AddTransient<IMediaAnalysisService>(sp => sp.GetRequiredService<MediaIntelligenceService>());
+builder.Services.AddMediaIntelligenceAdapter();
 builder.Services.AddScoped<PostMediaRepository>();
 builder.Services.AddScoped<PostRecycleService>();
 builder.Services.AddScoped<GenerationJobRepository>();
@@ -166,10 +144,7 @@ builder.Services.AddPageMessaging();
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
 builder.Services.AddScoped<Backend.Modules.Inbox.InboxSuggestService>();
 builder.Services.AddCrmModule(builder.Configuration);
-builder.Services.AddScoped<ISocialCommentProvider, FacebookCommentProvider>();
-builder.Services.AddScoped<ISocialCommentProvider, ThreadsCommentProvider>();
-builder.Services.AddHttpClient(nameof(FacebookCommentProvider));
-builder.Services.AddHttpClient(nameof(ThreadsCommentProvider));
+builder.Services.AddSocialCommentProviders();
 // Sao lưu CSDL. Đăng ký SỚM và luôn bật: đây là lớp bảo vệ cuối cho toàn bộ dữ liệu.
 builder.Services.Configure<Backend.Shared.Backup.DatabaseBackupOptions>(
     builder.Configuration.GetSection("DatabaseBackup"));
@@ -215,59 +190,7 @@ builder.Services.Configure<Backend.Shared.Email.EmailOptions>(
 builder.Services.AddScoped<Backend.Shared.Email.IEmailSender, Backend.Shared.Email.SmtpEmailSender>();
 builder.Services.AddHostedService<Backend.Modules.NewsSite.NewsletterSendWorker>();
 builder.Services.AddScoped<ContentCrawlPipelineService>();
-builder.Services.AddHttpClient<IAiJudgeService, AiJudgeService>(client =>
-    // Trần 30s là quá chặt: đo thật trên gateway vietai, chấm điểm một bài mất ~28s nên 6/9
-    // bài bị cắt ngang rồi coi như AI hỏng. Mỗi lượt gọi tự đặt hạn riêng bằng CTS, để rộng
-    // ở đây chỉ là chặn treo vĩnh viễn.
-    client.Timeout = TimeSpan.FromSeconds(150));
-// Cào bằng trình duyệt OpenClaw (thay hẳn RSS): lấy được TOÀN VĂN bài báo thay vì ~50 từ tóm tắt.
-builder.Services.Configure<Backend.Shared.OpenClaw.OpenClawOptions>(
-    builder.Configuration.GetSection("OpenClaw"));
-builder.Services.AddHttpClient<Backend.Shared.OpenClaw.IOpenClawBrowserClient,
-        Backend.Shared.OpenClaw.OpenClawBrowserClient>(client =>
-    // Mỗi lượt gọi tự đặt hạn riêng bằng CTS; để rộng ở đây cho khỏi cắt ngang trang tải chậm.
-    client.Timeout = TimeSpan.FromSeconds(120));
-builder.Services.AddScoped<IOpenClawWebCrawler, OpenClawWebCrawler>();
-builder.Services.AddScoped<FeedSourceFetcher>();
-builder.Services.AddScoped<IFeedSourceFetcher>(sp => sp.GetRequiredService<FeedSourceFetcher>());
-// Cùng handler giải nén như HttpArticleFetcher — giaoduc.net.vn trả gzip kể cả khi không xin.
-builder.Services.AddHttpClient<RssFeedReader>(client => client.Timeout = TimeSpan.FromSeconds(25))
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-    {
-        AutomaticDecompression = System.Net.DecompressionMethods.GZip
-                                 | System.Net.DecompressionMethods.Deflate
-                                 | System.Net.DecompressionMethods.Brotli,
-        AllowAutoRedirect = true,
-    });
-// Đường lấy tin CHÍNH: HTTP thuần. Đo thật 12 bài/6 báo — 0,021s mỗi bài, lấy được 100-105%
-// số ký tự so với OpenClaw (41s mỗi bài). Báo Việt render sẵn ở server.
-builder.Services.AddScoped<ReadableArticleParser>();
-// Bộ dò feed dùng handler tự giải nén như các client cào khác — nhiều báo trả gzip kể cả khi
-// không xin, và chuỗi nén đọc ra là nhị phân chứ không phải XML.
-builder.Services.AddHttpClient<FeedDiscoveryService>(c =>
-{
-    c.Timeout = TimeSpan.FromSeconds(30);
-    c.DefaultRequestHeaders.UserAgent.ParseAdd("VNIAutomationBot/1.0 (+https://vni.edu.vn)");
-}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-{
-    AutomaticDecompression = System.Net.DecompressionMethods.All,
-});
-builder.Services.AddHttpClient<HttpArticleFetcher>(client =>
-    {
-        // Trang chuyên mục của báo Việt nặng 250-520KB. 20s là rộng rãi; để mặc định 100s thì
-        // một trang chết treo cả lượt cào.
-        client.Timeout = TimeSpan.FromSeconds(20);
-    })
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-    {
-        // giaoduc.net.vn LUÔN trả gzip kể cả khi không xin. Không bật giải nén ở đây thì đọc
-        // ra nhị phân và bộ bóc trả về rỗng — hỏng câm, không có lỗi nào.
-        AutomaticDecompression = System.Net.DecompressionMethods.GZip
-                                 | System.Net.DecompressionMethods.Deflate
-                                 | System.Net.DecompressionMethods.Brotli,
-        AllowAutoRedirect = true,
-    });
-builder.Services.AddTransient<IHttpArticleFetcher>(sp => sp.GetRequiredService<HttpArticleFetcher>());
+builder.Services.AddContentCrawlAdapters(builder.Configuration);
 builder.Services.AddScoped<CrawlSourcePortability>();
 builder.Services.AddHostedService<ContentCrawlWorker>();
 
@@ -291,12 +214,7 @@ builder.Services.AddHostedService<Backend.Shared.Startup.StartupHealthCheck>();
 // ── Bot Telegram duyệt tin ────────────────────────────────────────────────────
 builder.Services.Configure<Backend.Shared.Notification.TelegramOptions>(
     builder.Configuration.GetSection("Telegram"));
-builder.Services.AddHttpClient<Backend.Shared.Notification.TelegramClient>(client =>
-    // PHẢI lớn hơn Telegram:PollTimeoutSeconds. Long-polling giữ kết nối tới hết timeout của
-    // Telegram; để bằng nhau là chắc chắn ăn TaskCanceledException mỗi lượt không có update.
-    client.Timeout = TimeSpan.FromSeconds(90));
-builder.Services.AddTransient<Backend.Shared.Notification.ITelegramClient>(sp =>
-    sp.GetRequiredService<Backend.Shared.Notification.TelegramClient>());
+builder.Services.AddTelegramAdapter();
 builder.Services.AddSingleton<CrawlTelegramSelectionStore>();
 builder.Services.AddScoped<CrawlTelegramService>();
 builder.Services.AddScoped<CrawlAutoPublishService>();
@@ -304,60 +222,10 @@ builder.Services.AddHostedService<CrawlTelegramWorker>();
 builder.Services.AddScoped<MediaEmbeddingRepository>();
 builder.Services.AddScoped<ApiLogRepository>();
 builder.Services.AddScoped<IDevDataSeeder, DevDataSeeder>();
-// Trước đây không set timeout → HttpClient dùng mặc định 100s. Model qua gateway có thể chạy lâu
-// hơn thế, và timeout bị bắt như lỗi mạng nên còn bị retry thêm 4 lần nữa.
-builder.Services.AddHttpClient<IAiTextGenerationService, OpenAiCompatibleTextGenerationService>(client =>
-    client.Timeout = TimeSpan.FromSeconds(180));
-builder.Services.Configure<AiImageProvidersOptions>(builder.Configuration.GetSection("AiImageProviders"));
-builder.Services.AddHttpClient<IAiImageGenerationService, GeminiImageGenerationService>((sp, client) =>
-{
-    // Áp dụng TimeoutSeconds theo provider mặc định (trước đây là dead config → HttpClient dùng 100s
-    // mặc định, model ảnh chậm như Pro dễ bị timeout). Tối thiểu 30s.
-    var opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiImageProvidersOptions>>().Value;
-    var seconds = opts.Providers.TryGetValue(opts.DefaultProvider, out var cfg) && cfg.TimeoutSeconds > 0
-        ? cfg.TimeoutSeconds
-        : 120;
-    client.Timeout = TimeSpan.FromSeconds(Math.Max(30, seconds));
-});
-builder.Services.AddSingleton<MockSocialPublishService>();
-builder.Services.AddHttpClient<FacebookPagePublishService>((sp, client) =>
-{
-    var fb = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SocialPublishOptions>>().Value.Facebook;
-    client.Timeout = TimeSpan.FromSeconds(Math.Max(5, fb.TimeoutSeconds));
-});
-// Upload video Reels đi qua host riêng (rupload.facebook.com) — khác hẳn graph.facebook.com nên
-// cần 1 named client tách biệt, không dùng chung client typed ở trên.
-builder.Services.AddHttpClient("FacebookRupload", (sp, client) =>
-{
-    var reels = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ReelsOptions>>().Value;
-    client.Timeout = TimeSpan.FromSeconds(Math.Max(30, reels.TimeoutSeconds));
-});
-builder.Services.AddSingleton<ISlideshowVideoRenderer, SlideshowVideoRenderService>();
-builder.Services.AddHttpClient<ThreadsPublishService>((sp, client) =>
-{
-    var th = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SocialPublishOptions>>().Value.Threads;
-    client.Timeout = TimeSpan.FromSeconds(Math.Max(10, th.TimeoutSeconds));
-});
-builder.Services.AddHttpClient<TikTokPublishService>((sp, client) =>
-{
-    var tt = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SocialPublishOptions>>().Value.TikTok;
-    client.Timeout = TimeSpan.FromSeconds(Math.Max(10, tt.TimeoutSeconds));
-});
-builder.Services.AddScoped<ISocialPublishService, SocialPublishService>();
+builder.Services.AddAiGenerationAdapters(builder.Configuration);
+builder.Services.AddSocialPublishAdapters();
 builder.Services.AddMemoryCache();
-builder.Services.AddHttpClient(nameof(MetaOAuthService));
-builder.Services.AddScoped<MetaPageSyncService>();
-builder.Services.AddScoped<IMetaOAuthService, MetaOAuthService>();
-
-builder.Services.AddHttpClient(nameof(ThreadsOAuthService));
-builder.Services.AddScoped<ThreadsProfileSyncService>();
-builder.Services.AddScoped<IThreadsOAuthService, ThreadsOAuthService>();
-builder.Services.AddHostedService<ThreadsTokenRefreshService>();
-
-builder.Services.AddHttpClient(nameof(TikTokOAuthService));
-builder.Services.AddScoped<TikTokProfileSyncService>();
-builder.Services.AddScoped<ITikTokOAuthService, TikTokOAuthService>();
-builder.Services.AddHostedService<TikTokTokenRefreshService>();
+builder.Services.AddSocialOAuthAdapters();
 
 builder.Services.Configure<ApiBehaviorOptions>(options =>
     options.SuppressModelStateInvalidFilter = false);
@@ -461,11 +329,7 @@ app.MapWhen(
     });
 
 
-using (var migrateScope = app.Services.CreateScope())
-{
-    var db = migrateScope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.MigrateAsync();
-}
+await app.Services.MigrateBackendDatabaseAsync();
 
 var devSeedOptions = app.Configuration.GetSection("DevSeed").Get<DevSeedOptions>();
 if (devSeedOptions?.Enabled == true && !app.Environment.IsDevelopment())

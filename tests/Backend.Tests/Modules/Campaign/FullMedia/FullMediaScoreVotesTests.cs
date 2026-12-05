@@ -255,7 +255,7 @@ public sealed class FullMediaScoreVotesTests : IAsyncLifetime
     public void Migration_AddFullMediaScoreVotes_ColumnsNullable_ExistingRowsUnchanged()
     {
         var dir = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "backend", "Migrations"));
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Backend.Infrastructure", "Migrations"));
         Assert.Contains(Directory.GetFiles(dir, "*AddFullMediaScoreVotes.cs"),
             f => !f.EndsWith(".Designer.cs", StringComparison.Ordinal));
         Assert.Contains(Directory.GetFiles(dir, "*AddFullMediaScoreVotes.Designer.cs"), _ => true);

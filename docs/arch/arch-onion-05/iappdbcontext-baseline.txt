@@ -56,4 +56,3 @@ Backend.Modules.SocialChannel.SocialChannelRepository
 Backend.Modules.SocialConnection.SocialConnectionRepository
 Backend.Shared.Middleware.ApiLogMiddleware
 Backend.Shared.Repositories.GenericRepository`1
-Program
