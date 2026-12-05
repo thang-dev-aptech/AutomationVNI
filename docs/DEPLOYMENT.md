@@ -8,6 +8,12 @@ Hướng dẫn triển khai backend + frontend. Xem tổng quan tại [README.md
 - Node.js 20+ (build ClientApp). CrmApp cần Node mới hơn, xem [CRM (CrmApp)](#crm-crmapp--trang-tĩnh-riêng)
 - Reverse proxy với HTTPS (production)
 - Secret manager hoặc env vars (không dùng file config có secret)
+- PostgreSQL 19 có hỗ trợ ICU. Với Docker trên VPS, xem [hướng dẫn PostgreSQL](DEPLOY_VPS.md#3-chuẩn-bị-postgresql-và-chạy-app).
+
+## PostgreSQL dev
+
+Từ thư mục gốc, chạy `docker compose -f docker-compose.dev.yml up -d --wait`.
+`appsettings.Development.json` trỏ tới `vni_automation` ở `127.0.0.1:5432`.
 
 ## Build artifacts
 
@@ -34,7 +40,7 @@ Chạy published app trong môi trường bất kỳ:
 cd artifacts/backend-linux-x64
 ASPNETCORE_ENVIRONMENT=Production \
 Jwt__SecretKey="YOUR_PRODUCTION_JWT_SECRET_MIN_32_CHARS" \
-ConnectionStrings__Default="Data Source=/var/data/vni_automation.db" \
+ConnectionStrings__Default="Host=localhost;Port=5432;Database=vni_automation;Username=vni_app;Password=CHANGE_ME" \
 ./Backend.Api
 ```
 
@@ -168,7 +174,7 @@ kiểm tra `proxy.php` và `$backendUrl`.
 | `Scheduler:Enabled` | `true` nếu cần auto-publish | Mặc định `false` |
 | `SocialPublish:UseRealFacebook` | `true` khi sẵn sàng | Mặc định `false` (mock) |
 | `AiProviders:Providers:*:ApiKey` | env per provider | Để trống = mock text |
-| `ConnectionStrings:Default` | path DB production | SQLite hoặc đổi DB (xem readiness) |
+| `ConnectionStrings:Default` | env / secret manager | **Bắt buộc**, connection string PostgreSQL |
 
 ## Secrets (environment variables)
 
@@ -176,7 +182,7 @@ ASP.NET Core nested config dùng `__`:
 
 ```bash
 export Jwt__SecretKey="YOUR_PRODUCTION_JWT_SECRET"
-export ConnectionStrings__Default="Data Source=/var/data/vni_automation.db"
+export ConnectionStrings__Default="Host=localhost;Port=5432;Database=vni_automation;Username=vni_app;Password=CHANGE_ME"
 
 # Tài khoản demo role Viewer, tuỳ chọn — đưa cho bên thứ 3 audit (vd. TikTok App Review) thay
 # vì chia sẻ tài khoản Admin thật. Để trống thì bỏ qua, không lỗi.
@@ -201,15 +207,18 @@ export Scheduler__BatchSize="10"
 
 ## Database migration
 
+Backend tự áp migration khi khởi động. Để chạy thủ công trên database dev:
+
 ```bash
 cd src/Backend.Api
 dotnet tool restore
-dotnet ef database update --project ../Backend.Infrastructure --startup-project .
+dotnet ef database update --project ../Backend.Infrastructure --startup-project . -- --environment Development
 ```
 
-SQLite file production: mount volume persistent (vd. `/var/data/vni_automation.db`).
-
-Backup định kỳ trước khi migrate.
+Trước khi cập nhật production, sao lưu PostgreSQL. Nếu dùng sao lưu tích hợp
+trên bản self-contained, cài PostgreSQL client 19 trên host để app gọi
+`pg_dump`. Xem cách khôi phục bằng `pg_restore` và runbook chuyển từ SQLite
+trong [hướng dẫn VPS](DEPLOY_VPS.md#8-dữ-liệu-và-backup).
 
 ## HTTPS & reverse proxy
 

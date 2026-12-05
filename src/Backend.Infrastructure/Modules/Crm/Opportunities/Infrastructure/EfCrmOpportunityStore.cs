@@ -6,7 +6,6 @@ using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Domain;
 using Backend.Modules.Users;
 using Backend.Shared.Repositories;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Opportunities.Infrastructure;
@@ -99,7 +98,7 @@ public class EfCrmOpportunityStore(
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
             {
                 throw new InvalidOperationException("Hội thoại/luồng bình luận đã có cơ hội đang mở");
             }
@@ -147,7 +146,7 @@ public class EfCrmOpportunityStore(
         {
             return new InsertResult(await InsertNewAsync(request, ct), null);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
         {
             db.ChangeTracker.Clear();
             var kind = request.PageConversationId.HasValue ? "message" : "comment";

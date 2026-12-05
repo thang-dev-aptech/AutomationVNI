@@ -3,7 +3,7 @@ using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Shared.Repositories;
-using Microsoft.Data.Sqlite;
+using Backend.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,25 +13,22 @@ namespace Backend.Tests.Modules.Crm.Opportunities;
 
 public sealed class CrmOpportunityLinksRollbackTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly ServiceProvider _services;
     private bool _failNoteSave;
 
     public CrmOpportunityLinksRollbackTests()
     {
-        _connection = new SqliteConnection($"Data Source=file:opp-links-{Guid.NewGuid():N}?mode=memory&cache=shared");
-        _connection.Open();
+        _database = PostgresTestDatabase.Create();
         var services = new ServiceCollection();
         services.AddSingleton<IUserContext>(new StubUser());
         services.AddDbContext<AppDbContext>(o => o
-            .UseSqlite(_connection)
+            .UseNpgsql(_database.ConnectionString)
             .AddInterceptors(new FailNoteInterceptor(this)));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddCrmCustomers();
         services.AddScoped<CrmCustomerCareService>();
         _services = services.BuildServiceProvider();
-        using var scope = _services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
     }
 
     [Fact]
@@ -50,7 +47,7 @@ public sealed class CrmOpportunityLinksRollbackTests : IDisposable
         }
         _failNoteSave = false;
 
-        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        await using var db = new AppDbContext(_database.Options);
         Assert.False(await db.CrmCustomerNotes.AnyAsync(x => x.CrmCustomerId == customerId));
         var opp = await db.CrmOpportunities.SingleAsync(x => x.Id == opportunityId);
         Assert.Equal(activity, opp.LastActivityAtUtc);
@@ -58,7 +55,7 @@ public sealed class CrmOpportunityLinksRollbackTests : IDisposable
 
     private async Task<(Guid CustomerId, Guid OpportunityId)> SeedAsync(DateTime activity)
     {
-        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        await using var db = new AppDbContext(_database.Options);
         var customerId = Guid.NewGuid();
         var opportunityId = Guid.NewGuid();
         db.CrmCustomers.Add(new CrmCustomerModel
@@ -86,7 +83,7 @@ public sealed class CrmOpportunityLinksRollbackTests : IDisposable
     public void Dispose()
     {
         _services.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     private sealed class StubUser : IUserContext

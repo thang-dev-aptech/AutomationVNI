@@ -6,7 +6,6 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Campaign;
@@ -315,25 +314,7 @@ public class CampaignGenerationService(
             entry.State = EntityState.Detached;
     }
 
-    /// <summary>
-    /// Chỉ SQLITE_CONSTRAINT_UNIQUE (2067) hoặc PRIMARYKEY (1555).
-    /// SQLITE_CONSTRAINT chung (19) / NOT NULL / CHECK không được nuốt thành skipped.
-    /// </summary>
-    internal static bool IsUniqueViolation(DbUpdateException ex)
-    {
-        const int sqliteConstraintUnique = 2067;
-        const int sqliteConstraintPrimaryKey = 1555;
-        for (var inner = ex.InnerException; inner is not null; inner = inner.InnerException)
-        {
-            if (inner is SqliteException sqlite
-                && (sqlite.SqliteExtendedErrorCode == sqliteConstraintUnique
-                    || sqlite.SqliteExtendedErrorCode == sqliteConstraintPrimaryKey))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    internal static bool IsUniqueViolation(DbUpdateException ex) => DbErrors.IsUniqueViolation(ex);
 
     private static int ToVnWeekday(DateTime vnDate)
     {

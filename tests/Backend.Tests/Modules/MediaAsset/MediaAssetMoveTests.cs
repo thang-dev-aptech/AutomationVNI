@@ -4,10 +4,10 @@ using Backend.Modules.MediaFolder;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -20,21 +20,18 @@ namespace Backend.Tests.Modules.MediaAsset;
 /// </summary>
 public class MediaAssetMoveTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly TestUserContext _userContext;
     private readonly MediaAssetRepository _repo;
 
     public MediaAssetMoveTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
 
         _userContext = new TestUserContext();
         _repo = new MediaAssetRepository(_db, _userContext, new NoopFileStorageService());
@@ -43,7 +40,7 @@ public class MediaAssetMoveTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     private MediaAssetModel AddAsset(Guid? folderId = null, bool isDeleted = false)

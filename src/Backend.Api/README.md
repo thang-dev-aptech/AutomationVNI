@@ -6,7 +6,7 @@
 
 - .NET 10 Web API
 - ASP.NET Core Identity + JWT
-- SQLite + Entity Framework Core (code-first)
+- PostgreSQL 19 + Entity Framework Core (code-first)
 - Repository pattern + module controllers
 - Local file storage (`Storage/Files`, **không** dùng `wwwroot`)
 - Background scheduler cho bài `Scheduled`
@@ -15,19 +15,22 @@
 ## Yêu cầu
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- Docker Engine và Docker Compose để chạy PostgreSQL dev
 - `python3` (cho `smoke-test.sh`)
 
 ## Chạy backend
 
 ```bash
+# Chạy từ thư mục gốc repository.
+docker compose -f docker-compose.dev.yml up -d --wait
 cd src/Backend.Api
 dotnet restore
-dotnet tool restore
-dotnet ef database update --project ../Backend.Infrastructure --startup-project .   # lần đầu hoặc sau migration mới
 dotnet run
 ```
 
-Mặc định Development: `http://localhost:5068` (xem `Properties/launchSettings.json`).
+`appsettings.Development.json` có sẵn connection string cho database
+`vni_automation` ở `127.0.0.1:5432`. API ở `http://localhost:5068` theo cấu
+hình Development trong `Properties/launchSettings.json`.
 
 ## Publish Linux production
 
@@ -50,11 +53,12 @@ máy chủ. Hướng dẫn chép artifact, giữ dữ liệu và chạy bằng `
 ```bash
 cd src/Backend.Api
 dotnet tool restore
-dotnet ef migrations add <TenMigration> --project ../Backend.Infrastructure --startup-project .   # khi đổi model
-dotnet ef database update --project ../Backend.Infrastructure --startup-project .
+dotnet ef migrations add <TenMigration> --project ../Backend.Infrastructure --startup-project . -- --environment Development
+dotnet ef database update --project ../Backend.Infrastructure --startup-project . -- --environment Development
 ```
 
-SQLite file: `Data/vni_automation.db` (theo `ConnectionStrings:Default`).
+Backend tự áp migration khi khởi động. Hai lệnh EF trên dùng khi tạo migration
+mới hoặc cần cập nhật database dev thủ công.
 
 ## FileStorage
 
@@ -407,7 +411,7 @@ export Jwt__SecretKey="production-secret-min-32-chars"
 # Seed admin (optional — production leave empty)
 export Seed__AdminEmail="admin@company.com"
 export Seed__AdminPassword="YOUR_ADMIN_PASSWORD"
-export ConnectionStrings__Default="Data Source=/var/data/vni.db"
+export ConnectionStrings__Default="Host=localhost;Port=5432;Database=vni_automation;Username=vni_app;Password=CHANGE_ME"
 
 # AI provider keys
 export AiProviders__Providers__9router__ApiKey="YOUR_KEY"
@@ -423,6 +427,7 @@ export SocialPublish__UseRealFacebook="true"
 - [ ] `DevSeed.Enabled = false`
 - [ ] `Scheduler.Enabled` bật chỉ khi cần auto-publish
 - [ ] `Jwt:SecretKey` từ env/secrets (không để trống)
+- [ ] `ConnectionStrings:Default` từ env/secrets (bắt buộc)
 - [ ] `Seed:AdminPassword` rỗng hoặc tắt seed admin
 - [ ] Không log token/password (ApiLog đã redact)
 
@@ -440,9 +445,8 @@ Ghi nhận hiện tại (transitive, chưa có bản fix an toàn trong scope MV
 |---------|----------|---------|
 | `SixLabors.ImageSharp` | Moderate | Đã nâng `3.1.12`; theo dõi advisory |
 | `Microsoft.OpenApi` | High | Transitive từ `Microsoft.AspNetCore.OpenApi` |
-| `SQLitePCLRaw.lib.e_sqlite3` | High | Transitive từ EF Core SQLite |
 
-TODO: nâng `Microsoft.AspNetCore.OpenApi` khi bản patch fix OpenApi transitive; theo dõi EF Core SQLite updates.
+TODO: nâng `Microsoft.AspNetCore.OpenApi` khi bản patch fix OpenApi transitive.
 
 ## Cấu trúc thư mục
 

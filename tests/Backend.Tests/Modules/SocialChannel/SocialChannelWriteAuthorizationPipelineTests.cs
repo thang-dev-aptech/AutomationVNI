@@ -7,6 +7,7 @@ using Backend.Data;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -15,7 +16,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -34,7 +34,7 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
     private const string SecretToken = "tok-SECRET-e1";
     private const string SecretRefresh = "refresh-SECRET-e1";
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly IHost _host;
     private readonly HttpClient _client;
@@ -42,11 +42,10 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
 
     public SocialChannelWriteAuthorizationPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
         using (var seed = new AppDbContext(_options))
         {
-            seed.Database.EnsureCreated();
             seed.SocialChannels.Add(new SocialChannelModel
             {
                 Id = _channelId,
@@ -99,7 +98,7 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     public static TheoryData<string?, HttpStatusCode> BlockedActors => new()

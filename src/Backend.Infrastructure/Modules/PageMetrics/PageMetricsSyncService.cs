@@ -104,14 +104,7 @@ public class PageMetricsSyncService(
         {
             var profile = await provider.GetPageProfileAsync(channel.ExternalPageId, channel.AccessToken, ct);
 
-            // Nạp MỘT LẦN toàn bộ bài đã biết của page, rồi đối chiếu trong bộ nhớ.
-            //
-            // Bản đầu tôi viết tra CSDL và SaveChanges cho TỪNG bài: 100 bài × 15 page = 1.500 giao
-            // dịch ghi. SQLite chỉ cho một người ghi tại một thời điểm, nên nó đâm vào worker cào tin
-            // và worker bình luận đang chạy cùng lúc — hai page hỏng thật với lỗi
-            // "SQLite Error 5: database is locked", và cả lượt mất 85 giây.
-            //
-            // Gom lại thành một lượt đọc và một lượt ghi cho mỗi page thì hết đâm nhau.
+            // Nạp một lượt các bài đã biết để đối chiếu trong bộ nhớ và ghi theo lô cho mỗi page.
             var existing = await db.SocialPosts
                 .Where(x => x.SocialChannelId == channel.Id && !x.IsDeleted)
                 .ToDictionaryAsync(x => x.ExternalPostId, x => x, ct);

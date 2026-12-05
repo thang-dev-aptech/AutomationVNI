@@ -18,13 +18,13 @@ using Backend.Modules.SocialComment;
 using Backend.Modules.Users;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -39,14 +39,14 @@ public sealed class CrmInboxChannelActivityTests : IAsyncLifetime
     private const string ActivityUrl = "/api/CrmInbox/channel-activity";
     private const string FilterUrl = "/api/CrmInbox/filter";
     private static readonly DateTime At = new(2026, 12, 5, 1, 0, 0, DateTimeKind.Utc);
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private IHost _host = null!;
     private HttpClient _client = null!;
     private DbContextOptions<AppDbContext> _options = null!;
 
     public async Task InitializeAsync()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _options = _database.Options;
         _host = await new HostBuilder()
             .ConfigureWebHost(web => web.UseTestServer()
                 .ConfigureServices(services =>
@@ -87,7 +87,7 @@ public sealed class CrmInboxChannelActivityTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]

@@ -45,7 +45,7 @@ public sealed class ArchOnion03LayerTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<AppDbContext>(options => options.UseSqlite("Data Source=:memory:"));
+        services.AddDbContext<AppDbContext>(options => options.UseNpgsql());
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserContext, StubUserContext>();
         services.AddSingleton(TimeProvider.System);

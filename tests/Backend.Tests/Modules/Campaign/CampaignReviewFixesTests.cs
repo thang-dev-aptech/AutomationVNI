@@ -8,8 +8,8 @@ using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -25,23 +25,21 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
     private static readonly Guid AuthorA = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static readonly Guid AuthorB = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly FixedTimeProvider _clock;
 
     public CampaignReviewFixesTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using (var db = new AppDbContext(_options))
-            db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
 
         // Wednesday 2026-10-07 10:00 VN = 03:00 UTC
         _clock = new FixedTimeProvider(new DateTimeOffset(2026, 10, 7, 3, 0, 0, TimeSpan.Zero));
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _database.DisposeAsync();
 
     // --- News source exclusion (user request 2026-10-07) ---
 
@@ -274,12 +272,14 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
         await using (var db = new AppDbContext(_options))
         {
             await db.Database.ExecuteSqlRawAsync("""
-                CREATE TRIGGER fail_campaign_post_notnull
-                BEFORE INSERT ON Posts
-                WHEN NEW.CampaignId IS NOT NULL
+                CREATE FUNCTION fail_campaign_post_notnull() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
-                    SELECT RAISE(ABORT, 'NOT NULL constraint failed: Posts.Title');
+                    RAISE not_null_violation USING MESSAGE = 'NOT NULL constraint failed: Posts.Title';
                 END;
+                $$;
+                CREATE TRIGGER fail_campaign_post_notnull
+                BEFORE INSERT ON "Posts" FOR EACH ROW WHEN (NEW."CampaignId" IS NOT NULL)
+                EXECUTE FUNCTION fail_campaign_post_notnull();
                 """);
         }
 
@@ -406,16 +406,16 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
 
             // Cùng SQL trong migration AddCampaignCreatedByUserId
             await db.Database.ExecuteSqlRawAsync("""
-                UPDATE Campaigns
-                SET CreatedByUserId = (
-                    SELECT u.Id
-                    FROM AspNetUsers AS u
-                    WHERE u.UserName = Campaigns.CreatedBy
+                UPDATE "Campaigns"
+                SET "CreatedByUserId" = (
+                    SELECT u."Id"
+                    FROM "AspNetUsers" AS u
+                    WHERE u."UserName" = "Campaigns"."CreatedBy"
                     LIMIT 1
                 )
-                WHERE CreatedByUserId IS NULL
-                  AND CreatedBy IS NOT NULL
-                  AND TRIM(CreatedBy) <> '';
+                WHERE "CreatedByUserId" IS NULL
+                  AND "CreatedBy" IS NOT NULL
+                  AND TRIM("CreatedBy") <> '';
                 """);
         }
 
@@ -428,8 +428,15 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
 
     private static bool WrapUnique(int extendedErrorCode)
     {
-        var sqlite = new SqliteException("constraint failed", 19, extendedErrorCode);
-        return CampaignGenerationService.IsUniqueViolation(new DbUpdateException("save", sqlite));
+        var sqlState = extendedErrorCode switch
+        {
+            2067 or 1555 => Npgsql.PostgresErrorCodes.UniqueViolation,
+            1299 => Npgsql.PostgresErrorCodes.NotNullViolation,
+            787 => Npgsql.PostgresErrorCodes.ForeignKeyViolation,
+            _ => Npgsql.PostgresErrorCodes.IntegrityConstraintViolation
+        };
+        var failure = new Npgsql.PostgresException("constraint failed", "ERROR", "ERROR", sqlState);
+        return CampaignGenerationService.IsUniqueViolation(new DbUpdateException("save", failure));
     }
 
     private CampaignGenerationService CreateService()

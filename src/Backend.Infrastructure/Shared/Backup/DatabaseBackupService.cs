@@ -1,33 +1,13 @@
+using System.Data;
+using System.Diagnostics;
 using Backend.Data;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Backend.Shared.Backup;
 
-/// <summary>
-/// Sao lưu CSDL SQLite bằng <c>VACUUM INTO</c>.
-///
-/// ═══ VÌ SAO KHÔNG COPY FILE ═══
-///
-/// CSDL chạy chế độ WAL. Đo lúc viết lớp này:
-///
-///   vni_automation.db       31.465.472 byte   08:29
-///   vni_automation.db-wal    4.169.472 byte   08:30   ← MỚI HƠN
-///
-/// 4MB dữ liệu mới nhất nằm trong file <c>-wal</c>, chưa gộp vào file chính. Copy mỗi file
-/// <c>.db</c> — đúng cách người ta hay làm theo bản năng — là mất phần đó, và bản sao trông
-/// vẫn hoàn toàn bình thường. Không có gì báo cho tới lúc cần phục hồi.
-///
-/// <c>VACUUM INTO</c> ghi ra một file DUY NHẤT đã gộp đủ mọi giao dịch đã cam kết, không cần
-/// kèm <c>-wal</c> hay <c>-shm</c>. Đo thật: 0,2 giây cho 31MB, ra 30,8MB, integrity_check ok,
-/// đủ 108 bản ghi.
-///
-/// Nó cũng KHÔNG khoá người ghi lâu như <c>VACUUM</c> thường: đọc một ảnh chụp nhất quán rồi
-/// ghi sang file mới, CSDL gốc không bị nén lại tại chỗ.
-///
-/// Cần SQLite ≥ 3.27. Máy này 3.51.
-/// </summary>
+/// <summary>Tạo bản sao PostgreSQL ở định dạng custom archive của pg_dump.</summary>
 public class DatabaseBackupService(
     AppDbContext context,
     IOptions<DatabaseBackupOptions> options,
@@ -49,12 +29,9 @@ public class DatabaseBackupService(
         if (!Opt.Enabled)
             return new BackupResult(false, null, 0, 0, "DatabaseBackup:Enabled đang tắt", 0);
 
+        string? tmp = null;
         try
         {
-            var source = context.Database.GetDbConnection().DataSource;
-            if (string.IsNullOrWhiteSpace(source) || !File.Exists(source))
-                return new BackupResult(false, null, 0, 0, $"Không thấy file CSDL: {source}", 0);
-
             Directory.CreateDirectory(OutputRoot);
 
             var free = FreeDiskMb(OutputRoot);
@@ -62,24 +39,14 @@ public class DatabaseBackupService(
                 return new BackupResult(false, null, 0, 0,
                     $"Ổ chỉ còn {free}MB, dưới ngưỡng {Opt.MinFreeDiskMb}MB — bỏ lượt sao lưu này", 0);
 
-            // Tên có cả giờ phút: một ngày chạy tay nhiều lần thì không đè lên nhau.
             var stamp = DateTime.Now.ToString("yyyy-MM-dd_HHmm");
-            var target = Path.Combine(OutputRoot, $"vni_automation-{stamp}.db");
+            var target = Path.Combine(OutputRoot, $"vni_automation-{stamp}.dump");
+            tmp = $"{target}.{Guid.NewGuid():N}.tmp";
 
-            // Ghi ra file .tmp rồi đổi tên. Tiến trình chết giữa chừng thì để lại file .tmp dở
-            // dang chứ không để lại một bản sao trông như hoàn chỉnh mà thực ra cụt.
-            var tmp = target + ".tmp";
-            if (File.Exists(tmp)) File.Delete(tmp);
-
-            // VACUUM INTO không nhận tham số, phải nhúng đường dẫn. Nhân đôi dấu nháy đơn theo
-            // đúng luật chuỗi của SQLite — thư mục có dấu nháy sẽ làm hỏng câu lệnh.
-            var escaped = tmp.Replace("'", "''");
-            await context.Database.ExecuteSqlRawAsync($"VACUUM INTO '{escaped}'", ct);
-
+            var articles = await DumpSnapshotAsync(tmp, ct);
             File.Move(tmp, target, overwrite: true);
 
             var bytes = new FileInfo(target).Length;
-            var articles = await CountArticlesAsync(target, ct);
             var kept = Prune();
 
             logger.LogInformation(
@@ -93,40 +60,93 @@ public class DatabaseBackupService(
             logger.LogError(ex, "Sao lưu CSDL hỏng");
             return new BackupResult(false, null, 0, 0, ex.Message, 0);
         }
+        finally
+        {
+            if (tmp is not null)
+            {
+                try { File.Delete(tmp); }
+                catch (IOException ex) { logger.LogWarning(ex, "Không xoá được file sao lưu tạm"); }
+                catch (UnauthorizedAccessException ex) { logger.LogWarning(ex, "Không xoá được file sao lưu tạm"); }
+            }
+        }
     }
 
-    /// <summary>
-    /// Mở bản sao ra đếm bản ghi.
-    ///
-    /// Đây là phần KIỂM CHỨNG, không phải trang trí: một file 30MB vẫn có thể mở không được
-    /// hoặc rỗng ruột. Không mở thử thì "sao lưu thành công" chỉ có nghĩa là đã ghi được file.
-    /// </summary>
-    private async Task<int> CountArticlesAsync(string path, CancellationToken ct)
+    private async Task<int> DumpSnapshotAsync(string output, CancellationToken ct)
     {
+        var settings = new NpgsqlConnectionStringBuilder(context.Database.GetConnectionString());
+        await using var conn = new NpgsqlConnection(settings.ConnectionString);
+        await conn.OpenAsync(ct);
+        await using var transaction = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await using var command = conn.CreateCommand();
+        command.Transaction = transaction;
+
+        // Đếm tin trên cùng snapshot mà pg_dump sẽ dùng, kể cả khi app đang ghi thêm tin.
+        command.CommandText = "SET TRANSACTION READ ONLY";
+        await command.ExecuteNonQueryAsync(ct);
+        command.CommandText = "SELECT pg_export_snapshot()";
+        var snapshot = (string)(await command.ExecuteScalarAsync(ct))!;
+        command.CommandText = """SELECT count(*) FROM "CrawledArticles" """;
+        var articles = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+
+        var start = new ProcessStartInfo("pg_dump")
+        {
+            UseShellExecute = false,
+            RedirectStandardError = true,
+        };
+        string[] args = [
+            "-Fc", "--no-password", "--host", settings.Host!, "--port", settings.Port.ToString(),
+            "--username", settings.Username!, "--dbname", settings.Database ?? settings.Username!,
+            "--snapshot", snapshot, "--file", output
+        ];
+        foreach (var arg in args)
+            start.ArgumentList.Add(arg);
+        if (settings.Password is not null)
+            start.Environment["PGPASSWORD"] = settings.Password;
+        start.Environment["PGSSLMODE"] = settings.SslMode switch
+        {
+            SslMode.VerifyCA => "verify-ca",
+            SslMode.VerifyFull => "verify-full",
+            _ => settings.SslMode.ToString().ToLowerInvariant()
+        };
+        if (settings.RootCertificate is not null)
+            start.Environment["PGSSLROOTCERT"] = settings.RootCertificate;
+
+        await RunDumpAsync(start, ct);
+        return articles;
+    }
+
+    internal virtual async Task RunDumpAsync(ProcessStartInfo start, CancellationToken ct)
+    {
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Không chạy được pg_dump.");
+        var drainErrors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
         try
         {
-            await using var conn = new SqliteConnection(
-                new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly }
-                    .ToString());
-            await conn.OpenAsync(ct);
-
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM CrawledArticles";
-            var n = await cmd.ExecuteScalarAsync(ct);
-            return Convert.ToInt32(n);
+            await process.WaitForExitAsync(ct);
         }
-        catch (Exception ex)
+        catch (OperationCanceledException)
         {
-            logger.LogWarning(ex, "Không đọc được bản sao vừa tạo — {Path}", path);
-            return -1;
+            if (!process.HasExited)
+            {
+                try { process.Kill(); }
+                catch (InvalidOperationException) when (process.HasExited) { }
+            }
+            await process.WaitForExitAsync();
+            throw;
         }
+        finally
+        {
+            await drainErrors;
+        }
+
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"pg_dump thất bại (exit {process.ExitCode}).");
     }
 
     /// <summary>Xoá bản cũ, giữ <c>KeepCount</c> bản mới nhất. Trả về số bản còn lại.</summary>
     private int Prune()
     {
         var files = new DirectoryInfo(OutputRoot)
-            .GetFiles("vni_automation-*.db")
+            .GetFiles("vni_automation-*.dump")
             .OrderByDescending(f => f.Name)
             .ToList();
 
@@ -136,10 +156,6 @@ public class DatabaseBackupService(
             catch (Exception ex) { logger.LogWarning(ex, "Không xoá được {Name}", old.Name); }
         }
 
-        // Dọn file .tmp sót lại từ lượt chết giữa chừng.
-        foreach (var t in Directory.GetFiles(OutputRoot, "*.tmp"))
-            try { File.Delete(t); } catch { /* lượt sau dọn tiếp */ }
-
         return Math.Min(files.Count, Math.Max(1, Opt.KeepCount));
     }
 
@@ -147,7 +163,7 @@ public class DatabaseBackupService(
     {
         if (!Directory.Exists(OutputRoot)) return [];
         return new DirectoryInfo(OutputRoot)
-            .GetFiles("vni_automation-*.db")
+            .GetFiles("vni_automation-*.dump")
             .OrderByDescending(f => f.Name)
             .Select(f => (f.Name, f.Length, f.LastWriteTime))
             .ToList();

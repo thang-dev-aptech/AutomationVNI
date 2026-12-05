@@ -12,12 +12,12 @@ using Backend.Modules.NewsSite;
 using Backend.Shared.Ai;
 using Backend.Shared.Notification;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -35,17 +35,15 @@ namespace Backend.Tests.Modules.ContentCrawl;
 /// </summary>
 public sealed class WebsitePublishToggleTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private DbContextOptions<AppDbContext> _dbOptions = null!;
 
     public async Task InitializeAsync()
     {
-        _dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        await using var db = new AppDbContext(_dbOptions);
-        await db.Database.EnsureCreatedAsync();
+        _dbOptions = _database.Options;
     }
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _database.DisposeAsync();
 
     private static ContentCrawlOptions Opt(bool websitePublish, int autoApproveMinScore = 80) => new()
     {

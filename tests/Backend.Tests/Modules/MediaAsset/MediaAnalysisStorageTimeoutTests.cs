@@ -5,8 +5,8 @@ using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Shared.Ai;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,26 +17,25 @@ namespace Backend.Tests.Modules.MediaAsset;
 
 public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
 {
-    private static readonly TimeSpan StorageTimeout = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan StorageTimeout = TimeSpan.FromSeconds(2);
+    // Each storage call takes 70% of the budget. Together they exceed the shared deadline.
+    private static readonly TimeSpan StorageCallLatency = StorageTimeout * 0.7;
     private const string AnalysisJson = "{\"keywords\":[\"khai giảng\",\"học sinh\",\"sân trường\"],\"altText\":\"alt\",\"description\":\"description\"}";
 
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly DbContextOptions<AppDbContext> _options;
 
     public MediaAnalysisStorageTimeoutTests()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _options = _database.Options;
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     [Fact]
     public async Task AnalyzeAndSave_StorageReadTimeout_ThrowsAndKeepsMetadata()
     {
-        var latency = StorageTimeout * 0.6;
-        var storage = new SlowStorage(latency, "hung.png");
+        var storage = new SlowStorage(StorageCallLatency, "hung.png");
         var id = (await SeedAssetsAsync(("hung.png", "old-tags", "old-alt", "old-description")))[0];
         var service = Create(storage, StorageTimeout);
 
@@ -55,8 +54,7 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
     [Fact]
     public async Task AnalyzeAll_OneStorageReadTimeout_FailsOneAndContinuesWithOthers()
     {
-        var latency = StorageTimeout * 0.6;
-        var storage = new SlowStorage(latency, "hung.png");
+        var storage = new SlowStorage(StorageCallLatency, "hung.png");
         var ids = await SeedAssetsAsync(
             ("first.png", null, null, null),
             ("hung.png", "old-tags", "old-alt", "old-description"),

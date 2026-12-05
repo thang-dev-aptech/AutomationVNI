@@ -4,8 +4,8 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption;
 using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -16,15 +16,14 @@ namespace Backend.Tests.Modules.MediaCaption;
 
 public sealed class MediaCaptionWorkerTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private DbContextOptions<AppDbContext> _dbOptions = null!;
     private ServiceProvider _services = null!;
 
     public async Task InitializeAsync()
     {
-        _dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _dbOptions = _database.Options;
         await using var db = new AppDbContext(_dbOptions);
-        await db.Database.EnsureCreatedAsync();
         _services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
             .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
@@ -246,7 +245,7 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         await _services.DisposeAsync();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     private sealed class TestWorker(IServiceScopeFactory scopeFactory, Func<Guid, CancellationToken, Task>? generate)

@@ -3,8 +3,8 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -19,7 +19,7 @@ public sealed class MediaFolderCrossPageReadsTests : IDisposable
     private const string Owner = "page-a-owner";
     private const string OtherOwner = "page-b-owner";
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly TestUserContext _userContext;
     private readonly MediaFolderRepository _repo;
@@ -30,13 +30,10 @@ public sealed class MediaFolderCrossPageReadsTests : IDisposable
 
     public MediaFolderCrossPageReadsTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
 
         _userContext = new TestUserContext
         {
@@ -85,7 +82,7 @@ public sealed class MediaFolderCrossPageReadsTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     [Fact]

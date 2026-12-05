@@ -11,13 +11,13 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Ai;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -33,7 +33,7 @@ namespace Backend.Tests.Modules.MediaAsset;
 /// </summary>
 public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly IHost _host;
     private readonly HttpClient _client;
     private readonly Guid _ownedPageId = Guid.NewGuid();
@@ -42,15 +42,12 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
 
     public MediaAssetLifecycleAuthPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
 
         using (var seedDb = new AppDbContext(options))
         {
-            seedDb.Database.EnsureCreated();
             seedDb.SocialChannels.AddRange(
                 new SocialChannelModel
                 {
@@ -121,7 +118,7 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Theory]
@@ -261,7 +258,7 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
     private async Task<Guid> CreateAssetDirectAsync(string fileName)
     {
         await using var db = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            _database.Options);
         var asset = new MediaAssetModel
         {
             Id = Guid.NewGuid(),
@@ -277,7 +274,7 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
     private async Task<Guid> CreateFolderDirectAsync(string name, Guid pageId)
     {
         await using var db = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            _database.Options);
         var folder = new MediaFolderModel
         {
             Id = Guid.NewGuid(),
@@ -292,7 +289,7 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
     private async Task<bool> AssetIsDeletedAsync(Guid id)
     {
         await using var db = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            _database.Options);
         var asset = await db.MediaAssets.FindAsync(id);
         return asset is { IsDeleted: true };
     }
@@ -300,7 +297,7 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
     private async Task<Guid?> GetAssetFolderIdAsync(Guid id)
     {
         await using var db = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            _database.Options);
         var asset = await db.MediaAssets.FindAsync(id);
         return asset?.FolderId;
     }

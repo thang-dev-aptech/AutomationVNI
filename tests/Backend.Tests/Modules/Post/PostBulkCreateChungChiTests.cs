@@ -6,9 +6,9 @@ using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -16,27 +16,24 @@ namespace Backend.Tests.Modules.Post;
 
 public class PostBulkCreateChungChiTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly PostRepository _repo;
 
     public PostBulkCreateChungChiTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
         _repo = new PostRepository(_db, new TestUserContext());
     }
 
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     [Fact]

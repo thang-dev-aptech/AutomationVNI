@@ -32,7 +32,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
+using Backend.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -43,12 +43,12 @@ using Xunit;
 namespace Backend.Tests.Modules.Crm.ScheduledMessages;
 
 /// <summary>
-/// AC 19bf8617 (a)-(f): tin hẹn giờ Messenger. DB file tạm (mỗi DbContext một connection) để claim song song là thật.
+/// AC 19bf8617 (a)-(f): tin hẹn giờ Messenger. Database test riêng (mỗi DbContext một connection) để claim song song là thật.
 /// Revert-to-prove: bỏ claim có điều kiện → (e) đỏ; bỏ kiểm tra cửa sổ khi gửi → (d) đỏ.
 /// </summary>
 public sealed class CrmScheduledMessageTests : IAsyncLifetime
 {
-    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sched-{Guid.NewGuid():N}.db");
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly FakeGraph _graph = new();
     private readonly TestClock _clock = new();
@@ -58,13 +58,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
 
     public CrmScheduledMessageTests()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite($"Data Source={_dbPath};Default Timeout=30").Options;
-        using (var seed = new AppDbContext(_options))
-        {
-            seed.Database.EnsureCreated();
-            seed.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
-        }
+        _options = _database.Options;
 
         var options = _options;
         var graph = _graph;
@@ -139,11 +133,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        foreach (var f in new[] { _dbPath, _dbPath + "-wal", _dbPath + "-shm" })
-        {
-            try { File.Delete(f); } catch { /* best effort */ }
-        }
+        await _database.DisposeAsync();
     }
 
     private CrmScheduledMessageWorker NewWorker(IServiceScopeFactory? scopeFactory = null)

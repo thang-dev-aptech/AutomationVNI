@@ -8,9 +8,9 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialConnection;
 using Backend.Shared.Notification;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -42,16 +42,15 @@ public sealed class PageOrderingTests : IDisposable
         ("Ba Vì", 40), ("Beta VNI", 30), ("VNi Đông Anh", 20), ("VNi Hà Nội", 10), ("VNi Bắc Ninh", 5),
     ];
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly TestUserContext _admin = new();
     private readonly Dictionary<string, SocialChannelModel> _channels = [];
 
     public PageOrderingTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
-        _db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _db = new AppDbContext(_database.Options);
 
         var baseTime = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         foreach (var (name, minutes) in Seed)
@@ -77,7 +76,7 @@ public sealed class PageOrderingTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     private SocialChannelRepository ChannelRepo(TestUserContext? user = null) => new(_db, user ?? _admin);

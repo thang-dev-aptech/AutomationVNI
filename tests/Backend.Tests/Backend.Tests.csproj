@@ -15,7 +15,7 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
   </ItemGroup>
@@ -26,5 +26,6 @@
     <ProjectReference Include="..\..\src\Backend.Application\Backend.Application.csproj" />
     <ProjectReference Include="..\..\src\Backend.Infrastructure\Backend.Infrastructure.csproj" />
     <ProjectReference Include="..\ArchFixture\ArchFixture.csproj" />
+    <ProjectReference Include="..\..\tools\Backend.DataMigration\Backend.DataMigration.csproj" />
   </ItemGroup>
 </Project>

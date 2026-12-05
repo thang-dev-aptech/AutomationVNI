@@ -20,7 +20,7 @@ internal sealed class EfCrmInboxQueries(
         CrmInboxFilterRequest request, InboxFilter filter, CancellationToken ct)
     {
         // Bộ lọc giữ nguyên dạng IQueryable, hai loại cùng chiếu về một shape scalar (Kind/Id/SortAt)
-        // rồi UNION ALL: đếm, sắp xếp và cắt trang đều chạy trong SQLite trước khi hydrate.
+        // rồi UNION ALL: đếm, sắp xếp và cắt trang đều chạy trong PostgreSQL trước khi hydrate.
         IQueryable<InboxKeyRow>? keys = null;
         if (filter.IncludeMessages)
             keys = MessageKeysQuery(request, filter.AssignedUserId, filter.Keyword, filter.Source);

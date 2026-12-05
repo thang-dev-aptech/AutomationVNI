@@ -3,8 +3,8 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -15,23 +15,22 @@ public sealed class EfCrmOpportunityQueriesTests : IAsyncDisposable
     private static readonly Guid Me = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static readonly Guid Other = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly EfCrmOpportunityQueries _queries;
 
     public EfCrmOpportunityQueriesTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _database = PostgresTestDatabase.Create();
+        var options = _database.Options;
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
         _queries = new EfCrmOpportunityQueries(_db, new StubUser(Me));
     }
 
     public async ValueTask DisposeAsync()
     {
         await _db.DisposeAsync();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]

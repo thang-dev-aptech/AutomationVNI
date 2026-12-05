@@ -4,8 +4,8 @@ using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -20,18 +20,16 @@ public class MediaIntelligenceCaptionTests : IDisposable
     private const string SeedAlt = "Học sinh xếp hàng trên sân trường";
     private const string SeedDescription = "Lễ khai giảng, nhiều học sinh mặc đồng phục trắng.";
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
 
     public MediaIntelligenceCaptionTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     private (MediaIntelligenceService Service, AppDbContext Db) CreateService(ScriptedChatHandler handler)
     {
@@ -353,7 +351,8 @@ public class MediaIntelligenceCaptionTests : IDisposable
     public void Migration_AddMediaAssetCaption_HasCodeAndDesignerFiles()
     {
         var dir = FindMigrationsDir();
-        var files = Directory.GetFiles(dir, "*_AddMediaAssetCaption*.cs").Select(Path.GetFileName).ToList();
+        var archive = Path.GetFullPath(Path.Combine(dir, "..", "..", "..", "docs", "arch", "sqlite-migrations-archive"));
+        var files = Directory.GetFiles(archive, "*_AddMediaAssetCaption*.cs").Select(Path.GetFileName).ToList();
         Assert.Contains(files, f => f!.EndsWith("_AddMediaAssetCaption.cs"));
         Assert.Contains(files, f => f!.EndsWith("_AddMediaAssetCaption.Designer.cs"));
         Assert.Contains("\"Caption\"", File.ReadAllText(Path.Combine(dir, "AppDbContextModelSnapshot.cs")));

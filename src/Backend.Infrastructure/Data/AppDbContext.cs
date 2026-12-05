@@ -1,4 +1,3 @@
-using System.Globalization;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Campaign;
 using Backend.Modules.Category;
@@ -25,7 +24,6 @@ using Backend.Modules.SocialComment;
 using Backend.Modules.ShortLink;
 using Backend.Modules.SocialConnection;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -35,15 +33,23 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
-        // Connection đã mở sẵn (test) không kích hoạt interceptor ConnectionOpened ⇒ đăng ký tại đây,
-        // mỗi connection đúng một lần (Microsoft.Data.Sqlite tự áp lại collation/function khi connection mở).
-        if (Database.IsRelational() && Database.GetDbConnection() is SqliteConnection sqlite)
-            SqliteVietnameseCollation.Register(sqlite);
     }
 
-    /// <summary>
-    /// Hàm SQLite <c>vi_lower</c> — lowercase Unicode (vi-VN). Dùng trong LINQ; không gọi trực tiếp.
-    /// </summary>
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        base.ConfigureConventions(configurationBuilder);
+        configurationBuilder.Properties<DateTime>()
+            .HaveConversion<UtcDateTimeConverter>()
+            .HaveColumnType("timestamp with time zone");
+        configurationBuilder.Properties<DateTime?>()
+            .HaveConversion<NullableUtcDateTimeConverter>()
+            .HaveColumnType("timestamp with time zone");
+        configurationBuilder.Properties<DateTimeOffset>()
+            .HaveConversion<UtcDateTimeOffsetConverter>()
+            .HaveColumnType("timestamp with time zone");
+    }
+
+    /// <summary>Hàm SQL <c>lower</c> cho truy vấn LINQ.</summary>
     public static string ViLower(string? value)
         => VietnameseDbFunctions.ViLower(value);
 
@@ -131,12 +137,14 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.HasCollation(PageOrdering.VietnameseCollation, "vi-VN", provider: "icu", deterministic: true);
+        modelBuilder.HasCollation("ci_icu", "und-u-ks-level2", provider: "icu", deterministic: false);
         modelBuilder.ApplyConfiguration(new CrmQuickReplyConfiguration());
 
         modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(ViLower), [typeof(string)])!)
-            .HasName("vi_lower");
+            .HasName("lower").IsBuiltIn();
         modelBuilder.HasDbFunction(typeof(VietnameseDbFunctions).GetMethod(nameof(VietnameseDbFunctions.ViLower), [typeof(string)])!)
-            .HasName("vi_lower");
+            .HasName("lower").IsBuiltIn();
 
         modelBuilder.Entity<CategoryModel>(e =>
         {
@@ -159,7 +167,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             // Một Page chỉ một folder "Ảnh AI" active ngay dưới folder gốc.
             e.HasIndex(x => new { x.SocialChannelId, x.ParentFolderId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0 AND ParentFolderId IS NOT NULL AND Name = 'Ảnh AI'")
+                .HasFilter("\"IsDeleted\" = false AND \"ParentFolderId\" IS NOT NULL AND \"Name\" = 'Ảnh AI'")
                 .HasDatabaseName("IX_MediaFolders_OneActiveAiFolder");
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Description).HasMaxLength(500);
@@ -169,9 +177,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
         {
             e.ToTable("MediaCaptionJobs");
             e.HasKey(x => x.Id);
-            // SQLite partial unique index: một folder chỉ có một job đang chờ/chạy;
+            // Partial unique index: một folder chỉ có một job đang chờ/chạy;
             // lịch sử Completed vẫn được giữ để ListRecentAsync hiển thị.
-            e.HasIndex(x => x.FolderId).IsUnique().HasFilter("IsDeleted = 0 AND Status IN (0, 1)");
+            e.HasIndex(x => x.FolderId).IsUnique().HasFilter("\"IsDeleted\" = false AND \"Status\" IN (0, 1)");
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.FolderName).HasMaxLength(200);
         });
@@ -196,9 +204,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Description).HasMaxLength(500);
-            e.Property(x => x.Body).HasColumnType("TEXT");
-            e.Property(x => x.TextBody).HasColumnType("TEXT");
-            e.Property(x => x.ImageBody).HasColumnType("TEXT");
+            e.Property(x => x.Body).HasColumnType("text");
+            e.Property(x => x.TextBody).HasColumnType("text");
+            e.Property(x => x.ImageBody).HasColumnType("text");
         });
 
         modelBuilder.Entity<SocialChannelModel>(e =>
@@ -212,8 +220,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.PageName).HasMaxLength(300);
             e.Property(x => x.ExternalPageId).HasMaxLength(200);
-            e.Property(x => x.AccessToken).HasColumnType("TEXT");
-            e.Property(x => x.RefreshToken).HasColumnType("TEXT");
+            e.Property(x => x.AccessToken).HasColumnType("text");
+            e.Property(x => x.RefreshToken).HasColumnType("text");
         });
 
         // Nhóm kênh — không FK constraint; unique tên/cặp member enforce ở repo + index.
@@ -235,7 +243,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.HasIndex(x => new { x.ChannelGroupId, x.SocialChannelId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0")
+                .HasFilter("\"IsDeleted\" = false")
                 .HasDatabaseName("IX_ChannelGroupMembers_Group_Channel_Active");
         });
 
@@ -250,7 +258,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ExternalUserId).HasMaxLength(200);
             e.Property(x => x.DisplayName).HasMaxLength(300);
             e.Property(x => x.AvatarUrl).HasMaxLength(1000);
-            e.Property(x => x.Scopes).HasColumnType("TEXT");
+            e.Property(x => x.Scopes).HasColumnType("text");
         });
 
         modelBuilder.Entity<PageContextModel>(e =>
@@ -266,9 +274,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.Hotline).HasMaxLength(50);
             e.Property(x => x.Website).HasMaxLength(500);
             e.Property(x => x.BrandColors).HasMaxLength(200);
-            e.Property(x => x.ToneOfVoice).HasColumnType("TEXT");
-            e.Property(x => x.PromptTemplateText).HasColumnType("TEXT");
-            e.Property(x => x.PromptTemplateImage).HasColumnType("TEXT");
+            e.Property(x => x.ToneOfVoice).HasColumnType("text");
+            e.Property(x => x.PromptTemplateText).HasColumnType("text");
+            e.Property(x => x.PromptTemplateImage).HasColumnType("text");
         });
 
         // FULLMEDIA t2 — lưu đệm mô tả Vision; không FK.
@@ -278,12 +286,12 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.MediaAssetId, x.FileHash, x.Pass })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0");
+                .HasFilter("\"IsDeleted\" = false");
             e.HasIndex(x => x.MediaAssetId);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.FileHash).HasMaxLength(64);
             e.Property(x => x.Model).HasMaxLength(200);
-            e.Property(x => x.DescriptionJson).HasColumnType("TEXT");
+            e.Property(x => x.DescriptionJson).HasColumnType("text");
         });
 
         // Chiến dịch — không FK constraint; JSON lịch + junction kênh/nhóm.
@@ -295,8 +303,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.HasIndex(x => x.CreatedByUserId);
             e.Property(x => x.Name).HasMaxLength(300);
-            e.Property(x => x.WeekdaysJson).HasColumnType("TEXT");
-            e.Property(x => x.PublishTimesJson).HasColumnType("TEXT");
+            e.Property(x => x.WeekdaysJson).HasColumnType("text");
+            e.Property(x => x.PublishTimesJson).HasColumnType("text");
         });
 
         modelBuilder.Entity<CampaignChannelModel>(e =>
@@ -308,7 +316,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.HasIndex(x => new { x.CampaignId, x.SocialChannelId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0")
+                .HasFilter("\"IsDeleted\" = false")
                 .HasDatabaseName("IX_CampaignChannels_Campaign_Channel_Active");
         });
 
@@ -321,7 +329,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.HasIndex(x => new { x.CampaignId, x.ChannelGroupId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0")
+                .HasFilter("\"IsDeleted\" = false")
                 .HasDatabaseName("IX_CampaignChannelGroups_Campaign_Group_Active");
         });
 
@@ -331,7 +339,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.CampaignId, x.MediaAssetId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0")
+                .HasFilter("\"IsDeleted\" = false")
                 .HasDatabaseName("IX_CampaignMediaEvaluations_Campaign_Media_Active");
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
             e.HasIndex(x => x.IsDeleted);
@@ -346,7 +354,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.CampaignId, x.MediaAssetId, x.SocialChannelId, x.Pass })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0")
+                .HasFilter("\"IsDeleted\" = false")
                 .HasDatabaseName("IX_CampaignMediaScores_Campaign_Media_Channel_Pass_Active");
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.CostUsd).HasPrecision(18, 6);
@@ -368,14 +376,14 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             // Idempotent khe chiến dịch — chỉ khi CampaignId có giá trị.
             e.HasIndex(x => new { x.CampaignId, x.SocialChannelId, x.CampaignSlotAt })
                 .IsUnique()
-                .HasFilter("CampaignId IS NOT NULL")
+                .HasFilter("\"CampaignId\" IS NOT NULL")
                 .HasDatabaseName("IX_Posts_Campaign_Channel_Slot");
             e.Property(x => x.Title).HasMaxLength(500);
-            e.Property(x => x.Content).HasColumnType("TEXT");
+            e.Property(x => x.Content).HasColumnType("text");
             e.Property(x => x.ExternalPostId).HasMaxLength(500);
             e.Property(x => x.PublishedUrl).HasMaxLength(1000);
-            e.Property(x => x.GenerationError).HasColumnType("TEXT");
-            e.Property(x => x.RejectionReason).HasColumnType("TEXT");
+            e.Property(x => x.GenerationError).HasColumnType("text");
+            e.Property(x => x.RejectionReason).HasColumnType("text");
             e.Property(x => x.ApprovedBy).HasMaxLength(200);
             e.Property(x => x.ScheduleTimezone).HasMaxLength(100);
         });
@@ -388,17 +396,17 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.CategoryId);
             e.HasIndex(x => x.FolderId);
             e.HasIndex(x => x.IsDeleted);
-            e.Property(x => x.CategoryIds).HasColumnType("TEXT");
+            e.Property(x => x.CategoryIds).HasColumnType("text");
             e.Property(x => x.FileName).HasMaxLength(500);
             e.Property(x => x.OriginalFileName).HasMaxLength(500);
             e.Property(x => x.StoragePath).HasMaxLength(1000);
             e.Property(x => x.PublicUrl).HasMaxLength(1000);
             e.Property(x => x.MimeType).HasMaxLength(100);
             e.Property(x => x.AltText).HasMaxLength(500);
-            e.Property(x => x.Description).HasColumnType("TEXT");
-            e.Property(x => x.Tags).HasColumnType("TEXT");
+            e.Property(x => x.Description).HasColumnType("text");
+            e.Property(x => x.Tags).HasColumnType("text");
             e.Property(x => x.GoogleDriveFileId).HasMaxLength(200);
-            // SQLite coi mỗi NULL là khác biệt trong chỉ mục UNIQUE, nên upload/AI/overlay
+            // PostgreSQL coi mỗi NULL là khác biệt trong chỉ mục UNIQUE, nên upload/AI/overlay
             // (GoogleDriveFileId=null) không đụng ràng buộc — chỉ chặn trùng file Drive thật.
             e.HasIndex(x => x.GoogleDriveFileId).IsUnique();
         });
@@ -433,9 +441,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.ScheduledAt);
             e.HasIndex(x => x.IsDeleted);
             e.HasIndex(x => x.IdempotencyKey);
-            e.Property(x => x.InputPayload).HasColumnType("TEXT");
-            e.Property(x => x.OutputPayload).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.InputPayload).HasColumnType("text");
+            e.Property(x => x.OutputPayload).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
             e.Property(x => x.IdempotencyKey).HasMaxLength(200);
             e.Property(x => x.ErrorCode).HasMaxLength(100);
         });
@@ -452,9 +460,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.PublishedUrl).HasMaxLength(1000);
             e.Property(x => x.IdempotencyKey).HasMaxLength(200);
             e.Property(x => x.ErrorCode).HasMaxLength(100);
-            e.Property(x => x.RequestPayload).HasColumnType("TEXT");
-            e.Property(x => x.ResponsePayload).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.RequestPayload).HasColumnType("text");
+            e.Property(x => x.ResponsePayload).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
         modelBuilder.Entity<MediaEmbeddingModel>(e =>
@@ -463,8 +471,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.MediaAssetId).IsUnique();
             e.Property(x => x.ModelName).HasMaxLength(200);
-            e.Property(x => x.Embedding).HasColumnType("BLOB");
-            e.Property(x => x.SourceText).HasColumnType("TEXT");
+            e.Property(x => x.Embedding).HasColumnType("bytea");
+            e.Property(x => x.SourceText).HasColumnType("text");
         });
 
         modelBuilder.Entity<ApiLogModel>(e =>
@@ -477,9 +485,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.Controller).HasMaxLength(200);
             e.Property(x => x.Action).HasMaxLength(200);
             e.Property(x => x.HttpMethod).HasMaxLength(20);
-            e.Property(x => x.RequestPayload).HasColumnType("TEXT");
-            e.Property(x => x.ResponsePayload).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.RequestPayload).HasColumnType("text");
+            e.Property(x => x.ResponsePayload).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
         modelBuilder.Entity<SocialPostModel>(e =>
@@ -493,7 +501,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => new { x.SocialChannelId, x.ExternalPostId });
             e.Property(x => x.ExternalPostId).HasMaxLength(200);
             e.Property(x => x.PermalinkUrl).HasMaxLength(1000);
-            e.Property(x => x.Message).HasColumnType("TEXT");
+            e.Property(x => x.Message).HasColumnType("text");
             e.Property(x => x.SyncCursor).HasMaxLength(500);
             // Dashboard sắp bài theo tương tác giảm dần để lấy "bài tốt nhất" — không có chỉ mục
             // thì mỗi lần mở là quét toàn bảng.
@@ -532,8 +540,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.AssignedTo).HasMaxLength(200);
             e.HasIndex(x => x.AssignedUserId);
             e.HasIndex(x => x.LastReadAtUtc);
-            e.Property(x => x.Message).HasColumnType("TEXT");
-            e.Property(x => x.InternalNote).HasColumnType("TEXT");
+            e.Property(x => x.Message).HasColumnType("text");
+            e.Property(x => x.InternalNote).HasColumnType("text");
         });
 
         modelBuilder.Entity<CommentActionLogModel>(e =>
@@ -545,8 +553,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.ActorUserName).HasMaxLength(200);
             e.Property(x => x.ExternalResultId).HasMaxLength(200);
-            e.Property(x => x.PayloadJson).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.PayloadJson).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
         modelBuilder.Entity<WebhookEventModel>(e =>
@@ -561,8 +569,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ObjectId).HasMaxLength(200);
             e.Property(x => x.Verb).HasMaxLength(50);
             e.Property(x => x.Item).HasMaxLength(50);
-            e.Property(x => x.PayloadJson).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.PayloadJson).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
         modelBuilder.Entity<PageConversationModel>(e =>
@@ -580,10 +588,10 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ParticipantExternalId).HasMaxLength(200);
             e.Property(x => x.ParticipantName).HasMaxLength(300);
             e.Property(x => x.ParticipantAvatarUrl).HasMaxLength(1000);
-            e.Property(x => x.Snippet).HasColumnType("TEXT");
+            e.Property(x => x.Snippet).HasColumnType("text");
             e.Property(x => x.AssignedTo).HasMaxLength(200);
             e.HasIndex(x => x.AssignedUserId);
-            e.Property(x => x.InternalNote).HasColumnType("TEXT");
+            e.Property(x => x.InternalNote).HasColumnType("text");
         });
 
         modelBuilder.Entity<PageMessageModel>(e =>
@@ -598,8 +606,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ExternalMessageId).HasMaxLength(500);
             e.Property(x => x.SenderExternalId).HasMaxLength(200);
             e.Property(x => x.RecipientExternalId).HasMaxLength(200);
-            e.Property(x => x.Text).HasColumnType("TEXT");
-            e.Property(x => x.AttachmentsJson).HasColumnType("TEXT");
+            e.Property(x => x.Text).HasColumnType("text");
+            e.Property(x => x.AttachmentsJson).HasColumnType("text");
         });
 
         modelBuilder.Entity<MessageActionLogModel>(e =>
@@ -611,8 +619,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.ActorUserName).HasMaxLength(200);
             e.Property(x => x.ExternalResultId).HasMaxLength(500);
-            e.Property(x => x.PayloadJson).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.PayloadJson).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
         modelBuilder.Entity<CrawlSourceModel>(e =>
@@ -627,11 +635,11 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.Url).HasMaxLength(1000);
             e.Property(x => x.SiteDomain).HasMaxLength(200);
             e.Property(x => x.BrowserProfile).HasMaxLength(100);
-            e.Property(x => x.LastError).HasColumnType("TEXT");
-            e.Property(x => x.CrawlTimes).HasColumnType("TEXT");
-            e.Property(x => x.IncludeKeywords).HasColumnType("TEXT");
-            e.Property(x => x.ExcludeKeywords).HasColumnType("TEXT");
-            e.Property(x => x.DefaultChannelIds).HasColumnType("TEXT");
+            e.Property(x => x.LastError).HasColumnType("text");
+            e.Property(x => x.CrawlTimes).HasColumnType("text");
+            e.Property(x => x.IncludeKeywords).HasColumnType("text");
+            e.Property(x => x.ExcludeKeywords).HasColumnType("text");
+            e.Property(x => x.DefaultChannelIds).HasColumnType("text");
         });
 
         modelBuilder.Entity<CrmTagModel>(e =>
@@ -652,7 +660,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => new { x.TargetType, x.TargetId });
             e.HasIndex(x => new { x.CrmTagId, x.TargetType, x.TargetId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0");
+                .HasFilter("\"IsDeleted\" = false");
             e.HasIndex(x => x.IsDeleted);
         });
 
@@ -661,7 +669,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.ToTable("CrmAutoAssignSettings");
             e.HasKey(x => x.Id);
             e.Property(x => x.IsEnabled).HasDefaultValue(false);
-            e.Property(x => x.AssigneeUserIdsJson).HasColumnType("TEXT");
+            e.Property(x => x.AssigneeUserIdsJson).HasColumnType("text");
             e.HasData(new CrmAutoAssignSettingsModel
             {
                 Id = CrmAutoAssignSettingsModel.SingletonId,
@@ -692,7 +700,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.HasIndex(x => new { x.Platform, x.SocialChannelId, x.ExternalId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0");
+                .HasFilter("\"IsDeleted\" = false");
             e.Property(x => x.ExternalId).HasMaxLength(128);
             e.Property(x => x.DisplayName).HasMaxLength(200);
             e.Property(x => x.AvatarUrl).HasMaxLength(500);
@@ -705,7 +713,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.CrmCustomerId);
             e.HasIndex(x => x.CrmOpportunityId);
             e.HasIndex(x => x.IsDeleted);
-            e.Property(x => x.Body).HasColumnType("TEXT");
+            e.Property(x => x.Body).HasColumnType("text");
         });
 
         modelBuilder.Entity<CrmCustomerReminderModel>(e =>
@@ -729,7 +737,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.CrmTagId);
             e.HasIndex(x => new { x.CrmCustomerId, x.CrmTagId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0");
+                .HasFilter("\"IsDeleted\" = false");
             e.HasIndex(x => x.IsDeleted);
         });
 
@@ -753,7 +761,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.ActionType).HasMaxLength(64);
             e.Property(x => x.ActorUserName).HasMaxLength(200);
-            e.Property(x => x.PayloadJson).HasColumnType("TEXT");
+            e.Property(x => x.PayloadJson).HasColumnType("text");
         });
 
         modelBuilder.Entity<CrmCustomerMergeRecordModel>(e =>
@@ -763,7 +771,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.KeptCustomerId);
             e.HasIndex(x => x.MergedCustomerId);
             e.HasIndex(x => x.IsDeleted);
-            e.Property(x => x.SnapshotJson).HasColumnType("TEXT");
+            e.Property(x => x.SnapshotJson).HasColumnType("text");
         });
 
         modelBuilder.Entity<Backend.Modules.Crm.Opportunities.CrmOpportunityStageModel>(e =>
@@ -848,10 +856,10 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.LastActivityAtUtc);
             e.HasIndex(x => x.PageConversationId)
                 .IsUnique()
-                .HasFilter("IsDeleted = 0 AND IsArchived = 0 AND Status = 1 AND PageConversationId IS NOT NULL");
+                .HasFilter("\"IsDeleted\" = false AND \"IsArchived\" = false AND \"Status\" = 1 AND \"PageConversationId\" IS NOT NULL");
             e.HasIndex(x => x.SocialCommentId)
                 .IsUnique()
-                .HasFilter("IsDeleted = 0 AND IsArchived = 0 AND Status = 1 AND SocialCommentId IS NOT NULL");
+                .HasFilter("\"IsDeleted\" = false AND \"IsArchived\" = false AND \"Status\" = 1 AND \"SocialCommentId\" IS NOT NULL");
             e.Property(x => x.Title).HasMaxLength(300);
             e.Property(x => x.AssignedTo).HasMaxLength(200);
             e.Property(x => x.LostReason).HasMaxLength(500);
@@ -878,7 +886,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => new { x.OpportunityId, x.UserId })
                 .IsUnique()
-                .HasFilter("IsDeleted = 0");
+                .HasFilter("\"IsDeleted\" = false");
             e.HasIndex(x => x.IsDeleted);
         });
 
@@ -921,7 +929,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.GoogleDriveFileId).HasMaxLength(200);
             e.Property(x => x.FileName).HasMaxLength(500);
             e.Property(x => x.MimeType).HasMaxLength(100);
-            e.Property(x => x.LastError).HasColumnType("TEXT");
+            e.Property(x => x.LastError).HasColumnType("text");
             e.Property(x => x.DriveParentId).HasMaxLength(200);
         });
 
@@ -946,7 +954,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.StartedAt);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.TriggerSource).HasMaxLength(50);
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
         modelBuilder.Entity<CrawledArticleModel>(e =>
@@ -979,11 +987,11 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ThumbnailUrl).HasMaxLength(1000);
             e.Property(x => x.ContentHash).HasMaxLength(64);
             e.Property(x => x.ReviewedBy).HasMaxLength(200);
-            e.Property(x => x.Summary).HasColumnType("TEXT");
-            e.Property(x => x.Content).HasColumnType("TEXT");
-            e.Property(x => x.DuplicateReason).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
-            e.Property(x => x.RejectReason).HasColumnType("TEXT");
+            e.Property(x => x.Summary).HasColumnType("text");
+            e.Property(x => x.Content).HasColumnType("text");
+            e.Property(x => x.DuplicateReason).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
+            e.Property(x => x.RejectReason).HasColumnType("text");
         });
 
         modelBuilder.Entity<Backend.Modules.NewsSite.NewsArticleModel>(e =>
@@ -1006,11 +1014,11 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.CategorySlug).HasMaxLength(50);
             e.Property(x => x.SourceName).HasMaxLength(200);
             e.Property(x => x.SourceUrl).HasMaxLength(1000);
-            e.Property(x => x.Sapo).HasColumnType("TEXT");
-            e.Property(x => x.BodyHtml).HasColumnType("TEXT");
-            e.Property(x => x.KeyPointsJson).HasColumnType("TEXT");
-            e.Property(x => x.TimelineJson).HasColumnType("TEXT");
-            e.Property(x => x.ErrorMessage).HasColumnType("TEXT");
+            e.Property(x => x.Sapo).HasColumnType("text");
+            e.Property(x => x.BodyHtml).HasColumnType("text");
+            e.Property(x => x.KeyPointsJson).HasColumnType("text");
+            e.Property(x => x.TimelineJson).HasColumnType("text");
+            e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
         modelBuilder.Entity<Backend.Modules.NewsSite.NewsSubscriberModel>(e =>
@@ -1036,7 +1044,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.ReadAt);
             e.Property(x => x.Actor).HasMaxLength(100);
             e.Property(x => x.Title).HasMaxLength(200);
-            e.Property(x => x.Message).HasColumnType("TEXT");
+            e.Property(x => x.Message).HasColumnType("text");
             e.Property(x => x.LinkUrl).HasMaxLength(500);
         });
 
@@ -1057,7 +1065,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.ToTable("ContentFingerprints");
             e.HasKey(x => x.Id);
             // Mỗi band một index riêng: truy vấn ứng viên bắn 4 câu Where(BandN == ...) độc lập
-            // rồi hợp nhất trong bộ nhớ. Gộp thành OR thì phải trông chờ vào planner SQLite.
+            // rồi hợp nhất trong bộ nhớ. Gộp thành OR thì phải trông chờ vào query planner.
             e.HasIndex(x => x.Band0);
             e.HasIndex(x => x.Band1);
             e.HasIndex(x => x.Band2);
@@ -1070,37 +1078,4 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.TitleSnippet).HasMaxLength(500);
         });
     }
-}
-
-/// <summary>
-/// Collation SQLite "VI" + hàm <c>vi_lower</c> (Unicode lowercase theo vi-VN).
-/// Collation: đối chiếu với Intl.Collator('vi') trên bộ tên dùng chung với channelSort.test.js.
-/// vi_lower: tìm kiếm keyword lịch không phân biệt hoa/thường tiếng Việt (giữ dấu).
-/// </summary>
-public static class SqliteVietnameseCollation
-{
-    private static readonly CultureInfo VietnameseCulture = CultureInfo.GetCultureInfo("vi-VN");
-
-    private static readonly CompareInfo Vietnamese = VietnameseCulture.CompareInfo;
-
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SqliteConnection, object> Registered = new();
-
-    /// <summary>Đăng ký một lần cho mỗi connection (đăng ký lại khi có statement đang chạy sẽ lỗi).</summary>
-    public static void Register(SqliteConnection connection)
-    {
-        lock (Registered)
-        {
-            if (Registered.TryGetValue(connection, out _)) return;
-            connection.CreateCollation(PageOrdering.VietnameseCollation, Compare);
-            connection.CreateFunction<string?, string>("vi_lower", VietnameseDbFunctions.Lower);
-            Registered.Add(connection, new object());
-        }
-    }
-
-    public static int Compare(string? left, string? right)
-        => Vietnamese.Compare(left ?? string.Empty, right ?? string.Empty, CompareOptions.None);
-
-    /// <summary>Lowercase Unicode phía CLR (cùng quy tắc với hàm SQLite vi_lower).</summary>
-    public static string Lower(string? value)
-        => VietnameseDbFunctions.Lower(value);
 }

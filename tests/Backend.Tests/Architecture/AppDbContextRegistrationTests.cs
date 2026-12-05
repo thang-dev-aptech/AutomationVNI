@@ -1,4 +1,5 @@
 using Backend.Data;
+using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -16,13 +17,34 @@ namespace Backend.Tests.Architecture;
 
 public sealed class AppDbContextRegistrationTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task HostRejectsBlankDefaultConnectionString(string connectionString)
+    {
+        var root = Directory.CreateTempSubdirectory("vni-db-config-");
+        try
+        {
+            await using var host = new BackendHost(root.FullName, connectionString);
+            var error = Assert.Throws<InvalidOperationException>(() => host.Services);
+
+            Assert.Contains("ConnectionStrings:Default is required", error.Message);
+            Assert.Contains("ConnectionStrings__Default", error.Message);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ProductionHostUsesOneContextPerScope()
     {
+        await using var database = await PostgresTestDatabase.CreateAsync();
         var root = Directory.CreateTempSubdirectory("onion05-db-context-");
         try
         {
-            await using var host = new BackendHost(root.FullName);
+            await using var host = new BackendHost(root.FullName, database.ConnectionString);
             await using var first = host.Services.CreateAsyncScope();
             await using var second = host.Services.CreateAsyncScope();
 
@@ -38,7 +60,7 @@ public sealed class AppDbContextRegistrationTests
         }
     }
 
-    private sealed class BackendHost(string contentRoot) : WebApplicationFactory<Program>
+    private sealed class BackendHost(string contentRoot, string connectionString) : WebApplicationFactory<Program>
     {
         protected override IHost CreateHost(IHostBuilder builder)
         {
@@ -48,7 +70,7 @@ public sealed class AppDbContextRegistrationTests
                 {
                     [HostDefaults.EnvironmentKey] = "Testing",
                     [HostDefaults.ContentRootKey] = contentRoot,
-                    ["ConnectionStrings:Default"] = $"Data Source={Path.Combine(contentRoot, "backend.db")};Pooling=False",
+                    ["ConnectionStrings:Default"] = connectionString,
                     ["Jwt:SecretKey"] = "test-key-for-the-app-db-context-registration",
                     ["DevSeed:Enabled"] = "false",
                     ["Seed:AdminEmail"] = "",
