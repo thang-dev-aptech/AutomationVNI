@@ -105,6 +105,12 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("GET", "api/CrmMockMessaging/status", Read),
         ("POST", "api/CrmMockMessaging/conversations/{id:guid}/incoming", Care),
 
+        ("GET", "api/CrmQuickReply", Read),
+        ("POST", "api/CrmQuickReply", Manage),
+        ("PUT", "api/CrmQuickReply/{id:guid}", Manage),
+        ("DELETE", "api/CrmQuickReply/{id:guid}", Manage),
+        ("PUT", "api/CrmQuickReply/reorder", Manage),
+
         ("GET", "api/CrmReminder/buckets", Read),
         ("GET", "api/CrmReminder/by-customer/{customerId:guid}", Read),
         ("GET", "api/CrmReminder/by-opportunity/{opportunityId:guid}", Read),

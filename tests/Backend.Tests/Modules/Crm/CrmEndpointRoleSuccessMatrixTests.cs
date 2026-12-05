@@ -104,6 +104,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<CrmAuditService>();
                     services.AddCrmOpportunities();
+                    services.AddCrmQuickReplies();
                     services.AddScoped<CrmScheduledMessageService>();
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
@@ -271,6 +272,20 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
             var stages = await AdminDataAsync(HttpMethod.Get, "api/CrmOpportunityStage", null);
             var ids = stages.EnumerateArray().Select(s => s.GetProperty("id").GetGuid()).ToArray();
             return new Call("api/CrmOpportunityStage/reorder", Json(new { stageIds = ids }));
+        },
+
+        ["GET api/CrmQuickReply"] = () => Url("api/CrmQuickReply"),
+        ["POST api/CrmQuickReply"] = () =>
+            Url("api/CrmQuickReply", new { title = "Mẫu", shortcut = Guid.NewGuid().ToString("N")[..30], content = "Xin chào" }),
+        ["PUT api/CrmQuickReply/{id:guid}"] = async () =>
+            new Call($"api/CrmQuickReply/{await SeedQuickReplyAsync()}",
+                Json(new { title = "Mẫu sửa", shortcut = Guid.NewGuid().ToString("N")[..30], content = "Chào bạn" })),
+        ["DELETE api/CrmQuickReply/{id:guid}"] = async () => new Call($"api/CrmQuickReply/{await SeedQuickReplyAsync()}"),
+        ["PUT api/CrmQuickReply/reorder"] = async () =>
+        {
+            var replies = await AdminDataAsync(HttpMethod.Get, "api/CrmQuickReply", null);
+            var ids = replies.EnumerateArray().Select(reply => reply.GetProperty("id").GetGuid()).Reverse().ToArray();
+            return new Call("api/CrmQuickReply/reorder", Json(new { ids }));
         },
 
         ["GET api/CrmReminder/buckets"] = () => Url("api/CrmReminder/buckets"),
@@ -493,6 +508,13 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     {
         var data = await AdminDataAsync(HttpMethod.Post, "api/CrmReminder",
             new { crmCustomerId = await SeedCustomerAsync(), title = "nhắc", dueAtUtc = DateTime.UtcNow.AddDays(1) });
+        return data.GetProperty("id").GetGuid();
+    }
+
+    private async Task<Guid> SeedQuickReplyAsync()
+    {
+        var data = await AdminDataAsync(HttpMethod.Post, "api/CrmQuickReply",
+            new { title = "Mẫu", shortcut = Guid.NewGuid().ToString("N")[..30], content = "Xin chào" });
         return data.GetProperty("id").GetGuid();
     }
 

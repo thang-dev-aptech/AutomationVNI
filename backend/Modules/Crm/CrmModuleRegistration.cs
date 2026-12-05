@@ -8,6 +8,8 @@ using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Infrastructure;
+using Backend.Modules.Crm.QuickReplies.Application;
+using Backend.Modules.Crm.QuickReplies.Infrastructure;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
@@ -45,6 +47,13 @@ public static class CrmModuleRegistration
         return services;
     }
 
+    public static IServiceCollection AddCrmQuickReplies(this IServiceCollection services)
+    {
+        services.AddScoped<ICrmQuickReplyStore, EfCrmQuickReplyStore>();
+        services.AddScoped<CrmQuickReplyService>();
+        return services;
+    }
+
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddCrmMessagingAdapters();
@@ -57,6 +66,7 @@ public static class CrmModuleRegistration
         services.AddScoped<CrmReminderService>();
         services.AddScoped<CrmAuditService>();
         services.AddCrmOpportunities();
+        services.AddCrmQuickReplies();
         services.Configure<CrmReminderWorkerOptions>(configuration.GetSection("CrmReminderWorker"));
         services.AddHostedService<CrmReminderWorker>();
         services.Configure<CrmScheduledMessageWorkerOptions>(configuration.GetSection("CrmScheduledMessageWorker"));
