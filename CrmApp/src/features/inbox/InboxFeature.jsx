@@ -3,7 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { inboxApi } from './api/inboxApi'
 import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
-import InboxPlatformRail from './components/InboxPlatformRail'
+import InboxSourceTabs from './components/InboxSourceTabs'
+import InboxChannelBubbles from './components/InboxChannelBubbles'
 import InboxList from './components/InboxList'
 import InboxDetail from './components/InboxDetail'
 import { canReplyTo, conversationKey } from './components/inboxDetailHelpers'
@@ -170,6 +171,7 @@ export const InboxFeature = () => {
   const [users, setUsers] = useState([])
   const [tags, setTags] = useState([])
   const [sources, setSources] = useState([])
+  const [channelActivity, setChannelActivity] = useState(null)
 
   // Filters — source từ ?source=, kind khởi tạo từ ?kind= (ClientApp redirect /messages|/comments)
   const [filters, setFilters] = useState({
@@ -219,6 +221,28 @@ export const InboxFeature = () => {
   })
 
   const isMountedRef = useRef(true)
+  const channelActivityRequestRef = useRef(0)
+  const channelActivitySourceRef = useRef(filters.source)
+
+  const loadChannelActivity = useCallback(async (source) => {
+    const requestId = ++channelActivityRequestRef.current
+    try {
+      const rows = await inboxApi.getChannelActivity(source)
+      if (!isMountedRef.current || requestId !== channelActivityRequestRef.current || !Array.isArray(rows)) return
+
+      setChannelActivity({ source, rows })
+      if (channelActivitySourceRef.current !== source) {
+        channelActivitySourceRef.current = source
+        setFilters((current) => {
+          if (current.source !== source || !current.socialChannelId) return current
+          if (rows.some((channel) => channel.socialChannelId === current.socialChannelId)) return current
+          return { ...current, socialChannelId: null }
+        })
+      }
+    } catch {
+      // Giữ số liệu gần nhất của nguồn khi làm mới thất bại.
+    }
+  }, [])
 
   // 1. Fetch metadata (channels, users, tags) & sources
   const loadSources = useCallback(async () => {
@@ -282,6 +306,7 @@ export const InboxFeature = () => {
         }
       }
       const myGen = listGenRef.current
+      void loadChannelActivity(filters.source)
       try {
         const req = {
           keyword: filters.keyword?.trim() || null,
@@ -401,7 +426,11 @@ export const InboxFeature = () => {
                     canReply: conv.canReply ?? false,
                     tags: detailData.tags || [],
                   }
-                  itemsToDisplay = [targetItem, ...itemsToDisplay]
+                  if (!filters.socialChannelId || targetItem.socialChannelId === filters.socialChannelId) {
+                    itemsToDisplay = [targetItem, ...itemsToDisplay]
+                  } else {
+                    targetItem = null
+                  }
                 }
               } catch {
                 // If fetching target item fails, fall through gracefully
@@ -443,7 +472,7 @@ export const InboxFeature = () => {
         }
       }
     },
-    [filters],
+    [filters, loadChannelActivity],
   )
 
   // 3. Load next page (infinite scroll & fallback button)
@@ -802,10 +831,16 @@ export const InboxFeature = () => {
     >
       {/* Cột nền tảng rồi danh sách */}
       <div className="crm-inbox-list-pane">
-        <InboxPlatformRail
+        <InboxSourceTabs
+          variant="rail"
           sources={sources}
-          selected={filters.source}
-          onSelect={(source) => handleChangeFilters({ ...filters, source })}
+          selectedSource={filters.source}
+          onSelectSource={(source) => handleChangeFilters({ ...filters, source })}
+        />
+        <InboxChannelBubbles
+          channels={channelActivity?.source === filters.source ? channelActivity.rows : []}
+          selectedChannelId={filters.socialChannelId}
+          onSelectChannel={(socialChannelId) => handleChangeFilters({ ...filters, socialChannelId })}
         />
         <div className="crm-inbox-sidebar">
         <InboxFilterBar

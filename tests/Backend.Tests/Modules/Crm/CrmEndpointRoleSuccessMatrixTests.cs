@@ -212,6 +212,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
 
         ["POST api/CrmInbox/filter"] = () => Url("api/CrmInbox/filter", new { index = 1, size = 10 }),
         ["GET api/CrmInbox/sources"] = () => Url("api/CrmInbox/sources"),
+        ["GET api/CrmInbox/channel-activity"] = () => Url("api/CrmInbox/channel-activity"),
         ["GET api/CrmInbox/message/{id:guid}"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}"),
         ["GET api/CrmInbox/comment/{id:guid}"] = async () => new Call($"api/CrmInbox/comment/{await SeedCommentAsync()}"),
         ["GET api/CrmInbox/{kind}/{id:guid}/customer"] = async () =>

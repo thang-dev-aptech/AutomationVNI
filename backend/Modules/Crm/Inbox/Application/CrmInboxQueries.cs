@@ -26,6 +26,8 @@ internal interface ICrmInboxQueries
     Task<List<CrmInboxListItemResponse>> HydrateAsync(List<InboxKey> pageKeys, CancellationToken ct);
     Task<HashSet<SocialPlatform>> GetActivePlatformsAsync(CancellationToken ct);
     Task<int> CountUnreadAsync(InboxSource source, CancellationToken ct);
+    Task<IReadOnlyList<CrmInboxChannelActivityResponse>> GetChannelActivityAsync(
+        InboxSource? source, CancellationToken ct);
     Task<IReadOnlyList<CrmTagResponse>> LoadTagsAsync(
         CrmTagTargetType targetType, Guid targetId, CancellationToken ct);
     Task<CrmInboxCustomerPanelResponse?> GetCustomerPanelAsync(
@@ -49,12 +51,7 @@ internal static class CrmInboxQueries
         if (request.AssignedMine == true)
             assignedFilter = mineId;
 
-        InboxSource? source = null;
-        if (!string.IsNullOrWhiteSpace(request.Source))
-        {
-            source = sources.Find(request.Source)
-                ?? throw new ArgumentException($"Nguồn hộp thư không hợp lệ: {request.Source}");
-        }
+        var source = ResolveSource(request.Source, sources);
 
         // Source ∩ Kind: nguồn quyết định (platform, loại item); Kind cũ giữ nguyên và lấy giao.
         var wantMessages = request.Kind is null or CrmInboxItemKind.Message
@@ -64,6 +61,11 @@ internal static class CrmInboxQueries
 
         return new InboxFilter(index, size, keyword, assignedFilter, source, wantMessages, wantComments);
     }
+
+    internal static InboxSource? ResolveSource(string? key, IInboxSourceRegistry sources)
+        => string.IsNullOrWhiteSpace(key)
+            ? null
+            : sources.Find(key) ?? throw new ArgumentException($"Nguồn hộp thư không hợp lệ: {key}");
 
     internal static List<CrmInboxListItemResponse> BuildListItems(
         List<InboxKey> pageKeys,
