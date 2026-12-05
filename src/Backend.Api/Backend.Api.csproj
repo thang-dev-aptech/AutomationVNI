@@ -4,8 +4,10 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Backend.Api</AssemblyName>
+    <RootNamespace>Backend</RootNamespace>
     <UserSecretsId>vni-automation-backend-dev</UserSecretsId>
-    <!-- backend/publish is legacy generated output. Exclude it before default SDK items are
+    <!-- src/Backend.Api/publish is legacy generated output. Exclude it before default SDK items are
          evaluated so stale binaries and server-owned config can never be nested in a new build. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);publish/**</DefaultItemExcludes>
   </PropertyGroup>
@@ -15,9 +17,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../src/Backend.Core/Backend.Core.csproj" />
-    <ProjectReference Include="../src/Backend.Application/Backend.Application.csproj" />
-    <ProjectReference Include="../src/Backend.Infrastructure/Backend.Infrastructure.csproj" />
+    <ProjectReference Include="../Backend.Core/Backend.Core.csproj" />
+    <ProjectReference Include="../Backend.Application/Backend.Application.csproj" />
+    <ProjectReference Include="../Backend.Infrastructure/Backend.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

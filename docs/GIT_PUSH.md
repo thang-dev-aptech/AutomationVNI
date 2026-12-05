@@ -2,16 +2,16 @@
 
 ## 1. Secrets
 
-- [ ] `backend/appsettings.json` — `ApiKey`, `Jwt:SecretKey`, passwords **empty**
+- [ ] `src/Backend.Api/appsettings.json` — `ApiKey`, `Jwt:SecretKey`, passwords **empty**
 - [ ] No `.env` committed (only `.env.example`)
 - [ ] No `appsettings.Local.json` committed
 - [ ] `dotnet user-secrets` stays on machine only
 
 ## 2. Ignored artifacts
 
-- [ ] `backend/Data/*.db` — not in git
-- [ ] `backend/Storage/Files/` — not in git
-- [ ] `backend/wwwroot/dist/` — rebuild with `npm run build` in ClientApp
+- [ ] `src/Backend.Api/Data/*.db` — not in git
+- [ ] `src/Backend.Api/Storage/Files/` — not in git
+- [ ] `src/Backend.Api/wwwroot/dist/` — rebuild with `npm run build` in ClientApp
 - [ ] `node_modules/`, `bin/`, `obj/` — not in git
 
 ## 3. First commit (example)
@@ -41,8 +41,9 @@ git clone https://github.com/thang-dev-aptech/AutomationVNI.git
 cd AutomationVNI
 
 # Backend
-cd backend
-dotnet ef database update
+cd src/Backend.Api
+dotnet tool restore
+dotnet ef database update --project ../Backend.Infrastructure --startup-project .
 dotnet user-secrets set "Jwt:SecretKey" "DEV_ONLY_SECRET_KEY_MIN_32_CHARS_LONG!!"
 dotnet run
 

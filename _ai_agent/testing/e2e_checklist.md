@@ -8,17 +8,17 @@ Checklist tổng hợp backend + frontend trước release/staging. Đánh dấu
 
 ## A. Build & tooling
 
-- [ ] `cd backend && dotnet build` — 0 errors
+- [ ] `cd src/Backend.Api && dotnet build` — 0 errors
 - [ ] `cd ClientApp && npm run build` — pass
 - [ ] `cd ClientApp && npm run lint` — pass
-- [ ] `chmod +x backend/smoke-test.sh` (một lần)
+- [ ] `chmod +x src/Backend.Api/smoke-test.sh` (một lần)
 
 ---
 
 ## B. Backend smoke (automated)
 
 - [ ] Backend đang chạy (`dotnet run`)
-- [ ] `./backend/smoke-test.sh` → **PASSED**
+- [ ] `./src/Backend.Api/smoke-test.sh` → **PASSED**
 - [ ] Không cần AI key / Facebook key (mock fallback)
 
 ---

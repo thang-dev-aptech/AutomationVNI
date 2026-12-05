@@ -216,7 +216,7 @@ public sealed class WebsitePublishToggleTests : IAsyncLifetime
     {
         Assert.True(new ContentCrawlOptions().WebsitePublishEnabled);
 
-        var appsettings = Path.Combine(FindRepoRoot(), "backend", "appsettings.json");
+        var appsettings = Path.Combine(FindRepoRoot(), "src", "Backend.Api", "appsettings.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(appsettings));
         Assert.False(doc.RootElement.GetProperty("ContentCrawl").GetProperty("WebsitePublishEnabled").GetBoolean());
     }
@@ -441,7 +441,7 @@ public sealed class WebsitePublishToggleTests : IAsyncLifetime
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "backend", "appsettings.json")))
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "Backend.Api", "appsettings.json")))
             dir = dir.Parent;
         return dir?.FullName ?? throw new InvalidOperationException("Không tìm thấy thư mục gốc repo");
     }

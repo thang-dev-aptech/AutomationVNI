@@ -48,17 +48,17 @@ project.fragment.lock.json
 artifacts/
 
 # Backend runtime data
-backend/Data/*.db
-backend/Data/*.db-shm
-backend/Data/*.db-wal
-backend/Storage/Files/
-backend/Storage/*.db
+src/Backend.Api/Data/*.db
+src/Backend.Api/Data/*.db-shm
+src/Backend.Api/Data/*.db-wal
+src/Backend.Api/Storage/Files/
+src/Backend.Api/Storage/*.db
 
 # Mọi bản sao CSDL, dù đặt tên gì. Luật "*.db" ở trên KHÔNG phủ đuôi phía sau, nên
 # vni_automation.db.truoc-khi-gop hay .bak vẫn lọt vào git như thường — và mỗi bản như
 # vậy chứa 18 access token fanpage. Kho này đang CÔNG KHAI.
-backend/Data/*.db.*
-backend/Data/backups/
+src/Backend.Api/Data/*.db.*
+src/Backend.Api/Data/backups/
 
 # Trang tin là ĐẦU RA, không phải mã nguồn — mọi thứ trong đó do NewsSiteBuilder sinh ra
 # từ CSDL, assets thì chép từ khuôn VNINews/assets (khuôn đó VẪN theo git).
@@ -69,10 +69,10 @@ backend/Data/backups/
 # Đã dựng lại đúng tình huống đó để kiểm chứng.
 #
 # Máy mới không có sẵn trang: gọi POST /api/NewsSite/build là dựng lại đủ từ CSDL.
-backend/Storage/News/
+src/Backend.Api/Storage/News/
 
 # FE build output served by backend (rebuild via: cd ClientApp && npm run build)
-backend/wwwroot/dist/
+src/Backend.Api/wwwroot/dist/
 
 # Test / tooling
 coverage/
@@ -85,17 +85,17 @@ coverage/
 # Gói bàn giao cho VPS — CHỨA BÍ MẬT, không bao giờ được vào git.
 #
 # vni_automation.db trong đó có 15 access token fanpage Facebook và tài khoản quản trị.
-# Luật "Data/*.db" ở backend/.gitignore KHÔNG phủ thư mục này, nên phải chặn riêng.
+# Luật "Data/*.db" ở src/Backend.Api/.gitignore KHÔNG phủ thư mục này, nên phải chặn riêng.
 # Gửi cho đồng đội qua kênh riêng tư, không qua git và không qua chat nhóm.
 ban-giao/
 
 # Bản sao/gói zip CHỨA BÍ MẬT khác phát sinh khi bàn giao/backup thủ công — cùng rủi ro như
 # ban-giao/ ở trên (token Facebook, appsettings.Production.json có API key/JWT secret...).
 /Data/
-backend/Data.zip
-backend/backend.zip
-backend/Storage.zip
-backend/wwwroot/dist.zip
+src/Backend.Api/Data.zip
+src/Backend.Api/backend.zip
+src/Backend.Api/Storage.zip
+src/Backend.Api/wwwroot/dist.zip
 
 # Bản CSDL/backup rời tải về gốc repo để đối chiếu/chỉnh sửa cục bộ — CHỨA BÍ MẬT y hệt
 # /Data/ ở trên (token fanpage Facebook, email subscriber), nhưng nằm ngoài thư mục đó nên
@@ -115,12 +115,12 @@ publish_frontend/
 /publish_frontend.zip
 /publish_crm.zip
 /publish_crm/
-backend/publish/
+src/Backend.Api/publish/
 
 # ffmpeg.rar/.zip tải nhầm vào Resources — không phải binary ffmpeg chuẩn (xem rule
-# backend/Resources/ffmpeg/ bên dưới), lọt vào đây do tải thủ công rồi quên xoá.
-backend/Resources/ffmpeg.rar
-backend/Resources/ffmpeg.zip
+# src/Backend.Api/Resources/ffmpeg/ bên dưới), lọt vào đây do tải thủ công rồi quên xoá.
+src/Backend.Api/Resources/ffmpeg.rar
+src/Backend.Api/Resources/ffmpeg.zip
 
 # Video quay demo tay (vd. cho TikTok App Review) + tài liệu hướng dẫn quay đi kèm — không phải
 # mã nguồn, rất nặng, và có thể lộ dữ liệu thật hiện trên màn hình lúc quay.
@@ -157,7 +157,7 @@ program_version_*.txt
 # FFmpeg static binary cho SlideshowVideoRenderService (dựng video Reels) — ~80MB, tải về theo
 # hướng dẫn ở REELS_PLAN.md phần C4 (johnvansickle.com/ffmpeg), không commit để khỏi phình repo
 # vĩnh viễn. `dotnet publish`/build zip vẫn gắp được bình thường vì file nằm sẵn trên đĩa.
-backend/Resources/ffmpeg/
+src/Backend.Api/Resources/ffmpeg/
 
 # Artifact cục bộ của agent/tool AI (Continue, PCS) và ghi chú làm việc rời rạc — không phải
 # source chính thức của repo, đã bị xoá khỏi git trên remote (2026-09-29).

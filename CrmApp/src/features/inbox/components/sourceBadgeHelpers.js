@@ -1,4 +1,4 @@
-// Giá trị SocialPlatform của backend (backend/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
+// Giá trị SocialPlatform của backend (src/Backend.Core/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
 const PLATFORM_INSTAGRAM = 3
 
 const MESSAGE_KIND = 1

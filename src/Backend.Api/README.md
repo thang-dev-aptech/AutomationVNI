@@ -20,10 +20,10 @@
 ## Chạy backend
 
 ```bash
-cd backend
+cd src/Backend.Api
 dotnet restore
 dotnet tool restore
-dotnet ef database update --project ../src/Backend.Infrastructure --startup-project .   # lần đầu hoặc sau migration mới
+dotnet ef database update --project ../Backend.Infrastructure --startup-project .   # lần đầu hoặc sau migration mới
 dotnet run
 ```
 
@@ -32,26 +32,26 @@ Mặc định Development: `http://localhost:5068` (xem `Properties/launchSettin
 ## Publish Linux production
 
 Profile `LinuxX64` tạo bản Linux x64 self-contained, vì vậy máy chủ không cần cài .NET 10.
-Toàn bộ file trong output phải được chép cùng nhau; không chỉ chép riêng executable `backend`.
+Toàn bộ file trong output phải được chép cùng nhau; không chỉ chép riêng executable `Backend.Api`.
 
 ```bash
 # Chạy từ thư mục gốc repository
-dotnet publish backend/backend.csproj \
+dotnet publish src/Backend.Api/Backend.Api.csproj \
   -p:PublishProfile=LinuxX64 \
   -o artifacts/backend-linux-x64
 ```
 
 `appsettings.Production.json` được cố ý loại khỏi artifact vì chứa cấu hình/secret riêng của
 máy chủ. Hướng dẫn chép artifact, giữ dữ liệu và chạy bằng `nohup` nằm tại
-[`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md#linux-x64-self-contained-directadmin).
+[`docs/DEPLOYMENT.md`](../../docs/DEPLOYMENT.md#linux-x64-self-contained-directadmin).
 
 ## Database migration
 
 ```bash
-cd backend
+cd src/Backend.Api
 dotnet tool restore
-dotnet ef migrations add <TenMigration> --project ../src/Backend.Infrastructure --startup-project .   # khi đổi model
-dotnet ef database update --project ../src/Backend.Infrastructure --startup-project .
+dotnet ef migrations add <TenMigration> --project ../Backend.Infrastructure --startup-project .   # khi đổi model
+dotnet ef database update --project ../Backend.Infrastructure --startup-project .
 ```
 
 SQLite file: `Data/vni_automation.db` (theo `ConnectionStrings:Default`).
@@ -59,7 +59,7 @@ SQLite file: `Data/vni_automation.db` (theo `ConnectionStrings:Default`).
 ## FileStorage
 
 Backend mặc định lưu file ngoài `wwwroot`, với `FileStorage:RootPath` là
-`Storage/Files` tương đối với ContentRoot. `backend/appsettings.Production.json` không ghi đè
+`Storage/Files` tương đối với ContentRoot. `src/Backend.Api/appsettings.Production.json` không ghi đè
 `RootPath` trong repository hiện tại; production có thể vẫn override bằng cấu hình ngoài repo.
 
 `LocalFileStorageService.ExistsAsync` và `OpenReadAsync` thực hiện `File.Exists` và constructor
@@ -173,7 +173,7 @@ Hoặc bật logging trên app rồi tạo traffic:
 ```bash
 export ES_LOGGING_ENABLED=true
 # …các ES_*/CF_ACCESS_*/LOG_* khác…
-dotnet run --project backend/backend.csproj
+dotnet run --project src/Backend.Api/Backend.Api.csproj
 ```
 
 ## AI text generation (OpenAI-compatible)
@@ -330,11 +330,11 @@ Publish Group: chưa hỗ trợ (sync/hiển thị trước).
 
 ```bash
 # Terminal 1
-cd backend && dotnet run
+cd src/Backend.Api && dotnet run
 
-# Terminal 2
-chmod +x smoke-test.sh   # một lần
-./smoke-test.sh
+# Terminal 2 (từ thư mục gốc repository)
+chmod +x src/Backend.Api/smoke-test.sh   # một lần
+./src/Backend.Api/smoke-test.sh
 ```
 
 Biến môi trường tùy chọn: `BASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DEFAULT_CHANNEL_ID`, `DEFAULT_CATEGORY_ID`.
@@ -391,7 +391,7 @@ Chi tiết: `backend.http` (REST Client).
 ### User secrets (local dev)
 
 ```bash
-cd backend
+cd src/Backend.Api
 dotnet user-secrets set "Jwt:SecretKey" "your-local-jwt-secret-min-32-chars"
 dotnet user-secrets set "Seed:AdminPassword" "YourLocalAdminPassword"
 ```
@@ -447,11 +447,12 @@ TODO: nâng `Microsoft.AspNetCore.OpenApi` khi bản patch fix OpenApi transitiv
 ## Cấu trúc thư mục
 
 ```
-backend/
+src/Backend.Api/
   Modules/          # API modules (Post, MediaAsset, PublishLog, ...)
-  Shared/           # BaseEntity, middleware, scheduler, dev seed
-  Data/             # AppDbContext, migrations, IdentitySeeder
+  Shared/           # Middleware và HTTP helpers
   Storage/Files/    # Uploaded/generated media (gitignored nội dung)
   smoke-test.sh     # E2E mock test
   backend.http      # REST Client examples
 ```
+
+`AppDbContext`, migrations và `IdentitySeeder` nằm ở `src/Backend.Infrastructure/`.

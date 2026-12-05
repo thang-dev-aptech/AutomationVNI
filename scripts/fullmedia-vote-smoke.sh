@@ -4,8 +4,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APPSETTINGS="$ROOT/backend/appsettings.json"
-PROJECT="$ROOT/backend"
+APPSETTINGS="$ROOT/src/Backend.Api/appsettings.json"
+PROJECT="$ROOT/src/Backend.Api"
 
 if [[ ! -f "$APPSETTINGS" ]]; then
   echo "error: missing $APPSETTINGS" >&2
@@ -90,7 +90,7 @@ if [[ -z "$API_KEY" ]]; then
 Không tìm thấy khoá API cho provider '$PROVIDER'.
 Đặt một trong hai:
   export ${ENV_KEY}='<key>'
-  hoặc: dotnet user-secrets set "AiProviders:Providers:${PROVIDER}:ApiKey" "<key>" --project backend
+  hoặc: dotnet user-secrets set "AiProviders:Providers:${PROVIDER}:ApiKey" "<key>" --project src/Backend.Api
 Không đọc appsettings.Production.json / .env.
 EOF
   exit 2

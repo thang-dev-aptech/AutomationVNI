@@ -1,6 +1,6 @@
 # Deployment Guide — VNI Automation
 
-Hướng dẫn triển khai backend + frontend. Xem tổng quan tại [README.md](../README.md).
+Hướng dẫn triển khai backend + frontend. Xem tổng quan tại [README.md](../Readme.md).
 
 ## Prerequisites
 
@@ -12,19 +12,19 @@ Hướng dẫn triển khai backend + frontend. Xem tổng quan tại [README.md
 ## Build artifacts
 
 ```bash
-# Frontend → backend/wwwroot/dist (VITE_CRM_URL trỏ sang hộp thư CRM)
+# Frontend → src/Backend.Api/wwwroot/dist (VITE_CRM_URL trỏ sang hộp thư CRM)
 cd ClientApp
 npm ci
 VITE_CRM_URL="https://crm.auto.vni.edu.vn/inbox" npm run build
 
 # Backend Linux x64 self-contained (chạy từ repository root)
 cd ..
-dotnet publish backend/backend.csproj \
+dotnet publish src/Backend.Api/Backend.Api.csproj \
   -p:PublishProfile=LinuxX64 \
   -o artifacts/backend-linux-x64
 ```
 
-Profile này tạo executable `backend` và mang theo .NET runtime. Không bật trimming/single-file
+Profile này tạo executable `Backend.Api` và mang theo .NET runtime. Không bật trimming/single-file
 vì backend dùng EF Core, SkiaSharp và native assets; cần chép **toàn bộ** output cùng nhau.
 `appsettings.Production.json` không được đưa vào artifact để tránh đóng gói secret của máy build.
 
@@ -35,7 +35,7 @@ cd artifacts/backend-linux-x64
 ASPNETCORE_ENVIRONMENT=Production \
 Jwt__SecretKey="YOUR_PRODUCTION_JWT_SECRET_MIN_32_CHARS" \
 ConnectionStrings__Default="Data Source=/var/data/vni_automation.db" \
-./backend
+./Backend.Api
 ```
 
 ## Linux x64 self-contained (DirectAdmin)
@@ -52,7 +52,7 @@ Trước khi chép bản mới, giữ nguyên các file/directory do máy chủ 
 
 ```bash
 cd /home/vni/domains/auto.vni.edu.vn/publish_output
-chmod +x ./backend
+chmod +x ./Backend.Api
 ```
 
 Nếu đây là máy chủ mới, cấu hình secret bằng environment/secret manager hoặc tạo
@@ -63,13 +63,13 @@ Chạy đúng lệnh vận hành:
 ```bash
 cd /home/vni/domains/auto.vni.edu.vn/publish_output && \
 nohup env ASPNETCORE_URLS="http://127.0.0.1:5000" ASPNETCORE_ENVIRONMENT=Production \
-  ./backend > app.log 2>&1 &
+  ./Backend.Api > app.log 2>&1 &
 ```
 
 Kiểm tra process và port sau khi chạy:
 
 ```bash
-pgrep -af '/backend|./backend'
+pgrep -af '[/]Backend\.Api([[:space:]]|$)'
 curl --fail --show-error --head http://127.0.0.1:5000/
 tail -n 100 app.log
 ```
@@ -77,7 +77,7 @@ tail -n 100 app.log
 ## CRM (CrmApp) — trang tĩnh riêng
 
 CRM là frontend riêng, build và phát hành độc lập với ClientApp. Backend không phục vụ CRM, nên
-phát hành CRM không đụng `backend/wwwroot/dist`.
+phát hành CRM không đụng `src/Backend.Api/wwwroot/dist`.
 
 ### Phiên bản Node
 
@@ -202,8 +202,9 @@ export Scheduler__BatchSize="10"
 ## Database migration
 
 ```bash
-cd backend
-dotnet ef database update
+cd src/Backend.Api
+dotnet tool restore
+dotnet ef database update --project ../Backend.Infrastructure --startup-project .
 ```
 
 SQLite file production: mount volume persistent (vd. `/var/data/vni_automation.db`).
@@ -242,7 +243,7 @@ curl -X POST https://your-host/api/auth/login \
   -d '{"email":"YOUR_ADMIN","password":"YOUR_PASSWORD"}'
 
 # Backend smoke (against staging with mock publish)
-BASE_URL=https://your-staging-host ./backend/smoke-test.sh
+BASE_URL=https://your-staging-host ./src/Backend.Api/smoke-test.sh
 ```
 
 Xem checklist đầy đủ: [`_ai_agent/testing/e2e_checklist.md`](../_ai_agent/testing/e2e_checklist.md).

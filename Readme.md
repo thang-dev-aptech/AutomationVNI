@@ -10,20 +10,23 @@ Hệ thống tự động hóa nội dung và đăng bài mạng xã hội: tạ
 |-------|--------|
 | Backend | .NET 10 Web API, ASP.NET Core Identity + JWT, EF Core, SQLite |
 | Frontend | React 19, Vite 8, React Router, TanStack Query, Zustand, Axios |
-| Storage | Local files (`backend/Storage/Files`, **không** dùng `wwwroot` cho media) |
+| Storage | Local files (`src/Backend.Api/Storage/Files`, **không** dùng `wwwroot` cho media) |
 | Jobs | Generation pipeline (text/image/overlay), Publish pipeline, Background scheduler |
 
 ## Cấu trúc thư mục
 
 ```
 AutomationVNI/
-├── backend/                 # .NET 10 Web API
-│   ├── Modules/             # Post, MediaAsset, PublishLog, Auth, ...
-│   ├── Shared/              # Middleware, scheduler, AI/social publish providers
-│   ├── Data/                # DbContext, migrations, seeders
-│   ├── Storage/Files/       # Media uploads (gitignored)
-│   ├── smoke-test.sh        # Backend E2E curl script
-│   └── README.md            # Chi tiết backend
+├── src/
+│   ├── Backend.Api/         # .NET 10 Web API
+│   │   ├── Modules/         # Post, MediaAsset, PublishLog, Auth, ...
+│   │   ├── Shared/          # Middleware và HTTP helpers
+│   │   ├── Storage/Files/   # Media uploads (gitignored)
+│   │   ├── smoke-test.sh    # Backend E2E curl script
+│   │   └── README.md        # Chi tiết backend
+│   ├── Backend.Application/ # Use cases và ports
+│   ├── Backend.Core/        # Entities và quy tắc nghiệp vụ
+│   └── Backend.Infrastructure/ # DbContext, migrations, seeders và adapters
 ├── ClientApp/               # React SPA (Vite)
 │   └── src/modules/         # auth, posts, jobs, media, dashboard, ...
 ├── docs/
@@ -40,9 +43,10 @@ AutomationVNI/
 ### 1. Backend
 
 ```bash
-cd backend
+cd src/Backend.Api
 dotnet restore
-dotnet ef database update
+dotnet tool restore
+dotnet ef database update --project ../Backend.Infrastructure --startup-project .
 dotnet run
 ```
 
@@ -63,12 +67,12 @@ UI: `http://localhost:5173` — Vite proxy `/api` → backend.
 
 ```bash
 cd ClientApp && npm run build
-cd ../backend && dotnet run   # serve static từ wwwroot/dist
+cd ../src/Backend.Api && dotnet run   # serve static từ wwwroot/dist
 ```
 
 ### 3. Dev seed
 
-Bật trong `backend/appsettings.Development.json`:
+Bật trong `src/Backend.Api/appsettings.Development.json`:
 
 ```json
 "DevSeed": { "Enabled": true }
@@ -93,11 +97,11 @@ Production: **`DevSeed.Enabled` phải `false`** (`appsettings.json`).
 
 ```bash
 # Terminal 1
-cd backend && dotnet run
+cd src/Backend.Api && dotnet run
 
 # Terminal 2
-chmod +x backend/smoke-test.sh   # một lần
-./backend/smoke-test.sh
+chmod +x src/Backend.Api/smoke-test.sh   # một lần
+./src/Backend.Api/smoke-test.sh
 ```
 
 Kỳ vọng: **PASSED** (mock publish, không cần AI/Facebook key).
@@ -121,7 +125,7 @@ Sau đó chạy thủ công các bước login → dashboard → posts → jobs 
 ### JWT (bắt buộc)
 
 ```bash
-cd backend
+cd src/Backend.Api
 dotnet user-secrets set "Jwt:SecretKey" "your-local-jwt-secret-min-32-chars"
 ```
 
@@ -194,7 +198,7 @@ Scopes mặc định gồm `groups_access_member_info` (Groups sync best-effort;
 
 Production: set `MetaOAuth:RedirectUri`, `FrontendSuccessUri`, `FrontendErrorUri` cho domain thật.
 
-Chi tiết: [`backend/README.md`](backend/README.md).
+Chi tiết: [`src/Backend.Api/README.md`](src/Backend.Api/README.md).
 
 ### Scheduler
 
@@ -207,7 +211,7 @@ Manual trigger: `POST /api/publishlog/process-due`.
 
 ## File storage
 
-- Path: `backend/Storage/Files/` (config `FileStorage:RootPath`)
+- Path: `src/Backend.Api/Storage/Files/` (config `FileStorage:RootPath`)
 - Upload: `POST /api/mediaasset/upload`
 - Preview: `GET /api/mediaasset/{id}/preview`
 - **Không** lưu media trong `wwwroot` — dùng API preview/download
@@ -222,7 +226,7 @@ Manual trigger: `POST /api/publishlog/process-due`.
 
 | Tài liệu | Mô tả |
 |----------|--------|
-| [`backend/README.md`](backend/README.md) | API, migration, providers, endpoints |
+| [`src/Backend.Api/README.md`](src/Backend.Api/README.md) | API, migration, providers, endpoints |
 | [`docs/DEPLOY_VPS.md`](docs/DEPLOY_VPS.md) | Deploy lên VPS bằng Docker Compose + Jenkins, xử lý lỗi OAuth Threads |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Deploy production (tổng quan) |
 | [`docs/GIT_PUSH.md`](docs/GIT_PUSH.md) | Checklist trước khi push Git |
@@ -233,6 +237,6 @@ Manual trigger: `POST /api/publishlog/process-due`.
 ## Verify build
 
 ```bash
-cd backend && dotnet build
+dotnet build src/Backend.Api
 cd ClientApp && npm run build && npm run lint
 ```

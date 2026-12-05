@@ -3,16 +3,17 @@
 **/bin
 **/obj
 **/dist
-backend/wwwroot/dist
+src/Backend.Api/wwwroot/dist
 
 # Runtime data — must NOT bake into the image (lives on a Docker volume)
 **/*.db
 **/*.db-shm
 **/*.db-wal
-backend/Storage/Files
+src/Backend.Api/Storage/Files
 
 # Secrets & local config
 **/appsettings.Local.json
+**/appsettings.Production.json
 **/.env
 **/.env.*
 !**/.env.example

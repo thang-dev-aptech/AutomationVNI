@@ -15,7 +15,7 @@ public sealed class ProjectLayerTests
     private const string Core = "src/Backend.Core/Backend.Core.csproj";
     private const string Application = "src/Backend.Application/Backend.Application.csproj";
     private const string Infrastructure = "src/Backend.Infrastructure/Backend.Infrastructure.csproj";
-    private const string Api = "backend/backend.csproj";
+    private const string Api = "src/Backend.Api/Backend.Api.csproj";
     private const string EntityFrameworkCore = "Microsoft.EntityFrameworkCore";
     private const string ConcreteContext = "Backend.Data.AppDbContext";
 
@@ -51,7 +51,7 @@ public sealed class ProjectLayerTests
         var project = XDocument.Parse("""
             <Project>
               <ItemGroup>
-                <ProjectReference Include="..\..\backend\backend.csproj" />
+                <ProjectReference Include="..\Backend.Api\Backend.Api.csproj" />
                 <ProjectReference Include="../Backend.Core/../Backend.Core/Backend.Core.csproj" />
               </ItemGroup>
             </Project>

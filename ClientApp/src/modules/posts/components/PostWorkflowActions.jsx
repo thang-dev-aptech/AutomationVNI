@@ -15,7 +15,7 @@ import {
   useSubmitPostReview,
 } from '../hooks/usePosts'
 
-// SocialPlatform.TikTok = 4 (backend/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
+// SocialPlatform.TikTok = 4 (src/Backend.Core/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
 const TIKTOK_PLATFORM = 4
 
 export default function PostWorkflowActions({ post, channel, onDeleted }) {
