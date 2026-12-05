@@ -8,5 +8,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Identity.Stores" Version="10.0.0" />
+    <Using Remove="System.Net.Http" />
   </ItemGroup>
 </Project>

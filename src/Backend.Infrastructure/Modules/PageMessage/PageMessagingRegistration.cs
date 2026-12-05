@@ -1,6 +1,5 @@
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Backend.Modules.PageMessage;

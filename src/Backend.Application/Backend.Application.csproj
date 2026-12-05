@@ -30,7 +30,5 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Backend.Infrastructure" />
     <InternalsVisibleTo Include="Backend.Tests" />
-    <!-- Api's AddPageMessaging entry point retains the scoped factory for the internal PageMessageService constructor. -->
-    <InternalsVisibleTo Include="backend" />
   </ItemGroup>
 </Project>
