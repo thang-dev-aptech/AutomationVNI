@@ -9,9 +9,14 @@ public static class PersistenceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var connectionString = configuration.GetConnectionString("Default");
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new InvalidOperationException(
+                "ConnectionStrings:Default is required. Set via environment variable ConnectionStrings__Default, user-secrets, or appsettings.Development.json for local dev.");
+
         // EF uses the context assembly for migrations and the snapshot by default.
         services.AddDbContext<AppDbContext>(options =>
-            options.UseNpgsql(configuration.GetConnectionString("Default"),
+            options.UseNpgsql(connectionString,
                 npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory")));
         AppDbContext.AddScopedAlias(services);
 

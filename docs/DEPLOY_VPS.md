@@ -9,6 +9,7 @@ File liên quan: [`Dockerfile`](../Dockerfile), [`docker-compose.yml`](../docker
 ## 1. Chuẩn bị VPS
 
 - Docker Engine + Docker Compose plugin
+- PostgreSQL 19 có hỗ trợ ICU, chạy trên host VPS
 - Một domain đã trỏ A record về IP của VPS
 - Reverse proxy có TLS (nginx hoặc Caddy) — **bắt buộc**, không phải tuỳ chọn: Threads OAuth từ chối mọi redirect URI không phải HTTPS
 
@@ -25,6 +26,7 @@ Mở `.env.production` và điền. Bắt buộc phải có:
 | Biến | Ghi chú |
 |---|---|
 | `Jwt__SecretKey` | Sinh mới: `openssl rand -base64 48` |
+| `ConnectionStrings__Default` | Kết nối PostgreSQL. Thay `CHANGE_ME` bằng mật khẩu của role `vni_app` |
 | `Seed__AdminPassword` | Mật khẩu admin đăng nhập lần đầu |
 | `MetaOAuth__AppId` / `AppSecret` | App Dashboard → App settings → Basic |
 | `ThreadsOAuth__AppId` / `AppSecret` | **Cùng trang đó nhưng kéo xuống** phần Threads App ID — là cặp khác |
@@ -33,13 +35,83 @@ Mở `.env.production` và điền. Bắt buộc phải có:
 
 `.env.production` đã nằm trong `.gitignore` — kiểm tra lại bằng `git check-ignore -v .env.production` trước khi commit bất cứ thứ gì.
 
-## 3. Chạy
+## 3. Chuẩn bị PostgreSQL và chạy app
+
+### Tạo role và database
+
+Mở `sudo -u postgres psql -X -v ON_ERROR_STOP=1` trên VPS và chạy một lần. Lệnh
+`\password` hỏi mật khẩu tương tác để mật khẩu không nằm trong lệnh SQL gõ tay.
+
+```sql
+CREATE ROLE vni_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+\password vni_app
+CREATE DATABASE vni_automation
+    OWNER vni_app
+    ENCODING 'UTF8'
+    LOCALE_PROVIDER icu
+    ICU_LOCALE 'vi-VN'
+    TEMPLATE template0;
+REVOKE CONNECT ON DATABASE vni_automation FROM PUBLIC;
+```
+
+`vni_app` sở hữu database riêng để EF tạo schema và collation khi chạy migration.
+ICU `vi-VN` cung cấp quy tắc chữ hoa/thường cho `lower()` và thứ tự tiếng Việt
+cho sắp xếp. `TEMPLATE template0` cho phép đặt locale khác template mặc định.
+Migration `PostgresBaseline` tạo collation `vi_icu` dùng khi sắp xếp A→Z.
+
+### Cho phép kết nối từ Docker bridge
+
+Compose ánh xạ `host.docker.internal` tới địa chỉ `host-gateway` của Docker. Xác định
+địa chỉ đích và subnet nguồn. Với lần cài mới, chạy
+`docker compose --env-file .env.production create --build app` để tạo container
+và mạng Compose mà chưa khởi động app. Dùng cùng project Compose và volume
+trong suốt quá trình triển khai.
+
+```bash
+docker run --rm --add-host host.docker.internal:host-gateway postgres:19 \
+  getent ahostsv4 host.docker.internal
+docker network ls --filter label=com.docker.compose.network=default
+docker network inspect automationvni_default --format '{{range .IPAM.Config}}{{.Subnet}}{{println}}{{end}}'
+```
+
+Thay `automationvni_default` bằng tên mạng của project trong danh sách nếu tên khác.
+
+Ví dụ nếu `host.docker.internal` trỏ tới `172.17.0.1` và network Compose là
+`172.18.0.0/16`, giữ các địa chỉ nghe đang dùng và thêm `172.17.0.1` vào
+`listen_addresses` trong `postgresql.conf`. Thêm dòng sau vào `pg_hba.conf` trước
+các rule tổng quát có thể khớp cùng kết nối. Thay subnet ví dụ bằng subnet thực tế.
+
+```conf
+# postgresql.conf
+listen_addresses = 'localhost,172.17.0.1'
+
+# pg_hba.conf
+host    vni_automation    vni_app    172.18.0.0/16    scram-sha-256
+```
+
+Khởi động lại PostgreSQL để áp dụng `listen_addresses`. Nếu VPS dùng firewall,
+chỉ cho phép cổng 5432 từ subnet Docker cần truy cập. Sau khi cấu hình
+`.env.production` và có image app, dùng `psql` trong network của app để kiểm tra.
+Nhập mật khẩu của `vni_app` khi được hỏi. Kết quả mong đợi là `vni_app | t`.
+
+```bash
+docker compose --env-file .env.production run --rm --no-deps --entrypoint psql app \
+  -h host.docker.internal -p 5432 -U vni_app -d vni_automation -W \
+  -c "SELECT current_user, lower('ĐÀ NẴNG') = 'đà nẵng';"
+```
+
+### Chạy app
+
+Với hệ thống đang dùng SQLite, thực hiện [runbook cutover](#cutover-từ-sqlite)
+trước khi khởi động image PostgreSQL lần đầu.
 
 ```bash
 docker compose --env-file .env.production up -d --build
 ```
 
-Cờ `--env-file` là **bắt buộc**. Compose chỉ tự đọc file tên đúng `.env`; thiếu cờ này container khởi động với config rỗng và chết ngay ở bước kiểm tra `Jwt:SecretKey`.
+Cờ `--env-file` nạp `.env.production` khi Compose nội suy các biến như
+`APP_BIND` và `APP_PORT`. Service `app` nạp file này vào môi trường container.
+App dừng khởi động nếu thiếu `Jwt__SecretKey` hoặc `ConnectionStrings__Default`.
 
 Container mặc định lắng nghe ở `127.0.0.1:8080` — chỉ loopback. Chưa dựng reverse proxy và cần vào bằng IP để test thì đặt `APP_BIND=0.0.0.0` trong `.env.production` (lúc đó là HTTP trần, Threads OAuth sẽ không chạy).
 
@@ -127,15 +199,75 @@ Thiếu bước này job sẽ fail với `permission denied` khi gọi Docker so
 
 ## 8. Dữ liệu và backup
 
-SQLite và file upload nằm trên 2 Docker volume, sống qua các lần redeploy:
+PostgreSQL lưu dữ liệu trên host VPS. Volume `vni-data` gắn tại `/app/Data` giữ
+các bản `pg_dump` trong `/app/Data/backups` và file SQLite cũ dùng để quay lại.
+Volume `vni-storage` giữ file upload ở `/app/Storage/Files`.
+
+Bản `.dump` được tạo định kỳ hoặc bằng `POST /api/Backup` với tài khoản Admin.
+Sao chép bản sao và file upload ra ngoài VPS theo lịch. Để khôi phục, tạo một
+database rỗng riêng, ví dụ `vni_restore`, với cùng owner, encoding và ICU locale
+như mục 3, rồi chép bản `.dump` tới nơi chạy PostgreSQL client 19.
 
 ```bash
-docker volume ls | grep vni
-docker run --rm -v vni-data:/data -v $(pwd):/backup alpine \
-  tar czf /backup/vni-db-$(date +%F).tar.gz /data
+pg_restore --exit-on-error --no-owner --no-privileges \
+  -h localhost -p 5432 -U vni_app -W -d vni_restore /path/to/backup.dump
 ```
 
-Volume vẫn nằm trên cùng một VPS — hỏng ổ là mất. Đặt lịch copy file backup ra ngoài.
+### Cutover từ SQLite
+
+1. Sau khi chủ dự án phê duyệt, thông báo bảo trì, tạm dừng deploy tự động và
+   gắn tag riêng cho image SQLite đang chạy. Chuẩn bị database PostgreSQL rỗng
+   theo mục 3.
+
+   ```bash
+   sqlite_image=$(docker inspect --format '{{.Image}}' vni-automation)
+   docker image tag "$sqlite_image" vni-automation:pre-postgres
+   ```
+
+2. Dừng app để ngừng mọi lượt ghi vào SQLite.
+
+   ```bash
+   docker compose --env-file .env.production stop app
+   ```
+
+3. Chép SQLite ra khỏi volume. Ví dụ chép thư mục `Data` của container đã dừng
+   để giữ cả file SQLite phụ nếu có. Giữ nguyên volume và bản lưu, dùng một bản
+   sao riêng làm đầu vào cho công cụ.
+
+   ```bash
+   sqlite_backup="/opt/vni-automation/sqlite-cutover-$(date +%Y%m%d-%H%M%S)"
+   install -d -m 700 "$sqlite_backup"
+   docker cp vni-automation:/app/Data/. "$sqlite_backup/"
+   ```
+
+4. Chạy công cụ chuyển dữ liệu trên bản sao SQLite vào PostgreSQL rỗng.
+   Xem Task 3 / `tools/Backend.DataMigration` để lấy lệnh chạy.
+5. Đọc báo cáo. Chỉ tiếp tục khi công cụ exit 0 và số dòng, checksum của mọi
+   bảng khớp giữa nguồn và đích.
+6. Lưu cấu hình SQLite hiện tại ở nơi bảo mật, rồi sửa `.env.production` để
+   `ConnectionStrings__Default` trỏ tới PostgreSQL theo mục 2–3.
+   Nếu dùng Jenkins, cập nhật cả bản gốc mà job chép vào workspace.
+7. Deploy image mới bằng `docker compose --env-file .env.production up -d --build app`.
+8. Kiểm tra đăng nhập, danh sách kênh, inbox và lịch đăng trong cửa sổ bảo trì.
+   Mở lại lưu lượng và deploy tự động sau khi chủ dự án xác nhận smoke test đạt.
+
+### Quay lại SQLite
+
+Quyết định quay lại trong cửa sổ smoke test. Dữ liệu đã ghi vào PostgreSQL
+sau cutover sẽ mất khi quay lại SQLite.
+
+1. Dừng app PostgreSQL và khôi phục cấu hình SQLite cũ trong `.env.production`
+   (ví dụ `ConnectionStrings__Default=Data Source=/app/Data/vni_automation.db`).
+   Khôi phục cả bản gốc của Jenkins nếu có.
+2. Gắn lại tag Compose cho image đã lưu và khởi động với cùng volume `vni-data`.
+   File SQLite gốc vẫn ở trong volume, dùng lại trực tiếp.
+
+   ```bash
+   docker image tag vni-automation:pre-postgres vni-automation:latest
+   docker compose --env-file .env.production up -d --no-build --force-recreate app
+   ```
+
+3. Kiểm tra lại đăng nhập, danh sách kênh, inbox và lịch đăng trước khi mở lưu lượng.
 
 ## 9. Lỗi Threads thường gặp
 
@@ -161,4 +293,4 @@ Deploy xong app vẫn ở **Development mode** — chỉ tester connect được
 - **AI text provider**: `appsettings.json` mặc định là `9router` trỏ `http://127.0.0.1:20128` — chỉ có trên máy dev, trong container sẽ fail. `.env.example` vì vậy đặt `AiProviders__DefaultProvider=openai`. Muốn giữ 9router thì phải trỏ nó sang endpoint public.
 - **Font**: image cài `fonts-dejavu-core` để ImageSharp overlay chữ lên ảnh chạy được headless.
 - **Token lưu plaintext**: `SocialChannelModel.AccessToken` chưa mã hoá (TODO ở `SocialPublishService`). Lộ database là lộ toàn bộ quyền đăng bài — cân nhắc trước khi chạy production thật.
-- **Scale**: khi tải lớn nên chuyển SQLite → PostgreSQL và file → object storage.
+- **Scale**: khi tải file lớn, cân nhắc chuyển file sang object storage.

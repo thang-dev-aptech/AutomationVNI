@@ -29,17 +29,23 @@ public sealed class PostgresTestDatabase : IAsyncLifetime, IDisposable, IAsyncDi
     internal static async Task<PostgresTestDatabase> CreateAsync(bool empty = false)
     {
         var db = new PostgresTestDatabase();
-        await db.CreateDatabaseAsync(empty);
+        await db.CreateDatabaseAsync(empty ? "TEMPLATE template0" : $"TEMPLATE {TemplateName}");
         return db;
     }
 
-    public Task InitializeAsync() => CreateDatabaseAsync(empty: false);
+    internal static async Task<PostgresTestDatabase> CreateWithCLocaleAsync()
+    {
+        var db = new PostgresTestDatabase();
+        await db.CreateDatabaseAsync("TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LOCALE 'C'");
+        return db;
+    }
 
-    private async Task CreateDatabaseAsync(bool empty)
+    public Task InitializeAsync() => CreateDatabaseAsync($"TEMPLATE {TemplateName}");
+
+    private async Task CreateDatabaseAsync(string databaseOptions)
     {
         var server = await Server.Value;
-        var template = empty ? "template0" : TemplateName;
-        await ExecuteAdminAsync(server, $"CREATE DATABASE {_name} TEMPLATE {template}");
+        await ExecuteAdminAsync(server, $"CREATE DATABASE {_name} {databaseOptions}");
         _connectionString = new NpgsqlConnectionStringBuilder(server.GetConnectionString())
         {
             Database = _name

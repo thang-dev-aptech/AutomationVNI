@@ -17,6 +17,26 @@ namespace Backend.Tests.Architecture;
 
 public sealed class AppDbContextRegistrationTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task HostRejectsBlankDefaultConnectionString(string connectionString)
+    {
+        var root = Directory.CreateTempSubdirectory("vni-db-config-");
+        try
+        {
+            await using var host = new BackendHost(root.FullName, connectionString);
+            var error = Assert.Throws<InvalidOperationException>(() => host.Services);
+
+            Assert.Contains("ConnectionStrings:Default is required", error.Message);
+            Assert.Contains("ConnectionStrings__Default", error.Message);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ProductionHostUsesOneContextPerScope()
     {
