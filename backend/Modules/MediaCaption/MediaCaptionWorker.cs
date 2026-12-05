@@ -5,12 +5,6 @@ using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.MediaCaption;
 
-public class MediaCaptionWorkerOptions
-{
-    public bool Enabled { get; set; } = true;
-    public int IntervalSeconds { get; set; } = 5;
-}
-
 public class MediaCaptionWorker(
     IServiceScopeFactory scopeFactory,
     IOptions<MediaCaptionWorkerOptions> options,

@@ -424,12 +424,13 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         // T19 / F2: cầu chì trong service + FullMediaCircuitBreaker
         Assert.True(new FullMediaPipelineOptions().CircuitBreakerFailures > 0);
         var root = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "backend", "Modules", "Campaign", "FullMedia"));
-        var service = File.ReadAllText(Path.Combine(root, "FullMediaPipelineService.cs"));
+            AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var service = File.ReadAllText(Path.Combine(
+            root, "backend", "Modules", "Campaign", "FullMedia", "FullMediaPipelineService.cs"));
         Assert.Contains("CircuitBreakerFailures", service);
         Assert.Contains("RecordInfraFailure", service);
-        var breaker = File.ReadAllText(Path.Combine(root, "FullMediaCircuitBreaker.cs"));
+        var breaker = File.ReadAllText(Path.Combine(
+            root, "src", "Backend.Application", "Modules", "Campaign", "FullMedia", "FullMediaCircuitBreaker.cs"));
         Assert.Contains("_openUntil", breaker);
     }
 

@@ -666,3 +666,9 @@ public class MetaOAuthService(
         return "unknown error";
     }
 }
+
+internal class MetaOAuthStateEntry
+{
+    public Guid UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+}

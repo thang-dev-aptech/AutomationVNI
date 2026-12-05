@@ -20,9 +20,9 @@ namespace Backend.Modules.ContentCrawl;
 /// </summary>
 public class FeedSourceFetcher(
     RssFeedReader rssReader,
-    HttpArticleFetcher httpFetcher,
+    IHttpArticleFetcher httpFetcher,
     IOpenClawBrowserClient browser,
-    ILogger<FeedSourceFetcher> logger)
+    ILogger<FeedSourceFetcher> logger) : IFeedSourceFetcher
 {
     /// <summary>
     /// Google News chỉ trả mô tả 14 ký tự nên bắt buộc phải tải toàn văn.

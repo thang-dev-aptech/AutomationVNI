@@ -11,8 +11,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Campaign;
 
-public sealed record CampaignGenerationResult(int Created, int SkippedSlots, int CampaignsProcessed);
-
 /// <summary>
 /// Sinh bài cuốn chiếu ~7 ngày tới cho mọi chiến dịch Đang chạy (CAMPAIGN-01).
 /// Idempotent nhờ unique (CampaignId, SocialChannelId, CampaignSlotAt).
@@ -292,47 +290,14 @@ public class CampaignGenerationService(
             .Select(x => x!)
             .ToList();
 
-        var payload = new CampaignWarningsPayload { Pages = pages };
-        var json = JsonSerializer.Serialize(payload, JsonOptions);
-
-        // Gắn vào ExtraJson dưới key ổn định (không đụng schema).
-        var root = new Dictionary<string, JsonElement>();
-        if (!string.IsNullOrWhiteSpace(campaign.ExtraJson))
-        {
-            try
-            {
-                root = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
-                    campaign.ExtraJson, JsonOptions) ?? [];
-            }
-            catch (JsonException)
-            {
-                root = [];
-            }
-        }
-
-        root["campaignWarnings"] = JsonSerializer.SerializeToElement(payload, JsonOptions);
-        campaign.ExtraJson = JsonSerializer.Serialize(root, JsonOptions);
+        campaign.ExtraJson = CampaignWarningsCodec.WriteWarnings(campaign.ExtraJson, pages);
         campaign.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
         campaign.UpdatedBy = "campaign-worker";
         await context.SaveChangesAsync(ct);
     }
 
     public static List<CampaignPageWarning> ReadWarnings(string? extraJson)
-    {
-        if (string.IsNullOrWhiteSpace(extraJson)) return [];
-        try
-        {
-            using var doc = JsonDocument.Parse(extraJson);
-            if (!doc.RootElement.TryGetProperty("campaignWarnings", out var node))
-                return [];
-            var payload = node.Deserialize<CampaignWarningsPayload>(JsonOptions);
-            return payload?.Pages ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
+        => CampaignWarningsCodec.ReadWarnings(extraJson);
 
     /// <summary>
     /// Gỡ bài + PostMedia vừa Add khỏi tracker sau unique collision, giữ nguyên
@@ -401,11 +366,4 @@ public class CampaignGenerationService(
         try { return JsonSerializer.Deserialize<List<string>>(json, JsonOptions) ?? []; }
         catch (JsonException) { return []; }
     }
-}
-
-public sealed record CampaignPageWarning(Guid ChannelId, string Message);
-
-internal sealed class CampaignWarningsPayload
-{
-    public List<CampaignPageWarning> Pages { get; set; } = [];
 }

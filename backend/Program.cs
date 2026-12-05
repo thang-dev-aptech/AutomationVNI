@@ -151,6 +151,8 @@ builder.Services.AddScoped<Backend.Modules.MusicTrack.MusicTrackRepository>();
 builder.Services.AddSingleton(MediaAiTimeouts.Default);
 builder.Services.AddHttpClient<MediaIntelligenceService>(client =>
     client.Timeout = MediaIntelligenceService.HttpClientTimeout);
+builder.Services.AddTransient<IMediaStructuredVision>(sp => sp.GetRequiredService<MediaIntelligenceService>());
+builder.Services.AddTransient<IMediaAnalysisService>(sp => sp.GetRequiredService<MediaIntelligenceService>());
 builder.Services.AddScoped<PostMediaRepository>();
 builder.Services.AddScoped<PostRecycleService>();
 builder.Services.AddScoped<GenerationJobRepository>();
@@ -201,6 +203,8 @@ builder.Services.AddScoped<Backend.Modules.NewsSite.NewsSiteRepository>();
 builder.Services.AddScoped<Backend.Modules.NewsSite.NewsComposeService>();
 builder.Services.AddScoped<Backend.Modules.NewsSite.NewsOgImageService>();
 builder.Services.AddScoped<Backend.Modules.NewsSite.NewsSiteBuilder>();
+builder.Services.AddScoped<Backend.Modules.NewsSite.INewsSiteBuilder>(sp =>
+    sp.GetRequiredService<Backend.Modules.NewsSite.NewsSiteBuilder>());
 builder.Services.AddScoped<Backend.Modules.NewsSite.NewsDedupService>();
 builder.Services.AddScoped<Backend.Modules.NewsSite.NewsPublisher>();
 builder.Services.AddScoped<Backend.Modules.NewsSite.NewsFanpageService>();
@@ -223,8 +227,9 @@ builder.Services.AddHttpClient<Backend.Shared.OpenClaw.IOpenClawBrowserClient,
         Backend.Shared.OpenClaw.OpenClawBrowserClient>(client =>
     // Mỗi lượt gọi tự đặt hạn riêng bằng CTS; để rộng ở đây cho khỏi cắt ngang trang tải chậm.
     client.Timeout = TimeSpan.FromSeconds(120));
-builder.Services.AddScoped<OpenClawWebCrawler>();
+builder.Services.AddScoped<IOpenClawWebCrawler, OpenClawWebCrawler>();
 builder.Services.AddScoped<FeedSourceFetcher>();
+builder.Services.AddScoped<IFeedSourceFetcher>(sp => sp.GetRequiredService<FeedSourceFetcher>());
 // Cùng handler giải nén như HttpArticleFetcher — giaoduc.net.vn trả gzip kể cả khi không xin.
 builder.Services.AddHttpClient<RssFeedReader>(client => client.Timeout = TimeSpan.FromSeconds(25))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
@@ -262,6 +267,7 @@ builder.Services.AddHttpClient<HttpArticleFetcher>(client =>
                                  | System.Net.DecompressionMethods.Brotli,
         AllowAutoRedirect = true,
     });
+builder.Services.AddTransient<IHttpArticleFetcher>(sp => sp.GetRequiredService<HttpArticleFetcher>());
 builder.Services.AddScoped<CrawlSourcePortability>();
 builder.Services.AddHostedService<ContentCrawlWorker>();
 
@@ -289,6 +295,8 @@ builder.Services.AddHttpClient<Backend.Shared.Notification.TelegramClient>(clien
     // PHẢI lớn hơn Telegram:PollTimeoutSeconds. Long-polling giữ kết nối tới hết timeout của
     // Telegram; để bằng nhau là chắc chắn ăn TaskCanceledException mỗi lượt không có update.
     client.Timeout = TimeSpan.FromSeconds(90));
+builder.Services.AddTransient<Backend.Shared.Notification.ITelegramClient>(sp =>
+    sp.GetRequiredService<Backend.Shared.Notification.TelegramClient>());
 builder.Services.AddSingleton<CrawlTelegramSelectionStore>();
 builder.Services.AddScoped<CrawlTelegramService>();
 builder.Services.AddScoped<CrawlAutoPublishService>();
@@ -324,7 +332,7 @@ builder.Services.AddHttpClient("FacebookRupload", (sp, client) =>
     var reels = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ReelsOptions>>().Value;
     client.Timeout = TimeSpan.FromSeconds(Math.Max(30, reels.TimeoutSeconds));
 });
-builder.Services.AddSingleton<SlideshowVideoRenderService>();
+builder.Services.AddSingleton<ISlideshowVideoRenderer, SlideshowVideoRenderService>();
 builder.Services.AddHttpClient<ThreadsPublishService>((sp, client) =>
 {
     var th = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SocialPublishOptions>>().Value.Threads;

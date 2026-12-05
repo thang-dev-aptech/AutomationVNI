@@ -17,18 +17,19 @@ public class LocalFileStorageService : IFileStorageService
         Directory.CreateDirectory(_rootPath);
     }
 
-    public async Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+    public async Task<FileSaveResult> SaveAsync(
+        Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
     {
-        if (file is null || file.Length == 0)
+        if (source is null || length == 0)
             throw new ArgumentException("File upload không hợp lệ hoặc rỗng");
 
-        if (file.Length > _options.MaxUploadBytes)
+        if (length > _options.MaxUploadBytes)
             throw new ArgumentException($"File vượt quá giới hạn {_options.MaxUploadBytes} bytes");
 
-        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
         ValidateExtension(extension);
 
-        var contentType = file.ContentType?.Trim() ?? string.Empty;
+        contentType = contentType?.Trim() ?? string.Empty;
         ValidateContentType(contentType);
 
         var storageKey = BuildStorageKey(folder, extension);
@@ -38,15 +39,15 @@ public class LocalFileStorageService : IFileStorageService
 
         await using (var stream = new FileStream(physicalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            await file.CopyToAsync(stream, ct);
+            await source.CopyToAsync(stream, ct);
         }
 
         return new FileSaveResult
         {
             StorageKey = storageKey,
-            OriginalFileName = Path.GetFileName(file.FileName),
+            OriginalFileName = Path.GetFileName(fileName),
             ContentType = contentType,
-            SizeBytes = file.Length
+            SizeBytes = length
         };
     }
 

@@ -298,3 +298,9 @@ public class TikTokOAuthService(
         return "unknown error";
     }
 }
+
+internal class TikTokOAuthStateEntry
+{
+    public Guid UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+}

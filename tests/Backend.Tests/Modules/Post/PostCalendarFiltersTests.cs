@@ -111,7 +111,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
                     services.AddScoped<RecycleSourcePicker>();
                     services.AddScoped<PostRecycleService>();
                     services.AddScoped<AiImageFolderService>();
-                    services.AddScoped<MediaIntelligenceService>();
+                    services.AddScoped<IMediaAnalysisService, MediaIntelligenceService>();
                     services.AddScoped<GenerationJobPipelineService>();
                     services.AddScoped<PublishPipelineService>();
                     services.AddScoped<IPublishPipelineService>(sp =>
@@ -127,7 +127,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
                     services.AddSingleton<IOptions<AiProvidersOptions>>(
                         Options.Create(new AiProvidersOptions()));
                     services.AddSingleton(new HttpClient());
-                    services.AddSingleton<SlideshowVideoRenderService>();
+                    services.AddSingleton<ISlideshowVideoRenderer, SlideshowVideoRenderService>();
                     services.AddLogging();
                     services.AddAuthentication(CalAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, CalAuthHandler>(

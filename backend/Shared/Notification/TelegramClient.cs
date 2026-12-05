@@ -5,13 +5,6 @@ using Microsoft.Extensions.Options;
 
 namespace Backend.Shared.Notification;
 
-/// <summary>Một nút bấm dưới tin nhắn. <paramref name="Data"/> quay lại trong callback_query.</summary>
-public sealed record TelegramButton(string Text, string Data);
-
-/// <summary>Một update đã bóc sẵn — gộp message thường và callback từ nút bấm về một dạng.</summary>
-public sealed record TelegramUpdate(
-    long UpdateId, long ChatId, string Text, int? MessageId, string? CallbackQueryId);
-
 /// <summary>
 /// Lớp mỏng bọc Bot API. Chỉ 4 phương thức mà luồng duyệt tin cần, không dựng cả SDK.
 ///
@@ -19,7 +12,7 @@ public sealed record TelegramUpdate(
 /// vẫn phải chạy tiếp và người dùng vẫn duyệt được trên web.
 /// </summary>
 public class TelegramClient(
-    HttpClient http, IOptions<TelegramOptions> options, ILogger<TelegramClient> logger)
+    HttpClient http, IOptions<TelegramOptions> options, ILogger<TelegramClient> logger) : ITelegramClient
 {
     private static readonly JsonSerializerOptions Json = new()
     {

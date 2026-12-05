@@ -275,7 +275,8 @@ public class GoogleDriveControllerTests
 
     private sealed class NoopFileStorageService : IFileStorageService
     {
-        public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+        public Task<FileSaveResult> SaveAsync(
+            Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
             => throw new NotImplementedException();
         public Task<FileSaveResult> SaveBytesAsync(
             byte[] data, string folder, string extension, string contentType, CancellationToken ct = default)

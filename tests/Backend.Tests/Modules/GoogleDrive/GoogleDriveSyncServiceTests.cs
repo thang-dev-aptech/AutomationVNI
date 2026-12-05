@@ -2262,7 +2262,8 @@ public class GoogleDriveSyncServiceTests
 
     private sealed class RecordingFileStorageService : IFileStorageService
     {
-        public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+        public Task<FileSaveResult> SaveAsync(
+            Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
             => throw new NotImplementedException();
 
         public Task<FileSaveResult> SaveBytesAsync(

@@ -4,19 +4,6 @@ using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.ContentCrawl;
 
-/// <summary>Một bài đã cào kèm TOÀN VĂN.</summary>
-/// <summary>Một link bài tìm thấy trên trang chuyên mục, dùng chung cho cả hai bộ lấy tin.</summary>
-public sealed record DiscoveredLink(string Title, string Url);
-
-public sealed record CrawledPageItem(
-    string Title,
-    string? Summary,
-    string? Content,
-    string Link,
-    string? Author,
-    string? ThumbnailUrl,
-    DateTime? PublishedAtUtc);
-
 /// <summary>
 /// Cào web bằng trình duyệt OpenClaw: mở trang chuyên mục → lấy link bài → mở từng bài →
 /// bóc toàn văn.
@@ -27,7 +14,7 @@ public sealed record CrawledPageItem(
 public class OpenClawWebCrawler(
     IOpenClawBrowserClient browser,
     IOptions<OpenClawOptions> openClawOptions,
-    ILogger<OpenClawWebCrawler> logger)
+    ILogger<OpenClawWebCrawler> logger) : IOpenClawWebCrawler
 {
     /// <summary>
     /// Tìm link bài trên trang chuyên mục. Nhận diện theo mã số dài trong URL — quy ước

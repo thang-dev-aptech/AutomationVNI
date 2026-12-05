@@ -13,8 +13,18 @@ namespace Backend.Modules.MediaAsset;
 /// </summary>
 public class SlideshowVideoRenderService(
     IOptions<ReelsOptions> options,
-    ILogger<SlideshowVideoRenderService> logger)
+    ILogger<SlideshowVideoRenderService> logger) : ISlideshowVideoRenderer
 {
+    public async Task<string> CreateTemporaryAudioAsync(Stream source, string fileName, CancellationToken ct)
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"music-{Guid.NewGuid():N}{Path.GetExtension(fileName)}");
+        await using var dest = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        await source.CopyToAsync(dest, ct);
+        return tempPath;
+    }
+
+    public void DeleteTemporaryAudio(string path) => File.Delete(path);
+
     private static readonly string DefaultPadColor = "#0A2846";
 
     /// <param name="audioTrackPathOverride">

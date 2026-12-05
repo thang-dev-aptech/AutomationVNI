@@ -16,14 +16,18 @@ public static class PageMessagingRegistration
         services.AddScoped<IPageConversationReadStore, EfPageConversationReadStore>();
         services.AddScoped<IPageConversationStore, EfPageConversationStore>();
         services.AddScoped<PageMessageIngestor>();
+        services.AddScoped<IPageMessageIngestor>(sp => sp.GetRequiredService<PageMessageIngestor>());
+        services.AddScoped<IPageMessageEchoRecorder>(sp => sp.GetRequiredService<PageMessageIngestor>());
         services.AddScoped(sp => new PageMessageService(
             sp.GetRequiredService<IAppDbContext>(),
             sp.GetRequiredService<IPageConversationReadStore>(),
             sp.GetRequiredService<IPageConversationStore>(),
-            sp.GetRequiredService<PageMessageIngestor>(),
+            sp.GetRequiredService<IPageMessageIngestor>(),
+            sp.GetRequiredService<IPageMessageEchoRecorder>(),
             sp.GetRequiredService<MessagingGatewayResolver>()));
         var facebook = services.AddHttpClient<FacebookPageMessagingProvider>();
         configureFacebookClient?.Invoke(facebook);
+        services.AddTransient<IFacebookPageMessagingProvider>(sp => sp.GetRequiredService<FacebookPageMessagingProvider>());
         services.AddScoped<IMessagingGateway, FacebookMessagingGateway>();
         services.AddScoped<MessagingGatewayResolver>();
         services.TryAddSingleton<IMessagingModePolicy, LiveOnlyModePolicy>();

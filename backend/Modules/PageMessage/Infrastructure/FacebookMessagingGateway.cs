@@ -6,7 +6,7 @@ using Backend.Shared.PageMessage;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
 
-public sealed class FacebookMessagingGateway(FacebookPageMessagingProvider provider) : IMessagingGateway
+public sealed class FacebookMessagingGateway(IFacebookPageMessagingProvider provider) : IMessagingGateway
 {
     public SocialPlatform Platform => SocialPlatform.Facebook;
     public MessagingMode Mode => MessagingMode.Live;

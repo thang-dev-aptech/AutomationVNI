@@ -94,7 +94,7 @@ public class MediaAssetController
         [FromForm] List<Guid>? categoryIds,
         CancellationToken ct)
     {
-        var saveResult = await _fileStorage.SaveAsync(file, "uploads", ct);
+        var saveResult = await _fileStorage.SaveFormFileAsync(file, "uploads", ct);
         var entity = await _repo.CreateFromUploadAsync(saveResult, categoryId, altText, folderId, categoryIds, ct);
         if (entity.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {
@@ -136,7 +136,7 @@ public class MediaAssetController
             ct.ThrowIfCancellationRequested();
             try
             {
-                var saveResult = await _fileStorage.SaveAsync(file, "uploads", ct);
+                var saveResult = await _fileStorage.SaveFormFileAsync(file, "uploads", ct);
                 var entity = await _repo.CreateFromUploadAsync(saveResult, null, null, folderId, categoryIds, ct);
                 if (entity.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
                 {

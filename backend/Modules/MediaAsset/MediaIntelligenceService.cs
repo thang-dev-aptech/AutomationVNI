@@ -16,52 +16,6 @@ using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.MediaAsset;
 
-public class MediaAnalysisResult
-{
-    public List<string> Keywords { get; set; } = [];
-    public string AltText { get; set; } = string.Empty;
-    public string Description { get; set; } = string.Empty;
-    public string Provider { get; set; } = string.Empty;
-    public string Model { get; set; } = string.Empty;
-}
-
-public class MediaRecommendationRequest
-{
-    public string Query { get; set; } = string.Empty;
-    public Guid? CategoryId { get; set; }
-    public int Limit { get; set; } = 12;
-}
-
-public class MediaRecommendationResponse
-{
-    public List<string> QueryKeywords { get; set; } = [];
-    public List<MediaRecommendationItem> Items { get; set; } = [];
-}
-
-public class MediaRecommendationItem
-{
-    public MediaAssetResponse Media { get; set; } = new();
-    public double Score { get; set; }
-    public List<string> MatchedKeywords { get; set; } = [];
-}
-
-public class BulkMediaAnalysisResult
-{
-    public int Total { get; set; }
-    public int Analyzed { get; set; }
-    public int Skipped { get; set; }
-    public int Failed { get; set; }
-    public List<string> Errors { get; set; } = [];
-}
-
-/// <summary>Kết quả nhánh 2 (MediaMatch): 2–3 ảnh phù hợp nhất + nguồn chọn (ai/lexical).</summary>
-public class MediaMatchResult
-{
-    public List<Guid> MediaIds { get; set; } = [];
-    public string Source { get; set; } = "none";   // ai | lexical | none
-    public int CandidateCount { get; set; }
-}
-
 /// <summary>
 /// Dùng model GPT (OpenAI-compatible chat completions, ảnh gửi dạng data URL)
 /// để phân tích ảnh thành 5-7 keyword + alt/description, và xếp hạng media
@@ -73,7 +27,7 @@ public class MediaIntelligenceService(
     IFileStorageService storage,
     IOptions<AiProvidersOptions> options,
     ILogger<MediaIntelligenceService> logger,
-    MediaAiTimeouts? configuredTimeouts = null)
+    MediaAiTimeouts? configuredTimeouts = null) : IMediaStructuredVision, IMediaAnalysisService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -356,7 +310,7 @@ public class MediaIntelligenceService(
     public static readonly TimeSpan HttpClientTimeout = Timeout.InfiniteTimeSpan;
 
     /// <summary>Số lần gọi AI tối đa cho một caption (lần đầu + 1 lần retry khi sai số dòng).</summary>
-    public const int CaptionMaxAttempts = 2;
+    public const int CaptionMaxAttempts = MediaAiTimeouts.CaptionMaxAttempts;
 
     public static TimeSpan CaptionAiRequestTimeout => TimeSpan.FromSeconds(120);
     public static TimeSpan AnalysisAiRequestTimeout => TimeSpan.FromSeconds(120);
@@ -1195,57 +1149,4 @@ public class MediaIntelligenceService(
     {
         public List<string>? Keywords { get; set; }
     }
-}
-
-/// <summary>Timeout per-call riêng cho từng đường AI của <see cref="MediaIntelligenceService"/>.</summary>
-public sealed record MediaAiTimeouts(
-    TimeSpan CaptionRequest,
-    TimeSpan LayoutAnalysisRequest,
-    TimeSpan ImageAnalysisRequest,
-    TimeSpan MediaPickRequest,
-    TimeSpan QueryKeywordRequest,
-    TimeSpan CaptionPreparationAllowance)
-{
-    public static readonly MediaAiTimeouts Default = new(
-        CaptionRequest: TimeSpan.FromSeconds(120),
-        LayoutAnalysisRequest: TimeSpan.FromSeconds(120),
-        ImageAnalysisRequest: TimeSpan.FromSeconds(120),
-        MediaPickRequest: TimeSpan.FromSeconds(15),
-        QueryKeywordRequest: TimeSpan.FromSeconds(12),
-        CaptionPreparationAllowance: TimeSpan.FromSeconds(30));
-
-    public TimeSpan AnalysisRequest { get; init; } = TimeSpan.FromSeconds(120);
-
-    public MediaAiTimeouts(
-        TimeSpan CaptionRequest,
-        TimeSpan AnalysisRequest,
-        TimeSpan CaptionPreparationAllowance)
-        : this(
-            CaptionRequest,
-            AnalysisRequest,
-            AnalysisRequest,
-            TimeSpan.FromSeconds(15),
-            TimeSpan.FromSeconds(12),
-            CaptionPreparationAllowance)
-    {
-    }
-
-    /// <summary>
-    /// Tổng ngân sách thời gian cho toàn bộ các bước đọc một ảnh từ storage (exists, open, copy).
-    /// Chỉ áp dụng sau khi mỗi lời gọi storage đã trả Task; không cắt được syscall đồng bộ bị kẹt.
-    /// </summary>
-    public TimeSpan StorageReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
-
-    /// <summary>Số lần storage timeout liên tiếp trước khi bulk dừng và bỏ qua ảnh còn lại.</summary>
-    public int MaxConsecutiveStorageTimeouts { get; init; } = 3;
-
-    /// <summary>Giới hạn riêng cho bước lưu caption của single generate (nằm ngoài deadline).</summary>
-    public TimeSpan CaptionSave { get; init; } = TimeSpan.FromSeconds(10);
-
-    /// <summary>Deadline tổng của một lần sinh caption tay.</summary>
-    public TimeSpan CaptionMaxDuration =>
-        CaptionRequest * MediaIntelligenceService.CaptionMaxAttempts + CaptionPreparationAllowance;
-
-    /// <summary>Thời gian tối đa single generate giữ dấu in-flight: deadline chuẩn bị + gọi AI, rồi bước lưu.</summary>
-    public TimeSpan CaptionMaxMarkerHold => CaptionMaxDuration + CaptionSave;
 }

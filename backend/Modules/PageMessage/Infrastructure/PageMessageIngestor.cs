@@ -12,11 +12,11 @@ namespace Backend.Modules.PageMessage.Infrastructure;
 
 internal sealed class PageMessageIngestor(
     AppDbContext db,
-    FacebookPageMessagingProvider provider,
+    IFacebookPageMessagingProvider provider,
     IConversationAssignmentPort autoAssignService,
     IConversationCustomerLinkPort customerLink,
     IOptions<SocialPublishOptions> publishOptions,
-    ILogger<PageMessageService> logger) : IPageMessageEchoRecorder
+    ILogger<PageMessageService> logger) : IPageMessageEchoRecorder, IPageMessageIngestor
 {
     public async Task<SyncPageMessagesResult> SyncAsync(
         SyncPageMessagesRequest request,

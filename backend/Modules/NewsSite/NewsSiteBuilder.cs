@@ -3,8 +3,6 @@ using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.NewsSite;
 
-public sealed record BuildResult(int Articles, int Pages, string OutputPath, string? Error);
-
 /// <summary>
 /// Sinh toàn bộ trang tĩnh rồi ghi ra thư mục nginx phục vụ.
 ///
@@ -17,7 +15,7 @@ public class NewsSiteBuilder(
     NewsOgImageService ogImages,
     IOptions<NewsSiteOptions> options,
     IWebHostEnvironment env,
-    ILogger<NewsSiteBuilder> logger)
+    ILogger<NewsSiteBuilder> logger) : INewsSiteBuilder
 {
     private NewsSiteOptions Opt => options.Value;
 

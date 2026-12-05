@@ -234,7 +234,8 @@ public class MediaAssetMoveTests : IDisposable
 /// <summary>MoveAsync không chạm file storage — chỉ cần một stub ném lỗi nếu lỡ được gọi.</summary>
 file sealed class NoopFileStorageService : IFileStorageService
 {
-    public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+    public Task<FileSaveResult> SaveAsync(
+        Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
         => throw new NotImplementedException();
 
     public Task<FileSaveResult> SaveBytesAsync(

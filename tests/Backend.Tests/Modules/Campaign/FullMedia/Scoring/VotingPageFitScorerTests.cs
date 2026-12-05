@@ -717,7 +717,10 @@ public sealed class VotingPageFitScorerTests
         var scoringDir = Path.Combine(root, "backend", "Modules", "Campaign", "FullMedia", "Scoring");
         Assert.True(Directory.Exists(scoringDir));
         var usesPasses = false;
-        foreach (var file in Directory.GetFiles(scoringDir, "*.cs"))
+        var applicationScoringDir = Path.Combine(
+            root, "src", "Backend.Application", "Modules", "Campaign", "FullMedia", "Scoring");
+        foreach (var file in Directory.GetFiles(scoringDir, "*.cs")
+            .Concat(Directory.GetFiles(applicationScoringDir, "*.cs")))
         {
             var text = File.ReadAllText(file);
             if (text.Contains("FitThreshold.Passes", StringComparison.Ordinal))

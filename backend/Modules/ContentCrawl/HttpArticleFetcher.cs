@@ -20,7 +20,7 @@ public partial class HttpArticleFetcher(
     HttpClient http,
     ReadableArticleParser parser,
     IOptions<ContentCrawlOptions> options,
-    ILogger<HttpArticleFetcher> logger)
+    ILogger<HttpArticleFetcher> logger) : IHttpArticleFetcher
 {
     /// <summary>
     /// Giãn cách giữa hai lượt gọi CÙNG MỘT tên miền, tính bằng mili giây.
