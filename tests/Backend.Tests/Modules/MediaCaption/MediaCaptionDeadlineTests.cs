@@ -83,9 +83,13 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
             AnalysisRequest: MediaAiTimeouts.Default.AnalysisRequest,
             CaptionPreparationAllowance: TimeSpan.FromMilliseconds(500));
 
+        await using var db = new AppDbContext(_dbOptions);
+        // Compile the first caption query with the intercepted options before starting the deadline.
+        await MediaCaptionJobService.IsAssetQueuedAsync(db, assetId);
+
         var intelligence = new MediaIntelligenceService(
             new HttpClient(handler),
-            new AppDbContext(_dbOptions),
+            db,
             new InMemoryImageStorage(),
             CaptionAiOptions.Create(),
             NullLogger<MediaIntelligenceService>.Instance)
@@ -105,9 +109,8 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         }
         await arrivedTask.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // 6. At this point, it is blocked inside SaveChangesAsync.
-        // We wait for the deadline to expire (CaptionMaxDuration is 1000ms total, wait 1100ms to be sure)
-        await Task.Delay(1100);
+        // 6. Keep SaveChangesAsync blocked past the generation deadline, even if setup is fast.
+        await Task.Delay(timeouts.CaptionMaxDuration + TimeSpan.FromMilliseconds(100));
 
         // 7. Unblock SaveChangesAsync
         interceptor.Proceed.TrySetResult();
