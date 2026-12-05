@@ -9,8 +9,8 @@ using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -19,22 +19,20 @@ using Xunit;
 namespace Backend.Tests.Modules.Campaign;
 
 /// <summary>
-/// CAMPAIGN-01 AC campaign-generation-test (c4c9a3b3) — SQLite thật, TimeProvider giả.
+/// CAMPAIGN-01 AC campaign-generation-test (c4c9a3b3) — PostgreSQL thật, TimeProvider giả.
 /// </summary>
 public sealed class CampaignGenerationTests : IAsyncLifetime
 {
     private static readonly TimeSpan VnOffset = TimeSpan.FromHours(7);
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly FixedTimeProvider _clock;
 
     public CampaignGenerationTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using (var db = new AppDbContext(_options))
-            db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
 
         // Wednesday 2026-10-07 10:00 VN = 03:00 UTC
         _clock = new FixedTimeProvider(new DateTimeOffset(2026, 10, 7, 3, 0, 0, TimeSpan.Zero));
@@ -42,7 +40,7 @@ public sealed class CampaignGenerationTests : IAsyncLifetime
 
     public Task InitializeAsync() => Task.CompletedTask;
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _database.DisposeAsync();
 
     [Fact]
     public async Task A_ByWeekday_TwoPages_CreatesExpectedSlots_OnlyMonWed()

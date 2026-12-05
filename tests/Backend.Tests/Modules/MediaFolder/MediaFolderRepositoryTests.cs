@@ -3,9 +3,9 @@ using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Xunit;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Tests.Modules.MediaFolder;
@@ -16,7 +16,7 @@ namespace Backend.Tests.Modules.MediaFolder;
 /// </summary>
 public class MediaFolderRepositoryTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly Guid _pageAId = Guid.NewGuid();
     private readonly MediaFolderRepository _folderRepo;
@@ -24,10 +24,9 @@ public class MediaFolderRepositoryTests : IDisposable
 
     public MediaFolderRepositoryTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _database = PostgresTestDatabase.Create();
+        var options = _database.Options;
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
 
         _db.SocialChannels.Add(new SocialChannelModel
         {
@@ -58,7 +57,7 @@ public class MediaFolderRepositoryTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     [Fact]

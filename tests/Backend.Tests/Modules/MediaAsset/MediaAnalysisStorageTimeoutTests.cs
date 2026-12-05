@@ -5,8 +5,8 @@ using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Shared.Ai;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,17 +20,15 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
     private static readonly TimeSpan StorageTimeout = TimeSpan.FromMilliseconds(100);
     private const string AnalysisJson = "{\"keywords\":[\"khai giảng\",\"học sinh\",\"sân trường\"],\"altText\":\"alt\",\"description\":\"description\"}";
 
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly DbContextOptions<AppDbContext> _options;
 
     public MediaAnalysisStorageTimeoutTests()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _options = _database.Options;
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     [Fact]
     public async Task AnalyzeAndSave_StorageReadTimeout_ThrowsAndKeepsMetadata()

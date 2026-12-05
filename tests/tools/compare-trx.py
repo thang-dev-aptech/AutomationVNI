@@ -43,7 +43,11 @@ def load_rename_map(path: str | None) -> list[tuple[str, str]]:
 
 
 def apply_rename(test_name: str, rules: list[tuple[str, str]]) -> str:
-    """Thay đúng một tiền tố lớp (FQN + '.') bằng quy tắc dài nhất khớp."""
+    """Ưu tiên tên test đầy đủ, sau đó dùng tiền tố lớp dài nhất khớp."""
+    for old, new in rules:
+        if test_name == old:
+            return new
+
     best: tuple[str, str] | None = None
     for old, new in rules:
         prefix = old + "."

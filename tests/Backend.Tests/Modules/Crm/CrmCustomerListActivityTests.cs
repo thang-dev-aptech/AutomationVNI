@@ -14,13 +14,13 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Modules.Users;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,7 +41,7 @@ public sealed class CrmCustomerListActivityTests : IAsyncLifetime
     private static readonly DateTime Newer = new(2026, 6, 2, 9, 30, 0, DateTimeKind.Utc);
     private static readonly DateTime CommentAt = new(2026, 6, 3, 11, 0, 0, DateTimeKind.Utc);
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly SqlCounter _sql = new();
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly IHost _host;
@@ -49,13 +49,11 @@ public sealed class CrmCustomerListActivityTests : IAsyncLifetime
 
     public CrmCustomerListActivityTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
         _options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
+            .UseNpgsql(_database.ConnectionString)
             .AddInterceptors(_sql)
             .Options;
-        using (var seed = new AppDbContext(_options))
-            seed.Database.EnsureCreated();
 
         var options = _options;
         _host = new HostBuilder()
@@ -110,7 +108,7 @@ public sealed class CrmCustomerListActivityTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]

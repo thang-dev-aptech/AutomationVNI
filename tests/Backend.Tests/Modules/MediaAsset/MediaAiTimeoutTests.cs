@@ -1,7 +1,7 @@
 using Backend.Data;
 using Backend.Modules.MediaAsset;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -18,17 +18,15 @@ public sealed class MediaAiTimeoutTests : IDisposable
     private const string AnalysisJson = "{\"keywords\":[\"khai giảng\",\"học sinh\",\"sân trường\"],\"altText\":\"a\",\"description\":\"d\"}";
     private static readonly string CaptionJson = CaptionAi.Json("Bài thử");
 
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly DbContextOptions<AppDbContext> _options;
 
     public MediaAiTimeoutTests()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _options = _database.Options;
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     [Fact]
     public void DefaultsKeepEveryPathAt120SecondsAndHttpClientHasNoSharedTimeout()

@@ -12,9 +12,9 @@ using Backend.Modules.Users;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -29,19 +29,17 @@ namespace Backend.Tests.Modules.PageMessage;
 
 public sealed class MessagingWiringTests : IAsyncDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly RecordingHandler _http = new();
 
     public MessagingWiringTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
     }
 
-    public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _database.DisposeAsync();
 
     [Fact]
     public async Task Facebook_Connected_MockOn_UsesLiveAndCallsGraphOnce()

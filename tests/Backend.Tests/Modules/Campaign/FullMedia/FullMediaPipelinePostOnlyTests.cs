@@ -11,8 +11,8 @@ using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -23,7 +23,7 @@ namespace Backend.Tests.Modules.Campaign.FullMedia;
 /// <summary>Review r3: đường IsPostOnly kiểm lại ProfileHash / ngưỡng trước khi đăng.</summary>
 public sealed class FullMediaPipelinePostOnlyTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly AdjustableTimeProvider _clock =
         new(new DateTimeOffset(2026, 10, 7, 3, 0, 0, TimeSpan.Zero));
@@ -31,17 +31,15 @@ public sealed class FullMediaPipelinePostOnlyTests : IAsyncLifetime
 
     public FullMediaPipelinePostOnlyTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
     public async Task DisposeAsync()
     {
         foreach (var p in _providers) await p.DisposeAsync();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]

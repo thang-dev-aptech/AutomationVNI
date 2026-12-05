@@ -29,18 +29,7 @@ public class PageMetricsController(
     private static readonly TimeZoneInfo VnTime =
         Backend.Modules.Post.PendingScheduleHelper.ResolveTimeZone("Asia/Ho_Chi_Minh");
 
-    /// <summary>
-    /// Đóng dấu UTC cho mốc thời gian trước khi trả ra JSON.
-    ///
-    /// ═══ VÌ SAO CẦN ═══
-    ///
-    /// SQLite không lưu múi giờ, nên EF đọc lên là <c>DateTimeKind.Unspecified</c>. Bộ tuần tự
-    /// JSON thấy Unspecified thì ghi "2026-08-11T04:26:55" — KHÔNG có chữ Z. Trình duyệt gặp chuỗi
-    /// không có Z sẽ hiểu là GIỜ ĐỊA PHƯƠNG, tức giờ Việt Nam, và mọi mốc lệch đúng 7 tiếng.
-    ///
-    /// Đã thấy tận mắt: vừa đồng bộ xong mà dashboard ghi "cập nhật 7 giờ trước". Sai kiểu này
-    /// không làm hỏng gì, chỉ làm người xem tin rằng số đang cũ và đi bấm đồng bộ lại vô ích.
-    /// </summary>
+    /// <summary>Gắn hậu tố UTC cho các mốc thời gian trả ra JSON.</summary>
     private static DateTime? Utc(DateTime? value)
         => value.HasValue ? DateTime.SpecifyKind(value.Value, DateTimeKind.Utc) : null;
 
@@ -184,13 +173,13 @@ public class PageMetricsController(
 
         // Chuỗi người theo dõi lấy từ bảng mốc — cộng mọi page theo từng ngày.
         // Ngày nào chưa đo đủ 15 page thì tổng sẽ thấp giả tạo, nên trả kèm số page đo được để
-        // giao diện tự quyết có vẽ điểm đó hay không.
+        // giao diện tự quyết có vẽ điểm đó hay không. Giữ nhãn ngày Việt Nam dạng không offset.
         var followerSeries = snapshots
             .GroupBy(x => x.Date)
             .OrderBy(g => g.Key)
             .Select(g => new
             {
-                date = g.Key,
+                date = DateTime.SpecifyKind(g.Key, DateTimeKind.Unspecified),
                 followers = g.Sum(x => x.Followers),
                 measuredPages = g.Count(x => x.SyncError == null),
             })

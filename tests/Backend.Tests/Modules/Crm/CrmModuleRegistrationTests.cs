@@ -15,7 +15,6 @@ using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
 using Backend.Shared.Threads;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,9 +60,7 @@ public sealed class CrmModuleRegistrationTests
 
     private static ServiceProvider BuildProvider()
     {
-        var connection = new SqliteConnection("Data Source=:memory:");
-        connection.Open();
-        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql().Options;
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -77,7 +74,6 @@ public sealed class CrmModuleRegistrationTests
 
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton(connection);
         services.AddSingleton(dbOptions);
         services.AddScoped(_ => new AppDbContext(dbOptions));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());

@@ -13,12 +13,12 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -38,7 +38,7 @@ public class MediaCaptionPageContextPipelineTests : IAsyncLifetime
     private const string Owner = "owner-user";
     private const string Foreign = "someone-else";
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly ScriptedChatHandler _ai;
     private readonly IHost _host;
@@ -51,10 +51,8 @@ public class MediaCaptionPageContextPipelineTests : IAsyncLifetime
 
     public MediaCaptionPageContextPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using (var seedDb = new AppDbContext(_options))
-            seedDb.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
 
         _ai = new ScriptedChatHandler(Enumerable.Repeat(CaptionAi.Json("Bài thử"), 10).ToArray());
         var options = _options;
@@ -100,7 +98,7 @@ public class MediaCaptionPageContextPipelineTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     // ── (a) Page chọn tường minh ───────────────────────────────────────────

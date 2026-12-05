@@ -31,7 +31,7 @@ public class CrawledArticleModel : BaseEntity
 
     // ── Chống trùng ─────────────────────────────────────────────────────────
     public string ContentHash { get; set; } = string.Empty;       // SHA-256 hex của normalize(tiêu đề|tóm tắt)
-    public long SimHash { get; set; }                             // 64-bit, lưu signed (SQLite INTEGER)
+    public long SimHash { get; set; }                             // 64-bit, lưu dạng bigint có dấu
     public Guid? DuplicateOfId { get; set; }                      // No FK — CrawledArticles.Id HOẶC Posts.Id
     public DuplicateTarget DuplicateTarget { get; set; } = DuplicateTarget.None;
     public double? DuplicateScore { get; set; }                   // 0..1

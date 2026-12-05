@@ -10,13 +10,13 @@ using Backend.Modules.MediaFolder;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -36,10 +36,8 @@ public class GoogleDriveControllerTests
     [Fact]
     public async Task ScanNowEndpoint_EnforcesRoles()
     {
-        var connection = SqliteTestDatabase.OpenInMemory();
-        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
-        await using (var db = new AppDbContext(dbOptions))
-            await db.Database.EnsureCreatedAsync();
+        var connection = PostgresTestDatabase.Create();
+        var dbOptions = connection.Options;
 
         using var host = CreateApiHost(dbOptions);
         using var client = host.GetTestClient();
@@ -65,10 +63,8 @@ public class GoogleDriveControllerTests
     public async Task ScanNowEndpoint_ReturnsDisabledMessage_WhenStateDisabled()
     {
         // AC gdrive03-scan-now-disabled-test (84a92bd6) — phần controller.
-        var connection = SqliteTestDatabase.OpenInMemory();
-        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
-        await using (var db = new AppDbContext(dbOptions))
-            await db.Database.EnsureCreatedAsync();
+        var connection = PostgresTestDatabase.Create();
+        var dbOptions = connection.Options;
         await SetEnabledAsync(dbOptions, false, "test-setup");
 
         using var host = CreateApiHost(dbOptions);
@@ -91,11 +87,10 @@ public class GoogleDriveControllerTests
     [Fact]
     public async Task PipelineState_ExhaustedCountIsUncapped_AndPostReturnsSameCount()
     {
-        var connection = SqliteTestDatabase.OpenInMemory();
-        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+        var connection = PostgresTestDatabase.Create();
+        var dbOptions = connection.Options;
         await using (var db = new AppDbContext(dbOptions))
         {
-            await db.Database.EnsureCreatedAsync();
             for (var i = 0; i < 21; i++)
             {
                 db.Add(new GoogleDriveImportFailureModel
@@ -146,10 +141,8 @@ public class GoogleDriveControllerTests
     [Fact]
     public async Task PipelineStateEndpoints_EnforceAuthenticationAndRolesWithoutForbiddenWrites()
     {
-        var connection = SqliteTestDatabase.OpenInMemory();
-        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
-        await using (var db = new AppDbContext(dbOptions))
-            await db.Database.EnsureCreatedAsync();
+        var connection = PostgresTestDatabase.Create();
+        var dbOptions = connection.Options;
 
         using var host = CreateApiHost(dbOptions);
         using var client = host.GetTestClient();

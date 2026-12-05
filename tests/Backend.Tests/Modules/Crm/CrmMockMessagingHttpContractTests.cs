@@ -17,13 +17,13 @@ using Backend.Modules.Users;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -35,7 +35,7 @@ namespace Backend.Tests.Modules.Crm;
 
 public sealed class CrmMockMessagingHttpContractTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly IHost _host;
     private readonly HttpClient _client;
@@ -43,7 +43,7 @@ public sealed class CrmMockMessagingHttpContractTests : IAsyncLifetime
 
     public CrmMockMessagingHttpContractTests()
     {
-        (_connection, _options, _host, _client) = Start(enabled: true);
+        (_database, _options, _host, _client) = Start(enabled: true);
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -53,7 +53,7 @@ public sealed class CrmMockMessagingHttpContractTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -183,12 +183,10 @@ public sealed class CrmMockMessagingHttpContractTests : IAsyncLifetime
         return convId;
     }
 
-    private static (SqliteConnection Connection, DbContextOptions<AppDbContext> Options, IHost Host, HttpClient Client) Start(bool enabled)
+    private static (PostgresTestDatabase Connection, DbContextOptions<AppDbContext> Options, IHost Host, HttpClient Client) Start(bool enabled)
     {
-        var connection = SqliteTestDatabase.OpenInMemory();
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
-        using (var seed = new AppDbContext(options))
-            seed.Database.EnsureCreated();
+        var connection = PostgresTestDatabase.Create();
+        var options = connection.Options;
 
         var host = new HostBuilder()
             .ConfigureWebHost(web =>

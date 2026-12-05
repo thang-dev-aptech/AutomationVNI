@@ -11,7 +11,8 @@ public static class PersistenceRegistration
     {
         // EF uses the context assembly for migrations and the snapshot by default.
         services.AddDbContext<AppDbContext>(options =>
-            options.UseSqlite(configuration.GetConnectionString("Default")));
+            options.UseNpgsql(configuration.GetConnectionString("Default"),
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory")));
         AppDbContext.AddScopedAlias(services);
 
         services

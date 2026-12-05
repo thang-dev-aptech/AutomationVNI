@@ -8,6 +8,7 @@ using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Users;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -16,7 +17,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -150,17 +150,15 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         "POST api/CrmCustomer/import/commit", "DELETE api/CrmCustomer/{id:guid}/hard"
     ];
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly IHost _host;
     private readonly HttpClient _client;
 
     public CrmEndpointRoleMatrixTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using (var seed = new AppDbContext(_options))
-            seed.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
 
         var options = _options;
         _host = new HostBuilder()
@@ -210,7 +208,7 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -313,9 +311,11 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
             .OrderBy(n => n)
             .ToList();
         var sb = new StringBuilder();
+        await using var connection = new Npgsql.NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
         foreach (var table in tables)
         {
-            await using var cmd = _connection.CreateCommand();
+            await using var cmd = connection.CreateCommand();
             cmd.CommandText = $"SELECT * FROM \"{table}\"";
             var rows = new List<string>();
             await using (var reader = await cmd.ExecuteReaderAsync())

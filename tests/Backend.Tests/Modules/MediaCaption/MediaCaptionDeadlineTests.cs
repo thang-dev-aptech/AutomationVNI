@@ -3,9 +3,9 @@ using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption;
 using Backend.Modules.MediaFolder;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaAsset;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,7 +17,7 @@ namespace Backend.Tests.Modules.MediaCaption;
 
 public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private DbContextOptions<AppDbContext> _dbOptions = null!;
 
     private sealed class HangSaveInterceptor : SaveChangesInterceptor
@@ -40,15 +40,9 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         }
     }
 
-    public async Task InitializeAsync()
-    {
-    }
+    public Task InitializeAsync() => Task.CompletedTask;
 
-    public async Task DisposeAsync()
-    {
-        await _connection.CloseAsync();
-        _connection.Dispose();
-    }
+    public Task DisposeAsync() => _database.DisposeAsync();
 
     [Fact]
     [Trait("Category", "Slow")]
@@ -56,7 +50,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
     {
         var interceptor = new HangSaveInterceptor();
         _dbOptions = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
+            .UseNpgsql(_database.ConnectionString)
             .AddInterceptors(interceptor)
             .Options;
 
@@ -64,9 +58,8 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         var folderId = Guid.NewGuid();
 
         // 1. Setup DB directly without interceptor delays
-        await using (var setupDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options))
+        await using (var setupDb = new AppDbContext(_database.Options))
         {
-            await setupDb.Database.EnsureCreatedAsync();
             setupDb.MediaFolders.Add(new MediaFolderModel { Id = folderId, Name = "Folder" });
             setupDb.MediaAssets.Add(new MediaAssetModel
             {
@@ -126,7 +119,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         Assert.Equal(expectedCaption, media.Caption);
 
         // 9. Verify in DB
-        await using (var verifyDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options))
+        await using (var verifyDb = new AppDbContext(_database.Options))
         {
             var inDb = await verifyDb.MediaAssets.SingleAsync(x => x.Id == assetId);
             Assert.Equal(expectedCaption, inDb.Caption);
@@ -137,7 +130,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
     public async Task GenerateCaptionAsync_SaveExceedsItsOwnLimit_ReportsUnknownOutcomeNotUnchanged()
     {
         var interceptor = new HangSaveInterceptor();
-        _dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).AddInterceptors(interceptor).Options;
+        _dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_database.ConnectionString).AddInterceptors(interceptor).Options;
         var assetId = await SeedAsync();
         var handler = new GatedChatHandler(CaptionAi.Json("Nội dung kiểm thử"));
         handler.Release(0);
@@ -151,7 +144,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
 
         Assert.DoesNotContain("caption không đổi", ex.Message);
         Assert.Contains("không xác nhận được caption đã được lưu", ex.Message);
-        await using var verify = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        await using var verify = new AppDbContext(_database.Options);
         Assert.Null((await verify.MediaAssets.SingleAsync(x => x.Id == assetId)).Caption);
     }
 
@@ -188,8 +181,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
 
     private async Task<Guid> SeedAsync()
     {
-        await using var setupDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
-        await setupDb.Database.EnsureCreatedAsync();
+        await using var setupDb = new AppDbContext(_database.Options);
         var asset = new MediaAssetModel
         {
             Id = Guid.NewGuid(), FileName = "test.jpg", StoragePath = "test.jpg", FileSize = 100, MimeType = "image/jpeg"

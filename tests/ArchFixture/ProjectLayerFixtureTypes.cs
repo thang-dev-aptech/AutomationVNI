@@ -11,6 +11,8 @@ public static class WebRequestConsumer
 
 public static class SqliteConsumer
 {
+    public const string Dependency = "Microsoft.Data.Sqlite.SqliteConnection";
+
     public static Type GetDependency() => typeof(SqliteConnection);
 }
 

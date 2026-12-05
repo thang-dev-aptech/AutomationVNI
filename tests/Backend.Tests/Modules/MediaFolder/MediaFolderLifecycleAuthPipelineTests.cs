@@ -9,12 +9,12 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -30,22 +30,19 @@ namespace Backend.Tests.Modules.MediaFolder;
 /// </summary>
 public class MediaFolderLifecycleAuthPipelineTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly IHost _host;
     private readonly HttpClient _client;
     private readonly Guid _pageId = Guid.NewGuid();
 
     public MediaFolderLifecycleAuthPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
 
         using (var seedDb = new AppDbContext(options))
         {
-            seedDb.Database.EnsureCreated();
             seedDb.SocialChannels.Add(new SocialChannelModel
             {
                 Id = _pageId,
@@ -99,7 +96,7 @@ public class MediaFolderLifecycleAuthPipelineTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Theory]
@@ -238,7 +235,7 @@ public class MediaFolderLifecycleAuthPipelineTests : IAsyncLifetime
     private async Task<Guid> CreateFolderDirectAsync(string name)
     {
         await using var db = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            _database.Options);
         var folder = new MediaFolderModel { Id = Guid.NewGuid(), Name = name, SocialChannelId = _pageId };
         db.MediaFolders.Add(folder);
         await db.SaveChangesAsync();
@@ -248,14 +245,14 @@ public class MediaFolderLifecycleAuthPipelineTests : IAsyncLifetime
     private async Task<int> CountFoldersAsync()
     {
         await using var db = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            _database.Options);
         return await db.MediaFolders.CountAsync();
     }
 
     private async Task<bool> FolderExistsAsync(string name)
     {
         await using var db = new AppDbContext(
-            new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            _database.Options);
         return await db.MediaFolders.AnyAsync(x => x.Name == name);
     }
 }

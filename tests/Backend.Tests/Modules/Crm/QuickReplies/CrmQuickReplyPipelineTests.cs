@@ -9,6 +9,7 @@ using Backend.Modules.Crm.QuickReplies;
 using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -17,7 +18,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -32,7 +32,7 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
 {
     private const string Route = "/api/CrmQuickReply";
     private static readonly CrmQuickReplyRequest Valid = new("Chào khách", "Chao_1-2", "Xin chào {ten_khach}", 0);
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private IHost _host = null!;
     private HttpClient _client = null!;
 
@@ -43,7 +43,7 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
             web.UseTestServer();
             web.ConfigureServices((context, services) =>
             {
-                services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection));
+                services.AddDbContext<AppDbContext>(options => options.UseNpgsql(_database.ConnectionString));
                 services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                 services.AddHttpContextAccessor();
                 services.AddScoped<IUserContext, HttpUserContext>();
@@ -69,7 +69,7 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Theory]

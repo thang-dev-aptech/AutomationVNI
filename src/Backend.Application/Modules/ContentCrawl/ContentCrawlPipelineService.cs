@@ -309,8 +309,7 @@ public class ContentCrawlPipelineService(
     // ── Chấm trùng + xào nháp ───────────────────────────────────────────────
 
     /// <summary>
-    /// Xử lý một lô tin: chấm trùng rồi xào nháp. Chạy TUẦN TỰ trên một scope —
-    /// SQLite ở journal mode mặc định serialize writer, ghi dồn từ nhiều scope sẽ ra SQLITE_BUSY.
+    /// Xử lý một lô tin: chấm trùng rồi xào nháp tuần tự trong một scope.
     /// </summary>
     public async Task<int> ProcessPendingAsync(CancellationToken ct = default)
     {

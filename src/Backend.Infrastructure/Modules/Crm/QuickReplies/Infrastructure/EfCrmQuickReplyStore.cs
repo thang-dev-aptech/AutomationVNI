@@ -1,6 +1,5 @@
 using Backend.Data;
 using Backend.Modules.Crm.QuickReplies.Application;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.QuickReplies.Infrastructure;
@@ -34,7 +33,7 @@ internal sealed class EfCrmQuickReplyStore(AppDbContext db) : ICrmQuickReplyStor
         {
             throw new QuickReplyConflictException("Mẫu tin nhắn nhanh đã thay đổi. Vui lòng tải lại.");
         }
-        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 })
+        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
         {
             throw new QuickReplyConflictException("Phím tắt đã được sử dụng.");
         }

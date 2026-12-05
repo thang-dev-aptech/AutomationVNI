@@ -1,4 +1,5 @@
 using Backend.Data;
+using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -19,10 +20,11 @@ public sealed class AppDbContextRegistrationTests
     [Fact]
     public async Task ProductionHostUsesOneContextPerScope()
     {
+        await using var database = await PostgresTestDatabase.CreateAsync();
         var root = Directory.CreateTempSubdirectory("onion05-db-context-");
         try
         {
-            await using var host = new BackendHost(root.FullName);
+            await using var host = new BackendHost(root.FullName, database.ConnectionString);
             await using var first = host.Services.CreateAsyncScope();
             await using var second = host.Services.CreateAsyncScope();
 
@@ -38,7 +40,7 @@ public sealed class AppDbContextRegistrationTests
         }
     }
 
-    private sealed class BackendHost(string contentRoot) : WebApplicationFactory<Program>
+    private sealed class BackendHost(string contentRoot, string connectionString) : WebApplicationFactory<Program>
     {
         protected override IHost CreateHost(IHostBuilder builder)
         {
@@ -48,7 +50,7 @@ public sealed class AppDbContextRegistrationTests
                 {
                     [HostDefaults.EnvironmentKey] = "Testing",
                     [HostDefaults.ContentRootKey] = contentRoot,
-                    ["ConnectionStrings:Default"] = $"Data Source={Path.Combine(contentRoot, "backend.db")};Pooling=False",
+                    ["ConnectionStrings:Default"] = connectionString,
                     ["Jwt:SecretKey"] = "test-key-for-the-app-db-context-registration",
                     ["DevSeed:Enabled"] = "false",
                     ["Seed:AdminEmail"] = "",

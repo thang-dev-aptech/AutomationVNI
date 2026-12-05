@@ -3,8 +3,8 @@ using Backend.Modules.PageContext;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -13,16 +13,15 @@ namespace Backend.Tests.Modules.PageContext;
 /// <summary>FULLMEDIA t1: Topics/Exclusions trên create/update/response; client cũ không gửi vẫn chạy.</summary>
 public sealed class PageContextTopicsExclusionsTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly Guid _channelId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 
     public PageContextTopicsExclusionsTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
         using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
         db.SocialChannels.Add(new SocialChannelModel
         {
             Id = _channelId,
@@ -34,7 +33,7 @@ public sealed class PageContextTopicsExclusionsTests : IDisposable
         db.SaveChanges();
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     private PageContextRepository Repo(AppDbContext db) => new(db, new StubUser());
 
