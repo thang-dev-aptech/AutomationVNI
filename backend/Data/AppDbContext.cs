@@ -24,7 +24,6 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialComment;
 using Backend.Modules.ShortLink;
 using Backend.Modules.SocialConnection;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -1105,6 +1104,3 @@ public static class SqliteVietnameseCollation
     public static string Lower(string? value)
         => VietnameseDbFunctions.Lower(value);
 }
-
-public class ApplicationUser : IdentityUser<Guid> { }
-public class ApplicationRole : IdentityRole<Guid> { }

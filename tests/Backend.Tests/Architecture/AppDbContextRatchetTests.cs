@@ -8,15 +8,13 @@ namespace Backend.Tests.Architecture;
 
 public sealed class AppDbContextRatchetTests
 {
-    private static readonly Assembly[] ProductionAssemblies = [typeof(AppDbContext).Assembly];
-
     [Fact]
     public void ProductionDependenciesMatchBaseline()
     {
         var expected = File.ReadAllLines(FindBaseline());
         Assert.Equal(expected.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), expected);
 
-        var actual = FindConsumers(ProductionAssemblies);
+        var actual = FindConsumers(ProductionAssemblies.All);
         Assert.NotEmpty(actual);
         var (unexpected, missing) = Compare(expected, actual);
         Assert.True(unexpected.Length == 0 && missing.Length == 0,

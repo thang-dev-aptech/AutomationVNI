@@ -65,7 +65,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         // T1: nguồn duy nhất chứa file FitThreshold.cs phải chứa ">="
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "backend", "Modules", "Campaign", "FullMedia", "FitThreshold.cs"));
+            "src", "Backend.Core", "Modules", "Campaign", "FullMedia", "FitThreshold.cs"));
         var text = File.ReadAllText(path);
         Assert.Contains("score >= minFitScore", text);
         Assert.DoesNotContain("score > minFitScore", text);

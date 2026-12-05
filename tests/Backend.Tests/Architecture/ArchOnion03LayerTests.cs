@@ -31,11 +31,12 @@ public sealed class ArchOnion03LayerTests
     [InlineData("Backend.Modules.Crm.Inbox.Infrastructure")]
     public void LayerContainsTypesAndHasNoOnionViolations(string layerNamespace)
     {
-        var assembly = typeof(AppDbContext).Assembly;
+        var assemblies = ProductionAssemblies.All;
 
-        Assert.True(ArchRules.TypeCountInNamespace(assembly, layerNamespace) >= 1, layerNamespace);
+        Assert.True(assemblies.Sum(assembly => ArchRules.TypeCountInNamespace(assembly, layerNamespace)) >= 1,
+            layerNamespace);
         Assert.DoesNotContain(
-            ArchRules.OnionLayerViolations(assembly, "Backend.Modules"),
+            assemblies.SelectMany(assembly => ArchRules.OnionLayerViolations(assembly, "Backend.Modules")),
             violation => violation.SourceType.StartsWith(layerNamespace + ".", StringComparison.Ordinal));
     }
 

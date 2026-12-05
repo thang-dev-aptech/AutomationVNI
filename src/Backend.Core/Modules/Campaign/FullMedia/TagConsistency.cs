@@ -27,7 +27,7 @@ public static class TagConsistency
     private static HashSet<string> CollectExistingTokens(MediaAssetModel media)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kw in MediaIntelligenceService.ParseKeywords(media.Tags))
+        foreach (var kw in MediaTagKeywords.ParseKeywords(media.Tags))
             AddTokens(set, kw);
         AddTokens(set, media.Description);
         AddTokens(set, media.AltText);

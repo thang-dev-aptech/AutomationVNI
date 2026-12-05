@@ -716,7 +716,7 @@ public class MediaIntelligenceService(
         var content = await CallChatCompletionsAsync(config, payload, Timeouts.ImageAnalysisRequest, ct);
         var parsed = JsonSerializer.Deserialize<MediaAnalysisPayload>(StripJsonFence(content), JsonOptions)
             ?? throw new InvalidOperationException("AI không trả metadata ảnh hợp lệ");
-        var keywords = NormalizeKeywords(parsed.Keywords);
+        var keywords = MediaTagKeywords.NormalizeKeywords(parsed.Keywords);
         if (keywords.Count < 3)
             throw new InvalidOperationException("AI trả thiếu keyword cho ảnh");
 
@@ -959,7 +959,7 @@ public class MediaIntelligenceService(
 
             var content = await CallChatCompletionsAsync(config, payload, Timeouts.QueryKeywordRequest, ct);
             var parsed = JsonSerializer.Deserialize<KeywordPayload>(StripJsonFence(content), JsonOptions);
-            var keywords = NormalizeKeywords(parsed?.Keywords);
+            var keywords = MediaTagKeywords.NormalizeKeywords(parsed?.Keywords);
             if (keywords.Count >= 3) return keywords;
         }
         catch (Exception ex)
@@ -971,24 +971,7 @@ public class MediaIntelligenceService(
     }
 
     public static List<string> ParseKeywords(string? tags)
-    {
-        if (string.IsNullOrWhiteSpace(tags)) return [];
-        try
-        {
-            using var doc = JsonDocument.Parse(tags);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("keywords", out var keywords)
-                && keywords.ValueKind == JsonValueKind.Array)
-                return NormalizeKeywords(keywords.EnumerateArray().Select(x => x.GetString()));
-            return [];
-        }
-        catch
-        {
-            // Tags cũ dạng chuỗi thường "a, b, c"
-            return tags.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries)
-                .Select(x => x.Trim()).Where(x => x.Length > 0).Take(12).ToList();
-        }
-    }
+        => MediaTagKeywords.ParseKeywords(tags);
 
     private (string Provider, AiProviderConfig Config, string Model) ResolveConfig()
     {
@@ -1163,14 +1146,6 @@ public class MediaIntelligenceService(
             },
             originalTags = string.IsNullOrWhiteSpace(originalTags) ? null : originalTags
         }, JsonOptions);
-
-    private static List<string> NormalizeKeywords(IEnumerable<string?>? values)
-        => (values ?? [])
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => Regex.Replace(x!.Trim().ToLowerInvariant(), @"\s+", " "))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(7)
-            .ToList();
 
     /// <summary>Tách từ bỏ dấu. Logic nằm ở VietnameseTextHelper để ContentCrawl dùng chung.</summary>
     private static HashSet<string> Tokenize(string? input)

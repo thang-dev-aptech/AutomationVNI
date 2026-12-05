@@ -1,7 +1,6 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using System.Reflection;
-using Backend.Modules.Crm.Opportunities.Domain;
 using Fixture.Modules;
 using Xunit;
 
@@ -15,11 +14,14 @@ public sealed class OnionLayerTests
     [Fact]
     public void Backend_LayersHaveTypesAndNoViolations()
     {
-        var assembly = typeof(OpportunityStageRules).Assembly;
-        Assert.True(ArchRules.TypeCountInNamespace(assembly, "Backend.Modules.Crm.Opportunities.Domain") > 0);
-        Assert.True(ArchRules.TypeCountInNamespace(assembly, "Backend.Modules.Crm.Opportunities.Application") > 0);
-        Assert.True(ArchRules.TypeCountInNamespace(assembly, "Backend.Modules.PageMessage.Application") > 0);
-        Assert.Empty(Detect(assembly, "Backend.Modules"));
+        var assemblies = ProductionAssemblies.All;
+        Assert.True(assemblies.Sum(assembly =>
+            ArchRules.TypeCountInNamespace(assembly, "Backend.Modules.Crm.Opportunities.Domain")) > 0);
+        Assert.True(assemblies.Sum(assembly =>
+            ArchRules.TypeCountInNamespace(assembly, "Backend.Modules.Crm.Opportunities.Application")) > 0);
+        Assert.True(assemblies.Sum(assembly =>
+            ArchRules.TypeCountInNamespace(assembly, "Backend.Modules.PageMessage.Application")) > 0);
+        Assert.Empty(assemblies.SelectMany(assembly => Detect(assembly, "Backend.Modules")));
     }
 
     private static readonly ArchRules.LayerViolation[] NewFixtureExpected =
