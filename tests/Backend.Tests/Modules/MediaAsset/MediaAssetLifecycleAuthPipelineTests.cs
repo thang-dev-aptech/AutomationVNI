@@ -85,6 +85,7 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddScoped<MediaFolderRepository>();
@@ -348,7 +349,8 @@ file sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOp
 
 file sealed class NoopFileStorageService : IFileStorageService
 {
-    public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+    public Task<FileSaveResult> SaveAsync(
+        Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
         => throw new NotImplementedException();
 
     public Task<FileSaveResult> SaveBytesAsync(

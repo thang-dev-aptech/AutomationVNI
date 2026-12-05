@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -69,6 +70,7 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -85,8 +87,8 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>()
                         .AddDefaultTokenProviders();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
-                    services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerService>();
+                    services.AddCrmAutoAssign();
+                    services.AddCrmCustomers();
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddCrmMessagingAdapters();

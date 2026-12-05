@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
@@ -62,6 +63,7 @@ public sealed class PageMessageSendContractTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -76,8 +78,8 @@ public sealed class PageMessageSendContractTests : IAsyncLifetime
                         .AddRoles<ApplicationRole>()
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmAutoAssign();
+                    services.AddCrmCustomers();
                     services.AddSingleton(Options.Create(new SocialPublishOptions
                     {
                         Facebook = new FacebookPublishOptions

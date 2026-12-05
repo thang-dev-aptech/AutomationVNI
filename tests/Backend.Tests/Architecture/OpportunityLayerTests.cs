@@ -1,3 +1,4 @@
+using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Domain;
 using Fixture.Modules;
 using Xunit;
@@ -50,7 +51,7 @@ public sealed class OpportunityLayerTests
     [Fact]
     public void Backend_Application_HasNoForbiddenDependencies()
     {
-        var assembly = typeof(OpportunityStageRules).Assembly;
+        var assembly = typeof(CrmOpportunityService).Assembly;
         const string ns = "Backend.Modules.Crm.Opportunities.Application";
         var forbidden = Forbidden.Concat(
         [

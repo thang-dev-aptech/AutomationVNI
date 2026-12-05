@@ -383,7 +383,7 @@ public sealed class FullMediaPipelineNaNbTests : IAsyncLifetime
     public void Migration_AddFullMediaScoreProfileHash_Exists()
     {
         var dir = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "backend", "Migrations"));
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Backend.Infrastructure", "Migrations"));
         Assert.Contains(Directory.GetFiles(dir, "*AddFullMediaScoreProfileHash.cs"),
             f => !f.EndsWith(".Designer.cs", StringComparison.Ordinal));
         Assert.Contains(Directory.GetFiles(dir, "*AddFullMediaScoreProfileHash.Designer.cs"), _ => true);
@@ -416,6 +416,7 @@ public sealed class FullMediaPipelineNaNbTests : IAsyncLifetime
         services.AddSingleton(Options.Create(opts));
         services.AddSingleton(new FullMediaCircuitBreaker(_clock));
         services.AddScoped(_ => new AppDbContext(_options));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
         services.AddScoped<MediaFolderRepository>();

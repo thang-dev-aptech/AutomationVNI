@@ -362,10 +362,10 @@ public class MediaIntelligenceCaptionTests : IDisposable
     private static string FindMigrationsDir()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "backend", "Migrations")))
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "Backend.Infrastructure", "Migrations")))
             dir = dir.Parent;
         Assert.NotNull(dir);
-        return Path.Combine(dir!.FullName, "backend", "Migrations");
+        return Path.Combine(dir!.FullName, "src", "Backend.Infrastructure", "Migrations");
     }
 }
 

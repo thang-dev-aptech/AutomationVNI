@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Audit;
@@ -65,6 +66,7 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -81,10 +83,10 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>()
                         .AddDefaultTokenProviders();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
+                    services.AddCrmAutoAssign();
                     services.AddScoped<CrmTagService>();
-                    services.AddScoped<CrmInboxService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmInbox();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<CrmAuditService>();

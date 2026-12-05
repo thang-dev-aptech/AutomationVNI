@@ -1,4 +1,3 @@
-using Backend.Data;
 using Xunit;
 
 namespace Backend.Tests.Architecture;
@@ -79,7 +78,7 @@ public sealed class ModuleCycleTests
             "SocialChannel→SocialConnection→SocialChannel"
         ];
         Assert.Equal(expected.OrderBy(x => x, StringComparer.Ordinal), ModuleCycleRules.Baseline);
-        var pairs = ArchRules.ModulePairs(typeof(AppDbContext).Assembly, "Backend.Modules");
+        var pairs = ArchRules.ModulePairs(ProductionAssemblies.All, "Backend.Modules");
         Assert.Equal(89, pairs.Count);
         var diff = ModuleCycleRules.Compare(ModuleCycleRules.FindCycles(pairs), ModuleCycleRules.Baseline);
         Assert.True(diff.Added.Count == 0 && diff.Removed.Count == 0,

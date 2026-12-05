@@ -4,12 +4,11 @@ using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
-using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Modules.Crm.QuickReplies.Application;
-using Backend.Modules.Crm.QuickReplies.Infrastructure;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
@@ -34,14 +33,11 @@ public static class CrmModuleRegistration
     }
 
     /// <summary>
-    /// Đăng ký cơ hội và giai đoạn. Host phải cấp CrmCustomerService, IUserContext và AppDbContext.
+    /// Đăng ký cơ hội và giai đoạn. Host phải cấp CrmCustomerService, IUserContext và persistence.
     /// </summary>
     public static IServiceCollection AddCrmOpportunities(this IServiceCollection services)
     {
-        services.AddScoped<ICrmOpportunityQueries, EfCrmOpportunityQueries>();
-        services.AddScoped<IOpportunitySourceLookup, EfOpportunitySourceLookup>();
-        services.AddScoped<ICustomerIdentityLinker, CrmCustomerIdentityLinker>();
-        services.AddScoped<ICrmOpportunityStore, EfCrmOpportunityStore>();
+        services.AddCrmOpportunityStores();
         services.AddScoped<CrmOpportunityService>();
         services.AddScoped<CrmOpportunityStageService>();
         return services;
@@ -49,7 +45,7 @@ public static class CrmModuleRegistration
 
     public static IServiceCollection AddCrmQuickReplies(this IServiceCollection services)
     {
-        services.AddScoped<ICrmQuickReplyStore, EfCrmQuickReplyStore>();
+        services.AddCrmQuickReplyStore();
         services.AddScoped<CrmQuickReplyService>();
         return services;
     }
@@ -57,10 +53,10 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddCrmMessagingAdapters();
-        services.AddScoped<CrmAutoAssignService>();
+        services.AddCrmAutoAssign();
         services.AddScoped<CrmTagService>();
-        services.AddScoped<CrmInboxService>();
-        services.AddScoped<CrmCustomerService>();
+        services.AddCrmInbox();
+        services.AddCrmCustomers();
         services.AddScoped<CrmCustomerCareService>();
         services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
         services.AddScoped<CrmReminderService>();
@@ -77,5 +73,24 @@ public static class CrmModuleRegistration
         services.AddCrmMockMessagingCore();
         services.AddHostedService<CrmMockMessagingWorker>();
         return services;
+    }
+
+    public static IServiceCollection AddCrmAutoAssign(this IServiceCollection services)
+    {
+        services.AddCrmAutoAssignStore();
+        services.AddScoped<CrmAutoAssignService>();
+        return services;
+    }
+
+    public static IServiceCollection AddCrmCustomers(this IServiceCollection services)
+    {
+        services.AddCrmCustomerIdentityStore();
+        services.AddScoped<CrmCustomerService>();
+        return services;
+    }
+
+    public static IServiceCollection AddCrmInbox(this IServiceCollection services)
+    {
+        return services.AddCrmInboxPersistence();
     }
 }

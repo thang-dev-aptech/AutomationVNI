@@ -1,4 +1,3 @@
-using Backend.Data;
 using Fixture.Modules;
 using Xunit;
 
@@ -6,7 +5,6 @@ namespace Backend.Tests.Architecture;
 
 public sealed class ModuleBoundaryTests
 {
-    private static readonly System.Reflection.Assembly Backend = typeof(AppDbContext).Assembly;
     private static readonly System.Reflection.Assembly FixtureAsm = typeof(ArchFixtureMarker).Assembly;
 
     private static readonly HashSet<string> BackendModulePairs = new(StringComparer.Ordinal)
@@ -138,10 +136,10 @@ public sealed class ModuleBoundaryTests
     [Fact]
     public void Backend_Rule4_OnlyAllowsThreeControllers()
     {
-        Assert.True(ArchRules.TypeCount(Backend, "Backend.Modules") > 0);
+        Assert.True(ArchRules.TypeCount(ProductionAssemblies.Api, "Backend.Modules") > 0);
 
         var violations = ArchRules.ControllersUsingAppDbContext(
-            Backend,
+            ProductionAssemblies.Api,
             "Backend.Modules",
             ArchRules.ControllerDbContextExceptions.ToHashSet(StringComparer.Ordinal));
 
@@ -151,7 +149,7 @@ public sealed class ModuleBoundaryTests
     [Fact]
     public void Backend_Rule5_PairsAreSubsetOfBaseline()
     {
-        var actual = ArchRules.ModulePairs(Backend, "Backend.Modules");
+        var actual = ArchRules.ModulePairs(ProductionAssemblies.All, "Backend.Modules");
         Assert.NotEmpty(actual);
 
         var check = ArchRules.CheckPairs(actual, BackendModulePairs);

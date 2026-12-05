@@ -1,0 +1,50 @@
+using Backend.Modules.Crm.Assignment.Application;
+using Backend.Modules.Crm.Assignment.Infrastructure;
+using Backend.Modules.Crm.Customers.Application;
+using Backend.Modules.Crm.Customers.Infrastructure;
+using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Inbox.Application;
+using Backend.Modules.Crm.Inbox.Infrastructure;
+using Backend.Modules.Crm.Opportunities.Application;
+using Backend.Modules.Crm.Opportunities.Infrastructure;
+using Backend.Modules.Crm.QuickReplies.Application;
+using Backend.Modules.Crm.QuickReplies.Infrastructure;
+using Backend.Modules.PageMessage;
+using Backend.Modules.SocialComment;
+using Backend.Shared.Repositories;
+
+namespace Backend.Modules.Crm;
+
+public static class CrmPersistenceRegistration
+{
+    public static IServiceCollection AddCrmOpportunityStores(this IServiceCollection services)
+    {
+        services.AddScoped<ICrmOpportunityQueries, EfCrmOpportunityQueries>();
+        services.AddScoped<IOpportunitySourceLookup, EfOpportunitySourceLookup>();
+        services.AddScoped<ICustomerIdentityLinker, CrmCustomerIdentityLinker>();
+        services.AddScoped<ICrmOpportunityStore, EfCrmOpportunityStore>();
+        return services;
+    }
+
+    public static IServiceCollection AddCrmQuickReplyStore(this IServiceCollection services)
+        => services.AddScoped<ICrmQuickReplyStore, EfCrmQuickReplyStore>();
+
+    public static IServiceCollection AddCrmAutoAssignStore(this IServiceCollection services)
+        => services.AddScoped<IAutoAssignStore, EfAutoAssignStore>();
+
+    public static IServiceCollection AddCrmCustomerIdentityStore(this IServiceCollection services)
+        => services.AddScoped<ICustomerIdentityStore, EfCustomerIdentityStore>();
+
+    public static IServiceCollection AddCrmInboxPersistence(this IServiceCollection services)
+    {
+        services.AddScoped<ICrmInboxQueries, EfCrmInboxQueries>();
+        services.AddScoped<ISocialCommentThreadReader>(sp => sp.GetRequiredService<SocialCommentService>());
+        services.AddScoped(sp => new CrmInboxService(
+            sp.GetRequiredService<ICrmInboxQueries>(),
+            sp.GetRequiredService<PageMessageService>(),
+            sp.GetRequiredService<ISocialCommentThreadReader>(),
+            sp.GetRequiredService<IUserContext>(),
+            sp.GetService<IInboxSourceRegistry>()));
+        return services;
+    }
+}

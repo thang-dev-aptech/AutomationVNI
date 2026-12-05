@@ -716,8 +716,14 @@ public sealed class VotingPageFitScorerTests
             AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var scoringDir = Path.Combine(root, "backend", "Modules", "Campaign", "FullMedia", "Scoring");
         Assert.True(Directory.Exists(scoringDir));
+        var infrastructureScoringDir = Path.Combine(
+            root, "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "Scoring");
         var usesPasses = false;
-        foreach (var file in Directory.GetFiles(scoringDir, "*.cs"))
+        var applicationScoringDir = Path.Combine(
+            root, "src", "Backend.Application", "Modules", "Campaign", "FullMedia", "Scoring");
+        foreach (var file in Directory.GetFiles(scoringDir, "*.cs")
+            .Concat(Directory.GetFiles(applicationScoringDir, "*.cs"))
+            .Concat(Directory.GetFiles(infrastructureScoringDir, "*.cs")))
         {
             var text = File.ReadAllText(file);
             if (text.Contains("FitThreshold.Passes", StringComparison.Ordinal))
@@ -737,7 +743,7 @@ public sealed class VotingPageFitScorerTests
         }
 
         Assert.True(usesPasses, "Voting early-exit must use FitThreshold.Passes");
-        var voteSrc = File.ReadAllText(Path.Combine(scoringDir, "VotingPageFitScorer.cs"));
+        var voteSrc = File.ReadAllText(Path.Combine(infrastructureScoringDir, "VotingPageFitScorer.cs"));
         Assert.Contains("pipelineOptions.Value.MinFitScore", voteSrc);
         Assert.DoesNotContain("0.94", voteSrc);
     }

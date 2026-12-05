@@ -80,6 +80,7 @@ public sealed class CrmModuleRegistrationTests
         services.AddSingleton(connection);
         services.AddSingleton(dbOptions);
         services.AddScoped(_ => new AppDbContext(dbOptions));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserContext, StubUserContext>();
         services.AddSingleton(TimeProvider.System);
         services.AddIdentityCore<ApplicationUser>()

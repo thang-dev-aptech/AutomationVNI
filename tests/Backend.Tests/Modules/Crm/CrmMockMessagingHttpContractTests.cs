@@ -198,6 +198,7 @@ public sealed class CrmMockMessagingHttpContractTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -212,8 +213,8 @@ public sealed class CrmMockMessagingHttpContractTests : IAsyncLifetime
                         .AddRoles<ApplicationRole>()
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmAutoAssign();
+                    services.AddCrmCustomers();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();

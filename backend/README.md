@@ -22,7 +22,8 @@
 ```bash
 cd backend
 dotnet restore
-dotnet ef database update   # lần đầu hoặc sau migration mới
+dotnet tool restore
+dotnet ef database update --project ../src/Backend.Infrastructure --startup-project .   # lần đầu hoặc sau migration mới
 dotnet run
 ```
 
@@ -48,8 +49,9 @@ máy chủ. Hướng dẫn chép artifact, giữ dữ liệu và chạy bằng `
 
 ```bash
 cd backend
-dotnet ef migrations add <TenMigration>   # khi đổi model
-dotnet ef database update
+dotnet tool restore
+dotnet ef migrations add <TenMigration> --project ../src/Backend.Infrastructure --startup-project .   # khi đổi model
+dotnet ef database update --project ../src/Backend.Infrastructure --startup-project .
 ```
 
 SQLite file: `Data/vni_automation.db` (theo `ConnectionStrings:Default`).

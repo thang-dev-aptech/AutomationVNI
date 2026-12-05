@@ -418,7 +418,8 @@ public sealed class MediaVisionServiceTests : IDisposable
     {
         public byte[] Bytes { get; set; } = bytes;
 
-        public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+        public Task<FileSaveResult> SaveAsync(
+            Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
             => throw new NotImplementedException();
 
         public Task<FileSaveResult> SaveBytesAsync(

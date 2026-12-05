@@ -44,6 +44,7 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
             web.ConfigureServices((context, services) =>
             {
                 services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection));
+                services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                 services.AddHttpContextAccessor();
                 services.AddScoped<IUserContext, HttpUserContext>();
                 services.AddCrmModule(context.Configuration);

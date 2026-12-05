@@ -141,7 +141,7 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
                 log.Id = Guid.NewGuid();
                 log.CreatedAt = DateTime.UtcNow;
                 using var scope = scopeFactory.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
                 db.ApiLogs.Add(log);
                 await db.SaveChangesAsync(CancellationToken.None);
             }

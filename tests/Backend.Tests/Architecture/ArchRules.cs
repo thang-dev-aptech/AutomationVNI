@@ -130,7 +130,7 @@ public static class ArchRules
     private static bool IsSameOrChildNamespace(string namespaceName, string parent)
         => namespaceName == parent || namespaceName.StartsWith(parent + ".", StringComparison.Ordinal);
 
-    private static ModuleDefinition ReadModule(Assembly assembly)
+    internal static ModuleDefinition ReadModule(Assembly assembly)
     {
         var resolver = new DefaultAssemblyResolver();
         foreach (var directory in new[]
@@ -158,7 +158,7 @@ public static class ArchRules
             .And()
             .Inherit(typeof(ControllerBase))
             .Should()
-            .NotHaveDependencyOn("Backend.Data.AppDbContext")
+            .NotHaveDependencyOnAny("Backend.Data.AppDbContext", "Backend.Data.IAppDbContext")
             .GetResult();
 
         if (result.IsSuccessful)
@@ -169,6 +169,9 @@ public static class ArchRules
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToList();
     }
+
+    public static IReadOnlySet<ModulePair> ModulePairs(IEnumerable<Assembly> assemblies, string rootNamespace)
+        => assemblies.SelectMany(assembly => ModulePairs(assembly, rootNamespace)).ToHashSet();
 
     public static IReadOnlySet<ModulePair> ModulePairs(Assembly assembly, string rootNamespace)
     {

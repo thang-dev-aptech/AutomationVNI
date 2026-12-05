@@ -71,6 +71,7 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -85,11 +86,11 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
                         .AddRoles<ApplicationRole>()
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
+                    services.AddCrmAutoAssign();
                     services.AddScoped<CrmTagService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmInboxService>();
+                    services.AddCrmInbox();
                     services.AddCrmOpportunities();
                     services.AddSingleton(Options.Create(new SocialPublishOptions
                     {

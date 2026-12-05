@@ -112,6 +112,7 @@ public class ContentCrawlPipelineStateTests
                 {
                     services.AddSingleton(dbOptions);
                     services.AddScoped(_ => new AppDbContext(dbOptions));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddSingleton<IOptions<ContentCrawlOptions>>(
@@ -192,6 +193,7 @@ public class ContentCrawlPipelineStateTests
             var services = new ServiceCollection()
                 .AddSingleton(dbOptions)
                 .AddScoped(_ => new AppDbContext(dbOptions))
+                .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
                 .AddScoped<IUserContext, StubUserContext>()
                 .AddSingleton<IOptions<ContentCrawlOptions>>(Options.Create(new ContentCrawlOptions()))
                 .AddScoped<ContentCrawlRepository>()

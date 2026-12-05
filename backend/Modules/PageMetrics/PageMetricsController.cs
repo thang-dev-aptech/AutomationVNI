@@ -21,7 +21,7 @@ namespace Backend.Modules.PageMetrics;
 [Route("api/[controller]")]
 [Authorize]
 public class PageMetricsController(
-    AppDbContext db,
+    IAppDbContext db,
     PageMetricsSyncService sync,
     IServiceScopeFactory scopeFactory,
     ILogger<PageMetricsController> logger) : ControllerBase

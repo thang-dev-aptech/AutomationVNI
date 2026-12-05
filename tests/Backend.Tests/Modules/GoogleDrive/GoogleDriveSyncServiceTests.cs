@@ -1784,6 +1784,7 @@ public class GoogleDriveSyncServiceTests
             var services = new ServiceCollection()
                 .AddSingleton(dbOptions)
                 .AddScoped(_ => new AppDbContext(dbOptions))
+                .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
                 .AddScoped<IUserContext, StubUserContext>()
                 .AddScoped<MediaFolderRepository>()
                 .AddSingleton<IFileStorageService>(fileStorage)
@@ -2261,7 +2262,8 @@ public class GoogleDriveSyncServiceTests
 
     private sealed class RecordingFileStorageService : IFileStorageService
     {
-        public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+        public Task<FileSaveResult> SaveAsync(
+            Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
             => throw new NotImplementedException();
 
         public Task<FileSaveResult> SaveBytesAsync(

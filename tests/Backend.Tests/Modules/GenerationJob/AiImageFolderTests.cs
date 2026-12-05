@@ -226,6 +226,7 @@ public sealed class AiImageFolderTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => NewDb());
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<AiImageFolderService>();
         services.AddLogging();
         var provider = services.BuildServiceProvider();
@@ -376,7 +377,8 @@ public sealed class AiImageFolderTests : IDisposable
 
     private sealed class MemoryStorage : IFileStorageService
     {
-        public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+        public Task<FileSaveResult> SaveAsync(
+            Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task<FileSaveResult> SaveBytesAsync(byte[] data, string folder, string extension, string contentType, CancellationToken ct = default)
             => Task.FromResult(new FileSaveResult
@@ -412,6 +414,7 @@ public sealed class AiImageFolderTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => NewDb());
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 }

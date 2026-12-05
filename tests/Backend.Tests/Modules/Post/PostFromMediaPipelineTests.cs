@@ -67,6 +67,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddScoped<MediaFolderRepository>();
@@ -84,7 +85,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddScoped<RecycleSourcePicker>();
                     services.AddScoped<PostRecycleService>();
                     services.AddScoped<AiImageFolderService>();
-                    services.AddScoped<MediaIntelligenceService>();
+                    services.AddScoped<IMediaAnalysisService, MediaIntelligenceService>();
                     services.AddScoped<GenerationJobPipelineService>();
                     services.AddScoped<PublishPipelineService>();
                     services.AddScoped<IPublishPipelineService>(sp => sp.GetRequiredService<PublishPipelineService>());
@@ -97,7 +98,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddSingleton<IOptions<ReelsOptions>>(Options.Create(new ReelsOptions()));
                     services.AddSingleton<IOptions<AiProvidersOptions>>(Options.Create(new AiProvidersOptions()));
                     services.AddSingleton(new HttpClient(new CountingChatHandler(probe)));
-                    services.AddSingleton<SlideshowVideoRenderService>();
+                    services.AddSingleton<ISlideshowVideoRenderer, SlideshowVideoRenderService>();
                     services.AddLogging();
                     services.AddAuthentication(PostFromMediaAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, PostFromMediaAuthHandler>(

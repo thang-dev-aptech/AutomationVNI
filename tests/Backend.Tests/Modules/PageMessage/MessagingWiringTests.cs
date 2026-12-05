@@ -281,6 +281,7 @@ public sealed class MessagingWiringTests : IAsyncDisposable
         var services = new ServiceCollection();
         var options = _options;
         services.AddScoped(_ => new AppDbContext(options));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddLogging();
         services.AddSingleton<IHttpContextAccessor>(new HttpContextAccessor
         {
@@ -299,8 +300,8 @@ public sealed class MessagingWiringTests : IAsyncDisposable
             .AddRoles<ApplicationRole>()
             .AddEntityFrameworkStores<AppDbContext>();
         services.AddScoped<UsersService>();
-        services.AddScoped<CrmAutoAssignService>();
-        services.AddScoped<CrmCustomerService>();
+        services.AddCrmAutoAssign();
+        services.AddCrmCustomers();
         services.AddCrmMessagingAdapters();
         services.AddSingleton(Options.Create(new SocialPublishOptions
         {

@@ -27,7 +27,8 @@ public sealed class CrmOpportunityWriteRollbackTests : IDisposable
         services.AddDbContext<AppDbContext>(o => o
             .UseSqlite(_connection)
             .AddInterceptors(new FailAuditInterceptor(this)));
-        services.AddScoped<CrmCustomerService>();
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+        services.AddCrmCustomers();
         services.AddCrmOpportunities();
         _services = services.BuildServiceProvider();
         using var scope = _services.CreateScope();

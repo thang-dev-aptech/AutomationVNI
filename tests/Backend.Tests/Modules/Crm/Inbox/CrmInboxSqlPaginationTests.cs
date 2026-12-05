@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Inbox.Infrastructure;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -362,12 +363,19 @@ public sealed class CrmInboxSqlPaginationTests : IAsyncLifetime
     }
 
     private CrmInboxService NewService(DbContextOptions<AppDbContext> options)
-        => new(new AppDbContext(options), null!, null!, null!, new FixedUser(), new DefaultInboxSourceRegistry());
+        => NewService(new AppDbContext(options));
+
+    private static CrmInboxService NewService(AppDbContext db)
+    {
+        var user = new FixedUser();
+        return new CrmInboxService(
+            new EfCrmInboxQueries(db, null!, user), null!, null!, user, new DefaultInboxSourceRegistry());
+    }
 
     private async Task<Backend.Shared.PagedResult<CrmInboxListItemResponse>> FilterAsync(CrmInboxFilterRequest request)
     {
         await using var db = new AppDbContext(_options);
-        var service = new CrmInboxService(db, null!, null!, null!, new FixedUser(), new DefaultInboxSourceRegistry());
+        var service = NewService(db);
         return await service.FilterAsync(request);
     }
 

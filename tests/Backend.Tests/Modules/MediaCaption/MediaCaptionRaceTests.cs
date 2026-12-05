@@ -55,6 +55,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
 
         var services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
+            .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
             .AddScoped(sp => new MediaCaptionJobService(
                 sp.GetRequiredService<AppDbContext>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
@@ -92,6 +93,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
             await new MediaCaptionJobService(jobDb, new MediaFolderRepository(jobDb, new StubUserContext())).CreateAsync(folderId);
         var services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
+            .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
             .AddScoped(sp => new MediaCaptionJobService(
                 sp.GetRequiredService<AppDbContext>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
@@ -289,6 +291,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
 
     private IServiceScopeFactory CreateScopeFactory(HttpMessageHandler handler) => new ServiceCollection()
         .AddScoped(_ => new AppDbContext(_dbOptions))
+        .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
         .AddScoped(sp => new MediaCaptionJobService(
             sp.GetRequiredService<AppDbContext>(),
             new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
@@ -353,7 +356,9 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
         }
 
         public Task<Stream> OpenReadAsync(string storageKey, CancellationToken ct = default) => _inner.OpenReadAsync(storageKey, ct);
-        public Task<Backend.Shared.Storage.FileSaveResult> SaveAsync(Microsoft.AspNetCore.Http.IFormFile file, string folder, CancellationToken ct = default) => _inner.SaveAsync(file, folder, ct);
+        public Task<Backend.Shared.Storage.FileSaveResult> SaveAsync(
+            Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
+            => _inner.SaveAsync(source, fileName, contentType, length, folder, ct);
         public Task<Backend.Shared.Storage.FileSaveResult> SaveBytesAsync(byte[] data, string folder, string extension, string contentType, CancellationToken ct = default) => _inner.SaveBytesAsync(data, folder, extension, contentType, ct);
         public Task DeleteAsync(string storageKey, CancellationToken ct = default) => _inner.DeleteAsync(storageKey, ct);
     }

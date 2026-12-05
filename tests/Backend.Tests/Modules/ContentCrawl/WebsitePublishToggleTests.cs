@@ -362,6 +362,7 @@ public sealed class WebsitePublishToggleTests : IAsyncLifetime
 
     private ServiceProvider BuildWorkerServices() => new ServiceCollection()
         .AddScoped(_ => NewDb())
+        .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
         .AddScoped<IUserContext, StubUser>()
         .AddSingleton<IOptions<ContentCrawlOptions>>(Options.Create(new ContentCrawlOptions()))
         .AddScoped<ContentCrawlRepository>()
@@ -375,6 +376,7 @@ public sealed class WebsitePublishToggleTests : IAsyncLifetime
                 web.ConfigureServices(services =>
                 {
                     services.AddScoped(_ => NewDb());
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddSingleton<IOptions<ContentCrawlOptions>>(Options.Create(opt));

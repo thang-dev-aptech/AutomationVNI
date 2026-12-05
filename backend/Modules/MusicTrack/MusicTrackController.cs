@@ -43,7 +43,7 @@ public class MusicTrackController
         [FromForm] string? displayName,
         CancellationToken ct)
     {
-        var saveResult = await _fileStorage.SaveAsync(file, "music", ct);
+        var saveResult = await _fileStorage.SaveFormFileAsync(file, "music", ct);
         var entity = await _repo.CreateFromUploadAsync(saveResult, displayName, ct);
         return CreatedAtAction(
             nameof(GetById),

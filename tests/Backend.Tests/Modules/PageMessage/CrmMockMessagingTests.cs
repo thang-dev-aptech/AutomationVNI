@@ -51,6 +51,7 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
         var services = new ServiceCollection();
         var options = _options;
         services.AddScoped(_ => new AppDbContext(options));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddLogging();
         services.AddSingleton<IHttpContextAccessor>(new HttpContextAccessor
         {
@@ -69,9 +70,9 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
             .AddRoles<ApplicationRole>()
             .AddEntityFrameworkStores<AppDbContext>();
         services.AddScoped<UsersService>();
-        services.AddScoped<CrmAutoAssignService>();
+        services.AddCrmAutoAssign();
         services.AddScoped<CrmTagService>();
-        services.AddScoped<CrmCustomerService>();
+        services.AddCrmCustomers();
         services.AddSingleton(Options.Create(new SocialPublishOptions
         {
             Facebook = new FacebookPublishOptions { GraphBaseUrl = "https://graph.facebook.com", GraphVersion = "v21.0" },

@@ -102,7 +102,8 @@ internal sealed class InMemoryImageStorage : IFileStorageService
 {
     public static readonly byte[] ImageBytes = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
 
-    public Task<FileSaveResult> SaveAsync(IFormFile file, string folder, CancellationToken ct = default)
+    public Task<FileSaveResult> SaveAsync(
+        Stream? source, string fileName, string? contentType, long length, string folder, CancellationToken ct = default)
         => throw new NotImplementedException();
 
     public Task<FileSaveResult> SaveBytesAsync(
