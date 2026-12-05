@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
@@ -76,6 +77,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddSingleton<TimeProvider>(clock);
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
@@ -91,11 +93,11 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
                         .AddRoles<ApplicationRole>()
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
+                    services.AddCrmAutoAssign();
                     services.AddScoped<CrmTagService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmInboxService>();
+                    services.AddCrmInbox();
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
                     services.AddScoped<SocialCommentService>();
                     services.AddScoped<CrmScheduledMessageService>();

@@ -10,7 +10,7 @@ namespace Backend.Modules.Post;
 /// Chọn bài Published ngẫu nhiên trên một page (trừ TextOnly và bài từ tin/NewsArticle)
 /// + tuỳ chọn lọc Ảnh/Video. Dùng chung cho api/Post/recycle và CampaignGenerationService.
 /// </summary>
-public class RecycleSourcePicker(AppDbContext context)
+public class RecycleSourcePicker(IAppDbContext context)
 {
     public async Task<List<PostModel>> PickRandomPublishedAsync(
         Guid channelId,
@@ -79,7 +79,7 @@ public class RecycleSourcePicker(AppDbContext context)
 
         foreach (var media in sourceMediaList)
         {
-            context.Add(new PostMediaModel
+            context.Set<PostMediaModel>().Add(new PostMediaModel
             {
                 Id = Guid.NewGuid(),
                 PostId = newPostId,

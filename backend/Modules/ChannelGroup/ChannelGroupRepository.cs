@@ -8,7 +8,7 @@ namespace Backend.Modules.ChannelGroup;
 
 public class ChannelGroupRepository : GenericRepository<ChannelGroupModel>
 {
-    public ChannelGroupRepository(AppDbContext context, IUserContext userContext)
+    public ChannelGroupRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<List<ChannelGroupResponse>> GetAllResponsesAsync(CancellationToken ct = default)

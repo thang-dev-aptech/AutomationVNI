@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Backend.Modules.SocialConnection;
 
 public class SocialConnectionRepository(
-    AppDbContext context,
+    IAppDbContext context,
     IUserContext userContext,
     SocialChannelRepository socialChannelRepository) : GenericRepository<SocialConnectionModel>(context, userContext)
 {

@@ -625,6 +625,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         services.AddLogging();
         services.AddSingleton<IConfiguration>(config);
         services.AddDbContext<AppDbContext>(o => o.UseSqlite("DataSource=:memory:"));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
@@ -709,6 +710,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         services.AddSingleton(Options.Create(opts));
         services.AddSingleton(new FullMediaCircuitBreaker(clock));
         services.AddScoped(_ => new AppDbContext(dbOptions));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
         services.AddScoped<MediaFolderRepository>();

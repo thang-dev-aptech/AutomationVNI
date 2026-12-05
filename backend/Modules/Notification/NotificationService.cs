@@ -17,7 +17,7 @@ public sealed record NotificationFeed(List<NotificationItem> Items, int Unread);
 /// lại. Vì vậy trường Actor và Source là bắt buộc và luôn hiện ra — một dòng "Đã cào xong"
 /// không nói ai làm thì vô dụng đúng ở tình huống nó sinh ra để giải quyết.
 /// </summary>
-public class NotificationService(AppDbContext context, ILogger<NotificationService> logger)
+public class NotificationService(IAppDbContext context, ILogger<NotificationService> logger)
 {
     /// <summary>
     /// Ghi một thông báo. KHÔNG BAO GIỜ ném: chỗ gọi là giữa luồng cào/duyệt/đăng, ghi nhật ký

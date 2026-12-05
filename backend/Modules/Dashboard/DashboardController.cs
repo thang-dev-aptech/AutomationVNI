@@ -19,10 +19,10 @@ namespace Backend.Modules.Dashboard;
 [Authorize]
 public class DashboardController : ControllerBase
 {
-    private readonly AppDbContext _db;
+    private readonly IAppDbContext _db;
     private readonly IUserContext _userContext;
 
-    public DashboardController(AppDbContext db, IUserContext userContext)
+    public DashboardController(IAppDbContext db, IUserContext userContext)
     {
         _db = db;
         _userContext = userContext;

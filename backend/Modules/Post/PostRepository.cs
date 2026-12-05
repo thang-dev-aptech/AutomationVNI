@@ -19,7 +19,7 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
     private readonly MediaFolderRepository _mediaFolders;
     private readonly ChannelGroupRepository _channelGroups;
 
-    public PostRepository(AppDbContext context, IUserContext userContext)
+    public PostRepository(IAppDbContext context, IUserContext userContext)
         : this(
             context,
             userContext,
@@ -27,13 +27,13 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
             new ChannelGroupRepository(context, userContext)) { }
 
     public PostRepository(
-        AppDbContext context,
+        IAppDbContext context,
         IUserContext userContext,
         MediaFolderRepository mediaFolders)
         : this(context, userContext, mediaFolders, new ChannelGroupRepository(context, userContext)) { }
 
     public PostRepository(
-        AppDbContext context,
+        IAppDbContext context,
         IUserContext userContext,
         MediaFolderRepository mediaFolders,
         ChannelGroupRepository channelGroups)
@@ -300,10 +300,10 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
         if (!string.IsNullOrWhiteSpace(request.Keyword))
         {
             // vi_lower (SQLite Unicode) — không dùng string.ToLower() vì SQLite lower() chỉ ASCII.
-            var keyword = SqliteVietnameseCollation.Lower(request.Keyword.Trim());
+            var keyword = VietnameseDbFunctions.Lower(request.Keyword.Trim());
             query = query.Where(x =>
-                AppDbContext.ViLower(x.Title).Contains(keyword)
-                || (x.Content != null && AppDbContext.ViLower(x.Content).Contains(keyword)));
+                VietnameseDbFunctions.ViLower(x.Title).Contains(keyword)
+                || (x.Content != null && VietnameseDbFunctions.ViLower(x.Content).Contains(keyword)));
         }
 
         return query;

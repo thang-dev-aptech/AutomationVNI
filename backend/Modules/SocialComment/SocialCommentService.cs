@@ -28,7 +28,7 @@ public class SocialCommentService(
     IOptions<MetaOAuthOptions> metaOptions,
     IOptions<ThreadsOAuthOptions> threadsOptions,
     IOptions<SocialPublishOptions> publishOptions,
-    ILogger<SocialCommentService> logger)
+    ILogger<SocialCommentService> logger) : ISocialCommentThreadReader
 {
     private ISocialCommentProvider ResolveProvider(SocialPlatform platform)
         => providers.FirstOrDefault(p => p.Platform == platform)

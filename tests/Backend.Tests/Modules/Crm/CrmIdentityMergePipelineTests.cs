@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
@@ -59,6 +60,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -75,7 +77,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>()
                         .AddDefaultTokenProviders();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmTagService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)

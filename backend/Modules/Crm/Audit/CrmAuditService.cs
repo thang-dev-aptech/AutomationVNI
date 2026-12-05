@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Audit;
 
-public class CrmAuditService(AppDbContext db)
+public class CrmAuditService(IAppDbContext db)
 {
     public async Task<IReadOnlyList<CrmAuditLogResponse>> ListAsync(
         Guid? customerId, int take = 100, CancellationToken ct = default)

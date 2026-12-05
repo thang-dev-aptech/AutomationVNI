@@ -13,7 +13,7 @@ namespace Backend.Modules.Campaign;
 /// Đọc chiến dịch → page → bài với truy vấn gom nhóm (không N+1).
 /// </summary>
 public sealed class CampaignQueryService(
-    AppDbContext context,
+    IAppDbContext context,
     CampaignRepository campaignRepository,
     TimeProvider timeProvider)
 {

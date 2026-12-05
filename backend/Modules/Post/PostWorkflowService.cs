@@ -11,7 +11,7 @@ namespace Backend.Modules.Post;
 
 public class PostWorkflowService(
     PostRepository postRepository,
-    AppDbContext context,
+    IAppDbContext context,
     IUserContext userContext,
     GenerationJobRepository generationJobRepository,
     PublishLogRepository publishLogRepository)

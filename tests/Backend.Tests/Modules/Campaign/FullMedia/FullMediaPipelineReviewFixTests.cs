@@ -606,6 +606,7 @@ public sealed class FullMediaPipelineReviewFixTests : IAsyncLifetime
         services.AddSingleton(Options.Create(opts));
         services.AddSingleton(circuit);
         services.AddScoped(_ => new AppDbContext(_options));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
         services.AddScoped<MediaFolderRepository>();

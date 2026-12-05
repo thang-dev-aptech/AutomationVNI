@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace Backend.Modules.NewsSite;
 
 public partial class NewsSiteRepository(
-    AppDbContext context, IOptions<NewsSiteOptions> options)
+    IAppDbContext context, IOptions<NewsSiteOptions> options)
 {
     /// <summary>
     /// Đường dẫn công khai của bài. Trả null khi chưa cấu hình PublicBaseUrl — thà không có

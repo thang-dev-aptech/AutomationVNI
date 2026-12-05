@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Opportunities;
 
-public class CrmOpportunityStageService(AppDbContext db, IUserContext userContext)
+public class CrmOpportunityStageService(IAppDbContext db, IUserContext userContext)
 {
     public async Task<IReadOnlyList<CrmOpportunityStageResponse>> ListAsync(CancellationToken ct = default)
     {

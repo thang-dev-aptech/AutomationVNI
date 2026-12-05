@@ -12,7 +12,7 @@ namespace Backend.Modules.ContentCrawl;
 /// quá nhiều file nhỏ.
 /// </summary>
 public class ContentCrawlRepository(
-    AppDbContext context,
+    IAppDbContext context,
     IUserContext userContext,
     Microsoft.Extensions.Options.IOptions<ContentCrawlOptions> options)
     : GenericRepository<CrawledArticleModel>(context, userContext)

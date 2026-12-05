@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Tags;
 
-public partial class CrmTagService(AppDbContext db, IUserContext userContext)
+public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
 {
     private static readonly Regex HexColor = HexColorRegex();
 

@@ -22,7 +22,7 @@ namespace Backend.Modules.ContentCrawl;
 public sealed record BotReply(string Text, List<List<TelegramButton>>? Keyboard = null);
 
 public class CrawlTelegramService(
-    AppDbContext context,
+    IAppDbContext context,
     CrawlTelegramSelectionStore selections,
     ContentCrawlRepository repository,
     ContentCrawlPipelineService pipeline,

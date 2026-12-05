@@ -10,7 +10,7 @@ namespace Backend.Modules.Category;
 
 public class CategoryRepository : GenericRepository<CategoryModel>
 {
-    public CategoryRepository(AppDbContext context, IUserContext userContext)
+    public CategoryRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     /// <summary>Sinh slug từ tên tiếng Việt: bỏ dấu, đ→d, còn chữ-số nối bằng "-".</summary>

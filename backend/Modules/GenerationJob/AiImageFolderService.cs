@@ -17,7 +17,7 @@ public class AiImageFolderService(IServiceScopeFactory scopes, ILogger<AiImageFo
     public virtual async Task<Guid?> GetOrCreateAiFolderIdAsync(Guid socialChannelId, CancellationToken ct = default)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
 
         await Gate.WaitAsync(ct);
         try
@@ -65,7 +65,7 @@ public class AiImageFolderService(IServiceScopeFactory scopes, ILogger<AiImageFo
         }
     }
 
-    private static Task<Guid?> FindActiveAiFolderIdAsync(AppDbContext db, Guid socialChannelId, CancellationToken ct)
+    private static Task<Guid?> FindActiveAiFolderIdAsync(IAppDbContext db, Guid socialChannelId, CancellationToken ct)
         => db.MediaFolders.AsNoTracking()
             .Where(x => !x.IsDeleted
                 && x.SocialChannelId == socialChannelId

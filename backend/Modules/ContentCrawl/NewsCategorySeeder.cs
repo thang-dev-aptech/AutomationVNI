@@ -16,7 +16,7 @@ public static class NewsCategorySeeder
     public static async Task SeedAsync(IServiceProvider services, CancellationToken ct = default)
     {
         using var scope = services.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var context = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
         var logger = scope.ServiceProvider
             .GetRequiredService<ILoggerFactory>().CreateLogger(nameof(NewsCategorySeeder));
 
@@ -60,7 +60,7 @@ public static class NewsCategorySeeder
 
     /// <summary>Slug → CategoryId. Nạp một lần cho cả lô, đừng truy vấn theo từng bài.</summary>
     public static async Task<Dictionary<string, Guid>> MapAsync(
-        AppDbContext context, CancellationToken ct = default)
+        IAppDbContext context, CancellationToken ct = default)
     {
         var slugs = NewsTaxonomy.All.Select(c => c.Slug).ToList();
         return await context.Set<CategoryModel>()

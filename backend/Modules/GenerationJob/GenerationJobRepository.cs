@@ -7,7 +7,7 @@ namespace Backend.Modules.GenerationJob;
 
 public class GenerationJobRepository : GenericRepository<GenerationJobModel>
 {
-    public GenerationJobRepository(AppDbContext context, IUserContext userContext)
+    public GenerationJobRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<PagedResult<GenerationJobResponse>> FilterAsync(

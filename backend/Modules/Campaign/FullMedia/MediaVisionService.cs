@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace Backend.Modules.Campaign.FullMedia;
 
 public class MediaVisionService(
-    AppDbContext db,
+    IAppDbContext db,
     IFileStorageService storage,
     MediaIntelligenceService intelligence,
     IOptions<FullMediaPipelineOptions> options,

@@ -7,7 +7,7 @@ namespace Backend.Modules.MusicTrack;
 
 public class MusicTrackRepository : GenericRepository<MusicTrackModel>
 {
-    public MusicTrackRepository(AppDbContext context, IUserContext userContext)
+    public MusicTrackRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<MusicTrackModel> CreateFromUploadAsync(

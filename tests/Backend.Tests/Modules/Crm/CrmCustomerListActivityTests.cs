@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.PageMessage;
@@ -65,6 +66,7 @@ public sealed class CrmCustomerListActivityTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -80,7 +82,7 @@ public sealed class CrmCustomerListActivityTests : IAsyncLifetime
                         .AddRoles<ApplicationRole>()
                         .AddEntityFrameworkStores<AppDbContext>()
                         .AddDefaultTokenProviders();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

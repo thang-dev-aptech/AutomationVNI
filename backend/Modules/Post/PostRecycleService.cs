@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Backend.Modules.Post;
 
 public class PostRecycleService(
-    AppDbContext context,
+    IAppDbContext context,
     IUserContext userContext,
     MediaEmbeddingRepository embeddingRepo,
     RecycleSourcePicker sourcePicker,
@@ -94,7 +94,7 @@ public class PostRecycleService(
                     ApprovedAt = request.Flow == GenerationFlow.Recycle ? now : null,
                     ScheduledPublishAt = scheduledAt
                 };
-                context.Add(newPost);
+                context.Set<PostModel>().Add(newPost);
                 newPostIds.Add(newPost.Id);
 
                 if (request.ImageStrategy == RecycleImageStrategy.KeepOld)

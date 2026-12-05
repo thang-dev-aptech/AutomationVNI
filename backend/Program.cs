@@ -78,6 +78,7 @@ if (string.IsNullOrWhiteSpace(jwtSettings.SecretKey))
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("Default")));
+builder.Services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
 
 builder.Services
     .AddIdentity<ApplicationUser, ApplicationRole>(options =>

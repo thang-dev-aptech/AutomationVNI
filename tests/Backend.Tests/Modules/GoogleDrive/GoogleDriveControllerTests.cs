@@ -206,6 +206,7 @@ public class GoogleDriveControllerTests
                 {
                     services.AddSingleton(dbOptions);
                     services.AddScoped(_ => new AppDbContext(dbOptions));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddScoped<GoogleDriveRepository>();

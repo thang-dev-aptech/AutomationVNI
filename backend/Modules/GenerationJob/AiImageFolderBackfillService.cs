@@ -17,7 +17,7 @@ public class AiImageFolderBackfillService(
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
             var folders = scope.ServiceProvider.GetRequiredService<AiImageFolderService>();
 
             var rows = await (

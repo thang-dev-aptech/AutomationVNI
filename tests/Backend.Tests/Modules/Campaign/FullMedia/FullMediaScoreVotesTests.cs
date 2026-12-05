@@ -320,6 +320,7 @@ public sealed class FullMediaScoreVotesTests : IAsyncLifetime
         services.AddSingleton(Options.Create(opts));
         services.AddSingleton(new FullMediaCircuitBreaker(_clock));
         services.AddScoped(_ => new AppDbContext(_options));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
         services.AddScoped<MediaFolderRepository>();

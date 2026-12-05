@@ -7,7 +7,7 @@ namespace Backend.Modules.MediaEmbedding;
 
 public class MediaEmbeddingRepository : GenericRepository<MediaEmbeddingModel>
 {
-    public MediaEmbeddingRepository(AppDbContext context, IUserContext userContext)
+    public MediaEmbeddingRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<PagedResult<MediaEmbeddingResponse>> FilterAsync(

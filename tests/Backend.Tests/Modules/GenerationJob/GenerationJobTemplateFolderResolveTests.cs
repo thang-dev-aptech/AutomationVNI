@@ -128,6 +128,7 @@ public class GenerationJobTemplateFolderResolveTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => db);
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 

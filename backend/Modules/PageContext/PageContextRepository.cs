@@ -8,7 +8,7 @@ namespace Backend.Modules.PageContext;
 
 public class PageContextRepository : GenericRepository<PageContextModel>
 {
-    public PageContextRepository(AppDbContext context, IUserContext userContext)
+    public PageContextRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<PagedResult<PageContextResponse>> FilterAsync(

@@ -1,7 +1,4 @@
-using Backend.Data;
-using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox.Application;
-using Backend.Modules.Crm.Inbox.Infrastructure;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialComment;
@@ -10,27 +7,36 @@ using Backend.Shared.Repositories;
 
 namespace Backend.Modules.Crm.Inbox;
 
-public class CrmInboxService(
-    AppDbContext db,
-    PageMessageService pageMessageService,
-    SocialCommentService socialCommentService,
-    CrmCustomerCareService customerCare,
-    IUserContext userContext,
-    IInboxSourceRegistry? sourceRegistry = null)
+public class CrmInboxService
 {
-    private readonly IInboxSourceRegistry _sources = sourceRegistry ?? new DefaultInboxSourceRegistry();
+    private readonly ICrmInboxQueries _queries;
+    private readonly PageMessageService _pageMessageService;
+    private readonly ISocialCommentThreadReader _threadReader;
+    private readonly IUserContext _userContext;
+    private readonly IInboxSourceRegistry _sources;
 
-    private ICrmInboxQueries Queries => new EfCrmInboxQueries(db, customerCare, userContext);
+    internal CrmInboxService(
+        ICrmInboxQueries queries,
+        PageMessageService pageMessageService,
+        ISocialCommentThreadReader threadReader,
+        IUserContext userContext,
+        IInboxSourceRegistry? sourceRegistry = null)
+    {
+        _queries = queries;
+        _pageMessageService = pageMessageService;
+        _threadReader = threadReader;
+        _userContext = userContext;
+        _sources = sourceRegistry ?? new DefaultInboxSourceRegistry();
+    }
 
     public async Task<PagedResult<CrmInboxListItemResponse>> FilterAsync(
         CrmInboxFilterRequest request,
         CancellationToken ct = default)
     {
-        var filter = CrmInboxQueries.Normalize(request, userContext, _sources);
+        var filter = CrmInboxQueries.Normalize(request, _userContext, _sources);
 
-        var queries = Queries;
-        var (total, pageKeys) = await queries.ReadPageAsync(request, filter, ct);
-        var items = await queries.HydrateAsync(pageKeys, ct);
+        var (total, pageKeys) = await _queries.ReadPageAsync(request, filter, ct);
+        var items = await _queries.HydrateAsync(pageKeys, ct);
 
         return new PagedResult<CrmInboxListItemResponse>
         {
@@ -47,15 +53,14 @@ public class CrmInboxService(
     /// </summary>
     public async Task<IReadOnlyList<CrmInboxSourceResponse>> GetSourcesAsync(CancellationToken ct = default)
     {
-        var queries = Queries;
-        var activePlatforms = await queries.GetActivePlatformsAsync(ct);
+        var activePlatforms = await _queries.GetActivePlatformsAsync(ct);
 
         var result = new List<CrmInboxSourceResponse>();
         foreach (var source in _sources.All.OrderBy(x => x.SortOrder))
         {
             if (!activePlatforms.Contains(source.Platform)) continue;
 
-            var unread = await queries.CountUnreadAsync(source, ct);
+            var unread = await _queries.CountUnreadAsync(source, ct);
 
             result.Add(new CrmInboxSourceResponse
             {
@@ -71,12 +76,12 @@ public class CrmInboxService(
 
     public Task<IReadOnlyList<CrmInboxChannelActivityResponse>> GetChannelActivityAsync(
         string? source, CancellationToken ct = default)
-        => Queries.GetChannelActivityAsync(CrmInboxQueries.ResolveSource(source, _sources), ct);
+        => _queries.GetChannelActivityAsync(CrmInboxQueries.ResolveSource(source, _sources), ct);
 
     public async Task<CrmInboxMessageDetailResponse?> GetMessageAsync(
         Guid id, CancellationToken ct = default)
     {
-        var conversation = await pageMessageService.GetAsync(id, ct);
+        var conversation = await _pageMessageService.GetAsync(id, ct);
         if (conversation is null) return null;
 
         // Đồng bộ tên canReply theo decision CRM t1 / AC inbox.
@@ -85,7 +90,7 @@ public class CrmInboxService(
         return new CrmInboxMessageDetailResponse
         {
             Conversation = conversation,
-            Tags = await Queries.LoadTagsAsync(CrmTagTargetType.PageConversation, id, ct),
+            Tags = await _queries.LoadTagsAsync(CrmTagTargetType.PageConversation, id, ct),
             ReplyEndpoint = $"/api/PageMessage/{id}/send"
         };
     }
@@ -93,13 +98,13 @@ public class CrmInboxService(
     public async Task<CrmInboxCommentDetailResponse?> GetCommentAsync(
         Guid id, CancellationToken ct = default)
     {
-        var thread = await socialCommentService.GetThreadAsync(id, ct);
+        var thread = await _threadReader.GetThreadAsync(id, ct);
         if (thread is null) return null;
 
         return new CrmInboxCommentDetailResponse
         {
             Thread = thread,
-            Tags = await Queries.LoadTagsAsync(CrmTagTargetType.SocialComment, thread.Id, ct),
+            Tags = await _queries.LoadTagsAsync(CrmTagTargetType.SocialComment, thread.Id, ct),
             ReplyEndpoint = $"/api/SocialComment/{thread.Id}/reply"
         };
     }
@@ -110,11 +115,11 @@ public class CrmInboxService(
     /// </summary>
     public Task<CrmInboxCustomerPanelResponse?> GetCustomerPanelAsync(
         CrmInboxItemKind kind, Guid id, CancellationToken ct = default)
-        => Queries.GetCustomerPanelAsync(kind, id, ct);
+        => _queries.GetCustomerPanelAsync(kind, id, ct);
 
     /// <summary>
     /// Đánh dấu đã đọc (U2). Không đổi InboxStatus / người phụ trách.
     /// </summary>
     public Task MarkReadAsync(CrmInboxItemKind kind, Guid id, CancellationToken ct = default)
-        => Queries.MarkReadAsync(kind, id, ct);
+        => _queries.MarkReadAsync(kind, id, ct);
 }

@@ -22,7 +22,7 @@ namespace Backend.Modules.ContentCrawl;
 /// KHÔNG tự lên lịch, KHÔNG tự đăng.
 /// </summary>
 public class ContentCrawlPipelineService(
-    AppDbContext context,
+    IAppDbContext context,
     ContentCrawlRepository repository,
     PostRepository postRepository,
     PageContextRepository pageContextRepository,

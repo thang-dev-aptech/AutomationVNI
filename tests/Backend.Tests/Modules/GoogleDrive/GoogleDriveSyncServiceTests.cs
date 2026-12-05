@@ -1784,6 +1784,7 @@ public class GoogleDriveSyncServiceTests
             var services = new ServiceCollection()
                 .AddSingleton(dbOptions)
                 .AddScoped(_ => new AppDbContext(dbOptions))
+                .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
                 .AddScoped<IUserContext, StubUserContext>()
                 .AddScoped<MediaFolderRepository>()
                 .AddSingleton<IFileStorageService>(fileStorage)

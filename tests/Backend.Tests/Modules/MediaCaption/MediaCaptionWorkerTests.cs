@@ -27,6 +27,7 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
         await db.Database.EnsureCreatedAsync();
         _services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
+            .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
             .AddScoped<MediaCaptionJobService>(sp => new MediaCaptionJobService(
                 sp.GetRequiredService<AppDbContext>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))

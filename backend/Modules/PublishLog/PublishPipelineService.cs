@@ -15,7 +15,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Backend.Modules.PublishLog;
 
 public class PublishPipelineService(
-    AppDbContext context,
+    IAppDbContext context,
     PostRepository postRepository,
     PublishLogRepository publishLogRepository,
     SocialChannelRepository socialChannelRepository,

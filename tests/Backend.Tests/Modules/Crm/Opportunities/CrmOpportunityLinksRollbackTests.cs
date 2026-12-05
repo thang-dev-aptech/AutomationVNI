@@ -1,3 +1,4 @@
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
@@ -25,7 +26,8 @@ public sealed class CrmOpportunityLinksRollbackTests : IDisposable
         services.AddDbContext<AppDbContext>(o => o
             .UseSqlite(_connection)
             .AddInterceptors(new FailNoteInterceptor(this)));
-        services.AddScoped<CrmCustomerService>();
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+        services.AddCrmCustomers();
         services.AddScoped<CrmCustomerCareService>();
         _services = services.BuildServiceProvider();
         using var scope = _services.CreateScope();

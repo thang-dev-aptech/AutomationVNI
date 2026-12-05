@@ -48,7 +48,7 @@ public sealed record PromptContextDefaults(
     /// channelId ⇒ không đọc PageContext của Page nào, chỉ dùng mặc định chung.
     /// </summary>
     public static async Task<PromptContextDefaults> ResolveAsync(
-        AppDbContext db, Guid? socialChannelId, string category, CancellationToken ct = default)
+        IAppDbContext db, Guid? socialChannelId, string category, CancellationToken ct = default)
     {
         if (socialChannelId is not Guid channelId || channelId == Guid.Empty)
             return From(null, null, category);

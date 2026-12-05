@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm.Customers.Application;
-using Backend.Modules.Crm.Customers.Infrastructure;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;
@@ -9,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Customers;
 
-public class CrmCustomerService(AppDbContext db, IUserContext userContext)
+public class CrmCustomerService(IAppDbContext db, IUserContext userContext, ICustomerIdentityStore identityStore)
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -29,7 +28,7 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         string? avatarUrl = null,
         CancellationToken ct = default)
     {
-        var useCase = new CustomerIdentityLinking(new EfCustomerIdentityStore(db));
+        var useCase = new CustomerIdentityLinking(identityStore);
         return await useCase.EnsureLinkedAsync(platform, socialChannelId, externalId, displayName, source, avatarUrl, ct);
     }
 
@@ -40,7 +39,7 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         Guid? sourceCommentId = null,
         CancellationToken ct = default)
     {
-        var useCase = new CustomerIdentityLinking(new EfCustomerIdentityStore(db));
+        var useCase = new CustomerIdentityLinking(identityStore);
         await useCase.SuggestPhonesFromTextAsync(customerId, text, sourceMessageId, sourceCommentId, ct);
     }
 
@@ -390,7 +389,7 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
             throw new InvalidOperationException("Không thể gộp khách với chính mình");
 
         // Đọc và xác định chủ sở hữu ngay trong transaction; mọi lệnh chuyển đều kèm điều kiện chủ cũ.
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await db.BeginTransactionAsync(ct);
 
         var kept = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == keptCustomerId && !x.IsDeleted, ct)
                    ?? throw new KeyNotFoundException("Khách giữ lại không tồn tại");
@@ -553,7 +552,7 @@ public class CrmCustomerService(AppDbContext db, IUserContext userContext)
         var snapshot = JsonSerializer.Deserialize<MergeSnapshot>(record.SnapshotJson, JsonOpts)
                        ?? throw new InvalidOperationException("Snapshot gộp không hợp lệ");
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await db.BeginTransactionAsync(ct);
 
         // Chỉ hoàn tác những gì vẫn thuộc khách giữ lại (hoặc còn ở khách nguồn). Dữ liệu đã sang khách thứ ba
         // (gộp chồng) thì tách sẽ làm lệch cây liên kết: từ chối toàn bộ, không ghi một phần.

@@ -13,7 +13,7 @@ public record PostFromMediaResult(PostResponse? Post, BulkCreateResult? Batch);
 /// Tạo bài Approved từ ảnh Media đã chọn. Không gọi AI. Mọi Page nằm trong một transaction.
 /// </summary>
 public class PostFromMediaService(
-    AppDbContext context,
+    IAppDbContext context,
     PostRepository posts,
     PostWorkflowService workflow,
     PostMediaRepository postMedia,
@@ -55,7 +55,7 @@ public class PostFromMediaService(
         var batchId = channelIds.Count > 1 ? Guid.NewGuid() : (Guid?)null;
         var createdIds = new List<Guid>();
 
-        await using var tx = await context.Database.BeginTransactionAsync(ct);
+        await using var tx = await context.BeginTransactionAsync(ct);
         try
         {
             foreach (var channelId in channelIds)

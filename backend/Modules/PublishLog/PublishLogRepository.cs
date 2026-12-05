@@ -7,7 +7,7 @@ namespace Backend.Modules.PublishLog;
 
 public class PublishLogRepository : GenericRepository<PublishLogModel>
 {
-    public PublishLogRepository(AppDbContext context, IUserContext userContext)
+    public PublishLogRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<PagedResult<PublishLogResponse>> FilterAsync(

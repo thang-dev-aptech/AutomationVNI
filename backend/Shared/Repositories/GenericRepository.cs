@@ -6,11 +6,11 @@ namespace Backend.Shared.Repositories;
 public class GenericRepository<TEntity> : IGenericRepository<TEntity>
     where TEntity : BaseEntity
 {
-    protected readonly AppDbContext Context;
+    protected readonly IAppDbContext Context;
     protected readonly DbSet<TEntity> DbSet;
     protected readonly IUserContext UserContext;
 
-    public GenericRepository(AppDbContext context, IUserContext userContext)
+    public GenericRepository(IAppDbContext context, IUserContext userContext)
     {
         Context = context;
         DbSet = context.Set<TEntity>();

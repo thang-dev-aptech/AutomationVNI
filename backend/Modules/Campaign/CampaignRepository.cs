@@ -30,7 +30,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         PostStatus.Queued,
     ];
 
-    public CampaignRepository(AppDbContext context, IUserContext userContext)
+    public CampaignRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<List<CampaignResponse>> GetAllResponsesAsync(CancellationToken ct = default)
@@ -109,7 +109,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
             CreatedByUserId = UserContext.GetCurrentUserId(),
         };
 
-        await using var tx = await Context.Database.BeginTransactionAsync(ct);
+        await using var tx = await Context.BeginTransactionAsync(ct);
         try
         {
             await base.CreateAsync(entity, ct);
@@ -277,7 +277,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
 
         ApplyUpdateAudit(entity);
 
-        await using var tx = await Context.Database.BeginTransactionAsync(ct);
+        await using var tx = await Context.BeginTransactionAsync(ct);
         try
         {
             if (scheduleTouched)
@@ -310,7 +310,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         entity.Status = CampaignStatus.Paused;
         ApplyUpdateAudit(entity);
 
-        await using var tx = await Context.Database.BeginTransactionAsync(ct);
+        await using var tx = await Context.BeginTransactionAsync(ct);
         try
         {
             await CancelFuturePostsAsync(id, ct);
@@ -351,7 +351,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         entity.Status = CampaignStatus.Ended;
         ApplyUpdateAudit(entity);
 
-        await using var tx = await Context.Database.BeginTransactionAsync(ct);
+        await using var tx = await Context.BeginTransactionAsync(ct);
         try
         {
             await CancelFuturePostsAsync(id, ct);
@@ -374,7 +374,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
 
         ApplySoftDeleteAudit(entity);
 
-        await using var tx = await Context.Database.BeginTransactionAsync(cancellationToken);
+        await using var tx = await Context.BeginTransactionAsync(cancellationToken);
         try
         {
             await CancelFuturePostsAsync(id, cancellationToken);

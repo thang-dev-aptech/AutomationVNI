@@ -25,7 +25,7 @@ namespace Backend.Modules.ContentCrawl;
 /// đẻ ra một đường đăng thứ hai không có retry, không có PublishLog, không ai soi được.
 /// </summary>
 public class CrawlAutoPublishService(
-    AppDbContext context,
+    IAppDbContext context,
     ContentCrawlRepository repository,
     PostWorkflowService workflow,
     IPublishPipelineService publishPipeline,

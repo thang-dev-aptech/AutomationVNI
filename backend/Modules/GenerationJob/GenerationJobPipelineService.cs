@@ -25,7 +25,7 @@ using Microsoft.Extensions.Options;
 namespace Backend.Modules.GenerationJob;
 
 public class GenerationJobPipelineService(
-    AppDbContext context,
+    IAppDbContext context,
     PostRepository postRepository,
     GenerationJobRepository jobRepository,
     MediaAssetRepository mediaAssetRepository,

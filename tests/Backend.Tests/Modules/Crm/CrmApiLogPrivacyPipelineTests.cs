@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Crm.Assignment;
@@ -76,6 +77,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddLogging();
@@ -86,9 +88,9 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddScoped<UsersService>();
                     services.AddScoped<ApiLogRepository>();
                     services.AddScoped<SocialChannelRepository>();
-                    services.AddScoped<CrmAutoAssignService>();
+                    services.AddCrmAutoAssign();
                     services.AddScoped<CrmTagService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<CrmAuditService>();

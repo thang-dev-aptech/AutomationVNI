@@ -19,7 +19,7 @@ public class InboxSuggestReplyResponse
 /// !IsDeleted &amp;&amp; !IsHidden &amp;&amp; !IsPending &amp;&amp; !IsDeletedOnPlatform.
 /// </summary>
 public class InboxSuggestService(
-    AppDbContext db,
+    IAppDbContext db,
     IAiTextGenerationService aiText,
     ILogger<InboxSuggestService> logger)
 {

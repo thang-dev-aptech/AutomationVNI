@@ -9,7 +9,7 @@ namespace Backend.Modules.MediaCaption;
 public class CaptionQueuedException()
     : InvalidOperationException("Ảnh đang trong hàng chờ sinh caption");
 
-public class MediaCaptionJobService(AppDbContext db, MediaFolderRepository folders)
+public class MediaCaptionJobService(IAppDbContext db, MediaFolderRepository folders)
 {
     public async Task<MediaCaptionJobModel> CreateAsync(Guid folderId, CancellationToken ct = default)
     {
@@ -67,7 +67,7 @@ public class MediaCaptionJobService(AppDbContext db, MediaFolderRepository folde
         {
             // Partial unique index can be hit by two requests that both observed no active job.
             // Discard the losing insert and return the job created by the concurrent request.
-            db.ChangeTracker.Clear();
+            db.ClearChangeTracker();
             var concurrent = await db.MediaCaptionJobs.AsNoTracking()
                 .Where(x => x.FolderId == folderId && !x.IsDeleted &&
                     (x.Status == MediaCaptionJobStatus.Queued || x.Status == MediaCaptionJobStatus.Running))
@@ -137,7 +137,7 @@ public class MediaCaptionJobService(AppDbContext db, MediaFolderRepository folde
     /// <summary>Tập ảnh (trong <paramref name="mediaAssetIds"/>) đang có item Pending/Running thuộc job chưa xoá.
     /// Một query cho cả lô. Static để repository dùng được mà không đổi DI.</summary>
     public static async Task<HashSet<Guid>> GetQueuedAssetIdsAsync(
-        AppDbContext db, IEnumerable<Guid> mediaAssetIds, CancellationToken ct = default)
+        IAppDbContext db, IEnumerable<Guid> mediaAssetIds, CancellationToken ct = default)
     {
         var ids = mediaAssetIds.Distinct().ToList();
         if (ids.Count == 0) return [];
@@ -151,7 +151,7 @@ public class MediaCaptionJobService(AppDbContext db, MediaFolderRepository folde
     }
 
     public static async Task<bool> IsAssetQueuedAsync(
-        AppDbContext db, Guid mediaAssetId, CancellationToken ct = default)
+        IAppDbContext db, Guid mediaAssetId, CancellationToken ct = default)
         => (await GetQueuedAssetIdsAsync(db, [mediaAssetId], ct)).Contains(mediaAssetId);
 
     internal async Task RecalculateAsync(MediaCaptionJobModel job, CancellationToken ct = default)

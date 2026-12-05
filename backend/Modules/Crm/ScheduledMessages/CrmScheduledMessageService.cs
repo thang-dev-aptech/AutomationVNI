@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Backend.Modules.Crm.ScheduledMessages;
 
 public class CrmScheduledMessageService(
-    AppDbContext db,
+    IAppDbContext db,
     IUserContext userContext,
     PageMessageService messages,
     TimeProvider clock,
@@ -217,7 +217,7 @@ public class CrmScheduledMessageService(
     }
 
     /// <summary>Gia hạn lease có điều kiện theo ID, ClaimToken và Sending. False nghĩa là claim không còn của mình.</summary>
-    private async Task<bool> RenewClaimAsync(AppDbContext context, Guid id, Guid token, CancellationToken ct)
+    private async Task<bool> RenewClaimAsync(IAppDbContext context, Guid id, Guid token, CancellationToken ct)
     {
         var now = Now;
         return await context.CrmScheduledMessages
@@ -240,7 +240,7 @@ public class CrmScheduledMessageService(
             {
                 await Task.Delay(LeaseRenewInterval, clock, ct);
                 await using var scope = scopeFactory.CreateAsyncScope();
-                var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var context = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
                 if (!await RenewClaimAsync(context, id, token, ct)) return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

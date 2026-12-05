@@ -6,7 +6,7 @@ namespace Backend.Modules.ApiLog;
 
 public class ApiLogRepository : GenericRepository<ApiLogModel>
 {
-    public ApiLogRepository(AppDbContext context, IUserContext userContext)
+    public ApiLogRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<PagedResult<ApiLogResponse>> FilterAsync(

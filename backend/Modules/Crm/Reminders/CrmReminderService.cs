@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Backend.Modules.Crm.Reminders;
 
 public class CrmReminderService(
-    AppDbContext db,
+    IAppDbContext db,
     IUserContext userContext,
     CrmCustomerService customers,
     NotificationService notifications)

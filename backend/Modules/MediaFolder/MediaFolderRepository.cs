@@ -13,7 +13,7 @@ namespace Backend.Modules.MediaFolder;
 
 public class MediaFolderRepository : GenericRepository<MediaFolderModel>
 {
-    public MediaFolderRepository(AppDbContext context, IUserContext userContext)
+    public MediaFolderRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     /// <summary>
@@ -1036,7 +1036,7 @@ public class MediaFolderRepository : GenericRepository<MediaFolderModel>
             return BuildBulkResponse(request, preview.Items, preview.SkippedCount, validateOnly: true);
         }
 
-        using var tx = await Context.Database.BeginTransactionAsync(ct);
+        using var tx = await Context.BeginTransactionAsync(ct);
         try
         {
             var created = await MaterializeBulkBatchAsync(

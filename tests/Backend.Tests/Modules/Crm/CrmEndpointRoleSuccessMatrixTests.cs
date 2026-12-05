@@ -80,6 +80,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                 {
                     services.AddSingleton(options);
                     services.AddScoped(_ => new AppDbContext(options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddSingleton(TimeProvider.System);
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
@@ -95,11 +96,11 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                         .AddRoles<ApplicationRole>()
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
+                    services.AddCrmAutoAssign();
                     services.AddScoped<CrmTagService>();
-                    services.AddScoped<CrmInboxService>();
+                    services.AddCrmInbox();
                     services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddScoped<CrmReminderService>();
                     services.AddScoped<CrmAuditService>();

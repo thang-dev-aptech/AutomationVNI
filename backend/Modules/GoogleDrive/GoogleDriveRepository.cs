@@ -12,7 +12,7 @@ namespace Backend.Modules.GoogleDrive;
 /// State CRUD cho pipeline nhập file Google Drive: trạng thái đồng bộ (singleton) và hàng đợi
 /// retry cho file lỗi. Không chứa logic gọi Drive API hay worker — đó là phần của task khác.
 /// </summary>
-public class GoogleDriveRepository(AppDbContext context, IUserContext userContext)
+public class GoogleDriveRepository(IAppDbContext context, IUserContext userContext)
     : GenericRepository<GoogleDriveImportFailureModel>(context, userContext)
 {
     // ── Trạng thái đồng bộ ──────────────────────────────────────────────────
@@ -68,7 +68,7 @@ public class GoogleDriveRepository(AppDbContext context, IUserContext userContex
     /// Bỏ entity lỗi còn kẹt trên DbContext chung sau một SaveChanges thất bại, để failure row
     /// ghi được trên context sạch.
     /// </summary>
-    public void DiscardPendingChanges() => Context.ChangeTracker.Clear();
+    public void DiscardPendingChanges() => Context.ClearChangeTracker();
 
     public async Task<GoogleDriveSyncStateModel> SetEnabledAsync(
         bool enabled, string userName, CancellationToken ct = default)

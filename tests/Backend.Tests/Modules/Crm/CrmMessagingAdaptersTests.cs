@@ -1,3 +1,4 @@
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
@@ -30,11 +31,12 @@ public sealed class CrmMessagingAdaptersTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection).AddInterceptors(_counter));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserContext, TestUser>();
         services.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<AppDbContext>();
         services.AddScoped<UsersService>();
-        services.AddScoped<CrmAutoAssignService>();
-        services.AddScoped<CrmCustomerService>();
+        services.AddCrmAutoAssign();
+        services.AddCrmCustomers();
         _provider = services.BuildServiceProvider();
         using var scope = _provider.CreateScope();
         scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
@@ -135,11 +137,12 @@ public sealed class CrmMessagingAdaptersTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection));
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserContext, TestUser>();
         services.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<AppDbContext>();
         services.AddScoped<UsersService>();
-        services.AddScoped<CrmAutoAssignService>();
-        services.AddScoped<CrmCustomerService>();
+        services.AddCrmAutoAssign();
+        services.AddCrmCustomers();
         services.AddCrmMessagingAdapters();
         services.AddCrmMessagingAdapters();
         Assert.Single(services, x => x.ServiceType == typeof(IConversationAssignmentPort));

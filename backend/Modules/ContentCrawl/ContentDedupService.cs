@@ -47,7 +47,7 @@ public sealed record DedupWindowRow(
 /// báo trùng nhầm là mất nội dung âm thầm, báo sạch nhầm chỉ tốn người duyệt một cú click.
 /// </summary>
 public class ContentDedupService(
-    AppDbContext context,
+    IAppDbContext context,
     IAiJudgeService aiJudge,
     IOptions<ContentCrawlOptions> options,
     ILogger<ContentDedupService> logger)

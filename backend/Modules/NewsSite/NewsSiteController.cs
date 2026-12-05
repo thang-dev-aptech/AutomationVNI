@@ -26,7 +26,7 @@ public class SetSubscriberActiveRequest
 [Route("api/[controller]")]
 [Authorize]
 public class NewsSiteController(
-    AppDbContext context,
+    IAppDbContext context,
     NewsSiteRepository repository,
     NewsPublisher publisher,
     NewsFanpageService fanpage,

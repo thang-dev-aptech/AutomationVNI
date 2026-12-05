@@ -16,13 +16,13 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
     private readonly MediaFolderRepository _folders;
     private readonly IFileStorageService _fileStorage;
 
-    public MediaAssetRepository(AppDbContext context, IUserContext userContext, IFileStorageService fileStorage)
+    public MediaAssetRepository(IAppDbContext context, IUserContext userContext, IFileStorageService fileStorage)
         : this(context, userContext, new MediaFolderRepository(context, userContext), fileStorage)
     {
     }
 
     public MediaAssetRepository(
-        AppDbContext context,
+        IAppDbContext context,
         IUserContext userContext,
         MediaFolderRepository folders,
         IFileStorageService fileStorage)
@@ -357,7 +357,7 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
 
 public class PostMediaRepository : GenericRepository<PostMediaModel>
 {
-    public PostMediaRepository(AppDbContext context, IUserContext userContext)
+    public PostMediaRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<PagedResult<PostMediaResponse>> FilterAsync(

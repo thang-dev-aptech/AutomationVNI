@@ -28,7 +28,7 @@ public sealed record ImportResult(int Added, int Updated, int Skipped, List<stri
 /// CỐ Ý KHÔNG mang theo: LastRunAt, ConsecutiveFailures, LastError, ShortCode. Đó là trạng thái
 /// của MÁY CŨ. Mang sang thì máy mới tưởng vừa cào xong và ngồi im tới mốc sau.
 /// </summary>
-public class CrawlSourcePortability(AppDbContext context, ILogger<CrawlSourcePortability> logger)
+public class CrawlSourcePortability(IAppDbContext context, ILogger<CrawlSourcePortability> logger)
 {
     public async Task<List<PortableSource>> ExportAsync(CancellationToken ct = default)
         => await context.Set<CrawlSourceModel>()

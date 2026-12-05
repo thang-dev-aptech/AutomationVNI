@@ -28,10 +28,11 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Backend.Data;
 
-public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>
+public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>, IAppDbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
@@ -45,7 +46,12 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     /// Hàm SQLite <c>vi_lower</c> — lowercase Unicode (vi-VN). Dùng trong LINQ; không gọi trực tiếp.
     /// </summary>
     public static string ViLower(string? value)
-        => throw new NotSupportedException("ViLower chỉ dùng trong LINQ dịch sang SQL (vi_lower).");
+        => VietnameseDbFunctions.ViLower(value);
+
+    public Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
+        => Database.BeginTransactionAsync(cancellationToken);
+
+    public void ClearChangeTracker() => ChangeTracker.Clear();
 
     public DbSet<CategoryModel> Categories => Set<CategoryModel>();
     public DbSet<SocialChannelModel> SocialChannels => Set<SocialChannelModel>();
@@ -129,6 +135,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         modelBuilder.ApplyConfiguration(new CrmQuickReplyConfiguration());
 
         modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(ViLower), [typeof(string)])!)
+            .HasName("vi_lower");
+        modelBuilder.HasDbFunction(typeof(VietnameseDbFunctions).GetMethod(nameof(VietnameseDbFunctions.ViLower), [typeof(string)])!)
             .HasName("vi_lower");
 
         modelBuilder.Entity<CategoryModel>(e =>
@@ -1085,11 +1093,7 @@ public static class SqliteVietnameseCollation
         {
             if (Registered.TryGetValue(connection, out _)) return;
             connection.CreateCollation(PageOrdering.VietnameseCollation, Compare);
-            connection.CreateFunction(
-                "vi_lower",
-                (string? value) => string.IsNullOrEmpty(value)
-                    ? string.Empty
-                    : value.ToLower(VietnameseCulture));
+            connection.CreateFunction<string?, string>("vi_lower", VietnameseDbFunctions.Lower);
             Registered.Add(connection, new object());
         }
     }
@@ -1099,7 +1103,7 @@ public static class SqliteVietnameseCollation
 
     /// <summary>Lowercase Unicode phía CLR (cùng quy tắc với hàm SQLite vi_lower).</summary>
     public static string Lower(string? value)
-        => string.IsNullOrEmpty(value) ? string.Empty : value.ToLower(VietnameseCulture);
+        => VietnameseDbFunctions.Lower(value);
 }
 
 public class ApplicationUser : IdentityUser<Guid> { }

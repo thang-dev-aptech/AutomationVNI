@@ -1,17 +1,13 @@
-using Backend.Data;
 using Backend.Modules.Crm.Assignment.Application;
-using Backend.Modules.Crm.Assignment.Infrastructure;
-using Backend.Modules.Users;
 using Backend.Shared.Repositories;
 
 namespace Backend.Modules.Crm.Assignment;
 
 public class CrmAutoAssignService(
-    AppDbContext db,
-    UsersService usersService,
+    IAutoAssignStore store,
     IUserContext userContext)
 {
-    private AutoAssignUseCases UseCases => new(new EfAutoAssignStore(db, usersService), userContext.GetCurrentUserName);
+    private AutoAssignUseCases UseCases => new(store, userContext.GetCurrentUserName);
 
     public Task<CrmAutoAssignSettingsResponse> GetSettingsAsync(CancellationToken ct = default)
         => UseCases.GetSettingsAsync(ct);

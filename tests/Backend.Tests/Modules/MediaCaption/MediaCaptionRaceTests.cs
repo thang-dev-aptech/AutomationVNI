@@ -55,6 +55,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
 
         var services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
+            .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
             .AddScoped(sp => new MediaCaptionJobService(
                 sp.GetRequiredService<AppDbContext>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
@@ -92,6 +93,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
             await new MediaCaptionJobService(jobDb, new MediaFolderRepository(jobDb, new StubUserContext())).CreateAsync(folderId);
         var services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
+            .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
             .AddScoped(sp => new MediaCaptionJobService(
                 sp.GetRequiredService<AppDbContext>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
@@ -289,6 +291,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
 
     private IServiceScopeFactory CreateScopeFactory(HttpMessageHandler handler) => new ServiceCollection()
         .AddScoped(_ => new AppDbContext(_dbOptions))
+        .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
         .AddScoped(sp => new MediaCaptionJobService(
             sp.GetRequiredService<AppDbContext>(),
             new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))

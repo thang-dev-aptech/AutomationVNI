@@ -23,7 +23,7 @@ public sealed record FanpageResult(Guid BatchId, int Created, List<string> Chann
 /// góc riêng từng page → lên lịch hoặc đăng ngay.
 /// </summary>
 public class NewsFanpageService(
-    AppDbContext context,
+    IAppDbContext context,
     NewsSiteRepository repository,
     PostRepository postRepository,
     PageContextRepository pageContextRepository,

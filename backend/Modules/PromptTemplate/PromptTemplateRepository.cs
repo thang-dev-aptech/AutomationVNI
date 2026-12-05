@@ -8,7 +8,7 @@ namespace Backend.Modules.PromptTemplate;
 
 public class PromptTemplateRepository : GenericRepository<PromptTemplateModel>
 {
-    public PromptTemplateRepository(AppDbContext context, IUserContext userContext)
+    public PromptTemplateRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     public async Task<PagedResult<PromptTemplateResponse>> FilterAsync(

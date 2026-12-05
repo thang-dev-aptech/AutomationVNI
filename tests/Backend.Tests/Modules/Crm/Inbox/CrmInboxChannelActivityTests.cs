@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
@@ -51,15 +52,16 @@ public sealed class CrmInboxChannelActivityTests : IAsyncLifetime
                 .ConfigureServices(services =>
                 {
                     services.AddScoped(_ => new AppDbContext(_options));
+                    services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddIdentityCore<ApplicationUser>().AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
-                    services.AddScoped<CrmAutoAssignService>();
+                    services.AddCrmAutoAssign();
                     services.AddScoped<CrmTagService>();
-                    services.AddScoped<CrmCustomerService>();
+                    services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmInboxService>();
+                    services.AddCrmInbox();
                     services.AddScoped<SocialCommentService>();
                     services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();

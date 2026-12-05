@@ -1,9 +1,15 @@
 using Backend.Modules.Crm.Assignment;
+using Backend.Modules.Crm.Assignment.Application;
+using Backend.Modules.Crm.Assignment.Infrastructure;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
+using Backend.Modules.Crm.Customers.Infrastructure;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Inbox.Application;
+using Backend.Modules.Crm.Inbox.Infrastructure;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
@@ -13,6 +19,9 @@ using Backend.Modules.Crm.QuickReplies.Infrastructure;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
+using Backend.Modules.PageMessage;
+using Backend.Modules.SocialComment;
+using Backend.Shared.Repositories;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -57,10 +66,10 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddCrmMessagingAdapters();
-        services.AddScoped<CrmAutoAssignService>();
+        services.AddCrmAutoAssign();
         services.AddScoped<CrmTagService>();
-        services.AddScoped<CrmInboxService>();
-        services.AddScoped<CrmCustomerService>();
+        services.AddCrmInbox();
+        services.AddCrmCustomers();
         services.AddScoped<CrmCustomerCareService>();
         services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
         services.AddScoped<CrmReminderService>();
@@ -76,6 +85,33 @@ public static class CrmModuleRegistration
         services.Configure<CrmMockMessagingOptions>(configuration.GetSection("CrmMockMessaging"));
         services.AddCrmMockMessagingCore();
         services.AddHostedService<CrmMockMessagingWorker>();
+        return services;
+    }
+
+    public static IServiceCollection AddCrmAutoAssign(this IServiceCollection services)
+    {
+        services.AddScoped<IAutoAssignStore, EfAutoAssignStore>();
+        services.AddScoped<CrmAutoAssignService>();
+        return services;
+    }
+
+    public static IServiceCollection AddCrmCustomers(this IServiceCollection services)
+    {
+        services.AddScoped<ICustomerIdentityStore, EfCustomerIdentityStore>();
+        services.AddScoped<CrmCustomerService>();
+        return services;
+    }
+
+    public static IServiceCollection AddCrmInbox(this IServiceCollection services)
+    {
+        services.AddScoped<ICrmInboxQueries, EfCrmInboxQueries>();
+        services.AddScoped<ISocialCommentThreadReader>(sp => sp.GetRequiredService<SocialCommentService>());
+        services.AddScoped(sp => new CrmInboxService(
+            sp.GetRequiredService<ICrmInboxQueries>(),
+            sp.GetRequiredService<PageMessageService>(),
+            sp.GetRequiredService<ISocialCommentThreadReader>(),
+            sp.GetRequiredService<IUserContext>(),
+            sp.GetService<IInboxSourceRegistry>()));
         return services;
     }
 }

@@ -226,6 +226,7 @@ public sealed class AiImageFolderTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => NewDb());
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<AiImageFolderService>();
         services.AddLogging();
         var provider = services.BuildServiceProvider();
@@ -412,6 +413,7 @@ public sealed class AiImageFolderTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => NewDb());
+        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 }

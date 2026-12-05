@@ -19,7 +19,7 @@ public class ShortLinkOptions
 }
 
 public class ShortLinkService(
-    AppDbContext context,
+    IAppDbContext context,
     IOptions<ShortLinkOptions> options,
     ILogger<ShortLinkService> logger)
 {

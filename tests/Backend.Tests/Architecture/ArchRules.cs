@@ -130,7 +130,7 @@ public static class ArchRules
     private static bool IsSameOrChildNamespace(string namespaceName, string parent)
         => namespaceName == parent || namespaceName.StartsWith(parent + ".", StringComparison.Ordinal);
 
-    private static ModuleDefinition ReadModule(Assembly assembly)
+    internal static ModuleDefinition ReadModule(Assembly assembly)
     {
         var resolver = new DefaultAssemblyResolver();
         foreach (var directory in new[]

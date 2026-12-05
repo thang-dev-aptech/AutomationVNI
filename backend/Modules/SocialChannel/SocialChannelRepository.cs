@@ -9,7 +9,7 @@ namespace Backend.Modules.SocialChannel;
 
 public class SocialChannelRepository : GenericRepository<SocialChannelModel>
 {
-    public SocialChannelRepository(AppDbContext context, IUserContext userContext)
+    public SocialChannelRepository(IAppDbContext context, IUserContext userContext)
         : base(context, userContext) { }
 
     /// <summary>
