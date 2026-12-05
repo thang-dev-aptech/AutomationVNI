@@ -8,6 +8,7 @@ using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -214,6 +215,7 @@ public sealed class CrmMockMessagingHttpContractTests : IAsyncLifetime
                     services.AddScoped<CrmAutoAssignService>();
                     services.AddScoped<CrmCustomerService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();
                     services.AddSingleton(Options.Create(new CrmMockMessagingOptions
                     {

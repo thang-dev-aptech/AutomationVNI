@@ -9,6 +9,7 @@ using Backend.Modules.ApiLog;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;
@@ -94,6 +95,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddScoped<SocialCommentService>();

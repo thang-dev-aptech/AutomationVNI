@@ -10,6 +10,7 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Audit;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Reminders;
@@ -109,6 +110,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
+                    services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();
                     // Kênh seed không gắn kết nối Meta → mock áp dụng; tắt tự trả lời để không có việc nền.
                     services.AddSingleton(Options.Create(new CrmMockMessagingOptions { Enabled = true, AutoReply = false }));
