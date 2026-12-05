@@ -14,6 +14,7 @@ import ScheduledMessageList from './ScheduledMessageList'
 import ActionMenu from '../../../shared/components/ActionMenu'
 import { whiteTextBackground } from '../../../shared/utils/color'
 import SearchableSelect from '../../../shared/components/SearchableSelect'
+import QuickReplyInput from './QuickReplyInput'
 import { canReplyTo, conversationKey } from './inboxDetailHelpers'
 
 function useNarrowInbox() {
@@ -857,9 +858,7 @@ const InboxDetailBody = ({
               className={`crm-chat-input-box${narrow ? ' crm-chat-input-box--compact' : ''}`}
               data-testid="reply-form"
             >
-              <input
-                type="text"
-                className="crm-chat-input"
+              <QuickReplyInput
                 placeholder={
                   isMessage
                     ? isWindowClosed
@@ -872,9 +871,13 @@ const InboxDetailBody = ({
                       : 'Nhập câu trả lời bình luận Facebook...'
                 }
                 value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
+                onChange={setReplyText}
                 disabled={!canSend || sending}
-                data-testid="reply-input"
+                variables={{
+                  customerName: conv?.participantName || thread?.authorName || item.displayName,
+                  employeeName: auth.user?.displayName || auth.user?.userName,
+                  channelName: conv?.channelName || thread?.channelName || item.channelName,
+                }}
               />
               <div className={narrow ? 'crm-reply-toolbar' : 'crm-reply-toolbar crm-reply-toolbar--inline'}>
                 {canSuggestAi && (

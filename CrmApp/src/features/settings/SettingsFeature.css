@@ -45,6 +45,60 @@
   border-radius: var(--crm-radius-lg);
   border: 1px solid var(--crm-border);
   padding: 24px;
+  min-width: 0;
+}
+
+.crm-quick-reply-settings-header,
+.crm-quick-reply-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.crm-quick-reply-settings-header {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+
+.crm-quick-reply-settings-header h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.crm-quick-reply-form,
+.crm-quick-reply-settings-list li {
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  padding: 12px;
+}
+
+.crm-quick-reply-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.crm-quick-reply-form label {
+  display: grid;
+  gap: 4px;
+}
+
+.crm-quick-reply-settings-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+}
+
+.crm-quick-reply-settings-list summary {
+  cursor: pointer;
+  margin-top: 6px;
+}
+
+.crm-quick-reply-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 768px) {

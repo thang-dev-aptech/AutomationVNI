@@ -6,6 +6,7 @@ using Backend.Modules.ChannelGroup;
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.QuickReplies.Infrastructure;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.GoogleDrive;
@@ -125,6 +126,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.ApplyConfiguration(new CrmQuickReplyConfiguration());
 
         modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(ViLower), [typeof(string)])!)
             .HasName("vi_lower");

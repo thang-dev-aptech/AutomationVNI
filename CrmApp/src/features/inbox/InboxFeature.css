@@ -223,6 +223,83 @@
   display: contents;
 }
 
+.crm-quick-reply-input {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.crm-quick-reply-input .crm-chat-input {
+  box-sizing: border-box;
+  min-width: 0;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.crm-chat-input-box--compact .crm-quick-reply-input .crm-chat-input {
+  flex: 1 1 0;
+}
+
+.crm-quick-reply-toggle {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-surface-subtle);
+  color: var(--crm-text);
+  cursor: pointer;
+}
+
+.crm-quick-reply-toggle:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.crm-quick-reply-picker {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  bottom: calc(100% + 6px);
+  max-height: min(240px, 35dvh);
+  overflow-y: auto;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-surface);
+  box-shadow: var(--crm-shadow-md);
+}
+
+.crm-quick-reply-picker ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+}
+
+.crm-quick-reply-picker p {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.crm-quick-reply-picker button {
+  width: 100%;
+  padding: 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: var(--crm-radius-sm);
+  background: transparent;
+  color: var(--crm-text);
+  cursor: pointer;
+}
+
+.crm-quick-reply-picker button:is(:hover, [aria-selected="true"]) {
+  background: var(--crm-primary-light);
+  color: var(--crm-primary);
+}
+
 .crm-reply-toolbar .crm-btn-accent,
 .crm-chat-actions .crm-action-menu-trigger {
   min-height: 44px;
@@ -475,7 +552,6 @@
   }
 
   .crm-chat-actions,
-  .crm-chat-input-box,
   .crm-reply-toolbar {
     max-width: 100%;
     min-width: 0;

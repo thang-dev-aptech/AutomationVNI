@@ -4,6 +4,7 @@ import Badge from '../../shared/components/Badge'
 import Icon from '../../shared/components/Icon'
 import TagsSettings from './components/TagsSettings'
 import AutoAssignSettings from './components/AutoAssignSettings'
+import QuickReplySettings from './components/QuickReplySettings'
 import './SettingsFeature.css'
 
 export const SettingsFeature = () => {
@@ -49,6 +50,14 @@ export const SettingsFeature = () => {
             data-testid="tab-routing"
           >
             Phân chia tự động {!canManage && <Icon name="lock" size={14} />}
+          </button>
+
+          <button
+            type="button"
+            className={`crm-settings-tab ${activeTab === 'quick-replies' ? 'active' : ''}`}
+            onClick={() => setActiveTab('quick-replies')}
+          >
+            Tin nhắn nhanh
           </button>
         </div>
 
@@ -101,6 +110,8 @@ export const SettingsFeature = () => {
               <AutoAssignSettings canManage={canManage} />
             </div>
           )}
+
+          {activeTab === 'quick-replies' && <QuickReplySettings canManage={canManage} />}
         </div>
       </div>
     </div>
