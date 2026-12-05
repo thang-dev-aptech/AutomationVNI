@@ -1,4 +1,5 @@
 import React, { useRef } from 'react'
+import InboxPlatformRail from './InboxPlatformRail'
 import PlatformLogo from './PlatformLogo'
 
 /**
@@ -21,6 +22,12 @@ export const InboxSourceTabs = ({
   counts = {},
 }) => {
   const tabsRef = useRef([])
+  if (variant === 'rail') {
+    return (
+      <InboxPlatformRail sources={sources} selected={selectedSource} onSelect={onSelectSource} />
+    )
+  }
+
   if (variant === 'kind') {
     return (
       <div

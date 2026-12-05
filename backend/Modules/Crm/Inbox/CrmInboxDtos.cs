@@ -42,6 +42,14 @@ public class CrmInboxSourceResponse
     public int Unread { get; set; }
 }
 
+public sealed record CrmInboxChannelActivityResponse(
+    Guid SocialChannelId,
+    string Name,
+    string? AvatarUrl,
+    SocialPlatform Platform,
+    int UnreadConversations,
+    DateTime LastMessageAt);
+
 public class CrmInboxListItemResponse
 {
     public CrmInboxItemKind Kind { get; set; }

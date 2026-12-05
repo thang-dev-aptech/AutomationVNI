@@ -161,5 +161,10 @@ export const inboxApi = {
     const res = await crmApi.get('/CrmInbox/sources')
     return res.data?.data || res.data || []
   },
+
+  getChannelActivity: async (source) => {
+    const res = await crmApi.get('/CrmInbox/channel-activity', { params: { source } })
+    return res.data?.data || res.data
+  },
 }
 

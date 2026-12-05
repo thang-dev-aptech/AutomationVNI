@@ -23,6 +23,11 @@ public class CrmInboxController(CrmInboxService service) : ControllerBase
     public async Task<IActionResult> Sources(CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.GetSourcesAsync(ct)));
 
+    [HttpGet("channel-activity")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    public async Task<IActionResult> ChannelActivity([FromQuery] string? source, CancellationToken ct)
+        => Ok(ApiResponse.Ok(await service.GetChannelActivityAsync(source, ct)));
+
     [HttpGet("message/{id:guid}")]
     [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
     public async Task<IActionResult> GetMessage(Guid id, CancellationToken ct)

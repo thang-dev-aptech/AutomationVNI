@@ -281,7 +281,9 @@
 }
 
 .crm-inbox-list-pane {
-  display: flex;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 412px;
   min-height: 0;
   height: 100%;
@@ -289,11 +291,12 @@
 }
 
 .crm-inbox-list-pane > .crm-inbox-sidebar {
-  flex: 1 1 340px;
-  min-width: 320px;
+  grid-area: 2 / 2;
+  min-width: 0;
 }
 
 .crm-platform-rail {
+  grid-area: 1 / 1 / 3;
   width: 72px;
   flex: 0 0 72px;
   display: flex;
@@ -354,6 +357,134 @@
   line-height: 16px;
 }
 
+.crm-channel-bubbles {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 4px;
+  border-right: 1px solid var(--crm-border);
+  border-bottom: 1px solid var(--crm-border);
+  background: var(--crm-surface);
+}
+
+.crm-channel-bubbles__row {
+  display: flex;
+  flex: 1;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px 2px;
+  scroll-snap-type: x proximity;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .crm-channel-bubbles__row {
+    scroll-behavior: smooth;
+  }
+}
+
+.crm-channel-bubbles__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  flex: 0 0 70px;
+  min-width: 0;
+  padding: 6px 2px 3px;
+  border: 0;
+  border-radius: var(--crm-radius-md, 8px);
+  background: transparent;
+  color: var(--crm-text-secondary);
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+
+.crm-channel-bubbles__item:hover,
+.crm-channel-bubbles__item[aria-pressed="true"] {
+  background: var(--crm-primary-light);
+  color: var(--crm-primary-text);
+}
+
+.crm-channel-bubbles__portrait {
+  position: relative;
+}
+
+.crm-channel-bubbles__avatar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--crm-surface-subtle);
+  color: var(--crm-primary-text);
+  font-weight: 700;
+  object-fit: cover;
+}
+
+.crm-channel-bubbles__item[aria-pressed="true"] .crm-channel-bubbles__avatar {
+  box-shadow: 0 0 0 2px var(--crm-primary);
+}
+
+.crm-channel-bubbles__logo {
+  position: absolute;
+  right: -3px;
+  bottom: -1px;
+  width: 16px;
+  height: 16px;
+  padding: 1px;
+  border-radius: 50%;
+  background: var(--crm-surface);
+}
+
+.crm-channel-bubbles__badge {
+  position: absolute;
+  right: -10px;
+  top: -4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--crm-accent-text);
+  color: var(--crm-text-inverse);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.crm-channel-bubbles__name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-channel-bubbles__arrow {
+  display: grid;
+  flex: 0 0 24px;
+  min-height: 32px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--crm-radius-md, 8px);
+  background: transparent;
+  color: var(--crm-text-muted);
+  cursor: pointer;
+}
+
+.crm-channel-bubbles__arrow:hover:not([aria-disabled="true"]) {
+  background: var(--crm-surface-hover);
+}
+
+.crm-channel-bubbles__arrow[aria-disabled="true"] {
+  opacity: .35;
+  cursor: default;
+}
+
 /* Ô tìm một hàng, nút nhanh hàng dưới: cột danh sách ~340px không chứa đủ cả hai trên một hàng. */
 .crm-inbox-search-line {
   display: flex;
@@ -406,15 +537,25 @@
   }
 
   .crm-inbox-list-pane {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     min-width: 0;
   }
 
   .crm-inbox-list-pane > .crm-inbox-sidebar {
-    min-width: 0;
+    grid-area: 3 / 1;
+  }
+
+  .crm-channel-bubbles {
+    grid-area: 2 / 1;
+  }
+
+  .crm-channel-bubbles__arrow {
+    display: none;
   }
 
   .crm-platform-rail--row {
+    grid-area: 1 / 1;
     width: 100%;
     flex: 0 0 auto;
     flex-direction: row;
@@ -488,6 +629,7 @@
   }
 
   .crm-inbox-grid.crm-inbox-mobile-detail .crm-inbox-sidebar,
+  .crm-inbox-grid.crm-inbox-mobile-detail .crm-channel-bubbles,
   .crm-inbox-grid.crm-inbox-mobile-detail .crm-platform-rail {
     display: none !important;
   }

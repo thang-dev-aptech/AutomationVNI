@@ -84,6 +84,42 @@ internal sealed class EfCrmInboxQueries(
         return unread;
     }
 
+    public async Task<IReadOnlyList<CrmInboxChannelActivityResponse>> GetChannelActivityAsync(
+        InboxSource? source, CancellationToken ct)
+    {
+        var request = new CrmInboxFilterRequest();
+        var includeMessages = source?.IncludesMessages ?? true;
+        var includeComments = source?.IncludesComments ?? true;
+        IQueryable<InboxKeyRow>? keys = includeMessages ? MessageKeysQuery(request, null, null, source) : null;
+        if (includeComments)
+        {
+            var commentKeys = CommentKeysQuery(request, null, null, source);
+            keys = keys is null ? commentKeys : keys.Concat(commentKeys);
+        }
+        if (keys is null) return [];
+
+        var activity = keys.GroupBy(x => x.SocialChannelId)
+            .Select(group => new { ChannelId = group.Key, LastMessageAt = group.Max(x => x.SortAt) });
+        var unreadRequest = new CrmInboxFilterRequest { UnreadOnly = true };
+        var unreadMessages = MessageRootsQuery(unreadRequest, null, null, source);
+        var unreadComments = CommentRootsQuery(unreadRequest, null, null, source);
+
+        // SocialChannel chưa lưu avatar riêng. Trả null để giao diện dùng chữ cái đầu.
+        return await (
+            from channel in db.SocialChannels.AsNoTracking()
+            where !channel.IsDeleted && channel.IsActive
+            join row in activity on channel.Id equals row.ChannelId
+            orderby row.LastMessageAt descending, channel.Id
+            select new CrmInboxChannelActivityResponse(
+                channel.Id,
+                channel.PageName,
+                null,
+                channel.Platform,
+                (includeMessages ? unreadMessages.Count(x => x.SocialChannelId == channel.Id) : 0)
+                + (includeComments ? unreadComments.Count(x => x.SocialChannelId == channel.Id) : 0),
+                row.LastMessageAt)).ToListAsync(ct);
+    }
+
     /// <summary>
     /// Hồ sơ khách panel phải. Chỉ đọc; khớp identity chính xác (Platform, SocialChannelId, ExternalId).
     /// Không gọi EnsureLinked / SaveChanges.
@@ -376,6 +412,7 @@ internal sealed class EfCrmInboxQueries(
             {
                 Kind = (int)CrmInboxItemKind.Message,
                 Id = x.Id,
+                SocialChannelId = x.SocialChannelId,
                 SortAt = x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.UpdatedAt ?? x.CreatedAt
             });
     }
@@ -469,6 +506,7 @@ internal sealed class EfCrmInboxQueries(
             {
                 Kind = (int)CrmInboxItemKind.Comment,
                 Id = root.Id,
+                SocialChannelId = root.SocialChannelId,
                 SortAt = db.SocialComments
                     .Where(c =>
                         !c.IsDeleted
@@ -747,6 +785,7 @@ internal sealed class EfCrmInboxQueries(
     {
         public int Kind { get; set; }
         public Guid Id { get; set; }
+        public Guid SocialChannelId { get; set; }
         public DateTime SortAt { get; set; }
     }
 }

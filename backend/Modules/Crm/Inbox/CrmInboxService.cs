@@ -69,6 +69,10 @@ public class CrmInboxService(
         return result;
     }
 
+    public Task<IReadOnlyList<CrmInboxChannelActivityResponse>> GetChannelActivityAsync(
+        string? source, CancellationToken ct = default)
+        => Queries.GetChannelActivityAsync(CrmInboxQueries.ResolveSource(source, _sources), ct);
+
     public async Task<CrmInboxMessageDetailResponse?> GetMessageAsync(
         Guid id, CancellationToken ct = default)
     {
