@@ -1,3 +1,5 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -24,6 +26,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -85,12 +88,15 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
-                    services.AddScoped<MediaFolderRepository>();
-                    services.AddScoped<MediaAssetRepository>();
+                    services.AddGoogleDriveAdapters();
+                    services.AddMediaFoldersForTests();
+                    services.AddMediaCaptionStore();
+                    services.AddMediaAssetsForTests();
                     services.AddSingleton<IFileStorageService, NoopFileStorageService>();
                     services.AddSingleton(Options.Create(new AiProvidersOptions()));
                     services.AddSingleton(_ => new HttpClient());
                     services.AddScoped<MediaIntelligenceService>();
+                    services.AddMediaVisionForTests();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

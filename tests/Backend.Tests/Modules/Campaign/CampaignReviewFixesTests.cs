@@ -341,7 +341,9 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
             Assert.DoesNotContain(posts, p => p.UserId == Guid.Empty);
 
             // Calendar AuthorName + filter Authors
-            var postRepo = new PostRepository(db, new StubUserContext(AuthorA, "author-a"));
+            var user = new StubUserContext(AuthorA, "author-a");
+            var folders = MediaFolderTestWiring.Create(db, user);
+            var postRepo = new PostRepository(db, user, folders);
             var from = _clock.GetUtcNow().UtcDateTime.Date;
             var to = from.AddDays(10);
             var calendar = await postRepo.GetCalendarAsync(new PostCalendarRequest

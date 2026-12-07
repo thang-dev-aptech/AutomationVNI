@@ -1,3 +1,7 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Backend.Modules.GoogleDrive.Api;
+using Backend.Modules.GoogleDrive.Application;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -6,7 +10,6 @@ using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaFolder;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
@@ -23,6 +26,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.GoogleDrive;
 
@@ -188,7 +192,7 @@ public class GoogleDriveControllerTests
         await CreateRepository(db).SetEnabledAsync(enabled, userName);
     }
 
-    private static GoogleDriveRepository CreateRepository(AppDbContext db) => new(db, new StubUserContext());
+    private static GoogleDriveRepository CreateRepository(AppDbContext db) => new(new EfGoogleDriveStore(db), new StubUserContext());
 
     private static IHost CreateApiHost(DbContextOptions<AppDbContext> dbOptions) =>
         new HostBuilder()
@@ -202,14 +206,13 @@ public class GoogleDriveControllerTests
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
-                    services.AddScoped<GoogleDriveRepository>();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddGoogleDrive(new ConfigurationBuilder().Build());
+                    services.AddMediaFoldersForTests();
                     services.AddSingleton<IFileStorageService>(new NoopFileStorageService());
-                    services.AddScoped<MediaAssetRepository>();
+                    services.AddMediaAssetsForTests();
                     services.AddSingleton<IGoogleDriveClient>(new NotConfiguredGoogleDriveClient());
                     services.AddSingleton<IOptions<GoogleDriveOptions>>(Options.Create(new GoogleDriveOptions()));
                     services.AddSingleton<IOptions<FileStorageOptions>>(Options.Create(new FileStorageOptions()));
-                    services.AddScoped<GoogleDriveSyncService>();
                     services.AddLogging();
                     services.AddAuthentication(GoogleDriveTestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, GoogleDriveTestAuthHandler>(

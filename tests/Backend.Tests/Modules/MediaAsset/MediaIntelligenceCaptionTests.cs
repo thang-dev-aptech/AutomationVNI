@@ -1,6 +1,8 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.GoogleDrive.Application;
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
-using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
@@ -9,6 +11,7 @@ using Backend.Tests.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -34,9 +37,9 @@ public class MediaIntelligenceCaptionTests : IDisposable
     private (MediaIntelligenceService Service, AppDbContext Db) CreateService(ScriptedChatHandler handler)
     {
         var db = new AppDbContext(_options);
-        var service = new MediaIntelligenceService(
+        var service = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance);
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
         return (service, db);
     }
 
@@ -321,7 +324,9 @@ public class MediaIntelligenceCaptionTests : IDisposable
     {
         var id = await SeedAssetAsync(caption: "cũ");
         await using var db = new AppDbContext(_options);
-        var repo = new MediaAssetRepository(db, new FixedUserContext(), new InMemoryImageStorage());
+        var user = new FixedUserContext();
+        var folders = MediaFolderTestWiring.Create(db, user);
+        var repo = MediaAssetTestWiring.CreateAssets(db, user, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { Caption = "Dòng 1\nDòng 2" });
 
@@ -338,7 +343,9 @@ public class MediaIntelligenceCaptionTests : IDisposable
     {
         var id = await SeedAssetAsync(caption: "giữ nguyên");
         await using var db = new AppDbContext(_options);
-        var repo = new MediaAssetRepository(db, new FixedUserContext(), new InMemoryImageStorage());
+        var user = new FixedUserContext();
+        var folders = MediaFolderTestWiring.Create(db, user);
+        var repo = MediaAssetTestWiring.CreateAssets(db, user, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { AltText = "alt mới" });
 

@@ -3,7 +3,7 @@ using Backend.Modules.Category;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
-using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PromptTemplate;
@@ -18,13 +18,6 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
 {
     private readonly MediaFolderRepository _mediaFolders;
     private readonly ChannelGroupRepository _channelGroups;
-
-    public PostRepository(IAppDbContext context, IUserContext userContext)
-        : this(
-            context,
-            userContext,
-            new MediaFolderRepository(context, userContext),
-            new ChannelGroupRepository(context, userContext)) { }
 
     public PostRepository(
         IAppDbContext context,

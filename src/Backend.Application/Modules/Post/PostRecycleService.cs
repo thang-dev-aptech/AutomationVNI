@@ -1,5 +1,5 @@
 using Backend.Data;
-using Backend.Modules.MediaEmbedding;
+using Backend.Modules.MediaEmbedding.Application;
 using Backend.Modules.Post.Enums;
 using Backend.Shared.Repositories;
 using Microsoft.EntityFrameworkCore;

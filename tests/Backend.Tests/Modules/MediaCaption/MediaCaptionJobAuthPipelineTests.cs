@@ -1,3 +1,8 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaCaption.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Backend.Modules.MediaCaption.Api;
+using Backend.Modules.MediaCaption.Application;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -60,8 +65,10 @@ public sealed class MediaCaptionJobAuthPipelineTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
-                    services.AddScoped<MediaFolderRepository>();
-                    services.AddScoped<MediaCaptionJobService>();
+                    services.AddGoogleDriveAdapters();
+                    services.AddMediaFoldersForTests();
+                    services.AddMediaCaption(new ConfigurationBuilder().Build());
+                    services.PostConfigure<MediaCaptionWorkerOptions>(worker => worker.Enabled = false);
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

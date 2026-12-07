@@ -1,4 +1,5 @@
-using Backend.Modules.GoogleDrive;
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.GoogleDrive.Application;
 using Microsoft.Extensions.Options;
 using Xunit;
 

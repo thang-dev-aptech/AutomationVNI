@@ -19,6 +19,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.GenerationJob;
 
@@ -220,8 +221,8 @@ public class GenerationJobChungChiGalleryTests : IDisposable
 
     private GenerationJobPipelineService CreatePipeline()
     {
-        var folders = new MediaFolderRepository(_db, _userContext);
-        var postMedia = new PostMediaRepository(_db, _userContext);
+        var folders = MediaFolderTestWiring.Create(_db, _userContext);
+        var postMedia = MediaAssetTestWiring.CreatePostMedia(_db, _userContext);
         return new GenerationJobPipelineService(
             _db,
             null!,

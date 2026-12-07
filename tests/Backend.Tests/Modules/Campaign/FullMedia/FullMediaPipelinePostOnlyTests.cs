@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Data;
 using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
@@ -345,7 +346,8 @@ public sealed class FullMediaPipelinePostOnlyTests : IAsyncLifetime
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
-        services.AddScoped<MediaFolderRepository>();
+        services.AddGoogleDriveAdapters();
+        services.AddMediaFoldersForTests();
         services.AddScoped<IUserContext, StubUserContext>();
         services.AddSingleton<IMediaVisionDescriber>(vision);
         services.AddSingleton<IPageFitScorer>(scorer);

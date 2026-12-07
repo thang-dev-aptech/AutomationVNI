@@ -21,6 +21,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.GenerationJob;
 
@@ -326,15 +327,16 @@ public sealed class AiImageFolderTests : IDisposable
         AppDbContext db, IFileStorageService storage, AiImageFolderService? folders = null)
     {
         var user = new TestUserContext();
+        var folderRepository = MediaFolderTestWiring.Create(db, user);
         return new GenerationJobPipelineService(
             db,
-            new PostRepository(db, user),
+            new PostRepository(db, user, folderRepository),
             new GenerationJobRepository(db, user),
-            new MediaAssetRepository(db, user, storage),
+            MediaAssetTestWiring.CreateAssets(db, user, storage),
             null!,
-            new PostMediaRepository(db, user),
+            MediaAssetTestWiring.CreatePostMedia(db, user),
             new PageContextRepository(db, user),
-            new MediaFolderRepository(db, user),
+            folderRepository,
             new PromptTemplateRepository(db, user),
             storage,
             null!,

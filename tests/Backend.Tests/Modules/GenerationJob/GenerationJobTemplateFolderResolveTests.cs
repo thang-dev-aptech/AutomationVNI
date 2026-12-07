@@ -131,7 +131,7 @@ public class GenerationJobTemplateFolderResolveTests : IDisposable
 
     private GenerationJobPipelineService CreatePipeline()
     {
-        var folders = new MediaFolderRepository(_db, _userContext);
+        var folders = MediaFolderTestWiring.Create(_db, _userContext);
         return new GenerationJobPipelineService(
             _db,
             null!,

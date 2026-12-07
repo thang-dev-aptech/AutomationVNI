@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
+using Backend.Modules.MediaAsset.Application;
 using Backend.Shared.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;

@@ -1,3 +1,5 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +14,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -102,19 +105,17 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
         // Storage trả ngay; AI treo tới khi hết timeout per-call, lúc đó deadline đọc ảnh đã hết từ lâu.
         // Lỗi phải là AI timeout (TaskCanceledException bọc TimeoutException), không phải storage timeout.
         var id = (await SeedAssetsAsync(("ok.png", "old-tags", "old-alt", "old-description")))[0];
-        var service = new MediaIntelligenceService(
+        var db = new AppDbContext(_options);
+        var service = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(new HangingChatHandler()) { Timeout = MediaIntelligenceService.HttpClientTimeout },
-            new AppDbContext(_options),
+            db,
             new InMemoryImageStorage(),
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
-        {
-            Timeouts = MediaAiTimeouts.Default with
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), MediaAiTimeouts.Default with
             {
                 StorageReadTimeout = TimeSpan.FromMilliseconds(50),
                 ImageAnalysisRequest = TimeSpan.FromMilliseconds(300)
-            }
-        };
+            });
 
         var exception = await Assert.ThrowsAsync<TaskCanceledException>(() => service.AnalyzeAndSaveAsync(id));
 
@@ -133,15 +134,13 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
     {
         // Đường caption chỉ bị giới hạn bởi deadline của caption, không phải StorageReadTimeout của đường phân tích.
         var id = (await SeedAssetsAsync(("slow.png", null, null, null)))[0];
-        var service = new MediaIntelligenceService(
+        var db = new AppDbContext(_options);
+        var service = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(new ImmediateChatHandler(CaptionAi.Json("Bài thử"))),
-            new AppDbContext(_options),
+            db,
             new SlowStorage(TimeSpan.FromMilliseconds(300), "slow.png"),
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
-        {
-            Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = TimeSpan.FromMilliseconds(50) }
-        };
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), MediaAiTimeouts.Default with { StorageReadTimeout = TimeSpan.FromMilliseconds(50) });
 
         var saved = await service.GenerateCaptionAsync(id);
 
@@ -151,15 +150,13 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
     private MediaIntelligenceService Create(IFileStorageService storage, TimeSpan timeout)
     {
         var handler = new ImmediateChatHandler(AnalysisJson);
-        var service = new MediaIntelligenceService(
+        var db = new AppDbContext(_options);
+        var service = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(handler) { Timeout = MediaIntelligenceService.HttpClientTimeout },
-            new AppDbContext(_options),
+            db,
             storage,
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
-        {
-            Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = timeout }
-        };
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), MediaAiTimeouts.Default with { StorageReadTimeout = timeout });
         return service;
     }
 

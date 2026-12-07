@@ -1,23 +1,25 @@
+using Backend.Modules.SocialChannel.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ChannelRepository = Backend.Modules.SocialChannel.Application.SocialChannelRepository;
 
 namespace Backend.Modules.SocialChannel;
 
 [ApiController]
 [Route("api/[controller]")]
 public class SocialChannelController
-    : BaseController<SocialChannelModel, SocialChannelRepository,
+    : BaseController<SocialChannelModel, ChannelRepository,
         CreateSocialChannelRequest, UpdateSocialChannelRequest,
         SocialChannelFilterRequest, SocialChannelResponse>
 {
-    private readonly SocialChannelRepository _repo;
+    private readonly ChannelRepository _repo;
 
-    public SocialChannelController(SocialChannelRepository repository) : base(repository)
+    public SocialChannelController(ChannelRepository repository) : base(repository)
         => _repo = repository;
 
     protected override string EntityLabel => "kênh mạng xã hội";
-    protected override SocialChannelResponse ToResponse(SocialChannelModel e) => SocialChannelRepository.ToResponse(e);
+    protected override SocialChannelResponse ToResponse(SocialChannelModel e) => ChannelRepository.ToResponse(e);
 
     protected override async Task<SocialChannelModel> CreateEntityAsync(CreateSocialChannelRequest request, CancellationToken ct)
     {

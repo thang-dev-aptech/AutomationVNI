@@ -1,3 +1,4 @@
+using Backend.Modules.MediaFolder.Application;
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.GoogleDrive;
@@ -5,8 +6,12 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.PageContext;
 using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Application;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.SocialChannel.Infrastructure;
 using Backend.Modules.SocialConnection;
+using Backend.Modules.SocialConnection.Application;
+using Backend.Modules.SocialConnection.Infrastructure;
 using Backend.Shared.Notification;
 using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
@@ -15,6 +20,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using ChannelRepository = Backend.Modules.SocialChannel.Application.SocialChannelRepository;
 
 namespace Backend.Tests.Modules.SocialChannel;
 
@@ -79,8 +85,10 @@ public sealed class PageOrderingTests : IDisposable
         _database.Dispose();
     }
 
-    private SocialChannelRepository ChannelRepo(TestUserContext? user = null) => new(_db, user ?? _admin);
-    private MediaFolderRepository FolderRepo(TestUserContext? user = null) => new(_db, user ?? _admin);
+    private ChannelRepository ChannelRepo(TestUserContext? user = null)
+        => new(new EfSocialChannelStore(_db), new EfChannelConnectionDirectory(_db), user ?? _admin);
+    private MediaFolderRepository FolderRepo(TestUserContext? user = null)
+        => MediaFolderTestWiring.Create(_db, user ?? _admin);
 
     private MediaFolderModel AddRoot(string pageName, string? folderName = null)
     {
@@ -236,7 +244,7 @@ public sealed class PageOrderingTests : IDisposable
         _channels["Beta VNI"].ChannelType = SocialChannelType.Instagram;
         _channels["Alpha"].ChannelType = SocialChannelType.Instagram;
         await _db.SaveChangesAsync();
-        var repo = new SocialConnectionRepository(_db, _admin, ChannelRepo());
+        var repo = new SocialConnectionRepository(new EfSocialConnectionStore(_db), _admin, ChannelRepo());
 
         var result = await repo.GetWithChannelsAsync();
 

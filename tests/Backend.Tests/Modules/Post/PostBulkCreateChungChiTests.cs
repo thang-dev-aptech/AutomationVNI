@@ -27,7 +27,9 @@ public class PostBulkCreateChungChiTests : IDisposable
         var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _repo = new PostRepository(_db, new TestUserContext());
+        var user = new TestUserContext();
+        var folders = MediaFolderTestWiring.Create(_db, user);
+        _repo = new PostRepository(_db, user, folders);
     }
 
     public void Dispose()

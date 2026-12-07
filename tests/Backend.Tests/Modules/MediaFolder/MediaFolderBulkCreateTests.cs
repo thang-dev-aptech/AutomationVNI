@@ -1,3 +1,4 @@
+using Backend.Modules.MediaFolder.Application;
 using System.Security.Claims;
 using Backend.Data;
 using Backend.Modules.MediaFolder;
@@ -35,7 +36,7 @@ public class MediaFolderBulkCreateTests : IDisposable
         _db = new AppDbContext(options);
 
         _userContext = new TestUserContext();
-        _repo = new MediaFolderRepository(_db, _userContext);
+        _repo = MediaFolderTestWiring.Create(_db, _userContext);
         _controller = new MediaFolderController(_repo);
 
         SeedChannels();
@@ -638,7 +639,7 @@ public class MediaFolderBulkCreateTests : IDisposable
         await db.SaveChangesAsync();
         interceptor.Reset();
 
-        var repo = new MediaFolderRepository(db, _userContext);
+        var repo = MediaFolderTestWiring.Create(db, _userContext);
         var countBefore = await db.MediaFolders.CountAsync();
 
         var request = new BulkCreateMediaFolderRequest

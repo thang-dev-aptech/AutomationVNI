@@ -56,16 +56,7 @@ public static class ModuleCycleRules
         "ContentCrawl→PublishLog→Post→GenerationJob→ContentCrawl",
         "GenerationJob→Post→GenerationJob",
         "GenerationJob→Post→PublishLog→GenerationJob",
-        "GoogleDrive→MediaAsset→GoogleDrive",
-        "GoogleDrive→MediaAsset→MediaCaption→MediaFolder→GoogleDrive",
-        "GoogleDrive→MediaAsset→MediaFolder→GoogleDrive",
-        "GoogleDrive→MediaFolder→GoogleDrive",
-        "GoogleDrive→MediaFolder→MediaAsset→GoogleDrive",
-        "MediaAsset→MediaCaption→MediaAsset",
-        "MediaAsset→MediaCaption→MediaFolder→MediaAsset",
-        "MediaAsset→MediaFolder→MediaAsset",
         "Post→PublishLog→Post",
-        "SocialChannel→SocialConnection→SocialChannel",
     });
 
     public static CycleDiff Compare(IEnumerable<string> actual, IEnumerable<string> baseline)

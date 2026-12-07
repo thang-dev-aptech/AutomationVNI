@@ -9,6 +9,7 @@ using Backend.Modules.PageMetrics;
 using Backend.Modules.Post;
 using Backend.Modules.SocialChannel;
 using Backend.Shared;
+using Backend.Shared.Querying;
 using Backend.Shared.Repositories;
 using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
@@ -55,7 +56,9 @@ public sealed class PostgresBehaviorTests(PostgresTestDatabase database) : IClas
             new PostModel { Id = Guid.NewGuid(), Title = "DA NANG", ScheduledPublishAt = scheduled });
         await db.SaveChangesAsync();
 
-        var repo = new PostRepository(db, new AnonymousUser());
+        var user = new AnonymousUser();
+        var folders = MediaFolderTestWiring.Create(db, user);
+        var repo = new PostRepository(db, user, folders);
         var posts = await repo.GetCalendarAsync(new PostCalendarRequest
         {
             FromUtc = scheduled.AddHours(-1), ToUtc = scheduled.AddHours(1), Keyword = "đà"

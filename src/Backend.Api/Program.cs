@@ -1,4 +1,5 @@
 using System.Text;
+using Backend.Api;
 using Backend.Data;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Auth;
@@ -7,18 +8,17 @@ using Backend.Modules.ContentCrawl;
 using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.GenerationJob;
-using Backend.Modules.GoogleDrive;
-using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaCaption;
-using Backend.Modules.MediaEmbedding;
+using Backend.Modules.GoogleDrive.Api;
+using Backend.Modules.MediaCaption.Api;
+using Backend.Modules.MediaEmbedding.Api;
 using Backend.Modules.PageContext;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.Post;
 using Backend.Modules.PublishLog;
-using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Api;
 using Backend.Modules.SocialComment;
-using Backend.Modules.SocialConnection;
+using Backend.Modules.SocialConnection.Api;
 using Backend.Shared;
 using Backend.Shared.Ai;
 using Backend.Shared.Meta;
@@ -55,7 +55,6 @@ builder.Services.Configure<SeedSettings>(builder.Configuration.GetSection("Seed"
 builder.Services.Configure<FileStorageOptions>(builder.Configuration.GetSection("FileStorage"));
 builder.Services.Configure<SchedulerOptions>(builder.Configuration.GetSection("Scheduler"));
 builder.Services.Configure<GenerationWorkerOptions>(builder.Configuration.GetSection("GenerationWorker"));
-builder.Services.Configure<MediaCaptionWorkerOptions>(builder.Configuration.GetSection("MediaCaptionWorker"));
 builder.Services.Configure<DevSeedOptions>(builder.Configuration.GetSection("DevSeed"));
 builder.Services.Configure<AiProvidersOptions>(builder.Configuration.GetSection("AiProviders"));
 builder.Services.Configure<SocialPublishOptions>(builder.Configuration.GetSection("SocialPublish"));
@@ -102,7 +101,6 @@ builder.Services.AddScoped<IUserContext, HttpUserContext>();
 builder.Services.AddScoped(typeof(IGenericRepository<>), typeof(GenericRepository<>));
 builder.Services.AddScoped<JwtTokenService>();
 builder.Services.AddSingleton<IFileStorageService, LocalFileStorageService>();
-builder.Services.AddScoped<IImageOverlayService, RichTemplateRenderService>();
 
 // Module repositories
 builder.Services.AddScoped<CategoryRepository>();
@@ -116,23 +114,17 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.Configure<Backend.Modules.Campaign.CampaignWorkerOptions>(
     builder.Configuration.GetSection("CampaignWorker"));
 builder.Services.AddFullMediaPipeline(builder.Configuration);
-builder.Services.AddScoped<SocialChannelRepository>();
-builder.Services.AddScoped<SocialConnectionRepository>();
+builder.Services.AddSocialChannels();
+builder.Services.AddSocialConnections();
 builder.Services.AddScoped<PageContextRepository>();
 builder.Services.AddScoped<Backend.Modules.PromptTemplate.PromptTemplateRepository>();
 builder.Services.AddScoped<PostRepository>();
 builder.Services.AddScoped<PostFromMediaService>();
 builder.Services.AddScoped<PostWorkflowService>();
 builder.Services.AddScoped<PostBulkActionService>();
-builder.Services.AddScoped<MediaAssetRepository>();
-builder.Services.AddScoped<Backend.Modules.MediaFolder.MediaFolderRepository>();
-builder.Services.AddScoped<MediaCaptionJobService>();
+builder.Services.AddMediaFolders();
 builder.Services.AddScoped<Backend.Modules.MusicTrack.MusicTrackRepository>();
-// 60s không đủ cho model vision họ Claude qua gateway (đo thực tế: opus-4.6 ~24s cho prompt text,
-// ảnh còn nặng hơn). Timeout quá chặt làm phân tích media fail hàng loạt.
-builder.Services.AddSingleton(MediaAiTimeouts.Default);
-builder.Services.AddMediaIntelligenceAdapter();
-builder.Services.AddScoped<PostMediaRepository>();
+builder.Services.AddMediaAssets();
 builder.Services.AddScoped<PostRecycleService>();
 builder.Services.AddScoped<GenerationJobRepository>();
 builder.Services.AddScoped<GenerationJobPipelineService>();
@@ -155,7 +147,7 @@ builder.Services.AddHostedService<Backend.Shared.Backup.DatabaseBackupWorker>();
 builder.Services.AddHostedService<Backend.Shared.Scheduler.ScheduledPostPublisherService>();
 builder.Services.AddHostedService<Backend.Shared.Generation.PostGenerationWorker>();
 builder.Services.AddHostedService<Backend.Modules.Campaign.CampaignWorker>();
-builder.Services.AddHostedService<MediaCaptionWorker>();
+builder.Services.AddMediaCaption(builder.Configuration);
 builder.Services.AddHostedService<CommentWebhookHydrationWorker>();
 builder.Services.AddHostedService<CommentReconcileWorker>();
 builder.Services.AddHostedService<PageMessageReconcileWorker>();
@@ -196,13 +188,7 @@ builder.Services.AddScoped<CrawlSourcePortability>();
 builder.Services.AddHostedService<ContentCrawlWorker>();
 
 // ── Nhập file từ Google Drive (GDRIVE-01) ─────────────────────────────────────
-builder.Services.Configure<GoogleDriveOptions>(builder.Configuration.GetSection("GoogleDrive"));
-builder.Services.AddScoped<IGoogleDriveClient, GoogleDriveApiClient>();
-// GoogleDriveController phụ thuộc trực tiếp vào repository này (state CRUD từ task nền tảng).
-builder.Services.AddScoped<GoogleDriveRepository>();
-// GDRIVE-03: một lượt quét, dùng chung bởi worker định kỳ VÀ endpoint scan-now thủ công.
-builder.Services.AddScoped<GoogleDriveSyncService>();
-builder.Services.AddHostedService<GoogleDriveImportWorker>();
+builder.Services.AddGoogleDrive(builder.Configuration);
 
 // ═══ Chỉ số page cho dashboard khách hàng ═══
 builder.Services.Configure<Backend.Modules.PageMetrics.PageMetricsOptions>(
@@ -220,7 +206,7 @@ builder.Services.AddSingleton<CrawlTelegramSelectionStore>();
 builder.Services.AddScoped<CrawlTelegramService>();
 builder.Services.AddScoped<CrawlAutoPublishService>();
 builder.Services.AddHostedService<CrawlTelegramWorker>();
-builder.Services.AddScoped<MediaEmbeddingRepository>();
+builder.Services.AddMediaEmbedding();
 builder.Services.AddScoped<ApiLogRepository>();
 builder.Services.AddScoped<IDevDataSeeder, DevDataSeeder>();
 builder.Services.AddAiGenerationAdapters(builder.Configuration);

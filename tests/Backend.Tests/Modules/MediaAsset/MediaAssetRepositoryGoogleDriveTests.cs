@@ -1,5 +1,5 @@
+using Backend.Modules.GoogleDrive.Application;
 using Backend.Data;
-using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Shared.Storage;
@@ -9,6 +9,7 @@ using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -31,7 +32,9 @@ public class MediaAssetRepositoryGoogleDriveTests : IDisposable
         _db = new AppDbContext(options);
 
         _fileStorage = new FakeFileStorageService();
-        _repo = new MediaAssetRepository(_db, new TestUserContext(), _fileStorage);
+        var user = new TestUserContext();
+        var folders = MediaFolderTestWiring.Create(_db, user);
+        _repo = MediaAssetTestWiring.CreateAssets(_db, user, _fileStorage);
     }
 
     public void Dispose()
@@ -53,7 +56,7 @@ public class MediaAssetRepositoryGoogleDriveTests : IDisposable
         };
         var data = new byte[] { 1, 2, 3, 4 };
 
-        var entity = await _repo.CreateFromGoogleDriveAsync(data, file, dedicatedFolderId);
+        var entity = await _repo.CreateFromGoogleDriveAsync(data, file.ToAssetImport(), dedicatedFolderId);
 
         Assert.Equal(dedicatedFolderId, entity.FolderId);
         Assert.Equal(MediaSource.GoogleDrive, entity.Source);
@@ -73,7 +76,7 @@ public class MediaAssetRepositoryGoogleDriveTests : IDisposable
 
         await _repo.CreateFromGoogleDriveAsync(
             [9, 9],
-            new GoogleDriveFileInfo { FileId = "drive-file-xyz", Name = "x.txt", MimeType = "text/plain", SizeBytes = 2 },
+            new GoogleDriveFileInfo { FileId = "drive-file-xyz", Name = "x.txt", MimeType = "text/plain", SizeBytes = 2 }.ToAssetImport(),
             Guid.NewGuid());
 
         Assert.True(await _repo.ExistsByGoogleDriveFileIdAsync("drive-file-xyz"));

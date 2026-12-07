@@ -1,3 +1,7 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Microsoft.Extensions.Configuration;
+using Backend.Modules.GoogleDrive.Api;
+using Backend.Modules.GoogleDrive.Application;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
@@ -14,6 +18,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.GoogleDrive;
 
@@ -1784,14 +1789,13 @@ public class GoogleDriveSyncServiceTests
                 .AddScoped(_ => new AppDbContext(dbOptions))
                 .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
                 .AddScoped<IUserContext, StubUserContext>()
-                .AddScoped<MediaFolderRepository>()
+                .AddMediaFoldersForTests()
                 .AddSingleton<IFileStorageService>(fileStorage)
-                .AddScoped<MediaAssetRepository>()
-                .AddScoped<GoogleDriveRepository>()
+                .AddMediaAssetsForTests()
+                .AddGoogleDrive(new ConfigurationBuilder().Build())
                 .AddSingleton<IGoogleDriveClient>(client)
                 .AddSingleton<IOptions<GoogleDriveOptions>>(Options.Create(gdriveOptions))
                 .AddSingleton<IOptions<FileStorageOptions>>(Options.Create(fileStorageOptions))
-                .AddScoped<GoogleDriveSyncService>()
                 .AddLogging()
                 .BuildServiceProvider();
 
@@ -1883,7 +1887,9 @@ public class GoogleDriveSyncServiceTests
         {
             await using var db = new AppDbContext(DbOptions);
             var dedicatedId = await CreateRepository(db).GetOrCreateDedicatedFolderAsync(RootFolderId);
-            var repo = new MediaAssetRepository(db, new StubUserContext(), new RecordingFileStorageService());
+            var user = new StubUserContext();
+            var folders = MediaFolderTestWiring.Create(db, user);
+            var repo = MediaAssetTestWiring.CreateAssets(db, user, new RecordingFileStorageService());
             return await repo.CreateFromGoogleDriveAsync(
                 [1, 2, 3],
                 new GoogleDriveFileInfo
@@ -1893,7 +1899,7 @@ public class GoogleDriveSyncServiceTests
                     MimeType = "image/jpeg",
                     SizeBytes = 10,
                     Parents = [RootFolderId],
-                },
+                }.ToAssetImport(),
                 dedicatedId);
         }
 
@@ -2073,7 +2079,7 @@ public class GoogleDriveSyncServiceTests
         }
 
         private static GoogleDriveRepository CreateRepository(AppDbContext db) =>
-            new(db, new StubUserContext());
+            new(new EfGoogleDriveStore(db), new StubUserContext());
 
         public async ValueTask DisposeAsync()
         {

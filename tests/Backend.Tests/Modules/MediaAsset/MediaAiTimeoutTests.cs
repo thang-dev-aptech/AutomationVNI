@@ -1,3 +1,5 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Tests.Infrastructure;
@@ -5,6 +7,7 @@ using Backend.Tests.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -90,12 +93,9 @@ public sealed class MediaAiTimeoutTests : IDisposable
     private (MediaIntelligenceService Service, AppDbContext Db) Create(string content, MediaAiTimeouts timeouts)
     {
         var db = new AppDbContext(_options);
-        var service = new MediaIntelligenceService(
+        var service = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(new DelayedChatHandler(AiDelay, content)) { Timeout = MediaIntelligenceService.HttpClientTimeout },
-            db, new InMemoryImageStorage(), CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance)
-        {
-            Timeouts = timeouts
-        };
+            db, new InMemoryImageStorage(), CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), timeouts);
         return (service, db);
     }
 

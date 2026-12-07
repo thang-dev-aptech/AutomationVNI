@@ -1,3 +1,6 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.GoogleDrive.Application;
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -25,6 +28,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -68,12 +72,15 @@ public class MediaCaptionPageContextPipelineTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
-                    services.AddScoped<MediaFolderRepository>();
-                    services.AddScoped<MediaAssetRepository>();
+                    services.AddGoogleDriveAdapters();
+                    services.AddMediaFoldersForTests();
+                    services.AddMediaCaptionStore();
+                    services.AddMediaAssetsForTests();
                     services.AddSingleton<IFileStorageService, InMemoryImageStorage>();
                     services.AddSingleton(CaptionAiOptions.Create());
                     services.AddSingleton(_ => new HttpClient(ai));
                     services.AddScoped<MediaIntelligenceService>();
+                    services.AddMediaVisionForTests();
                     services.AddAuthentication(PipelineAuth.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, PipelineAuth>(PipelineAuth.SchemeName, _ => { });
                     services.AddAuthorization();

@@ -36,6 +36,23 @@ Hai allowlist [truy cập dữ liệu](arch-onion-04/application-data-access-all
 
 Use case giữ ranh giới transaction và thứ tự lưu. Với merge/split khách hàng, `ICrmCustomerMergeStore` mở transaction qua port `ICrmCustomerTransaction`, Infrastructure hiện thực bằng EF, use case quyết định lúc lưu và commit. Các thao tác `StageLog` và `TouchActivityAsync` chỉ đưa thay đổi vào context trong cùng scope. Caller gọi `SaveChanges` ở điểm lưu sẵn có để ghi thay đổi chính cùng audit hoặc thời điểm hoạt động.
 
+### Pha 07
+
+Baseline B của ARCH-ONION-07 là commit `f359734`. Kết quả full suite tại B nằm ở [baseline.trx](arch-onion-07/baseline.trx); [rename-map.txt](arch-onion-07/rename-map.txt) rỗng vì không đổi namespace lớp test. Gate trên commit cuối của pha:
+
+```sh
+dotnet build
+dotnet test tests/Backend.Tests --no-build --logger 'trx;LogFileName=current.trx' --results-directory <dir>
+python3 tests/tools/compare-trx.py --baseline docs/arch/arch-onion-07/baseline.trx --current <dir>/current.trx --rename-map docs/arch/arch-onion-07/rename-map.txt
+git diff f359734 --name-only -- '**/Migrations/**'
+```
+
+Lệnh diff migrations phải trả về rỗng. Pha 07 chuyển bảy module media/kênh sang đủ bốn segment tầng. `ArchOnion07LayerTests` giữ hai allowlist [truy cập dữ liệu](arch-onion-07/application-data-access-allowlist.txt) và [segment tầng](arch-onion-07/layer-segment-allowlist.txt): allowlist truy cập dữ liệu rỗng, allowlist segment tầng chỉ còn entity/enum Core. `ModuleCycleRules` không còn chu trình giữa bảy module, và `src/Backend.Api/Program.cs` chỉ đăng ký qua extension `AddXxx` của module.
+
+Hai helper dùng chung `StoredEntityRepository<TEntity, TStore>` và `EfEntityStore<TEntity>` tách hợp đồng repository khỏi EF: Application chỉ thấy `IEntityStore<TEntity>`, còn `EfEntityStore` giữ `AppDbContext`, `NotDeleted`, `SaveAsync` và `PaginateByCreationAsync` trong Infrastructure. Nhờ đó store mới không cần thêm mục `IAppDbContext`.
+
+Port đọc `ISocialChannelDirectory` (SocialChannel.Application, hiện thực `EfSocialChannelDirectory`) là đường duy nhất để MediaAsset/MediaFolder đọc kênh có quyền ghi và Page của thư mục, nên không phát sinh cạnh ngược MediaAsset/MediaFolder → SocialConnection. Mẫu cắt cạnh ngược: khai báo port nhỏ ở Application của module cần dữ liệu, đặt adapter EF trong Infrastructure của module sở hữu dữ liệu, và truyền DTO/projection đã materialize; use case giữ nguyên thứ tự lưu, transaction và điều kiện WHERE. Các cạnh và chu trình của bảy module đã được xóa khỏi baseline ratchet, không đưa lại mục đã loại bỏ.
+
 ## Tổ chức module
 
 Ví dụ cấu trúc namespace khi chuyển một module:

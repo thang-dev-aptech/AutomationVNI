@@ -1,0 +1,18 @@
+Backend.Modules.GoogleDrive.GoogleDriveImportFailureModel | Entity lưu lần thử nhập lỗi theo GoogleDriveFileId và lỗi cuối để tra cứu sau khi hết lượt retry.
+Backend.Modules.GoogleDrive.GoogleDriveKnownFolderModel | Entity ánh xạ ID thư mục Drive sang MediaFolder để đồng bộ đúng nhánh và tránh tạo trùng.
+Backend.Modules.GoogleDrive.GoogleDriveSyncStateModel | Entity singleton lưu cursor changes.list, thư mục chuyên dụng và các mốc đồng bộ để tiếp tục từ trạng thái đã lưu.
+Backend.Modules.MediaAsset.Enums.MediaRole | Enum lưu vai trò trên PostMediaModel, gồm TemplateSource để phân biệt ảnh nguồn với ảnh đã render.
+Backend.Modules.MediaAsset.Enums.MediaSource | Enum lưu nguồn của MediaAssetModel, gồm GoogleDrive để nhận diện asset đã nhập.
+Backend.Modules.MediaAsset.MediaAssetModel | Entity asset lưu metadata tệp, vị trí lưu trữ, thư mục, caption và ID Drive dùng để chống nhập trùng.
+Backend.Modules.MediaAsset.PostMediaModel | Entity liên kết PostId với MediaId và lưu vai trò cùng thứ tự media trong bài viết.
+Backend.Modules.MediaCaption.MediaCaptionJobItemModel | Entity lưu tiến độ caption cho từng asset, gồm lượt thử, lỗi và thời điểm xử lý.
+Backend.Modules.MediaCaption.MediaCaptionJobItemStatus | Enum lưu kết quả xử lý từng asset, phân biệt lỗi với bỏ qua.
+Backend.Modules.MediaCaption.MediaCaptionJobModel | Entity lưu trạng thái và các bộ đếm tổng hợp của job caption theo thư mục.
+Backend.Modules.MediaCaption.MediaCaptionJobStatus | Enum lưu vòng đời của job caption từ xếp hàng đến hoàn tất.
+Backend.Modules.MediaEmbedding.MediaEmbeddingModel | Entity lưu vector embedding dạng byte theo asset, tên model và số chiều phục vụ tra cứu tương đồng.
+Backend.Modules.MediaFolder.MediaFolderModel | Entity dựng cây thư mục qua ParentFolderId, gắn trực tiếp Page qua SocialChannelId và lưu thứ tự giữa các nút.
+Backend.Modules.SocialChannel.Enums.SocialChannelType | Enum lưu loại kênh, phân biệt Page, Group và các loại tài khoản trong SocialChannelModel.
+Backend.Modules.SocialChannel.Enums.SocialPlatform | Enum lưu nền tảng đích của SocialChannelModel để định tuyến thao tác theo mạng xã hội.
+Backend.Modules.SocialChannel.Enums.SocialProvider | Enum lưu nhà cung cấp OAuth của SocialConnectionModel qua chiều phụ thuộc SocialConnection → SocialChannel đã duyệt.
+Backend.Modules.SocialChannel.SocialChannelModel | Entity kênh lưu ID phía nền tảng, thông tin xác thực và liên kết tùy chọn tới kết nối.
+Backend.Modules.SocialConnection.SocialConnectionModel | Entity ghi nhận tài khoản OAuth đã kết nối, phạm vi cấp quyền và trạng thái đồng bộ.

@@ -1,3 +1,4 @@
+using Backend.Modules.MediaFolder.Application;
 using Backend.Data;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.SocialChannel;
@@ -35,7 +36,7 @@ public class MediaFolderCreateAcrossPagesTests : IDisposable
         _db = new AppDbContext(options);
 
         _userContext = new TestUserContext { Roles = ["ContentManager"], UserName = "owner" };
-        _repo = new MediaFolderRepository(_db, _userContext);
+        _repo = MediaFolderTestWiring.Create(_db, _userContext);
 
         _db.SocialChannels.AddRange(
             new SocialChannelModel { Id = _pageAId, Platform = SocialPlatform.Facebook, ChannelType = SocialChannelType.Page, PageName = "Page A", ExternalPageId = "fb-a", AccessToken = "t", IsActive = true, CreatedBy = "owner" },

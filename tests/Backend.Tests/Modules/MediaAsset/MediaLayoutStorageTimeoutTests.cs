@@ -1,3 +1,5 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +14,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -184,15 +187,12 @@ public sealed class MediaLayoutStorageTimeoutTests : IDisposable
         _disposables.Add(client);
         _disposables.Add(db);
 
-        var service = new MediaIntelligenceService(
+        var service = MediaAssetTestWiring.CreateIntelligence(
             client,
             db,
             storage,
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
-        {
-            Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = timeout }
-        };
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), MediaAiTimeouts.Default with { StorageReadTimeout = timeout });
         return service;
     }
 

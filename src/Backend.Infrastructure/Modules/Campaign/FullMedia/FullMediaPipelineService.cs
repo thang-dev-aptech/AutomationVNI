@@ -6,7 +6,7 @@ using Backend.Modules.Campaign.Enums;
 using Backend.Modules.Campaign.FullMedia.Scoring;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
-using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.Notification;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.Campaign.FullMedia;
 

@@ -1,4 +1,4 @@
-using Backend.Shared.Repositories;
+using Backend.Shared.Repositories.Application;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -6,7 +6,7 @@ namespace Backend.Shared;
 
 /// <summary>
 /// BaseController generic — cung cấp sẵn CRUD + Filter endpoints chuẩn.
-/// TRepository phải kế thừa GenericRepository và implement các method chuẩn.
+/// TRepository cung cấp các thao tác đọc và xóa mềm dùng bởi controller.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -14,7 +14,7 @@ namespace Backend.Shared;
 public abstract class BaseController<TEntity, TRepository, TCreateRequest, TUpdateRequest, TFilterRequest, TResponse>
     : ControllerBase
     where TEntity : BaseEntity
-    where TRepository : GenericRepository<TEntity>
+    where TRepository : IControllerRepository<TEntity>
     where TFilterRequest : PagedFilterRequest
 {
     protected readonly TRepository Repository;

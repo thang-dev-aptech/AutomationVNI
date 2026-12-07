@@ -1,3 +1,5 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -10,6 +12,7 @@ using Backend.Tests.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -53,8 +56,8 @@ public sealed class MediaCaptionPageContextServiceTests : IDisposable
     public void Dispose() => _database.Dispose();
 
     private MediaIntelligenceService Create(HttpMessageHandler handler, AppDbContext db)
-        => new(new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance);
+        => MediaAssetTestWiring.CreateIntelligence(new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
 
     private static string UserText(string body)
     {

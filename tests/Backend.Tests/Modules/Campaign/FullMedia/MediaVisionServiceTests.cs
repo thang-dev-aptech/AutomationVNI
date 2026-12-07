@@ -1,3 +1,5 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign.FullMedia;
@@ -12,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.Campaign.FullMedia;
 
@@ -365,12 +368,12 @@ public sealed class MediaVisionServiceTests : IDisposable
     {
         var db = new AppDbContext(_options);
         storage ??= new InMemoryImageStorage();
-        var intelligence = new MediaIntelligenceService(
+        var intelligence = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(handler),
             db,
             storage,
             CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance);
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
         return new MediaVisionService(
             db,
             storage,

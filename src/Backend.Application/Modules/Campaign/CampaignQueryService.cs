@@ -1,6 +1,7 @@
 using Backend.Data;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.MediaAsset;
+using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
