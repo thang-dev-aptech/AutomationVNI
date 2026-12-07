@@ -1,6 +1,6 @@
 using Backend.Shared;
 
-namespace Backend.Modules.MediaEmbedding;
+namespace Backend.Modules.MediaEmbedding.Application;
 
 public class CreateMediaEmbeddingRequest
 {

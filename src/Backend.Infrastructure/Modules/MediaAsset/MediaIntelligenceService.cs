@@ -1,4 +1,4 @@
-using Backend.Modules.MediaCaption;
+using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.PageContext;
 using System.Globalization;
 using System.Net.Http.Headers;
@@ -27,7 +27,8 @@ public class MediaIntelligenceService(
     IFileStorageService storage,
     IOptions<AiProvidersOptions> options,
     ILogger<MediaIntelligenceService> logger,
-    MediaAiTimeouts? configuredTimeouts = null) : IMediaStructuredVision, IMediaAnalysisService
+    IMediaAssetCaptionQueue captionQueue,
+    MediaAiTimeouts? configuredTimeouts = null) : IMediaStructuredVision, IMediaAnalysisService, IMediaAssetCaptionGenerator
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -430,13 +431,13 @@ public class MediaIntelligenceService(
         Guid mediaId, bool useFolderPage, Guid? pageId, CancellationToken ct)
     {
         // Đánh dấu TRƯỚC khi kiểm khoá để job tạo xen giữa luôn thấy dấu (worker chờ thay vì gọi AI lần hai).
-        using var inFlight = CaptionInFlight.Begin(mediaId);
+        using var inFlight = captionQueue.BeginInFlight(mediaId);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Timeouts.CaptionMaxDuration);
         var token = deadline.Token;
         try
         {
-            if (await MediaCaptionJobService.IsAssetQueuedAsync(db, mediaId, token))
+            if (await captionQueue.IsAssetQueuedAsync(mediaId, token))
                 throw new CaptionQueuedException();
 
             var media = await LoadCaptionTargetAsync(mediaId, track: true, token);

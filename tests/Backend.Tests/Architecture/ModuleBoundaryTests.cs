@@ -52,7 +52,6 @@ public sealed class ModuleBoundaryTests
         "Inbox→PageMessage",
         "Inbox→SocialComment",
         "MediaAsset→GoogleDrive",
-        "MediaAsset→MediaCaption",
         "MediaAsset→MediaFolder",
         "MediaAsset→PageContext",
         "MediaAsset→SocialChannel",

@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -114,6 +115,7 @@ public sealed class MediaCaptionTimeoutPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();
                     services.AddSingleton(storage);
                     services.AddSingleton(CaptionAiOptions.Create());

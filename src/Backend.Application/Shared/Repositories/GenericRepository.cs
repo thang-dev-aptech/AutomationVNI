@@ -1,9 +1,10 @@
 using Backend.Data;
+using Backend.Shared.Repositories.Application;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Shared.Repositories;
 
-public class GenericRepository<TEntity> : IGenericRepository<TEntity>
+public class GenericRepository<TEntity> : IGenericRepository<TEntity>, IPagedRepository<TEntity>
     where TEntity : BaseEntity
 {
     protected readonly IAppDbContext Context;
@@ -69,9 +70,14 @@ public class GenericRepository<TEntity> : IGenericRepository<TEntity>
         Context.Entry(existing).CurrentValues.SetValues(entity);
         existing.CreatedAt = createdAt;
         existing.CreatedBy = createdBy;
-        ApplyUpdateAudit(existing);
-        await Context.SaveChangesAsync(cancellationToken);
+        await SaveTrackedUpdateAsync(existing, cancellationToken);
         return existing;
+    }
+
+    internal async Task SaveTrackedUpdateAsync(TEntity entity, CancellationToken cancellationToken)
+    {
+        ApplyUpdateAudit(entity);
+        await Context.SaveChangesAsync(cancellationToken);
     }
 
     public virtual async Task<List<TEntity>> MultiUpdateAsync(
@@ -150,7 +156,7 @@ public class GenericRepository<TEntity> : IGenericRepository<TEntity>
         return await PaginateAsync(QueryActive(), index, size, cancellationToken);
     }
 
-    protected async Task<PagedResult<TEntity>> PaginateAsync(
+    protected internal async Task<PagedResult<TEntity>> PaginateAsync(
         IQueryable<TEntity> query,
         int index,
         int size,

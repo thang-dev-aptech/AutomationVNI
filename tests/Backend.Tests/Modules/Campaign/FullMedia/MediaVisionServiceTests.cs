@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign.FullMedia;
@@ -370,7 +371,7 @@ public sealed class MediaVisionServiceTests : IDisposable
             db,
             storage,
             CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance);
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db));
         return new MediaVisionService(
             db,
             storage,

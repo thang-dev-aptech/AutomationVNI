@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -86,6 +87,7 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();
                     services.AddSingleton<IFileStorageService, NoopFileStorageService>();
                     services.AddSingleton(Options.Create(new AiProvidersOptions()));

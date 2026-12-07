@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Data.Common;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -85,14 +86,14 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
 
         await using var db = new AppDbContext(_dbOptions);
         // Compile the first caption query with the intercepted options before starting the deadline.
-        await MediaCaptionJobService.IsAssetQueuedAsync(db, assetId);
+        await new CaptionQueueAdapter(db).IsAssetQueuedAsync(assetId);
 
         var intelligence = new MediaIntelligenceService(
             new HttpClient(handler),
             db,
             new InMemoryImageStorage(),
             CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
         {
             Timeouts = timeouts
         };
@@ -140,7 +141,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         var timeouts = MediaAiTimeouts.Default with { CaptionSave = TimeSpan.FromMilliseconds(200) };
         await using var db = new AppDbContext(_dbOptions);
         var intelligence = new MediaIntelligenceService(new HttpClient(handler), db, new InMemoryImageStorage(),
-            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance) { Timeouts = timeouts };
+            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db)) { Timeouts = timeouts };
 
         var ex = await Assert.ThrowsAsync<TimeoutException>(
             () => intelligence.GenerateCaptionAsync(assetId).WaitAsync(TimeSpan.FromSeconds(10)));

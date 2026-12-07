@@ -56,26 +56,11 @@ Backend.Modules.MediaAsset.RichTemplateRenderService+BrandPalette | Kiểu bản
 Backend.Modules.MediaAsset.SlideshowVideoRenderService | Adapter render slideshow chưa có segment Infrastructure tại B.
 Backend.Modules.MediaAsset.UpdateMediaAssetRequest | DTO cập nhật metadata asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.UpdatePostMediaRequest | DTO cập nhật liên kết bài viết với media chưa có segment Application tại B.
-Backend.Modules.MediaCaption.CaptionInFlight | Registry caption đang xử lý chưa có segment Application tại B.
-Backend.Modules.MediaCaption.CaptionInFlight+Entry | Kiểu mục registry dùng namespace của CaptionInFlight tại B.
-Backend.Modules.MediaCaption.CaptionInFlight+Handle | Kiểu handle giải phóng marker dùng namespace của CaptionInFlight tại B.
-Backend.Modules.MediaCaption.CaptionQueuedException | Lỗi báo asset đã nằm trong hàng đợi caption chưa có segment Application tại B.
-Backend.Modules.MediaCaption.CreateMediaCaptionJobRequest | DTO tạo job caption theo thư mục chưa có segment Application tại B.
 Backend.Modules.MediaCaption.MediaCaptionJobItemModel | Entity lưu tiến độ caption cho từng asset, gồm lượt thử, lỗi và thời điểm xử lý.
-Backend.Modules.MediaCaption.MediaCaptionJobItemResponse | DTO trả trạng thái caption của một asset chưa có segment Application tại B.
 Backend.Modules.MediaCaption.MediaCaptionJobItemStatus | Enum lưu kết quả xử lý từng asset, phân biệt lỗi với bỏ qua.
 Backend.Modules.MediaCaption.MediaCaptionJobModel | Entity lưu trạng thái và các bộ đếm tổng hợp của job caption theo thư mục.
-Backend.Modules.MediaCaption.MediaCaptionJobResponse | DTO trả tiến độ tổng hợp job caption chưa có segment Application tại B.
-Backend.Modules.MediaCaption.MediaCaptionJobService | Use case quản lý job caption chưa có segment Application tại B.
 Backend.Modules.MediaCaption.MediaCaptionJobStatus | Enum lưu vòng đời của job caption từ xếp hàng đến hoàn tất.
-Backend.Modules.MediaCaption.MediaCaptionWorker | Hosted worker xử lý hàng đợi caption chưa có segment Infrastructure tại B.
-Backend.Modules.MediaCaption.MediaCaptionWorkerOptions | Cấu hình worker caption chưa có segment Application tại B.
-Backend.Modules.MediaEmbedding.CreateMediaEmbeddingRequest | DTO tạo embedding chưa có segment Application tại B.
-Backend.Modules.MediaEmbedding.MediaEmbeddingFilterRequest | DTO lọc embedding chưa có segment Application tại B.
 Backend.Modules.MediaEmbedding.MediaEmbeddingModel | Entity lưu vector embedding dạng byte theo asset, tên model và số chiều phục vụ tra cứu tương đồng.
-Backend.Modules.MediaEmbedding.MediaEmbeddingRepository | Repository truy vấn và lưu embedding chưa có segment Application tại B.
-Backend.Modules.MediaEmbedding.MediaEmbeddingResponse | DTO trả embedding chưa có segment Application tại B.
-Backend.Modules.MediaEmbedding.UpdateMediaEmbeddingRequest | DTO cập nhật embedding chưa có segment Application tại B.
 Backend.Modules.MediaFolder.BulkCreateMediaFolderItem | DTO một mục thư mục trong yêu cầu tạo hàng loạt chưa có segment Application tại B.
 Backend.Modules.MediaFolder.BulkCreateMediaFolderRequest | DTO đầu vào tạo nhiều thư mục chưa có segment Application tại B.
 Backend.Modules.MediaFolder.BulkCreateMediaFolderResponse | DTO tổng hợp kết quả tạo nhiều thư mục chưa có segment Application tại B.

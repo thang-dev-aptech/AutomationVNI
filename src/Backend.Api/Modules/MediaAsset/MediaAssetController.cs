@@ -1,4 +1,4 @@
-using Backend.Modules.MediaCaption;
+using Backend.Modules.MediaAsset.Application;
 using Backend.Shared;
 using Backend.Shared.Storage;
 using Microsoft.AspNetCore.Authorization;

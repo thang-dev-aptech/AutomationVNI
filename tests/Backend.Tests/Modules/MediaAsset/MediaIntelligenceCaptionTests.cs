@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
@@ -36,7 +37,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
         var db = new AppDbContext(_options);
         var service = new MediaIntelligenceService(
             new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance);
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db));
         return (service, db);
     }
 
@@ -321,7 +322,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
     {
         var id = await SeedAssetAsync(caption: "cũ");
         await using var db = new AppDbContext(_options);
-        var repo = new MediaAssetRepository(db, new FixedUserContext(), new InMemoryImageStorage());
+        var repo = new MediaAssetRepository(db, new FixedUserContext(), new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { Caption = "Dòng 1\nDòng 2" });
 
@@ -338,7 +339,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
     {
         var id = await SeedAssetAsync(caption: "giữ nguyên");
         await using var db = new AppDbContext(_options);
-        var repo = new MediaAssetRepository(db, new FixedUserContext(), new InMemoryImageStorage());
+        var repo = new MediaAssetRepository(db, new FixedUserContext(), new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { AltText = "alt mới" });
 

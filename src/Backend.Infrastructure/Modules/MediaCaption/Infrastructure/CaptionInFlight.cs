@@ -1,4 +1,4 @@
-namespace Backend.Modules.MediaCaption;
+namespace Backend.Modules.MediaCaption.Infrastructure;
 
 /// <summary>
 /// Đánh dấu ảnh đang được sinh caption bằng tay (single generate) để worker không gọi AI lần hai cho

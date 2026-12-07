@@ -1,5 +1,6 @@
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.MediaAsset;
+using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.SocialComment;
 using Backend.Shared.Ai;
 using Backend.Shared.Meta;
@@ -19,6 +20,7 @@ public static class AdapterRegistration
             client.Timeout = MediaIntelligenceService.HttpClientTimeout);
         services.AddTransient<IMediaStructuredVision>(sp => sp.GetRequiredService<MediaIntelligenceService>());
         services.AddTransient<IMediaAnalysisService>(sp => sp.GetRequiredService<MediaIntelligenceService>());
+        services.AddTransient<IMediaAssetCaptionGenerator>(sp => sp.GetRequiredService<MediaIntelligenceService>());
     }
 
     public static void AddSocialCommentProviders(this IServiceCollection services)

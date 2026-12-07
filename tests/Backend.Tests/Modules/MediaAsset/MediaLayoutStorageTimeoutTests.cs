@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -189,7 +190,7 @@ public sealed class MediaLayoutStorageTimeoutTests : IDisposable
             db,
             storage,
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
         {
             Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = timeout }
         };

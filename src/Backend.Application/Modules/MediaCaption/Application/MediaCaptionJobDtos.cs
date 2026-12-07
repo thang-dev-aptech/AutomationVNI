@@ -1,4 +1,4 @@
-namespace Backend.Modules.MediaCaption;
+namespace Backend.Modules.MediaCaption.Application;
 
 public class CreateMediaCaptionJobRequest { public Guid FolderId { get; set; } }
 

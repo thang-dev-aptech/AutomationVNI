@@ -1,9 +1,11 @@
 using Backend.Data;
 using Backend.Modules.MediaAsset;
+using Backend.Modules.MediaAsset.Application;
+using Backend.Modules.MediaCaption.Application;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.MediaCaption;
+namespace Backend.Modules.MediaCaption.Infrastructure;
 
 public class MediaCaptionWorker(
     IServiceScopeFactory scopeFactory,
@@ -55,7 +57,7 @@ public class MediaCaptionWorker(
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var service = scope.ServiceProvider.GetRequiredService<MediaCaptionJobService>();
-        var intelligence = scope.ServiceProvider.GetRequiredService<MediaIntelligenceService>();
+        var intelligence = scope.ServiceProvider.GetRequiredService<IMediaAssetCaptionGenerator>();
         var item = await db.MediaCaptionJobItems.FirstOrDefaultAsync(x => x.Id == itemId && !x.IsDeleted, ct);
         if (item is null || item.Status != MediaCaptionJobItemStatus.Pending) return;
         var job = await db.MediaCaptionJobs.SingleAsync(x => x.Id == item.JobId && !x.IsDeleted, ct);
@@ -104,7 +106,7 @@ public class MediaCaptionWorker(
     protected virtual TimeSpan InFlightWait => timeoutConfiguration.CaptionMaxMarkerHold + InFlightReleaseBuffer;
 
     protected virtual Task<bool> GenerateCaptionAsync(
-        MediaIntelligenceService intelligence,
+        IMediaAssetCaptionGenerator intelligence,
         Guid mediaAssetId,
         CancellationToken ct) => intelligence.GenerateCaptionIfEmptyAsync(mediaAssetId, ct);
 }

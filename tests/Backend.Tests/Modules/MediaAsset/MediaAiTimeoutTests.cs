@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Tests.Infrastructure;
@@ -92,7 +93,7 @@ public sealed class MediaAiTimeoutTests : IDisposable
         var db = new AppDbContext(_options);
         var service = new MediaIntelligenceService(
             new HttpClient(new DelayedChatHandler(AiDelay, content)) { Timeout = MediaIntelligenceService.HttpClientTimeout },
-            db, new InMemoryImageStorage(), CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance)
+            db, new InMemoryImageStorage(), CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
         {
             Timeouts = timeouts
         };

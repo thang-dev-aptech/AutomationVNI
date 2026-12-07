@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
@@ -32,7 +33,7 @@ public class MediaAssetFilterSocialChannelTests : IDisposable
         var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _repo = new MediaAssetRepository(_db, new TestUserContext(), new NoopFileStorageService());
+        _repo = new MediaAssetRepository(_db, new TestUserContext(), new NoopFileStorageService(), new CaptionQueueAdapter(_db));
     }
 
     public void Dispose()

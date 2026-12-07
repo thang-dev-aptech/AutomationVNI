@@ -1,27 +1,43 @@
-using Backend.Data;
 using Backend.Shared;
-using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
+using Backend.Shared.Repositories.Application;
 
-namespace Backend.Modules.MediaEmbedding;
+namespace Backend.Modules.MediaEmbedding.Application;
 
-public class MediaEmbeddingRepository : GenericRepository<MediaEmbeddingModel>
+public class MediaEmbeddingRepository(IMediaEmbeddingStore store) : IPagedRepository<MediaEmbeddingModel>
 {
-    public MediaEmbeddingRepository(IAppDbContext context, IUserContext userContext)
-        : base(context, userContext) { }
+    public Task<List<MediaEmbeddingModel>> GetAllAsync(CancellationToken ct = default) => store.GetAllAsync(ct);
+
+    public Task<MediaEmbeddingModel?> GetByIdAsync(Guid id, CancellationToken ct = default)
+        => store.GetByIdAsync(id, ct);
+
+    public Task<MediaEmbeddingModel> CreateAsync(MediaEmbeddingModel entity, CancellationToken ct = default)
+        => store.CreateAsync(entity, ct);
+
+    public Task<List<MediaEmbeddingModel>> MultiCreateAsync(
+        IEnumerable<MediaEmbeddingModel> entities, CancellationToken ct = default)
+        => store.MultiCreateAsync(entities, ct);
+
+    public Task<MediaEmbeddingModel?> UpdateAsync(MediaEmbeddingModel entity, CancellationToken ct = default)
+        => store.UpdateAsync(entity, ct);
+
+    public Task<List<MediaEmbeddingModel>> MultiUpdateAsync(
+        IEnumerable<MediaEmbeddingModel> entities, CancellationToken ct = default)
+        => store.MultiUpdateAsync(entities, ct);
+
+    public Task<bool> SoftDeleteAsync(Guid id, CancellationToken ct = default)
+        => store.SoftDeleteAsync(id, ct);
+
+    public Task<int> MultiSoftDeleteAsync(IEnumerable<Guid> ids, CancellationToken ct = default)
+        => store.MultiSoftDeleteAsync(ids, ct);
+
+    public Task<PagedResult<MediaEmbeddingModel>> PaginatePublicAsync(
+        string? keyword, int index, int size, CancellationToken ct = default)
+        => store.PaginatePublicAsync(keyword, index, size, ct);
 
     public async Task<PagedResult<MediaEmbeddingResponse>> FilterAsync(
         MediaEmbeddingFilterRequest request, CancellationToken ct = default)
     {
-        var query = QueryActive();
-
-        if (request.MediaAssetId.HasValue)
-            query = query.Where(x => x.MediaAssetId == request.MediaAssetId.Value);
-
-        if (!string.IsNullOrWhiteSpace(request.ModelName))
-            query = query.Where(x => x.ModelName == request.ModelName.Trim());
-
-        var paged = await PaginateAsync(query, request.Index, request.Size, ct);
+        var paged = await store.FilterAsync(request, ct);
         return new PagedResult<MediaEmbeddingResponse>
         {
             Items = paged.Items.Select(ToResponse).ToList(),
@@ -31,8 +47,8 @@ public class MediaEmbeddingRepository : GenericRepository<MediaEmbeddingModel>
         };
     }
 
-    public async Task<MediaEmbeddingModel?> GetByMediaAssetAsync(Guid mediaAssetId, CancellationToken ct = default)
-        => await QueryActive().FirstOrDefaultAsync(x => x.MediaAssetId == mediaAssetId, ct);
+    public Task<MediaEmbeddingModel?> GetByMediaAssetAsync(Guid mediaAssetId, CancellationToken ct = default)
+        => store.GetByMediaAssetAsync(mediaAssetId, ct);
 
     public async Task<MediaEmbeddingModel> CreateAsync(
         CreateMediaEmbeddingRequest request, CancellationToken ct = default)
@@ -46,7 +62,7 @@ public class MediaEmbeddingRepository : GenericRepository<MediaEmbeddingModel>
             SourceText = request.SourceText
         };
 
-        return await base.CreateAsync(entity, ct);
+        return await store.CreateAsync(entity, ct);
     }
 
     public async Task<MediaEmbeddingModel?> UpdateAsync(
@@ -60,8 +76,7 @@ public class MediaEmbeddingRepository : GenericRepository<MediaEmbeddingModel>
         if (request.ModelName is not null) entity.ModelName = request.ModelName.Trim();
         if (request.Dimensions.HasValue) entity.Dimensions = request.Dimensions.Value;
 
-        ApplyUpdateAudit(entity);
-        await Context.SaveChangesAsync(ct);
+        await store.SaveUpdatedAsync(entity, ct);
         return entity;
     }
 
@@ -72,9 +87,7 @@ public class MediaEmbeddingRepository : GenericRepository<MediaEmbeddingModel>
     public async Task<List<(Guid MediaAssetId, double Score)>> FindSimilarAsync(
         float[] queryVector, int topN = 5, double minScore = 0.8, CancellationToken ct = default)
     {
-        var all = await QueryActive()
-            .Select(x => new { x.MediaAssetId, x.Embedding })
-            .ToListAsync(ct);
+        var all = await store.ReadVectorsAsync(ct);
 
         return all
             .Select(x => (x.MediaAssetId, Score: CosineSimilarity(queryVector, ToFloatArray(x.Embedding))))

@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -102,12 +103,13 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
         // Storage trả ngay; AI treo tới khi hết timeout per-call, lúc đó deadline đọc ảnh đã hết từ lâu.
         // Lỗi phải là AI timeout (TaskCanceledException bọc TimeoutException), không phải storage timeout.
         var id = (await SeedAssetsAsync(("ok.png", "old-tags", "old-alt", "old-description")))[0];
+        var db = new AppDbContext(_options);
         var service = new MediaIntelligenceService(
             new HttpClient(new HangingChatHandler()) { Timeout = MediaIntelligenceService.HttpClientTimeout },
-            new AppDbContext(_options),
+            db,
             new InMemoryImageStorage(),
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
         {
             Timeouts = MediaAiTimeouts.Default with
             {
@@ -133,12 +135,13 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
     {
         // Đường caption chỉ bị giới hạn bởi deadline của caption, không phải StorageReadTimeout của đường phân tích.
         var id = (await SeedAssetsAsync(("slow.png", null, null, null)))[0];
+        var db = new AppDbContext(_options);
         var service = new MediaIntelligenceService(
             new HttpClient(new ImmediateChatHandler(CaptionAi.Json("Bài thử"))),
-            new AppDbContext(_options),
+            db,
             new SlowStorage(TimeSpan.FromMilliseconds(300), "slow.png"),
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
         {
             Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = TimeSpan.FromMilliseconds(50) }
         };
@@ -151,12 +154,13 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
     private MediaIntelligenceService Create(IFileStorageService storage, TimeSpan timeout)
     {
         var handler = new ImmediateChatHandler(AnalysisJson);
+        var db = new AppDbContext(_options);
         var service = new MediaIntelligenceService(
             new HttpClient(handler) { Timeout = MediaIntelligenceService.HttpClientTimeout },
-            new AppDbContext(_options),
+            db,
             storage,
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance)
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
         {
             Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = timeout }
         };

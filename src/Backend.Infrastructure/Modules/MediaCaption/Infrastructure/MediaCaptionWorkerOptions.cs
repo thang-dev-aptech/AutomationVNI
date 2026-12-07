@@ -1,4 +1,4 @@
-namespace Backend.Modules.MediaCaption;
+namespace Backend.Modules.MediaCaption.Infrastructure;
 
 public class MediaCaptionWorkerOptions
 {

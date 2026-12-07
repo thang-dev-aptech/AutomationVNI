@@ -1,7 +1,7 @@
-using Backend.Modules.MediaCaption;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
+using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
 using Backend.Shared;
@@ -15,9 +15,18 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
 {
     private readonly MediaFolderRepository _folders;
     private readonly IFileStorageService _fileStorage;
+    private readonly IMediaAssetCaptionQueue? _captionQueue;
 
-    public MediaAssetRepository(IAppDbContext context, IUserContext userContext, IFileStorageService fileStorage)
-        : this(context, userContext, new MediaFolderRepository(context, userContext), fileStorage)
+    private IMediaAssetCaptionQueue CaptionQueue => _captionQueue
+        ?? throw new InvalidOperationException("Media asset caption queue is required for caption operations.");
+
+    // Direct callers that only import or move assets can construct the repository without the queue.
+    public MediaAssetRepository(
+        IAppDbContext context,
+        IUserContext userContext,
+        IFileStorageService fileStorage,
+        IMediaAssetCaptionQueue? captionQueue = null)
+        : this(context, userContext, new MediaFolderRepository(context, userContext), fileStorage, captionQueue)
     {
     }
 
@@ -25,11 +34,13 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
         IAppDbContext context,
         IUserContext userContext,
         MediaFolderRepository folders,
-        IFileStorageService fileStorage)
+        IFileStorageService fileStorage,
+        IMediaAssetCaptionQueue? captionQueue)
         : base(context, userContext)
     {
         _folders = folders;
         _fileStorage = fileStorage;
+        _captionQueue = captionQueue;
     }
 
     /// <summary>Chuẩn hoá danh sách loại bài → JSON array Guid (null nếu rỗng, để coi là "dùng chung").</summary>
@@ -104,8 +115,7 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
                 .Where(f => folderIds.Contains(f.Id))
                 .ToDictionaryAsync(f => f.Id, f => f.SocialChannelId, ct);
 
-        var queuedIds = await MediaCaptionJobService.GetQueuedAssetIdsAsync(
-            Context, paged.Items.Select(x => x.Id), ct);
+        var queuedIds = await CaptionQueue.GetQueuedAssetIdsAsync(paged.Items.Select(x => x.Id), ct);
 
         return new PagedResult<MediaAssetResponse>
         {
@@ -324,7 +334,7 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
     }
 
     public Task<bool> IsCaptionQueuedAsync(Guid id, CancellationToken ct = default)
-        => MediaCaptionJobService.IsAssetQueuedAsync(Context, id, ct);
+        => CaptionQueue.IsAssetQueuedAsync(id, ct);
 
     public static MediaAssetResponse ToResponse(
         MediaAssetModel e, Guid? socialChannelId = null, bool captionQueued = false) => new()

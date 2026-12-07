@@ -1,3 +1,5 @@
+using Backend.Modules.MediaCaption.Infrastructure;
+using Backend.Modules.MediaCaption.Application;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
@@ -21,7 +23,7 @@ public sealed class MediaCaptionJobServiceTests : IDisposable
     {
         _db = new AppDbContext(_database.Options);
         var user = new StubUserContext();
-        _service = new MediaCaptionJobService(_db, new MediaFolderRepository(_db, user));
+        _service = new MediaCaptionJobService(new EfMediaCaptionJobStore(_db), new MediaFolderRepository(_db, user));
     }
 
     [Fact]

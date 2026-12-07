@@ -1,3 +1,6 @@
+using Backend.Modules.MediaAsset.Application;
+using Backend.Modules.MediaCaption.Infrastructure;
+using Backend.Modules.MediaCaption.Application;
 using System.Runtime.CompilerServices;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -27,10 +30,11 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
         _services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
             .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
+            .AddMediaCaptionStore()
             .AddScoped<MediaCaptionJobService>(sp => new MediaCaptionJobService(
-                sp.GetRequiredService<AppDbContext>(),
+                sp.GetRequiredService<IMediaCaptionJobStore>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
-            .AddScoped<MediaIntelligenceService>(_ =>
+            .AddScoped<IMediaAssetCaptionGenerator>(_ =>
                 (MediaIntelligenceService)RuntimeHelpers.GetUninitializedObject(typeof(MediaIntelligenceService)))
             .BuildServiceProvider();
     }
@@ -85,7 +89,7 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
         var (job, item, _) = await SeedAsync(MediaCaptionJobItemStatus.Failed, jobStatus: MediaCaptionJobStatus.Completed);
         await using (var db = new AppDbContext(_dbOptions))
         {
-            var service = new MediaCaptionJobService(db, new MediaFolderRepository(db, new StubUserContext()));
+            var service = new MediaCaptionJobService(new EfMediaCaptionJobStore(db), new MediaFolderRepository(db, new StubUserContext()));
             await service.RetryFailedAsync(job.Id);
         }
         var worker = CreateWorker((id, _) => SaveCaptionAsync(id, "one\ntwo\nthree\nfour\nfive"));
@@ -263,7 +267,7 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
             }
         }
 
-        protected override async Task<bool> GenerateCaptionAsync(MediaIntelligenceService intelligence, Guid mediaAssetId, CancellationToken ct)
+        protected override async Task<bool> GenerateCaptionAsync(IMediaAssetCaptionGenerator intelligence, Guid mediaAssetId, CancellationToken ct)
         {
             if (generate is not null) await generate(mediaAssetId, ct);
             return true;

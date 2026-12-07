@@ -1,3 +1,6 @@
+using Backend.Modules.MediaAsset.Application;
+using Backend.Modules.MediaCaption.Infrastructure;
+using Backend.Modules.MediaCaption.Application;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
@@ -47,17 +50,18 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
 
         await using (var jobDb = new AppDbContext(_dbOptions))
         {
-            var jobs = new MediaCaptionJobService(jobDb, new MediaFolderRepository(jobDb, new StubUserContext()));
+            var jobs = new MediaCaptionJobService(new EfMediaCaptionJobStore(jobDb), new MediaFolderRepository(jobDb, new StubUserContext()));
             Assert.Equal(1, (await jobs.CreateAsync(folderId)).Total);
         }
 
         var services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
             .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
+            .AddMediaCaptionStore()
             .AddScoped(sp => new MediaCaptionJobService(
-                sp.GetRequiredService<AppDbContext>(),
+                sp.GetRequiredService<IMediaCaptionJobStore>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
-            .AddScoped(sp => CreateIntelligence(sp.GetRequiredService<AppDbContext>(), handler))
+            .AddScoped<IMediaAssetCaptionGenerator>(sp => CreateIntelligence(sp.GetRequiredService<AppDbContext>(), handler))
             .BuildServiceProvider();
         var worker = new RaceWorker(services.GetRequiredService<IServiceScopeFactory>(), TimeSpan.Zero);
         var workerTask = worker.RunOnceAsync();
@@ -88,14 +92,15 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
         var handler = new GatedChatHandler(CaptionAi.Json(WorkerCaption));
         handler.Release(0);
         await using (var jobDb = new AppDbContext(_dbOptions))
-            await new MediaCaptionJobService(jobDb, new MediaFolderRepository(jobDb, new StubUserContext())).CreateAsync(folderId);
+            await new MediaCaptionJobService(new EfMediaCaptionJobStore(jobDb), new MediaFolderRepository(jobDb, new StubUserContext())).CreateAsync(folderId);
         var services = new ServiceCollection()
             .AddScoped(_ => new AppDbContext(_dbOptions))
             .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
+            .AddMediaCaptionStore()
             .AddScoped(sp => new MediaCaptionJobService(
-                sp.GetRequiredService<AppDbContext>(),
+                sp.GetRequiredService<IMediaCaptionJobStore>(),
                 new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
-            .AddScoped(sp => CreateIntelligence(sp.GetRequiredService<AppDbContext>(), handler))
+            .AddScoped<IMediaAssetCaptionGenerator>(sp => CreateIntelligence(sp.GetRequiredService<AppDbContext>(), handler))
             .BuildServiceProvider();
 
         var worker = new RaceWorker(services.GetRequiredService<IServiceScopeFactory>(), TimeSpan.Zero);
@@ -258,7 +263,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
 
         await using var userDb = new AppDbContext(_dbOptions);
         var user = new MediaIntelligenceService(new HttpClient(handler), userDb, slowStorage,
-            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance) { Timeouts = timeouts };
+            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(userDb)) { Timeouts = timeouts };
         var started = System.Diagnostics.Stopwatch.StartNew();
         var userTask = user.GenerateCaptionAsync(assetId);
         await slowStorage.Hanging.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -284,22 +289,23 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
     private async Task<MediaCaptionJobModel> CreateJobAsync(Guid folderId)
     {
         await using var jobDb = new AppDbContext(_dbOptions);
-        return await new MediaCaptionJobService(jobDb, new MediaFolderRepository(jobDb, new StubUserContext())).CreateAsync(folderId);
+        return await new MediaCaptionJobService(new EfMediaCaptionJobStore(jobDb), new MediaFolderRepository(jobDb, new StubUserContext())).CreateAsync(folderId);
     }
 
     private IServiceScopeFactory CreateScopeFactory(HttpMessageHandler handler) => new ServiceCollection()
         .AddScoped(_ => new AppDbContext(_dbOptions))
         .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
+        .AddMediaCaptionStore()
         .AddScoped(sp => new MediaCaptionJobService(
-            sp.GetRequiredService<AppDbContext>(),
+            sp.GetRequiredService<IMediaCaptionJobStore>(),
             new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext())))
-        .AddScoped(sp => CreateIntelligence(sp.GetRequiredService<AppDbContext>(), handler))
+        .AddScoped<IMediaAssetCaptionGenerator>(sp => CreateIntelligence(sp.GetRequiredService<AppDbContext>(), handler))
         .BuildServiceProvider()
         .GetRequiredService<IServiceScopeFactory>();
 
     private static MediaIntelligenceService CreateIntelligence(AppDbContext db, HttpMessageHandler handler) => new(
         new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
-        NullLogger<MediaIntelligenceService>.Instance);
+        NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db));
 
     private async Task<(Guid FolderId, Guid AssetId)> SeedAsync(string? caption = null)
     {

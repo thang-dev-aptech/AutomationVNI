@@ -1,3 +1,4 @@
+using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -54,7 +55,7 @@ public sealed class MediaCaptionPageContextServiceTests : IDisposable
 
     private MediaIntelligenceService Create(HttpMessageHandler handler, AppDbContext db)
         => new(new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance);
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db));
 
     private static string UserText(string body)
     {

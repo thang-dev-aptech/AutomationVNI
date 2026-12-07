@@ -1,8 +1,6 @@
 Backend.Modules.GoogleDrive.GoogleDriveRepository | Dùng IAppDbContext và EF để lưu cursor, lỗi nhập, ánh xạ thư mục và cập nhật asset từ Drive.
 Backend.Modules.MediaAsset.MediaAssetRepository | Dùng IAppDbContext và EF để lọc, tạo, cập nhật và di chuyển asset.
 Backend.Modules.MediaAsset.PostMediaRepository | Dùng IAppDbContext và EF để đọc ghi liên kết bài viết với media.
-Backend.Modules.MediaCaption.MediaCaptionJobService | Dùng IAppDbContext và EF để chọn asset theo cây thư mục và đọc ghi job cùng các item.
-Backend.Modules.MediaEmbedding.MediaEmbeddingRepository | Dùng IAppDbContext và EF để truy vấn và lưu vector embedding.
 Backend.Modules.MediaFolder.MediaFolderRepository | Dùng IAppDbContext và EF để truy vấn cây, thao tác bulk và cập nhật asset theo thư mục.
 Backend.Modules.SocialChannel.PageOrdering | Dùng EF.Functions.Collate với vi_icu và CountAsync/ToListAsync để sắp xếp và phân trang trên DB.
 Backend.Modules.SocialChannel.SocialChannelRepository | Dùng IAppDbContext và EF để đọc ghi kênh và dọn kênh theo trạng thái kết nối.
