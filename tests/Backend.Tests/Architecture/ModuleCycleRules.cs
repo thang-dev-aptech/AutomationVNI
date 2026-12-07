@@ -56,7 +56,6 @@ public static class ModuleCycleRules
         "ContentCrawl→PublishLog→Post→GenerationJob→ContentCrawl",
         "GenerationJob→Post→GenerationJob",
         "GenerationJob→Post→PublishLog→GenerationJob",
-        "MediaAsset→MediaFolder→MediaAsset",
         "Post→PublishLog→Post",
     });
 

@@ -7,7 +7,6 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.GoogleDrive.Infrastructure;
-using Backend.Modules.MediaFolder;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PublishLog;
@@ -62,7 +61,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDriveAdapters();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFoldersForTests();
                     services.AddScoped<PostRepository>();
                     services.AddScoped<GenerationJobRepository>();
                     services.AddScoped<PublishLogRepository>();

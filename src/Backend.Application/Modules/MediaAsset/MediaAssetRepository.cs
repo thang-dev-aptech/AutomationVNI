@@ -3,6 +3,7 @@ using Backend.Data;
 using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;

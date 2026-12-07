@@ -6,7 +6,6 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
 using Backend.Tests.Infrastructure;
@@ -116,7 +115,7 @@ public sealed class MediaCaptionTimeoutPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDriveAdapters();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFoldersForTests();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();
                     services.AddSingleton(storage);

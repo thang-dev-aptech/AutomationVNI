@@ -1,3 +1,4 @@
+using Backend.Api;
 using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
@@ -11,7 +12,6 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Modules.MediaEmbedding.Api;
-using Backend.Modules.MediaFolder;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
@@ -73,7 +73,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDriveAdapters();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFolders();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();
                     services.AddScoped<PageContextRepository>();

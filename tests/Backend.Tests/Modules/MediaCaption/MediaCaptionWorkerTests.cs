@@ -1,5 +1,4 @@
 using Backend.Modules.GoogleDrive.Infrastructure;
-using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Modules.MediaCaption.Application;
@@ -7,7 +6,6 @@ using System.Runtime.CompilerServices;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption;
-using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
 using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
@@ -34,10 +32,9 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
             .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
             .AddMediaCaptionStore()
             .AddGoogleDriveAdapters()
-            .AddScoped<MediaCaptionJobService>(sp => new MediaCaptionJobService(
-                sp.GetRequiredService<IMediaCaptionJobStore>(),
-                new MediaFolderRepository(sp.GetRequiredService<AppDbContext>(), new StubUserContext(),
-                    sp.GetRequiredService<IDedicatedMediaFolderLookup>())))
+            .AddScoped<IUserContext, StubUserContext>()
+            .AddMediaFoldersForTests()
+            .AddScoped<MediaCaptionJobService>()
             .AddScoped<IMediaAssetCaptionGenerator>(_ =>
                 (MediaIntelligenceService)RuntimeHelpers.GetUninitializedObject(typeof(MediaIntelligenceService)))
             .BuildServiceProvider();
@@ -93,7 +90,7 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
         var (job, item, _) = await SeedAsync(MediaCaptionJobItemStatus.Failed, jobStatus: MediaCaptionJobStatus.Completed);
         await using (var db = new AppDbContext(_dbOptions))
         {
-            var service = new MediaCaptionJobService(new EfMediaCaptionJobStore(db), new MediaFolderRepository(db, new StubUserContext(), new EfDedicatedMediaFolderLookup(db)));
+            var service = new MediaCaptionJobService(new EfMediaCaptionJobStore(db), MediaFolderTestWiring.Create(db, new StubUserContext()));
             await service.RetryFailedAsync(job.Id);
         }
         var worker = CreateWorker((id, _) => SaveCaptionAsync(id, "one\ntwo\nthree\nfour\nfive"));

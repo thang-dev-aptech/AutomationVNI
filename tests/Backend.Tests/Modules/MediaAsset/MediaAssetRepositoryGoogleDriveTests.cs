@@ -1,5 +1,3 @@
-using Backend.Modules.MediaFolder;
-using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.GoogleDrive.Application;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -34,7 +32,7 @@ public class MediaAssetRepositoryGoogleDriveTests : IDisposable
 
         _fileStorage = new FakeFileStorageService();
         var user = new TestUserContext();
-        var folders = new MediaFolderRepository(_db, user, new EfDedicatedMediaFolderLookup(_db));
+        var folders = MediaFolderTestWiring.Create(_db, user);
         _repo = new MediaAssetRepository(_db, user, folders, _fileStorage);
     }
 

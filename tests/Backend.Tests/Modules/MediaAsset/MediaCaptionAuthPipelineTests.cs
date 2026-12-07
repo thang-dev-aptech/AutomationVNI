@@ -7,7 +7,6 @@ using System.Text;
 using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaFolder;
 using Backend.Shared.Ai;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
@@ -59,7 +58,7 @@ public class MediaCaptionAuthPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDriveAdapters();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFoldersForTests();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();
                     services.AddSingleton<IFileStorageService, InMemoryImageStorage>();
@@ -224,7 +223,7 @@ public class MediaCaptionAuthPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDriveAdapters();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFoldersForTests();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();
                     services.AddSingleton<IFileStorageService, InMemoryImageStorage>();

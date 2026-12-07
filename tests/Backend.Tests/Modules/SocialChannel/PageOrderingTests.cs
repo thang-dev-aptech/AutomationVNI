@@ -1,7 +1,7 @@
+using Backend.Modules.MediaFolder.Application;
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.GoogleDrive;
-using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.PageContext;
@@ -88,7 +88,7 @@ public sealed class PageOrderingTests : IDisposable
     private ChannelRepository ChannelRepo(TestUserContext? user = null)
         => new(new EfSocialChannelStore(_db), new EfChannelConnectionDirectory(_db), user ?? _admin);
     private MediaFolderRepository FolderRepo(TestUserContext? user = null)
-        => new(_db, user ?? _admin, new EfDedicatedMediaFolderLookup(_db));
+        => MediaFolderTestWiring.Create(_db, user ?? _admin);
 
     private MediaFolderModel AddRoot(string pageName, string? folderName = null)
     {

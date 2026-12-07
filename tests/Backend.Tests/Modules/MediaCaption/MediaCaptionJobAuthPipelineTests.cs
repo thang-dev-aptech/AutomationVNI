@@ -66,7 +66,7 @@ public sealed class MediaCaptionJobAuthPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDriveAdapters();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFoldersForTests();
                     services.AddMediaCaption(new ConfigurationBuilder().Build());
                     services.PostConfigure<MediaCaptionWorkerOptions>(worker => worker.Enabled = false);
                     services.AddAuthentication(TestAuthHandler.SchemeName)

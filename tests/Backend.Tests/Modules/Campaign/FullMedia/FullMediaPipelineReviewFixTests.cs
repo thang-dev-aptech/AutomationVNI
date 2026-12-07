@@ -609,7 +609,7 @@ public sealed class FullMediaPipelineReviewFixTests : IAsyncLifetime
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
         services.AddGoogleDriveAdapters();
-        services.AddScoped<MediaFolderRepository>();
+        services.AddMediaFoldersForTests();
         services.AddScoped<IUserContext, StubUserContext>();
         services.AddSingleton<IMediaVisionDescriber>(vision);
         services.AddSingleton<IPageFitScorer>(scorer);

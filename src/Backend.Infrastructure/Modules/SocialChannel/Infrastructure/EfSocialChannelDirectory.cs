@@ -25,7 +25,10 @@ internal sealed class EfSocialChannelDirectory(
     }
 
     public Task<List<SocialChannelDirectoryEntry>> ListWritableAsync(CancellationToken ct = default)
-        => Project(QueryWritableChannels(), connections.QueryLiveIds()).ToListAsync(ct);
+        => Project(QueryWritableChannels()).ToListAsync(ct);
+
+    internal IQueryable<SocialChannelDirectoryEntry> Project(IQueryable<SocialChannelModel> channels)
+        => Project(channels, connections.QueryLiveIds());
 
     public Task<List<Guid>> ListWritableIdsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
         => QueryWritableChannels().Where(channel => ids.Contains(channel.Id)).Select(channel => channel.Id)

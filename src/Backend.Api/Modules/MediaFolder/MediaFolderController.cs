@@ -1,3 +1,5 @@
+using Backend.Modules.MediaFolder.Application;
+using Backend.Modules.SocialChannel.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -157,7 +159,7 @@ public class MediaFolderController
         CancellationToken ct = default)
     {
         var channels = await _repo.GetWritablePagesAsync(withoutRoot, ct);
-        return Ok(ApiResponse.Ok(channels.Select(Backend.Modules.SocialChannel.SocialChannelRepository.ToResponse).ToList()));
+        return Ok(ApiResponse.Ok(channels.Select(ToChannelResponse).ToList()));
     }
 
     /// <summary>
@@ -169,8 +171,22 @@ public class MediaFolderController
     public async Task<IActionResult> GetChungChiPages(CancellationToken ct = default)
     {
         var channels = await _repo.GetChungChiEligiblePagesAsync(ct);
-        return Ok(ApiResponse.Ok(channels.Select(Backend.Modules.SocialChannel.SocialChannelRepository.ToResponse).ToList()));
+        return Ok(ApiResponse.Ok(channels.Select(ToChannelResponse).ToList()));
     }
+
+    private static SocialChannelResponse ToChannelResponse(SocialChannelDirectoryEntry channel) => new()
+    {
+        Id = channel.Id,
+        Platform = channel.Platform,
+        ChannelType = channel.ChannelType,
+        PageName = channel.PageName,
+        ExternalPageId = channel.ExternalPageId,
+        SocialConnectionId = channel.SocialConnectionId,
+        ExtraJson = channel.ExtraJson,
+        TokenExpiresAt = channel.TokenExpiresAt,
+        IsActive = channel.IsActive,
+        CreatedAt = channel.CreatedAt
+    };
 
     protected override async Task<MediaFolderModel> CreateEntityAsync(CreateMediaFolderRequest request, CancellationToken ct)
     {

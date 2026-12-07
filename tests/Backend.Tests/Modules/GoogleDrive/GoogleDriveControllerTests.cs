@@ -10,7 +10,6 @@ using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaFolder;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
@@ -207,7 +206,7 @@ public class GoogleDriveControllerTests
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDrive(new ConfigurationBuilder().Build());
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFoldersForTests();
                     services.AddSingleton<IFileStorageService>(new NoopFileStorageService());
                     services.AddScoped<MediaAssetRepository>();
                     services.AddSingleton<IGoogleDriveClient>(new NotConfiguredGoogleDriveClient());

@@ -6,6 +6,7 @@ using Backend.Modules.GenerationJob.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.MusicTrack;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
@@ -264,25 +265,10 @@ public class GenerationJobPipelineService(
         throw new InvalidOperationException(message);
     }
 
-    /// <summary>
-    /// Tìm thư mục con đúng tên dưới root của Page. Mỗi Page có root + "template" + "chung_chi"
-    /// cùng SocialChannelId — không được FirstOrDefault theo channel (sẽ lấy folder bất kỳ).
-    /// </summary>
-    private async Task<MediaFolderModel?> ResolvePageSubfolderAsync(
+    /// <summary>Tìm thư mục con đúng tên dưới thư mục gốc của Page.</summary>
+    private Task<MediaFolderModel?> ResolvePageSubfolderAsync(
         Guid socialChannelId, string folderName, CancellationToken ct)
-    {
-        var root = await mediaFolderRepository.QueryActive()
-            .FirstOrDefaultAsync(
-                f => f.SocialChannelId == socialChannelId && f.ParentFolderId == null, ct);
-        if (root is null) return null;
-
-        return await mediaFolderRepository.QueryActive()
-            .FirstOrDefaultAsync(
-                f => f.ParentFolderId == root.Id
-                    && f.SocialChannelId == socialChannelId
-                    && f.Name == folderName,
-                ct);
-    }
+        => mediaFolderRepository.ResolvePageSubfolderAsync(socialChannelId, folderName, ct);
 
     private async Task<List<Guid>> LoadFolderImageCandidateIdsAsync(
         MediaFolderModel? folder, CancellationToken ct)

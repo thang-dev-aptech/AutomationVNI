@@ -1,3 +1,4 @@
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.GoogleDrive.Application;
 using Backend.Data;
@@ -52,7 +53,7 @@ public class MediaFolderRepositoryTests : IDisposable
         _db.SaveChanges();
 
         var user = new TestUserContext { Roles = ["Admin"] };
-        _folderRepo = new MediaFolderRepository(_db, user, new EfDedicatedMediaFolderLookup(_db));
+        _folderRepo = MediaFolderTestWiring.Create(_db, user);
         _driveRepo = new GoogleDriveRepository(new EfGoogleDriveStore(_db), user);
     }
 

@@ -1,4 +1,3 @@
-using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
@@ -36,7 +35,7 @@ public class MediaAssetMoveTests : IDisposable
 
         _userContext = new TestUserContext();
         _repo = new MediaAssetRepository(_db, _userContext,
-            new MediaFolderRepository(_db, _userContext, new EfDedicatedMediaFolderLookup(_db)),
+            MediaFolderTestWiring.Create(_db, _userContext),
             new NoopFileStorageService());
     }
 

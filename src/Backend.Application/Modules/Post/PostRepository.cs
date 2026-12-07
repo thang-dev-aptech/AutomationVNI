@@ -3,7 +3,7 @@ using Backend.Modules.Category;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
-using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PromptTemplate;

@@ -1,4 +1,3 @@
-using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -29,7 +28,7 @@ public class PostBulkCreateChungChiTests : IDisposable
 
         _db = new AppDbContext(options);
         var user = new TestUserContext();
-        var folders = new MediaFolderRepository(_db, user, new EfDedicatedMediaFolderLookup(_db));
+        var folders = MediaFolderTestWiring.Create(_db, user);
         _repo = new PostRepository(_db, user, folders);
     }
 

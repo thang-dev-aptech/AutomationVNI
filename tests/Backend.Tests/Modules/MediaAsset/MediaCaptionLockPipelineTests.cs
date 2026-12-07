@@ -9,7 +9,6 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption;
-using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
 using Backend.Tests.Infrastructure;
@@ -59,7 +58,7 @@ public class MediaCaptionLockPipelineTests : IAsyncLifetime
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
                     services.AddGoogleDriveAdapters();
-                    services.AddScoped<MediaFolderRepository>();
+                    services.AddMediaFoldersForTests();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();
                     services.AddSingleton<IFileStorageService, InMemoryImageStorage>();

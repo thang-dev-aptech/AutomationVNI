@@ -1,4 +1,4 @@
-using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Data;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.SocialChannel;
@@ -37,7 +37,7 @@ public sealed class MediaFolderPageBoundaryTests : IDisposable
             UserName = PageAOwner,
             Roles = ["ContentManager"]
         };
-        _repo = new MediaFolderRepository(_db, _userContext, new EfDedicatedMediaFolderLookup(_db));
+        _repo = MediaFolderTestWiring.Create(_db, _userContext);
 
         _db.SocialChannels.AddRange(
             new SocialChannelModel

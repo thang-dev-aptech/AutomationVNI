@@ -1,5 +1,5 @@
 using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 
 namespace Backend.Modules.MediaCaption.Application;
 

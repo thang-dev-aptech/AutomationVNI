@@ -67,8 +67,6 @@ Backend.Modules.MediaFolder.MediaFolderBreadcrumbItem | DTO một nút trong bre
 Backend.Modules.MediaFolder.MediaFolderBreadcrumbResponse | DTO chuỗi breadcrumb thư mục chưa có segment Application tại B.
 Backend.Modules.MediaFolder.MediaFolderFilterRequest | DTO lọc và phân trang thư mục chưa có segment Application tại B.
 Backend.Modules.MediaFolder.MediaFolderModel | Entity dựng cây thư mục qua ParentFolderId, gắn trực tiếp Page qua SocialChannelId và lưu thứ tự giữa các nút.
-Backend.Modules.MediaFolder.MediaFolderRepository | Repository quản lý cây thư mục và truy vấn theo Page chưa có segment Application tại B.
-Backend.Modules.MediaFolder.MediaFolderRepository+BulkBatchMaterialization | Kiểu dữ liệu xử lý lô dùng namespace của MediaFolderRepository tại B.
 Backend.Modules.MediaFolder.MediaFolderResponse | DTO trả một thư mục chưa có segment Application tại B.
 Backend.Modules.MediaFolder.MediaFolderSearchResultItem | DTO một kết quả tìm thư mục chưa có segment Application tại B.
 Backend.Modules.MediaFolder.SearchMediaFoldersGlobalRequest | DTO tìm thư mục toàn cục chưa có segment Application tại B.

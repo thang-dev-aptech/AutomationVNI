@@ -1,21 +1,19 @@
-using Backend.Data;
-using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaFolder.Application;
-using Backend.Modules.SocialChannel;
-using Backend.Modules.SocialChannel.Enums;
-using Backend.Modules.SocialConnection;
+using Backend.Modules.SocialChannel.Application;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Shared.Repositories.Application;
 using Backend.Shared.Text;
-using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.MediaFolder;
+namespace Backend.Modules.MediaFolder.Application;
 
 public class MediaFolderRepository(
-    IAppDbContext context,
+    IMediaFolderStore store,
+    IMediaFolderQueries queries,
+    IMediaFolderAssetAccess assets,
+    ISocialChannelDirectory channels,
     IUserContext userContext,
     IDedicatedMediaFolderLookup dedicatedFolders)
-    : GenericRepository<MediaFolderModel>(context, userContext)
+    : StoredEntityRepository<MediaFolderModel, IMediaFolderStore>(store, userContext)
 {
     /// <summary>
     /// API duyệt folder một cấp theo Page (SocialChannelId) và ParentFolderId.
@@ -32,75 +30,30 @@ public class MediaFolderRepository(
         // vì mọi folder trong cây này đều SocialChannelId=null, không thuộc Page nào.
         var isPageLessTree = await IsWithinDedicatedTreeAsync(request.ParentFolderId, ct);
 
-        IQueryable<MediaFolderModel> query;
         string? pageName = null;
+        Guid? socialChannelId = null;
 
-        if (isPageLessTree)
-        {
-            // Phòng thủ thêm (bug de712fc2): chỉ liệt kê con thật SỰ page-less — nếu dữ liệu cũ
-            // lỡ có 1 folder "lai" (SocialChannelId thật nhưng ParentFolderId rơi vào cây này,
-            // từ trước khi CreateAsync/UpdateAsync được vá) thì KHÔNG được lộ ra qua đường
-            // không-kiểm-tra-quyền này.
-            query = QueryActive().Where(x =>
-                x.ParentFolderId == request.ParentFolderId!.Value && x.SocialChannelId == null);
-        }
-        else
+        if (!isPageLessTree)
         {
             if (request.SocialChannelId == Guid.Empty)
                 throw new ArgumentException("SocialChannelId không được để trống.");
 
             await EnsureSocialChannelAccessAsync(request.SocialChannelId, ct);
+            socialChannelId = request.SocialChannelId;
 
             if (request.ParentFolderId.HasValue)
             {
-                var parent = await QueryActive()
-                    .FirstOrDefaultAsync(x =>
-                        x.Id == request.ParentFolderId.Value &&
-                        x.SocialChannelId == request.SocialChannelId, ct);
+                var parent = await queries.FindInPageAsync(request.ParentFolderId.Value, request.SocialChannelId, ct);
                 if (parent is null)
                     throw new KeyNotFoundException("Thư mục cha không tồn tại.");
             }
 
-            query = QueryActive().Where(x => x.SocialChannelId == request.SocialChannelId);
-            query = request.ParentFolderId.HasValue
-                ? query.Where(x => x.ParentFolderId == request.ParentFolderId.Value)
-                : query.Where(x => x.ParentFolderId == null);
-
-            // Cả trang chỉ thuộc 1 Page (request.SocialChannelId) — tra PageName 1 lần cho
-            // subtitle trên folder card, thay vì để card tự fallback hiện GUID thô.
-            pageName = await Context.Set<SocialChannelModel>()
-                .Where(x => x.Id == request.SocialChannelId)
-                .Select(x => x.PageName)
-                .FirstOrDefaultAsync(ct);
+            pageName = await channels.FindNameAsync(request.SocialChannelId, ct);
         }
 
-        var isDesc = string.Equals(request.SortDirection, "desc", StringComparison.OrdinalIgnoreCase);
-        var sortBy = request.SortBy?.Trim().ToLowerInvariant();
-
-        query = sortBy switch
-        {
-            "name" => isDesc
-                ? query.OrderByDescending(x => x.Name).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.Name).ThenBy(x => x.Id),
-            "createdat" => isDesc
-                ? query.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id),
-            "updatedat" => isDesc
-                ? query.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.UpdatedAt ?? x.CreatedAt).ThenBy(x => x.Id),
-            _ => isDesc
-                ? query.OrderByDescending(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id),
-        };
-
-        var safeIndex = request.Index < 1 ? 1 : request.Index;
-        var safeSize = request.Size < 1 ? 20 : (request.Size > 100 ? 100 : request.Size);
-
-        var total = await query.CountAsync(ct);
-        var items = await query
-            .Skip((safeIndex - 1) * safeSize)
-            .Take(safeSize)
-            .ToListAsync(ct);
+        // Khi duyệt cây Drive, chỉ lấy folder page-less để dữ liệu cũ gắn sai Page không bị lộ.
+        var page = await queries.ListChildrenAsync(request, socialChannelId, ct);
+        var (items, total, safeIndex, safeSize) = (page.Items, page.Total, page.Index, page.Size);
 
         if (items.Count == 0)
         {
@@ -115,21 +68,8 @@ public class MediaFolderRepository(
 
         var folderIds = items.Select(x => x.Id).ToList();
 
-        // 1 query nhóm đếm số lượng media trực tiếp trong folder
-        var directAssetCounts = await Context.Set<MediaAssetModel>()
-            .Where(x => !x.IsDeleted && x.FolderId.HasValue && folderIds.Contains(x.FolderId.Value))
-            .GroupBy(x => x.FolderId!.Value)
-            .Select(g => new { FolderId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.FolderId, x => x.Count, ct);
-
-        // 1 query nhóm đếm số lượng folder con trực tiếp — page-less thì mọi folder trong cây
-        // đều SocialChannelId=null nên không cần lọc thêm theo Page.
-        var childFolderCounts = await QueryActive()
-            .Where(x => x.ParentFolderId.HasValue && folderIds.Contains(x.ParentFolderId.Value)
-                && (isPageLessTree || x.SocialChannelId == request.SocialChannelId))
-            .GroupBy(x => x.ParentFolderId!.Value)
-            .Select(g => new { FolderId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.FolderId, x => x.Count, ct);
+        var (directAssetCounts, childFolderCounts) =
+            await LoadDirectCountsAsync(folderIds, socialChannelId, ct);
 
         var responseItems = items.Select(f =>
         {
@@ -176,14 +116,13 @@ public class MediaFolderRepository(
         if (await IsWithinDedicatedTreeAsync(request.FolderId, ct))
         {
             var pageLessChain = new List<MediaFolderModel>();
-            var pageLessCursor = await QueryActive().FirstOrDefaultAsync(f => f.Id == request.FolderId, ct);
+            var pageLessCursor = await GetByIdAsync(request.FolderId, ct);
             var pageLessVisited = new HashSet<Guid>();
             while (pageLessCursor is not null && pageLessVisited.Add(pageLessCursor.Id))
             {
                 pageLessChain.Add(pageLessCursor);
                 if (!pageLessCursor.ParentFolderId.HasValue) break;
-                pageLessCursor = await QueryActive()
-                    .FirstOrDefaultAsync(f => f.Id == pageLessCursor.ParentFolderId.Value, ct);
+                pageLessCursor = await GetByIdAsync(pageLessCursor.ParentFolderId.Value, ct);
             }
             pageLessChain.Reverse();
 
@@ -200,9 +139,7 @@ public class MediaFolderRepository(
 
         await EnsureSocialChannelAccessAsync(request.SocialChannelId, ct);
 
-        var pageFolders = await QueryActive()
-            .Where(x => x.SocialChannelId == request.SocialChannelId)
-            .ToListAsync(ct);
+        var pageFolders = await queries.ListForPageAsync(request.SocialChannelId, ct);
 
         var byId = pageFolders.ToDictionary(x => x.Id);
         if (!byId.TryGetValue(request.FolderId, out var target))
@@ -262,9 +199,7 @@ public class MediaFolderRepository(
         if (string.IsNullOrWhiteSpace(keyword))
             return EmptySearchPage(emptyIndex, emptySize);
 
-        var pageFolders = await QueryActive()
-            .Where(x => x.SocialChannelId == request.SocialChannelId)
-            .ToListAsync(ct);
+        var pageFolders = await queries.ListForPageAsync(request.SocialChannelId, ct);
 
         var byId = pageFolders.ToDictionary(x => x.Id);
         return await ProjectSearchMatchesAsync(
@@ -292,18 +227,14 @@ public class MediaFolderRepository(
         if (string.IsNullOrWhiteSpace(keyword))
             return EmptySearchPage(emptyIndex, emptySize);
 
-        var writablePages = await QueryWritableChannels()
-            .Select(ch => new { ch.Id, ch.PageName })
-            .ToListAsync(ct);
+        var writablePages = await channels.ListWritableAsync(ct);
         var writableIds = writablePages.Select(p => p.Id).ToList();
         var pageNames = writablePages.ToDictionary(p => p.Id, p => p.PageName ?? string.Empty);
 
         if (writableIds.Count == 0)
             return EmptySearchPage(emptyIndex, emptySize);
 
-        var folders = await QueryActive()
-            .Where(x => x.SocialChannelId.HasValue && writableIds.Contains(x.SocialChannelId.Value))
-            .ToListAsync(ct);
+        var folders = await queries.ListForPagesAsync(writableIds, ct);
 
         var byIdByPage = folders
             .GroupBy(f => f.SocialChannelId!.Value)
@@ -337,18 +268,9 @@ public class MediaFolderRepository(
         var dedicated = await TryGetDedicatedFolderAsync(ct);
         var dedicatedOffset = dedicated is not null && safeIndex == 1 ? 1 : 0;
 
-        var pagesWithRoot = QueryWritableChannels()
-            .Where(ch => QueryActive().Any(f => f.SocialChannelId == ch.Id && f.ParentFolderId == null))
-            .OrderByVniFirst();
-
-        var pageTotal = await pagesWithRoot.CountAsync(ct);
-        var total = pageTotal + (dedicated is not null ? 1 : 0);
-
-        var pageSlice = await pagesWithRoot
-            .Skip((safeIndex - 1) * safeSize)
-            .Take(safeSize)
-            .Select(ch => new { ch.Id, ch.PageName })
-            .ToListAsync(ct);
+        var pages = await queries.ListPagesWithRootsAsync(safeIndex, safeSize, ct);
+        var total = pages.Total + (dedicated is not null ? 1 : 0);
+        var pageSlice = pages.Items;
 
         var items = new List<MediaFolderResponse>();
 
@@ -388,11 +310,7 @@ public class MediaFolderRepository(
         }
 
         var pageIds = pageSlice.Select(p => p.Id).ToList();
-        var roots = await QueryActive()
-            .Where(f => f.ParentFolderId == null
-                && f.SocialChannelId.HasValue
-                && pageIds.Contains(f.SocialChannelId.Value))
-            .ToListAsync(ct);
+        var roots = await queries.ListRootsForPagesAsync(pageIds, ct);
 
         var rootByPage = roots
             .GroupBy(f => f.SocialChannelId!.Value)
@@ -444,47 +362,8 @@ public class MediaFolderRepository(
     public async Task<PagedResult<MediaFolderResponse>> FilterAsync(
         MediaFolderFilterRequest request, CancellationToken ct = default)
     {
-        var query = QueryActive();
-
-        if (!string.IsNullOrWhiteSpace(request.Keyword))
-        {
-            var kw = request.Keyword.Trim();
-            query = query.Where(x => x.Name.Contains(kw));
-        }
-
-        if (request.SocialChannelId.HasValue)
-            query = query.Where(x => x.SocialChannelId == request.SocialChannelId.Value);
-
-        if (request.ParentFolderId.HasValue)
-            query = query.Where(x => x.ParentFolderId == request.ParentFolderId.Value);
-
-        var isDesc = string.Equals(request.SortDirection, "desc", StringComparison.OrdinalIgnoreCase);
-        var sortBy = request.SortBy?.Trim().ToLowerInvariant();
-
-        query = sortBy switch
-        {
-            "name" => isDesc
-                ? query.OrderByDescending(x => x.Name).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.Name).ThenBy(x => x.Id),
-            "createdat" => isDesc
-                ? query.OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id),
-            "updatedat" => isDesc
-                ? query.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.UpdatedAt ?? x.CreatedAt).ThenBy(x => x.Id),
-            _ => isDesc
-                ? query.OrderByDescending(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id)
-                : query.OrderBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id),
-        };
-
-        var safeIndex = request.Index < 1 ? 1 : request.Index;
-        var safeSize = request.Size < 1 ? 20 : (request.Size > 100 ? 100 : request.Size);
-
-        var total = await query.CountAsync(ct);
-        var items = await query
-            .Skip((safeIndex - 1) * safeSize)
-            .Take(safeSize)
-            .ToListAsync(ct);
+        var page = await queries.FilterAsync(request, ct);
+        var (items, total, safeIndex, safeSize) = (page.Items, page.Total, page.Index, page.Size);
 
         if (items.Count == 0)
         {
@@ -499,21 +378,8 @@ public class MediaFolderRepository(
 
         var folderIds = items.Select(x => x.Id).ToList();
 
-        var directAssetCounts = await Context.Set<MediaAssetModel>()
-            .Where(x => !x.IsDeleted && x.FolderId.HasValue && folderIds.Contains(x.FolderId.Value))
-            .GroupBy(x => x.FolderId!.Value)
-            .Select(g => new { FolderId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.FolderId, x => x.Count, ct);
-
-        var childQuery = QueryActive()
-            .Where(x => x.ParentFolderId.HasValue && folderIds.Contains(x.ParentFolderId.Value));
-        if (request.SocialChannelId.HasValue)
-            childQuery = childQuery.Where(x => x.SocialChannelId == request.SocialChannelId.Value);
-
-        var childFolderCounts = await childQuery
-            .GroupBy(x => x.ParentFolderId!.Value)
-            .Select(g => new { FolderId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.FolderId, x => x.Count, ct);
+        var (directAssetCounts, childFolderCounts) =
+            await LoadDirectCountsAsync(folderIds, request.SocialChannelId, ct);
 
         var responseItems = items.Select(f =>
         {
@@ -548,15 +414,9 @@ public class MediaFolderRepository(
     /// <summary>Toàn bộ cây folder (không phân trang) — cho sidebar tree, kèm số ảnh + có con.</summary>
     public async Task<List<MediaFolderResponse>> GetTreeAsync(CancellationToken ct = default)
     {
-        var folders = await QueryActive()
-            .OrderBy(x => x.SortOrder).ThenBy(x => x.Name)
-            .ToListAsync(ct);
+        var folders = await queries.ListTreeAsync(ct);
 
-        var assetCounts = await Context.Set<MediaAssetModel>()
-            .Where(x => !x.IsDeleted && x.FolderId != null)
-            .GroupBy(x => x.FolderId!.Value)
-            .Select(g => new { FolderId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.FolderId, x => x.Count, ct);
+        var assetCounts = await assets.CountActiveByFolderAsync(folderIds: null, ct);
 
         var childCounts = folders
             .Where(x => x.ParentFolderId.HasValue)
@@ -593,8 +453,7 @@ public class MediaFolderRepository(
 
         if (request.ParentFolderId.HasValue)
         {
-            var parent = await QueryActive()
-                .FirstOrDefaultAsync(x => x.Id == request.ParentFolderId.Value, ct);
+            var parent = await GetByIdAsync(request.ParentFolderId.Value, ct);
             if (parent is null)
                 throw new InvalidOperationException("Thư mục cha không tồn tại.");
 
@@ -631,10 +490,7 @@ public class MediaFolderRepository(
     private async Task EnsureSingleRootPerPageAsync(
         Guid socialChannelId, Guid? excludeFolderId, CancellationToken ct)
     {
-        var hasRoot = await QueryActive()
-            .AnyAsync(x => x.SocialChannelId == socialChannelId
-                && x.ParentFolderId == null
-                && (!excludeFolderId.HasValue || x.Id != excludeFolderId.Value), ct);
+        var hasRoot = await queries.HasRootAsync(socialChannelId, excludeFolderId, ct);
 
         if (hasRoot)
             throw new InvalidOperationException("Page này đã có thư mục gốc.");
@@ -738,8 +594,7 @@ public class MediaFolderRepository(
         {
             if (request.ParentFolderId.HasValue)
             {
-                var parent = await QueryActive()
-                    .FirstOrDefaultAsync(x => x.Id == request.ParentFolderId.Value, ct);
+                var parent = await GetByIdAsync(request.ParentFolderId.Value, ct);
                 if (parent is null)
                     throw new InvalidOperationException("Thư mục cha không tồn tại.");
 
@@ -763,7 +618,7 @@ public class MediaFolderRepository(
         }
 
         ApplyUpdateAudit(entity);
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return entity;
     }
 
@@ -773,19 +628,11 @@ public class MediaFolderRepository(
     /// </summary>
     public override async Task<bool> SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var hasChildren = await QueryActive().AnyAsync(x => x.ParentFolderId == id, ct);
+        var hasChildren = await queries.HasChildrenAsync(id, ct);
         if (hasChildren)
             throw new InvalidOperationException("Thư mục còn thư mục con — hãy xử lý thư mục con trước khi xóa.");
 
-        var assets = await Context.Set<MediaAssetModel>()
-            .Where(x => !x.IsDeleted && x.FolderId == id)
-            .ToListAsync(ct);
-        foreach (var a in assets)
-        {
-            a.FolderId = null;
-            a.UpdatedAt = DateTime.UtcNow;
-            a.UpdatedBy = GetCurrentUserName();
-        }
+        await assets.StageDetachAsync(id, ct);
 
         return await base.SoftDeleteAsync(id, ct);
     }
@@ -805,7 +652,7 @@ public class MediaFolderRepository(
     public async Task CascadeSoftDeleteAsync(Guid rootFolderId, CancellationToken ct = default)
     {
         var idsToDelete = await GetDescendantFolderIdsAsync(rootFolderId, ct);
-        var allActive = await QueryActive().ToListAsync(ct);
+        var allActive = await queries.ListActiveAsync(ct);
 
         var now = DateTime.UtcNow;
         var user = GetCurrentUserName();
@@ -817,25 +664,16 @@ public class MediaFolderRepository(
             folder.DeletedBy = user;
         }
 
-        var idsList = idsToDelete.ToList();
-        var assets = await Context.Set<MediaAssetModel>()
-            .Where(a => !a.IsDeleted && a.FolderId != null && idsList.Contains(a.FolderId.Value))
-            .ToListAsync(ct);
-        foreach (var asset in assets)
-        {
-            asset.IsDeleted = true;
-            asset.DeletedAt = now;
-            asset.DeletedBy = user;
-        }
+        await assets.StageSoftDeleteAsync(idsToDelete.ToList(), now, user, ct);
 
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
     }
 
     /// <summary>Trả về <paramref name="rootId"/> và mọi folder active con cháu của nó.</summary>
     public async Task<HashSet<Guid>> GetDescendantFolderIdsAsync(
         Guid rootId, CancellationToken ct = default)
     {
-        var allActive = await QueryActive().ToListAsync(ct);
+        var allActive = await queries.ListActiveAsync(ct);
         var descendantIds = new HashSet<Guid>();
         var stack = new Stack<Guid>();
         stack.Push(rootId);
@@ -889,8 +727,7 @@ public class MediaFolderRepository(
         int baseDepth = 0;
         if (request.ParentFolderId.HasValue)
         {
-            var baseParent = await QueryActive()
-                .FirstOrDefaultAsync(x => x.Id == request.ParentFolderId.Value, ct);
+            var baseParent = await GetByIdAsync(request.ParentFolderId.Value, ct);
             if (baseParent is null)
                 throw new KeyNotFoundException("Thư mục cha gốc không tồn tại.");
 
@@ -902,7 +739,7 @@ public class MediaFolderRepository(
             while (cursor.HasValue)
             {
                 baseDepth++;
-                var p = await QueryActive().FirstOrDefaultAsync(x => x.Id == cursor.Value, ct);
+                var p = await GetByIdAsync(cursor.Value, ct);
                 if (p is null) break;
                 cursor = p.ParentFolderId;
             }
@@ -1037,7 +874,7 @@ public class MediaFolderRepository(
             return BuildBulkResponse(request, preview.Items, preview.SkippedCount, validateOnly: true);
         }
 
-        using var tx = await Context.BeginTransactionAsync(ct);
+        using var tx = await Store.BeginTransactionAsync(ct);
         try
         {
             var created = await MaterializeBulkBatchAsync(
@@ -1130,11 +967,7 @@ public class MediaFolderRepository(
             }
             else
             {
-                var existingInDb = await QueryActive()
-                    .FirstOrDefaultAsync(x =>
-                        x.SocialChannelId == request.SocialChannelId &&
-                        x.ParentFolderId == actualParentId &&
-                        x.Name.ToLower() == nameKey, ct);
+                var existingInDb = await queries.FindDuplicateAsync(request.SocialChannelId, actualParentId, nameKey, ct);
                 if (existingInDb != null)
                 {
                     existingId = existingInDb.Id;
@@ -1182,8 +1015,8 @@ public class MediaFolderRepository(
                     CreatedBy = GetCurrentUserName()
                 };
 
-                Context.Set<MediaFolderModel>().Add(entity);
-                await Context.SaveChangesAsync(ct);
+                Store.Add(entity);
+                await Store.SaveAsync(ct);
                 entityId = entity.Id;
             }
 
@@ -1204,43 +1037,10 @@ public class MediaFolderRepository(
         return new BulkBatchMaterialization(responseItems, skippedCount);
     }
 
-    /// <summary>
-    /// Page actor có quyền ghi MediaFolder: Admin thấy mọi Page chưa xóa; non-Admin chỉ thấy
-    /// Page do chính họ tạo hoặc qua SocialConnection họ sở hữu. Dùng chung cho check quyền
-    /// 1 Page (EnsureSocialChannelAccessAsync) và liệt kê Page dùng được (GetWritablePagesAsync)
-    /// — tách ra 1 chỗ để 2 nơi không lệch nhau (bug đã gặp: picker "Chọn tất cả" từng lấy từ
-    /// GET /api/SocialChannel không lọc quyền, khác với check ở CreateAcrossPagesAsync).
-    /// </summary>
-    private IQueryable<SocialChannelModel> QueryWritableChannels()
-    {
-        var channels = Context.Set<SocialChannelModel>().Where(x => !x.IsDeleted);
+    private Task EnsureSocialChannelAccessAsync(Guid socialChannelId, CancellationToken ct)
+        => EnsureChannelsWritableAsync([socialChannelId], ct);
 
-        var roles = UserContext.GetCurrentUserRoles();
-        if (roles.Any(role => string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase)))
-            return channels;
-
-        var userName = UserContext.GetCurrentUserName()?.Trim();
-        if (string.IsNullOrWhiteSpace(userName))
-            return channels.Where(_ => false);
-
-        return channels.Where(x => x.CreatedBy == userName
-            || (x.SocialConnectionId.HasValue
-                && Context.Set<SocialConnectionModel>().Any(c => c.Id == x.SocialConnectionId.Value
-                    && !c.IsDeleted
-                    && c.CreatedBy == userName)));
-    }
-
-    private async Task EnsureSocialChannelAccessAsync(Guid socialChannelId, CancellationToken ct)
-    {
-        var canAccess = await QueryWritableChannels().AnyAsync(x => x.Id == socialChannelId, ct);
-        if (!canAccess)
-            throw new KeyNotFoundException("Page/Kênh không tồn tại.");
-    }
-
-    /// <summary>
-    /// Mọi id phải nằm trong QueryWritableChannels. Id không tồn tại hoặc ngoài quyền cùng một
-    /// thông báo, không kèm tên/ID. Không đổi EnsureSocialChannelAccessAsync.
-    /// </summary>
+    /// <summary>Id không tồn tại hoặc ngoài quyền trả cùng thông báo, không kèm tên hay ID.</summary>
     public async Task EnsureChannelsWritableAsync(
         IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
     {
@@ -1248,9 +1048,8 @@ public class MediaFolderRepository(
         if (distinct.Count == 0)
             throw new KeyNotFoundException("Page/Kênh không tồn tại.");
 
-        var allowedCount = await QueryWritableChannels()
-            .CountAsync(x => distinct.Contains(x.Id), ct);
-        if (allowedCount != distinct.Count)
+        var allowed = await channels.ListWritableIdsAsync(distinct, ct);
+        if (allowed.Count != distinct.Count)
             throw new KeyNotFoundException("Page/Kênh không tồn tại.");
     }
 
@@ -1260,11 +1059,7 @@ public class MediaFolderRepository(
         var dedicatedId = await dedicatedFolders.FindDedicatedFolderIdAsync(ct);
         if (!dedicatedId.HasValue) return null;
 
-        return await QueryActive()
-            .FirstOrDefaultAsync(f =>
-                f.Id == dedicatedId.Value
-                && f.SocialChannelId == null
-                && f.ParentFolderId == null, ct);
+        return await queries.FindPageLessRootAsync(dedicatedId.Value, ct);
     }
 
     /// <summary>
@@ -1292,10 +1087,7 @@ public class MediaFolderRepository(
         var visited = new HashSet<Guid>();
         while (visited.Add(cursor))
         {
-            var current = await QueryActive()
-                .Where(f => f.Id == cursor)
-                .Select(f => new { f.SocialChannelId, f.ParentFolderId })
-                .FirstOrDefaultAsync(ct);
+            var current = await queries.FindParentAsync(cursor, ct);
             if (current is null || current.SocialChannelId.HasValue) return false;
             if (!current.ParentFolderId.HasValue) return false;
             if (current.ParentFolderId.Value == dedicated.Id) return true;
@@ -1305,29 +1097,17 @@ public class MediaFolderRepository(
     }
 
     /// <summary>Danh sách Page actor có quyền tạo MediaFolder — cho picker "Gắn với Page" (MEDIA-06).</summary>
-    public async Task<List<SocialChannelModel>> GetWritablePagesAsync(
+    public Task<List<SocialChannelDirectoryEntry>> GetWritablePagesAsync(
         bool withoutRoot = false, CancellationToken ct = default)
-    {
-        var query = QueryWritableChannels();
-        if (withoutRoot)
-        {
-            query = query.Where(ch =>
-                !QueryActive().Any(f => f.SocialChannelId == ch.Id && f.ParentFolderId == null));
-        }
-
-        return await query.OrderByVniFirst().ToListAsync(ct);
-    }
+        => withoutRoot ? queries.ListPagesWithoutRootsAsync(ct) : channels.ListWritableAsync(ct);
 
     /// <summary>
     /// Page có thể dùng cho luồng ChungChiGallery: actor có quyền ghi, có root active,
     /// child trực tiếp tên chính xác "chung_chi" và ít nhất một ảnh active trực tiếp trong child.
     /// Điều kiện này phải khớp ResolvePageSubfolderAsync/LoadFolderImageCandidateIdsAsync của pipeline.
     /// </summary>
-    public async Task<List<SocialChannelModel>> GetChungChiEligiblePagesAsync(
-        CancellationToken ct = default)
-        => await QueryChungChiEligiblePages()
-            .OrderByVniFirst()
-            .ToListAsync(ct);
+    public Task<List<SocialChannelDirectoryEntry>> GetChungChiEligiblePagesAsync(CancellationToken ct = default)
+        => assets.ListChungChiEligiblePagesAsync(ct);
 
     /// <summary>
     /// Revalidate toàn bộ Page ngay trước khi tạo batch để chặn request thủ công hoặc picker stale.
@@ -1337,8 +1117,7 @@ public class MediaFolderRepository(
         CancellationToken ct = default)
     {
         var requestedIds = socialChannelIds.Where(x => x != Guid.Empty).Distinct().ToList();
-        var eligibleCount = await QueryChungChiEligiblePages()
-            .CountAsync(x => requestedIds.Contains(x.Id), ct);
+        var eligibleCount = await assets.CountChungChiEligiblePagesAsync(requestedIds, ct);
 
         if (eligibleCount != requestedIds.Count)
         {
@@ -1347,20 +1126,15 @@ public class MediaFolderRepository(
         }
     }
 
-    private IQueryable<SocialChannelModel> QueryChungChiEligiblePages()
-        => QueryWritableChannels()
-            .Where(ch => ch.ChannelType == SocialChannelType.Page)
-            .Where(ch => QueryActive().Any(root =>
-                root.SocialChannelId == ch.Id
-                && root.ParentFolderId == null
-                && QueryActive().Any(folder =>
-                    folder.SocialChannelId == ch.Id
-                    && folder.ParentFolderId == root.Id
-                    && folder.Name == "chung_chi"
-                    && Context.Set<MediaAssetModel>().Any(asset =>
-                        !asset.IsDeleted
-                        && asset.FolderId == folder.Id
-                        && asset.MimeType.StartsWith("image/")))));
+    /// <summary>Tìm thư mục con đúng tên ngay dưới thư mục gốc của Page.</summary>
+    public async Task<MediaFolderModel?> ResolvePageSubfolderAsync(
+        Guid socialChannelId, string folderName, CancellationToken ct = default)
+    {
+        var root = await queries.FindRootForPageAsync(socialChannelId, ct);
+        if (root is null) return null;
+
+        return await queries.FindNamedChildAsync(socialChannelId, root.Id, folderName, ct);
+    }
 
     private static (int Index, int Size) NormalizeSearchPage(int index, int size)
     {
@@ -1478,21 +1252,8 @@ public class MediaFolderRepository(
     private async Task<(Dictionary<Guid, int> DirectAssets, Dictionary<Guid, int> ChildFolders)> LoadDirectCountsAsync(
         List<Guid> folderIds, Guid? socialChannelId, CancellationToken ct)
     {
-        var directAssetCounts = await Context.Set<MediaAssetModel>()
-            .Where(x => !x.IsDeleted && x.FolderId.HasValue && folderIds.Contains(x.FolderId.Value))
-            .GroupBy(x => x.FolderId!.Value)
-            .Select(g => new { FolderId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.FolderId, x => x.Count, ct);
-
-        var childQuery = QueryActive()
-            .Where(x => x.ParentFolderId.HasValue && folderIds.Contains(x.ParentFolderId.Value));
-        if (socialChannelId.HasValue)
-            childQuery = childQuery.Where(x => x.SocialChannelId == socialChannelId.Value);
-
-        var childFolderCounts = await childQuery
-            .GroupBy(x => x.ParentFolderId!.Value)
-            .Select(g => new { FolderId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.FolderId, x => x.Count, ct);
+        var directAssetCounts = await assets.CountActiveByFolderAsync(folderIds, ct);
+        var childFolderCounts = await queries.CountChildrenAsync(folderIds, socialChannelId, ct);
 
         return (directAssetCounts, childFolderCounts);
     }
@@ -1574,7 +1335,7 @@ public class MediaFolderRepository(
                 throw new InvalidOperationException(
                     "Không thể đặt thư mục vào chính nó hoặc thư mục con của nó.");
 
-            var parent = await QueryActive().FirstOrDefaultAsync(x => x.Id == cursor.Value, ct);
+            var parent = await GetByIdAsync(cursor.Value, ct);
             if (parent is null) break;
             cursor = parent.ParentFolderId;
         }

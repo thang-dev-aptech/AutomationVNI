@@ -6,5 +6,6 @@ public static class SocialChannelPersistenceRegistration
 {
     public static IServiceCollection AddSocialChannelStore(this IServiceCollection services)
         => services.AddScoped<ISocialChannelStore, EfSocialChannelStore>()
-            .AddScoped<ISocialChannelDirectory, EfSocialChannelDirectory>();
+            .AddScoped<EfSocialChannelDirectory>()
+            .AddScoped<ISocialChannelDirectory>(sp => sp.GetRequiredService<EfSocialChannelDirectory>());
 }

@@ -6,7 +6,7 @@ using Backend.Modules.Campaign.Enums;
 using Backend.Modules.Campaign.FullMedia.Scoring;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
-using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.Notification;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;

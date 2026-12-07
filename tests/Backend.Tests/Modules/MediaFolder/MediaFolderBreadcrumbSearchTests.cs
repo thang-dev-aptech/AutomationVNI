@@ -1,4 +1,4 @@
-using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.MediaFolder.Application;
 using System.Security.Claims;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -36,7 +36,7 @@ public class MediaFolderBreadcrumbSearchTests : IDisposable
         _db = new AppDbContext(options);
 
         _userContext = new TestUserContext();
-        _repo = new MediaFolderRepository(_db, _userContext, new EfDedicatedMediaFolderLookup(_db));
+        _repo = MediaFolderTestWiring.Create(_db, _userContext);
         _controller = new MediaFolderController(_repo);
 
         SeedChannels();

@@ -1,4 +1,3 @@
-using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Reflection;
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
@@ -221,7 +220,7 @@ public class GenerationJobChungChiGalleryTests : IDisposable
 
     private GenerationJobPipelineService CreatePipeline()
     {
-        var folders = new MediaFolderRepository(_db, _userContext, new EfDedicatedMediaFolderLookup(_db));
+        var folders = MediaFolderTestWiring.Create(_db, _userContext);
         var postMedia = new PostMediaRepository(_db, _userContext);
         return new GenerationJobPipelineService(
             _db,

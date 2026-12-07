@@ -1788,7 +1788,7 @@ public class GoogleDriveSyncServiceTests
                 .AddScoped(_ => new AppDbContext(dbOptions))
                 .AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())
                 .AddScoped<IUserContext, StubUserContext>()
-                .AddScoped<MediaFolderRepository>()
+                .AddMediaFoldersForTests()
                 .AddSingleton<IFileStorageService>(fileStorage)
                 .AddScoped<MediaAssetRepository>()
                 .AddGoogleDrive(new ConfigurationBuilder().Build())
@@ -1887,7 +1887,7 @@ public class GoogleDriveSyncServiceTests
             await using var db = new AppDbContext(DbOptions);
             var dedicatedId = await CreateRepository(db).GetOrCreateDedicatedFolderAsync(RootFolderId);
             var user = new StubUserContext();
-            var folders = new MediaFolderRepository(db, user, new EfDedicatedMediaFolderLookup(db));
+            var folders = MediaFolderTestWiring.Create(db, user);
             var repo = new MediaAssetRepository(db, user, folders, new RecordingFileStorageService());
             return await repo.CreateFromGoogleDriveAsync(
                 [1, 2, 3],

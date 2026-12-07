@@ -1,4 +1,5 @@
 using System.Text;
+using Backend.Api;
 using Backend.Data;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Auth;
@@ -124,7 +125,7 @@ builder.Services.AddScoped<PostFromMediaService>();
 builder.Services.AddScoped<PostWorkflowService>();
 builder.Services.AddScoped<PostBulkActionService>();
 builder.Services.AddScoped<MediaAssetRepository>();
-builder.Services.AddScoped<Backend.Modules.MediaFolder.MediaFolderRepository>();
+builder.Services.AddMediaFolders();
 builder.Services.AddScoped<Backend.Modules.MusicTrack.MusicTrackRepository>();
 // 60s không đủ cho model vision họ Claude qua gateway (đo thực tế: opus-4.6 ~24s cho prompt text,
 // ảnh còn nặng hơn). Timeout quá chặt làm phân tích media fail hàng loạt.

@@ -324,7 +324,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
         var id = await SeedAssetAsync(caption: "cũ");
         await using var db = new AppDbContext(_options);
         var user = new FixedUserContext();
-        var folders = new MediaFolderRepository(db, user, new EfDedicatedMediaFolderLookup(db));
+        var folders = MediaFolderTestWiring.Create(db, user);
         var repo = new MediaAssetRepository(db, user, folders, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { Caption = "Dòng 1\nDòng 2" });
@@ -343,7 +343,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
         var id = await SeedAssetAsync(caption: "giữ nguyên");
         await using var db = new AppDbContext(_options);
         var user = new FixedUserContext();
-        var folders = new MediaFolderRepository(db, user, new EfDedicatedMediaFolderLookup(db));
+        var folders = MediaFolderTestWiring.Create(db, user);
         var repo = new MediaAssetRepository(db, user, folders, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { AltText = "alt mới" });

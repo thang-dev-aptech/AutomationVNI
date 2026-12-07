@@ -1,7 +1,7 @@
 using Backend.Data;
 using Backend.Modules.Category;
 using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.Post.Enums;
 using Microsoft.EntityFrameworkCore;
 
