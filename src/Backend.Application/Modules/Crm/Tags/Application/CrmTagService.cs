@@ -1,23 +1,15 @@
 using System.Text.RegularExpressions;
-using Backend.Data;
-using Backend.Modules.PageMessage;
-using Backend.Modules.SocialComment;
-using Backend.Shared;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.Crm.Tags;
+namespace Backend.Modules.Crm.Tags.Application;
 
-public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
+public partial class CrmTagService(ICrmTagStore store, IUserContext userContext)
 {
     private static readonly Regex HexColor = HexColorRegex();
 
     public async Task<IReadOnlyList<CrmTagResponse>> ListAsync(CancellationToken ct = default)
     {
-        var tags = await db.CrmTags.AsNoTracking()
-            .Where(x => !x.IsDeleted)
-            .OrderBy(x => x.Name)
-            .ToListAsync(ct);
+        var tags = await store.ListActiveAsync(ct);
         return tags.Select(ToResponse).ToList();
     }
 
@@ -35,15 +27,15 @@ public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         };
-        db.CrmTags.Add(entity);
-        await db.SaveChangesAsync(ct);
+        store.StageTag(entity);
+        await store.SaveAsync(ct);
         return ToResponse(entity);
     }
 
     public async Task<CrmTagResponse?> UpdateAsync(
         Guid id, UpdateCrmTagRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmTags.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await store.FindActiveTagAsync(id, ct);
         if (entity is null) return null;
 
         var name = NormalizeName(request.Name);
@@ -54,13 +46,13 @@ public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
         entity.Color = color;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         return ToResponse(entity);
     }
 
     public async Task<bool> SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmTags.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await store.FindActiveTagAsync(id, ct);
         if (entity is null) return false;
 
         entity.IsDeleted = true;
@@ -68,9 +60,7 @@ public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
         entity.DeletedBy = userContext.GetCurrentUserName();
         entity.UpdatedAt = DateTime.UtcNow;
 
-        var links = await db.CrmTagLinks
-            .Where(x => x.CrmTagId == id && !x.IsDeleted)
-            .ToListAsync(ct);
+        var links = await store.LoadActiveLinksAsync(id, ct);
         foreach (var link in links)
         {
             link.IsDeleted = true;
@@ -78,7 +68,7 @@ public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
             link.DeletedBy = userContext.GetCurrentUserName();
         }
 
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         return true;
     }
 
@@ -87,14 +77,10 @@ public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
         await EnsureTagExistsAsync(tagId, ct);
         await EnsureTargetExistsAsync(request.TargetType, request.TargetId, ct);
 
-        var exists = await db.CrmTagLinks.AnyAsync(x =>
-            !x.IsDeleted
-            && x.CrmTagId == tagId
-            && x.TargetType == request.TargetType
-            && x.TargetId == request.TargetId, ct);
+        var exists = await store.ActiveLinkExistsAsync(tagId, request.TargetType, request.TargetId, ct);
         if (exists) return;
 
-        db.CrmTagLinks.Add(new CrmTagLinkModel
+        store.StageLink(new CrmTagLinkModel
         {
             Id = Guid.NewGuid(),
             CrmTagId = tagId,
@@ -103,50 +89,36 @@ public partial class CrmTagService(IAppDbContext db, IUserContext userContext)
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         });
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
     }
 
     public async Task DetachAsync(Guid tagId, CrmTagTargetRequest request, CancellationToken ct = default)
     {
-        var link = await db.CrmTagLinks.FirstOrDefaultAsync(x =>
-            !x.IsDeleted
-            && x.CrmTagId == tagId
-            && x.TargetType == request.TargetType
-            && x.TargetId == request.TargetId, ct);
+        var link = await store.FindActiveLinkAsync(tagId, request.TargetType, request.TargetId, ct);
         if (link is null) return;
 
         link.IsDeleted = true;
         link.DeletedAt = DateTime.UtcNow;
         link.DeletedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
     }
 
     private async Task EnsureTagExistsAsync(Guid tagId, CancellationToken ct)
     {
-        var ok = await db.CrmTags.AnyAsync(x => x.Id == tagId && !x.IsDeleted, ct);
+        var ok = await store.ActiveTagExistsAsync(tagId, ct);
         if (!ok) throw new KeyNotFoundException("Tag không tồn tại");
     }
 
     private async Task EnsureTargetExistsAsync(
         CrmTagTargetType targetType, Guid targetId, CancellationToken ct)
     {
-        var ok = targetType switch
-        {
-            CrmTagTargetType.PageConversation =>
-                await db.PageConversations.AnyAsync(x => x.Id == targetId && !x.IsDeleted, ct),
-            CrmTagTargetType.SocialComment =>
-                await db.SocialComments.AnyAsync(x => x.Id == targetId && !x.IsDeleted, ct),
-            _ => false
-        };
+        var ok = await store.ActiveTargetExistsAsync(targetType, targetId, ct);
         if (!ok) throw new KeyNotFoundException("Đối tượng gắn tag không tồn tại");
     }
 
     private async Task EnsureNameUniqueAsync(string name, Guid? excludeId, CancellationToken ct)
     {
-        var clash = await db.CrmTags.AnyAsync(x =>
-            !x.IsDeleted
-            && x.Name == name
-            && (!excludeId.HasValue || x.Id != excludeId.Value), ct);
+        var clash = await store.ActiveNameExistsAsync(name, excludeId, ct);
         if (clash)
             throw new InvalidOperationException("Tên tag đã tồn tại");
     }

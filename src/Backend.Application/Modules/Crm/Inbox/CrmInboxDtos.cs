@@ -1,5 +1,5 @@
 using Backend.Modules.Crm.Customers;
-using Backend.Modules.Crm.Tags;
+using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;

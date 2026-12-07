@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm.Audit;
+namespace Backend.Modules.Crm.Audit.Application;
 
 public class CrmAuditLogResponse
 {

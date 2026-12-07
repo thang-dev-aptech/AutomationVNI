@@ -77,7 +77,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
                     services.AddScoped<UsersService>();
                     services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmTagService>();
+                    services.AddCrmTags();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

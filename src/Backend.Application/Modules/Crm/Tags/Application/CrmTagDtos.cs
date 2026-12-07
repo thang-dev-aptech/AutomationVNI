@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm.Tags;
+namespace Backend.Modules.Crm.Tags.Application;
 
 public class CrmTagResponse
 {

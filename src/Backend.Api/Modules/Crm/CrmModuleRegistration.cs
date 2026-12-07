@@ -1,6 +1,6 @@
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.PageMessage.Application;
-using Backend.Modules.Crm.Audit;
+using Backend.Modules.Crm.Audit.Application;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
@@ -11,7 +11,7 @@ using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
-using Backend.Modules.Crm.Tags;
+using Backend.Modules.Crm.Tags.Application;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -50,17 +50,23 @@ public static class CrmModuleRegistration
         return services;
     }
 
+    public static IServiceCollection AddCrmAudit(this IServiceCollection services)
+        => services.AddCrmAuditQueries().AddScoped<CrmAuditService>();
+
+    public static IServiceCollection AddCrmTags(this IServiceCollection services)
+        => services.AddCrmTagStore().AddScoped<CrmTagService>();
+
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddCrmMessagingAdapters();
         services.AddCrmAutoAssign();
-        services.AddScoped<CrmTagService>();
+        services.AddCrmTags();
         services.AddCrmInbox();
         services.AddCrmCustomers();
         services.AddScoped<CrmCustomerCareService>();
         services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
         services.AddScoped<CrmReminderService>();
-        services.AddScoped<CrmAuditService>();
+        services.AddCrmAudit();
         services.AddCrmOpportunities();
         services.AddCrmQuickReplies();
         services.Configure<CrmReminderWorkerOptions>(configuration.GetSection("CrmReminderWorker"));

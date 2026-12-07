@@ -10,6 +10,7 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Tags;
+using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -83,7 +84,7 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmAutoAssign();
-                    services.AddScoped<CrmTagService>();
+                    services.AddCrmTags();
                     services.AddCrmCustomers();
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddCrmInbox();

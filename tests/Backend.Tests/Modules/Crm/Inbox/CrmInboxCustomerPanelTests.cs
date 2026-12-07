@@ -108,7 +108,7 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmAutoAssign();
-                    services.AddScoped<CrmTagService>();
+                    services.AddCrmTags();
                     services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmInbox();

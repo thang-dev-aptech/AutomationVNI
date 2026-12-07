@@ -2,8 +2,6 @@ Backend.Modules.Crm.Assignment.CrmAutoAssignService | chưa chuyển — gỡ �
 Backend.Modules.Crm.Assignment.CrmAutoAssignSettingsModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Assignment.CrmAutoAssignSettingsResponse | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Assignment.UpdateCrmAutoAssignSettingsRequest | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Audit.CrmAuditLogResponse | chưa chuyển — gỡ ở t2
-Backend.Modules.Crm.Audit.CrmAuditService | chưa chuyển — gỡ ở t2
 Backend.Modules.Crm.CrmPersistenceRegistration | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Customers.AttachCustomerTagRequest | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Customers.ConfirmPhoneRequest | chưa chuyển — gỡ ở t7
@@ -107,14 +105,9 @@ Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageStatus | entity/model E
 Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorker | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorkerOptions | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.ScheduledMessages.UpdateCrmScheduledMessageRequest | chưa chuyển — gỡ ở t3
-Backend.Modules.Crm.Tags.CreateCrmTagRequest | chưa chuyển — gỡ ở t2
 Backend.Modules.Crm.Tags.CrmTagLinkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Tags.CrmTagModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Tags.CrmTagResponse | chưa chuyển — gỡ ở t2
-Backend.Modules.Crm.Tags.CrmTagService | chưa chuyển — gỡ ở t2
-Backend.Modules.Crm.Tags.CrmTagTargetRequest | chưa chuyển — gỡ ở t2
 Backend.Modules.Crm.Tags.CrmTagTargetType | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Tags.UpdateCrmTagRequest | chưa chuyển — gỡ ở t2
 Backend.Modules.PageMessage.AssignMessageRequest | chưa chuyển — gỡ ở t7
 Backend.Modules.PageMessage.IPageMessageIngestor | chưa chuyển — gỡ ở t7
 Backend.Modules.PageMessage.MessageActionLogModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04

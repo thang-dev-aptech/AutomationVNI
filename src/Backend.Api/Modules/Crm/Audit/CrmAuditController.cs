@@ -1,3 +1,4 @@
+using Backend.Modules.Crm.Audit.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

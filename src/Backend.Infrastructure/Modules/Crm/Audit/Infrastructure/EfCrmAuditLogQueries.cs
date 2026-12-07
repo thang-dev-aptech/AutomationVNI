@@ -1,12 +1,13 @@
 using Backend.Data;
+using Backend.Modules.Crm.Audit.Application;
 using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.Crm.Audit;
+namespace Backend.Modules.Crm.Audit.Infrastructure;
 
-public class CrmAuditService(IAppDbContext db)
+internal sealed class EfCrmAuditLogQueries(AppDbContext db) : ICrmAuditLogQueries
 {
     public async Task<IReadOnlyList<CrmAuditLogResponse>> ListAsync(
-        Guid? customerId, int take = 100, CancellationToken ct = default)
+        Guid? customerId, int take, CancellationToken ct)
     {
         var query = db.CrmCustomerActionLogs.AsNoTracking().Where(x => !x.IsDeleted);
         if (customerId.HasValue)
@@ -14,7 +15,7 @@ public class CrmAuditService(IAppDbContext db)
 
         return await query
             .OrderByDescending(x => x.CreatedAt)
-            .Take(Math.Clamp(take, 1, 500))
+            .Take(take)
             .Select(x => new CrmAuditLogResponse
             {
                 Id = x.Id,

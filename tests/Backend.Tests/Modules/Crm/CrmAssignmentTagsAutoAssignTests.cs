@@ -76,7 +76,7 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
                         .AddDefaultTokenProviders();
                     services.AddScoped<UsersService>();
                     services.AddCrmAutoAssign();
-                    services.AddScoped<CrmTagService>();
+                    services.AddCrmTags();
                     services.AddCrmCustomers();
                     services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));

@@ -1,5 +1,7 @@
 using Backend.Modules.Crm.Assignment.Application;
 using Backend.Modules.Crm.Assignment.Infrastructure;
+using Backend.Modules.Crm.Audit.Application;
+using Backend.Modules.Crm.Audit.Infrastructure;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Customers.Infrastructure;
 using Backend.Modules.Crm.Inbox;
@@ -9,6 +11,8 @@ using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Modules.Crm.QuickReplies.Infrastructure;
+using Backend.Modules.Crm.Tags.Application;
+using Backend.Modules.Crm.Tags.Infrastructure;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialComment;
 using Backend.Shared.Repositories;
@@ -28,6 +32,12 @@ public static class CrmPersistenceRegistration
 
     public static IServiceCollection AddCrmQuickReplyStore(this IServiceCollection services)
         => services.AddScoped<ICrmQuickReplyStore, EfCrmQuickReplyStore>();
+
+    public static IServiceCollection AddCrmAuditQueries(this IServiceCollection services)
+        => services.AddScoped<ICrmAuditLogQueries, EfCrmAuditLogQueries>();
+
+    public static IServiceCollection AddCrmTagStore(this IServiceCollection services)
+        => services.AddScoped<ICrmTagStore, EfCrmTagStore>();
 
     public static IServiceCollection AddCrmAutoAssignStore(this IServiceCollection services)
         => services.AddScoped<IAutoAssignStore, EfAutoAssignStore>();

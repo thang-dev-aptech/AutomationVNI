@@ -7,7 +7,6 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.MockMessaging;
-using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -69,7 +68,7 @@ public sealed class CrmMockMessagingTests : IAsyncDisposable
             .AddEntityFrameworkStores<AppDbContext>();
         services.AddScoped<UsersService>();
         services.AddCrmAutoAssign();
-        services.AddScoped<CrmTagService>();
+        services.AddCrmTags();
         services.AddCrmCustomers();
         services.AddSingleton(Options.Create(new SocialPublishOptions
         {

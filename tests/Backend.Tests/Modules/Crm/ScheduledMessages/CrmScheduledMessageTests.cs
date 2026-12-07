@@ -13,7 +13,6 @@ using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.ScheduledMessages;
 using Microsoft.Extensions.Logging.Abstractions;
-using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -88,7 +87,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmAutoAssign();
-                    services.AddScoped<CrmTagService>();
+                    services.AddCrmTags();
                     services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmInbox();

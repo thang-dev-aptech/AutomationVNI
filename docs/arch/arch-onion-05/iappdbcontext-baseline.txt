@@ -12,14 +12,12 @@ Backend.Modules.ContentCrawl.CrawlAutoPublishService
 Backend.Modules.ContentCrawl.CrawlSourcePortability
 Backend.Modules.ContentCrawl.CrawlTelegramService
 Backend.Modules.ContentCrawl.NewsCategorySeeder
-Backend.Modules.Crm.Audit.CrmAuditService
 Backend.Modules.Crm.Customers.CrmCustomerCareService
 Backend.Modules.Crm.Customers.CrmCustomerService
 Backend.Modules.Crm.Opportunities.CrmOpportunityStageService
 Backend.Modules.Crm.Opportunities.Infrastructure.CrmOpportunityLinks
 Backend.Modules.Crm.Reminders.CrmReminderService
 Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService
-Backend.Modules.Crm.Tags.CrmTagService
 Backend.Modules.Dashboard.DashboardController
 Backend.Modules.GenerationJob.AiImageFolderBackfillService
 Backend.Modules.GenerationJob.AiImageFolderService
