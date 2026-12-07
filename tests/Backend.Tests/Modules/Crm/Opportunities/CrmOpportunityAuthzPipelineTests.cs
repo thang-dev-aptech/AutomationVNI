@@ -12,6 +12,7 @@ using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;

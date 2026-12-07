@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Domain;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Backend.Modules.Crm.Customers;
+namespace Backend.Modules.Crm.Customers.Domain;
 
 /// <summary>
 /// Trích/chuẩn hoá số di động VN → E.164 (+84…). Không nhận số cố định, năm, số tiền.

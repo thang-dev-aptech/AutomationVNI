@@ -1,11 +1,12 @@
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Shared;
 
-namespace Backend.Modules.Crm.Inbox;
+namespace Backend.Modules.Crm.Inbox.Application;
 
 public enum CrmInboxItemKind
 {

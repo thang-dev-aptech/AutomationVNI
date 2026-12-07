@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Threading.Channels;
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.Crm.MockMessaging;
+namespace Backend.Modules.Crm.MockMessaging.Application;
 
 /// <summary>
 /// Cấu hình Messenger giả cho môi trường demo/test (section "CrmMockMessaging").

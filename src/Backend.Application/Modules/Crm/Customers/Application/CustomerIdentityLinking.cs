@@ -1,3 +1,4 @@
+using Backend.Modules.Crm.Customers.Domain;
 using Backend.Modules.SocialChannel.Enums;
 
 namespace Backend.Modules.Crm.Customers.Application;

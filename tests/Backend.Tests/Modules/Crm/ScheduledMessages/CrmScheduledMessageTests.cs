@@ -16,6 +16,7 @@ using Backend.Modules.Crm.ScheduledMessages.Application;
 using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;

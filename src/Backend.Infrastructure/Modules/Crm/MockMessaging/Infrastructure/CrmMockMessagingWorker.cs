@@ -1,4 +1,6 @@
-namespace Backend.Modules.Crm.MockMessaging;
+using Backend.Modules.Crm.MockMessaging.Application;
+
+namespace Backend.Modules.Crm.MockMessaging.Infrastructure;
 
 /// <summary>Lấy tin khách giả từ hàng đợi, chờ đủ độ trễ rồi đưa qua luồng nhận webhook thật.</summary>
 public class CrmMockMessagingWorker(

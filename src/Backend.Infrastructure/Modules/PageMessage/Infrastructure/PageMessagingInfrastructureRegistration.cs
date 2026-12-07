@@ -1,8 +1,7 @@
 using Backend.Modules.PageMessage.Application;
-using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Shared.PageMessage;
 
-namespace Backend.Modules.PageMessage;
+namespace Backend.Modules.PageMessage.Infrastructure;
 
 public static class PageMessagingInfrastructureRegistration
 {

@@ -1,7 +1,6 @@
-using Backend.Modules.Crm.Assignment.Application;
 using Backend.Shared.Repositories;
 
-namespace Backend.Modules.Crm.Assignment;
+namespace Backend.Modules.Crm.Assignment.Application;
 
 public class CrmAutoAssignService(
     IAutoAssignStore store,

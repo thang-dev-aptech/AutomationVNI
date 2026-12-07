@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Backend.Modules.Crm.Customers.Domain;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;

@@ -1,6 +1,6 @@
 using Backend.Shared;
 
-namespace Backend.Modules.PageMessage;
+namespace Backend.Modules.PageMessage.Application;
 
 public class PageConversationFilterRequest : PagedFilterRequest
 {

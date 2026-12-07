@@ -1,11 +1,10 @@
-using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.Tags;
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialComment;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 
-namespace Backend.Modules.Crm.Inbox;
+namespace Backend.Modules.Crm.Inbox.Application;
 
 public class CrmInboxService
 {

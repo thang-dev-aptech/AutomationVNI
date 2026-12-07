@@ -1,6 +1,7 @@
+using Backend.Modules.PageMessage.Application;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.PageMessage;
+namespace Backend.Modules.PageMessage.Infrastructure;
 
 public class PageMessageReconcileWorker(
     IServiceScopeFactory scopeFactory,

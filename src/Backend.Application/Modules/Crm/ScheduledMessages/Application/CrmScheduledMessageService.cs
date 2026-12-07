@@ -1,4 +1,4 @@
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 using Backend.Shared.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 

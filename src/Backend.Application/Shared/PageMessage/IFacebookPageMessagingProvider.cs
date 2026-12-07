@@ -1,4 +1,4 @@
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 
 namespace Backend.Shared.PageMessage;
 

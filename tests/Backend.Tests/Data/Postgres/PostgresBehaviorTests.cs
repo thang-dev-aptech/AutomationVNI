@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Backend.Data;
-using Backend.Modules.Crm;
+using Backend.Modules.Crm.Infrastructure;
 using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Modules.MediaCaption;
 using Backend.Modules.PageMetrics;

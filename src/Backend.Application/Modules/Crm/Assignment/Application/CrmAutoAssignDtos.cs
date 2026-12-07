@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm.Assignment;
+namespace Backend.Modules.Crm.Assignment.Application;
 
 public class CrmAutoAssignSettingsResponse
 {

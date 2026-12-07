@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 using Backend.Shared;
 using Backend.Shared.Meta;
 using Microsoft.AspNetCore.Authorization;
