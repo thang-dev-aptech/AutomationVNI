@@ -1,18 +1,12 @@
-using Backend.Data;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.Crm.Opportunities;
+namespace Backend.Modules.Crm.Opportunities.Application;
 
-public class CrmOpportunityStageService(IAppDbContext db, IUserContext userContext)
+public class CrmOpportunityStageService(ICrmOpportunityStageStore store, IUserContext userContext)
 {
     public async Task<IReadOnlyList<CrmOpportunityStageResponse>> ListAsync(CancellationToken ct = default)
     {
-        var rows = await db.CrmOpportunityStages.AsNoTracking()
-            .Where(x => !x.IsDeleted)
-            .OrderBy(x => x.SortOrder)
-            .ThenBy(x => x.Name)
-            .ToListAsync(ct);
+        var rows = await store.ListActiveOrderedAsync(ct);
         return rows.Select(ToResponse).ToList();
     }
 
@@ -23,10 +17,7 @@ public class CrmOpportunityStageService(IAppDbContext db, IUserContext userConte
         if (string.IsNullOrWhiteSpace(name))
             throw new InvalidOperationException("Tên giai đoạn bắt buộc");
 
-        var maxOrder = await db.CrmOpportunityStages
-            .Where(x => !x.IsDeleted)
-            .Select(x => (int?)x.SortOrder)
-            .MaxAsync(ct) ?? 0;
+        var maxOrder = await store.GetMaxActiveSortOrderAsync(ct) ?? 0;
 
         var entity = new CrmOpportunityStageModel
         {
@@ -38,16 +29,15 @@ public class CrmOpportunityStageService(IAppDbContext db, IUserContext userConte
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         };
-        db.CrmOpportunityStages.Add(entity);
-        await db.SaveChangesAsync(ct);
+        store.Add(entity);
+        await store.SaveAsync(ct);
         return ToResponse(entity);
     }
 
     public async Task<CrmOpportunityStageResponse?> UpdateAsync(
         Guid id, UpdateCrmOpportunityStageRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunityStages
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await store.FindActiveTrackedAsync(id, ct);
         if (entity is null) return null;
 
         var name = (request.Name ?? "").Trim();
@@ -63,18 +53,16 @@ public class CrmOpportunityStageService(IAppDbContext db, IUserContext userConte
         entity.Kind = request.Kind;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         return ToResponse(entity);
     }
 
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmOpportunityStages
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await store.FindActiveTrackedAsync(id, ct)
             ?? throw new KeyNotFoundException("Giai đoạn không tồn tại");
 
-        var hasOpps = await db.CrmOpportunities.AnyAsync(
-            x => !x.IsDeleted && x.StageId == id, ct);
+        var hasOpps = await store.HasNonDeletedOpportunitiesAsync(id, ct);
         if (hasOpps)
             throw new InvalidOperationException("Không xoá được giai đoạn còn cơ hội — hãy chuyển cơ hội đi trước");
 
@@ -83,7 +71,7 @@ public class CrmOpportunityStageService(IAppDbContext db, IUserContext userConte
         entity.IsDeleted = true;
         entity.DeletedAt = DateTime.UtcNow;
         entity.DeletedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
     }
 
     public async Task ReorderAsync(ReorderCrmOpportunityStagesRequest request, CancellationToken ct = default)
@@ -92,9 +80,7 @@ public class CrmOpportunityStageService(IAppDbContext db, IUserContext userConte
         if (ids.Count == 0)
             throw new InvalidOperationException("Danh sách giai đoạn trống");
 
-        var stages = await db.CrmOpportunityStages
-            .Where(x => !x.IsDeleted && ids.Contains(x.Id))
-            .ToListAsync(ct);
+        var stages = await store.LoadActiveTrackedAsync(ids, ct);
         if (stages.Count != ids.Count)
             throw new InvalidOperationException("Một hoặc nhiều giai đoạn không tồn tại");
 
@@ -106,14 +92,13 @@ public class CrmOpportunityStageService(IAppDbContext db, IUserContext userConte
             stage.UpdatedBy = userContext.GetCurrentUserName();
         }
 
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
     }
 
     private async Task EnsureKindRemainsAsync(
         Guid excludingId, CrmOpportunityStageKind kind, CancellationToken ct)
     {
-        var others = await db.CrmOpportunityStages.CountAsync(
-            x => !x.IsDeleted && x.Id != excludingId && x.Kind == kind, ct);
+        var others = await store.CountOtherActiveOfKindAsync(excludingId, kind, ct);
         if (others == 0)
             throw new InvalidOperationException(
                 $"Phải còn ít nhất một giai đoạn {kind}");

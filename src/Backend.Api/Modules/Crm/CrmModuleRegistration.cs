@@ -6,7 +6,6 @@ using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.MockMessaging;
-using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Modules.Crm.Reminders;
@@ -91,6 +90,7 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmCustomers(this IServiceCollection services)
     {
         services.AddCrmCustomerIdentityStore();
+        services.AddCrmOpportunityLinks();
         services.AddScoped<CrmCustomerService>();
         return services;
     }

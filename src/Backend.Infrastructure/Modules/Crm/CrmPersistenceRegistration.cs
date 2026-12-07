@@ -27,8 +27,12 @@ public static class CrmPersistenceRegistration
         services.AddScoped<IOpportunitySourceLookup, EfOpportunitySourceLookup>();
         services.AddScoped<ICustomerIdentityLinker, CrmCustomerIdentityLinker>();
         services.AddScoped<ICrmOpportunityStore, EfCrmOpportunityStore>();
+        services.AddScoped<ICrmOpportunityStageStore, EfCrmOpportunityStageStore>();
         return services;
     }
+
+    public static IServiceCollection AddCrmOpportunityLinks(this IServiceCollection services)
+        => services.AddScoped<ICrmOpportunityLinks, EfCrmOpportunityLinks>();
 
     public static IServiceCollection AddCrmQuickReplyStore(this IServiceCollection services)
         => services.AddScoped<ICrmQuickReplyStore, EfCrmQuickReplyStore>();
