@@ -8,6 +8,7 @@ using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Notification;
@@ -82,7 +83,6 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
                     services.AddCrmTags();
                     services.AddCrmInbox();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmReminders();
                     services.AddCrmAudit();
                     services.AddScoped<NotificationService>();

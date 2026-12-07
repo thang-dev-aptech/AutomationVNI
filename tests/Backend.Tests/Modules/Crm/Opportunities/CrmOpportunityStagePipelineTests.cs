@@ -82,7 +82,6 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
                     services.AddCrmAutoAssign();
                     services.AddCrmTags();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmInbox();
                     services.AddCrmOpportunities();
                     services.AddSingleton(Options.Create(new SocialPublishOptions

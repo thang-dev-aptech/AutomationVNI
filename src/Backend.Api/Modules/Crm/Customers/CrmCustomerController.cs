@@ -37,7 +37,9 @@ public class CrmCustomerController(
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "File CSV không hợp lệ"));
         try
         {
-            return Ok(ApiResponse.Ok(await care.PreviewCsvAsync(file, ct)));
+            var length = file.Length;
+            CrmCustomerCareService.ValidateCsvLength(length);
+            return Ok(ApiResponse.Ok(await care.PreviewCsvAsync(file.OpenReadStream(), length, ct)));
         }
         catch (InvalidOperationException ex)
         {
@@ -54,7 +56,9 @@ public class CrmCustomerController(
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "File CSV không hợp lệ"));
         try
         {
-            return Ok(ApiResponse.Ok(await care.CommitCsvAsync(file, ct), "Đã nhập CSV"));
+            var length = file.Length;
+            CrmCustomerCareService.ValidateCsvLength(length);
+            return Ok(ApiResponse.Ok(await care.CommitCsvAsync(file.OpenReadStream(), length, ct), "Đã nhập CSV"));
         }
         catch (InvalidOperationException ex)
         {

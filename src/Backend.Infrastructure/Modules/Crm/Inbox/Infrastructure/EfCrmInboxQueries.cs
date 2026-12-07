@@ -1,5 +1,5 @@
 using Backend.Data;
-using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Crm.Tags.Application;

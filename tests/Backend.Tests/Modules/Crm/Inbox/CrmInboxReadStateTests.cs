@@ -86,7 +86,6 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
                     services.AddCrmAutoAssign();
                     services.AddCrmTags();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmInbox();
                     services.AddSingleton(Options.Create(new SocialPublishOptions
                     {

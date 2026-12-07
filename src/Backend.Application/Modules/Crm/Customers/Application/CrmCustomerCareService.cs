@@ -1,22 +1,19 @@
 using System.Globalization;
 using System.Text;
-using Backend.Data;
-using Backend.Modules.Crm.Customers.Application;
-using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.PageMessage;
-using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
-using Backend.Shared;
 using Backend.Shared.Repositories;
-using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.Crm.Customers;
+namespace Backend.Modules.Crm.Customers.Application;
 
 /// <summary>Timeline, ghi chú, tạo tay, CSV, xoá — phần care của CRM-CUSTOMER-01.</summary>
 public class CrmCustomerCareService(
-    AppDbContext db,
+    ICrmCustomerStore store,
+    ICrmCustomerTimelineQueries timeline,
+    ICrmCustomerNotesStore notesStore,
+    ICrmCustomerCsvQueries csv,
+    ICrmCustomerDeleteStore deleteStore,
     IUserContext userContext,
     CrmCustomerService customers,
     ICrmOpportunityLinks opportunityLinks)
@@ -36,7 +33,7 @@ public class CrmCustomerCareService(
         {
             phone = VietnamesePhoneNormalizer.TryNormalize(request.PhoneE164)
                     ?? throw new InvalidOperationException("Số điện thoại không hợp lệ");
-            var dup = await db.CrmCustomers.AnyAsync(x => !x.IsDeleted && x.PhoneE164 == phone, ct);
+            var dup = await store.PhoneExistsAsync(phone, exceptCustomerId: null, ct);
             if (dup)
                 throw new InvalidOperationException("Số điện thoại đã thuộc khách khác — hãy gộp hồ sơ");
         }
@@ -49,8 +46,8 @@ public class CrmCustomerCareService(
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         };
-        db.CrmCustomers.Add(entity);
-        await db.SaveChangesAsync(ct);
+        store.StageCustomer(entity);
+        await store.SaveChangesAsync(ct);
         await customers.AddLogAsync(entity.Id, "Create", name, ct);
         return (await customers.GetAsync(entity.Id, ct))!;
     }
@@ -58,7 +55,7 @@ public class CrmCustomerCareService(
     public async Task<CrmCustomerDetailResponse?> UpdateAsync(
         Guid id, UpdateCrmCustomerRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await store.FindActiveCustomerAsync(id, ct);
         if (entity is null) return null;
 
         var name = (request.DisplayName ?? "").Trim();
@@ -74,8 +71,7 @@ public class CrmCustomerCareService(
             {
                 phone = VietnamesePhoneNormalizer.TryNormalize(request.PhoneE164)
                         ?? throw new InvalidOperationException("Số điện thoại không hợp lệ");
-                var dup = await db.CrmCustomers.AnyAsync(x =>
-                    !x.IsDeleted && x.PhoneE164 == phone && x.Id != id, ct);
+                var dup = await store.PhoneExistsAsync(phone, id, ct);
                 if (dup)
                     throw new InvalidOperationException("Số điện thoại đã thuộc khách khác");
             }
@@ -85,7 +81,7 @@ public class CrmCustomerCareService(
         entity.PhoneE164 = phone;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveChangesAsync(ct);
         await customers.AddLogAsync(id, "Update", $"{name}|{phone}", ct);
         return await customers.GetAsync(id, ct);
     }
@@ -96,8 +92,8 @@ public class CrmCustomerCareService(
     /// </summary>
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var entity = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        await using var tx = await store.BeginTransactionAsync(ct);
+        var entity = await store.FindActiveCustomerAsync(id, ct)
                      ?? throw new KeyNotFoundException("Khách không tồn tại");
         var now = DateTime.UtcNow;
         var actor = userContext.GetCurrentUserName();
@@ -106,39 +102,10 @@ public class CrmCustomerCareService(
         entity.DeletedBy = actor;
         entity.UpdatedAt = now;
 
-        var opportunityIds = await db.CrmOpportunities
-            .Where(x => x.CrmCustomerId == id && !x.IsDeleted)
-            .Select(x => x.Id)
-            .ToListAsync(ct);
-        var watchers = 0;
-        if (opportunityIds.Count > 0)
-        {
-            watchers = await db.CrmOpportunityWatchers
-                .Where(x => opportunityIds.Contains(x.OpportunityId) && !x.IsDeleted)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(x => x.IsDeleted, true)
-                    .SetProperty(x => x.DeletedAt, now)
-                    .SetProperty(x => x.DeletedBy, actor), ct);
-            await db.CrmOpportunities
-                .Where(x => opportunityIds.Contains(x.Id) && x.CrmCustomerId == id && !x.IsDeleted)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(x => x.IsDeleted, true)
-                    .SetProperty(x => x.DeletedAt, now)
-                    .SetProperty(x => x.DeletedBy, actor)
-                    .SetProperty(x => x.UpdatedAt, now), ct);
-        }
-
-        // Identity của khách đã xoá không được tiếp tục liên kết tin nhắn/bình luận mới về khách này: xoá mềm để
-        // EnsureLinkedAsync tạo khách mới cho người đó (unique index identity lọc IsDeleted = 0).
-        var identities = await db.CrmCustomerIdentities
-            .Where(x => x.CrmCustomerId == id && !x.IsDeleted)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.IsDeleted, true)
-                .SetProperty(x => x.DeletedAt, now)
-                .SetProperty(x => x.DeletedBy, actor), ct);
-
-        customers.StageLog(id, "SoftDelete", DeletePayload(id, opportunityIds, watchers, identities));
-        await db.SaveChangesAsync(ct);
+        var impact = await deleteStore.SoftDeleteRelatedDataAsync(id, now, actor, ct);
+        customers.StageLog(id, "SoftDelete",
+            DeletePayload(id, impact.OpportunityIds, impact.WatcherCount, impact.IdentityCount));
+        await store.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
 
@@ -148,38 +115,15 @@ public class CrmCustomerCareService(
     /// </summary>
     public async Task HardDeleteAsync(Guid id, CancellationToken ct = default)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var entity = await db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id, ct)
+        await using var tx = await store.BeginTransactionAsync(ct);
+        var entity = await deleteStore.FindCustomerForHardDeleteAsync(id, ct)
                      ?? throw new KeyNotFoundException("Khách không tồn tại");
 
-        var opportunityIds = await db.CrmOpportunities
-            .Where(x => x.CrmCustomerId == id)
-            .Select(x => x.Id)
-            .ToListAsync(ct);
-        var watchers = 0;
-        if (opportunityIds.Count > 0)
-        {
-            watchers = await db.CrmOpportunityWatchers
-                .Where(x => opportunityIds.Contains(x.OpportunityId))
-                .ExecuteDeleteAsync(ct);
-            await db.CrmOpportunities
-                .Where(x => opportunityIds.Contains(x.Id) && x.CrmCustomerId == id)
-                .ExecuteDeleteAsync(ct);
-        }
-
-        var identities = await db.CrmCustomerIdentities.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
-        await db.CrmCustomerNotes.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
-        await db.CrmCustomerReminders.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
-        await db.CrmCustomerTagLinks.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
-        await db.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
-        await db.CrmCustomerActionLogs.Where(x => x.CrmCustomerId == id).ExecuteDeleteAsync(ct);
-        await db.CrmCustomerMergeRecords
-            .Where(x => x.KeptCustomerId == id || x.MergedCustomerId == id)
-            .ExecuteDeleteAsync(ct);
-        db.CrmCustomers.Remove(entity);
+        var impact = await deleteStore.HardDeleteCustomerDataAsync(entity, ct);
         // Log sau khi xoá khách: gắn CrmCustomerId = null, payload chỉ giữ ID và số lượng.
-        customers.StageLog(null, "HardDelete", DeletePayload(id, opportunityIds, watchers, identities));
-        await db.SaveChangesAsync(ct);
+        customers.StageLog(null, "HardDelete",
+            DeletePayload(id, impact.OpportunityIds, impact.WatcherCount, impact.IdentityCount));
+        await store.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
 
@@ -198,20 +142,7 @@ public class CrmCustomerCareService(
         Guid customerId, CancellationToken ct = default)
     {
         await EnsureCustomerAsync(customerId, ct);
-        return await db.CrmCustomerNotes.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.CrmCustomerId == customerId)
-            .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new CrmCustomerNoteResponse
-            {
-                Id = x.Id,
-                CrmCustomerId = x.CrmCustomerId,
-                Body = x.Body,
-                CrmOpportunityId = x.CrmOpportunityId,
-                CreatedAt = x.CreatedAt,
-                CreatedBy = x.CreatedBy,
-                UpdatedAt = x.UpdatedAt
-            })
-            .ToListAsync(ct);
+        return await notesStore.ListAsync(customerId, ct);
     }
 
     public async Task<CrmCustomerNoteResponse> AddNoteAsync(
@@ -232,9 +163,9 @@ public class CrmCustomerCareService(
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         };
-        db.CrmCustomerNotes.Add(note);
+        notesStore.StageNote(note);
         await opportunityLinks.TouchActivityAsync(note.CrmOpportunityId, ct);
-        await db.SaveChangesAsync(ct);
+        await store.SaveChangesAsync(ct);
         await customers.AddLogAsync(customerId, "AddNote", note.Id.ToString(), ct);
         return ToNote(note);
     }
@@ -242,8 +173,7 @@ public class CrmCustomerCareService(
     public async Task<CrmCustomerNoteResponse?> UpdateNoteAsync(
         Guid customerId, Guid noteId, UpdateCrmCustomerNoteRequest request, CancellationToken ct = default)
     {
-        var note = await db.CrmCustomerNotes.FirstOrDefaultAsync(x =>
-            x.Id == noteId && x.CrmCustomerId == customerId && !x.IsDeleted, ct);
+        var note = await notesStore.FindActiveAsync(customerId, noteId, ct);
         if (note is null) return null;
         var body = (request.Body ?? "").Trim();
         if (string.IsNullOrWhiteSpace(body))
@@ -251,20 +181,19 @@ public class CrmCustomerCareService(
         note.Body = body;
         note.UpdatedAt = DateTime.UtcNow;
         note.UpdatedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveChangesAsync(ct);
         await customers.AddLogAsync(customerId, "UpdateNote", noteId.ToString(), ct);
         return ToNote(note);
     }
 
     public async Task SoftDeleteNoteAsync(Guid customerId, Guid noteId, CancellationToken ct = default)
     {
-        var note = await db.CrmCustomerNotes.FirstOrDefaultAsync(x =>
-            x.Id == noteId && x.CrmCustomerId == customerId && !x.IsDeleted, ct)
+        var note = await notesStore.FindActiveAsync(customerId, noteId, ct)
             ?? throw new KeyNotFoundException("Ghi chú không tồn tại");
         note.IsDeleted = true;
         note.DeletedAt = DateTime.UtcNow;
         note.DeletedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveChangesAsync(ct);
         await customers.AddLogAsync(customerId, "DeleteNote", noteId.ToString(), ct);
     }
 
@@ -272,31 +201,19 @@ public class CrmCustomerCareService(
         Guid customerId, CancellationToken ct = default)
     {
         await EnsureCustomerAsync(customerId, ct);
-        var identities = await db.CrmCustomerIdentities.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.CrmCustomerId == customerId)
-            .ToListAsync(ct);
+        var identities = await timeline.ListIdentitiesAsync(customerId, ct);
 
         var items = new List<CrmTimelineItemResponse>();
         var channelIds = identities.Select(x => x.SocialChannelId).Distinct().ToList();
-        var channelNames = await db.SocialChannels.AsNoTracking()
-            .Where(x => channelIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, x => x.PageName, ct);
+        var channelNames = await timeline.GetChannelNamesAsync(channelIds, ct);
 
         foreach (var idn in identities)
         {
-            var conversations = await db.PageConversations.AsNoTracking()
-                .Where(x => !x.IsDeleted
-                            && x.SocialChannelId == idn.SocialChannelId
-                            && x.ParticipantExternalId == idn.ExternalId)
-                .Select(x => x.Id)
-                .ToListAsync(ct);
+            var conversations = await timeline.ListConversationIdsAsync(idn.SocialChannelId, idn.ExternalId, ct);
 
             if (conversations.Count > 0)
             {
-                var messages = await db.PageMessages.AsNoTracking()
-                    .Where(x => !x.IsDeleted && conversations.Contains(x.PageConversationId))
-                    .Select(x => new { x.Id, x.Text, x.SentAt, x.CreatedAt, x.IsFromPage, x.SocialChannelId })
-                    .ToListAsync(ct);
+                var messages = await timeline.ListMessagesAsync(conversations, ct);
                 foreach (var m in messages)
                 {
                     items.Add(new CrmTimelineItemResponse
@@ -311,12 +228,7 @@ public class CrmCustomerCareService(
                     });
                 }
 
-                var msgLogs = await db.MessageActionLogs.AsNoTracking()
-                    .Where(x => !x.IsDeleted && conversations.Contains(x.PageConversationId)
-                                && (x.ActionType == MessageActionType.Assign
-                                    || x.ActionType == MessageActionType.SetStatus))
-                    .Select(x => new { x.Id, x.ActionType, x.PayloadJson, x.ActorUserName, x.CreatedAt })
-                    .ToListAsync(ct);
+                var msgLogs = await timeline.ListMessageActionsAsync(conversations, ct);
                 foreach (var log in msgLogs)
                 {
                     items.Add(new CrmTimelineItemResponse
@@ -335,16 +247,7 @@ public class CrmCustomerCareService(
                 }
             }
 
-            var comments = await db.SocialComments.AsNoTracking()
-                .Where(x => !x.IsDeleted
-                            && x.SocialChannelId == idn.SocialChannelId
-                            && x.AuthorExternalId == idn.ExternalId)
-                .Select(x => new
-                {
-                    x.Id, x.Message, x.CommentedAt, x.CreatedAt, x.InboxStatus,
-                    x.AssignedTo, x.SocialChannelId
-                })
-                .ToListAsync(ct);
+            var comments = await timeline.ListCommentsAsync(idn.SocialChannelId, idn.ExternalId, ct);
             foreach (var c in comments)
             {
                 items.Add(new CrmTimelineItemResponse
@@ -362,12 +265,7 @@ public class CrmCustomerCareService(
             var commentIds = comments.Select(x => x.Id).ToList();
             if (commentIds.Count > 0)
             {
-                var cLogs = await db.CommentActionLogs.AsNoTracking()
-                    .Where(x => !x.IsDeleted
-                                && commentIds.Contains(x.SocialCommentId)
-                                && x.ActionType != CommentActionType.MarkRead)
-                    .Select(x => new { x.Id, x.ActionType, x.ActorUserName, x.PayloadJson, x.CreatedAt })
-                    .ToListAsync(ct);
+                var cLogs = await timeline.ListCommentActionsAsync(commentIds, ct);
                 foreach (var log in cLogs)
                 {
                     items.Add(new CrmTimelineItemResponse
@@ -385,10 +283,7 @@ public class CrmCustomerCareService(
             }
         }
 
-        var notes = await db.CrmCustomerNotes.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.CrmCustomerId == customerId)
-            .Select(x => new { x.Id, x.Body, x.CreatedAt, x.CreatedBy })
-            .ToListAsync(ct);
+        var notes = await timeline.ListNotesAsync(customerId, ct);
         foreach (var n in notes)
         {
             items.Add(new CrmTimelineItemResponse
@@ -402,13 +297,7 @@ public class CrmCustomerCareService(
             });
         }
 
-        var custLogs = await db.CrmCustomerActionLogs.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.CrmCustomerId == customerId
-                        && (x.ActionType == "Merge" || x.ActionType == "Split"
-                            || x.ActionType == "Update" || x.ActionType == "ConfirmPhone"
-                            || x.ActionType == "Create"))
-            .Select(x => new { x.Id, x.ActionType, x.ActorUserName, x.PayloadJson, x.CreatedAt })
-            .ToListAsync(ct);
+        var custLogs = await timeline.ListCustomerChangesAsync(customerId, ct);
         foreach (var log in custLogs)
         {
             items.Add(new CrmTimelineItemResponse
@@ -425,9 +314,10 @@ public class CrmCustomerCareService(
         return items.OrderByDescending(x => x.At).ToList();
     }
 
-    public async Task<CrmCsvPreviewResponse> PreviewCsvAsync(IFormFile file, CancellationToken ct = default)
+    /// <summary>Đọc và đóng stream CSV khi hoàn tất phân tích.</summary>
+    public async Task<CrmCsvPreviewResponse> PreviewCsvAsync(Stream content, long length, CancellationToken ct = default)
     {
-        var rows = await ParseCsvRowsAsync(file, ct);
+        var rows = await ParseCsvRowsAsync(content, length, ct);
         return new CrmCsvPreviewResponse
         {
             TotalRows = rows.Count,
@@ -438,16 +328,17 @@ public class CrmCustomerCareService(
         };
     }
 
-    public async Task<CrmCsvCommitResponse> CommitCsvAsync(IFormFile file, CancellationToken ct = default)
+    /// <summary>Đọc và đóng stream CSV trước khi mở transaction nhập.</summary>
+    public async Task<CrmCsvCommitResponse> CommitCsvAsync(Stream content, long length, CancellationToken ct = default)
     {
-        var rows = await ParseCsvRowsAsync(file, ct);
+        var rows = await ParseCsvRowsAsync(content, length, ct);
         var result = new CrmCsvCommitResponse
         {
             Invalid = rows.Count(r => r.Status == "invalid"),
             SkippedDuplicatePhone = rows.Count(r => r.Status == "duplicate_phone")
         };
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await store.BeginTransactionAsync(ct);
         foreach (var row in rows.Where(r => r.Status == "create"))
         {
             var entity = new CrmCustomerModel
@@ -458,10 +349,10 @@ public class CrmCustomerCareService(
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = userContext.GetCurrentUserName()
             };
-            db.CrmCustomers.Add(entity);
+            store.StageCustomer(entity);
             if (!string.IsNullOrWhiteSpace(row.Note))
             {
-                db.CrmCustomerNotes.Add(new CrmCustomerNoteModel
+                notesStore.StageNote(new CrmCustomerNoteModel
                 {
                     Id = Guid.NewGuid(),
                     CrmCustomerId = entity.Id,
@@ -475,7 +366,7 @@ public class CrmCustomerCareService(
             result.Created++;
         }
 
-        await db.SaveChangesAsync(ct);
+        await store.SaveChangesAsync(ct);
         await customers.AddLogAsync(null, "CsvImport",
             $"created={result.Created};dup={result.SkippedDuplicatePhone}", ct);
         await tx.CommitAsync(ct);
@@ -484,11 +375,7 @@ public class CrmCustomerCareService(
 
     public async Task<(byte[] Bytes, string FileName)> ExportCsvAsync(CancellationToken ct = default)
     {
-        var rows = await db.CrmCustomers.AsNoTracking()
-            .Where(x => !x.IsDeleted)
-            .OrderBy(x => x.DisplayName)
-            .Select(x => new { x.Id, x.DisplayName, x.PhoneE164, x.CreatedAt })
-            .ToListAsync(ct);
+        var rows = await csv.ListExportRowsAsync(ct);
 
         var sb = new StringBuilder();
         sb.AppendLine("Id,Tên,Số điện thoại,Ngày tạo");
@@ -520,12 +407,17 @@ public class CrmCustomerCareService(
         return bytes;
     }
 
-    private async Task<List<CrmCsvPreviewRow>> ParseCsvRowsAsync(IFormFile file, CancellationToken ct)
+    public static void ValidateCsvLength(long length)
     {
-        if (file.Length <= 0 || file.Length > 2 * 1024 * 1024)
+        if (length <= 0 || length > 2 * 1024 * 1024)
             throw new InvalidOperationException("File CSV không hợp lệ hoặc quá lớn");
+    }
 
-        using var reader = new StreamReader(file.OpenReadStream(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+    private async Task<List<CrmCsvPreviewRow>> ParseCsvRowsAsync(Stream content, long length, CancellationToken ct)
+    {
+        using var input = content;
+        ValidateCsvLength(length);
+        using var reader = new StreamReader(input, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var text = await reader.ReadToEndAsync(ct);
         var records = ReadCsvRecords(text);
         if (records.Count < 2)
@@ -538,10 +430,7 @@ public class CrmCustomerCareService(
         if (nameIdx < 0)
             throw new InvalidOperationException("CSV thiếu cột Tên");
 
-        var existingPhones = await db.CrmCustomers.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.PhoneE164 != null)
-            .Select(x => new { x.Id, x.PhoneE164 })
-            .ToListAsync(ct);
+        var existingPhones = await csv.ListExistingPhonesAsync(ct);
         var phoneMap = existingPhones
             .Where(x => !string.IsNullOrWhiteSpace(x.PhoneE164))
             .GroupBy(x => x.PhoneE164!)
@@ -606,7 +495,7 @@ public class CrmCustomerCareService(
 
     private async Task EnsureCustomerAsync(Guid customerId, CancellationToken ct)
     {
-        if (!await db.CrmCustomers.AnyAsync(x => x.Id == customerId && !x.IsDeleted, ct))
+        if (!await store.CustomerExistsAsync(customerId, ct))
             throw new KeyNotFoundException("Khách không tồn tại");
     }
 

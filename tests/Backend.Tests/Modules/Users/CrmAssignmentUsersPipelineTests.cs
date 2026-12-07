@@ -87,7 +87,6 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
                     services.AddScoped<UsersService>();
                     services.AddCrmAutoAssign();
                     services.AddCrmCustomers();
-                    services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();

@@ -1,7 +1,6 @@
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.Crm.Audit.Application;
-using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
@@ -71,7 +70,6 @@ public static class CrmModuleRegistration
         services.AddCrmTags();
         services.AddCrmInbox();
         services.AddCrmCustomers();
-        services.AddScoped<CrmCustomerCareService>();
         services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
         services.AddCrmReminders();
         services.AddCrmAudit();
@@ -100,8 +98,10 @@ public static class CrmModuleRegistration
     {
         services.AddCrmCustomerIdentityStore();
         services.AddCrmCustomerStores();
+        services.AddCrmCustomerCareStores();
         services.AddCrmOpportunityLinks();
         services.AddScoped<CrmCustomerService>();
+        services.AddScoped<CrmCustomerCareService>();
         return services;
     }
 
