@@ -1,70 +1,18 @@
 Backend.Modules.GoogleDrive.GoogleDriveImportFailureModel | Entity lưu lần thử nhập lỗi theo GoogleDriveFileId và lỗi cuối để tra cứu sau khi hết lượt retry.
 Backend.Modules.GoogleDrive.GoogleDriveKnownFolderModel | Entity ánh xạ ID thư mục Drive sang MediaFolder để đồng bộ đúng nhánh và tránh tạo trùng.
 Backend.Modules.GoogleDrive.GoogleDriveSyncStateModel | Entity singleton lưu cursor changes.list, thư mục chuyên dụng và các mốc đồng bộ để tiếp tục từ trạng thái đã lưu.
-Backend.Modules.MediaAsset.BulkMediaAnalysisResult | DTO kết quả phân tích media hàng loạt chưa có segment Application tại B.
-Backend.Modules.MediaAsset.CreateMediaAssetRequest | DTO tạo asset chưa có segment Application tại B.
-Backend.Modules.MediaAsset.CreatePostMediaRequest | DTO tạo liên kết bài viết với media chưa có segment Application tại B.
 Backend.Modules.MediaAsset.Enums.MediaRole | Enum lưu vai trò trên PostMediaModel, gồm TemplateSource để phân biệt ảnh nguồn với ảnh đã render.
 Backend.Modules.MediaAsset.Enums.MediaSource | Enum lưu nguồn của MediaAssetModel, gồm GoogleDrive để nhận diện asset đã nhập.
-Backend.Modules.MediaAsset.IImageOverlayService | Port dựng ảnh overlay chưa có segment Application tại B.
-Backend.Modules.MediaAsset.IMediaAnalysisService | Port phân tích media chưa có segment Application tại B.
-Backend.Modules.MediaAsset.IMediaStructuredVision | Port phân tích bố cục ảnh có cấu trúc chưa có segment Application tại B.
-Backend.Modules.MediaAsset.ISlideshowVideoRenderer | Port render video slideshow chưa có segment Application tại B.
-Backend.Modules.MediaAsset.ImageOverlayRequest | DTO đầu vào dựng ảnh overlay chưa có segment Application tại B.
-Backend.Modules.MediaAsset.ImageOverlayResult | DTO kết quả dựng ảnh overlay chưa có segment Application tại B.
-Backend.Modules.MediaAsset.ImageOverlayService | Adapter xử lý ảnh overlay chưa có segment Infrastructure tại B.
-Backend.Modules.MediaAsset.MediaAiTimeouts | Cấu hình timeout cho thao tác AI trên media chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaAnalysisResult | DTO mô tả kết quả phân tích một asset chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaAssetFilterRequest | DTO lọc và phân trang asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.MediaAssetModel | Entity asset lưu metadata tệp, vị trí lưu trữ, thư mục, caption và ID Drive dùng để chống nhập trùng.
-Backend.Modules.MediaAsset.MediaAssetResponse | DTO trả chi tiết asset chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaAssetUrls | Helper dựng URL preview chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaMatchResult | DTO kết quả ghép asset chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaRecommendationItem | DTO một đề xuất media chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaRecommendationRequest | DTO đầu vào gợi ý media chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaRecommendationResponse | DTO tập kết quả gợi ý media chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaTagKeywords | Helper chuẩn hóa từ khóa tag ở Core vẫn thiếu segment Domain tại B.
-Backend.Modules.MediaAsset.MoveMediaAssetsRequest | DTO di chuyển nhiều asset chưa có segment Application tại B.
-Backend.Modules.MediaAsset.PostMediaFilterRequest | DTO lọc liên kết bài viết với media chưa có segment Application tại B.
 Backend.Modules.MediaAsset.PostMediaModel | Entity liên kết PostId với MediaId và lưu vai trò cùng thứ tự media trong bài viết.
-Backend.Modules.MediaAsset.PostMediaResponse | DTO trả dữ liệu liên kết bài viết với media chưa có segment Application tại B.
-Backend.Modules.MediaAsset.RichTemplateRenderService | Adapter render mẫu ảnh chưa có segment Infrastructure tại B.
-Backend.Modules.MediaAsset.RichTemplateRenderService+AppFontMapper | Kiểu ánh xạ font dùng namespace của RichTemplateRenderService tại B.
-Backend.Modules.MediaAsset.RichTemplateRenderService+BrandPalette | Kiểu bảng màu dùng namespace của RichTemplateRenderService tại B.
-Backend.Modules.MediaAsset.SlideshowVideoRenderService | Adapter render slideshow chưa có segment Infrastructure tại B.
-Backend.Modules.MediaAsset.UpdateMediaAssetRequest | DTO cập nhật metadata asset chưa có segment Application tại B.
-Backend.Modules.MediaAsset.UpdatePostMediaRequest | DTO cập nhật liên kết bài viết với media chưa có segment Application tại B.
 Backend.Modules.MediaCaption.MediaCaptionJobItemModel | Entity lưu tiến độ caption cho từng asset, gồm lượt thử, lỗi và thời điểm xử lý.
 Backend.Modules.MediaCaption.MediaCaptionJobItemStatus | Enum lưu kết quả xử lý từng asset, phân biệt lỗi với bỏ qua.
 Backend.Modules.MediaCaption.MediaCaptionJobModel | Entity lưu trạng thái và các bộ đếm tổng hợp của job caption theo thư mục.
 Backend.Modules.MediaCaption.MediaCaptionJobStatus | Enum lưu vòng đời của job caption từ xếp hàng đến hoàn tất.
 Backend.Modules.MediaEmbedding.MediaEmbeddingModel | Entity lưu vector embedding dạng byte theo asset, tên model và số chiều phục vụ tra cứu tương đồng.
-Backend.Modules.MediaFolder.BulkCreateMediaFolderItem | DTO một mục thư mục trong yêu cầu tạo hàng loạt chưa có segment Application tại B.
-Backend.Modules.MediaFolder.BulkCreateMediaFolderRequest | DTO đầu vào tạo nhiều thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.BulkCreateMediaFolderResponse | DTO tổng hợp kết quả tạo nhiều thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.BulkCreatedMediaFolderItem | DTO một thư mục đã tạo trong kết quả bulk chưa có segment Application tại B.
-Backend.Modules.MediaFolder.BulkDuplicatePolicy | Chính sách xử lý thư mục trùng khi tạo hàng loạt chưa có segment Application tại B.
-Backend.Modules.MediaFolder.BulkMediaFolderError | DTO lỗi của một mục trong thao tác bulk chưa có segment Application tại B.
-Backend.Modules.MediaFolder.CreateMediaFolderAcrossPagesItem | DTO một mục đích tạo thư mục theo Page chưa có segment Application tại B.
-Backend.Modules.MediaFolder.CreateMediaFolderAcrossPagesRequest | DTO yêu cầu tạo thư mục trên nhiều Page chưa có segment Application tại B.
-Backend.Modules.MediaFolder.CreateMediaFolderAcrossPagesResponse | DTO tổng hợp kết quả tạo thư mục trên nhiều Page chưa có segment Application tại B.
-Backend.Modules.MediaFolder.CreateMediaFolderAcrossPagesResultItem | DTO kết quả tạo thư mục của một Page chưa có segment Application tại B.
-Backend.Modules.MediaFolder.CreateMediaFolderRequest | DTO tạo một thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.GetMediaFolderBreadcrumbRequest | DTO tra tổ tiên của thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.GetMediaFolderChildrenRequest | DTO truy vấn thư mục con chưa có segment Application tại B.
-Backend.Modules.MediaFolder.GetMediaFolderPageRootsRequest | DTO truy vấn thư mục gốc của Page chưa có segment Application tại B.
-Backend.Modules.MediaFolder.MediaFolderBreadcrumbItem | DTO một nút trong breadcrumb thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.MediaFolderBreadcrumbResponse | DTO chuỗi breadcrumb thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.MediaFolderFilterRequest | DTO lọc và phân trang thư mục chưa có segment Application tại B.
 Backend.Modules.MediaFolder.MediaFolderModel | Entity dựng cây thư mục qua ParentFolderId, gắn trực tiếp Page qua SocialChannelId và lưu thứ tự giữa các nút.
-Backend.Modules.MediaFolder.MediaFolderResponse | DTO trả một thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.MediaFolderSearchResultItem | DTO một kết quả tìm thư mục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.SearchMediaFoldersGlobalRequest | DTO tìm thư mục toàn cục chưa có segment Application tại B.
-Backend.Modules.MediaFolder.SearchMediaFoldersRequest | DTO tìm thư mục theo phạm vi chưa có segment Application tại B.
-Backend.Modules.MediaFolder.UpdateMediaFolderRequest | DTO cập nhật thư mục chưa có segment Application tại B.
 Backend.Modules.SocialChannel.Enums.SocialChannelType | Enum lưu loại kênh, phân biệt Page, Group và các loại tài khoản trong SocialChannelModel.
 Backend.Modules.SocialChannel.Enums.SocialPlatform | Enum lưu nền tảng đích của SocialChannelModel để định tuyến thao tác theo mạng xã hội.
 Backend.Modules.SocialChannel.Enums.SocialProvider | Enum lưu nhà cung cấp OAuth của SocialConnectionModel qua chiều phụ thuộc SocialConnection → SocialChannel đã duyệt.
-Backend.Modules.SocialChannel.PageOrdering | Helper sắp xếp và phân trang bằng SQL chưa có segment Application tại B.
 Backend.Modules.SocialChannel.SocialChannelModel | Entity kênh lưu ID phía nền tảng, thông tin xác thực và liên kết tùy chọn tới kết nối.
 Backend.Modules.SocialConnection.SocialConnectionModel | Entity ghi nhận tài khoản OAuth đã kết nối, phạm vi cấp quyền và trạng thái đồng bộ.

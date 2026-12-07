@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Backend.Modules.MediaAsset.Domain;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.SocialChannel.Application;
 using Backend.Shared;

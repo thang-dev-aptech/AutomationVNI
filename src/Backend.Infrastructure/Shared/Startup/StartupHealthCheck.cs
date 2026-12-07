@@ -3,6 +3,7 @@ using Backend.Modules.ContentCrawl;
 using Backend.Modules.NewsSite;
 using Backend.Modules.SocialChannel;
 using Backend.Shared.Ai;
+using Backend.Shared.Querying;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 

@@ -1,9 +1,10 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using Backend.Modules.SocialChannel;
 using Backend.Shared;
 using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.SocialChannel;
+namespace Backend.Shared.Querying;
 
 /// <summary>
 /// Thứ tự hiển thị Page/kênh (R-028): tên chứa "vni" (không phân biệt hoa/thường) lên trước, trong mỗi

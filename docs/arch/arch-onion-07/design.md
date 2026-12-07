@@ -92,3 +92,7 @@ AC-2 đối chiếu 9 mục trên với `AppDbContextRatchetTests` và allowlist
 ## Cần chủ dự án quyết
 
 Tại B chưa thấy cạnh nào trong năm cạnh cần gỡ buộc phải đổi schema. `SocialConnectionModel.Provider` dùng enum Core `SocialProvider` của SocialChannel trên **chiều giữ**. Giữ type, giá trị enum và mapping hiện hành (`src/Backend.Infrastructure/Data/AppDbContext.cs:250`). `MediaSource.GoogleDrive` thuộc Core MediaAsset, được GoogleDrive dùng trên **chiều giữ**. Các ID liên module của các model còn lại là `Guid`/`Guid?`. Riêng nếu muốn đảo chiều SocialConnection → SocialChannel, chủ dự án cần duyệt xử lý enum/type và hợp đồng serialization trước.
+
+## Nợ kỹ thuật
+
+`EfMediaIntelligenceStore.ResolvePromptContextAsync` (`src/Backend.Infrastructure/Modules/MediaAsset/Infrastructure/EfMediaIntelligenceStore.cs:90–104`) lặp lại đúng hai truy vấn của `PromptContextDefaults.ResolveAsync` (`src/Backend.Application/Modules/PageContext/PromptContextDefaults.cs:50–63`): đọc `PageContextModel` chưa xóa theo `SocialChannelId` và `PageName` của `SocialChannelModel` chưa xóa, rồi áp cùng fallback. Nguyên nhân là module PageContext vẫn nhận `IAppDbContext` thay vì một port đọc, nên Application của MediaAsset không thể tái dùng `ResolveAsync` mà không kéo EF vào tầng Application. Khi PageContext có port đọc riêng (ví dụ `IPromptContextReader`) và adapter Infrastructure tương ứng, thay phần lặp trong store bằng lời gọi port đó; giữ nguyên điều kiện `!IsDeleted`, projection `PageName` và thứ tự fallback để không đổi prompt/caption.

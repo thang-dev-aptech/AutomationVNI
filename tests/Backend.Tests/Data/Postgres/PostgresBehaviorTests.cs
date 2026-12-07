@@ -9,6 +9,7 @@ using Backend.Modules.PageMetrics;
 using Backend.Modules.Post;
 using Backend.Modules.SocialChannel;
 using Backend.Shared;
+using Backend.Shared.Querying;
 using Backend.Shared.Repositories;
 using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Mvc;

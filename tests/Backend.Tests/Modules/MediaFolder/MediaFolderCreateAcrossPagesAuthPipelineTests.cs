@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Domain;
 
 public static class MediaTagKeywords
 {

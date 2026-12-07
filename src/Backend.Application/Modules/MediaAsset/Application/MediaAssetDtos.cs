@@ -1,7 +1,7 @@
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Shared;
 
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Application;
 
 public class CreateMediaAssetRequest
 {

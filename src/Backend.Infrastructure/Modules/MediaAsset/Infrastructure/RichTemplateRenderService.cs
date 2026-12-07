@@ -5,7 +5,7 @@ using SkiaSharp;
 using Topten.RichTextKit;
 using Backend.Modules.MediaAsset.Application;
 
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Infrastructure;
 
 public class RichTemplateRenderService(IFileStorageService fileStorage) : IImageOverlayService
 {

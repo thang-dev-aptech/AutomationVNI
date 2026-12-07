@@ -15,6 +15,7 @@ public static class MediaAssetModuleRegistration
     public static IServiceCollection AddMediaAssets(this IServiceCollection services)
     {
         services.AddMediaAssetRepositories();
+        services.AddScoped<IImageOverlayService, RichTemplateRenderService>();
         // 60s không đủ cho model vision họ Claude qua gateway (đo thực tế: opus-4.6 ~24s cho prompt text,
         // ảnh còn nặng hơn). Timeout quá chặt làm phân tích media fail hàng loạt.
         services.AddSingleton(MediaAiTimeouts.Default);

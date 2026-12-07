@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using System.Text;
+using Backend.Modules.MediaAsset.Application;
 using Backend.Shared.SocialPublish;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Infrastructure;
 
 /// <summary>
 /// Ghép N ảnh khung hình (đã ghép chữ qua RichTemplateRenderService) thành 1 video slideshow .mp4

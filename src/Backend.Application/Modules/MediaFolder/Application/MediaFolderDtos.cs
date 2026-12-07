@@ -1,6 +1,6 @@
 using Backend.Shared;
 
-namespace Backend.Modules.MediaFolder;
+namespace Backend.Modules.MediaFolder.Application;
 
 public class CreateMediaFolderRequest
 {

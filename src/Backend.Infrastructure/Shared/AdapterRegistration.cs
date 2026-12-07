@@ -1,6 +1,7 @@
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Application;
+using Backend.Modules.MediaAsset.Infrastructure;
 using Backend.Modules.SocialComment;
 using Backend.Shared.Ai;
 using Backend.Shared.Meta;

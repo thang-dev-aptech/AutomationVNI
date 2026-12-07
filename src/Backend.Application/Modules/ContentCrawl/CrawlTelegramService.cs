@@ -3,6 +3,7 @@ using System.Text;
 using Backend.Data;
 using Backend.Modules.ContentCrawl.Enums;
 using Backend.Modules.SocialChannel;
+using Backend.Shared.Querying;
 using Backend.Shared.Text;
 using Microsoft.EntityFrameworkCore;
 using Backend.Shared.Notification;

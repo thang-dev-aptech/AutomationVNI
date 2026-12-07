@@ -1,4 +1,4 @@
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Application;
 
 public interface IImageOverlayService
 {

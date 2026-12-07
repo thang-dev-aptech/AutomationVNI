@@ -4,6 +4,7 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Application;
 using Backend.Modules.SocialChannel.Infrastructure;
 using Backend.Shared;
+using Backend.Shared.Querying;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.MediaFolder.Infrastructure;

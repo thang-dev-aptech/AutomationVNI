@@ -9,7 +9,6 @@ using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.GoogleDrive.Api;
-using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption.Api;
 using Backend.Modules.MediaEmbedding.Api;
 using Backend.Modules.PageContext;
@@ -102,7 +101,6 @@ builder.Services.AddScoped<IUserContext, HttpUserContext>();
 builder.Services.AddScoped(typeof(IGenericRepository<>), typeof(GenericRepository<>));
 builder.Services.AddScoped<JwtTokenService>();
 builder.Services.AddSingleton<IFileStorageService, LocalFileStorageService>();
-builder.Services.AddScoped<IImageOverlayService, RichTemplateRenderService>();
 
 // Module repositories
 builder.Services.AddScoped<CategoryRepository>();

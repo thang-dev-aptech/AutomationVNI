@@ -10,6 +10,7 @@ using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
+using Backend.Modules.MediaAsset.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Modules.MediaEmbedding.Api;
 using Backend.Modules.PageContext;

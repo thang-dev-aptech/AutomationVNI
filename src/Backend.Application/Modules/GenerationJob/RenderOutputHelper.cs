@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Backend.Modules.MediaAsset;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.GenerationJob;
 

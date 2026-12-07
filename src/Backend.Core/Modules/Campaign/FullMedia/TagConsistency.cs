@@ -1,4 +1,5 @@
 using Backend.Modules.MediaAsset;
+using Backend.Modules.MediaAsset.Domain;
 using Backend.Shared.Text;
 
 namespace Backend.Modules.Campaign.FullMedia;

@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.SocialChannel.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
+using Backend.Shared.Querying;
 using Backend.Shared.Repositories.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 

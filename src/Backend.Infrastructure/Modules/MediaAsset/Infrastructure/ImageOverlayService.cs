@@ -1,3 +1,4 @@
+using Backend.Modules.MediaAsset.Application;
 using Backend.Shared.Storage;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
@@ -6,7 +7,7 @@ using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Infrastructure;
 
 public class ImageOverlayService(IFileStorageService fileStorage) : IImageOverlayService
 {

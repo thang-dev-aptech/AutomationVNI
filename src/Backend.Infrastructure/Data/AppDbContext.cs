@@ -23,6 +23,7 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialComment;
 using Backend.Modules.ShortLink;
 using Backend.Modules.SocialConnection;
+using Backend.Shared.Querying;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;

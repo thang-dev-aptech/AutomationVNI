@@ -1,4 +1,4 @@
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Application;
 
 /// <summary>Timeout per-call riêng cho từng đường AI.</summary>
 public sealed record MediaAiTimeouts(

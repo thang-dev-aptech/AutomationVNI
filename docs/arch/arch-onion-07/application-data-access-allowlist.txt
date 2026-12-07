@@ -1,1 +1,0 @@
-Backend.Modules.SocialChannel.PageOrdering | Dùng EF.Functions.Collate với vi_icu và CountAsync/ToListAsync để sắp xếp và phân trang trên DB.
