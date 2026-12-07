@@ -1,8 +1,6 @@
 # Deploy lên VPS: docker compose --env-file .env.production up -d --build
 #
-# Compose không tự đọc .env.production (nó chỉ tự đọc file tên ".env"), nên cờ
-# --env-file là bắt buộc. Thiếu cờ này container sẽ chạy với config rỗng và
-# fail ngay ở bước kiểm tra Jwt:SecretKey.
+# Dùng --env-file để Compose lấy các biến nội suy cấu hình từ .env.production.
 #
 # CI/CD: .env.production bị .gitignore chặn nên KHÔNG có trong bản clone của
 # Jenkins. Giữ một bản gốc trên VPS ngoài workspace (vd
@@ -22,6 +20,9 @@ services:
     env_file:
       - .env.production
 
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
     ports:
       # Mặc định chỉ mở trên loopback — TLS do reverse proxy (nginx/Caddy) của
       # VPS đảm nhiệm.
@@ -31,13 +32,12 @@ services:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
 
     volumes:
-      # SQLite và file upload phải nằm ngoài container, nếu không mỗi lần
-      # `up --build` là mất sạch dữ liệu, kể cả token của các kênh đã kết nối.
+      # Data giữ bản pg_dump và file SQLite cũ để quay lại. File upload có volume riêng.
       - vni-data:/app/Data
       - vni-storage:/app/Storage/Files
 
     healthcheck:
-      # curl được cài thêm trong Dockerfile — image asphet gốc không có sẵn
+      # curl được cài thêm trong Dockerfile — image aspnet gốc không có sẵn
       # curl lẫn wget, dùng thẳng sẽ khiến healthcheck luôn fail.
       test: ["CMD-SHELL", "curl -fsS http://localhost:8080/ >/dev/null || exit 1"]
       interval: 30s

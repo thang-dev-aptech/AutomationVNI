@@ -1,6 +1,7 @@
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.NewsSite;
+using Backend.Modules.SocialChannel;
 using Backend.Shared.Ai;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -40,6 +41,11 @@ public class StartupHealthCheck(
         try { await Task.Delay(TimeSpan.FromSeconds(25), ct); }
         catch (OperationCanceledException) { return; }
 
+        await CheckAsync(ct);
+    }
+
+    internal async Task CheckAsync(CancellationToken ct)
+    {
         var problems = new List<string>();
         var warnings = new List<string>();
 
@@ -68,6 +74,20 @@ public class StartupHealthCheck(
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
+            var lowerMatches = await db.Database.SqlQueryRaw<bool>(
+                """SELECT lower('ĐÀ NẴNG') = 'đà nẵng' AS "Value" """).SingleAsync(ct);
+            if (!lowerMatches)
+                problems.Add("PostgreSQL lower('ĐÀ NẴNG') không trả về 'đà nẵng' → tìm kiếm tiếng Việt "
+                             + "không phân biệt hoa thường có thể sai. Tạo database với locale ICU vi-VN "
+                             + "theo docs/DEPLOY_VPS.md.");
+
+            var collation = PageOrdering.VietnameseCollation;
+            var collationExists = await db.Database.SqlQuery<bool>(
+                $"""SELECT pg_catalog.to_regcollation({collation}) IS NOT NULL AS "Value" """).SingleAsync(ct);
+            if (!collationExists)
+                problems.Add($"PostgreSQL thiếu collation {collation} → sắp xếp A→Z tiếng Việt có thể lỗi. "
+                             + "Kiểm tra migration PostgresBaseline và search_path.");
+
             var active = await db.Set<CrawlSourceModel>()
                 .CountAsync(x => !x.IsDeleted && x.IsActive, ct);
             if (active == 0)
@@ -77,8 +97,8 @@ public class StartupHealthCheck(
 
             // Thư mục xuất bản không ghi được là lỗi câm kinh điển: build báo thành công mỗi
             // lượt, trang ngoài không bao giờ đổi.
-            var builder = scope.ServiceProvider.GetRequiredService<NewsSiteBuilder>();
-            if (news.Value.Enabled && !builder.CanWrite(out var why))
+            if (news.Value.Enabled &&
+                !scope.ServiceProvider.GetRequiredService<NewsSiteBuilder>().CanWrite(out var why))
                 problems.Add($"Không ghi được thư mục trang tin — {why}");
         }
         catch (Exception ex)

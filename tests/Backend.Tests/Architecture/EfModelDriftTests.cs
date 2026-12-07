@@ -1,5 +1,4 @@
 using Backend.Data;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Xunit;
@@ -27,9 +26,7 @@ public sealed class EfModelDriftTests
 
     private static AppDbContext CreateContext(bool drift)
     {
-        var connection = new SqliteConnection("Data Source=:memory:");
-        connection.Open();
-        var builder = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection);
+        var builder = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql();
         if (drift)
             builder.ReplaceService<IModelCustomizer, DriftProbeModelCustomizer>();
         return new AppDbContext(builder.Options);

@@ -9,12 +9,12 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -27,22 +27,19 @@ namespace Backend.Tests.Modules.MediaFolder;
 /// <summary>MEDIA-06: Authorize pipeline thật cho POST create-across-pages.</summary>
 public class MediaFolderCreateAcrossPagesAuthPipelineTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly IHost _host;
     private readonly HttpClient _client;
     private readonly Guid _pageId = Guid.NewGuid();
 
     public MediaFolderCreateAcrossPagesAuthPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
 
         using (var seedDb = new AppDbContext(options))
         {
-            seedDb.Database.EnsureCreated();
             seedDb.SocialChannels.Add(new SocialChannelModel
             {
                 Id = _pageId, Platform = SocialPlatform.Facebook, ChannelType = SocialChannelType.Page,
@@ -91,7 +88,7 @@ public class MediaFolderCreateAcrossPagesAuthPipelineTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     private HttpRequestMessage CreateRequest(string role, string userName)

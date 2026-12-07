@@ -10,9 +10,9 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment.Application;
 using Backend.Modules.Users;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +22,7 @@ namespace Backend.Tests.Modules.Crm;
 
 public sealed class CrmMessagingAdaptersTests : IDisposable
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly ServiceProvider _provider;
     private readonly SaveCounter _counter = new();
 
@@ -30,7 +30,7 @@ public sealed class CrmMessagingAdaptersTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection).AddInterceptors(_counter));
+        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(_database.ConnectionString).AddInterceptors(_counter));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserContext, TestUser>();
         services.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<AppDbContext>();
@@ -38,8 +38,6 @@ public sealed class CrmMessagingAdaptersTests : IDisposable
         services.AddCrmAutoAssign();
         services.AddCrmCustomers();
         _provider = services.BuildServiceProvider();
-        using var scope = _provider.CreateScope();
-        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
     }
 
     [Fact]
@@ -136,7 +134,7 @@ public sealed class CrmMessagingAdaptersTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection));
+        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(_database.ConnectionString));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserContext, TestUser>();
         services.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<AppDbContext>();
@@ -158,7 +156,7 @@ public sealed class CrmMessagingAdaptersTests : IDisposable
     public void Dispose()
     {
         _provider.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     private sealed class TestUser : IUserContext

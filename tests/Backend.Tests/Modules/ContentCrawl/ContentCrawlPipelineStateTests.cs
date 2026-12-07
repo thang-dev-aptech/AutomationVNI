@@ -8,12 +8,12 @@ using Backend.Data;
 using Backend.Modules.ContentCrawl;
 using Backend.Shared.OpenClaw;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -166,29 +166,25 @@ public class ContentCrawlPipelineStateTests
 
     private sealed class PipelineFixture : IAsyncDisposable
     {
-        private readonly SqliteConnection _connection;
+        private readonly PostgresTestDatabase _database;
         public ServiceProvider Services { get; }
         public DbContextOptions<AppDbContext> DbOptions { get; }
 
         private PipelineFixture(
-            SqliteConnection connection,
+            PostgresTestDatabase connection,
             DbContextOptions<AppDbContext> dbOptions,
             ServiceProvider services)
         {
-            _connection = connection;
+            _database = connection;
             DbOptions = dbOptions;
             Services = services;
         }
 
         public static async Task<PipelineFixture> CreateAsync()
         {
-            var connection = SqliteTestDatabase.OpenInMemory();
-            var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
-                .UseSqlite(connection)
-                .Options;
+            var connection = PostgresTestDatabase.Create();
+            var dbOptions = connection.Options;
 
-            await using (var db = new AppDbContext(dbOptions))
-                await db.Database.EnsureCreatedAsync();
 
             var services = new ServiceCollection()
                 .AddSingleton(dbOptions)
@@ -217,7 +213,7 @@ public class ContentCrawlPipelineStateTests
         public async ValueTask DisposeAsync()
         {
             await Services.DisposeAsync();
-            await _connection.DisposeAsync();
+            await _database.DisposeAsync();
         }
     }
 

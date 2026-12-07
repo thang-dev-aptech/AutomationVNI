@@ -11,7 +11,6 @@ using Backend.Modules.Notification;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -820,7 +819,7 @@ public class FullMediaPipelineService(
                             await db.SaveChangesAsync(ct);
                             created++;
                         }
-                        catch (DbUpdateException ex) when (CampaignGenerationService.IsUniqueViolation(ex))
+                        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
                         {
                             logger.LogWarning(ex,
                                 "FullMedia slot_conflict campaign={CampaignId} channel={ChannelId} slot={Slot} — thử khe kế",
@@ -991,7 +990,7 @@ public class FullMediaPipelineService(
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
         {
             // race
         }
@@ -1321,18 +1320,6 @@ public class FullMediaPipelineService(
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(text));
         return Convert.ToHexString(bytes).ToLowerInvariant();
-    }
-
-    private static bool IsUniqueViolation(DbUpdateException ex)
-    {
-        for (var inner = ex.InnerException; inner is not null; inner = inner.InnerException)
-        {
-            if (inner is SqliteException sqlite
-                && (sqlite.SqliteExtendedErrorCode == 2067 || sqlite.SqliteExtendedErrorCode == 1555))
-                return true;
-        }
-
-        return false;
     }
 
     private static List<int> DeserializeIntList(string? json)

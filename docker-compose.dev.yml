@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_DB: vni_automation
+      POSTGRES_USER: vni_app
+      POSTGRES_PASSWORD: vni_dev
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - vni-pg-dev:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "vni_app", "-d", "vni_automation"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  vni-pg-dev:

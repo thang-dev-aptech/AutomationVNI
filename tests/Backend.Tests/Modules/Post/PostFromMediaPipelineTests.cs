@@ -22,13 +22,13 @@ using Backend.Shared.Ai;
 using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaAsset;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -44,7 +44,7 @@ namespace Backend.Tests.Modules.Post;
 /// </summary>
 public class PostFromMediaPipelineTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly AiProbe _probe = new();
     private readonly IHost _host;
@@ -52,10 +52,8 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
 
     public PostFromMediaPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using (var seed = new AppDbContext(_options))
-            seed.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
 
         var options = _options;
         var probe = _probe;
@@ -126,7 +124,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Theory]

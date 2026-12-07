@@ -5,8 +5,8 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Notification;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,15 +18,13 @@ namespace Backend.Tests.Modules.Crm.Reminders;
 /// <summary>AC 3f6105db (d)(f): CrmReminderWorker:Enabled mặc định false; Enabled=true vẫn NotifyDue.</summary>
 public sealed class CrmReminderWorkerOptionsTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private DbContextOptions<AppDbContext> _dbOptions = null!;
     private ServiceProvider _services = null!;
 
     public async Task InitializeAsync()
     {
-        _dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        await using (var db = new AppDbContext(_dbOptions))
-            await db.Database.EnsureCreatedAsync();
+        _dbOptions = _database.Options;
 
         _services = new ServiceCollection()
             .AddLogging()
@@ -43,7 +41,7 @@ public sealed class CrmReminderWorkerOptionsTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         await _services.DisposeAsync();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]

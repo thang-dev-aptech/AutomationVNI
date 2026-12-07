@@ -7,14 +7,14 @@ namespace Backend.Modules.SocialChannel;
 
 /// <summary>
 /// Thứ tự hiển thị Page/kênh (R-028): tên chứa "vni" (không phân biệt hoa/thường) lên trước, trong mỗi
-/// nhóm A→Z theo tên rồi theo Id. Dịch được sang SQL SQLite để áp TRƯỚC Skip/Take.
+/// nhóm A→Z theo tên rồi theo Id. Dịch được sang SQL PostgreSQL để áp TRƯỚC Skip/Take.
 ///
-/// Nhóm VNi dùng lower() ASCII (chuỗi "vni" không dấu). A→Z dùng collation SQLite "VI"
+/// Nhóm VNi dùng lower() (chuỗi "vni" không dấu). A→Z dùng collation ICU "vi_icu"
 /// (CultureInfo vi-VN), khớp Intl.Collator('vi') trên bộ tên kiểm thử dùng chung với frontend.
 /// </summary>
 public static class PageOrdering
 {
-    public const string VietnameseCollation = "VI";
+    public const string VietnameseCollation = "vi_icu";
 
     private const string VniMarker = "vni";
 

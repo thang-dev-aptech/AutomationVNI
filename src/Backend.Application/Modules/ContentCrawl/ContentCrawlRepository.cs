@@ -342,9 +342,7 @@ public class ContentCrawlRepository(
     /// <summary>
     /// Tra tin theo mã ngắn 6 ký tự đầu của Guid (mã người dùng gõ trong Telegram).
     ///
-    /// Lọc trong bộ nhớ chứ không dịch sang SQL: SQLite lưu Guid dạng TEXT hoa có gạch nối,
-    /// so tiền tố bằng LINQ-to-SQL là trò may rủi theo provider. Tập ứng viên chỉ vài chục
-    /// dòng (tin chưa xử lý), nạp về lọc tay vừa chắc vừa đủ nhanh.
+    /// Lọc tiền tố Guid trong bộ nhớ trên tập ứng viên nhỏ gồm các tin chưa xử lý.
     ///
     /// Trả về nhiều hơn 1 dòng nghĩa là mã bị đụng — người gọi phải bắt bạn gõ dài thêm,
     /// KHÔNG được tự chọn bừa cái đầu tiên rồi đăng nhầm bài.

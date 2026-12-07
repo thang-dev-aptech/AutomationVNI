@@ -4,9 +4,9 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption;
 using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaAsset;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -22,17 +22,15 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
     private const string UserCaption = "Nội dung của người dùng";
     private const string WorkerCaption = "Nội dung của worker";
 
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private DbContextOptions<AppDbContext> _dbOptions = null!;
 
     public async Task InitializeAsync()
     {
-        _dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        await using var db = new AppDbContext(_dbOptions);
-        await db.Database.EnsureCreatedAsync();
+        _dbOptions = _database.Options;
     }
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _database.DisposeAsync();
 
     [Fact]
     public async Task WorkerDoesNotOverwriteCaptionWrittenBySingleGenerateWhenWaitIsSkippedAndBothAiCallsAreInFlight()

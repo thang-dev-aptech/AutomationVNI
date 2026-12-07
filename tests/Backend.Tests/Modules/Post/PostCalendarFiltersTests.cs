@@ -26,13 +26,13 @@ using Backend.Shared.Ai;
 using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaAsset;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,7 +45,7 @@ namespace Backend.Tests.Modules.Post;
 
 /// <summary>
 /// R-033 AC calendar-filters-backend-test (cda656fa), calendar-keyword-vietnamese-test (cbd5c3f6),
-/// calendar-db-paging-test (b220d048): SQLite + HTTP cho calendar / list / facets.
+/// calendar-db-paging-test (b220d048): PostgreSQL + HTTP cho calendar / list / facets.
 /// </summary>
 public sealed class PostCalendarFiltersTests : IAsyncLifetime
 {
@@ -62,7 +62,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
     private static readonly DateTime FromUtc = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime ToUtc = new(2026, 10, 8, 0, 0, 0, DateTimeKind.Utc);
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly SqlCaptureInterceptor _sql = new();
     private readonly IHost _host;
@@ -75,13 +75,11 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
 
     public PostCalendarFiltersTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
         _options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
+            .UseNpgsql(_database.ConnectionString)
             .AddInterceptors(_sql)
             .Options;
-        using (var seed = new AppDbContext(_options))
-            seed.Database.EnsureCreated();
 
         var options = _options;
         _host = new HostBuilder()
@@ -155,7 +153,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -454,8 +452,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Revert-to-prove F1(a): Title.ToLower().Contains (SQLite ASCII lower) miss Vietnamese;
-    /// vi_lower tìm thấy — chứng minh check Unicode là chỗ chặn thật.
+    /// Đối chứng F1(a): collation C giới hạn lowercase ở ASCII, còn lower theo locale Unicode tìm được tiếng Việt.
     /// </summary>
     [Fact]
     public async Task Keyword_RevertToProve_AsciiToLower_MissesVietnameseUppercase()
@@ -465,7 +462,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
         var keyword = "đào tạo";
 
         var asciiLower = await db.Posts
-            .Where(x => !x.IsDeleted && x.Title.ToLower().Contains(keyword))
+            .Where(x => !x.IsDeleted && EF.Functions.Collate(x.Title, "C").ToLower().Contains(keyword))
             .Select(x => x.Title)
             .ToListAsync();
         Assert.DoesNotContain("ĐÀO TẠO GIÁO VIÊN", asciiLower);

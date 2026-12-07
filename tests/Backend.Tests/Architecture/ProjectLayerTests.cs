@@ -1,10 +1,12 @@
 using System.Reflection;
 using System.Xml.Linq;
 using Backend.Data;
+using Backend.Modules.NewsSite;
 using Fixture.Modules;
 using Fixture.Modules.Alpha;
 using Fixture.Modules.Crm.Opportunities.Application;
 using Fixture.Modules.PageMessage.Application;
+using NetArchTest.Rules;
 using ProjectLayerFixture;
 using Xunit;
 
@@ -94,6 +96,19 @@ public sealed class ProjectLayerTests
         Assert.Equal(expected, PackageAndFrameworkViolations(path, project));
     }
 
+    [Fact]
+    public void PackageDetectorRejectsSqliteProviderInApplication()
+    {
+        var project = XDocument.Parse("""
+            <Project><ItemGroup>
+              <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+            </ItemGroup></Project>
+            """);
+
+        Assert.Contains($"{Application}: forbidden PackageReference Microsoft.EntityFrameworkCore.Sqlite",
+            DatabaseProviderViolations(Application, project));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -111,7 +126,7 @@ public sealed class ProjectLayerTests
     [InlineData(typeof(BadUseCase), "System.Net.Http.HttpClient")]
     [InlineData(typeof(BadController), "Microsoft.AspNetCore.Mvc.ControllerBase")]
     [InlineData(typeof(WebRequestConsumer), "Microsoft.AspNetCore.Http.HttpContext")]
-    [InlineData(typeof(SqliteConsumer), "Microsoft.Data.Sqlite.SqliteConnection")]
+    [InlineData(typeof(SqliteConsumer), SqliteConsumer.Dependency)]
     [InlineData(typeof(BadPort), ConcreteContext)]
     public void TypeDependencyDetectorReportsForbiddenDependencies(Type consumer, string dependency)
     {
@@ -128,6 +143,37 @@ public sealed class ProjectLayerTests
         Assert.Contains(edge, TypeDependencyViolations(assembly, isCore: true));
         Assert.DoesNotContain(edge, TypeDependencyViolations(assembly, isCore: false));
     }
+
+    [Fact]
+    public void ProductionProjectsOnlyUsePostgresProviderInInfrastructure()
+    {
+        var root = FindRepoRoot();
+        var violations = ExpectedProjectReferences.Keys.SelectMany(path =>
+            DatabaseProviderViolations(path, XDocument.Load(Path.Combine(root, path)))).ToArray();
+
+        Assert.True(violations.Length == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Theory]
+    [InlineData(typeof(ApplicationUser))]
+    [InlineData(typeof(IAppDbContext))]
+    [InlineData(typeof(AppDbContext))]
+    [InlineData(typeof(NewsPublicController))]
+    public void ProductionAssemblyTypesDoNotDependOnSqlite(Type marker)
+    {
+        var result = Types.InAssembly(marker.Assembly).Should()
+            .NotHaveDependencyOnAny("Microsoft.Data.Sqlite", "Microsoft.EntityFrameworkCore.Sqlite")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, string.Join(Environment.NewLine, result.FailingTypeNames ?? []));
+    }
+
+    private static IEnumerable<string> DatabaseProviderViolations(string path, XDocument project)
+        => ReferenceIncludes(project, "PackageReference")
+            .Where(name => name.StartsWith("Microsoft.Data.Sqlite", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Microsoft.EntityFrameworkCore.Sqlite", StringComparison.OrdinalIgnoreCase)
+                || (path != Infrastructure && name.StartsWith("Npgsql", StringComparison.OrdinalIgnoreCase)))
+            .Select(name => $"{path}: forbidden PackageReference {name}");
 
     private static IEnumerable<string> ProjectReferenceViolations(string root, string path, XDocument project)
     {

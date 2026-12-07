@@ -7,9 +7,9 @@ using Backend.Modules.MediaFolder;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.SocialPublish;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -24,21 +24,18 @@ namespace Backend.Tests.Modules.GenerationJob;
 /// </summary>
 public class GenerationJobTemplateFolderResolveTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly TestUserContext _userContext;
     private readonly GenerationJobPipelineService _pipeline;
 
     public GenerationJobTemplateFolderResolveTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
         _userContext = new TestUserContext();
         _pipeline = CreatePipeline();
     }
@@ -46,7 +43,7 @@ public class GenerationJobTemplateFolderResolveTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     [Fact]

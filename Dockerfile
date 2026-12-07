@@ -35,10 +35,17 @@ RUN dotnet publish src/Backend.Api/Backend.Api.csproj -c Release -o /app/publish
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 # DejaVu fonts → ImageSharp text overlay works headless (see ImageOverlayService FontCandidates).
-# curl → the compose healthcheck; the aspnet base image ships with neither curl nor wget,
-# so without this the healthcheck can only ever fail.
+# curl → the compose healthcheck; pg_dump/pg_restore → PostgreSQL 19 backups.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-dejavu-core curl \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core curl ca-certificates \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && . /etc/os-release \
+    && printf 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "${VERSION_CODENAME}" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client-19 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/publish ./
 ENV ASPNETCORE_ENVIRONMENT=Production

@@ -4,8 +4,8 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -177,24 +177,20 @@ public class GoogleDriveRepositoryTests
 
     private sealed class Fixture : IAsyncDisposable
     {
-        private readonly SqliteConnection _connection;
+        private readonly PostgresTestDatabase _database;
         private readonly DbContextOptions<AppDbContext> _dbOptions;
 
-        private Fixture(SqliteConnection connection, DbContextOptions<AppDbContext> dbOptions)
+        private Fixture(PostgresTestDatabase connection, DbContextOptions<AppDbContext> dbOptions)
         {
-            _connection = connection;
+            _database = connection;
             _dbOptions = dbOptions;
         }
 
         public static async Task<Fixture> CreateAsync()
         {
-            var connection = SqliteTestDatabase.OpenInMemory();
-            var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
-                .UseSqlite(connection)
-                .Options;
+            var connection = PostgresTestDatabase.Create();
+            var dbOptions = connection.Options;
 
-            await using (var db = new AppDbContext(dbOptions))
-                await db.Database.EnsureCreatedAsync();
 
             return new Fixture(connection, dbOptions);
         }
@@ -277,7 +273,7 @@ public class GoogleDriveRepositoryTests
             return (child.ParentFolderId, asset.FolderId);
         }
 
-        public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _database.DisposeAsync();
     }
 
     private sealed class StubUserContext : IUserContext

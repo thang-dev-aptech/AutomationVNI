@@ -25,13 +25,13 @@ using Backend.Shared.Repositories;
 using Backend.Shared.SocialComment;
 using Backend.Shared.SocialPublish;
 using Backend.Shared.Threads;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -47,7 +47,7 @@ namespace Backend.Tests.Modules.Crm.Inbox;
 /// </summary>
 public sealed class CrmInboxReadStateTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly GraphHttpHandler _httpHandler = new();
     private readonly IHost _host;
@@ -56,10 +56,8 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
 
     public CrmInboxReadStateTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using (var seed = new AppDbContext(_options))
-            seed.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
 
         var options = _options;
         var handler = _httpHandler;
@@ -131,7 +129,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Fact]

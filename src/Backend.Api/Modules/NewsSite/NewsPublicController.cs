@@ -46,9 +46,7 @@ public class NewsPublicController(
     /// PublicBaseUrl) — thiếu "url" là bot coi cả lượt gọi hỏng, thà thiếu 1 bài còn hơn hỏng cả
     /// batch.
     ///
-    /// published_at PHẢI có offset giờ (spec bot từ chối chuỗi không offset) — SQLite trả về
-    /// DateTime Kind=Unspecified, "yyyy-MM-ddTHH:mm:ssZ" tự tay ép Kind=Utc mới ra đúng "Z" cuối
-    /// chuỗi thay vì bị serializer mặc định bỏ mất offset.
+    /// Bot nhận published_at theo định dạng UTC "yyyy-MM-ddTHH:mm:ssZ".
     /// </summary>
     [HttpGet("zalo-feed")]
     public async Task<IActionResult> ZaloFeed(CancellationToken ct)

@@ -2,7 +2,7 @@ namespace Backend.Modules.MediaCaption;
 
 /// <summary>
 /// Đánh dấu ảnh đang được sinh caption bằng tay (single generate) để worker không gọi AI lần hai cho
-/// cùng ảnh. Chỉ trong tiến trình: app chạy 1 instance (SQLite là provider duy nhất) nên không cần
+/// cùng ảnh. Chỉ trong tiến trình: app chạy một instance nên không cần
 /// bền qua DB; process chết thì dấu tự mất, không kẹt. Gỡ trong Dispose (finally) kể cả khi lỗi/huỷ.
 /// </summary>
 public static class CaptionInFlight

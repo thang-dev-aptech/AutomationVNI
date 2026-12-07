@@ -6,9 +6,9 @@ using Backend.Modules.MediaFolder;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -1737,7 +1737,7 @@ public class GoogleDriveSyncServiceTests
     {
         public const string RootFolderId = "root-folder";
 
-        private readonly SqliteConnection _connection;
+        private readonly PostgresTestDatabase _database;
         private readonly ServiceProvider _services;
 
         public DbContextOptions<AppDbContext> DbOptions { get; }
@@ -1746,14 +1746,14 @@ public class GoogleDriveSyncServiceTests
         public FileStorageOptions FileStorageSettings { get; }
 
         private Fixture(
-            SqliteConnection connection,
+            PostgresTestDatabase connection,
             DbContextOptions<AppDbContext> dbOptions,
             FakeGoogleDriveClient client,
             GoogleDriveOptions settings,
             FileStorageOptions fileStorageOptions,
             ServiceProvider services)
         {
-            _connection = connection;
+            _database = connection;
             DbOptions = dbOptions;
             Client = client;
             Settings = settings;
@@ -1763,11 +1763,9 @@ public class GoogleDriveSyncServiceTests
 
         public static async Task<Fixture> CreateAsync(int maxRetryAttempts = 5, int maxFilesPerTick = 20)
         {
-            var connection = SqliteTestDatabase.OpenInMemory();
-            var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
+            var connection = PostgresTestDatabase.Create();
+            var dbOptions = connection.Options;
 
-            await using (var db = new AppDbContext(dbOptions))
-                await db.Database.EnsureCreatedAsync();
 
             var client = new FakeGoogleDriveClient();
             var gdriveOptions = new GoogleDriveOptions
@@ -2017,12 +2015,14 @@ public class GoogleDriveSyncServiceTests
         {
             await using var db = new AppDbContext(DbOptions);
             await db.Database.ExecuteSqlRawAsync("""
-                CREATE TRIGGER fail_poison_insert
-                BEFORE INSERT ON MediaAssets
-                WHEN NEW.GoogleDriveFileId = 'poison-1'
+                CREATE FUNCTION fail_poison_insert() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
-                    SELECT RAISE(ABORT, 'simulated save failure');
+                    RAISE unique_violation USING MESSAGE = 'simulated save failure';
                 END;
+                $$;
+                CREATE TRIGGER fail_poison_insert
+                BEFORE INSERT ON "MediaAssets" FOR EACH ROW WHEN (NEW."GoogleDriveFileId" = 'poison-1')
+                EXECUTE FUNCTION fail_poison_insert();
                 """);
         }
 
@@ -2031,16 +2031,14 @@ public class GoogleDriveSyncServiceTests
         {
             await using var db = new AppDbContext(DbOptions);
             await db.Database.ExecuteSqlRawAsync("""
-                CREATE TRIGGER fail_gdrive_failure_insert
-                BEFORE INSERT ON GoogleDriveImportFailures
+                CREATE FUNCTION fail_gdrive_failure_write() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
-                    SELECT RAISE(ABORT, 'simulated failure-row write');
+                    RAISE EXCEPTION 'simulated failure-row write';
                 END;
-                CREATE TRIGGER fail_gdrive_failure_update
-                BEFORE UPDATE ON GoogleDriveImportFailures
-                BEGIN
-                    SELECT RAISE(ABORT, 'simulated failure-row write');
-                END;
+                $$;
+                CREATE TRIGGER fail_gdrive_failure_write
+                BEFORE INSERT OR UPDATE ON "GoogleDriveImportFailures" FOR EACH ROW
+                EXECUTE FUNCTION fail_gdrive_failure_write();
                 """);
         }
 
@@ -2080,7 +2078,7 @@ public class GoogleDriveSyncServiceTests
         public async ValueTask DisposeAsync()
         {
             await _services.DisposeAsync();
-            await _connection.DisposeAsync();
+            await _database.DisposeAsync();
         }
     }
 
