@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm.ScheduledMessages;
+namespace Backend.Modules.Crm.ScheduledMessages.Application;
 
 public class CreateCrmScheduledMessageRequest
 {

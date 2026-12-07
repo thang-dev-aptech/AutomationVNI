@@ -5,7 +5,7 @@ using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Reminders;
-using Backend.Modules.Crm.ScheduledMessages;
+using Backend.Modules.Crm.ScheduledMessages.Application;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialComment;

@@ -103,7 +103,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddCrmAudit();
                     services.AddCrmOpportunities();
                     services.AddCrmQuickReplies();
-                    services.AddScoped<CrmScheduledMessageService>();
+                    services.AddCrmScheduledMessages();
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddSingleton(Options.Create(new MetaOAuthOptions()));
