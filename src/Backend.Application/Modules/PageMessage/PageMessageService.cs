@@ -1,28 +1,25 @@
 using System.Text.Json;
-using Backend.Data;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Shared;
-using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage;
 
 public class PageMessageService
 {
-    private readonly IAppDbContext _db;
+    private readonly IPageConversationStore _store;
     private readonly PageConversationQueries _queries;
     private readonly PageConversationCommands _commands;
     private readonly IPageMessageIngestor _ingestor;
 
     internal PageMessageService(
-        IAppDbContext db,
         IPageConversationReadStore readStore,
         IPageConversationStore store,
         IPageMessageIngestor ingestor,
         IPageMessageEchoRecorder echoRecorder,
         MessagingGatewayResolver resolver)
     {
-        _db = db;
+        _store = store;
         _queries = new PageConversationQueries(readStore);
         _commands = new PageConversationCommands(store, resolver, echoRecorder);
         _ingestor = ingestor;
@@ -88,11 +85,9 @@ public class PageMessageService
     public Task SubscribeFacebookPagesAsync(CancellationToken ct)
         => _ingestor.SubscribeFacebookPagesAsync(ct);
 
-    public async Task<PageConversationModel> GetConversationOrThrowAsync(Guid id, CancellationToken ct)
-        => await _db.PageConversations.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
-           ?? throw new KeyNotFoundException("Hội thoại không tồn tại");
+    public Task<PageConversationModel> GetConversationOrThrowAsync(Guid id, CancellationToken ct)
+        => _store.GetConversationOrThrowAsync(id, ct);
 
-    public async Task<SocialChannelModel> GetChannelOrThrowAsync(Guid id, CancellationToken ct)
-        => await _db.SocialChannels.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
-           ?? throw new KeyNotFoundException("Facebook Page không tồn tại");
+    public Task<SocialChannelModel> GetChannelOrThrowAsync(Guid id, CancellationToken ct)
+        => _store.GetChannelOrThrowAsync(id, ct);
 }
