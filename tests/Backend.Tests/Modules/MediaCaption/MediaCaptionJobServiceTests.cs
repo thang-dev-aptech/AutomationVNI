@@ -4,8 +4,8 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption;
 using Backend.Modules.MediaFolder;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -13,14 +13,13 @@ namespace Backend.Tests.Modules.MediaCaption;
 
 public sealed class MediaCaptionJobServiceTests : IDisposable
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly AppDbContext _db;
     private readonly MediaCaptionJobService _service;
 
     public MediaCaptionJobServiceTests()
     {
-        _db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
-        _db.Database.EnsureCreated();
+        _db = new AppDbContext(_database.Options);
         var user = new StubUserContext();
         _service = new MediaCaptionJobService(_db, new MediaFolderRepository(_db, user));
     }
@@ -101,7 +100,7 @@ public sealed class MediaCaptionJobServiceTests : IDisposable
         state.DedicatedFolderId = rootId;
     }
 
-    public void Dispose() { _db.Dispose(); _connection.Dispose(); }
+    public void Dispose() { _db.Dispose(); _database.Dispose(); }
 
     private sealed class StubUserContext : IUserContext
     {

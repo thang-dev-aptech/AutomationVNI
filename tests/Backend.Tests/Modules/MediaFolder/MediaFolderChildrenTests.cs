@@ -6,10 +6,10 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -17,7 +17,7 @@ namespace Backend.Tests.Modules.MediaFolder;
 
 public class MediaFolderChildrenTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly TestUserContext _userContext;
     private readonly MediaFolderRepository _repo;
@@ -28,14 +28,11 @@ public class MediaFolderChildrenTests : IDisposable
 
     public MediaFolderChildrenTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
 
         _userContext = new TestUserContext();
         _repo = new MediaFolderRepository(_db, _userContext);
@@ -74,7 +71,7 @@ public class MediaFolderChildrenTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     [Fact]

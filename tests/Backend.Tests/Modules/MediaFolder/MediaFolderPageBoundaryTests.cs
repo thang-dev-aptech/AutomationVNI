@@ -3,8 +3,8 @@ using Backend.Modules.MediaFolder;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -17,7 +17,7 @@ namespace Backend.Tests.Modules.MediaFolder;
 public sealed class MediaFolderPageBoundaryTests : IDisposable
 {
     private const string PageAOwner = "page-a-manager";
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly TestUserContext _userContext;
     private readonly MediaFolderRepository _repo;
@@ -26,13 +26,10 @@ public sealed class MediaFolderPageBoundaryTests : IDisposable
 
     public MediaFolderPageBoundaryTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        var options = _database.Options;
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
 
         _userContext = new TestUserContext
         {
@@ -159,6 +156,6 @@ public sealed class MediaFolderPageBoundaryTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 }

@@ -4,7 +4,7 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Shared.Repositories;
-using Microsoft.Data.Sqlite;
+using Backend.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,25 +14,22 @@ namespace Backend.Tests.Modules.Crm.Opportunities;
 
 public sealed class CrmOpportunityWriteRollbackTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly ServiceProvider _services;
     private string? _failAuditAction;
 
     public CrmOpportunityWriteRollbackTests()
     {
-        _connection = new SqliteConnection($"Data Source=file:opp-write-{Guid.NewGuid():N}?mode=memory&cache=shared");
-        _connection.Open();
+        _database = PostgresTestDatabase.Create();
         var services = new ServiceCollection();
         services.AddSingleton<IUserContext>(new StubUser());
         services.AddDbContext<AppDbContext>(o => o
-            .UseSqlite(_connection)
+            .UseNpgsql(_database.ConnectionString)
             .AddInterceptors(new FailAuditInterceptor(this)));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddCrmCustomers();
         services.AddCrmOpportunities();
         _services = services.BuildServiceProvider();
-        using var scope = _services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
     }
 
     [Fact]
@@ -105,12 +102,12 @@ public sealed class CrmOpportunityWriteRollbackTests : IDisposable
     }
 
     private AppDbContext NewContext()
-        => new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        => new(_database.Options);
 
     public void Dispose()
     {
         _services.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     private sealed class StubUser : IUserContext

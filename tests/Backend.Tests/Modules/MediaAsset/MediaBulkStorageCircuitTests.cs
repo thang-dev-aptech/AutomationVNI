@@ -6,9 +6,9 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Shared.Ai;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -22,23 +22,21 @@ public sealed class MediaBulkStorageCircuitTests : IDisposable
     private const string AnalysisJson = "{\"keywords\":[\"khai giảng\",\"học sinh\",\"sân trường\",\"lớp học\",\"bài giảng\"],\"altText\":\"alt\",\"description\":\"description\"}";
     private const string LayoutJson = "{\"layoutStyle\":\"TopBottomSplit\",\"safeTextRegion\":{\"x\":10,\"y\":20,\"width\":80,\"height\":30},\"logoShape\":\"Square\",\"colorSlot\":\"Primary\"}";
 
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly List<IDisposable> _disposables = [];
     private readonly List<SelectiveStorage> _storages = [];
 
     public MediaBulkStorageCircuitTests()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _options = _database.Options;
     }
 
     public void Dispose()
     {
         foreach (var storage in _storages) storage.Release();
         foreach (var disposable in _disposables) disposable.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     [Fact(Timeout = 8000)]

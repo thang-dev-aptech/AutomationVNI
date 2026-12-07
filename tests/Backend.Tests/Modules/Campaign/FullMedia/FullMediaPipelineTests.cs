@@ -12,8 +12,8 @@ using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,21 +29,19 @@ namespace Backend.Tests.Modules.Campaign.FullMedia;
 /// </summary>
 public sealed class FullMediaPipelineTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly FixedTimeProvider _clock =
         new(new DateTimeOffset(2026, 10, 7, 3, 0, 0, TimeSpan.Zero));
 
     public FullMediaPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _database.DisposeAsync();
 
     // --- FitThreshold (T1, T2) ---
 
@@ -547,57 +545,45 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task UserWriteDuringHeldAiCall_NoSqliteBusy()
+    public async Task UserWriteDuringHeldAiCall_NotBlocked()
     {
-        // T16: file SQLite thật — pipeline không giữ kết nối khi AI treo
-        var path = Path.Combine(Path.GetTempPath(), $"fm-iso-{Guid.NewGuid():N}.db");
-        try
+        // T16: các context dùng connection riêng trong lúc pipeline chờ AI.
+        var options = _options;
+
+        Guid campaignId, mediaId;
+        List<Guid> pages;
+        await using (var db = new AppDbContext(options))
         {
-            await using var conn = new SqliteConnection($"Data Source={path}");
-            await conn.OpenAsync();
-            var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conn).Options;
-            await using (var db = new AppDbContext(options))
-                await db.Database.EnsureCreatedAsync();
-
-            Guid campaignId, mediaId;
-            List<Guid> pages;
-            await using (var db = new AppDbContext(options))
-            {
-                (campaignId, mediaId, pages) = await SeedIntoAsync(db, pageCount: 1);
-            }
-
-            var hang = new TaskCompletionSource();
-            var vision = new FakeVision { HangGate = hang };
-            var scorer = AcceptAllScorer(pages);
-            var services = BuildServices(options, vision, scorer, new FullMediaPipelineOptions
-            {
-                Enabled = true,
-                MinFitScore = 0.94,
-                StageTimeoutSeconds = 30,
-            }, _clock);
-            var sp = services.BuildServiceProvider();
-            var pipeline = sp.GetRequiredService<FullMediaPipelineService>();
-
-            var processTask = pipeline.ProcessImageAsync(campaignId, mediaId);
-            await Task.Delay(100); // chờ AI treo
-
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            await using (var db = new AppDbContext(options))
-            {
-                var c = await db.Campaigns.FirstAsync(x => x.Id == campaignId);
-                c.Name = "renamed-during-ai";
-                await db.SaveChangesAsync();
-            }
-
-            sw.Stop();
-            hang.TrySetResult();
-            await processTask;
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"user write chậm/busy: {sw.Elapsed}");
+            (campaignId, mediaId, pages) = await SeedIntoAsync(db, pageCount: 1);
         }
-        finally
+
+        var hang = new TaskCompletionSource();
+        var vision = new FakeVision { HangGate = hang };
+        var scorer = AcceptAllScorer(pages);
+        var services = BuildServices(options, vision, scorer, new FullMediaPipelineOptions
         {
-            try { File.Delete(path); } catch { /* ignore */ }
+            Enabled = true,
+            MinFitScore = 0.94,
+            StageTimeoutSeconds = 30,
+        }, _clock);
+        var sp = services.BuildServiceProvider();
+        var pipeline = sp.GetRequiredService<FullMediaPipelineService>();
+
+        var processTask = pipeline.ProcessImageAsync(campaignId, mediaId);
+        await Task.Delay(100); // chờ AI treo
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await using (var db = new AppDbContext(options))
+        {
+            var c = await db.Campaigns.FirstAsync(x => x.Id == campaignId);
+            c.Name = "renamed-during-ai";
+            await db.SaveChangesAsync();
         }
+
+        sw.Stop();
+        hang.TrySetResult();
+        await processTask;
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"user write chậm/busy: {sw.Elapsed}");
     }
 
     [Fact]
@@ -625,7 +611,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IConfiguration>(config);
-        services.AddDbContext<AppDbContext>(o => o.UseSqlite("DataSource=:memory:"));
+        services.AddDbContext<AppDbContext>(o => o.UseNpgsql());
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<CampaignGenerationService>();
@@ -660,7 +646,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
     {
         var path = Directory.GetFiles(
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-                    "src", "Backend.Infrastructure", "Migrations")),
+                    "docs", "arch", "sqlite-migrations-archive")),
                 "*AddFullMediaPipeline.cs")
             .Single(f => !f.Contains("Designer"));
         var text = File.ReadAllText(path);

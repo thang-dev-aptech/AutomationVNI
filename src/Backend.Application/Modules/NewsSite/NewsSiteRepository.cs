@@ -113,8 +113,7 @@ public partial class NewsSiteRepository(
 
     /// <summary>
     /// Tìm bài đã lên web theo từ khoá — chỉ soi Title/Sapo, KHÔNG soi BodyHtml (dễ khớp nhầm
-    /// vào rác thẻ HTML còn sót). EF dịch Contains sang LIKE của SQLite, không có FTS5 nên đây
-    /// chỉ là so khớp chuỗi con, không xếp hạng liên quan.
+    /// vào rác thẻ HTML còn sót). Truy vấn so khớp chuỗi con.
     /// </summary>
     public async Task<List<NewsArticleModel>> SearchPublishedAsync(
         string q, int take = 20, CancellationToken ct = default)

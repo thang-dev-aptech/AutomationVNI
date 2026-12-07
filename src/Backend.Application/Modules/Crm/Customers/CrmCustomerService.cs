@@ -362,7 +362,7 @@ public class CrmCustomerService(IAppDbContext db, IUserContext userContext, ICus
                     "same-name", null, list[i].DisplayName);
         }
 
-        // Cùng ExternalId ở Page khác → gợi ý (không tự gộp). Load memory — SQLite không APPLY.
+        // Cùng ExternalId ở Page khác → gợi ý (không tự gộp). Đối chiếu các ứng viên trong bộ nhớ.
         var identities = await db.CrmCustomerIdentities.AsNoTracking()
             .Where(x => !x.IsDeleted)
             .Select(x => new { x.Platform, x.ExternalId, x.SocialChannelId, x.CrmCustomerId })

@@ -12,8 +12,8 @@ using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,7 +25,7 @@ namespace Backend.Tests.Modules.Campaign.FullMedia;
 /// <summary>R-047 review FULLMEDIA-01 f9e9c8a ghi chú 2: chờ khe không bỏ âm thầm page dừng sớm chưa tin được.</summary>
 public sealed class FullMediaPostOnlyRescoreTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly AdjustableTimeProvider _clock =
         new(new DateTimeOffset(2026, 10, 7, 3, 0, 0, TimeSpan.Zero));
@@ -33,17 +33,15 @@ public sealed class FullMediaPostOnlyRescoreTests : IAsyncLifetime
 
     public FullMediaPostOnlyRescoreTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
     public async Task DisposeAsync()
     {
         foreach (var p in _providers) await p.DisposeAsync();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     private sealed record Scenario(Guid CampaignId, Guid MediaId, List<Guid> Pages, FakeVision Vision, FakeScorer Scorer);

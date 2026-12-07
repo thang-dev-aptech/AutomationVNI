@@ -11,8 +11,8 @@ using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -26,7 +26,7 @@ namespace Backend.Tests.Modules.Campaign.FullMedia;
 /// </summary>
 public sealed class FullMediaScoreVotesTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly AdjustableTimeProvider _clock =
         new(new DateTimeOffset(2026, 10, 7, 3, 0, 0, TimeSpan.Zero));
@@ -34,17 +34,15 @@ public sealed class FullMediaScoreVotesTests : IAsyncLifetime
 
     public FullMediaScoreVotesTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
     public async Task DisposeAsync()
     {
         foreach (var p in _providers) await p.DisposeAsync();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     // yes=0 cast=1 total=3 → điểm cận dưới 0, cận trên 2/3 (≈0.667).
@@ -255,14 +253,20 @@ public sealed class FullMediaScoreVotesTests : IAsyncLifetime
     public void Migration_AddFullMediaScoreVotes_ColumnsNullable_ExistingRowsUnchanged()
     {
         var dir = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Backend.Infrastructure", "Migrations"));
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "arch", "sqlite-migrations-archive"));
         Assert.Contains(Directory.GetFiles(dir, "*AddFullMediaScoreVotes.cs"),
             f => !f.EndsWith(".Designer.cs", StringComparison.Ordinal));
         Assert.Contains(Directory.GetFiles(dir, "*AddFullMediaScoreVotes.Designer.cs"), _ => true);
 
-        // Schema thật (EnsureCreated từ model): ba cột nullable; dòng không khai báo kiểm phiếu đọc lại NULL.
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT name, \"notnull\" FROM pragma_table_info('CampaignMediaScores') WHERE name LIKE 'Votes%'";
+        // Kiểm cột nullable trên schema tạo từ migration nền.
+        using var connection = new Npgsql.NpgsqlConnection(_database.ConnectionString);
+        connection.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT column_name, CASE WHEN is_nullable = 'YES' THEN 0::bigint ELSE 1::bigint END
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'CampaignMediaScores' AND column_name LIKE 'Votes%'
+            """;
         using var reader = cmd.ExecuteReader();
         var cols = new Dictionary<string, long>();
         while (reader.Read()) cols[reader.GetString(0)] = reader.GetInt64(1);

@@ -5,8 +5,8 @@ using Backend.Modules.MediaFolder;
 using Backend.Modules.PageContext;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -19,16 +19,15 @@ namespace Backend.Tests.Modules.MediaAsset;
 /// </summary>
 public sealed class MediaCaptionPageContextServiceTests : IDisposable
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly Guid _page = Guid.NewGuid();
     private Guid _assetInPage;
 
     public MediaCaptionPageContextServiceTests()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _options = _database.Options;
         using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
 
         db.SocialChannels.Add(new SocialChannelModel
         {
@@ -51,7 +50,7 @@ public sealed class MediaCaptionPageContextServiceTests : IDisposable
         _assetInPage = asset.Id;
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     private MediaIntelligenceService Create(HttpMessageHandler handler, AppDbContext db)
         => new(new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),

@@ -8,7 +8,7 @@ Hệ thống tự động hóa nội dung và đăng bài mạng xã hội: tạ
 
 | Layer | Stack |
 |-------|--------|
-| Backend | .NET 10 Web API, ASP.NET Core Identity + JWT, EF Core, SQLite |
+| Backend | .NET 10 Web API, ASP.NET Core Identity + JWT, EF Core, PostgreSQL 19 |
 | Frontend | React 19, Vite 8, React Router, TanStack Query, Zustand, Axios |
 | Storage | Local files (`src/Backend.Api/Storage/Files`, **không** dùng `wwwroot` cho media) |
 | Jobs | Generation pipeline (text/image/overlay), Publish pipeline, Background scheduler |
@@ -42,15 +42,19 @@ AutomationVNI/
 
 ### 1. Backend
 
+Từ thư mục gốc, chạy PostgreSQL dev bằng Docker Compose.
+`appsettings.Development.json` đã trỏ tới database `vni_automation` ở
+`127.0.0.1:5432`.
+
 ```bash
+docker compose -f docker-compose.dev.yml up -d --wait
 cd src/Backend.Api
 dotnet restore
-dotnet tool restore
-dotnet ef database update --project ../Backend.Infrastructure --startup-project .
 dotnet run
 ```
 
-API mặc định: `http://localhost:5068` (`ASPNETCORE_ENVIRONMENT=Development`).
+API mặc định ở `http://localhost:5068` với `ASPNETCORE_ENVIRONMENT=Development`.
+Backend tự áp migration khi khởi động.
 
 ### 2. Frontend
 

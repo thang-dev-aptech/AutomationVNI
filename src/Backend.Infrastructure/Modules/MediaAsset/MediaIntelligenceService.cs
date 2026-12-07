@@ -470,7 +470,7 @@ public class MediaIntelligenceService(
     /// Đường worker: cùng logic sinh như <see cref="GenerateCaptionAsync"/> nhưng chỉ ghi nếu caption
     /// vẫn đúng giá trị đã đọc lúc bắt đầu (compare-and-swap trong một câu UPDATE). Chỉ bắt đầu khi caption
     /// đang "chưa có" theo định nghĩa duy nhất string.IsNullOrWhiteSpace (cùng định nghĩa với CreateAsync
-    /// và worker) — nên không phụ thuộc cách SQLite trim. Người dùng ghi caption trong lúc AI chạy →
+    /// và worker) — nên dùng cùng quy tắc trim trong mọi đường ghi. Người dùng ghi caption trong lúc AI chạy →
     /// 0 dòng bị ghi, trả false (caller đánh dấu Skipped). Trả true khi đã ghi.
     /// </summary>
     public async Task<bool> GenerateCaptionIfEmptyAsync(Guid mediaId, CancellationToken ct = default)

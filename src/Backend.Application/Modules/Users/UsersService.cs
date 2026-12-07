@@ -9,7 +9,7 @@ public class UsersService(UserManager<ApplicationUser> userManager)
     /// <summary>Người dùng đang hoạt động (không bị khoá), DTO không lộ trường nhạy cảm.</summary>
     public async Task<IReadOnlyList<UserListItemResponse>> ListActiveAsync(CancellationToken ct = default)
     {
-        // Lọc LockoutEnd phía CLR — SQLite/EF không dịch ổn định DateTimeOffset so sánh.
+        // Dùng cùng quy tắc LockoutEnd cho danh sách và cho tra cứu một người dùng.
         var users = await userManager.Users
             .AsNoTracking()
             .OrderBy(u => u.UserName)

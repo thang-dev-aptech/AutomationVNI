@@ -12,10 +12,10 @@ using Backend.Modules.PromptTemplate;
 using Backend.Shared.Ai;
 using Backend.Shared.SocialPublish;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -26,17 +26,15 @@ namespace Backend.Tests.Modules.GenerationJob;
 
 public sealed class AiImageFolderTests : IDisposable
 {
-    private readonly SqliteConnection _connection = SqliteTestDatabase.OpenInMemory();
+    private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly DbContextOptions<AppDbContext> _options;
 
     public AiImageFolderTests()
     {
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
-        using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
+        _options = _database.Options;
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     [Fact]
     public async Task SequentialCalls_CreateOnlyOneAiFolder()

@@ -10,8 +10,8 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
@@ -20,8 +20,8 @@ namespace Backend.Tests.Modules.Crm.Inbox;
 
 /// <summary>
 /// CRM-011 (bug 215318ae; R-035/R-041/R-043; AC crm-inbox-list-test, inbox-list-paging-test,
-/// ui02-source-switcher-test, ui02-read-state-test): đếm + ORDER BY + LIMIT/OFFSET chạy trong SQLite
-/// TRƯỚC khi hydrate, badge nguồn dùng COUNT, kết quả khớp oracle .NET trên SQLite thật.
+/// ui02-source-switcher-test, ui02-read-state-test): đếm + ORDER BY + LIMIT/OFFSET chạy trong PostgreSQL
+/// TRƯỚC khi hydrate, badge nguồn dùng COUNT, kết quả khớp oracle .NET trên PostgreSQL thật.
 /// Revert-to-prove: Skip/Take sau ToList → test SQL đỏ; bỏ Kind ASC → tie-break đỏ;
 /// đếm unread bằng ToList().Count → test COUNT đỏ.
 /// </summary>
@@ -29,26 +29,24 @@ public sealed class CrmInboxSqlPaginationTests : IAsyncLifetime
 {
     private static readonly DateTime Base = new(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc);
 
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly SqlRecorder _recorder = new();
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly DbContextOptions<AppDbContext> _seedOptions;
 
     public CrmInboxSqlPaginationTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _seedOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _database = PostgresTestDatabase.Create();
+        _seedOptions = _database.Options;
         _options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlite(_connection)
+            .UseNpgsql(_database.ConnectionString)
             .AddInterceptors(_recorder)
             .Options;
-        using var seed = new AppDbContext(_seedOptions);
-        seed.Database.EnsureCreated();
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _database.DisposeAsync();
 
     // ── oracle parity ────────────────────────────────────────────────────────
 
@@ -343,7 +341,8 @@ public sealed class CrmInboxSqlPaginationTests : IAsyncLifetime
             if (IsCountStatement(s.Text)) continue;
             if (Regex.IsMatch(s.Text, @"\bLIMIT\b", RegexOptions.IgnoreCase)) continue;
             // Hydrate / đếm unread theo trang: bị chặn bởi danh sách Id của trang.
-            var boundedByIds = Regex.IsMatch(s.Text, @"\bIN\s*\(|json_each|\bIN\s+\(SELECT", RegexOptions.IgnoreCase);
+            var boundedByIds = Regex.IsMatch(s.Text, @"\bIN\s*\(", RegexOptions.IgnoreCase)
+                || Regex.IsMatch(s.Text, """\."Id"\s*=\s*ANY\s*\(@\w+\)""", RegexOptions.IgnoreCase);
             Assert.True(boundedByIds, "SELECT không giới hạn trên bảng gốc:\n" + s.Text);
         }
     }

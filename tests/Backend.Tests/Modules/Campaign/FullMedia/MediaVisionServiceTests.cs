@@ -3,10 +3,10 @@ using Backend.Data;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.MediaAsset;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaAsset;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,16 +17,15 @@ namespace Backend.Tests.Modules.Campaign.FullMedia;
 
 public sealed class MediaVisionServiceTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly Guid _mediaId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
     public MediaVisionServiceTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        _database = PostgresTestDatabase.Create();
+        _options = _database.Options;
         using var db = new AppDbContext(_options);
-        db.Database.EnsureCreated();
         db.MediaAssets.Add(new MediaAssetModel
         {
             Id = _mediaId,
@@ -41,7 +40,7 @@ public sealed class MediaVisionServiceTests : IDisposable
         db.SaveChanges();
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _database.Dispose();
 
     [Fact]
     public async Task DescribeTwice_SameFileHash_CallsVisionOnce()

@@ -25,13 +25,13 @@ using Backend.Shared.Repositories;
 using Backend.Shared.SocialComment;
 using Backend.Shared.SocialPublish;
 using Backend.Shared.Threads;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -47,7 +47,7 @@ namespace Backend.Tests.Modules.Crm.Opportunities;
 /// </summary>
 public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly IHost _host;
     private readonly HttpClient _client;
@@ -56,11 +56,9 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
 
     public CrmOpportunityAuthzPipelineTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
-        _options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection)
+        _database = PostgresTestDatabase.Create();
+        _options = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_database.ConnectionString)
             .AddInterceptors(new RaceHookInterceptor(this)).Options;
-        using (var seed = new AppDbContext(_options))
-            seed.Database.EnsureCreated();
 
         var options = _options;
         _host = new HostBuilder()
@@ -132,7 +130,7 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
         _client.Dispose();
         await _host.StopAsync();
         _host.Dispose();
-        await _connection.DisposeAsync();
+        await _database.DisposeAsync();
     }
 
     [Theory]
@@ -425,9 +423,19 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
         _beforeOpportunitySave = () =>
         {
             _beforeOpportunitySave = null;
-            using var cmd = _connection.CreateCommand();
-            cmd.CommandText = "INSERT INTO CrmOpportunities (Id, CrmCustomerId, Title, StageId, Status, IsArchived, Source, PageConversationId, ExpectedValue, IsDeleted, CreatedAt) " +
-                              $"VALUES ('{winner.ToString().ToUpperInvariant()}', '{customerId.ToString().ToUpperInvariant()}', 'Winner', '{CrmOpportunityStageIds.Moi.ToString().ToUpperInvariant()}', 1, 0, 1, '{conv.ToString().ToUpperInvariant()}', 0, 0, '2026-10-09 00:00:00')";
+            using var connection = new Npgsql.NpgsqlConnection(_database.ConnectionString);
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO "CrmOpportunities"
+                    ("Id", "CrmCustomerId", "Title", "StageId", "Status", "IsArchived", "Source",
+                     "PageConversationId", "ExpectedValue", "IsDeleted", "CreatedAt")
+                VALUES (@id, @customer, 'Winner', @stage, 1, false, 1, @conversation, 0, false, '2026-10-09 00:00:00+00')
+                """;
+            cmd.Parameters.AddWithValue("id", winner);
+            cmd.Parameters.AddWithValue("customer", customerId);
+            cmd.Parameters.AddWithValue("stage", CrmOpportunityStageIds.Moi);
+            cmd.Parameters.AddWithValue("conversation", conv);
             cmd.ExecuteNonQuery();
         };
 

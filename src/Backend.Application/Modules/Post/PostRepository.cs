@@ -299,7 +299,7 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
 
         if (!string.IsNullOrWhiteSpace(request.Keyword))
         {
-            // vi_lower (SQLite Unicode) — không dùng string.ToLower() vì SQLite lower() chỉ ASCII.
+            // Dùng lowercase Unicode ở cả truy vấn SQL và từ khóa tiếng Việt.
             var keyword = VietnameseDbFunctions.Lower(request.Keyword.Trim());
             query = query.Where(x =>
                 VietnameseDbFunctions.ViLower(x.Title).Contains(keyword)

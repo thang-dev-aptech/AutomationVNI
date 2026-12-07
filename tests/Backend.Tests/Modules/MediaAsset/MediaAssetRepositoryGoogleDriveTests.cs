@@ -3,10 +3,10 @@ using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Shared.Storage;
+using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
 using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -18,18 +18,17 @@ namespace Backend.Tests.Modules.MediaAsset;
 /// </summary>
 public class MediaAssetRepositoryGoogleDriveTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly AppDbContext _db;
     private readonly FakeFileStorageService _fileStorage;
     private readonly MediaAssetRepository _repo;
 
     public MediaAssetRepositoryGoogleDriveTests()
     {
-        _connection = SqliteTestDatabase.OpenInMemory();
+        _database = PostgresTestDatabase.Create();
 
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        var options = _database.Options;
         _db = new AppDbContext(options);
-        _db.Database.EnsureCreated();
 
         _fileStorage = new FakeFileStorageService();
         _repo = new MediaAssetRepository(_db, new TestUserContext(), _fileStorage);
@@ -38,7 +37,7 @@ public class MediaAssetRepositoryGoogleDriveTests : IDisposable
     public void Dispose()
     {
         _db.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     [Fact]

@@ -10,8 +10,8 @@ using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,25 +21,22 @@ namespace Backend.Tests.Modules.Crm.Opportunities;
 
 public sealed class EfCrmOpportunityStoreTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly PostgresTestDatabase _database;
     private readonly ServiceProvider _services;
     private string? _failAuditAction;
 
     public EfCrmOpportunityStoreTests()
     {
-        _connection = new SqliteConnection($"Data Source=file:opp-store-{Guid.NewGuid():N}?mode=memory&cache=shared");
-        _connection.Open();
+        _database = PostgresTestDatabase.Create();
         var services = new ServiceCollection();
         services.AddSingleton<IUserContext>(new StubUser());
         services.AddDbContext<AppDbContext>(o => o
-            .UseSqlite(_connection)
+            .UseNpgsql(_database.ConnectionString)
             .AddInterceptors(new FailAuditInterceptor(this)));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddCrmCustomers();
         services.AddCrmOpportunities();
         _services = services.BuildServiceProvider();
-        using var scope = _services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
     }
 
     [Fact]
@@ -166,7 +163,7 @@ public sealed class EfCrmOpportunityStoreTests : IDisposable
     };
 
     private AppDbContext NewContext()
-        => new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        => new(_database.Options);
 
     private async Task<Guid> SeedCustomerAsync(string name)
     {
@@ -280,7 +277,7 @@ public sealed class EfCrmOpportunityStoreTests : IDisposable
     public void Dispose()
     {
         _services.Dispose();
-        _connection.Dispose();
+        _database.Dispose();
     }
 
     private sealed class StubUser : IUserContext

@@ -123,8 +123,7 @@ public class ContentCrawlWorker(
     }
 
     /// <summary>
-    /// Chấm trùng + xào nháp chạy TUẦN TỰ trên một scope. SQLite ở journal mode mặc định
-    /// (không WAL) serialize writer, ghi dồn từ nhiều scope là đường dẫn thẳng tới SQLITE_BUSY.
+    /// Chấm trùng rồi xào nháp tuần tự trong một scope.
     /// </summary>
     protected virtual async Task ProcessArticlesAsync(CancellationToken ct)
     {
