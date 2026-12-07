@@ -1,4 +1,3 @@
-using Backend.Data;
 using Backend.Modules.PageMessage.Application;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -12,7 +11,6 @@ public static class PageMessagingRegistration
     {
         services.AddPageMessagingStores();
         services.AddScoped(sp => new PageMessageService(
-            sp.GetRequiredService<IAppDbContext>(),
             sp.GetRequiredService<IPageConversationReadStore>(),
             sp.GetRequiredService<IPageConversationStore>(),
             sp.GetRequiredService<IPageMessageIngestor>(),
