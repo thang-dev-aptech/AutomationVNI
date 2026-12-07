@@ -4,7 +4,7 @@ using System.Text.Encodings.Web;
 using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
-using Backend.Modules.Crm.Reminders;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -70,8 +70,7 @@ public sealed class CrmCustomerTimelineMarkReadTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmReminderService>();
+                    services.AddCrmReminders();
                     services.AddScoped<NotificationService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(

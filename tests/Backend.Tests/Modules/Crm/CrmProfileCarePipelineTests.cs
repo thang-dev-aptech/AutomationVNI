@@ -8,8 +8,9 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Opportunities;
-using Backend.Modules.Crm.Reminders;
+using Backend.Modules.Crm.Reminders.Application;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -73,8 +74,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmReminderService>();
+                    services.AddCrmReminders();
                     services.AddScoped<NotificationService>();
                     services.AddCrmOpportunities();
                     services.AddAuthentication(TestAuthHandler.SchemeName)

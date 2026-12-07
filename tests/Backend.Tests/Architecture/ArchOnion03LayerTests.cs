@@ -1,7 +1,8 @@
 using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Notification;
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialComment;
 using Backend.Modules.Users;
 using Backend.Shared.Meta;

@@ -1,17 +1,19 @@
-using Backend.Modules.Crm.Assignment;
-using Backend.Modules.PageMessage.Application;
-using Backend.Modules.Crm.Audit;
-using Backend.Modules.Crm.Customers;
-using Backend.Modules.Crm.Integration;
-using Backend.Modules.Crm.Inbox;
+using Backend.Modules.Crm.Assignment.Application;
+using Backend.Modules.Crm.Audit.Application;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Inbox.Application;
-using Backend.Modules.Crm.MockMessaging;
-using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Infrastructure;
+using Backend.Modules.Crm.Integration;
+using Backend.Modules.Crm.MockMessaging.Application;
+using Backend.Modules.Crm.MockMessaging.Infrastructure;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.QuickReplies.Application;
-using Backend.Modules.Crm.Reminders;
-using Backend.Modules.Crm.ScheduledMessages;
-using Backend.Modules.Crm.Tags;
+using Backend.Modules.Crm.Reminders.Application;
+using Backend.Modules.Crm.Reminders.Infrastructure;
+using Backend.Modules.Crm.ScheduledMessages.Application;
+using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
+using Backend.Modules.Crm.Tags.Application;
+using Backend.Modules.PageMessage.Application;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -50,23 +52,34 @@ public static class CrmModuleRegistration
         return services;
     }
 
+    public static IServiceCollection AddCrmAudit(this IServiceCollection services)
+        => services.AddCrmAuditQueries().AddScoped<CrmAuditService>();
+
+    public static IServiceCollection AddCrmTags(this IServiceCollection services)
+        => services.AddCrmTagStore().AddScoped<CrmTagService>();
+
+    public static IServiceCollection AddCrmScheduledMessages(this IServiceCollection services)
+        => services.AddCrmScheduledMessageStore().AddScoped<CrmScheduledMessageService>();
+
+    public static IServiceCollection AddCrmReminders(this IServiceCollection services)
+        => services.AddCrmReminderStore().AddScoped<CrmReminderService>();
+
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddCrmMessagingAdapters();
         services.AddCrmAutoAssign();
-        services.AddScoped<CrmTagService>();
+        services.AddCrmTags();
         services.AddCrmInbox();
         services.AddCrmCustomers();
-        services.AddScoped<CrmCustomerCareService>();
         services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
-        services.AddScoped<CrmReminderService>();
-        services.AddScoped<CrmAuditService>();
+        services.AddCrmReminders();
+        services.AddCrmAudit();
         services.AddCrmOpportunities();
         services.AddCrmQuickReplies();
         services.Configure<CrmReminderWorkerOptions>(configuration.GetSection("CrmReminderWorker"));
         services.AddHostedService<CrmReminderWorker>();
         services.Configure<CrmScheduledMessageWorkerOptions>(configuration.GetSection("CrmScheduledMessageWorker"));
-        services.AddScoped<CrmScheduledMessageService>();
+        services.AddCrmScheduledMessages();
         services.AddHostedService<CrmScheduledMessageWorker>();
         // TẠM THỜI (demo): Messenger giả cho kênh không gắn kết nối Meta. Mặc định tắt (CrmMockMessaging:Enabled).
         services.Configure<CrmMockMessagingOptions>(configuration.GetSection("CrmMockMessaging"));
@@ -85,7 +98,11 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmCustomers(this IServiceCollection services)
     {
         services.AddCrmCustomerIdentityStore();
+        services.AddCrmCustomerStores();
+        services.AddCrmCustomerCareStores();
+        services.AddCrmOpportunityLinks();
         services.AddScoped<CrmCustomerService>();
+        services.AddScoped<CrmCustomerCareService>();
         return services;
     }
 

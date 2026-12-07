@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 using Backend.Shared.SocialPublish;
 using Microsoft.Extensions.Options;
 

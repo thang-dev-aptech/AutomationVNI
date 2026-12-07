@@ -1,3 +1,4 @@
+using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

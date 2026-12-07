@@ -11,8 +11,7 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Opportunities;
-using Backend.Modules.Crm.Tags;
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
@@ -81,9 +80,8 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmAutoAssign();
-                    services.AddScoped<CrmTagService>();
+                    services.AddCrmTags();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmInbox();
                     services.AddCrmOpportunities();
                     services.AddSingleton(Options.Create(new SocialPublishOptions

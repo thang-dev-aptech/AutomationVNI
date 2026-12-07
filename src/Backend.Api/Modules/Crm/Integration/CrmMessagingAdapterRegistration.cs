@@ -1,3 +1,4 @@
+using Backend.Modules.Crm.Integration.Application;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialComment.Application;
 using Microsoft.Extensions.DependencyInjection;

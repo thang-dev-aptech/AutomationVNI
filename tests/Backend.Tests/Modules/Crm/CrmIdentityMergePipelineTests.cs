@@ -7,6 +7,8 @@ using System.Text.Json;
 using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
+using Backend.Modules.Crm.Customers.Domain;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
@@ -76,8 +78,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
                         .AddDefaultTokenProviders();
                     services.AddScoped<UsersService>();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmTagService>();
+                    services.AddCrmTags();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

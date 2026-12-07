@@ -1,6 +1,7 @@
 using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Shared.Repositories;
 using Backend.Tests.Infrastructure;
@@ -27,7 +28,6 @@ public sealed class CrmOpportunityLinksRollbackTests : IDisposable
             .AddInterceptors(new FailNoteInterceptor(this)));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddCrmCustomers();
-        services.AddScoped<CrmCustomerCareService>();
         _services = services.BuildServiceProvider();
     }
 

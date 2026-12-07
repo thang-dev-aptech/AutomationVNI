@@ -7,6 +7,7 @@ using System.Text.Json;
 using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
@@ -87,7 +88,6 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
                     services.AddScoped<UsersService>();
                     services.AddCrmAutoAssign();
                     services.AddCrmCustomers();
-                    services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
                     services.AddCrmMessagingAdapters();
                     services.AddPageMessaging();

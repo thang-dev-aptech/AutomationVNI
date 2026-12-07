@@ -9,7 +9,6 @@ using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities;
-using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -74,8 +73,7 @@ public sealed class CrmOpportunityActivityLinksTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmReminderService>();
+                    services.AddCrmReminders();
                     services.AddCrmOpportunities();
                     services.AddScoped<NotificationService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
