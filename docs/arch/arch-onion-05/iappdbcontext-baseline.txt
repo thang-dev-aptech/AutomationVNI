@@ -12,7 +12,6 @@ Backend.Modules.ContentCrawl.CrawlAutoPublishService
 Backend.Modules.ContentCrawl.CrawlSourcePortability
 Backend.Modules.ContentCrawl.CrawlTelegramService
 Backend.Modules.ContentCrawl.NewsCategorySeeder
-Backend.Modules.Crm.Customers.CrmCustomerService
 Backend.Modules.Crm.Reminders.CrmReminderService
 Backend.Modules.Dashboard.DashboardController
 Backend.Modules.GenerationJob.AiImageFolderBackfillService

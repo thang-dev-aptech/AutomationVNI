@@ -1,0 +1,14 @@
+namespace Backend.Modules.Crm.Customers.Application;
+
+public interface ICrmCustomerStore
+{
+    Task<CrmCustomerModel?> FindActiveCustomerAsync(Guid id, CancellationToken ct);
+    Task<CrmCustomerPhoneSuggestionModel?> FindOpenPhoneSuggestionAsync(Guid customerId, Guid suggestionId, CancellationToken ct);
+    Task<List<CrmCustomerPhoneSuggestionModel>> ListPhoneSuggestionsForNumberAsync(Guid customerId, string phone, CancellationToken ct);
+    Task<bool> CustomerExistsAsync(Guid id, CancellationToken ct);
+    Task<bool> TagExistsAsync(Guid id, CancellationToken ct);
+    Task<bool> HasTagAsync(Guid customerId, Guid tagId, CancellationToken ct);
+    void StageTagLink(CrmCustomerTagLinkModel tagLink);
+    void StageActionLog(CrmCustomerActionLogModel log);
+    Task SaveChangesAsync(CancellationToken ct);
+}

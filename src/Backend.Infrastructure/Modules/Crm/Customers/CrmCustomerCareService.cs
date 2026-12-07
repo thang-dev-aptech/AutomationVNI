@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Backend.Data;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.PageMessage;

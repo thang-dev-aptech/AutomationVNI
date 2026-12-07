@@ -2,6 +2,7 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.Crm.Audit.Application;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Inbox.Application;
@@ -94,6 +95,7 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmCustomers(this IServiceCollection services)
     {
         services.AddCrmCustomerIdentityStore();
+        services.AddCrmCustomerStores();
         services.AddCrmOpportunityLinks();
         services.AddScoped<CrmCustomerService>();
         return services;

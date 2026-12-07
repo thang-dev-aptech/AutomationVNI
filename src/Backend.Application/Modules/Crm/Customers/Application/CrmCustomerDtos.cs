@@ -1,7 +1,7 @@
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 
-namespace Backend.Modules.Crm.Customers;
+namespace Backend.Modules.Crm.Customers.Application;
 
 public class CrmCustomerFilterRequest : PagedFilterRequest
 {
