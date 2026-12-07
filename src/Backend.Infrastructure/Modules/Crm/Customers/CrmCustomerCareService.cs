@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using Backend.Data;
 using Backend.Modules.Crm.Opportunities;
-using Backend.Modules.Crm.Opportunities.Infrastructure;
+using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
@@ -14,7 +14,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Backend.Modules.Crm.Customers;
 
 /// <summary>Timeline, ghi chú, tạo tay, CSV, xoá — phần care của CRM-CUSTOMER-01.</summary>
-public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, CrmCustomerService customers)
+public class CrmCustomerCareService(
+    AppDbContext db,
+    IUserContext userContext,
+    CrmCustomerService customers,
+    ICrmOpportunityLinks opportunityLinks)
 {
     private static readonly UTF8Encoding Utf8Bom = new(encoderShouldEmitUTF8Identifier: true);
     private static readonly TimeZoneInfo VietnamTz = ResolveVietnamTz();
@@ -216,7 +220,7 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
         var body = (request.Body ?? "").Trim();
         if (string.IsNullOrWhiteSpace(body))
             throw new InvalidOperationException("Nội dung ghi chú bắt buộc");
-        await CrmOpportunityLinks.EnsureLinkableAsync(db, request.CrmOpportunityId, customerId, ct);
+        await opportunityLinks.EnsureLinkableAsync(request.CrmOpportunityId, customerId, ct);
 
         var note = new CrmCustomerNoteModel
         {
@@ -228,7 +232,7 @@ public class CrmCustomerCareService(AppDbContext db, IUserContext userContext, C
             CreatedBy = userContext.GetCurrentUserName()
         };
         db.CrmCustomerNotes.Add(note);
-        await CrmOpportunityLinks.TouchActivityAsync(db, note.CrmOpportunityId, ct);
+        await opportunityLinks.TouchActivityAsync(note.CrmOpportunityId, ct);
         await db.SaveChangesAsync(ct);
         await customers.AddLogAsync(customerId, "AddNote", note.Id.ToString(), ct);
         return ToNote(note);

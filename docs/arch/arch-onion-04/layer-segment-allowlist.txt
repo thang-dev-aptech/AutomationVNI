@@ -63,32 +63,13 @@ Backend.Modules.Crm.MockMessaging.CrmMockMessagingService | chưa chuyển — g
 Backend.Modules.Crm.MockMessaging.CrmMockMessagingWorker | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.MockMessaging.CrmMockModePolicy | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.MockMessaging.MockMessagingGateway | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Opportunities.AssignCrmOpportunityRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CreateCrmOpportunityRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CreateCrmOpportunityStageRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityDetailResponse | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityFilterRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityFromConversationRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityListItemResponse | chưa chuyển — gỡ ở t4
 Backend.Modules.Crm.Opportunities.CrmOpportunityModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Opportunities.CrmOpportunityPipelinePageRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityPipelineRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityPipelineResponse | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityPipelineStageColumn | chưa chuyển — gỡ ở t4
 Backend.Modules.Crm.Opportunities.CrmOpportunitySource | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunityStageIds | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunityStageKind | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunityStageModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Opportunities.CrmOpportunityStageResponse | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityStageService | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.CrmOpportunityStatsResponse | chưa chuyển — gỡ ở t4
 Backend.Modules.Crm.Opportunities.CrmOpportunityStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunityWatcherModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Opportunities.Infrastructure.CrmOpportunityLinks | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.MoveCrmOpportunityStageRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.ReorderCrmOpportunityStagesRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.UpdateCrmOpportunityRequest | chưa chuyển — gỡ ở t4
-Backend.Modules.Crm.Opportunities.UpdateCrmOpportunityStageRequest | chưa chuyển — gỡ ở t4
 Backend.Modules.Crm.QuickReplies.Application.CrmQuickReply | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Reminders.CreateCrmReminderRequest | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.Reminders.CrmReminderBucketsResponse | chưa chuyển — gỡ ở t3
