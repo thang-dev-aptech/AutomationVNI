@@ -39,6 +39,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.Post;
 
@@ -75,7 +76,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddGoogleDriveAdapters();
                     services.AddMediaFolders();
                     services.AddMediaCaptionStore();
-                    services.AddScoped<MediaAssetRepository>();
+                    services.AddMediaAssetsForTests();
                     services.AddScoped<PageContextRepository>();
                     services.AddScoped<PromptTemplateRepository>();
                     services.AddSocialChannels();
@@ -84,13 +85,13 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddScoped<GenerationJobRepository>();
                     services.AddScoped<PublishLogRepository>();
                     services.AddScoped<PostRepository>();
-                    services.AddScoped<PostMediaRepository>();
                     services.AddScoped<PostWorkflowService>();
                     services.AddScoped<PostFromMediaService>();
                     services.AddScoped<RecycleSourcePicker>();
                     services.AddScoped<PostRecycleService>();
                     services.AddScoped<AiImageFolderService>();
                     services.AddScoped<IMediaAnalysisService, MediaIntelligenceService>();
+                    services.AddMediaVisionForTests();
                     services.AddScoped<GenerationJobPipelineService>();
                     services.AddScoped<PublishPipelineService>();
                     services.AddScoped<IPublishPipelineService>(sp => sp.GetRequiredService<PublishPipelineService>());

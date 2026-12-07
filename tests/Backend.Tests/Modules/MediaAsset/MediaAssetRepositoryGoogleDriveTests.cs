@@ -9,6 +9,7 @@ using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -33,7 +34,7 @@ public class MediaAssetRepositoryGoogleDriveTests : IDisposable
         _fileStorage = new FakeFileStorageService();
         var user = new TestUserContext();
         var folders = MediaFolderTestWiring.Create(_db, user);
-        _repo = new MediaAssetRepository(_db, user, folders, _fileStorage);
+        _repo = MediaAssetTestWiring.CreateAssets(_db, user, _fileStorage);
     }
 
     public void Dispose()

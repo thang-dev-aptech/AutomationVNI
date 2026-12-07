@@ -12,6 +12,7 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
 using Microsoft.EntityFrameworkCore;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.PublishLog;
 

@@ -265,8 +265,8 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
         var slowStorage = new FirstExistsHangsStorage();
 
         await using var userDb = new AppDbContext(_dbOptions);
-        var user = new MediaIntelligenceService(new HttpClient(handler), userDb, slowStorage,
-            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(userDb), new DriveCaptionPolicyAdapter()) { Timeouts = timeouts };
+        var user = MediaAssetTestWiring.CreateIntelligence(new HttpClient(handler), userDb, slowStorage,
+            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(userDb), new DriveCaptionPolicyAdapter(), timeouts);
         var started = System.Diagnostics.Stopwatch.StartNew();
         var userTask = user.GenerateCaptionAsync(assetId);
         await slowStorage.Hanging.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -307,7 +307,7 @@ public sealed class MediaCaptionRaceTests : IAsyncLifetime
         .BuildServiceProvider()
         .GetRequiredService<IServiceScopeFactory>();
 
-    private static MediaIntelligenceService CreateIntelligence(AppDbContext db, HttpMessageHandler handler) => new(
+    private static MediaIntelligenceService CreateIntelligence(AppDbContext db, HttpMessageHandler handler) => MediaAssetTestWiring.CreateIntelligence(
         new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
         NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
 

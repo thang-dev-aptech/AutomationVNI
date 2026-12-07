@@ -3,6 +3,7 @@ using Backend.Modules.Post.Enums;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.Post;
 
@@ -19,7 +20,7 @@ public class PostController
     private readonly GenerationJob.GenerationJobPipelineService _generationPipeline;
     private readonly PublishLog.IPublishPipelineService _publishPipeline;
     private readonly PageContextRepository _pageContextRepository;
-    private readonly MediaAsset.PostMediaRepository _postMediaRepository;
+    private readonly PostMediaRepository _postMediaRepository;
     private readonly PostFromMediaService _fromMedia;
 
     public PostController(
@@ -29,7 +30,7 @@ public class PostController
         GenerationJob.GenerationJobPipelineService generationPipeline,
         PublishLog.IPublishPipelineService publishPipeline,
         PageContextRepository pageContextRepository,
-        MediaAsset.PostMediaRepository postMediaRepository,
+        PostMediaRepository postMediaRepository,
         PostFromMediaService fromMedia) : base(repository)
     {
         _repo = repository;

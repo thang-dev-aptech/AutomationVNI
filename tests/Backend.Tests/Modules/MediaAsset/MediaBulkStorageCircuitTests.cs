@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -191,7 +192,7 @@ public sealed class MediaBulkStorageCircuitTests : IDisposable
     {
         var db = new AppDbContext(_options);
         _disposables.Add(db);
-        return new MediaIntelligenceService(
+        return MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(handler) { Timeout = MediaIntelligenceService.HttpClientTimeout },
             db,
             storage,
@@ -209,16 +210,13 @@ public sealed class MediaBulkStorageCircuitTests : IDisposable
                     }
                 }
             }),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter())
-        {
-            Timeouts = MediaAiTimeouts.Default with
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), MediaAiTimeouts.Default with
             {
                 StorageReadTimeout = storageTimeout ?? StorageTimeout,
                 MaxConsecutiveStorageTimeouts = maxConsecutive,
                 ImageAnalysisRequest = imageTimeout ?? TimeSpan.FromSeconds(5),
                 LayoutAnalysisRequest = imageTimeout ?? TimeSpan.FromSeconds(5)
-            }
-        };
+            });
     }
 
     private async Task SeedAsync(Guid folderId, params string[] files)

@@ -1,3 +1,1 @@
-Backend.Modules.MediaAsset.MediaAssetRepository | Dùng IAppDbContext và EF để lọc, tạo, cập nhật và di chuyển asset.
-Backend.Modules.MediaAsset.PostMediaRepository | Dùng IAppDbContext và EF để đọc ghi liên kết bài viết với media.
 Backend.Modules.SocialChannel.PageOrdering | Dùng EF.Functions.Collate với vi_icu và CountAsync/ToListAsync để sắp xếp và phân trang trên DB.

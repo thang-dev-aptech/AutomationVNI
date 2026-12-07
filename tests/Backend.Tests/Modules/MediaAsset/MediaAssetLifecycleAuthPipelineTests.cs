@@ -26,6 +26,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -90,11 +91,12 @@ public class MediaAssetLifecycleAuthPipelineTests : IAsyncLifetime
                     services.AddGoogleDriveAdapters();
                     services.AddMediaFoldersForTests();
                     services.AddMediaCaptionStore();
-                    services.AddScoped<MediaAssetRepository>();
+                    services.AddMediaAssetsForTests();
                     services.AddSingleton<IFileStorageService, NoopFileStorageService>();
                     services.AddSingleton(Options.Create(new AiProvidersOptions()));
                     services.AddSingleton(_ => new HttpClient());
                     services.AddScoped<MediaIntelligenceService>();
+                    services.AddMediaVisionForTests();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                             TestAuthHandler.SchemeName, _ => { });

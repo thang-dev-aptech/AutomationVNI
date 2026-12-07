@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.Campaign.FullMedia;
 
@@ -367,7 +368,7 @@ public sealed class MediaVisionServiceTests : IDisposable
     {
         var db = new AppDbContext(_options);
         storage ??= new InMemoryImageStorage();
-        var intelligence = new MediaIntelligenceService(
+        var intelligence = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(handler),
             db,
             storage,

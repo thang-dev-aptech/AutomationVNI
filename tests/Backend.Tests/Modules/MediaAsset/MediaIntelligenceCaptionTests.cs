@@ -11,6 +11,7 @@ using Backend.Tests.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -36,7 +37,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
     private (MediaIntelligenceService Service, AppDbContext Db) CreateService(ScriptedChatHandler handler)
     {
         var db = new AppDbContext(_options);
-        var service = new MediaIntelligenceService(
+        var service = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
             NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
         return (service, db);
@@ -325,7 +326,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
         await using var db = new AppDbContext(_options);
         var user = new FixedUserContext();
         var folders = MediaFolderTestWiring.Create(db, user);
-        var repo = new MediaAssetRepository(db, user, folders, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
+        var repo = MediaAssetTestWiring.CreateAssets(db, user, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { Caption = "Dòng 1\nDòng 2" });
 
@@ -344,7 +345,7 @@ public class MediaIntelligenceCaptionTests : IDisposable
         await using var db = new AppDbContext(_options);
         var user = new FixedUserContext();
         var folders = MediaFolderTestWiring.Create(db, user);
-        var repo = new MediaAssetRepository(db, user, folders, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
+        var repo = MediaAssetTestWiring.CreateAssets(db, user, new InMemoryImageStorage(), new CaptionQueueAdapter(db));
 
         await repo.UpdateAsync(id, new UpdateMediaAssetRequest { AltText = "alt mới" });
 

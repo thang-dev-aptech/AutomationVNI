@@ -2,6 +2,7 @@ using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder.Application;
 using Backend.Shared;
 using Microsoft.Extensions.Options;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.GoogleDrive.Application;
 

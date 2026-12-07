@@ -11,6 +11,7 @@ using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -35,7 +36,7 @@ public class MediaAssetFilterSocialChannelTests : IDisposable
         _db = new AppDbContext(options);
         var user = new TestUserContext();
         var folders = MediaFolderTestWiring.Create(_db, user);
-        _repo = new MediaAssetRepository(_db, user, folders, new NoopFileStorageService(), new CaptionQueueAdapter(_db));
+        _repo = MediaAssetTestWiring.CreateAssets(_db, user, new NoopFileStorageService(), new CaptionQueueAdapter(_db));
     }
 
     public void Dispose()

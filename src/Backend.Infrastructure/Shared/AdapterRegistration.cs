@@ -14,15 +14,6 @@ namespace Backend.Shared;
 
 public static class AdapterRegistration
 {
-    public static void AddMediaIntelligenceAdapter(this IServiceCollection services)
-    {
-        services.AddHttpClient<MediaIntelligenceService>(client =>
-            client.Timeout = MediaIntelligenceService.HttpClientTimeout);
-        services.AddTransient<IMediaStructuredVision>(sp => sp.GetRequiredService<MediaIntelligenceService>());
-        services.AddTransient<IMediaAnalysisService>(sp => sp.GetRequiredService<MediaIntelligenceService>());
-        services.AddTransient<IMediaAssetCaptionGenerator>(sp => sp.GetRequiredService<MediaIntelligenceService>());
-    }
-
     public static void AddSocialCommentProviders(this IServiceCollection services)
     {
         services.AddScoped<ISocialCommentProvider, FacebookCommentProvider>();

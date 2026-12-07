@@ -124,14 +124,9 @@ builder.Services.AddScoped<PostRepository>();
 builder.Services.AddScoped<PostFromMediaService>();
 builder.Services.AddScoped<PostWorkflowService>();
 builder.Services.AddScoped<PostBulkActionService>();
-builder.Services.AddScoped<MediaAssetRepository>();
 builder.Services.AddMediaFolders();
 builder.Services.AddScoped<Backend.Modules.MusicTrack.MusicTrackRepository>();
-// 60s không đủ cho model vision họ Claude qua gateway (đo thực tế: opus-4.6 ~24s cho prompt text,
-// ảnh còn nặng hơn). Timeout quá chặt làm phân tích media fail hàng loạt.
-builder.Services.AddSingleton(MediaAiTimeouts.Default);
-builder.Services.AddMediaIntelligenceAdapter();
-builder.Services.AddScoped<PostMediaRepository>();
+builder.Services.AddMediaAssets();
 builder.Services.AddScoped<PostRecycleService>();
 builder.Services.AddScoped<GenerationJobRepository>();
 builder.Services.AddScoped<GenerationJobPipelineService>();

@@ -1,19 +1,13 @@
-using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.PageContext;
-using System.Globalization;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using Backend.Data;
 using Backend.Shared.Ai;
 using Backend.Shared.Storage;
 using Backend.Shared.Text;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
 
-namespace Backend.Modules.MediaAsset;
+namespace Backend.Modules.MediaAsset.Application;
 
 /// <summary>
 /// Dùng model GPT (OpenAI-compatible chat completions, ảnh gửi dạng data URL)
@@ -21,10 +15,9 @@ namespace Backend.Modules.MediaAsset;
 /// phù hợp với ý tưởng bài viết dựa trên keyword đã gắn.
 /// </summary>
 public class MediaIntelligenceService(
-    HttpClient httpClient,
-    AppDbContext db,
+    IMediaIntelligenceStore store,
+    IMediaVisionClient vision,
     IFileStorageService storage,
-    IOptions<AiProvidersOptions> options,
     ILogger<MediaIntelligenceService> logger,
     IMediaAssetCaptionQueue captionQueue,
     IMediaAssetDriveCaptionPolicy driveCaptionPolicy,
@@ -38,7 +31,7 @@ public class MediaIntelligenceService(
 
     public async Task<MediaAssetModel> AnalyzeAndSaveAsync(Guid mediaId, CancellationToken ct = default)
     {
-        var media = await db.MediaAssets.FirstOrDefaultAsync(x => x.Id == mediaId && !x.IsDeleted, ct)
+        var media = await store.FindActiveAsync(mediaId, track: true, ct)
             ?? throw new KeyNotFoundException("Không tìm thấy media");
         if (!media.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("AI tagging hiện chỉ hỗ trợ file ảnh");
@@ -73,7 +66,7 @@ public class MediaIntelligenceService(
         media.Description = result.Description;
         media.Tags = BuildTagsJson(media.Tags, result);
         media.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         return media;
     }
 
@@ -85,12 +78,7 @@ public class MediaIntelligenceService(
         bool force = false,
         CancellationToken ct = default)
     {
-        var candidates = await db.MediaAssets
-            .AsNoTracking()
-            .Where(x => !x.IsDeleted && x.MimeType.StartsWith("image/"))
-            .OrderBy(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.OriginalFileName, x.FileName, x.Tags })
-            .ToListAsync(ct);
+        var candidates = await store.ListImageCandidatesAsync(ct);
 
         var result = new BulkMediaAnalysisResult { Total = candidates.Count };
         var consecutiveStorageTimeouts = 0;
@@ -143,10 +131,7 @@ public class MediaIntelligenceService(
     public async Task<BulkMediaAnalysisResult> AnalyzeLayoutFolderAsync(Guid folderId, CancellationToken ct = default)
     {
         var result = new BulkMediaAnalysisResult();
-        var candidates = await db.MediaAssets
-            .Where(x => !x.IsDeleted && x.FolderId == folderId && x.MimeType.StartsWith("image/"))
-            .OrderBy(x => x.CreatedAt)
-            .ToListAsync(ct);
+        var candidates = await store.ListFolderImagesAsync(folderId, ct);
         result.Total = candidates.Count;
 
         var consecutiveStorageTimeouts = 0;
@@ -201,7 +186,7 @@ public class MediaIntelligenceService(
     /// <see cref="AnalyzeLayoutFolderAsync"/> chạy hàng loạt cả thư mục.</summary>
     public async Task<MediaAssetModel> AnalyzeLayoutAsync(Guid mediaId, CancellationToken ct = default)
     {
-        var asset = await db.MediaAssets.FirstOrDefaultAsync(x => !x.IsDeleted && x.Id == mediaId, ct)
+        var asset = await store.FindActiveAsync(mediaId, track: true, ct)
             ?? throw new KeyNotFoundException("Không tìm thấy media");
 
         if (!asset.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
@@ -235,8 +220,8 @@ public class MediaIntelligenceService(
             throw StorageTimeout(Timeouts.StorageReadTimeout);
         }
 
-        var (providerKey, config, model) = ResolveConfig();
-        
+        var model = ResolveConfig().Model;
+
         var dataUrl = $"data:{asset.MimeType};base64,{Convert.ToBase64String(imageBytes)}";
         var payload = new
         {
@@ -267,7 +252,7 @@ public class MediaIntelligenceService(
             temperature = 0.1
         };
 
-        var content = await CallChatCompletionsAsync(config, payload, Timeouts.LayoutAnalysisRequest, ct);
+        var content = await CallChatCompletionsAsync(payload, Timeouts.LayoutAnalysisRequest, ct);
         var parsed = JsonSerializer.Deserialize<LayoutAnalysisPayload>(StripJsonFence(content), JsonOptions)
             ?? throw new InvalidOperationException("AI không trả metadata layout hợp lệ");
 
@@ -302,8 +287,7 @@ public class MediaIntelligenceService(
         asset.UpdatedAt = DateTime.UtcNow;
         asset.UpdatedBy = "AI";
 
-        db.MediaAssets.Update(asset);
-        await db.SaveChangesAsync(ct);
+        await store.UpdateAndSaveAsync(asset, ct);
     }
 
     /// <summary>Timeout của chính HttpClient (Program.cs): vô hạn, vì mỗi đường AI tự áp timeout
@@ -367,7 +351,7 @@ public class MediaIntelligenceService(
     /// </summary>
     public string ResolveVisionModelName(string? modelOverride)
     {
-        var (_, _, defaultModel) = ResolveConfig();
+        var defaultModel = ResolveConfig().Model;
         return string.IsNullOrWhiteSpace(modelOverride) ? defaultModel : modelOverride.Trim();
     }
 
@@ -387,7 +371,7 @@ public class MediaIntelligenceService(
         if (image.Length == 0) throw new ArgumentException("Ảnh trống", nameof(image));
         if (string.IsNullOrWhiteSpace(mime)) throw new ArgumentException("Thiếu mime type", nameof(mime));
 
-        var (_, config, defaultModel) = ResolveConfig();
+        var defaultModel = ResolveConfig().Model;
         var model = string.IsNullOrWhiteSpace(modelOverride) ? defaultModel : modelOverride.Trim();
         var dataUrl = $"data:{mime};base64,{Convert.ToBase64String(image)}";
         var payload = new
@@ -410,21 +394,15 @@ public class MediaIntelligenceService(
             temperature = 0.1,
         };
 
-        return await CallChatCompletionsAsync(config, payload, Timeouts.ImageAnalysisRequest, ct);
+        return await CallChatCompletionsAsync(payload, Timeouts.ImageAnalysisRequest, ct);
     }
 
     /// <summary>SocialChannelId của thư mục (chưa xoá) chứa ảnh; null nếu ảnh không có thư mục hoặc thư mục không thuộc Page.</summary>
     public async Task<Guid?> GetFolderPageIdAsync(Guid mediaId, CancellationToken ct = default)
     {
-        var folderId = await db.MediaAssets.AsNoTracking()
-            .Where(x => x.Id == mediaId && !x.IsDeleted)
-            .Select(x => x.FolderId)
-            .FirstOrDefaultAsync(ct);
+        var folderId = await store.FindAssetFolderIdAsync(mediaId, ct);
         if (folderId is not Guid id) return null;
-        return await db.MediaFolders.AsNoTracking()
-            .Where(f => f.Id == id && !f.IsDeleted)
-            .Select(f => f.SocialChannelId)
-            .FirstOrDefaultAsync(ct);
+        return await store.FindFolderPageIdAsync(id, ct);
     }
 
     private async Task<MediaAssetModel> GenerateCaptionCoreAsync(
@@ -451,7 +429,7 @@ public class MediaIntelligenceService(
             saveLimit.CancelAfter(Timeouts.CaptionSave);
             try
             {
-                await db.SaveChangesAsync(saveLimit.Token);
+                await store.SaveAsync(saveLimit.Token);
             }
             catch (OperationCanceledException) when (saveLimit.IsCancellationRequested && !ct.IsCancellationRequested)
             {
@@ -482,18 +460,12 @@ public class MediaIntelligenceService(
         var observed = media.Caption;
         var caption = await GenerateCaptionTextAsync(media, useFolderPage: true, pageId: null, ct);
         var now = DateTime.UtcNow;
-        var written = await db.MediaAssets
-            .Where(x => x.Id == mediaId && !x.IsDeleted && x.Caption == observed)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.Caption, caption)
-                .SetProperty(x => x.UpdatedAt, now), ct);
-        return written > 0;
+        return await store.TryWriteCaptionIfUnchangedAsync(mediaId, observed, caption, now, ct);
     }
 
     private async Task<MediaAssetModel> LoadCaptionTargetAsync(Guid mediaId, bool track, CancellationToken ct)
     {
-        var assets = track ? db.MediaAssets : db.MediaAssets.AsNoTracking();
-        var media = await assets.FirstOrDefaultAsync(x => x.Id == mediaId && !x.IsDeleted, ct)
+        var media = await store.FindActiveAsync(mediaId, track, ct)
             ?? throw new KeyNotFoundException("Không tìm thấy media");
         if (!media.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Sinh caption hiện chỉ hỗ trợ file ảnh");
@@ -510,10 +482,7 @@ public class MediaIntelligenceService(
         Guid? folderPageId = null;
         if (media.FolderId is Guid folderId)
         {
-            var folder = await db.MediaFolders.AsNoTracking()
-                .Where(f => f.Id == folderId && !f.IsDeleted)
-                .Select(f => new { f.Name, f.SocialChannelId })
-                .FirstOrDefaultAsync(ct);
+            var folder = await store.FindFolderAsync(folderId, ct);
             folderPageId = folder?.SocialChannelId;
             folderName = folder?.Name;
             if (string.IsNullOrWhiteSpace(folderName)
@@ -523,14 +492,14 @@ public class MediaIntelligenceService(
 
         // Đúng MỘT Page: Page do caller chọn (đã kiểm quyền) hoặc Page của thư mục. Không Page ⇒ mặc định chung,
         // tuyệt đối không mượn PageContext của Page khác.
-        var context = await PromptContextDefaults.ResolveAsync(
-            db, useFolderPage ? folderPageId : pageId, PromptContextDefaults.FallbackCategory, ct);
+        var context = await store.ResolvePromptContextAsync(
+            useFolderPage ? folderPageId : pageId, PromptContextDefaults.FallbackCategory, ct);
 
         await using var stream = await AwaitStorageAsync(storage.OpenReadAsync(media.StoragePath, ct), ct);
         using var memory = new MemoryStream();
         await stream.CopyToAsync(memory, ct);
 
-        var (_, config, model) = ResolveConfig();
+        var model = ResolveConfig().Model;
         var dataUrl = $"data:{media.MimeType};base64,{Convert.ToBase64String(memory.ToArray())}";
         var payload = new
         {
@@ -555,7 +524,7 @@ public class MediaIntelligenceService(
         CaptionDraft? draft = null;
         for (var attempt = 0; attempt < CaptionMaxAttempts && draft is null; attempt++)
         {
-            var content = await CallChatCompletionsAsync(config, payload, Timeouts.CaptionRequest, ct);
+            var content = await CallChatCompletionsAsync(payload, Timeouts.CaptionRequest, ct);
             if (TryParseCaptionDraft(content, out var parsed))
                 draft = parsed;
             else
@@ -635,7 +604,7 @@ public class MediaIntelligenceService(
         string mimeType,
         CancellationToken ct = default)
     {
-        var (providerKey, config, model) = ResolveConfig();
+        var (providerKey, model) = ResolveConfig();
         const string systemPrompt = """
             Bạn phân tích ảnh cho kho media marketing mạng xã hội Việt Nam.
             CHỈ trả về JSON hợp lệ, không markdown:
@@ -668,7 +637,7 @@ public class MediaIntelligenceService(
             temperature = 0.1
         };
 
-        var content = await CallChatCompletionsAsync(config, payload, Timeouts.ImageAnalysisRequest, ct);
+        var content = await CallChatCompletionsAsync(payload, Timeouts.ImageAnalysisRequest, ct);
         var parsed = JsonSerializer.Deserialize<MediaAnalysisPayload>(StripJsonFence(content), JsonOptions)
             ?? throw new InvalidOperationException("AI không trả metadata ảnh hợp lệ");
         var keywords = MediaTagKeywords.NormalizeKeywords(parsed.Keywords);
@@ -695,11 +664,7 @@ public class MediaIntelligenceService(
         var queryKeywords = await ExtractQueryKeywordsAsync(request.Query, ct);
         var queryTokens = Tokenize($"{request.Query} {string.Join(' ', queryKeywords)}");
 
-        var query = db.MediaAssets.AsNoTracking().Where(x =>
-            !x.IsDeleted && x.MimeType.StartsWith("image/"));
-        if (request.CategoryId.HasValue)
-            query = query.Where(x => x.CategoryId == request.CategoryId.Value);
-        var candidates = await query.OrderByDescending(x => x.CreatedAt).Take(500).ToListAsync(ct);
+        var candidates = await store.ListRecommendCandidatesAsync(request.CategoryId, ct);
 
         var ranked = candidates
             .Select(media =>
@@ -752,15 +717,7 @@ public class MediaIntelligenceService(
         take = Math.Clamp(take, 1, 10);
         var contentTokens = Tokenize(content);
 
-        var candidatesQuery = db.MediaAssets.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.MimeType.StartsWith("image/"));
-        if (folderId is Guid folder)
-            candidatesQuery = candidatesQuery.Where(x => x.FolderId == folder);
-
-        var candidates = await candidatesQuery
-            .OrderByDescending(x => x.CreatedAt)
-            .Take(500)
-            .ToListAsync(ct);
+        var candidates = await store.ListMatchCandidatesAsync(folderId, ct);
 
         // Lọc loại bài: CategoryIds chứa loại-bài-của-post HOẶC rỗng (dùng chung mọi loại).
         if (postCategoryId is Guid cat && cat != Guid.Empty)
@@ -825,7 +782,7 @@ public class MediaIntelligenceService(
         quickCts.CancelAfter(Timeouts.MediaPickRequest);
         var token = quickCts.Token;
 
-        var (_, config, model) = ResolveConfig();
+        var model = ResolveConfig().Model;
 
         // index 1-based → media (nén payload để giảm token).
         var indexed = scored
@@ -860,7 +817,7 @@ public class MediaIntelligenceService(
             temperature = 0
         };
 
-        var responseText = await CallChatCompletionsAsync(config, payload, Timeouts.MediaPickRequest, token);
+        var responseText = await CallChatCompletionsAsync(payload, Timeouts.MediaPickRequest, token);
         var parsed = JsonSerializer.Deserialize<PickPayload>(StripJsonFence(responseText), JsonOptions);
         var byIndex = indexed.ToDictionary(x => x.i, x => x.Media.Id);
 
@@ -890,7 +847,7 @@ public class MediaIntelligenceService(
             quickCts.CancelAfter(Timeouts.QueryKeywordRequest);
             ct = quickCts.Token;
 
-            var (_, config, model) = ResolveConfig();
+            var model = ResolveConfig().Model;
             var payload = new
             {
                 model,
@@ -912,7 +869,7 @@ public class MediaIntelligenceService(
                 temperature = 0.1
             };
 
-            var content = await CallChatCompletionsAsync(config, payload, Timeouts.QueryKeywordRequest, ct);
+            var content = await CallChatCompletionsAsync(payload, Timeouts.QueryKeywordRequest, ct);
             var parsed = JsonSerializer.Deserialize<KeywordPayload>(StripJsonFence(content), JsonOptions);
             var keywords = MediaTagKeywords.NormalizeKeywords(parsed?.Keywords);
             if (keywords.Count >= 3) return keywords;
@@ -928,19 +885,10 @@ public class MediaIntelligenceService(
     public static List<string> ParseKeywords(string? tags)
         => MediaTagKeywords.ParseKeywords(tags);
 
-    private (string Provider, AiProviderConfig Config, string Model) ResolveConfig()
+    private (string Provider, string Model) ResolveConfig()
     {
-        var provider = options.Value.DefaultProvider;
-        if (!options.Value.Providers.TryGetValue(provider, out var config))
-            throw new InvalidOperationException($"Không tìm thấy AI provider '{provider}'");
-        if (string.IsNullOrWhiteSpace(config.ApiKey))
-            throw new InvalidOperationException("Chưa cấu hình API key để AI phân tích ảnh");
-        var model = string.IsNullOrWhiteSpace(config.DefaultVisionModel)
-            ? config.DefaultTextModel
-            : config.DefaultVisionModel;
-        if (string.IsNullOrWhiteSpace(model))
-            throw new InvalidOperationException("Chưa cấu hình model GPT cho phân tích ảnh");
-        return (provider, config, model);
+        var resolved = vision.ResolveModel();
+        return (resolved.Provider, resolved.Model);
     }
 
     /// <summary>Chờ một lời gọi storage nhưng không quá <paramref name="ct"/>, kể cả khi implementation
@@ -1009,85 +957,8 @@ public class MediaIntelligenceService(
             else _ = t.Exception;
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-    private async Task<string> CallChatCompletionsAsync(
-        AiProviderConfig config,
-        object payload,
-        TimeSpan timeout,
-        CancellationToken ct)
-    {
-        var path = config.ChatCompletionsPath.StartsWith('/')
-            ? config.ChatCompletionsPath
-            : $"/{config.ChatCompletionsPath}";
-        var url = $"{config.BaseUrl.TrimEnd('/')}{path}";
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey);
-        request.Content = new StringContent(
-            JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
-        HttpResponseMessage response;
-        string body;
-        try
-        {
-            response = await httpClient.SendAsync(request, timeoutCts.Token);
-        }
-        catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-            throw PerCallTimeout(timeout, ex);
-        }
-        using var ownedResponse = response;
-        try
-        {
-            body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-        }
-        catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-            throw PerCallTimeout(timeout, ex);
-        }
-        if (!response.IsSuccessStatusCode)
-        {
-            logger.LogWarning(
-                "Media AI chat completions returned HTTP {Status}: {Body}",
-                (int)response.StatusCode, body.Length <= 400 ? body : body[..400]);
-            throw new InvalidOperationException($"AI phân tích media lỗi HTTP {(int)response.StatusCode}");
-        }
-
-        string? content;
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            content = doc.RootElement
-                .GetProperty("choices")[0]
-                .GetProperty("message")
-                .GetProperty("content")
-                .GetString();
-        }
-        catch (Exception ex) when (
-            ex is JsonException
-            or KeyNotFoundException
-            or InvalidOperationException
-            or IndexOutOfRangeException)
-        {
-            // F3/F4: thiếu choices / body không phải JSON / choices rỗng → không để KeyNotFound
-            // lộ thành 404 "không tìm thấy media", cũng không để JsonException thành 500.
-            logger.LogWarning(
-                "Media AI chat completions returned malformed body: {Body}",
-                body.Length <= 400 ? body : body[..400]);
-            throw new InvalidOperationException("AI trả phản hồi không hợp lệ", ex);
-        }
-
-        if (string.IsNullOrWhiteSpace(content))
-            throw new InvalidOperationException("AI không trả nội dung phân tích");
-        return content;
-    }
-
-    /// <summary>Cùng dạng lỗi HttpClient.Timeout ném trước đây (TaskCanceledException bọc TimeoutException)
-    /// để mọi chỗ bắt lỗi giữ nguyên hành vi; caller tự huỷ thì không đi qua đây.</summary>
-    private static TaskCanceledException PerCallTimeout(TimeSpan timeout, Exception inner)
-        => new($"AI không phản hồi trong {timeout.TotalSeconds:0} giây",
-            new TimeoutException($"AI request timed out after {timeout.TotalSeconds:0}s", inner));
+    private Task<string> CallChatCompletionsAsync(object payload, TimeSpan timeout, CancellationToken ct)
+        => vision.CompleteAsync(payload, timeout, ct);
 
     private static string BuildTagsJson(string? originalTags, MediaAnalysisResult result)
         => JsonSerializer.Serialize(new

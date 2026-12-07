@@ -18,6 +18,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.GoogleDrive;
 
@@ -1790,7 +1791,7 @@ public class GoogleDriveSyncServiceTests
                 .AddScoped<IUserContext, StubUserContext>()
                 .AddMediaFoldersForTests()
                 .AddSingleton<IFileStorageService>(fileStorage)
-                .AddScoped<MediaAssetRepository>()
+                .AddMediaAssetsForTests()
                 .AddGoogleDrive(new ConfigurationBuilder().Build())
                 .AddSingleton<IGoogleDriveClient>(client)
                 .AddSingleton<IOptions<GoogleDriveOptions>>(Options.Create(gdriveOptions))
@@ -1888,7 +1889,7 @@ public class GoogleDriveSyncServiceTests
             var dedicatedId = await CreateRepository(db).GetOrCreateDedicatedFolderAsync(RootFolderId);
             var user = new StubUserContext();
             var folders = MediaFolderTestWiring.Create(db, user);
-            var repo = new MediaAssetRepository(db, user, folders, new RecordingFileStorageService());
+            var repo = MediaAssetTestWiring.CreateAssets(db, user, new RecordingFileStorageService());
             return await repo.CreateFromGoogleDriveAsync(
                 [1, 2, 3],
                 new GoogleDriveFileInfo

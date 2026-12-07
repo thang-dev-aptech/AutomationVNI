@@ -20,6 +20,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -117,12 +118,13 @@ public sealed class MediaCaptionTimeoutPipelineTests : IAsyncLifetime
                     services.AddGoogleDriveAdapters();
                     services.AddMediaFoldersForTests();
                     services.AddMediaCaptionStore();
-                    services.AddScoped<MediaAssetRepository>();
+                    services.AddMediaAssetsForTests();
                     services.AddSingleton(storage);
                     services.AddSingleton(CaptionAiOptions.Create());
                     services.AddSingleton(timeouts);
                     services.AddSingleton(_ => new HttpClient(ai));
                     services.AddScoped<MediaIntelligenceService>();
+                    services.AddMediaVisionForTests();
                     services.AddAuthentication(TimeoutPipelineAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TimeoutPipelineAuthHandler>(
                             TimeoutPipelineAuthHandler.SchemeName, _ => { });

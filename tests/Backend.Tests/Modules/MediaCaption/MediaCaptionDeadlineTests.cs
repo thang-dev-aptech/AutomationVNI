@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaCaption;
 
@@ -89,15 +90,12 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         // Compile the first caption query with the intercepted options before starting the deadline.
         await new CaptionQueueAdapter(db).IsAssetQueuedAsync(assetId);
 
-        var intelligence = new MediaIntelligenceService(
+        var intelligence = MediaAssetTestWiring.CreateIntelligence(
             new HttpClient(handler),
             db,
             new InMemoryImageStorage(),
             CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter())
-        {
-            Timeouts = timeouts
-        };
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), timeouts);
 
         // 4. Start GenerateCaptionAsync
         var task = intelligence.GenerateCaptionAsync(assetId);
@@ -141,8 +139,8 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         handler.Release(0);
         var timeouts = MediaAiTimeouts.Default with { CaptionSave = TimeSpan.FromMilliseconds(200) };
         await using var db = new AppDbContext(_dbOptions);
-        var intelligence = new MediaIntelligenceService(new HttpClient(handler), db, new InMemoryImageStorage(),
-            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter()) { Timeouts = timeouts };
+        var intelligence = MediaAssetTestWiring.CreateIntelligence(new HttpClient(handler), db, new InMemoryImageStorage(),
+            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter(), timeouts);
 
         var ex = await Assert.ThrowsAsync<TimeoutException>(
             () => intelligence.GenerateCaptionAsync(assetId).WaitAsync(TimeSpan.FromSeconds(10)));

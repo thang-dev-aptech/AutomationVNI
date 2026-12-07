@@ -10,6 +10,7 @@ using Backend.Tests.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.MediaAsset;
 
@@ -34,8 +35,7 @@ public class MediaAssetMoveTests : IDisposable
         _db = new AppDbContext(options);
 
         _userContext = new TestUserContext();
-        _repo = new MediaAssetRepository(_db, _userContext,
-            MediaFolderTestWiring.Create(_db, _userContext),
+        _repo = MediaAssetTestWiring.CreateAssets(_db, _userContext,
             new NoopFileStorageService());
     }
 

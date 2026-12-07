@@ -18,9 +18,6 @@ Backend.Modules.GenerationJob.AiImageFolderService
 Backend.Modules.GenerationJob.GenerationJobPipelineService
 Backend.Modules.GenerationJob.GenerationJobRepository
 Backend.Modules.Inbox.InboxSuggestService
-Backend.Modules.MediaAsset.MediaAssetRepository
-Backend.Modules.MediaAsset.MediaIntelligenceService
-Backend.Modules.MediaAsset.PostMediaRepository
 Backend.Modules.MusicTrack.MusicTrackRepository
 Backend.Modules.NewsSite.NewsFanpageService
 Backend.Modules.NewsSite.NewsSiteController

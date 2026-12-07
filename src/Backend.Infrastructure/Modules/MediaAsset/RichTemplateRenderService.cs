@@ -3,6 +3,7 @@ using System.Text;
 using Backend.Shared.Storage;
 using SkiaSharp;
 using Topten.RichTextKit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.MediaAsset;
 

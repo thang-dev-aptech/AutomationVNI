@@ -26,6 +26,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.GoogleDrive;
 
@@ -208,7 +209,7 @@ public class GoogleDriveControllerTests
                     services.AddGoogleDrive(new ConfigurationBuilder().Build());
                     services.AddMediaFoldersForTests();
                     services.AddSingleton<IFileStorageService>(new NoopFileStorageService());
-                    services.AddScoped<MediaAssetRepository>();
+                    services.AddMediaAssetsForTests();
                     services.AddSingleton<IGoogleDriveClient>(new NotConfiguredGoogleDriveClient());
                     services.AddSingleton<IOptions<GoogleDriveOptions>>(Options.Create(new GoogleDriveOptions()));
                     services.AddSingleton<IOptions<FileStorageOptions>>(Options.Create(new FileStorageOptions()));

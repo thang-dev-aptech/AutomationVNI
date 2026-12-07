@@ -17,17 +17,8 @@ Backend.Modules.MediaAsset.MediaAiTimeouts | Cấu hình timeout cho thao tác A
 Backend.Modules.MediaAsset.MediaAnalysisResult | DTO mô tả kết quả phân tích một asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.MediaAssetFilterRequest | DTO lọc và phân trang asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.MediaAssetModel | Entity asset lưu metadata tệp, vị trí lưu trữ, thư mục, caption và ID Drive dùng để chống nhập trùng.
-Backend.Modules.MediaAsset.MediaAssetRepository | Repository đọc ghi asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.MediaAssetResponse | DTO trả chi tiết asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.MediaAssetUrls | Helper dựng URL preview chưa có segment Application tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService | Service truy vấn asset và gọi AI chưa có segment Infrastructure tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService+CaptionDraft | Kiểu bản nháp caption dùng namespace của MediaIntelligenceService tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService+KeywordPayload | Kiểu payload từ khóa AI dùng namespace của MediaIntelligenceService tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService+LayoutAnalysisPayload | Kiểu payload phân tích bố cục dùng namespace của MediaIntelligenceService tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService+MediaAnalysisPayload | Kiểu payload phân tích ảnh dùng namespace của MediaIntelligenceService tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService+PickPayload | Kiểu payload chọn ảnh dùng namespace của MediaIntelligenceService tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService+SafeRegionPayload | Kiểu payload vùng an toàn dùng namespace của MediaIntelligenceService tại B.
-Backend.Modules.MediaAsset.MediaIntelligenceService+ScoredMedia | Kiểu asset kèm điểm dùng namespace của MediaIntelligenceService tại B.
 Backend.Modules.MediaAsset.MediaMatchResult | DTO kết quả ghép asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.MediaRecommendationItem | DTO một đề xuất media chưa có segment Application tại B.
 Backend.Modules.MediaAsset.MediaRecommendationRequest | DTO đầu vào gợi ý media chưa có segment Application tại B.
@@ -36,7 +27,6 @@ Backend.Modules.MediaAsset.MediaTagKeywords | Helper chuẩn hóa từ khóa tag
 Backend.Modules.MediaAsset.MoveMediaAssetsRequest | DTO di chuyển nhiều asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.PostMediaFilterRequest | DTO lọc liên kết bài viết với media chưa có segment Application tại B.
 Backend.Modules.MediaAsset.PostMediaModel | Entity liên kết PostId với MediaId và lưu vai trò cùng thứ tự media trong bài viết.
-Backend.Modules.MediaAsset.PostMediaRepository | Repository quản lý liên kết bài viết với media chưa có segment Application tại B.
 Backend.Modules.MediaAsset.PostMediaResponse | DTO trả dữ liệu liên kết bài viết với media chưa có segment Application tại B.
 Backend.Modules.MediaAsset.RichTemplateRenderService | Adapter render mẫu ảnh chưa có segment Infrastructure tại B.
 Backend.Modules.MediaAsset.RichTemplateRenderService+AppFontMapper | Kiểu ánh xạ font dùng namespace của RichTemplateRenderService tại B.

@@ -22,6 +22,7 @@ using Backend.Shared.SocialPublish;
 using Backend.Shared.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.GenerationJob;
 

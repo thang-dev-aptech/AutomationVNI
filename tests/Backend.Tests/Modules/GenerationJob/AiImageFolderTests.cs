@@ -21,6 +21,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
+using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Tests.Modules.GenerationJob;
 
@@ -331,9 +332,9 @@ public sealed class AiImageFolderTests : IDisposable
             db,
             new PostRepository(db, user, folderRepository),
             new GenerationJobRepository(db, user),
-            new MediaAssetRepository(db, user, folderRepository, storage),
+            MediaAssetTestWiring.CreateAssets(db, user, storage),
             null!,
-            new PostMediaRepository(db, user),
+            MediaAssetTestWiring.CreatePostMedia(db, user),
             new PageContextRepository(db, user),
             folderRepository,
             new PromptTemplateRepository(db, user),
