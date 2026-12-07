@@ -1,6 +1,6 @@
 using Backend.Data;
-using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
+using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialConnection;
@@ -11,11 +11,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.MediaFolder;
 
-public class MediaFolderRepository : GenericRepository<MediaFolderModel>
+public class MediaFolderRepository(
+    IAppDbContext context,
+    IUserContext userContext,
+    IDedicatedMediaFolderLookup dedicatedFolders)
+    : GenericRepository<MediaFolderModel>(context, userContext)
 {
-    public MediaFolderRepository(IAppDbContext context, IUserContext userContext)
-        : base(context, userContext) { }
-
     /// <summary>
     /// API duyệt folder một cấp theo Page (SocialChannelId) và ParentFolderId.
     /// - ParentFolderId = null: lấy danh sách thư mục gốc của Page.
@@ -1256,11 +1257,7 @@ public class MediaFolderRepository : GenericRepository<MediaFolderModel>
     /// <summary>GDRIVE-04: MediaFolder chuyên dụng nếu DedicatedFolderId đã được gán trên sync state.</summary>
     private async Task<MediaFolderModel?> TryGetDedicatedFolderAsync(CancellationToken ct)
     {
-        var dedicatedId = await Context.Set<GoogleDriveSyncStateModel>()
-            .AsNoTracking()
-            .Where(x => x.Id == GoogleDriveSyncStateModel.SingletonId)
-            .Select(x => x.DedicatedFolderId)
-            .SingleOrDefaultAsync(ct);
+        var dedicatedId = await dedicatedFolders.FindDedicatedFolderIdAsync(ct);
         if (!dedicatedId.HasValue) return null;
 
         return await QueryActive()

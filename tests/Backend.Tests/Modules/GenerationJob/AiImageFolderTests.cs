@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
@@ -326,15 +327,16 @@ public sealed class AiImageFolderTests : IDisposable
         AppDbContext db, IFileStorageService storage, AiImageFolderService? folders = null)
     {
         var user = new TestUserContext();
+        var folderRepository = new MediaFolderRepository(db, user, new EfDedicatedMediaFolderLookup(db));
         return new GenerationJobPipelineService(
             db,
-            new PostRepository(db, user),
+            new PostRepository(db, user, folderRepository),
             new GenerationJobRepository(db, user),
-            new MediaAssetRepository(db, user, storage),
+            new MediaAssetRepository(db, user, folderRepository, storage),
             null!,
             new PostMediaRepository(db, user),
             new PageContextRepository(db, user),
-            new MediaFolderRepository(db, user),
+            folderRepository,
             new PromptTemplateRepository(db, user),
             storage,
             null!,

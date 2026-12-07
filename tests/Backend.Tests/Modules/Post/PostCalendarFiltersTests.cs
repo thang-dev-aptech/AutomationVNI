@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
@@ -96,6 +97,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
+                    services.AddGoogleDriveAdapters();
                     services.AddScoped<MediaFolderRepository>();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();

@@ -1,4 +1,6 @@
-namespace Backend.Modules.GoogleDrive;
+using Backend.Modules.MediaAsset.Application;
+
+namespace Backend.Modules.GoogleDrive.Application;
 
 /// <summary>
 /// Abstraction gọi Google Drive API thật — tách khỏi worker để test bằng fake, theo đúng cách
@@ -87,4 +89,6 @@ public class GoogleDriveFileInfo
 
     /// <summary>Parent trực tiếp từ Drive — SyncService nhận file khi Parents giao tập thư mục đã biết.</summary>
     public List<string> Parents { get; set; } = [];
+
+    internal DriveAssetImport ToAssetImport() => new(FileId, Name, MimeType);
 }

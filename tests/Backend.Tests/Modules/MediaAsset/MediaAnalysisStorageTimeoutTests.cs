@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Text;
@@ -109,7 +110,7 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
             db,
             new InMemoryImageStorage(),
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter())
         {
             Timeouts = MediaAiTimeouts.Default with
             {
@@ -141,7 +142,7 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
             db,
             new SlowStorage(TimeSpan.FromMilliseconds(300), "slow.png"),
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter())
         {
             Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = TimeSpan.FromMilliseconds(50) }
         };
@@ -160,7 +161,7 @@ public sealed class MediaAnalysisStorageTimeoutTests : IDisposable
             db,
             storage,
             AnalysisOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter())
         {
             Timeouts = MediaAiTimeouts.Default with { StorageReadTimeout = timeout }
         };

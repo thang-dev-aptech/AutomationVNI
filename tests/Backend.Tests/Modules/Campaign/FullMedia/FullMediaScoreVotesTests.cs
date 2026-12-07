@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Data;
 using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
@@ -327,6 +328,7 @@ public sealed class FullMediaScoreVotesTests : IAsyncLifetime
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
+        services.AddGoogleDriveAdapters();
         services.AddScoped<MediaFolderRepository>();
         services.AddScoped<IUserContext, StubUserContext>();
         services.AddSingleton<IMediaVisionDescriber>(vision);

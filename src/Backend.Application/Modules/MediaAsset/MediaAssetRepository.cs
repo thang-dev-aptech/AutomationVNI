@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Backend.Data;
-using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
@@ -20,22 +19,12 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
     private IMediaAssetCaptionQueue CaptionQueue => _captionQueue
         ?? throw new InvalidOperationException("Media asset caption queue is required for caption operations.");
 
-    // Direct callers that only import or move assets can construct the repository without the queue.
-    public MediaAssetRepository(
-        IAppDbContext context,
-        IUserContext userContext,
-        IFileStorageService fileStorage,
-        IMediaAssetCaptionQueue? captionQueue = null)
-        : this(context, userContext, new MediaFolderRepository(context, userContext), fileStorage, captionQueue)
-    {
-    }
-
     public MediaAssetRepository(
         IAppDbContext context,
         IUserContext userContext,
         MediaFolderRepository folders,
         IFileStorageService fileStorage,
-        IMediaAssetCaptionQueue? captionQueue)
+        IMediaAssetCaptionQueue? captionQueue = null)
         : base(context, userContext)
     {
         _folders = folders;
@@ -181,7 +170,7 @@ public class MediaAssetRepository : GenericRepository<MediaAssetModel>
     /// OriginalFileName lấy từ <paramref name="file"/>.Name (tên thật trên Drive).
     /// </summary>
     public async Task<MediaAssetModel> CreateFromGoogleDriveAsync(
-        byte[] data, GoogleDriveFileInfo file, Guid folderId, CancellationToken ct = default)
+        byte[] data, DriveAssetImport file, Guid folderId, CancellationToken ct = default)
     {
         var extension = Path.GetExtension(file.Name);
         var saveResult = await _fileStorage.SaveBytesAsync(data, "google-drive", extension, file.MimeType, ct);

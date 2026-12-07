@@ -7,7 +7,7 @@ using Backend.Modules.ContentCrawl;
 using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.GenerationJob;
-using Backend.Modules.GoogleDrive;
+using Backend.Modules.GoogleDrive.Api;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaCaption.Api;
 using Backend.Modules.MediaEmbedding.Api;
@@ -194,13 +194,7 @@ builder.Services.AddScoped<CrawlSourcePortability>();
 builder.Services.AddHostedService<ContentCrawlWorker>();
 
 // ── Nhập file từ Google Drive (GDRIVE-01) ─────────────────────────────────────
-builder.Services.Configure<GoogleDriveOptions>(builder.Configuration.GetSection("GoogleDrive"));
-builder.Services.AddScoped<IGoogleDriveClient, GoogleDriveApiClient>();
-// GoogleDriveController phụ thuộc trực tiếp vào repository này (state CRUD từ task nền tảng).
-builder.Services.AddScoped<GoogleDriveRepository>();
-// GDRIVE-03: một lượt quét, dùng chung bởi worker định kỳ VÀ endpoint scan-now thủ công.
-builder.Services.AddScoped<GoogleDriveSyncService>();
-builder.Services.AddHostedService<GoogleDriveImportWorker>();
+builder.Services.AddGoogleDrive(builder.Configuration);
 
 // ═══ Chỉ số page cho dashboard khách hàng ═══
 builder.Services.Configure<Backend.Modules.PageMetrics.PageMetricsOptions>(

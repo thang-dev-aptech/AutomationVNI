@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
@@ -371,7 +372,7 @@ public sealed class MediaVisionServiceTests : IDisposable
             db,
             storage,
             CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db));
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
         return new MediaVisionService(
             db,
             storage,

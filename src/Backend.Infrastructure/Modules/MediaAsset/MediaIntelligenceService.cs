@@ -7,7 +7,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Backend.Data;
-using Backend.Modules.GoogleDrive;
 using Backend.Shared.Ai;
 using Backend.Shared.Storage;
 using Backend.Shared.Text;
@@ -28,6 +27,7 @@ public class MediaIntelligenceService(
     IOptions<AiProvidersOptions> options,
     ILogger<MediaIntelligenceService> logger,
     IMediaAssetCaptionQueue captionQueue,
+    IMediaAssetDriveCaptionPolicy driveCaptionPolicy,
     MediaAiTimeouts? configuredTimeouts = null) : IMediaStructuredVision, IMediaAnalysisService, IMediaAssetCaptionGenerator
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -517,7 +517,7 @@ public class MediaIntelligenceService(
             folderPageId = folder?.SocialChannelId;
             folderName = folder?.Name;
             if (string.IsNullOrWhiteSpace(folderName)
-                || string.Equals(folderName.Trim(), GoogleDriveRepository.DedicatedFolderName, StringComparison.Ordinal))
+                || driveCaptionPolicy.OmitFolderName(folderName))
                 folderName = null;
         }
 

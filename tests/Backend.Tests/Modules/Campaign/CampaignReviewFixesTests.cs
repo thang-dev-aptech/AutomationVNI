@@ -1,3 +1,5 @@
+using Backend.Modules.MediaFolder;
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Data;
 using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
@@ -341,7 +343,9 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
             Assert.DoesNotContain(posts, p => p.UserId == Guid.Empty);
 
             // Calendar AuthorName + filter Authors
-            var postRepo = new PostRepository(db, new StubUserContext(AuthorA, "author-a"));
+            var user = new StubUserContext(AuthorA, "author-a");
+            var folders = new MediaFolderRepository(db, user, new EfDedicatedMediaFolderLookup(db));
+            var postRepo = new PostRepository(db, user, folders);
             var from = _clock.GetUtcNow().UtcDateTime.Date;
             var to = from.AddDays(10);
             var calendar = await postRepo.GetCalendarAsync(new PostCalendarRequest

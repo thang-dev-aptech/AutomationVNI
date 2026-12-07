@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
@@ -55,7 +56,7 @@ public sealed class MediaCaptionPageContextServiceTests : IDisposable
 
     private MediaIntelligenceService Create(HttpMessageHandler handler, AppDbContext db)
         => new(new HttpClient(handler), db, new InMemoryImageStorage(), CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db));
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
 
     private static string UserText(string body)
     {

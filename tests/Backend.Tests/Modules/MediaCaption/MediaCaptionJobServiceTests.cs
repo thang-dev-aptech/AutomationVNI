@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Modules.MediaCaption.Application;
 using Backend.Data;
@@ -23,7 +24,7 @@ public sealed class MediaCaptionJobServiceTests : IDisposable
     {
         _db = new AppDbContext(_database.Options);
         var user = new StubUserContext();
-        _service = new MediaCaptionJobService(new EfMediaCaptionJobStore(_db), new MediaFolderRepository(_db, user));
+        _service = new MediaCaptionJobService(new EfMediaCaptionJobStore(_db), new MediaFolderRepository(_db, user, new EfDedicatedMediaFolderLookup(_db)));
     }
 
     [Fact]

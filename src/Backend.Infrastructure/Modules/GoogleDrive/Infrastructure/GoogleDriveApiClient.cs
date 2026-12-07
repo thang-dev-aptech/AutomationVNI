@@ -1,9 +1,10 @@
+using Backend.Modules.GoogleDrive.Application;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Drive.v3;
 using Google.Apis.Services;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.GoogleDrive;
+namespace Backend.Modules.GoogleDrive.Infrastructure;
 
 /// <summary>
 /// Cài đặt thật của IGoogleDriveClient, dùng Google Service Account (đọc-only) — không phải OAuth

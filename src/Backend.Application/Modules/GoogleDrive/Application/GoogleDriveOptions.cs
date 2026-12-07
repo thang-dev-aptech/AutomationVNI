@@ -1,4 +1,4 @@
-namespace Backend.Modules.GoogleDrive;
+namespace Backend.Modules.GoogleDrive.Application;
 
 /// <summary>
 /// Cấu hình worker nhập file từ Google Drive. Mặc định Enabled=false giống

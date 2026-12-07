@@ -1,3 +1,5 @@
+using Backend.Modules.MediaFolder;
+using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -55,7 +57,9 @@ public sealed class PostgresBehaviorTests(PostgresTestDatabase database) : IClas
             new PostModel { Id = Guid.NewGuid(), Title = "DA NANG", ScheduledPublishAt = scheduled });
         await db.SaveChangesAsync();
 
-        var repo = new PostRepository(db, new AnonymousUser());
+        var user = new AnonymousUser();
+        var folders = new MediaFolderRepository(db, user, new EfDedicatedMediaFolderLookup(db));
+        var repo = new PostRepository(db, user, folders);
         var posts = await repo.GetCalendarAsync(new PostCalendarRequest
         {
             FromUtc = scheduled.AddHours(-1), ToUtc = scheduled.AddHours(1), Keyword = "đà"

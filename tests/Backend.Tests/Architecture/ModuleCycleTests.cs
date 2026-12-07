@@ -66,16 +66,12 @@ public sealed class ModuleCycleTests
             "ContentCrawl→PublishLog→Post→GenerationJob→ContentCrawl",
             "GenerationJob→Post→GenerationJob",
             "GenerationJob→Post→PublishLog→GenerationJob",
-            "GoogleDrive→MediaAsset→GoogleDrive",
-            "GoogleDrive→MediaAsset→MediaFolder→GoogleDrive",
-            "GoogleDrive→MediaFolder→GoogleDrive",
-            "GoogleDrive→MediaFolder→MediaAsset→GoogleDrive",
             "MediaAsset→MediaFolder→MediaAsset",
             "Post→PublishLog→Post",
         ];
         Assert.Equal(expected.OrderBy(x => x, StringComparer.Ordinal), ModuleCycleRules.Baseline);
         var pairs = ArchRules.ModulePairs(ProductionAssemblies.All, "Backend.Modules");
-        Assert.Equal(87, pairs.Count);
+        Assert.Equal(85, pairs.Count);
         var diff = ModuleCycleRules.Compare(ModuleCycleRules.FindCycles(pairs), ModuleCycleRules.Baseline);
         Assert.True(diff.Added.Count == 0 && diff.Removed.Count == 0,
             $"Added: {string.Join(", ", diff.Added)}; Removed: {string.Join(", ", diff.Removed)}");

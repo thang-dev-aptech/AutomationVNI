@@ -1,3 +1,5 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.GoogleDrive.Application;
 using Backend.Data;
 using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
@@ -196,7 +198,7 @@ public class GoogleDriveRepositoryTests
         }
 
         public GoogleDriveRepository CreateRepository() =>
-            new(new AppDbContext(_dbOptions), new StubUserContext());
+            new(new EfGoogleDriveStore(new AppDbContext(_dbOptions)), new StubUserContext());
 
         public async Task<Guid> SeedMediaFolderAsync(string name, Guid? parentFolderId, bool isDeleted)
         {

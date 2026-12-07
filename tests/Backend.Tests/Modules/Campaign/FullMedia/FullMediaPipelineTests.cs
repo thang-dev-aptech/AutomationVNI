@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Collections.Concurrent;
 using Backend.Data;
 using Backend.Modules.Campaign;
@@ -616,6 +617,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
+        services.AddGoogleDriveAdapters();
         services.AddScoped<MediaFolderRepository>();
         services.AddScoped<IUserContext, StubUserContext>();
         services.AddFullMediaPipeline(config);
@@ -700,6 +702,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
         services.AddScoped<RecycleSourcePicker>();
+        services.AddGoogleDriveAdapters();
         services.AddScoped<MediaFolderRepository>();
         services.AddScoped<IUserContext, StubUserContext>();
         services.AddSingleton<IMediaVisionDescriber>(vision);

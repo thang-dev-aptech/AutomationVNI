@@ -1,26 +1,20 @@
-using Backend.Data;
-using Backend.Modules.MediaAsset;
-using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
-using Backend.Shared;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
+using Backend.Shared.Repositories.Application;
 
-namespace Backend.Modules.GoogleDrive;
+namespace Backend.Modules.GoogleDrive.Application;
 
 /// <summary>
 /// State CRUD cho pipeline nhập file Google Drive: trạng thái đồng bộ (singleton) và hàng đợi
 /// retry cho file lỗi. Không chứa logic gọi Drive API hay worker — đó là phần của task khác.
 /// </summary>
-public class GoogleDriveRepository(IAppDbContext context, IUserContext userContext)
-    : GenericRepository<GoogleDriveImportFailureModel>(context, userContext)
+public class GoogleDriveRepository(IGoogleDriveStore store, IUserContext userContext)
+    : StoredEntityRepository<GoogleDriveImportFailureModel, IGoogleDriveStore>(store, userContext)
 {
     // ── Trạng thái đồng bộ ──────────────────────────────────────────────────
 
-    public async Task<GoogleDriveSyncStateModel> GetSyncStateAsync(CancellationToken ct = default)
-        => await Context.Set<GoogleDriveSyncStateModel>()
-            .AsNoTracking()
-            .SingleAsync(x => x.Id == GoogleDriveSyncStateModel.SingletonId, ct);
+    public Task<GoogleDriveSyncStateModel> GetSyncStateAsync(CancellationToken ct = default)
+        => Store.ReadSyncStateAsync(ct);
 
     /// <summary>
     /// Advance PageToken và cập nhật thống kê sau mỗi tick — phải gọi kể cả khi
@@ -29,12 +23,11 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     public async Task<GoogleDriveSyncStateModel> UpdateSyncStateAsync(
         string? pageToken, int importedCount, CancellationToken ct = default)
     {
-        var state = await Context.Set<GoogleDriveSyncStateModel>()
-            .SingleAsync(x => x.Id == GoogleDriveSyncStateModel.SingletonId, ct);
+        var state = await Store.TrackSyncStateAsync(ct);
         state.PageToken = pageToken;
         state.LastImportedCount = importedCount;
         state.LastSyncAt = DateTime.UtcNow;
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return state;
     }
 
@@ -46,10 +39,9 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     /// </summary>
     public async Task MarkFullTreeReconciledAsync(CancellationToken ct = default)
     {
-        var state = await Context.Set<GoogleDriveSyncStateModel>()
-            .SingleAsync(x => x.Id == GoogleDriveSyncStateModel.SingletonId, ct);
+        var state = await Store.TrackSyncStateAsync(ct);
         state.FullTreeReconciledAt = DateTime.UtcNow;
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
     }
 
     /// <summary>
@@ -58,27 +50,25 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     /// </summary>
     public async Task MarkInitialSnapshotCompletedAsync(CancellationToken ct = default)
     {
-        var state = await Context.Set<GoogleDriveSyncStateModel>()
-            .SingleAsync(x => x.Id == GoogleDriveSyncStateModel.SingletonId, ct);
+        var state = await Store.TrackSyncStateAsync(ct);
         state.InitialSnapshotCompletedAt = DateTime.UtcNow;
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
     }
 
     /// <summary>
     /// Bỏ entity lỗi còn kẹt trên DbContext chung sau một SaveChanges thất bại, để failure row
     /// ghi được trên context sạch.
     /// </summary>
-    public void DiscardPendingChanges() => Context.ClearChangeTracker();
+    public void DiscardPendingChanges() => Store.DiscardPendingChanges();
 
     public async Task<GoogleDriveSyncStateModel> SetEnabledAsync(
         bool enabled, string userName, CancellationToken ct = default)
     {
-        var state = await Context.Set<GoogleDriveSyncStateModel>()
-            .SingleAsync(x => x.Id == GoogleDriveSyncStateModel.SingletonId, ct);
+        var state = await Store.TrackSyncStateAsync(ct);
         state.IsEnabled = enabled;
         state.UpdatedAt = DateTime.UtcNow;
         state.UpdatedByUserName = string.IsNullOrWhiteSpace(userName) ? null : userName.Trim();
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return state;
     }
 
@@ -88,38 +78,28 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     /// File còn đáng thử lại (AttemptCount &lt; maxAttempts) — vượt ngưỡng thì worker ngừng
     /// tải lại vĩnh viễn cho file đó nhưng dòng lỗi vẫn ở lại DB để tra cứu thủ công.
     /// </summary>
-    public async Task<List<GoogleDriveImportFailureModel>> GetRetryableFailuresAsync(
+    public Task<List<GoogleDriveImportFailureModel>> GetRetryableFailuresAsync(
         int maxAttempts, int batchSize, CancellationToken ct = default)
-        => await QueryActive()
-            .Where(x => x.AttemptCount < maxAttempts)
-            .OrderBy(x => x.LastAttemptAt)
-            .Take(Math.Max(1, batchSize))
-            .ToListAsync(ct);
+        => Store.ListRetryableFailuresAsync(maxAttempts, Math.Max(1, batchSize), ct);
 
     /// <summary>File đã đạt MaxRetryAttempts. Worker và Quét ngay đều không thử lại.</summary>
-    public async Task<List<GoogleDriveImportFailureModel>> GetExhaustedFailuresAsync(
+    public Task<List<GoogleDriveImportFailureModel>> GetExhaustedFailuresAsync(
         int maxAttempts, int batchSize, CancellationToken ct = default)
-        => await QueryActive()
-            .Where(x => x.AttemptCount >= maxAttempts)
-            .OrderByDescending(x => x.LastAttemptAt)
-            .Take(Math.Max(1, batchSize))
-            .ToListAsync(ct);
+        => Store.ListExhaustedFailuresAsync(maxAttempts, Math.Max(1, batchSize), ct);
 
-    public async Task<int> CountExhaustedFailuresAsync(int maxAttempts, CancellationToken ct = default)
-        => await QueryActive().CountAsync(x => x.AttemptCount >= maxAttempts, ct);
+    public Task<int> CountExhaustedFailuresAsync(int maxAttempts, CancellationToken ct = default)
+        => Store.CountExhaustedFailuresAsync(maxAttempts, ct);
 
-    public async Task<GoogleDriveImportFailureModel?> FindFailureAsync(
+    public Task<GoogleDriveImportFailureModel?> FindFailureAsync(
         string googleDriveFileId, CancellationToken ct = default)
-        => await QueryActive()
-            .FirstOrDefaultAsync(x => x.GoogleDriveFileId == googleDriveFileId, ct);
+        => Store.FindActiveFailureAsync(googleDriveFileId, ct);
 
     /// <summary>Tạo mới hoặc cộng dồn AttemptCount cho file đã lỗi từ trước, khoá theo GoogleDriveFileId.</summary>
     public async Task<GoogleDriveImportFailureModel> UpsertFailureAsync(
         string googleDriveFileId, string fileName, string mimeType, long sizeBytes,
         string? error, CancellationToken ct = default, string? driveParentId = null)
     {
-        var existing = await Context.Set<GoogleDriveImportFailureModel>()
-            .FirstOrDefaultAsync(x => x.GoogleDriveFileId == googleDriveFileId, ct);
+        var existing = await Store.FindFailureIncludingDeletedAsync(googleDriveFileId, ct);
 
         if (existing is null)
         {
@@ -146,19 +126,18 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
         if (!string.IsNullOrWhiteSpace(driveParentId))
             existing.DriveParentId = driveParentId;
         ApplyUpdateAudit(existing);
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return existing;
     }
 
     /// <summary>Xoá khỏi hàng đợi retry sau khi tải/nhập thành công.</summary>
     public async Task<bool> DeleteFailureAsync(string googleDriveFileId, CancellationToken ct = default)
     {
-        var existing = await Context.Set<GoogleDriveImportFailureModel>()
-            .FirstOrDefaultAsync(x => x.GoogleDriveFileId == googleDriveFileId, ct);
+        var existing = await Store.FindFailureIncludingDeletedAsync(googleDriveFileId, ct);
         if (existing is null) return false;
 
-        Context.Set<GoogleDriveImportFailureModel>().Remove(existing);
-        await Context.SaveChangesAsync(ct);
+        Store.RemoveFailure(existing);
+        await Store.SaveAsync(ct);
         return true;
     }
 
@@ -182,11 +161,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
 
     public async Task<HashSet<string>> GetKnownFolderIdsAsync(CancellationToken ct = default)
     {
-        var ids = await Context.Set<GoogleDriveKnownFolderModel>()
-            .AsNoTracking()
-            .Where(x => !x.IsDeleted)
-            .Select(x => x.FolderId)
-            .ToListAsync(ct);
+        var ids = await Store.ListKnownFolderIdsAsync(ct);
         return ids.ToHashSet(StringComparer.Ordinal);
     }
 
@@ -199,10 +174,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
         if (dedicatedId.HasValue)
             await BackfillLegacyKnownFolderMappingsAsync(dedicatedId.Value, ct);
 
-        var rows = await Context.Set<GoogleDriveKnownFolderModel>()
-            .AsNoTracking()
-            .Where(x => !x.IsDeleted && x.MediaFolderId != Guid.Empty)
-            .ToListAsync(ct);
+        var rows = await Store.ListMappedFoldersAsync(ct);
         return rows.ToDictionary(x => x.FolderId, StringComparer.Ordinal);
     }
 
@@ -222,8 +194,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
         var parent = string.IsNullOrWhiteSpace(driveParentId) ? null : driveParentId.Trim();
         var trimmedName = name?.Trim() ?? string.Empty;
 
-        var existing = await Context.Set<GoogleDriveKnownFolderModel>()
-            .FirstOrDefaultAsync(x => x.FolderId == id && !x.IsDeleted, ct);
+        var existing = await Store.FindActiveMappingAsync(id, ct);
         if (existing is not null)
         {
             // Dòng ánh xạ có thể "lệch" (trỏ MediaFolder đã bị soft-delete/không còn tồn tại)
@@ -231,8 +202,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
             var needsResync = existing.MediaFolderId == Guid.Empty;
             if (!needsResync && existing.MediaFolderId != mediaFolderId)
             {
-                var currentTargetAlive = await Context.Set<MediaFolderModel>()
-                    .AnyAsync(f => f.Id == existing.MediaFolderId && !f.IsDeleted, ct);
+                var currentTargetAlive = await Store.ActiveMediaFolderExistsAsync(existing.MediaFolderId, ct);
                 needsResync = !currentTargetAlive;
             }
 
@@ -243,8 +213,8 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
                 existing.DriveParentId = parent;
                 existing.Name = trimmedName;
                 existing.UpdatedAt = DateTime.UtcNow;
-                existing.UpdatedBy = UserContext.GetCurrentUserName();
-                await Context.SaveChangesAsync(ct);
+                existing.UpdatedBy = GetCurrentUserName();
+                await Store.SaveAsync(ct);
 
                 // Tự chữa cho dữ liệu đã lỡ tạo dưới MediaFolder cũ (đã xoá) trước khi phát
                 // hiện lệch — không để mồ côi vĩnh viễn, cùng tinh thần BackfillOrphan*Async.
@@ -263,11 +233,11 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
             Name = trimmedName,
             DiscoveredAt = DateTime.UtcNow,
             CreatedAt = DateTime.UtcNow,
-            CreatedBy = UserContext.GetCurrentUserName(),
+            CreatedBy = GetCurrentUserName(),
             IsDeleted = false,
         };
-        Context.Set<GoogleDriveKnownFolderModel>().Add(entity);
-        await Context.SaveChangesAsync(ct);
+        Store.AddMapping(entity);
+        await Store.SaveAsync(ct);
     }
 
     public async Task UpdateFolderMappingAsync(
@@ -276,15 +246,14 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
         string name,
         CancellationToken ct = default)
     {
-        var entity = await Context.Set<GoogleDriveKnownFolderModel>()
-            .FirstOrDefaultAsync(x => x.FolderId == driveFolderId && !x.IsDeleted, ct);
+        var entity = await Store.FindActiveMappingAsync(driveFolderId, ct);
         if (entity is null) return;
 
         entity.DriveParentId = string.IsNullOrWhiteSpace(driveParentId) ? null : driveParentId.Trim();
         entity.Name = name?.Trim() ?? string.Empty;
         entity.UpdatedAt = DateTime.UtcNow;
-        entity.UpdatedBy = UserContext.GetCurrentUserName();
-        await Context.SaveChangesAsync(ct);
+        entity.UpdatedBy = GetCurrentUserName();
+        await Store.SaveAsync(ct);
     }
 
     /// <summary>
@@ -299,8 +268,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     {
         var folderName = string.IsNullOrWhiteSpace(name) ? driveFolderId : name.Trim();
 
-        var existing = await Context.Set<GoogleDriveKnownFolderModel>()
-            .FirstOrDefaultAsync(x => x.FolderId == driveFolderId && !x.IsDeleted, ct);
+        var existing = await Store.FindActiveMappingAsync(driveFolderId, ct);
         if (existing is not null && existing.MediaFolderId != Guid.Empty)
             return existing;
 
@@ -312,10 +280,10 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
             ParentFolderId = parentMediaFolderId,
             SortOrder = 0,
             CreatedAt = DateTime.UtcNow,
-            CreatedBy = UserContext.GetCurrentUserName(),
+            CreatedBy = GetCurrentUserName(),
             IsDeleted = false,
         };
-        Context.Set<MediaFolderModel>().Add(mediaFolder);
+        Store.AddMediaFolder(mediaFolder);
 
         if (existing is not null)
         {
@@ -323,8 +291,8 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
             existing.DriveParentId = driveParentId;
             existing.Name = folderName;
             existing.UpdatedAt = DateTime.UtcNow;
-            existing.UpdatedBy = UserContext.GetCurrentUserName();
-            await Context.SaveChangesAsync(ct);
+            existing.UpdatedBy = GetCurrentUserName();
+            await Store.SaveAsync(ct);
             return existing;
         }
 
@@ -337,36 +305,34 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
             Name = folderName,
             DiscoveredAt = DateTime.UtcNow,
             CreatedAt = DateTime.UtcNow,
-            CreatedBy = UserContext.GetCurrentUserName(),
+            CreatedBy = GetCurrentUserName(),
             IsDeleted = false,
         };
-        Context.Set<GoogleDriveKnownFolderModel>().Add(mapping);
-        await Context.SaveChangesAsync(ct);
+        Store.AddMapping(mapping);
+        await Store.SaveAsync(ct);
         return mapping;
     }
 
     public async Task RenameMappedMediaFolderAsync(
         Guid mediaFolderId, string newName, CancellationToken ct = default)
     {
-        var folder = await Context.Set<MediaFolderModel>()
-            .FirstOrDefaultAsync(f => f.Id == mediaFolderId && !f.IsDeleted, ct);
+        var folder = await Store.FindActiveMediaFolderAsync(mediaFolderId, ct);
         if (folder is null) return;
         folder.Name = newName.Trim();
         folder.UpdatedAt = DateTime.UtcNow;
-        folder.UpdatedBy = UserContext.GetCurrentUserName();
-        await Context.SaveChangesAsync(ct);
+        folder.UpdatedBy = GetCurrentUserName();
+        await Store.SaveAsync(ct);
     }
 
     public async Task ReparentMappedMediaFolderAsync(
         Guid mediaFolderId, Guid newParentMediaFolderId, CancellationToken ct = default)
     {
-        var folder = await Context.Set<MediaFolderModel>()
-            .FirstOrDefaultAsync(f => f.Id == mediaFolderId && !f.IsDeleted, ct);
+        var folder = await Store.FindActiveMediaFolderAsync(mediaFolderId, ct);
         if (folder is null) return;
         folder.ParentFolderId = newParentMediaFolderId;
         folder.UpdatedAt = DateTime.UtcNow;
-        folder.UpdatedBy = UserContext.GetCurrentUserName();
-        await Context.SaveChangesAsync(ct);
+        folder.UpdatedBy = GetCurrentUserName();
+        await Store.SaveAsync(ct);
     }
 
     /// <summary>
@@ -379,9 +345,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     public async Task<List<string>> CascadeSoftDeleteFolderMappingAsync(
         string rootFolderId, CancellationToken ct = default)
     {
-        var allActive = await Context.Set<GoogleDriveKnownFolderModel>()
-            .Where(x => !x.IsDeleted)
-            .ToListAsync(ct);
+        var allActive = await Store.TrackActiveMappingsAsync(ct);
 
         var idsToDelete = new HashSet<string>(StringComparer.Ordinal);
         var stack = new Stack<string>();
@@ -396,7 +360,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
         }
 
         var now = DateTime.UtcNow;
-        var user = UserContext.GetCurrentUserName();
+        var user = GetCurrentUserName();
         var rows = allActive.Where(x => idsToDelete.Contains(x.FolderId)).ToList();
         foreach (var row in rows)
         {
@@ -406,7 +370,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
         }
 
         if (rows.Count > 0)
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
 
         return rows.Select(x => x.FolderId).ToList();
     }
@@ -423,22 +387,20 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     public async Task<Guid> GetOrCreateDedicatedFolderAsync(
         string rootDriveFolderId, CancellationToken ct = default)
     {
-        var state = await Context.Set<GoogleDriveSyncStateModel>()
-            .SingleAsync(x => x.Id == GoogleDriveSyncStateModel.SingletonId, ct);
+        var state = await Store.TrackSyncStateAsync(ct);
 
         Guid dedicatedId;
         if (state.DedicatedFolderId.HasValue)
         {
             var existingId = state.DedicatedFolderId.Value;
-            var stillThere = await Context.Set<MediaFolderModel>()
-                .AnyAsync(f => f.Id == existingId && !f.IsDeleted, ct);
+            var stillThere = await Store.ActiveMediaFolderExistsAsync(existingId, ct);
             if (stillThere)
             {
                 dedicatedId = existingId;
                 await BackfillOrphanGoogleDriveAssetsAsync(dedicatedId, ct);
                 await BackfillLegacyKnownFolderMappingsAsync(dedicatedId, ct);
                 await EnsureRootFolderKnownAsync(rootDriveFolderId, dedicatedId, ct);
-                await Context.SaveChangesAsync(ct);
+                await Store.SaveAsync(ct);
                 return dedicatedId;
             }
         }
@@ -451,10 +413,10 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
             ParentFolderId = null,
             SortOrder = 0,
             CreatedAt = DateTime.UtcNow,
-            CreatedBy = UserContext.GetCurrentUserName(),
+            CreatedBy = GetCurrentUserName(),
             IsDeleted = false,
         };
-        Context.Set<MediaFolderModel>().Add(folder);
+        Store.AddMediaFolder(folder);
 
         state.DedicatedFolderId = folder.Id;
         state.UpdatedAt = DateTime.UtcNow;
@@ -462,7 +424,7 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
 
         await BackfillOrphanGoogleDriveAssetsAsync(dedicatedId, ct);
         await BackfillLegacyKnownFolderMappingsAsync(dedicatedId, ct);
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
 
         await EnsureRootFolderKnownAsync(rootDriveFolderId, dedicatedId, ct);
         return dedicatedId;
@@ -471,19 +433,13 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     /// <summary>DedicatedFolderId đã lưu trên sync state (null nếu chưa get-or-create).</summary>
     public async Task<Guid?> GetDedicatedFolderIdAsync(CancellationToken ct = default)
     {
-        var state = await Context.Set<GoogleDriveSyncStateModel>()
-            .AsNoTracking()
-            .SingleAsync(x => x.Id == GoogleDriveSyncStateModel.SingletonId, ct);
+        var state = await Store.ReadSyncStateAsync(ct);
         return state.DedicatedFolderId;
     }
 
     private async Task BackfillOrphanGoogleDriveAssetsAsync(Guid dedicatedFolderId, CancellationToken ct)
     {
-        var orphans = await Context.Set<MediaAssetModel>()
-            .Where(a => !a.IsDeleted
-                && a.Source == MediaSource.GoogleDrive
-                && a.FolderId == null)
-            .ToListAsync(ct);
+        var orphans = await Store.TrackUnfiledDriveAssetsAsync(ct);
         foreach (var asset in orphans)
             asset.FolderId = dedicatedFolderId;
     }
@@ -499,20 +455,16 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     private async Task ReparentOrphansOfStaleDedicatedFolderAsync(
         Guid staleMediaFolderId, Guid currentDedicatedFolderId, CancellationToken ct)
     {
-        var orphanFolders = await Context.Set<MediaFolderModel>()
-            .Where(f => !f.IsDeleted && f.ParentFolderId == staleMediaFolderId)
-            .ToListAsync(ct);
+        var orphanFolders = await Store.TrackActiveChildFoldersAsync(staleMediaFolderId, ct);
         foreach (var folder in orphanFolders)
             folder.ParentFolderId = currentDedicatedFolderId;
 
-        var orphanAssets = await Context.Set<MediaAssetModel>()
-            .Where(a => !a.IsDeleted && a.FolderId == staleMediaFolderId)
-            .ToListAsync(ct);
+        var orphanAssets = await Store.TrackActiveAssetsInFolderAsync(staleMediaFolderId, ct);
         foreach (var asset in orphanAssets)
             asset.FolderId = currentDedicatedFolderId;
 
         if (orphanFolders.Count > 0 || orphanAssets.Count > 0)
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
     }
 
     /// <summary>
@@ -523,13 +475,11 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
     private async Task BackfillLegacyKnownFolderMappingsAsync(
         Guid dedicatedFolderId, CancellationToken ct)
     {
-        var legacy = await Context.Set<GoogleDriveKnownFolderModel>()
-            .Where(x => !x.IsDeleted && x.MediaFolderId == Guid.Empty)
-            .ToListAsync(ct);
+        var legacy = await Store.TrackLegacyMappingsAsync(ct);
         if (legacy.Count == 0) return;
 
         var now = DateTime.UtcNow;
-        var user = UserContext.GetCurrentUserName();
+        var user = GetCurrentUserName();
         foreach (var row in legacy)
         {
             row.MediaFolderId = dedicatedFolderId;
@@ -539,6 +489,6 @@ public class GoogleDriveRepository(IAppDbContext context, IUserContext userConte
             row.UpdatedBy = user;
         }
 
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
     }
 }

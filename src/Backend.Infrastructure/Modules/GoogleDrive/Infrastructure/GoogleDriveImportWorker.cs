@@ -1,6 +1,7 @@
+using Backend.Modules.GoogleDrive.Application;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.GoogleDrive;
+namespace Backend.Modules.GoogleDrive.Infrastructure;
 
 /// <summary>
 /// Vòng lặp hẹn giờ cho GDRIVE-01/GDRIVE-03 — logic một lượt quét (đọc trạng thái, retry, import)

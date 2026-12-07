@@ -1,18 +1,6 @@
-Backend.Modules.GoogleDrive.GoogleDriveApiClient | Client HTTP Drive ở Infrastructure chưa có segment Infrastructure tại B.
-Backend.Modules.GoogleDrive.GoogleDriveChangesPage | DTO trang thay đổi và cursor của client Drive ở Application chưa có segment Application tại B.
-Backend.Modules.GoogleDrive.GoogleDriveFileInfo | DTO file dùng khi nhập media từ Drive chưa có segment Application tại B.
-Backend.Modules.GoogleDrive.GoogleDriveFolderInfo | DTO metadata thư mục Drive chưa có segment Application tại B.
-Backend.Modules.GoogleDrive.GoogleDriveFolderTree | DTO danh sách thư mục của lần quét cây Drive chưa có segment Application tại B.
 Backend.Modules.GoogleDrive.GoogleDriveImportFailureModel | Entity lưu lần thử nhập lỗi theo GoogleDriveFileId và lỗi cuối để tra cứu sau khi hết lượt retry.
-Backend.Modules.GoogleDrive.GoogleDriveImportWorker | Worker nhập Drive ở Infrastructure vẫn dùng namespace gốc của module tại B.
 Backend.Modules.GoogleDrive.GoogleDriveKnownFolderModel | Entity ánh xạ ID thư mục Drive sang MediaFolder để đồng bộ đúng nhánh và tránh tạo trùng.
-Backend.Modules.GoogleDrive.GoogleDriveOptions | Cấu hình pipeline nhập Drive ở Application vẫn dùng namespace gốc của module tại B.
-Backend.Modules.GoogleDrive.GoogleDriveRepository | Repository đọc ghi trạng thái và dữ liệu nhập Drive chưa có segment Application tại B.
-Backend.Modules.GoogleDrive.GoogleDriveSyncResult | DTO kết quả một nhịp đồng bộ Drive chưa có segment Application tại B.
-Backend.Modules.GoogleDrive.GoogleDriveSyncService | Use case điều phối nhập và đồng bộ Drive chưa có segment Application tại B.
-Backend.Modules.GoogleDrive.GoogleDriveSyncService+ListedImport | Kiểu kết quả nội bộ dùng namespace của GoogleDriveSyncService tại B.
 Backend.Modules.GoogleDrive.GoogleDriveSyncStateModel | Entity singleton lưu cursor changes.list, thư mục chuyên dụng và các mốc đồng bộ để tiếp tục từ trạng thái đã lưu.
-Backend.Modules.GoogleDrive.IGoogleDriveClient | Port gọi Drive của use case đồng bộ chưa có segment Application tại B.
 Backend.Modules.MediaAsset.BulkMediaAnalysisResult | DTO kết quả phân tích media hàng loạt chưa có segment Application tại B.
 Backend.Modules.MediaAsset.CreateMediaAssetRequest | DTO tạo asset chưa có segment Application tại B.
 Backend.Modules.MediaAsset.CreatePostMediaRequest | DTO tạo liên kết bài viết với media chưa có segment Application tại B.

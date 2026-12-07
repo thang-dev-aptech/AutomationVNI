@@ -17,7 +17,6 @@ Backend.Modules.GenerationJob.AiImageFolderBackfillService
 Backend.Modules.GenerationJob.AiImageFolderService
 Backend.Modules.GenerationJob.GenerationJobPipelineService
 Backend.Modules.GenerationJob.GenerationJobRepository
-Backend.Modules.GoogleDrive.GoogleDriveRepository
 Backend.Modules.Inbox.InboxSuggestService
 Backend.Modules.MediaAsset.MediaAssetRepository
 Backend.Modules.MediaAsset.MediaIntelligenceService

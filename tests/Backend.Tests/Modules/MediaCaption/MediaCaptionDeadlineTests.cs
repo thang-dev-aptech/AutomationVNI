@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using System.Data.Common;
 using Backend.Data;
@@ -93,7 +94,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
             db,
             new InMemoryImageStorage(),
             CaptionAiOptions.Create(),
-            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db))
+            NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter())
         {
             Timeouts = timeouts
         };
@@ -141,7 +142,7 @@ public sealed class MediaCaptionDeadlineTests : IAsyncLifetime
         var timeouts = MediaAiTimeouts.Default with { CaptionSave = TimeSpan.FromMilliseconds(200) };
         await using var db = new AppDbContext(_dbOptions);
         var intelligence = new MediaIntelligenceService(new HttpClient(handler), db, new InMemoryImageStorage(),
-            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db)) { Timeouts = timeouts };
+            CaptionAiOptions.Create(), NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter()) { Timeouts = timeouts };
 
         var ex = await Assert.ThrowsAsync<TimeoutException>(
             () => intelligence.GenerateCaptionAsync(assetId).WaitAsync(TimeSpan.FromSeconds(10)));

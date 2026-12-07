@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -71,6 +72,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
+                    services.AddGoogleDriveAdapters();
                     services.AddScoped<MediaFolderRepository>();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();

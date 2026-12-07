@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -33,7 +34,9 @@ public class MediaAssetFilterSocialChannelTests : IDisposable
         var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _repo = new MediaAssetRepository(_db, new TestUserContext(), new NoopFileStorageService(), new CaptionQueueAdapter(_db));
+        var user = new TestUserContext();
+        var folders = new MediaFolderRepository(_db, user, new EfDedicatedMediaFolderLookup(_db));
+        _repo = new MediaAssetRepository(_db, user, folders, new NoopFileStorageService(), new CaptionQueueAdapter(_db));
     }
 
     public void Dispose()

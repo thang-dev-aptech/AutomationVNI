@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.MediaCaption.Infrastructure;
 using System.Net;
 using System.Net.Http.Headers;
@@ -114,6 +115,7 @@ public sealed class MediaCaptionTimeoutPipelineTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
+                    services.AddGoogleDriveAdapters();
                     services.AddScoped<MediaFolderRepository>();
                     services.AddMediaCaptionStore();
                     services.AddScoped<MediaAssetRepository>();

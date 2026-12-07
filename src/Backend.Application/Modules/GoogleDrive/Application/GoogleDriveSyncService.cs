@@ -3,7 +3,7 @@ using Backend.Modules.MediaFolder;
 using Backend.Shared;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.GoogleDrive;
+namespace Backend.Modules.GoogleDrive.Application;
 
 /// <summary>Kết quả một lượt RunTickAsync — dùng cho cả worker định kỳ lẫn endpoint scan-now thủ công.</summary>
 public record GoogleDriveSyncResult(bool Enabled, bool Configured, string? ConfigIssue, int ImportedCount);
@@ -196,7 +196,7 @@ public class GoogleDriveSyncService(
                         ? []
                         : [failure.DriveParentId],
                     map) ?? dedicatedFolderId;
-                await mediaAssets.CreateFromGoogleDriveAsync(data, file, targetFolderId, ct);
+                await mediaAssets.CreateFromGoogleDriveAsync(data, file.ToAssetImport(), targetFolderId, ct);
                 await repository.DeleteFailureAsync(failure.GoogleDriveFileId, ct);
                 importedCount++;
             }
@@ -484,7 +484,7 @@ public class GoogleDriveSyncService(
             try
             {
                 var data = await client.DownloadFileAsync(file.FileId, ct);
-                await mediaAssets.CreateFromGoogleDriveAsync(data, file, targetFolderId.Value, ct);
+                await mediaAssets.CreateFromGoogleDriveAsync(data, file.ToAssetImport(), targetFolderId.Value, ct);
                 await repository.DeleteFailureAsync(file.FileId, ct);
                 importedCount++;
             }

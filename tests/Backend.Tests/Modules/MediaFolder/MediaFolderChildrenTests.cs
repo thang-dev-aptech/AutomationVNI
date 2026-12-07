@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Security.Claims;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -35,7 +36,7 @@ public class MediaFolderChildrenTests : IDisposable
         _db = new AppDbContext(options);
 
         _userContext = new TestUserContext();
-        _repo = new MediaFolderRepository(_db, _userContext);
+        _repo = new MediaFolderRepository(_db, _userContext, new EfDedicatedMediaFolderLookup(_db));
         _controller = new MediaFolderController(_repo);
 
         SeedChannels();

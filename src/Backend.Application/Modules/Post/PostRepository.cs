@@ -19,13 +19,6 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
     private readonly MediaFolderRepository _mediaFolders;
     private readonly ChannelGroupRepository _channelGroups;
 
-    public PostRepository(IAppDbContext context, IUserContext userContext)
-        : this(
-            context,
-            userContext,
-            new MediaFolderRepository(context, userContext),
-            new ChannelGroupRepository(context, userContext)) { }
-
     public PostRepository(
         IAppDbContext context,
         IUserContext userContext,

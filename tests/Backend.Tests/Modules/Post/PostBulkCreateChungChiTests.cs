@@ -1,3 +1,4 @@
+using Backend.Modules.GoogleDrive.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.MediaAsset;
@@ -27,7 +28,9 @@ public class PostBulkCreateChungChiTests : IDisposable
         var options = _database.Options;
 
         _db = new AppDbContext(options);
-        _repo = new PostRepository(_db, new TestUserContext());
+        var user = new TestUserContext();
+        var folders = new MediaFolderRepository(_db, user, new EfDedicatedMediaFolderLookup(_db));
+        _repo = new PostRepository(_db, user, folders);
     }
 
     public void Dispose()

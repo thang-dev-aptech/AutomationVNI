@@ -56,10 +56,6 @@ public static class ModuleCycleRules
         "ContentCrawl→PublishLog→Post→GenerationJob→ContentCrawl",
         "GenerationJob→Post→GenerationJob",
         "GenerationJob→Post→PublishLog→GenerationJob",
-        "GoogleDrive→MediaAsset→GoogleDrive",
-        "GoogleDrive→MediaAsset→MediaFolder→GoogleDrive",
-        "GoogleDrive→MediaFolder→GoogleDrive",
-        "GoogleDrive→MediaFolder→MediaAsset→GoogleDrive",
         "MediaAsset→MediaFolder→MediaAsset",
         "Post→PublishLog→Post",
     });
