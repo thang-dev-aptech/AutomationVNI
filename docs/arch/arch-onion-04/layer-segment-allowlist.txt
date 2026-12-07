@@ -1,0 +1,140 @@
+Backend.Modules.Crm.Assignment.CrmAutoAssignService | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Assignment.CrmAutoAssignSettingsModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Assignment.CrmAutoAssignSettingsResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Assignment.UpdateCrmAutoAssignSettingsRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Audit.CrmAuditLogResponse | chưa chuyển — gỡ ở t2
+Backend.Modules.Crm.Audit.CrmAuditService | chưa chuyển — gỡ ở t2
+Backend.Modules.Crm.CrmPersistenceRegistration | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.AttachCustomerTagRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.ConfirmPhoneRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CreateCrmCustomerNoteRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CreateCrmCustomerRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCsvCommitResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCsvPreviewResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCsvPreviewRow | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerActionLogModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmCustomerBackfillResult | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerCareService | chưa chuyển — gỡ ở t6
+Backend.Modules.Crm.Customers.CrmCustomerDetailResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerFilterRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerIdentityModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmCustomerIdentityResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerListItemResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerMergeRecordModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmCustomerMergeResult | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmCustomerNoteModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmCustomerNoteResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerPhoneSuggestionModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmCustomerPhoneSuggestionResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmCustomerReminderModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmCustomerService | chưa chuyển — gỡ ở t5
+Backend.Modules.Crm.Customers.CrmCustomerService+MergeSnapshot | chưa chuyển — gỡ ở t5
+Backend.Modules.Crm.Customers.CrmCustomerTagLinkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmIdentitySource | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Customers.CrmMergeSuggestionResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.CrmTimelineItemResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.MergeCustomersRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.UpdateCrmCustomerNoteRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.UpdateCrmCustomerRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Customers.VietnamesePhoneNormalizer | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Inbox.CrmInboxChannelActivityResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxCommentDetailResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxConversationStatsResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxCustomerIdentityResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxCustomerPanelResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxFilterRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxItemKind | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxLinkedCustomerResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxListItemResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxMediaItemResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxMessageDetailResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxParticipantResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxService | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.CrmInboxSourceResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.DefaultInboxSourceRegistry | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.IInboxSourceRegistry | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Inbox.InboxSource | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Integration.CrmCommentAuthorLinkAdapter | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Integration.CrmConversationAssignmentAdapter | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Integration.CrmConversationCustomerLinkAdapter | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.MockMessaging.CrmMockIncoming | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.MockMessaging.CrmMockIncomingService | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.MockMessaging.CrmMockMessagingOptions | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.MockMessaging.CrmMockMessagingService | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.MockMessaging.CrmMockMessagingWorker | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.MockMessaging.CrmMockModePolicy | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.MockMessaging.MockMessagingGateway | chưa chuyển — gỡ ở t7
+Backend.Modules.Crm.Opportunities.AssignCrmOpportunityRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CreateCrmOpportunityRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CreateCrmOpportunityStageRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityDetailResponse | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityFilterRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityFromConversationRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityListItemResponse | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Opportunities.CrmOpportunityPipelinePageRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityPipelineRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityPipelineResponse | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityPipelineStageColumn | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunitySource | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Opportunities.CrmOpportunityStageIds | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Opportunities.CrmOpportunityStageKind | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Opportunities.CrmOpportunityStageModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Opportunities.CrmOpportunityStageResponse | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityStageService | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityStatsResponse | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.CrmOpportunityStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Opportunities.CrmOpportunityWatcherModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Opportunities.Infrastructure.CrmOpportunityLinks | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.MoveCrmOpportunityStageRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.ReorderCrmOpportunityStagesRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.UpdateCrmOpportunityRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.UpdateCrmOpportunityStageRequest | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.QuickReplies.Application.CrmQuickReply | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Reminders.CreateCrmReminderRequest | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Reminders.CrmReminderBucketsResponse | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Reminders.CrmReminderResponse | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Reminders.CrmReminderService | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Reminders.CrmReminderWorker | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Reminders.CrmReminderWorkerOptions | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Reminders.UpdateCrmReminderRequest | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.ScheduledMessages.CreateCrmScheduledMessageRequest | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageResponse | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorker | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorkerOptions | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.ScheduledMessages.UpdateCrmScheduledMessageRequest | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Tags.CreateCrmTagRequest | chưa chuyển — gỡ ở t2
+Backend.Modules.Crm.Tags.CrmTagLinkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Tags.CrmTagModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Tags.CrmTagResponse | chưa chuyển — gỡ ở t2
+Backend.Modules.Crm.Tags.CrmTagService | chưa chuyển — gỡ ở t2
+Backend.Modules.Crm.Tags.CrmTagTargetRequest | chưa chuyển — gỡ ở t2
+Backend.Modules.Crm.Tags.CrmTagTargetType | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Tags.UpdateCrmTagRequest | chưa chuyển — gỡ ở t2
+Backend.Modules.PageMessage.AssignMessageRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.IPageMessageIngestor | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.MessageActionLogModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.PageMessage.MessageActionType | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.PageMessage.MessageInboxStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.PageMessage.MessageInboxSummaryResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.MessageNoteRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.MessageWorkerOptions | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.PageConversationFilterRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.PageConversationModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.PageMessage.PageConversationResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.PageMessageModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.PageMessage.PageMessageReconcileWorker | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.PageMessageResponse | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.PageMessageService | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.PageMessagingInfrastructureRegistration | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.PageMessagingRegistration | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.ReplyWindowClosedException | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.SendPageMessageRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.SendPageMessageResult | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.SetMessageStatusRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.SyncPageMessagesRequest | chưa chuyển — gỡ ở t7
+Backend.Modules.PageMessage.SyncPageMessagesResult | chưa chuyển — gỡ ở t7

@@ -1,0 +1,8 @@
+Backend.Modules.Crm.Audit.CrmAuditService | chưa chuyển — gỡ ở t2
+Backend.Modules.Crm.Customers.CrmCustomerService | chưa chuyển — gỡ ở t5
+Backend.Modules.Crm.Opportunities.CrmOpportunityStageService | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Opportunities.Infrastructure.CrmOpportunityLinks | chưa chuyển — gỡ ở t4
+Backend.Modules.Crm.Reminders.CrmReminderService | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService | chưa chuyển — gỡ ở t3
+Backend.Modules.Crm.Tags.CrmTagService | chưa chuyển — gỡ ở t2
+Backend.Modules.PageMessage.PageMessageService | chưa chuyển — gỡ ở t7

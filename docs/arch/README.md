@@ -26,6 +26,12 @@ python3 tests/tools/compare-trx.py --baseline docs/arch/arch-onion-03/baseline.t
 
 Sau pha 03, đồ thị module còn 89 cạnh và `ModuleCycleRules.Baseline` còn 23 chu trình (bỏ `PageMessage→Crm`, `SocialComment→Crm` và ba chu trình đi qua hai cạnh đó).
 
+### Pha 04
+
+`ArchOnion04LayerTests` kiểm hai luật cho CRM và PageMessage. Các type trong `Backend.Application` đi qua port thay cho `IAppDbContext`, `AppDbContext`, EF Core và ASP.NET Core. Namespace trong bốn assembly production phải khớp segment tầng (`Application`, `Infrastructure`, `Domain` cho Core, `Api` nếu API có segment tầng). Entity/model Core chưa có `Domain` được ghi theo từng type trong allowlist.
+
+Hai allowlist [truy cập dữ liệu](arch-onion-04/application-data-access-allowlist.txt) và [segment tầng](arch-onion-04/layer-segment-allowlist.txt) chốt hiện trạng tại baseline `9d96cb8`. Mỗi dòng có tên type đầy đủ và lý do, sắp xếp theo tên với thứ tự ordinal, mỗi type chỉ xuất hiện một lần trong từng file. Test báo `Unexpected` cho vi phạm mới và `Missing` cho mục hết hiệu lực. Khi bỏ một vi phạm, xóa đúng mục tương ứng trong cùng thay đổi để allowlist thu nhỏ dần.
+
 ## Tổ chức module
 
 Ví dụ cấu trúc namespace khi chuyển một module:
