@@ -5,7 +5,9 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Api;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.SocialConnection.Api;
 using Backend.Shared.Repositories;
 using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
@@ -73,7 +75,8 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
-                    services.AddScoped<SocialChannelRepository>();
+                    services.AddSocialChannels();
+                    services.AddSocialConnections();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
                     services.AddAuthorization();

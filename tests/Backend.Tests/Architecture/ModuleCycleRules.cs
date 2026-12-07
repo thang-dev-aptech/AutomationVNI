@@ -65,7 +65,6 @@ public static class ModuleCycleRules
         "MediaAsset→MediaCaption→MediaFolder→MediaAsset",
         "MediaAsset→MediaFolder→MediaAsset",
         "Post→PublishLog→Post",
-        "SocialChannel→SocialConnection→SocialChannel",
     });
 
     public static CycleDiff Compare(IEnumerable<string> actual, IEnumerable<string> baseline)

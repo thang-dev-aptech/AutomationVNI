@@ -90,7 +90,6 @@ public sealed class ModuleBoundaryTests
         "PublishLog→MediaAsset",
         "PublishLog→Post",
         "PublishLog→SocialChannel",
-        "SocialChannel→SocialConnection",
         "SocialComment→PageMessage",
         "SocialComment→Post",
         "SocialComment→SocialChannel",

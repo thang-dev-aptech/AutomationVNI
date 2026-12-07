@@ -1,9 +1,10 @@
 using Backend.Data;
+using Backend.Shared.Repositories.Application;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Shared.Repositories;
 
-public class GenericRepository<TEntity> : IGenericRepository<TEntity>
+public class GenericRepository<TEntity> : IGenericRepository<TEntity>, IControllerRepository<TEntity>
     where TEntity : BaseEntity
 {
     protected readonly IAppDbContext Context;

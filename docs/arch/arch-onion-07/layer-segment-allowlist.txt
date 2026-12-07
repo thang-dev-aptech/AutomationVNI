@@ -101,17 +101,9 @@ Backend.Modules.MediaFolder.MediaFolderSearchResultItem | DTO một kết quả 
 Backend.Modules.MediaFolder.SearchMediaFoldersGlobalRequest | DTO tìm thư mục toàn cục chưa có segment Application tại B.
 Backend.Modules.MediaFolder.SearchMediaFoldersRequest | DTO tìm thư mục theo phạm vi chưa có segment Application tại B.
 Backend.Modules.MediaFolder.UpdateMediaFolderRequest | DTO cập nhật thư mục chưa có segment Application tại B.
-Backend.Modules.SocialChannel.CreateSocialChannelRequest | DTO tạo kênh chưa có segment Application tại B.
 Backend.Modules.SocialChannel.Enums.SocialChannelType | Enum lưu loại kênh, phân biệt Page, Group và các loại tài khoản trong SocialChannelModel.
 Backend.Modules.SocialChannel.Enums.SocialPlatform | Enum lưu nền tảng đích của SocialChannelModel để định tuyến thao tác theo mạng xã hội.
 Backend.Modules.SocialChannel.Enums.SocialProvider | Enum lưu nhà cung cấp OAuth của SocialConnectionModel qua chiều phụ thuộc SocialConnection → SocialChannel đã duyệt.
 Backend.Modules.SocialChannel.PageOrdering | Helper sắp xếp và phân trang bằng SQL chưa có segment Application tại B.
-Backend.Modules.SocialChannel.SocialChannelFilterRequest | DTO lọc và phân trang kênh chưa có segment Application tại B.
 Backend.Modules.SocialChannel.SocialChannelModel | Entity kênh lưu ID phía nền tảng, thông tin xác thực và liên kết tùy chọn tới kết nối.
-Backend.Modules.SocialChannel.SocialChannelRepository | Repository quản lý dữ liệu kênh chưa có segment Application tại B.
-Backend.Modules.SocialChannel.SocialChannelResponse | DTO trả thông tin kênh chưa có segment Application tại B.
-Backend.Modules.SocialChannel.UpdateSocialChannelRequest | DTO cập nhật kênh chưa có segment Application tại B.
-Backend.Modules.SocialConnection.SocialConnectionFilterRequest | DTO lọc các kết nối chưa có segment Application tại B.
 Backend.Modules.SocialConnection.SocialConnectionModel | Entity ghi nhận tài khoản OAuth đã kết nối, phạm vi cấp quyền và trạng thái đồng bộ.
-Backend.Modules.SocialConnection.SocialConnectionRepository | Repository quản lý kết nối chưa có segment Application tại B.
-Backend.Modules.SocialConnection.SocialConnectionResponse | DTO trả kết nối và các kênh liên quan chưa có segment Application tại B.

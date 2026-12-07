@@ -1,16 +1,16 @@
-using Backend.Data;
 using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Application;
 using Backend.Modules.SocialChannel.Enums;
-using Backend.Shared;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
+using Backend.Shared.Repositories.Application;
 
-namespace Backend.Modules.SocialConnection;
+namespace Backend.Modules.SocialConnection.Application;
 
 public class SocialConnectionRepository(
-    IAppDbContext context,
+    ISocialConnectionStore store,
     IUserContext userContext,
-    SocialChannelRepository socialChannelRepository) : GenericRepository<SocialConnectionModel>(context, userContext)
+    SocialChannelRepository socialChannelRepository)
+    : StoredEntityRepository<SocialConnectionModel, ISocialConnectionStore>(store, userContext)
 {
     public async Task<SocialConnectionModel> UpsertFromMetaAsync(
         string externalUserId,
@@ -43,11 +43,7 @@ public class SocialConnectionRepository(
 
         // Prefer active row; otherwise revive the latest soft-deleted connection for this provider+user
         // so reconnect reuses one SocialConnectionId instead of orphaning old channels.
-        var existing = await Context.Set<SocialConnectionModel>()
-            .Where(x => x.Provider == provider && x.ExternalUserId == normalizedId)
-            .OrderBy(x => x.IsDeleted)
-            .ThenByDescending(x => x.LastSyncedAt ?? x.ConnectedAt)
-            .FirstOrDefaultAsync(ct);
+        var existing = await Store.FindForUpsertAsync(provider, normalizedId, ct);
 
         if (existing is not null)
         {
@@ -63,7 +59,7 @@ public class SocialConnectionRepository(
             existing.DeletedBy = null;
             existing.UpdatedAt = now;
             existing.UpdatedBy = actor;
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
             return existing;
         }
 
@@ -84,8 +80,8 @@ public class SocialConnectionRepository(
         if (entity.Id == Guid.Empty)
             entity.Id = Guid.NewGuid();
 
-        DbSet.Add(entity);
-        await Context.SaveChangesAsync(ct);
+        Store.Add(entity);
+        await Store.SaveAsync(ct);
         return entity;
     }
 
@@ -93,19 +89,9 @@ public class SocialConnectionRepository(
     {
         await socialChannelRepository.CleanupStaleChannelsAsync(ct);
 
-        var connections = await QueryActive()
-            .Where(c => c.IsActive)
-            .OrderByDescending(x => x.LastSyncedAt ?? x.ConnectedAt)
-            .ToListAsync(ct);
-
+        var connections = await Store.ListActiveAsync(ct);
         var connectionIds = connections.Select(c => c.Id).ToList();
-        var channels = await Context.Set<SocialChannelModel>()
-            .Where(x => !x.IsDeleted
-                && x.IsActive
-                && x.SocialConnectionId != null
-                && connectionIds.Contains(x.SocialConnectionId.Value))
-            .OrderByVniFirst()
-            .ToListAsync(ct);
+        var channels = await Store.ListActiveChannelsAsync(connectionIds, ct);
 
         return connections.Select(c =>
         {
@@ -125,14 +111,13 @@ public class SocialConnectionRepository(
         CancellationToken ct = default)
     {
         var normalizedId = externalUserId.Trim();
-        var entity = await QueryActive()
-            .FirstOrDefaultAsync(x => x.Provider == provider && x.ExternalUserId == normalizedId, ct);
+        var entity = await Store.FindNotDeletedByExternalIdAsync(provider, normalizedId, ct);
         if (entity is null) return false;
 
         entity.IsActive = false;
         ApplySoftDeleteAudit(entity);
         entity.DeletedBy = auditUser;
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
 
         await socialChannelRepository.SoftDeleteByConnectionAsync(entity.Id, auditUser, ct);
         await socialChannelRepository.CleanupStaleChannelsAsync(ct);
@@ -146,7 +131,7 @@ public class SocialConnectionRepository(
 
         entity.IsActive = false;
         ApplySoftDeleteAudit(entity);
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
 
         await socialChannelRepository.SoftDeleteByConnectionAsync(
             id,

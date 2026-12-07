@@ -1,8 +1,7 @@
-using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 
-namespace Backend.Modules.SocialChannel;
+namespace Backend.Modules.SocialChannel.Application;
 
 public class CreateSocialChannelRequest
 {

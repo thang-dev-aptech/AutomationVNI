@@ -1,17 +1,16 @@
-using Backend.Data;
 using Backend.Modules.SocialChannel.Enums;
-using Backend.Modules.SocialConnection;
 using Backend.Shared;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
+using Backend.Shared.Repositories.Application;
 
-namespace Backend.Modules.SocialChannel;
+namespace Backend.Modules.SocialChannel.Application;
 
-public class SocialChannelRepository : GenericRepository<SocialChannelModel>
+public class SocialChannelRepository(
+    ISocialChannelStore store,
+    IChannelConnectionDirectory connections,
+    IUserContext userContext)
+    : StoredEntityRepository<SocialChannelModel, ISocialChannelStore>(store, userContext)
 {
-    public SocialChannelRepository(IAppDbContext context, IUserContext userContext)
-        : base(context, userContext) { }
-
     /// <summary>
     /// Kênh dùng được để chọn đăng bài: đang active, chưa xóa, và thuộc connection Meta còn sống
     /// (hoặc kênh thủ công không gắn connection). Page của tài khoản đã disconnect không còn hiện.
@@ -20,17 +19,8 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
     {
         await CleanupStaleChannelsAsync(cancellationToken);
 
-        var liveConnectionIds = await Context.Set<SocialConnectionModel>()
-            .Where(c => !c.IsDeleted && c.IsActive)
-            .Select(c => c.Id)
-            .ToListAsync(cancellationToken);
-
-        return await QueryActive()
-            .Where(x => x.IsActive)
-            .Where(x => x.SocialConnectionId == null
-                        || liveConnectionIds.Contains(x.SocialConnectionId.Value))
-            .OrderByVniFirst()
-            .ToListAsync(cancellationToken);
+        var liveConnectionIds = await connections.ListLiveIdsAsync(cancellationToken);
+        return await Store.ListAvailableAsync(liveConnectionIds, cancellationToken);
     }
 
     public async Task<PagedResult<SocialChannelResponse>> FilterAsync(
@@ -38,32 +28,8 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
     {
         await CleanupStaleChannelsAsync(ct);
 
-        var query = QueryActive().Where(x => x.IsActive);
-
-        var liveConnectionIds = await Context.Set<SocialConnectionModel>()
-            .Where(c => !c.IsDeleted && c.IsActive)
-            .Select(c => c.Id)
-            .ToListAsync(ct);
-
-        query = query.Where(x => x.SocialConnectionId == null
-                                 || liveConnectionIds.Contains(x.SocialConnectionId.Value));
-
-        if (!string.IsNullOrWhiteSpace(request.Keyword))
-        {
-            var kw = request.Keyword.Trim();
-            query = query.Where(x => x.PageName.Contains(kw) || x.ExternalPageId.Contains(kw));
-        }
-
-        if (request.Platform.HasValue)
-            query = query.Where(x => x.Platform == request.Platform.Value);
-
-        if (request.ChannelType.HasValue)
-            query = query.Where(x => x.ChannelType == request.ChannelType.Value);
-
-        if (request.SocialConnectionId.HasValue)
-            query = query.Where(x => x.SocialConnectionId == request.SocialConnectionId.Value);
-
-        var paged = await query.OrderByVniFirst().PaginateOrderedAsync(request.Index, request.Size, ct);
+        var liveConnectionIds = await connections.ListLiveIdsAsync(ct);
+        var paged = await Store.FilterAvailableAsync(liveConnectionIds, request, ct);
         return new PagedResult<SocialChannelResponse>
         {
             Items = paged.Items.Select(ToResponse).ToList(),
@@ -73,7 +39,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
         };
     }
 
-    public async Task<SocialChannelModel> CreateAsync(
+    public Task<SocialChannelModel> CreateAsync(
         CreateSocialChannelRequest request, CancellationToken ct = default)
     {
         var channelType = request.ChannelType;
@@ -100,7 +66,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
             IsActive = true
         };
 
-        return await base.CreateAsync(entity, ct);
+        return base.CreateAsync(entity, ct);
     }
 
     public async Task<SocialChannelModel?> UpdateAsync(
@@ -116,7 +82,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
         if (request.IsActive.HasValue) entity.IsActive = request.IsActive.Value;
 
         ApplyUpdateAudit(entity);
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return entity;
     }
 
@@ -140,11 +106,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
 
         // Include soft-deleted rows so a previously pruned page can be revived on re-sync
         // instead of creating a duplicate.
-        var existing = await Context.Set<SocialChannelModel>()
-            .FirstOrDefaultAsync(
-                x => x.Platform == platform
-                    && x.ExternalPageId == normalizedId,
-                ct);
+        var existing = await Store.FindByExternalIdAsync(platform, normalizedId, ct);
 
         if (existing is not null)
         {
@@ -163,7 +125,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
                 existing.RefreshToken = refreshToken;
             existing.UpdatedAt = DateTime.UtcNow;
             existing.UpdatedBy = actor;
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
             return existing;
         }
 
@@ -186,8 +148,8 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
         if (entity.Id == Guid.Empty)
             entity.Id = Guid.NewGuid();
 
-        DbSet.Add(entity);
-        await Context.SaveChangesAsync(ct);
+        Store.Add(entity);
+        await Store.SaveAsync(ct);
         return entity;
     }
 
@@ -206,9 +168,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
             .Select(k => (k.Platform, ExternalPageId: k.ExternalPageId.Trim()))
             .ToHashSet();
 
-        var existing = await Context.Set<SocialChannelModel>()
-            .Where(x => !x.IsDeleted && x.SocialConnectionId == socialConnectionId)
-            .ToListAsync(ct);
+        var existing = await Store.ListNotDeletedByConnectionAsync(socialConnectionId, ct);
 
         var removed = 0;
         var now = DateTime.UtcNow;
@@ -222,7 +182,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
         }
 
         if (removed > 0)
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
 
         return removed;
     }
@@ -237,9 +197,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
             : auditUser.Trim();
 
         // Include inactive-but-not-deleted rows left by older disconnect logic.
-        var channels = await Context.Set<SocialChannelModel>()
-            .Where(x => !x.IsDeleted && x.SocialConnectionId == socialConnectionId)
-            .ToListAsync(ct);
+        var channels = await Store.ListNotDeletedByConnectionAsync(socialConnectionId, ct);
 
         if (channels.Count == 0) return;
 
@@ -247,7 +205,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
         foreach (var ch in channels)
             MarkChannelRemoved(ch, actor, now);
 
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
     }
 
     /// <summary>
@@ -256,16 +214,8 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
     /// </summary>
     public async Task<int> CleanupStaleChannelsAsync(CancellationToken ct = default)
     {
-        var deadConnectionIds = await Context.Set<SocialConnectionModel>()
-            .Where(c => c.IsDeleted || !c.IsActive)
-            .Select(c => c.Id)
-            .ToListAsync(ct);
-
-        var stale = await Context.Set<SocialChannelModel>()
-            .Where(x => !x.IsDeleted && (
-                !x.IsActive
-                || (x.SocialConnectionId != null && deadConnectionIds.Contains(x.SocialConnectionId.Value))))
-            .ToListAsync(ct);
+        var deadConnectionIds = await connections.ListDeadIdsAsync(ct);
+        var stale = await Store.ListStaleAsync(deadConnectionIds, ct);
 
         if (stale.Count == 0) return 0;
 
@@ -274,7 +224,7 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
         foreach (var ch in stale)
             MarkChannelRemoved(ch, actor, now);
 
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return stale.Count;
     }
 
@@ -291,13 +241,8 @@ public class SocialChannelRepository : GenericRepository<SocialChannelModel>
         ch.UpdatedBy = actor;
     }
 
-    public async Task<List<SocialChannelModel>> GetOrphansAsync(CancellationToken ct = default)
-    {
-        return await QueryActive()
-            .Where(x => x.IsActive && x.SocialConnectionId == null)
-            .OrderByDescending(x => x.CreatedAt)
-            .ToListAsync(ct);
-    }
+    public Task<List<SocialChannelModel>> GetOrphansAsync(CancellationToken ct = default)
+        => Store.ListOrphansAsync(ct);
 
     public static SocialChannelResponse ToResponse(SocialChannelModel e) => new()
     {

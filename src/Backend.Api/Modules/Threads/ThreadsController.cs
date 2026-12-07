@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Backend.Modules.SocialChannel.Enums;
-using Backend.Modules.SocialConnection;
+using Backend.Modules.SocialConnection.Application;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Backend.Shared.Threads;
