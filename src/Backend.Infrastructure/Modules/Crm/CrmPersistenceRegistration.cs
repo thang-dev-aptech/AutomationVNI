@@ -11,6 +11,8 @@ using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Infrastructure;
 using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Modules.Crm.QuickReplies.Infrastructure;
+using Backend.Modules.Crm.Reminders.Application;
+using Backend.Modules.Crm.Reminders.Infrastructure;
 using Backend.Modules.Crm.ScheduledMessages.Application;
 using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 using Backend.Modules.Crm.Tags.Application;
@@ -44,6 +46,9 @@ public static class CrmPersistenceRegistration
 
     public static IServiceCollection AddCrmTagStore(this IServiceCollection services)
         => services.AddScoped<ICrmTagStore, EfCrmTagStore>();
+
+    public static IServiceCollection AddCrmReminderStore(this IServiceCollection services)
+        => services.AddScoped<ICrmReminderStore, EfCrmReminderStore>();
 
     public static IServiceCollection AddCrmScheduledMessageStore(this IServiceCollection services)
         => services.AddScoped<ICrmScheduledMessageStore, EfCrmScheduledMessageStore>();

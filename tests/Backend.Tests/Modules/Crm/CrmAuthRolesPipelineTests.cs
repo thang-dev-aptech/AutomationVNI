@@ -10,7 +10,6 @@ using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
-using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -84,7 +83,7 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
                     services.AddCrmInbox();
                     services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmReminderService>();
+                    services.AddCrmReminders();
                     services.AddCrmAudit();
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));

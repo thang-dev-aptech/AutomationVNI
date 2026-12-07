@@ -12,7 +12,6 @@ using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities;
-using Backend.Modules.Crm.Reminders;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;
@@ -99,7 +98,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
                     services.AddCrmCustomers();
                     services.AddScoped<CrmCustomerCareService>();
-                    services.AddScoped<CrmReminderService>();
+                    services.AddCrmReminders();
                     services.AddCrmAudit();
                     services.AddCrmOpportunities();
                     services.AddCrmQuickReplies();

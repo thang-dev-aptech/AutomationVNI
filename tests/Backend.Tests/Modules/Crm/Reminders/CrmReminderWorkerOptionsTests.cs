@@ -2,7 +2,8 @@ using System.Diagnostics;
 using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
-using Backend.Modules.Crm.Reminders;
+using Backend.Modules.Crm.Reminders.Application;
+using Backend.Modules.Crm.Reminders.Infrastructure;
 using Backend.Modules.Notification;
 using Backend.Shared.Repositories;
 using Backend.Tests.Infrastructure;
@@ -34,7 +35,7 @@ public sealed class CrmReminderWorkerOptionsTests : IAsyncLifetime
             .AddSingleton<IUserContext, StubUserContext>()
             .AddCrmCustomers()
             .AddScoped<NotificationService>()
-            .AddScoped<CrmReminderService>()
+            .AddCrmReminders()
             .BuildServiceProvider();
     }
 

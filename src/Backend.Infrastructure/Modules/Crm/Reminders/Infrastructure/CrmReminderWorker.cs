@@ -1,9 +1,10 @@
+using Backend.Modules.Crm.Reminders.Application;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.Crm.Reminders;
+namespace Backend.Modules.Crm.Reminders.Infrastructure;
 
 /// <summary>Quét nhắc tới hạn và sinh thông báo in-app đúng một lần.</summary>
 public class CrmReminderWorker(
