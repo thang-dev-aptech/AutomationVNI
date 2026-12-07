@@ -1,6 +1,6 @@
 using Backend.Modules.SocialChannel.Enums;
 
-namespace Backend.Modules.Crm.Inbox;
+namespace Backend.Modules.Crm.Inbox.Application;
 
 /// <summary>
 /// Một nguồn hội thoại trong hộp thư (chip ở đầu danh sách). Là NƠI DUY NHẤT định nghĩa nguồn:

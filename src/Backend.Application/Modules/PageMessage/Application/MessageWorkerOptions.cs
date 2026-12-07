@@ -1,4 +1,4 @@
-namespace Backend.Modules.PageMessage;
+namespace Backend.Modules.PageMessage.Application;
 
 public class MessageWorkerOptions
 {

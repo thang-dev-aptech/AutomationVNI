@@ -4,7 +4,6 @@ using Backend.Modules.Crm.Audit.Application;
 using Backend.Modules.Crm.Audit.Infrastructure;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Customers.Infrastructure;
-using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.Inbox.Infrastructure;
 using Backend.Modules.Crm.Opportunities.Application;
@@ -17,11 +16,11 @@ using Backend.Modules.Crm.ScheduledMessages.Application;
 using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.Crm.Tags.Infrastructure;
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialComment;
 using Backend.Shared.Repositories;
 
-namespace Backend.Modules.Crm;
+namespace Backend.Modules.Crm.Infrastructure;
 
 public static class CrmPersistenceRegistration
 {

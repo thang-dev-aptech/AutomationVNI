@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Backend.Modules.Crm.Customers.Domain;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialComment.Enums;

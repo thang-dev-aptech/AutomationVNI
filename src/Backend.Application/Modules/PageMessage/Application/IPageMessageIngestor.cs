@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Backend.Modules.SocialChannel;
 
-namespace Backend.Modules.PageMessage;
+namespace Backend.Modules.PageMessage.Application;
 
 public interface IPageMessageIngestor
 {

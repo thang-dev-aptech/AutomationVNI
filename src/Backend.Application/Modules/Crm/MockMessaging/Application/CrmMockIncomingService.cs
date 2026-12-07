@@ -1,6 +1,6 @@
-using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
 
-namespace Backend.Modules.Crm.MockMessaging;
+namespace Backend.Modules.Crm.MockMessaging.Application;
 
 /// <summary>
 /// Tin khách giả đi qua webhook thật. Giới hạn kênh vẫn là <see cref="CrmMockMessagingService.AppliesTo"/>.

@@ -1,9 +1,8 @@
 using System.Text.Json;
-using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Shared;
 
-namespace Backend.Modules.PageMessage;
+namespace Backend.Modules.PageMessage.Application;
 
 public class PageMessageService
 {

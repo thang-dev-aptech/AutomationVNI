@@ -7,6 +7,7 @@ using System.Text.Json;
 using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;

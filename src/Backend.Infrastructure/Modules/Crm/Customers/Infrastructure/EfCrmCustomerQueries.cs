@@ -1,5 +1,6 @@
 using Backend.Data;
 using Backend.Modules.Crm.Customers.Application;
+using Backend.Modules.Crm.Customers.Domain;
 using Backend.Shared;
 using Microsoft.EntityFrameworkCore;
 

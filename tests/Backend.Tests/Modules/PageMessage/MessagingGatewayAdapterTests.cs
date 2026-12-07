@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text;
-using Backend.Modules.Crm.MockMessaging;
+using Backend.Modules.Crm.MockMessaging.Application;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;

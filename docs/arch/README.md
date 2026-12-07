@@ -28,9 +28,13 @@ Sau pha 03, đồ thị module còn 89 cạnh và `ModuleCycleRules.Baseline` c�
 
 ### Pha 04
 
-`ArchOnion04LayerTests` kiểm hai luật cho CRM và PageMessage. Các type trong `Backend.Application` đi qua port thay cho `IAppDbContext`, `AppDbContext`, EF Core và ASP.NET Core. Namespace trong bốn assembly production phải khớp segment tầng (`Application`, `Infrastructure`, `Domain` cho Core, `Api` nếu API có segment tầng). Entity/model Core chưa có `Domain` được ghi theo từng type trong allowlist.
+CRM và PageMessage đã tách đủ tầng. `ArchOnion04LayerTests` kiểm truy cập dữ liệu từ Application và segment namespace trong bốn assembly production. Application dùng port để truy cập dữ liệu. Namespace dùng `Application`, `Infrastructure`, `Domain` cho Core và `Api` nếu API có segment tầng. Entity, enum và model EF hiện hữu ở Core được giữ namespace theo ngoại lệ từng type.
 
-Hai allowlist [truy cập dữ liệu](arch-onion-04/application-data-access-allowlist.txt) và [segment tầng](arch-onion-04/layer-segment-allowlist.txt) chốt hiện trạng tại baseline `9d96cb8`. Mỗi dòng có tên type đầy đủ và lý do, sắp xếp theo tên với thứ tự ordinal, mỗi type chỉ xuất hiện một lần trong từng file. Test báo `Unexpected` cho vi phạm mới và `Missing` cho mục hết hiệu lực. Khi bỏ một vi phạm, xóa đúng mục tương ứng trong cùng thay đổi để allowlist thu nhỏ dần.
+Hai allowlist [truy cập dữ liệu](arch-onion-04/application-data-access-allowlist.txt) và [segment tầng](arch-onion-04/layer-segment-allowlist.txt) chốt hiện trạng tại baseline `9d96cb8`. Allowlist truy cập dữ liệu hiện rỗng, allowlist segment tầng chỉ còn các ngoại lệ ở Core. [Baseline IAppDbContext](arch-onion-05/iappdbcontext-baseline.txt) đã sạch mục CRM và PageMessage. Mỗi dòng allowlist ghi tên type đầy đủ và lý do, duy nhất và xếp theo thứ tự ordinal. Test báo `Unexpected` khi có vi phạm mới và `Missing` khi mục cũ hết hiệu lực. Các danh sách này chỉ được thu nhỏ bằng cách xóa đúng mục đã xử lý trong cùng thay đổi.
+
+Đặt port trong `src/Backend.Application/Modules/<M>/<Sub>/Application/`, dùng entity Core, DTO và kiểu BCL. Đặt `Ef*` store trong `src/Backend.Infrastructure/Modules/<M>/<Sub>/Infrastructure/` và dùng DbContext tại đó. Đăng ký store qua extension ở Infrastructure, ví dụ `AddCrmQuickReplyStore` hoặc `AddPageMessagingStores`. Gọi các extension đó từ `AddCrmModule` hoặc `AddPageMessaging` tương ứng, rồi dùng chung extension của module ở production và test host.
+
+Use case giữ ranh giới transaction và thứ tự lưu. Với merge/split khách hàng, `ICrmCustomerMergeStore` mở transaction qua port `ICrmCustomerTransaction`, Infrastructure hiện thực bằng EF, use case quyết định lúc lưu và commit. Các thao tác `StageLog` và `TouchActivityAsync` chỉ đưa thay đổi vào context trong cùng scope. Caller gọi `SaveChanges` ở điểm lưu sẵn có để ghi thay đổi chính cùng audit hoặc thời điểm hoạt động.
 
 ## Tổ chức module
 

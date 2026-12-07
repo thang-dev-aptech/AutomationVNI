@@ -1,7 +1,7 @@
 using Backend.Modules.PageMessage.Application;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Backend.Modules.PageMessage;
+namespace Backend.Modules.PageMessage.Infrastructure;
 
 public static class PageMessagingRegistration
 {

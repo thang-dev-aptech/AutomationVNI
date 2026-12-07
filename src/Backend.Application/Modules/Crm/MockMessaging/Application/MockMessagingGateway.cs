@@ -1,10 +1,9 @@
-using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.Crm.MockMessaging;
+namespace Backend.Modules.Crm.MockMessaging.Application;
 
 public sealed class MockMessagingGateway(CrmMockMessagingService mock) : IMessagingGateway
 {
