@@ -59,6 +59,11 @@ public static class CrmPersistenceRegistration
     public static IServiceCollection AddCrmCustomerIdentityStore(this IServiceCollection services)
         => services.AddScoped<ICustomerIdentityStore, EfCustomerIdentityStore>();
 
+    public static IServiceCollection AddCrmCustomerStores(this IServiceCollection services)
+        => services.AddScoped<ICrmCustomerQueries, EfCrmCustomerQueries>()
+            .AddScoped<ICrmCustomerStore, EfCrmCustomerStore>()
+            .AddScoped<ICrmCustomerMergeStore, EfCrmCustomerMergeStore>();
+
     public static IServiceCollection AddCrmInboxPersistence(this IServiceCollection services)
     {
         services.AddScoped<ICrmInboxQueries, EfCrmInboxQueries>();

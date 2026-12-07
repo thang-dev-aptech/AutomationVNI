@@ -2,6 +2,7 @@ using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Application;

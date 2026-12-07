@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using Backend.Modules.Crm;
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;

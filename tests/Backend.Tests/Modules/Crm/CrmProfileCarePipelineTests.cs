@@ -8,6 +8,7 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Crm;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Reminders.Application;
 using Backend.Modules.Notification;

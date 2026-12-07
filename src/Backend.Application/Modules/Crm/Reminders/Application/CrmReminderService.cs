@@ -1,4 +1,5 @@
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Notification;
 using Backend.Shared.Repositories;
