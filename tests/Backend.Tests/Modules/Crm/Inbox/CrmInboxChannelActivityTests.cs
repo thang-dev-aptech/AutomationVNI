@@ -59,7 +59,6 @@ public sealed class CrmInboxChannelActivityTests : IAsyncLifetime
                     services.AddCrmAutoAssign();
                     services.AddCrmTags();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmInbox();
                     services.AddScoped<SocialCommentService>();
                     services.AddCrmMessagingAdapters();

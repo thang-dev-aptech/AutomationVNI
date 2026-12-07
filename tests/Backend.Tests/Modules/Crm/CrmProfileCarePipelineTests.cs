@@ -74,7 +74,6 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmReminders();
                     services.AddScoped<NotificationService>();
                     services.AddCrmOpportunities();

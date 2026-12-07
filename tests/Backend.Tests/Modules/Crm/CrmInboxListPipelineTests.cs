@@ -86,7 +86,6 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
                     services.AddCrmAutoAssign();
                     services.AddCrmTags();
                     services.AddCrmCustomers();
-                    services.AddScoped<Backend.Modules.Crm.Customers.CrmCustomerCareService>();
                     services.AddCrmInbox();
                     services.AddSingleton(Options.Create(new SocialPublishOptions
                     {

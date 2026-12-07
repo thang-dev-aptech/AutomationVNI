@@ -97,7 +97,6 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddCrmInbox();
                     services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmReminders();
                     services.AddCrmAudit();
                     services.AddCrmOpportunities();

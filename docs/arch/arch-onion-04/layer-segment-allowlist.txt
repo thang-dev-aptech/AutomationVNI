@@ -3,25 +3,15 @@ Backend.Modules.Crm.Assignment.CrmAutoAssignSettingsModel | entity/model EF ở 
 Backend.Modules.Crm.Assignment.CrmAutoAssignSettingsResponse | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Assignment.UpdateCrmAutoAssignSettingsRequest | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.CrmPersistenceRegistration | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Customers.CreateCrmCustomerNoteRequest | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Customers.CreateCrmCustomerRequest | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Customers.CrmCsvCommitResponse | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Customers.CrmCsvPreviewResponse | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Customers.CrmCsvPreviewRow | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Customers.CrmCustomerActionLogModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Customers.CrmCustomerCareService | chưa chuyển — gỡ ở t6
 Backend.Modules.Crm.Customers.CrmCustomerIdentityModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmCustomerMergeRecordModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmCustomerModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmCustomerNoteModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Customers.CrmCustomerNoteResponse | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Customers.CrmCustomerPhoneSuggestionModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmCustomerReminderModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmCustomerTagLinkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmIdentitySource | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.Customers.CrmTimelineItemResponse | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Customers.UpdateCrmCustomerNoteRequest | chưa chuyển — gỡ ở t7
-Backend.Modules.Crm.Customers.UpdateCrmCustomerRequest | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Customers.VietnamesePhoneNormalizer | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Inbox.CrmInboxChannelActivityResponse | chưa chuyển — gỡ ở t7
 Backend.Modules.Crm.Inbox.CrmInboxCommentDetailResponse | chưa chuyển — gỡ ở t7

@@ -1,0 +1,79 @@
+using Backend.Data;
+using Backend.Modules.Crm.Customers.Application;
+using Microsoft.EntityFrameworkCore;
+
+namespace Backend.Modules.Crm.Customers.Infrastructure;
+
+internal sealed class EfCrmCustomerDeleteStore(AppDbContext db) : ICrmCustomerDeleteStore
+{
+    public Task<CrmCustomerModel?> FindCustomerForHardDeleteAsync(Guid id, CancellationToken ct)
+        => db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id, ct);
+
+    public async Task<CustomerDeleteImpact> SoftDeleteRelatedDataAsync(
+        Guid customerId, DateTime now, string? actor, CancellationToken ct)
+    {
+        var opportunityIds = await db.CrmOpportunities
+            .Where(x => x.CrmCustomerId == customerId && !x.IsDeleted)
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+        var watchers = 0;
+        if (opportunityIds.Count > 0)
+        {
+            watchers = await db.CrmOpportunityWatchers
+                .Where(x => opportunityIds.Contains(x.OpportunityId) && !x.IsDeleted)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.IsDeleted, true)
+                    .SetProperty(x => x.DeletedAt, now)
+                    .SetProperty(x => x.DeletedBy, actor), ct);
+            await db.CrmOpportunities
+                .Where(x => opportunityIds.Contains(x.Id) && x.CrmCustomerId == customerId && !x.IsDeleted)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.IsDeleted, true)
+                    .SetProperty(x => x.DeletedAt, now)
+                    .SetProperty(x => x.DeletedBy, actor)
+                    .SetProperty(x => x.UpdatedAt, now), ct);
+        }
+
+        // Xoá mềm identity để EnsureLinkedAsync không gắn tin nhắn hoặc bình luận mới về khách đã xoá.
+        var identities = await db.CrmCustomerIdentities
+            .Where(x => x.CrmCustomerId == customerId && !x.IsDeleted)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.IsDeleted, true)
+                .SetProperty(x => x.DeletedAt, now)
+                .SetProperty(x => x.DeletedBy, actor), ct);
+
+        return new CustomerDeleteImpact(opportunityIds, watchers, identities);
+    }
+
+    public async Task<CustomerDeleteImpact> HardDeleteCustomerDataAsync(CrmCustomerModel customer, CancellationToken ct)
+    {
+        var customerId = customer.Id;
+        var opportunityIds = await db.CrmOpportunities
+            .Where(x => x.CrmCustomerId == customerId)
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+        var watchers = 0;
+        if (opportunityIds.Count > 0)
+        {
+            watchers = await db.CrmOpportunityWatchers
+                .Where(x => opportunityIds.Contains(x.OpportunityId))
+                .ExecuteDeleteAsync(ct);
+            await db.CrmOpportunities
+                .Where(x => opportunityIds.Contains(x.Id) && x.CrmCustomerId == customerId)
+                .ExecuteDeleteAsync(ct);
+        }
+
+        var identities = await db.CrmCustomerIdentities.Where(x => x.CrmCustomerId == customerId).ExecuteDeleteAsync(ct);
+        await db.CrmCustomerNotes.Where(x => x.CrmCustomerId == customerId).ExecuteDeleteAsync(ct);
+        await db.CrmCustomerReminders.Where(x => x.CrmCustomerId == customerId).ExecuteDeleteAsync(ct);
+        await db.CrmCustomerTagLinks.Where(x => x.CrmCustomerId == customerId).ExecuteDeleteAsync(ct);
+        await db.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == customerId).ExecuteDeleteAsync(ct);
+        await db.CrmCustomerActionLogs.Where(x => x.CrmCustomerId == customerId).ExecuteDeleteAsync(ct);
+        await db.CrmCustomerMergeRecords
+            .Where(x => x.KeptCustomerId == customerId || x.MergedCustomerId == customerId)
+            .ExecuteDeleteAsync(ct);
+        db.CrmCustomers.Remove(customer);
+
+        return new CustomerDeleteImpact(opportunityIds, watchers, identities);
+    }
+}

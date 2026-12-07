@@ -73,7 +73,6 @@ public sealed class CrmOpportunityActivityLinksTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmReminders();
                     services.AddCrmOpportunities();
                     services.AddScoped<NotificationService>();

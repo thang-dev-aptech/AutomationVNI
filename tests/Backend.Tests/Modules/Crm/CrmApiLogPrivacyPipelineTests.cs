@@ -86,7 +86,6 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddCrmAutoAssign();
                     services.AddCrmTags();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmReminders();
                     services.AddCrmAudit();
                     services.AddScoped<NotificationService>();

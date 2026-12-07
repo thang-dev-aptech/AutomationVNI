@@ -91,7 +91,6 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
                     services.AddCrmAutoAssign();
                     services.AddCrmTags();
                     services.AddCrmCustomers();
-                    services.AddScoped<CrmCustomerCareService>();
                     services.AddCrmInbox();
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
                     services.AddScoped<SocialCommentService>();

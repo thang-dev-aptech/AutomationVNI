@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm.Customers;
+namespace Backend.Modules.Crm.Customers.Application;
 
 public class CreateCrmCustomerRequest
 {

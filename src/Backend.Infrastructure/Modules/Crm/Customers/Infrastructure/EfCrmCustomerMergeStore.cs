@@ -1,14 +1,13 @@
 using Backend.Data;
 using Backend.Modules.Crm.Customers.Application;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Backend.Modules.Crm.Customers.Infrastructure;
 
 internal sealed class EfCrmCustomerMergeStore(AppDbContext db) : ICrmCustomerMergeStore
 {
     public async Task<ICrmCustomerTransaction> BeginTransactionAsync(CancellationToken ct)
-        => new Transaction(await db.BeginTransactionAsync(ct));
+        => new EfCrmCustomerTransaction(await db.BeginTransactionAsync(ct));
 
     public async Task<CustomerMergeLinks> LoadSourceLinksAsync(Guid sourceCustomerId, CancellationToken ct)
     {
@@ -186,12 +185,5 @@ internal sealed class EfCrmCustomerMergeStore(AppDbContext db) : ICrmCustomerMer
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.CrmCustomerId, sourceId)
                 .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), ct);
-    }
-
-    private sealed class Transaction(IDbContextTransaction transaction) : ICrmCustomerTransaction
-    {
-        public Task CommitAsync(CancellationToken ct) => transaction.CommitAsync(ct);
-
-        public ValueTask DisposeAsync() => transaction.DisposeAsync();
     }
 }
