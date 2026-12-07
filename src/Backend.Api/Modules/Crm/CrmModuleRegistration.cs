@@ -8,7 +8,8 @@ using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.QuickReplies.Application;
-using Backend.Modules.Crm.Reminders;
+using Backend.Modules.Crm.Reminders.Application;
+using Backend.Modules.Crm.Reminders.Infrastructure;
 using Backend.Modules.Crm.ScheduledMessages.Application;
 using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 using Backend.Modules.Crm.Tags.Application;
@@ -59,6 +60,9 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmScheduledMessages(this IServiceCollection services)
         => services.AddCrmScheduledMessageStore().AddScoped<CrmScheduledMessageService>();
 
+    public static IServiceCollection AddCrmReminders(this IServiceCollection services)
+        => services.AddCrmReminderStore().AddScoped<CrmReminderService>();
+
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddCrmMessagingAdapters();
@@ -68,7 +72,7 @@ public static class CrmModuleRegistration
         services.AddCrmCustomers();
         services.AddScoped<CrmCustomerCareService>();
         services.AddSingleton<IInboxSourceRegistry, DefaultInboxSourceRegistry>();
-        services.AddScoped<CrmReminderService>();
+        services.AddCrmReminders();
         services.AddCrmAudit();
         services.AddCrmOpportunities();
         services.AddCrmQuickReplies();

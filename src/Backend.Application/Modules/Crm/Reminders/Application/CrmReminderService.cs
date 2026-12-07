@@ -1,15 +1,12 @@
-using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Notification;
-using Backend.Shared;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.Crm.Reminders;
+namespace Backend.Modules.Crm.Reminders.Application;
 
 public class CrmReminderService(
-    IAppDbContext db,
+    ICrmReminderStore store,
     IUserContext userContext,
     CrmCustomerService customers,
     NotificationService notifications,
@@ -20,7 +17,7 @@ public class CrmReminderService(
     public async Task<CrmReminderResponse> CreateAsync(
         CreateCrmReminderRequest request, CancellationToken ct = default)
     {
-        if (!await db.CrmCustomers.AnyAsync(x => x.Id == request.CrmCustomerId && !x.IsDeleted, ct))
+        if (!await store.ActiveCustomerExistsAsync(request.CrmCustomerId, ct))
             throw new KeyNotFoundException("Khách không tồn tại");
         var title = (request.Title ?? "").Trim();
         if (string.IsNullOrWhiteSpace(title))
@@ -38,9 +35,9 @@ public class CrmReminderService(
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         };
-        db.CrmCustomerReminders.Add(entity);
+        store.Add(entity);
         await opportunityLinks.TouchActivityAsync(entity.CrmOpportunityId, ct);
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         await customers.AddLogAsync(entity.CrmCustomerId, "CreateReminder", entity.Id.ToString(), ct);
         return await ToResponseAsync(entity, ct);
     }
@@ -48,7 +45,7 @@ public class CrmReminderService(
     public async Task<CrmReminderResponse?> UpdateAsync(
         Guid id, UpdateCrmReminderRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmCustomerReminders.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await store.FindActiveTrackedAsync(id, ct);
         if (entity is null) return null;
         var title = (request.Title ?? "").Trim();
         if (string.IsNullOrWhiteSpace(title))
@@ -62,14 +59,14 @@ public class CrmReminderService(
         // Đổi hạn → cho phép thông báo lại nếu chưa hoàn thành
         if (!entity.IsCompleted)
             entity.NotifiedAtUtc = null;
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         await customers.AddLogAsync(entity.CrmCustomerId, "UpdateReminder", id.ToString(), ct);
         return await ToResponseAsync(entity, ct);
     }
 
     public async Task CompleteAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmCustomerReminders.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await store.FindActiveTrackedAsync(id, ct)
                      ?? throw new KeyNotFoundException("Nhắc việc không tồn tại");
         if (entity.IsCompleted) return;
         entity.IsCompleted = true;
@@ -77,18 +74,18 @@ public class CrmReminderService(
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
         await opportunityLinks.TouchActivityAsync(entity.CrmOpportunityId, ct);
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         await customers.AddLogAsync(entity.CrmCustomerId, "CompleteReminder", id.ToString(), ct);
     }
 
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var entity = await db.CrmCustomerReminders.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
+        var entity = await store.FindActiveTrackedAsync(id, ct)
                      ?? throw new KeyNotFoundException("Nhắc việc không tồn tại");
         entity.IsDeleted = true;
         entity.DeletedAt = DateTime.UtcNow;
         entity.DeletedBy = userContext.GetCurrentUserName();
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
         await customers.AddLogAsync(entity.CrmCustomerId, "DeleteReminder", id.ToString(), ct);
     }
 
@@ -98,16 +95,9 @@ public class CrmReminderService(
         var todayStartUtc = VietnamTodayStartUtc();
         var tomorrowStartUtc = todayStartUtc.AddDays(1);
 
-        var query = db.CrmCustomerReminders.AsNoTracking()
-            .Where(x => !x.IsDeleted && !x.IsCompleted);
-        if (assigneeUserId.HasValue)
-            query = query.Where(x => x.AssigneeUserId == assigneeUserId.Value);
-
-        var list = await query.OrderBy(x => x.DueAtUtc).ToListAsync(ct);
+        var list = await store.ListOpenAsync(assigneeUserId, ct);
         var customerIds = list.Select(x => x.CrmCustomerId).Distinct().ToList();
-        var names = await db.CrmCustomers.AsNoTracking()
-            .Where(x => customerIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, x => x.DisplayName, ct);
+        var names = await store.GetCustomerNamesAsync(customerIds, ct);
 
         var titles = await OpportunityTitlesAsync(list, ct);
         var buckets = new CrmReminderBucketsResponse();
@@ -128,18 +118,11 @@ public class CrmReminderService(
     public async Task<IReadOnlyList<CrmReminderResponse>> ListForCustomerAsync(
         Guid customerId, CancellationToken ct = default)
     {
-        if (!await db.CrmCustomers.AnyAsync(x => x.Id == customerId && !x.IsDeleted, ct))
+        if (!await store.ActiveCustomerExistsAsync(customerId, ct))
             throw new KeyNotFoundException("Khách không tồn tại");
 
-        var list = await db.CrmCustomerReminders.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.CrmCustomerId == customerId)
-            .OrderBy(x => x.IsCompleted)
-            .ThenBy(x => x.DueAtUtc)
-            .ToListAsync(ct);
-        var name = await db.CrmCustomers.AsNoTracking()
-            .Where(x => x.Id == customerId)
-            .Select(x => x.DisplayName)
-            .FirstOrDefaultAsync(ct);
+        var list = await store.ListForCustomerAsync(customerId, ct);
+        var name = await store.GetCustomerNameAsync(customerId, ct);
         var titles = await OpportunityTitlesAsync(list, ct);
         return list.Select(x => ToResponse(x, name, TitleOf(titles, x))).ToList();
     }
@@ -147,20 +130,10 @@ public class CrmReminderService(
     public async Task<IReadOnlyList<CrmReminderResponse>> ListForOpportunityAsync(
         Guid opportunityId, CancellationToken ct = default)
     {
-        var opp = await db.CrmOpportunities.AsNoTracking()
-                      .Where(x => x.Id == opportunityId && !x.IsDeleted)
-                      .Select(x => new { x.Title, x.CrmCustomerId })
-                      .FirstOrDefaultAsync(ct)
+        var opp = await store.FindActiveOpportunityAsync(opportunityId, ct)
                   ?? throw new KeyNotFoundException("Cơ hội không tồn tại");
-        var list = await db.CrmCustomerReminders.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.CrmOpportunityId == opportunityId)
-            .OrderBy(x => x.IsCompleted)
-            .ThenBy(x => x.DueAtUtc)
-            .ToListAsync(ct);
-        var name = await db.CrmCustomers.AsNoTracking()
-            .Where(x => x.Id == opp.CrmCustomerId)
-            .Select(x => x.DisplayName)
-            .FirstOrDefaultAsync(ct);
+        var list = await store.ListForOpportunityAsync(opportunityId, ct);
+        var name = await store.GetCustomerNameAsync(opp.CrmCustomerId, ct);
         return list.Select(x => ToResponse(x, name, opp.Title)).ToList();
     }
 
@@ -170,9 +143,7 @@ public class CrmReminderService(
         var ids = reminders.Where(x => x.CrmOpportunityId != null)
             .Select(x => x.CrmOpportunityId!.Value).Distinct().ToList();
         if (ids.Count == 0) return [];
-        return await db.CrmOpportunities.AsNoTracking()
-            .Where(x => ids.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, x => x.Title, ct);
+        return await store.GetOpportunityTitlesAsync(ids, ct);
     }
 
     private static string? TitleOf(Dictionary<Guid, string> titles, CrmCustomerReminderModel r)
@@ -182,20 +153,12 @@ public class CrmReminderService(
     public async Task<int> NotifyDueAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
-        var due = await db.CrmCustomerReminders
-            .Where(x => !x.IsDeleted
-                        && !x.IsCompleted
-                        && x.NotifiedAtUtc == null
-                        && x.DueAtUtc <= now)
-            .ToListAsync(ct);
+        var due = await store.ListDueTrackedAsync(now, ct);
 
         var count = 0;
         foreach (var r in due)
         {
-            var customerName = await db.CrmCustomers.AsNoTracking()
-                .Where(x => x.Id == r.CrmCustomerId)
-                .Select(x => x.DisplayName)
-                .FirstOrDefaultAsync(ct) ?? "khách";
+            var customerName = await store.GetCustomerNameAsync(r.CrmCustomerId, ct) ?? "khách";
 
             await notifications.AddAsync(
                 NotificationKind.CrmReminderDue,
@@ -213,17 +176,14 @@ public class CrmReminderService(
         }
 
         if (count > 0)
-            await db.SaveChangesAsync(ct);
+            await store.SaveAsync(ct);
         return count;
     }
 
     private async Task<CrmReminderResponse> ToResponseAsync(
         CrmCustomerReminderModel r, CancellationToken ct)
     {
-        var name = await db.CrmCustomers.AsNoTracking()
-            .Where(x => x.Id == r.CrmCustomerId)
-            .Select(x => x.DisplayName)
-            .FirstOrDefaultAsync(ct);
+        var name = await store.GetCustomerNameAsync(r.CrmCustomerId, ct);
         var titles = await OpportunityTitlesAsync([r], ct);
         return ToResponse(r, name, TitleOf(titles, r));
     }

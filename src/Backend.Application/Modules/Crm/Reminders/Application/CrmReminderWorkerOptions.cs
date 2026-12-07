@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm.Reminders;
+namespace Backend.Modules.Crm.Reminders.Application;
 
 /// <summary>
 /// Cấu hình CrmReminderWorker. Mặc định tắt — không quét DB, không tạo AppNotification CrmReminderDue.

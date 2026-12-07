@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm.Reminders;
+namespace Backend.Modules.Crm.Reminders.Application;
 
 public class CreateCrmReminderRequest
 {
