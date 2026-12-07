@@ -12,6 +12,8 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Crm.ScheduledMessages;
+using Backend.Modules.Crm.ScheduledMessages.Application;
+using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -93,7 +95,7 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
                     services.AddCrmInbox();
                     services.AddSingleton<ISocialCommentProvider, StubFacebookCommentProvider>();
                     services.AddScoped<SocialCommentService>();
-                    services.AddScoped<CrmScheduledMessageService>();
+                    services.AddCrmScheduledMessages();
                     services.AddSingleton(Options.Create(new SocialPublishOptions
                     {
                         Facebook = new FacebookPublishOptions

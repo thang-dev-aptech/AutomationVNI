@@ -1,13 +1,11 @@
-using Backend.Data;
 using Backend.Modules.PageMessage;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Backend.Modules.Crm.ScheduledMessages;
+namespace Backend.Modules.Crm.ScheduledMessages.Application;
 
 public class CrmScheduledMessageService(
-    IAppDbContext db,
+    ICrmScheduledMessageStore store,
     IUserContext userContext,
     PageMessageService messages,
     TimeProvider clock,
@@ -31,10 +29,7 @@ public class CrmScheduledMessageService(
     public async Task<IReadOnlyList<CrmScheduledMessageResponse>> ListByConversationAsync(
         Guid conversationId, CancellationToken ct = default)
     {
-        var list = await db.CrmScheduledMessages.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.PageConversationId == conversationId)
-            .OrderBy(x => x.ScheduledAtUtc)
-            .ToListAsync(ct);
+        var list = await store.ListByConversationAsync(conversationId, ct);
         return list.Select(ToResponse).ToList();
     }
 
@@ -43,8 +38,7 @@ public class CrmScheduledMessageService(
     {
         var text = NormalizeText(request.Text);
         var scheduledAt = AsUtc(request.ScheduledAtUtc);
-        var conversation = await db.PageConversations.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == request.PageConversationId && !x.IsDeleted, ct)
+        var conversation = await store.FindLiveConversationAsync(request.PageConversationId, ct)
             ?? throw new KeyNotFoundException("Hội thoại không tồn tại");
         ValidateSchedule(scheduledAt, conversation.LastCustomerMessageAt);
 
@@ -59,53 +53,35 @@ public class CrmScheduledMessageService(
             CreatedAt = Now,
             CreatedBy = userContext.GetCurrentUserName()
         };
-        db.CrmScheduledMessages.Add(entity);
-        await db.SaveChangesAsync(ct);
+        await store.InsertAsync(entity, ct);
         return ToResponse(entity);
     }
 
     public async Task<CrmScheduledMessageResponse?> UpdateAsync(
         Guid id, UpdateCrmScheduledMessageRequest request, CancellationToken ct = default)
     {
-        var entity = await db.CrmScheduledMessages.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        var entity = await store.FindLiveAsync(id, ct);
         if (entity is null) return null;
         if (entity.Status != CrmScheduledMessageStatus.Pending)
             throw new InvalidOperationException("Chỉ sửa được tin đang chờ gửi");
 
         var text = NormalizeText(request.Text);
         var scheduledAt = AsUtc(request.ScheduledAtUtc);
-        var lastCustomer = await db.PageConversations.AsNoTracking()
-            .Where(x => x.Id == entity.PageConversationId)
-            .Select(x => x.LastCustomerMessageAt)
-            .FirstOrDefaultAsync(ct);
+        var lastCustomer = await store.GetLastCustomerMessageAtAsync(entity.PageConversationId, ct);
         ValidateSchedule(scheduledAt, lastCustomer);
 
         // Có điều kiện Status=Pending: tránh sửa đè tin worker vừa claim.
-        var now = Now;
-        var updated = await db.CrmScheduledMessages
-            .Where(x => x.Id == id && x.Status == CrmScheduledMessageStatus.Pending)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.Text, text)
-                .SetProperty(x => x.ScheduledAtUtc, scheduledAt)
-                .SetProperty(x => x.UpdatedAt, now), ct);
-        if (updated == 0)
+        if (!await store.UpdatePendingAsync(id, text, scheduledAt, Now, ct))
             throw new InvalidOperationException("Chỉ sửa được tin đang chờ gửi");
 
-        return ToResponse((await db.CrmScheduledMessages.AsNoTracking().FirstAsync(x => x.Id == id, ct)));
+        return ToResponse(await store.GetByIdAsync(id, ct));
     }
 
     public async Task CancelAsync(Guid id, CancellationToken ct = default)
     {
-        if (!await db.CrmScheduledMessages.AnyAsync(x => x.Id == id && !x.IsDeleted, ct))
+        if (!await store.ExistsLiveAsync(id, ct))
             throw new KeyNotFoundException("Tin hẹn giờ không tồn tại");
-        var now = Now;
-        var cancelled = await db.CrmScheduledMessages
-            .Where(x => x.Id == id && x.Status == CrmScheduledMessageStatus.Pending)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.Status, CrmScheduledMessageStatus.Cancelled)
-                .SetProperty(x => x.UpdatedAt, now), ct);
-        if (cancelled == 0)
+        if (!await store.CancelPendingAsync(id, Now, ct))
             throw new InvalidOperationException("Chỉ huỷ được tin đang chờ gửi");
     }
 
@@ -117,25 +93,11 @@ public class CrmScheduledMessageService(
     {
         var now = Now;
         var cutoff = now - StuckSendingThreshold;
-        return db.CrmScheduledMessages
-            .Where(x => x.Status == CrmScheduledMessageStatus.Sending
-                        && (x.ClaimedAtUtc == null || x.ClaimedAtUtc <= cutoff))
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.Status, CrmScheduledMessageStatus.Failed)
-                .SetProperty(x => x.Error, UnknownOutcomeError)
-                .SetProperty(x => x.UpdatedAt, now), ct);
+        return store.RecoverStuckAsync(cutoff, now, UnknownOutcomeError, ct);
     }
 
     public async Task<List<Guid>> ListDueIdsAsync(int limit, CancellationToken ct = default)
-    {
-        var now = Now;
-        return await db.CrmScheduledMessages.AsNoTracking()
-            .Where(x => x.Status == CrmScheduledMessageStatus.Pending && x.ScheduledAtUtc <= now)
-            .OrderBy(x => x.ScheduledAtUtc)
-            .Select(x => x.Id)
-            .Take(limit)
-            .ToListAsync(ct);
-    }
+        => await store.ListDueIdsAsync(Now, limit, ct);
 
     /// <summary>
     /// Claim nguyên tử Pending → Sending (UPDATE có điều kiện). Chỉ khi claim thành công mới kiểm tra
@@ -145,22 +107,12 @@ public class CrmScheduledMessageService(
     {
         var now = Now;
         var token = Guid.NewGuid();
-        var claimed = await db.CrmScheduledMessages
-            .Where(x => x.Id == id
-                        && x.Status == CrmScheduledMessageStatus.Pending
-                        && x.ScheduledAtUtc <= now)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.Status, CrmScheduledMessageStatus.Sending)
-                .SetProperty(x => x.ClaimedAtUtc, now)
-                .SetProperty(x => x.ClaimToken, token)
-                .SetProperty(x => x.UpdatedAt, now), ct);
-        if (claimed == 0) return false;
+        if (!await store.TryClaimAsync(id, token, now, ct)) return false;
 
-        var entity = await db.CrmScheduledMessages.AsNoTracking().FirstAsync(x => x.Id == id, ct);
+        var entity = await store.GetByIdAsync(id, ct);
         try
         {
-            var conversation = await db.PageConversations.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == entity.PageConversationId && !x.IsDeleted, ct);
+            var conversation = await store.FindLiveConversationAsync(entity.PageConversationId, ct);
             if (conversation is null)
             {
                 await FinishAsync(id, token, CrmScheduledMessageStatus.Failed, "Hội thoại không còn tồn tại", null, ct);
@@ -176,8 +128,7 @@ public class CrmScheduledMessageService(
                 return true;
             }
 
-            var channel = await db.SocialChannels.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.Id == conversation.SocialChannelId && !x.IsDeleted, ct);
+            var channel = await store.FindLiveChannelAsync(conversation.SocialChannelId, ct);
             if (channel is null || !channel.IsActive || string.IsNullOrWhiteSpace(channel.AccessToken))
             {
                 await FinishAsync(id, token, CrmScheduledMessageStatus.Failed,
@@ -186,7 +137,7 @@ public class CrmScheduledMessageService(
             }
 
             // Kiểm quyền sở hữu ngay trước khi gọi provider: claim đã bị thu hồi thì dừng, không gửi.
-            if (!await RenewClaimAsync(db, id, token, ct)) return true;
+            if (!await store.RenewClaimAsync(id, token, Now, ct)) return true;
 
             using var leaseCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var lease = KeepLeaseAsync(id, token, leaseCts.Token);
@@ -216,17 +167,6 @@ public class CrmScheduledMessageService(
         return true;
     }
 
-    /// <summary>Gia hạn lease có điều kiện theo ID, ClaimToken và Sending. False nghĩa là claim không còn của mình.</summary>
-    private async Task<bool> RenewClaimAsync(IAppDbContext context, Guid id, Guid token, CancellationToken ct)
-    {
-        var now = Now;
-        return await context.CrmScheduledMessages
-            .Where(x => x.Id == id && x.ClaimToken == token && x.Status == CrmScheduledMessageStatus.Sending)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.ClaimedAtUtc, now)
-                .SetProperty(x => x.UpdatedAt, now), ct) > 0;
-    }
-
     /// <summary>
     /// Giữ lease suốt lúc gọi provider và ghi kết quả. Dùng scope DI riêng vì DbContext chính đang bận ở luồng
     /// gửi. Dừng khi bị huỷ (finally của ProcessAsync) hoặc khi claim đã mất; lỗi một lần gia hạn thì thử lại
@@ -240,8 +180,8 @@ public class CrmScheduledMessageService(
             {
                 await Task.Delay(LeaseRenewInterval, clock, ct);
                 await using var scope = scopeFactory.CreateAsyncScope();
-                var context = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
-                if (!await RenewClaimAsync(context, id, token, ct)) return;
+                var leaseStore = scope.ServiceProvider.GetRequiredService<ICrmScheduledMessageStore>();
+                if (!await leaseStore.RenewClaimAsync(id, token, Now, ct)) return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -254,20 +194,9 @@ public class CrmScheduledMessageService(
         }
     }
 
-    private async Task FinishAsync(
+    private Task FinishAsync(
         Guid id, Guid token, CrmScheduledMessageStatus status, string? error, string? sentMessageId, CancellationToken ct)
-    {
-        var now = Now;
-        // Chỉ ghi kết quả nếu vẫn đúng lượt claim của mình.
-        await db.CrmScheduledMessages
-            .Where(x => x.Id == id && x.ClaimToken == token && x.Status == CrmScheduledMessageStatus.Sending)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(x => x.Status, status)
-                .SetProperty(x => x.Error, error)
-                .SetProperty(x => x.SentMessageId, sentMessageId)
-                .SetProperty(x => x.SentAtUtc, status == CrmScheduledMessageStatus.Sent ? now : (DateTime?)null)
-                .SetProperty(x => x.UpdatedAt, now), ct);
-    }
+        => store.FinishAsync(id, token, status, error, sentMessageId, Now, ct);
 
     private void ValidateSchedule(DateTime scheduledAtUtc, DateTime? lastCustomerMessageAt)
     {

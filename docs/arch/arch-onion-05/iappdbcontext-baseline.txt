@@ -14,7 +14,6 @@ Backend.Modules.ContentCrawl.CrawlTelegramService
 Backend.Modules.ContentCrawl.NewsCategorySeeder
 Backend.Modules.Crm.Customers.CrmCustomerService
 Backend.Modules.Crm.Reminders.CrmReminderService
-Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService
 Backend.Modules.Dashboard.DashboardController
 Backend.Modules.GenerationJob.AiImageFolderBackfillService
 Backend.Modules.GenerationJob.AiImageFolderService

@@ -9,7 +9,8 @@ using Backend.Modules.Crm.MockMessaging;
 using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Modules.Crm.Reminders;
-using Backend.Modules.Crm.ScheduledMessages;
+using Backend.Modules.Crm.ScheduledMessages.Application;
+using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 using Backend.Modules.Crm.Tags.Application;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -55,6 +56,9 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmTags(this IServiceCollection services)
         => services.AddCrmTagStore().AddScoped<CrmTagService>();
 
+    public static IServiceCollection AddCrmScheduledMessages(this IServiceCollection services)
+        => services.AddCrmScheduledMessageStore().AddScoped<CrmScheduledMessageService>();
+
     public static IServiceCollection AddCrmModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddCrmMessagingAdapters();
@@ -71,7 +75,7 @@ public static class CrmModuleRegistration
         services.Configure<CrmReminderWorkerOptions>(configuration.GetSection("CrmReminderWorker"));
         services.AddHostedService<CrmReminderWorker>();
         services.Configure<CrmScheduledMessageWorkerOptions>(configuration.GetSection("CrmScheduledMessageWorker"));
-        services.AddScoped<CrmScheduledMessageService>();
+        services.AddCrmScheduledMessages();
         services.AddHostedService<CrmScheduledMessageWorker>();
         // TẠM THỜI (demo): Messenger giả cho kênh không gắn kết nối Meta. Mặc định tắt (CrmMockMessaging:Enabled).
         services.Configure<CrmMockMessagingOptions>(configuration.GetSection("CrmMockMessaging"));

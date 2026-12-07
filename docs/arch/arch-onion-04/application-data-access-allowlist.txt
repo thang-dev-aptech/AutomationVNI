@@ -1,3 +1,2 @@
 Backend.Modules.Crm.Customers.CrmCustomerService | chưa chuyển — gỡ ở t5
 Backend.Modules.Crm.Reminders.CrmReminderService | chưa chuyển — gỡ ở t3
-Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService | chưa chuyển — gỡ ở t3

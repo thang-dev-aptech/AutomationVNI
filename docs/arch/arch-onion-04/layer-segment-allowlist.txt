@@ -78,14 +78,8 @@ Backend.Modules.Crm.Reminders.CrmReminderService | chưa chuyển — gỡ ở t
 Backend.Modules.Crm.Reminders.CrmReminderWorker | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.Reminders.CrmReminderWorkerOptions | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.Reminders.UpdateCrmReminderRequest | chưa chuyển — gỡ ở t3
-Backend.Modules.Crm.ScheduledMessages.CreateCrmScheduledMessageRequest | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageResponse | chưa chuyển — gỡ ở t3
-Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageService | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
-Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorker | chưa chuyển — gỡ ở t3
-Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageWorkerOptions | chưa chuyển — gỡ ở t3
-Backend.Modules.Crm.ScheduledMessages.UpdateCrmScheduledMessageRequest | chưa chuyển — gỡ ở t3
 Backend.Modules.Crm.Tags.CrmTagLinkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Tags.CrmTagModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Tags.CrmTagTargetType | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04

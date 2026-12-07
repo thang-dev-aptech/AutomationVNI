@@ -1,9 +1,10 @@
+using Backend.Modules.Crm.ScheduledMessages.Application;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.Crm.ScheduledMessages;
+namespace Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 
 /// <summary>
 /// Quét tin hẹn giờ tới hạn và gửi qua PageMessageService.SendAsync, tối đa một lần mỗi tin.
