@@ -62,7 +62,6 @@ public static class ModuleCycleRules
         "GoogleDrive→MediaFolder→MediaAsset→GoogleDrive",
         "MediaAsset→MediaFolder→MediaAsset",
         "Post→PublishLog→Post",
-        "SocialChannel→SocialConnection→SocialChannel",
     });
 
     public static CycleDiff Compare(IEnumerable<string> actual, IEnumerable<string> baseline)

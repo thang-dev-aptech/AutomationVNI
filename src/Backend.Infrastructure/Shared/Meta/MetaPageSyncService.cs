@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Application;
 using Backend.Modules.SocialChannel.Enums;
-using Backend.Modules.SocialConnection;
+using Backend.Modules.SocialConnection.Application;
 
 namespace Backend.Shared.Meta;
 

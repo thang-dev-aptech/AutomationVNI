@@ -1,6 +1,6 @@
 namespace Backend.Shared.Repositories.Application;
 
-public interface IPagedRepository<TEntity> where TEntity : BaseEntity
+public interface IControllerRepository<TEntity> where TEntity : BaseEntity
 {
     Task<List<TEntity>> GetAllAsync(CancellationToken cancellationToken = default);
     Task<TEntity?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);

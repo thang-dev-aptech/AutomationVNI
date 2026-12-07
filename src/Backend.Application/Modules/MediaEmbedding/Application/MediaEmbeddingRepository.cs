@@ -3,7 +3,7 @@ using Backend.Shared.Repositories.Application;
 
 namespace Backend.Modules.MediaEmbedding.Application;
 
-public class MediaEmbeddingRepository(IMediaEmbeddingStore store) : IPagedRepository<MediaEmbeddingModel>
+public class MediaEmbeddingRepository(IMediaEmbeddingStore store) : IControllerRepository<MediaEmbeddingModel>
 {
     public Task<List<MediaEmbeddingModel>> GetAllAsync(CancellationToken ct = default) => store.GetAllAsync(ct);
 

@@ -3,7 +3,7 @@ using Backend.Shared.Repositories.Application;
 
 namespace Backend.Modules.MediaEmbedding.Application;
 
-public interface IMediaEmbeddingStore : IPagedRepository<MediaEmbeddingModel>
+public interface IMediaEmbeddingStore : IControllerRepository<MediaEmbeddingModel>
 {
     Task<MediaEmbeddingModel> CreateAsync(MediaEmbeddingModel entity, CancellationToken ct);
     Task<List<MediaEmbeddingModel>> MultiCreateAsync(IEnumerable<MediaEmbeddingModel> entities, CancellationToken ct);

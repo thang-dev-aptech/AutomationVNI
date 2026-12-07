@@ -6,7 +6,7 @@ namespace Backend.Shared;
 
 /// <summary>
 /// BaseController generic — cung cấp sẵn CRUD + Filter endpoints chuẩn.
-/// TRepository cung cấp các thao tác đọc, phân trang và xoá mềm.
+/// TRepository cung cấp các thao tác đọc và xóa mềm dùng bởi controller.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -14,7 +14,7 @@ namespace Backend.Shared;
 public abstract class BaseController<TEntity, TRepository, TCreateRequest, TUpdateRequest, TFilterRequest, TResponse>
     : ControllerBase
     where TEntity : BaseEntity
-    where TRepository : IPagedRepository<TEntity>
+    where TRepository : IControllerRepository<TEntity>
     where TFilterRequest : PagedFilterRequest
 {
     protected readonly TRepository Repository;

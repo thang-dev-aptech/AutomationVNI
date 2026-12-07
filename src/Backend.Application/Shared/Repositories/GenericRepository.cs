@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Shared.Repositories;
 
-public class GenericRepository<TEntity> : IGenericRepository<TEntity>, IPagedRepository<TEntity>
+public class GenericRepository<TEntity> : IGenericRepository<TEntity>, IControllerRepository<TEntity>
     where TEntity : BaseEntity
 {
     protected readonly IAppDbContext Context;

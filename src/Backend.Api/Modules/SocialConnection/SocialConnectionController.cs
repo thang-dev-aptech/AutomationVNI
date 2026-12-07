@@ -1,3 +1,4 @@
+using Backend.Modules.SocialConnection.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

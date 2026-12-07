@@ -1,8 +1,8 @@
-using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 
-namespace Backend.Modules.SocialConnection;
+namespace Backend.Modules.SocialConnection.Application;
 
 public class SocialConnectionResponse
 {
