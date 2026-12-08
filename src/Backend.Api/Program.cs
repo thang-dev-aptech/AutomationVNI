@@ -7,6 +7,7 @@ using Backend.Modules.Category;
 using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.Campaign.Infrastructure;
+using Backend.Modules.Campaign.Api;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.GoogleDrive.Api;
@@ -107,14 +108,8 @@ builder.Services.AddSingleton<IFileStorageService, LocalFileStorageService>();
 // Module repositories
 builder.Services.AddScoped<CategoryRepository>();
 builder.Services.AddScoped<Backend.Modules.ChannelGroup.ChannelGroupImportService>();
-builder.Services.AddScoped<Backend.Modules.Campaign.CampaignRepository>();
-builder.Services.AddScoped<Backend.Modules.Campaign.CampaignGenerationService>();
-builder.Services.AddScoped<Backend.Modules.Campaign.CampaignQueryService>();
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.Configure<Backend.Modules.Campaign.CampaignWorkerOptions>(
-    builder.Configuration.GetSection("CampaignWorker"));
 builder.Services.AddFullMediaPipeline(builder.Configuration);
-builder.Services.AddPostRecycleSource();
 builder.Services.AddPostGenerationJobs();
 builder.Services.AddPostPublishQueue();
 builder.Services.AddSocialChannels();
@@ -144,7 +139,7 @@ builder.Services.AddHostedService<Backend.Shared.Backup.DatabaseBackupWorker>();
 
 builder.Services.AddHostedService<Backend.Shared.Scheduler.ScheduledPostPublisherService>();
 builder.Services.AddHostedService<Backend.Shared.Generation.PostGenerationWorker>();
-builder.Services.AddHostedService<Backend.Modules.Campaign.CampaignWorker>();
+builder.Services.AddCampaigns(builder.Configuration);
 builder.Services.AddMediaCaption(builder.Configuration);
 builder.Services.AddHostedService<CommentWebhookHydrationWorker>();
 builder.Services.AddHostedService<CommentReconcileWorker>();

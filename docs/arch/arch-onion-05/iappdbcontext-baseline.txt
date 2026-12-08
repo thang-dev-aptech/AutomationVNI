@@ -1,8 +1,5 @@
 Backend.Data.AppDbContext
 Backend.Modules.ApiLog.ApiLogRepository
-Backend.Modules.Campaign.CampaignQueryService
-Backend.Modules.Campaign.CampaignRepository
-Backend.Modules.Campaign.FullMedia.MediaVisionService
 Backend.Modules.Category.CategoryRepository
 Backend.Modules.ChannelGroup.ChannelGroupRepository
 Backend.Modules.Dashboard.DashboardController

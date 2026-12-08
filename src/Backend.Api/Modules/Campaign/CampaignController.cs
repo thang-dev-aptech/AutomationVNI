@@ -1,4 +1,5 @@
 using Backend.Shared;
+using Backend.Modules.Campaign.Application;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 

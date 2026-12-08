@@ -1,20 +1,15 @@
-using Backend.Data;
-using Backend.Modules.ChannelGroup;
-using Backend.Modules.MediaAsset;
+using Backend.Modules.Campaign;
 using Backend.Modules.MediaAsset.Application;
-using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
-using Backend.Modules.SocialChannel;
 using Backend.Shared;
-using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.Campaign;
+namespace Backend.Modules.Campaign.Application;
 
 /// <summary>
 /// Đọc chiến dịch → page → bài với truy vấn gom nhóm (không N+1).
 /// </summary>
 public sealed class CampaignQueryService(
-    IAppDbContext context,
+    ICampaignQueries queries,
     CampaignRepository campaignRepository,
     TimeProvider timeProvider)
 {
@@ -29,23 +24,7 @@ public sealed class CampaignQueryService(
 
     public async Task<List<CampaignSummaryResponse>> ListSummariesAsync(CancellationToken ct = default)
     {
-        var campaigns = await context.Set<CampaignModel>()
-            .AsNoTracking()
-            .Where(c => !c.IsDeleted)
-            .OrderByDescending(c => c.CreatedAt)
-            .ThenBy(c => c.Name)
-            .Select(c => new
-            {
-                c.Id,
-                c.Name,
-                c.MediaType,
-                c.ScheduleMode,
-                c.Status,
-                c.StartDate,
-                c.EndDate,
-                c.CreatedAt,
-            })
-            .ToListAsync(ct);
+        var campaigns = await queries.ListCampaignSummariesAsync(ct);
 
         if (campaigns.Count == 0) return [];
 
@@ -80,25 +59,17 @@ public sealed class CampaignQueryService(
         var campaign = await campaignRepository.GetResponseByIdAsync(campaignId, ct);
         if (campaign is null) return null;
 
-        var entity = await context.Set<CampaignModel>()
-            .AsNoTracking()
-            .Where(c => c.Id == campaignId && !c.IsDeleted)
-            .Select(c => new { c.ExtraJson })
-            .FirstOrDefaultAsync(ct);
-        if (entity is null) return null;
+        var extraJson = await queries.FindExtraJsonAsync(campaignId, ct);
+        if (extraJson is null) return null;
 
         var pageIds = await ResolveRunningPagesByCampaignAsync([campaignId], ct);
         var channelIds = pageIds.GetValueOrDefault(campaignId) ?? [];
-        var warnings = CampaignWarningsCodec.ReadWarnings(entity.ExtraJson)
+        var warnings = CampaignWarningsCodec.ReadWarnings(extraJson.Value)
             .ToDictionary(w => w.ChannelId, w => w.Message);
 
         var channelNames = channelIds.Count == 0
             ? new Dictionary<Guid, string>()
-            : await context.Set<SocialChannelModel>()
-                .AsNoTracking()
-                .Where(c => channelIds.Contains(c.Id))
-                .Select(c => new { c.Id, c.PageName })
-                .ToDictionaryAsync(x => x.Id, x => x.PageName, ct);
+            : await queries.FindChannelNamesAsync(channelIds, ct);
 
         var pageStats = await AggregatePostStatsByPageAsync(campaignId, channelIds, ct);
         var nextByPage = await NextScheduledByPageAsync(campaignId, channelIds, ct);
@@ -137,49 +108,19 @@ public sealed class CampaignQueryService(
         CampaignPagePostsRequest request,
         CancellationToken ct = default)
     {
-        var exists = await context.Set<CampaignModel>()
-            .AsNoTracking()
-            .AnyAsync(c => c.Id == campaignId && !c.IsDeleted, ct);
+        var exists = await queries.CampaignExistsAsync(campaignId, ct);
         if (!exists) return null;
 
         var index = request.Index < 1 ? 1 : request.Index;
         var size = request.Size < 1 ? 20 : Math.Min(request.Size, 100);
 
-        var baseQuery = context.Set<PostModel>()
-            .AsNoTracking()
-            .Where(p => !p.IsDeleted
-                        && p.CampaignId == campaignId
-                        && p.SocialChannelId == channelId);
-
-        var total = await baseQuery.CountAsync(ct);
-
-        var pageRows = await baseQuery
-            .OrderByDescending(p => p.ScheduledPublishAt ?? p.PublishedAt ?? p.CreatedAt)
-            .ThenByDescending(p => p.CreatedAt)
-            .Skip((index - 1) * size)
-            .Take(size)
-            .Select(p => new
-            {
-                p.Id,
-                p.Title,
-                p.Content,
-                p.Status,
-                p.ScheduledPublishAt,
-                p.PublishedAt,
-            })
-            .ToListAsync(ct);
+        var total = await queries.CountCampaignPostsAsync(campaignId, channelId, ct);
+        var pageRows = await queries.ListCampaignPagePostsAsync(campaignId, channelId, (index - 1) * size, size, ct);
 
         var postIds = pageRows.Select(p => p.Id).ToList();
         var mediaAgg = postIds.Count == 0
             ? []
-            : await (
-                from pm in context.Set<PostMediaModel>().AsNoTracking()
-                where !pm.IsDeleted && postIds.Contains(pm.PostId)
-                join m in context.Set<MediaAssetModel>().AsNoTracking()
-                    on pm.MediaId equals m.Id
-                where !m.IsDeleted
-                select new { pm.PostId, pm.MediaId, pm.SortOrder }
-            ).ToListAsync(ct);
+            : await queries.ListPostMediaAsync(postIds, ct);
 
         var mediaByPost = mediaAgg
             .GroupBy(x => x.PostId)
@@ -223,38 +164,18 @@ public sealed class CampaignQueryService(
     {
         if (campaignIds.Count == 0) return [];
 
-        var direct = await context.Set<CampaignChannelModel>()
-            .AsNoTracking()
-            .Where(x => !x.IsDeleted && campaignIds.Contains(x.CampaignId))
-            .Select(x => new { x.CampaignId, x.SocialChannelId })
-            .ToListAsync(ct);
+        var direct = await queries.ListDirectChannelsAsync(campaignIds, ct);
+        var groupLinks = await queries.ListCampaignGroupsAsync(campaignIds, ct);
 
-        var groupLinks = await context.Set<CampaignChannelGroupModel>()
-            .AsNoTracking()
-            .Where(x => !x.IsDeleted && campaignIds.Contains(x.CampaignId))
-            .Select(x => new { x.CampaignId, x.ChannelGroupId })
-            .ToListAsync(ct);
-
-        var groupIds = groupLinks.Select(x => x.ChannelGroupId).Distinct().ToList();
+        var groupIds = groupLinks.Select(x => x.GroupId).Distinct().ToList();
         List<(Guid GroupId, Guid ChannelId)> members = [];
         if (groupIds.Count > 0)
         {
-            var activeGroups = await context.Set<ChannelGroupModel>()
-                .AsNoTracking()
-                .Where(g => !g.IsDeleted && groupIds.Contains(g.Id))
-                .Select(g => g.Id)
-                .ToListAsync(ct);
+            var activeGroups = await queries.ListActiveGroupsAsync(groupIds, ct);
 
             if (activeGroups.Count > 0)
             {
-                var memberRows = await context.Set<ChannelGroupMemberModel>()
-                    .AsNoTracking()
-                    .Where(m => !m.IsDeleted && activeGroups.Contains(m.ChannelGroupId))
-                    .Select(m => new { m.ChannelGroupId, m.SocialChannelId })
-                    .ToListAsync(ct);
-                members = memberRows
-                    .Select(m => (GroupId: m.ChannelGroupId, ChannelId: m.SocialChannelId))
-                    .ToList();
+                members = await queries.ListGroupMembersAsync(activeGroups, ct);
             }
         }
 
@@ -267,24 +188,20 @@ public sealed class CampaignQueryService(
             unionByCampaign[id] = [];
 
         foreach (var row in direct)
-            unionByCampaign[row.CampaignId].Add(row.SocialChannelId);
+            unionByCampaign[row.CampaignId].Add(row.ChannelId);
 
         foreach (var link in groupLinks)
         {
-            if (!membersByGroup.TryGetValue(link.ChannelGroupId, out var chans)) continue;
+            if (!membersByGroup.TryGetValue(link.GroupId, out var chans)) continue;
             foreach (var ch in chans)
-                unionByCampaign[link.CampaignId].Add(ch);
+            unionByCampaign[link.CampaignId].Add(ch);
         }
 
         var allChannelIds = unionByCampaign.Values.SelectMany(x => x).Distinct().ToList();
         HashSet<Guid> alive = [];
         if (allChannelIds.Count > 0)
         {
-            alive = (await context.Set<SocialChannelModel>()
-                .AsNoTracking()
-                .Where(c => !c.IsDeleted && allChannelIds.Contains(c.Id))
-                .Select(c => c.Id)
-                .ToListAsync(ct)).ToHashSet();
+            alive = (await queries.ListActiveChannelsAsync(allChannelIds, ct)).ToHashSet();
         }
 
         return unionByCampaign.ToDictionary(
@@ -297,14 +214,7 @@ public sealed class CampaignQueryService(
     {
         if (campaignIds.Count == 0) return [];
 
-        var rows = await context.Set<PostModel>()
-            .AsNoTracking()
-            .Where(p => !p.IsDeleted
-                        && p.CampaignId != null
-                        && campaignIds.Contains(p.CampaignId.Value))
-            .GroupBy(p => new { CampaignId = p.CampaignId!.Value, p.Status })
-            .Select(g => new { g.Key.CampaignId, g.Key.Status, Count = g.Count() })
-            .ToListAsync(ct);
+        var rows = await queries.AggregatePostsByCampaignAsync(campaignIds, ct);
 
         var result = new Dictionary<Guid, CampaignAgg>();
         foreach (var row in rows)
@@ -331,22 +241,15 @@ public sealed class CampaignQueryService(
     {
         if (channelIds.Count == 0) return [];
 
-        var rows = await context.Set<PostModel>()
-            .AsNoTracking()
-            .Where(p => !p.IsDeleted
-                        && p.CampaignId == campaignId
-                        && channelIds.Contains(p.SocialChannelId))
-            .GroupBy(p => new { p.SocialChannelId, p.Status })
-            .Select(g => new { g.Key.SocialChannelId, g.Key.Status, Count = g.Count() })
-            .ToListAsync(ct);
+        var rows = await queries.AggregatePostsByPageAsync(campaignId, channelIds, ct);
 
         var result = new Dictionary<Guid, CampaignAgg>();
         foreach (var row in rows)
         {
-            if (!result.TryGetValue(row.SocialChannelId, out var agg))
+            if (!result.TryGetValue(row.ChannelId, out var agg))
             {
                 agg = new CampaignAgg();
-                result[row.SocialChannelId] = agg;
+                result[row.ChannelId] = agg;
             }
 
             if (UpcomingStatuses.Contains(row.Status))
@@ -366,23 +269,8 @@ public sealed class CampaignQueryService(
         if (channelIds.Count == 0) return [];
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var rows = await context.Set<PostModel>()
-            .AsNoTracking()
-            .Where(p => !p.IsDeleted
-                        && p.CampaignId == campaignId
-                        && channelIds.Contains(p.SocialChannelId)
-                        && p.ScheduledPublishAt != null
-                        && p.ScheduledPublishAt >= now
-                        && UpcomingStatuses.Contains(p.Status))
-            .GroupBy(p => p.SocialChannelId)
-            .Select(g => new
-            {
-                ChannelId = g.Key,
-                Next = g.Min(p => p.ScheduledPublishAt),
-            })
-            .ToListAsync(ct);
-
-        return rows.ToDictionary(x => x.ChannelId, x => x.Next);
+        var rows = await queries.ListNextScheduledAsync(campaignId, channelIds, UpcomingStatuses, now, ct);
+        return rows.ToDictionary(x => x.ChannelId, x => x.ScheduledAt);
     }
 
     private static string? Truncate(string? content, int max)

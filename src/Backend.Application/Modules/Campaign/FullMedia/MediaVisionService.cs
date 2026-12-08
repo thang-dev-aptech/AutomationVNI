@@ -1,18 +1,18 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Backend.Data;
+using Backend.Modules.Campaign.Application;
+using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Application;
 using Backend.Shared.Storage;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.Campaign.FullMedia;
+namespace Backend.Modules.Campaign.FullMedia.Application;
 
 public class MediaVisionService(
-    IAppDbContext db,
+    ICampaignVisionStore store,
     IFileStorageService storage,
     IMediaStructuredVision intelligence,
     IOptions<FullMediaPipelineOptions> options,
@@ -170,8 +170,7 @@ public class MediaVisionService(
         => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 
     private async Task<MediaAssetModel> LoadMediaAsync(Guid mediaAssetId, CancellationToken ct)
-        => await db.MediaAssets.AsNoTracking()
-               .FirstOrDefaultAsync(x => x.Id == mediaAssetId && !x.IsDeleted, ct)
+        => await store.FindActiveMediaAsync(mediaAssetId, ct)
            ?? throw new KeyNotFoundException("Không tìm thấy media");
 
     private async Task<(byte[] Bytes, string Mime)> ReadImageBytesAsync(
@@ -202,13 +201,7 @@ public class MediaVisionService(
 
     private Task<MediaVisionProfileModel?> FindCacheAsync(
         Guid mediaAssetId, string fileHash, VisionPass pass, CancellationToken ct)
-        => db.MediaVisionProfiles.AsNoTracking()
-            .FirstOrDefaultAsync(
-                x => x.MediaAssetId == mediaAssetId
-                     && x.FileHash == fileHash
-                     && x.Pass == pass
-                     && !x.IsDeleted,
-                ct);
+        => store.FindProfileAsync(mediaAssetId, fileHash, pass, track: false, ct);
 
     private async Task UpsertCacheAsync(
         Guid mediaAssetId,
@@ -217,18 +210,12 @@ public class MediaVisionService(
         VisionDescription description,
         CancellationToken ct)
     {
-        var existing = await db.MediaVisionProfiles
-            .FirstOrDefaultAsync(
-                x => x.MediaAssetId == mediaAssetId
-                     && x.FileHash == fileHash
-                     && x.Pass == pass
-                     && !x.IsDeleted,
-                ct);
+        var existing = await store.FindProfileAsync(mediaAssetId, fileHash, pass, track: true, ct);
 
         var json = JsonSerializer.Serialize(description, JsonOptions);
         if (existing is null)
         {
-            db.MediaVisionProfiles.Add(new MediaVisionProfileModel
+            store.AddProfile(new MediaVisionProfileModel
             {
                 Id = Guid.NewGuid(),
                 MediaAssetId = mediaAssetId,
@@ -250,7 +237,7 @@ public class MediaVisionService(
             existing.UpdatedAt = DateTime.UtcNow;
         }
 
-        await db.SaveChangesAsync(ct);
+        await store.SaveAsync(ct);
     }
 
     private static VisionDescription FromProfile(MediaVisionProfileModel profile)

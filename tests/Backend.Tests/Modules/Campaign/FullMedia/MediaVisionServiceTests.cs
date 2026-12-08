@@ -3,6 +3,8 @@ using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign.FullMedia;
+using Backend.Modules.Campaign.FullMedia.Application;
+using Backend.Modules.Campaign.Infrastructure;
 using Backend.Modules.MediaAsset;
 using Backend.Shared.Storage;
 using Backend.Tests.Infrastructure;
@@ -375,7 +377,7 @@ public sealed class MediaVisionServiceTests : IDisposable
             CaptionAiOptions.Create(),
             NullLogger<MediaIntelligenceService>.Instance, new CaptionQueueAdapter(db), new DriveCaptionPolicyAdapter());
         return new MediaVisionService(
-            db,
+            new EfCampaignVisionStore(db),
             storage,
             intelligence,
             Options.Create(opts ?? PipelineOpts(fallback: "fallback-model")),

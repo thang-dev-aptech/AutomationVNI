@@ -9,9 +9,6 @@ Backend.Modules.Campaign.CampaignPagePostItemResponse | Tại B, namespace chưa
 Backend.Modules.Campaign.CampaignPagePostsRequest | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.CampaignPageStatsResponse | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.CampaignPageWarning | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Campaign.CampaignQueryService | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Campaign.CampaignQueryService+CampaignAgg | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Campaign.CampaignRepository | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.CampaignResponse | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.CampaignSummaryResponse | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.CampaignWarningsCodec | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
@@ -40,8 +37,6 @@ Backend.Modules.Campaign.FullMedia.FullMediaScoreReuse | Tại B, namespace chư
 Backend.Modules.Campaign.FullMedia.IMediaVisionDescriber | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.FullMedia.ImageProcessOutcome | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.FullMedia.MediaVisionProfileModel | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Campaign.FullMedia.MediaVisionService | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Campaign.FullMedia.MediaVisionService+VisionDescriptionDto | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.FullMedia.Scoring.IPageFitScorer | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.FullMedia.Scoring.InvalidPageFitModeScorer | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.FullMedia.Scoring.LlmLogprobPageFitScorer | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.

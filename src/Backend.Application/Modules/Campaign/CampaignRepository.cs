@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Backend.Data;
+using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.Post;
@@ -9,12 +9,18 @@ using Backend.Modules.SocialChannel;
 using Backend.Shared;
 using Backend.Shared.Enums;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
+using Backend.Shared.Repositories.Application;
 
-namespace Backend.Modules.Campaign;
+namespace Backend.Modules.Campaign.Application;
 
-public class CampaignRepository : GenericRepository<CampaignModel>
+public class CampaignRepository : StoredEntityRepository<CampaignModel, ICampaignStore>
 {
+    private readonly IUserContext _userContext;
+
+    public CampaignRepository(ICampaignStore store, IUserContext userContext)
+        : base(store, userContext)
+        => _userContext = userContext;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -31,15 +37,9 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         PostStatus.Queued,
     ];
 
-    public CampaignRepository(IAppDbContext context, IUserContext userContext)
-        : base(context, userContext) { }
-
     public async Task<List<CampaignResponse>> GetAllResponsesAsync(CancellationToken ct = default)
     {
-        var items = await QueryActive()
-            .OrderByDescending(x => x.CreatedAt)
-            .ThenBy(x => x.Name)
-            .ToListAsync(ct);
+        var items = await Store.ListOrderedAsync(ct);
         return await MapResponsesAsync(items, ct);
     }
 
@@ -54,16 +54,9 @@ public class CampaignRepository : GenericRepository<CampaignModel>
     public async Task<PagedResult<CampaignResponse>> FilterAsync(
         CampaignFilterRequest request, CancellationToken ct = default)
     {
-        var query = QueryActive();
-        if (request.Status.HasValue)
-            query = query.Where(x => x.Status == request.Status.Value);
-        if (!string.IsNullOrWhiteSpace(request.Keyword))
-        {
-            var kw = request.Keyword.Trim();
-            query = query.Where(x => x.Name.Contains(kw));
-        }
-
-        var paged = await PaginateAsync(query, request.Index, request.Size, ct);
+        var paged = await Store.FilterAsync(request.Status,
+            string.IsNullOrWhiteSpace(request.Keyword) ? null : request.Keyword.Trim(),
+            request.Index, request.Size, ct);
         var items = await MapResponsesAsync(paged.Items, ct);
         return new PagedResult<CampaignResponse>
         {
@@ -107,16 +100,16 @@ public class CampaignRepository : GenericRepository<CampaignModel>
             EndDate = end,
             Status = CampaignStatus.Running,
             // Tác giả chiến dịch = người tạo; không đổi khi sửa (NB2 / campaign-post-author).
-            CreatedByUserId = UserContext.GetCurrentUserId(),
+            CreatedByUserId = _userContext.GetCurrentUserId(),
         };
 
-        await using var tx = await Context.BeginTransactionAsync(ct);
+        await using var tx = await Store.BeginTransactionAsync(ct);
         try
         {
             await base.CreateAsync(entity, ct);
             await ReplaceChannelsAsync(entity.Id, channelIds, ct);
             await ReplaceGroupsAsync(entity.Id, groupIds, ct);
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
             await tx.CommitAsync(ct);
         }
         catch
@@ -241,36 +234,22 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         if (nextChannels is not null || nextGroups is not null)
         {
             var channels = nextChannels
-                ?? await Context.Set<CampaignChannelModel>()
-                    .Where(x => !x.IsDeleted && x.CampaignId == id)
-                    .Select(x => x.SocialChannelId)
-                    .ToListAsync(ct);
+                ?? await Store.ListActiveChannelIdsForCampaignAsync(id, ct);
             var groups = nextGroups
-                ?? await Context.Set<CampaignChannelGroupModel>()
-                    .Where(x => !x.IsDeleted && x.CampaignId == id)
-                    .Select(x => x.ChannelGroupId)
-                    .ToListAsync(ct);
+                ?? await Store.ListActiveGroupIdsForCampaignAsync(id, ct);
             if (channels.Count == 0 && groups.Count == 0)
                 throw new ArgumentException("Cần chọn ít nhất một kênh hoặc nhóm kênh.");
 
             if (nextChannels is not null)
             {
-                var current = await Context.Set<CampaignChannelModel>()
-                    .Where(x => !x.IsDeleted && x.CampaignId == id)
-                    .Select(x => x.SocialChannelId)
-                    .OrderBy(x => x)
-                    .ToListAsync(ct);
+                var current = await Store.ListActiveChannelIdsForCampaignOrderedAsync(id, ct);
                 if (!current.SequenceEqual(nextChannels.OrderBy(x => x)))
                     scheduleTouched = true;
             }
 
             if (nextGroups is not null)
             {
-                var current = await Context.Set<CampaignChannelGroupModel>()
-                    .Where(x => !x.IsDeleted && x.CampaignId == id)
-                    .Select(x => x.ChannelGroupId)
-                    .OrderBy(x => x)
-                    .ToListAsync(ct);
+                var current = await Store.ListActiveGroupIdsForCampaignOrderedAsync(id, ct);
                 if (!current.SequenceEqual(nextGroups.OrderBy(x => x)))
                     scheduleTouched = true;
             }
@@ -278,7 +257,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
 
         ApplyUpdateAudit(entity);
 
-        await using var tx = await Context.BeginTransactionAsync(ct);
+        await using var tx = await Store.BeginTransactionAsync(ct);
         try
         {
             if (scheduleTouched)
@@ -289,7 +268,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
             if (nextGroups is not null)
                 await ReplaceGroupsAsync(id, nextGroups, ct);
 
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
             await tx.CommitAsync(ct);
         }
         catch
@@ -311,11 +290,11 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         entity.Status = CampaignStatus.Paused;
         ApplyUpdateAudit(entity);
 
-        await using var tx = await Context.BeginTransactionAsync(ct);
+        await using var tx = await Store.BeginTransactionAsync(ct);
         try
         {
             await CancelFuturePostsAsync(id, ct);
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
             await tx.CommitAsync(ct);
         }
         catch
@@ -338,7 +317,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
 
         entity.Status = CampaignStatus.Running;
         ApplyUpdateAudit(entity);
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return entity;
     }
 
@@ -352,11 +331,11 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         entity.Status = CampaignStatus.Ended;
         ApplyUpdateAudit(entity);
 
-        await using var tx = await Context.BeginTransactionAsync(ct);
+        await using var tx = await Store.BeginTransactionAsync(ct);
         try
         {
             await CancelFuturePostsAsync(id, ct);
-            await Context.SaveChangesAsync(ct);
+            await Store.SaveAsync(ct);
             await tx.CommitAsync(ct);
         }
         catch
@@ -375,16 +354,14 @@ public class CampaignRepository : GenericRepository<CampaignModel>
 
         ApplySoftDeleteAudit(entity);
 
-        await using var tx = await Context.BeginTransactionAsync(cancellationToken);
+        await using var tx = await Store.BeginTransactionAsync(cancellationToken);
         try
         {
             await CancelFuturePostsAsync(id, cancellationToken);
 
             var now = DateTime.UtcNow;
             var actor = GetCurrentUserName();
-            var channels = await Context.Set<CampaignChannelModel>()
-                .Where(x => !x.IsDeleted && x.CampaignId == id)
-                .ToListAsync(cancellationToken);
+            var channels = await Store.ListActiveChannelLinksAsync(id, cancellationToken);
             foreach (var row in channels)
             {
                 row.IsDeleted = true;
@@ -392,9 +369,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
                 row.DeletedBy = actor;
             }
 
-            var groups = await Context.Set<CampaignChannelGroupModel>()
-                .Where(x => !x.IsDeleted && x.CampaignId == id)
-                .ToListAsync(cancellationToken);
+            var groups = await Store.ListActiveGroupLinksAsync(id, cancellationToken);
             foreach (var row in groups)
             {
                 row.IsDeleted = true;
@@ -402,7 +377,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
                 row.DeletedBy = actor;
             }
 
-            await Context.SaveChangesAsync(cancellationToken);
+            await Store.SaveAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
         catch
@@ -421,13 +396,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
     public async Task<int> CancelFuturePostsAsync(Guid campaignId, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
-        var posts = await Context.Set<PostModel>()
-            .Where(p => !p.IsDeleted
-                && p.CampaignId == campaignId
-                && CancellableStatuses.Contains(p.Status)
-                && p.ScheduledPublishAt != null
-                && p.ScheduledPublishAt > now)
-            .ToListAsync(ct);
+        var posts = await Store.ListFutureCancellablePostsAsync(campaignId, now, CancellableStatuses, ct);
 
         var actor = GetCurrentUserName();
         foreach (var post in posts)
@@ -444,9 +413,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
 
     private async Task ReplaceChannelsAsync(Guid campaignId, List<Guid> channelIds, CancellationToken ct)
     {
-        var existing = await Context.Set<CampaignChannelModel>()
-            .Where(x => x.CampaignId == campaignId)
-            .ToListAsync(ct);
+        var existing = await Store.ListChannelLinksAsync(campaignId, ct);
         UpsertMembership(
             existing,
             channelIds,
@@ -457,14 +424,13 @@ public class CampaignRepository : GenericRepository<CampaignModel>
                 CampaignId = campaignId,
                 SocialChannelId = id,
             },
-            row => row.SocialChannelId);
+            row => row.SocialChannelId,
+            Store.AddChannelLink);
     }
 
     private async Task ReplaceGroupsAsync(Guid campaignId, List<Guid> groupIds, CancellationToken ct)
     {
-        var existing = await Context.Set<CampaignChannelGroupModel>()
-            .Where(x => x.CampaignId == campaignId)
-            .ToListAsync(ct);
+        var existing = await Store.ListGroupLinksAsync(campaignId, ct);
         UpsertMembership(
             existing,
             groupIds,
@@ -475,7 +441,8 @@ public class CampaignRepository : GenericRepository<CampaignModel>
                 CampaignId = campaignId,
                 ChannelGroupId = id,
             },
-            row => row.ChannelGroupId);
+            row => row.ChannelGroupId,
+            Store.AddGroupLink);
         await Task.CompletedTask;
     }
 
@@ -484,7 +451,8 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         List<Guid> keepIds,
         Func<Guid, T?> find,
         Func<Guid, T> create,
-        Func<T, Guid> getKey)
+        Func<T, Guid> getKey,
+        Action<T> add)
         where T : BaseEntity
     {
         var keep = keepIds.ToHashSet();
@@ -507,7 +475,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
                 created.CreatedAt = now;
                 created.CreatedBy = actor;
                 created.IsDeleted = false;
-                Context.Set<T>().Add(created);
+                add(created);
             }
             else if (row.IsDeleted)
             {
@@ -523,10 +491,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
     private async Task EnsureChannelsExistAsync(List<Guid> channelIds, CancellationToken ct)
     {
         if (channelIds.Count == 0) return;
-        var found = await Context.Set<SocialChannelModel>()
-            .Where(c => !c.IsDeleted && channelIds.Contains(c.Id))
-            .Select(c => c.Id)
-            .ToListAsync(ct);
+        var found = await Store.ListActiveChannelIdsAsync(channelIds, ct);
         if (channelIds.Except(found).Any())
             throw new ArgumentException("Có kênh không tồn tại hoặc đã bị xoá.");
     }
@@ -534,10 +499,7 @@ public class CampaignRepository : GenericRepository<CampaignModel>
     private async Task EnsureGroupsExistAsync(List<Guid> groupIds, CancellationToken ct)
     {
         if (groupIds.Count == 0) return;
-        var found = await Context.Set<ChannelGroupModel>()
-            .Where(g => !g.IsDeleted && groupIds.Contains(g.Id))
-            .Select(g => g.Id)
-            .ToListAsync(ct);
+        var found = await Store.ListActiveGroupIdsAsync(groupIds, ct);
         if (groupIds.Except(found).Any())
             throw new ArgumentException("Có nhóm kênh không tồn tại hoặc đã bị xoá.");
     }
@@ -548,14 +510,8 @@ public class CampaignRepository : GenericRepository<CampaignModel>
         if (campaigns.Count == 0) return [];
 
         var ids = campaigns.Select(c => c.Id).ToList();
-        var channelRows = await Context.Set<CampaignChannelModel>()
-            .Where(x => !x.IsDeleted && ids.Contains(x.CampaignId))
-            .Select(x => new { x.CampaignId, x.SocialChannelId })
-            .ToListAsync(ct);
-        var groupRows = await Context.Set<CampaignChannelGroupModel>()
-            .Where(x => !x.IsDeleted && ids.Contains(x.CampaignId))
-            .Select(x => new { x.CampaignId, x.ChannelGroupId })
-            .ToListAsync(ct);
+        var channelRows = await Store.ListResponseChannelsAsync(ids, ct);
+        var groupRows = await Store.ListResponseGroupsAsync(ids, ct);
 
         return campaigns.Select(c => new CampaignResponse
         {

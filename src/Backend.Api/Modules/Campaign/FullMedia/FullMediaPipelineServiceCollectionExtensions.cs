@@ -1,4 +1,7 @@
 using Backend.Modules.Campaign.FullMedia.Scoring;
+using Backend.Modules.Campaign.FullMedia.Application;
+using Backend.Modules.Campaign.Application;
+using Backend.Modules.Campaign.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -15,6 +18,7 @@ public static class FullMediaPipelineServiceCollectionExtensions
     {
         services.Configure<FullMediaPipelineOptions>(
             configuration.GetSection(FullMediaPipelineOptions.SectionName));
+        services.AddScoped<ICampaignVisionStore, EfCampaignVisionStore>();
         services.AddSingleton<FullMediaCircuitBreaker>();
         services.AddScoped<MediaVisionService>();
         services.AddScoped<IMediaVisionDescriber>(sp => sp.GetRequiredService<MediaVisionService>());

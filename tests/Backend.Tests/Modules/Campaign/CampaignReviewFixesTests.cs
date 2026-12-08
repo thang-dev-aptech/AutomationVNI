@@ -1,7 +1,8 @@
 using Backend.Data;
 using Backend.Modules.Campaign;
-using Backend.Modules.Campaign.Enums;
+using Backend.Modules.Campaign.Application;
 using Backend.Modules.Campaign.Infrastructure;
+using Backend.Modules.Campaign.Enums;
 using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
@@ -305,7 +306,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
         // (a) Create qua repository (giống API Create)
         await using (var db = new AppDbContext(_options))
         {
-            var repo = new CampaignRepository(db, new StubUserContext(AuthorA, "author-a"));
+            var repo = new CampaignRepository(new EfCampaignStore(db), new StubUserContext(AuthorA, "author-a"));
             var created = await repo.CreateAsync(new CreateCampaignRequest
             {
                 Name = "AuthorCamp",
@@ -321,7 +322,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
 
             // (c) B sửa — CreatedByUserId không đổi
             var updated = await new CampaignRepository(
-                new AppDbContext(_options),
+                new EfCampaignStore(new AppDbContext(_options)),
                 new StubUserContext(AuthorB, "author-b"))
                 .UpdateAsync(created.Id, new UpdateCampaignRequest { Name = "RenamedByB" });
             Assert.NotNull(updated);
