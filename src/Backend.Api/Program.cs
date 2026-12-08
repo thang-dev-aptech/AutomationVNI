@@ -247,6 +247,20 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 
+// Removed NewsSite and ContentCrawl APIs must not fall through to the SPA shell.
+// Keep these fallbacks scoped to the removed route roots; matched API endpoints still win.
+foreach (var removedApiPrefix in new[]
+         {
+             "/api/NewsSite/{**path}",
+             "/api/ContentCrawl/{**path}",
+             "/api/news-public/{**path}"
+         })
+{
+    app.MapFallback(removedApiPrefix, () => Results.NotFound())
+        .WithOrder(int.MaxValue - 1)
+        .ExcludeFromDescription();
+}
+
 // SPA fallback for client-side routes (e.g. /platforms, /posts/:id) → serve dist/index.html.
 if (spaAvailable)
     app.MapFallbackToFile("index.html", new StaticFileOptions
