@@ -1,6 +1,5 @@
 using Backend.Data;
 using Backend.Modules.GenerationJob;
-using Backend.Modules.GenerationJob.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.Post;
@@ -10,6 +9,7 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
+using Backend.Shared.Enums;
 using Backend.Shared.SocialPublish;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.MediaAsset.Application;

@@ -1,5 +1,5 @@
-using Backend.Modules.GenerationJob.Enums;
 using Backend.Shared;
+using Backend.Shared.Enums;
 
 namespace Backend.Modules.GenerationJob;
 

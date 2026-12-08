@@ -1,6 +1,8 @@
 using Backend.Data;
 using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
+using Backend.Modules.Campaign.Infrastructure;
+using Backend.Shared.Enums;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
@@ -320,7 +322,8 @@ public sealed class CampaignGenerationTests : IAsyncLifetime
         var ch = await SeedChannelAsync("RevE");
         await SeedPublishedWithMediaAsync(ch, hasImage: false, hasVideo: true, title: "only-vid");
 
-        var picker = new RecycleSourcePicker(new AppDbContext(_options));
+        await using var db = new AppDbContext(_options);
+        var picker = new RecycleSourcePicker(db, new PostRecycleSourceAdapter(db));
         var withFilter = await picker.PickRandomPublishedAsync(ch, 10, CampaignMediaType.Image);
         Assert.Empty(withFilter);
 
@@ -436,7 +439,7 @@ public sealed class CampaignGenerationTests : IAsyncLifetime
         await using var db = new AppDbContext(_options);
         var user = new StubUserContext();
         var recycle = new PostRecycleService(
-            db, user, null!, new RecycleSourcePicker(db), NullLogger<PostRecycleService>.Instance);
+            db, user, null!, new RecycleSourcePicker(db, new PostRecycleSourceAdapter(db)), NullLogger<PostRecycleService>.Instance);
 
         var result = await recycle.CreateRecycleBatchAsync(new RecyclePostRequest
         {
@@ -460,7 +463,7 @@ public sealed class CampaignGenerationTests : IAsyncLifetime
         var db = new AppDbContext(_options);
         return new CampaignGenerationService(
             db,
-            new RecycleSourcePicker(db),
+            new RecycleSourcePicker(db, new PostRecycleSourceAdapter(db)),
             _clock,
             NullLogger<CampaignGenerationService>.Instance);
     }

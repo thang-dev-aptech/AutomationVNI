@@ -1,6 +1,8 @@
 using Backend.Data;
 using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
+using Backend.Modules.Campaign.Infrastructure;
+using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.Post;
@@ -106,7 +108,7 @@ public sealed class CampaignMissingAuthorLogOnceTests : IAsyncLifetime
         var db = new AppDbContext(_options);
         return new CampaignGenerationService(
             db,
-            new RecycleSourcePicker(db),
+            new RecycleSourcePicker(db, new PostRecycleSourceAdapter(db)),
             _clock,
             logger);
     }

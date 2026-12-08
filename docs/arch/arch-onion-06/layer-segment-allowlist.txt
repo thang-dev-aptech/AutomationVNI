@@ -20,7 +20,6 @@ Backend.Modules.Campaign.CampaignWorker | Tại B, namespace chưa có segment t
 Backend.Modules.Campaign.CampaignWorkerOptions | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.CreateCampaignRequest | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.Enums.CampaignImageStrategy | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Campaign.Enums.CampaignMediaType | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.Enums.CampaignMode | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.Enums.CampaignScheduleMode | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Campaign.Enums.CampaignStatus | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
@@ -135,9 +134,6 @@ Backend.Modules.GenerationJob.AiImageFolderBackfillService | Tại B, namespace 
 Backend.Modules.GenerationJob.AiImageFolderService | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.GenerationJob.CreateGenerationJobRequest | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.GenerationJob.CreativeDirectionLibrary | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.GenerationJob.Enums.JobFlowType | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.GenerationJob.Enums.JobStatus | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.GenerationJob.Enums.JobType | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.GenerationJob.FailGenerationJobRequest | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.GenerationJob.GenerationJobFilterRequest | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.GenerationJob.GenerationJobModel | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.

@@ -7,6 +7,7 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
+using Backend.Shared.Enums;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;

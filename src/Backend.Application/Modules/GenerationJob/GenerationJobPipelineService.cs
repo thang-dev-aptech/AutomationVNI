@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Category;
-using Backend.Modules.GenerationJob.Enums;
+using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;

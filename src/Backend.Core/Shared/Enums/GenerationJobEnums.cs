@@ -1,4 +1,4 @@
-namespace Backend.Modules.GenerationJob.Enums;
+namespace Backend.Shared.Enums;
 
 public enum JobType
 {

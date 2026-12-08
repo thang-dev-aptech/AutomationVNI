@@ -7,6 +7,7 @@ using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Shared;
+using Backend.Shared.Enums;
 using Backend.Shared.Repositories;
 using Microsoft.EntityFrameworkCore;
 

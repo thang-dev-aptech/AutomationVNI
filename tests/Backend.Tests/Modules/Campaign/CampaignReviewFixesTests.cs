@@ -1,6 +1,8 @@
 using Backend.Data;
 using Backend.Modules.Campaign;
 using Backend.Modules.Campaign.Enums;
+using Backend.Modules.Campaign.Infrastructure;
+using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.Post;
@@ -52,7 +54,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
 
         await using (var db = new AppDbContext(_options))
         {
-            var picker = new RecycleSourcePicker(db);
+            var picker = new RecycleSourcePicker(db, new PostRecycleSourceAdapter(db));
             var picked = await picker.PickRandomPublishedAsync(ch, 50, CampaignMediaType.Image);
             Assert.NotEmpty(picked);
             Assert.All(picked, p => Assert.Equal("organic", p.Title));
@@ -103,7 +105,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
         for (var i = 0; i < 25; i++)
         {
             await using var db = new AppDbContext(_options);
-            var picker = new RecycleSourcePicker(db);
+            var picker = new RecycleSourcePicker(db, new PostRecycleSourceAdapter(db));
 
             var images = await picker.PickRandomPublishedAsync(ch, 50, CampaignMediaType.Image);
             Assert.NotEmpty(images);
@@ -446,7 +448,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
         var db = new AppDbContext(_options);
         return new CampaignGenerationService(
             db,
-            new RecycleSourcePicker(db),
+            new RecycleSourcePicker(db, new PostRecycleSourceAdapter(db)),
             _clock,
             NullLogger<CampaignGenerationService>.Instance);
     }

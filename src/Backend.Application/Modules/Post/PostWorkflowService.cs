@@ -1,9 +1,6 @@
 using Backend.Data;
-using Backend.Modules.GenerationJob;
-using Backend.Modules.GenerationJob.Enums;
+using Backend.Modules.Post.Application;
 using Backend.Modules.Post.Enums;
-using Backend.Modules.PublishLog;
-using Backend.Modules.PublishLog.Enums;
 using Backend.Shared.Repositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,8 +10,8 @@ public class PostWorkflowService(
     PostRepository postRepository,
     IAppDbContext context,
     IUserContext userContext,
-    GenerationJobRepository generationJobRepository,
-    PublishLogRepository publishLogRepository)
+    IPostGenerationJobs generationJobs,
+    IPostPublishQueue publishQueue)
 {
     public async Task<PostModel?> GetPostAsync(Guid id, CancellationToken ct = default)
         => await postRepository.GetByIdAsync(id, ct);
@@ -129,8 +126,8 @@ public class PostWorkflowService(
     public async Task<PostTimelineResponse> GetTimelineAsync(Guid id, CancellationToken ct = default)
     {
         var post = await RequirePostAsync(id, ct);
-        var jobs = await generationJobRepository.GetByPostAsync(id, ct);
-        var publishLogs = await publishLogRepository.GetByPostAsync(id, ct);
+        var jobs = await generationJobs.GetByPostAsync(id, ct);
+        var publishLogs = await publishQueue.GetByPostAsync(id, ct);
 
         var events = new List<TimelineEntryResponse>();
 
@@ -251,34 +248,8 @@ public class PostWorkflowService(
 
     private async Task CancelPendingPublishAsync(Guid postId, CancellationToken ct)
     {
-        var pendingJobs = await context.Set<GenerationJobModel>()
-            .Where(x => !x.IsDeleted
-                && x.PostId == postId
-                && x.JobType == JobType.Publish
-                && (x.Status == JobStatus.Pending
-                    || x.Status == JobStatus.Retry
-                    || x.Status == JobStatus.Processing))
-            .ToListAsync(ct);
-
-        foreach (var job in pendingJobs)
-        {
-            job.Status = JobStatus.Cancelled;
-            job.UpdatedAt = DateTime.UtcNow;
-            job.UpdatedBy = userContext.GetCurrentUserName();
-        }
-
-        var pendingLogs = await context.Set<PublishLogModel>()
-            .Where(x => !x.IsDeleted
-                && x.PostId == postId
-                && (x.Status == PublishStatus.Pending || x.Status == PublishStatus.Processing))
-            .ToListAsync(ct);
-
-        foreach (var log in pendingLogs)
-        {
-            log.Status = PublishStatus.Cancelled;
-            log.UpdatedAt = DateTime.UtcNow;
-            log.UpdatedBy = userContext.GetCurrentUserName();
-        }
+        await generationJobs.CancelPendingPublishAsync(postId, ct);
+        await publishQueue.CancelPendingAsync(postId, ct);
     }
 
     /// <summary>
@@ -297,45 +268,13 @@ public class PostWorkflowService(
     private async Task CreatePendingPublishJobAsync(
         PostModel post, DateTime scheduledAt, CancellationToken ct)
     {
-        var exists = await context.Set<GenerationJobModel>()
-            .AnyAsync(x => !x.IsDeleted
-                && x.PostId == post.Id
-                && x.JobType == JobType.Publish
-                && (x.Status == JobStatus.Pending || x.Status == JobStatus.Retry), ct);
-        if (exists) return;
-
-        await generationJobRepository.CreateAsync(new CreateGenerationJobRequest
-        {
-            PostId = post.Id,
-            JobType = JobType.Publish,
-            FlowType = JobFlowType.FullAI,
-            Priority = 0,
-            ScheduledAt = scheduledAt,
-            InputPayload = $"{{\"socialChannelId\":\"{post.SocialChannelId}\"}}"
-        }, ct);
+        if (await generationJobs.AddPendingPublishAsync(post.Id, post.SocialChannelId, scheduledAt, ct))
+            await context.SaveChangesAsync(ct);
     }
 
     private async Task CreatePendingPublishLogAsync(PostModel post, CancellationToken ct)
     {
-        if (await publishLogRepository.HasPendingAsync(post.Id, ct))
-            return;
-
-        if (await publishLogRepository.HasSuccessAsync(post.Id, ct))
-            return;
-
-        var attempt = await publishLogRepository.GetNextAttemptNumberAsync(post.Id, ct);
-        var idempotencyKey = PublishIdempotency.BuildKey(
-            post.Id,
-            post.SocialChannelId,
-            post.ScheduledPublishAt ?? DateTime.UtcNow);
-
-        await publishLogRepository.CreateAsync(new CreatePublishLogRequest
-        {
-            PostId = post.Id,
-            SocialChannelId = post.SocialChannelId,
-            AttemptNumber = attempt,
-            Status = PublishStatus.Pending,
-            IdempotencyKey = idempotencyKey
-        }, ct);
+        if (await publishQueue.AddPendingAsync(post.Id, post.SocialChannelId, post.ScheduledPublishAt, ct))
+            await context.SaveChangesAsync(ct);
     }
 }

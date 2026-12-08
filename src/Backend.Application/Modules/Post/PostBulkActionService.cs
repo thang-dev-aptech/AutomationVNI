@@ -1,5 +1,5 @@
 using Backend.Modules.Post.Enums;
-using Backend.Modules.PublishLog;
+using Backend.Modules.Post.Application;
 
 namespace Backend.Modules.Post;
 
@@ -10,7 +10,7 @@ namespace Backend.Modules.Post;
 public class PostBulkActionService(
     PostWorkflowService workflow,
     PostRepository postRepository,
-    IPublishPipelineService publishPipeline)
+    IPostPublishProcessor publishPipeline)
 {
     public const int MaxPostIds = 100;
 
@@ -88,8 +88,8 @@ public class PostBulkActionService(
 
         try
         {
-            var result = await publishPipeline.ProcessPendingForPostAsync(postId, ct);
-            return Ok(postId, result is not null ? "Đã đăng bài thành công" : "Đã tạo job đăng bài");
+            var processed = await publishPipeline.ProcessPendingForPostAsync(postId, ct);
+            return Ok(postId, processed ? "Đã đăng bài thành công" : "Đã tạo job đăng bài");
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {

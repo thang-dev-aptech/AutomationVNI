@@ -1,8 +1,8 @@
 using System.Text.Json;
-using Backend.Modules.GenerationJob.Enums;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Shared.Ai;
+using Backend.Shared.Enums;
 
 namespace Backend.Modules.GenerationJob;
 

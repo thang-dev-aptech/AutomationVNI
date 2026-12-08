@@ -2,7 +2,7 @@ using System.Reflection;
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
-using Backend.Modules.GenerationJob.Enums;
+using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;

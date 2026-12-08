@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign.Enums;
+using Backend.Shared.Enums;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.Post;

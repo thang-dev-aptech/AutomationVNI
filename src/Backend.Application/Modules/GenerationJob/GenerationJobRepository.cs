@@ -1,6 +1,7 @@
 using Backend.Data;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Shared.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.GenerationJob;
@@ -42,7 +43,7 @@ public class GenerationJobRepository : GenericRepository<GenerationJobModel>
 
     public async Task<List<GenerationJobModel>> GetPendingJobsAsync(int batchSize = 10, CancellationToken ct = default)
         => await QueryActive()
-            .Where(x => (x.Status == Enums.JobStatus.Pending || x.Status == Enums.JobStatus.Retry) &&
+            .Where(x => (x.Status == JobStatus.Pending || x.Status == JobStatus.Retry) &&
                         (x.ScheduledAt == null || x.ScheduledAt <= DateTime.UtcNow))
             .OrderBy(x => x.Priority)
             .ThenBy(x => x.CreatedAt)
@@ -68,7 +69,7 @@ public class GenerationJobRepository : GenericRepository<GenerationJobModel>
             ScheduledAt = request.ScheduledAt,
             InputPayload = request.InputPayload,
             IdempotencyKey = request.IdempotencyKey,
-            Status = Enums.JobStatus.Pending
+            Status = JobStatus.Pending
         };
 
         return await base.CreateAsync(entity, ct);

@@ -6,7 +6,9 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.PublishLog.Infrastructure;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PublishLog;
@@ -67,6 +69,8 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
                     services.AddScoped<PublishLogRepository>();
                     services.AddScoped<PostWorkflowService>();
                     services.AddScoped<PostBulkActionService>();
+                    services.AddPostGenerationJobs();
+                    services.AddPostPublishQueue();
                     services.AddSingleton<IPublishPipelineService>(publish);
                     services.AddAuthentication(BulkAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, BulkAuthHandler>(

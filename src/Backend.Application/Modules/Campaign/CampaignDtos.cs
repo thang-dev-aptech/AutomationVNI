@@ -1,6 +1,7 @@
 using Backend.Modules.Campaign.Enums;
 using Backend.Modules.Post.Enums;
 using Backend.Shared;
+using Backend.Shared.Enums;
 
 namespace Backend.Modules.Campaign;
 

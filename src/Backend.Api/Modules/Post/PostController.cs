@@ -4,6 +4,7 @@ using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Backend.Modules.MediaAsset.Application;
+using Backend.Modules.Post.Application;
 
 namespace Backend.Modules.Post;
 
@@ -17,8 +18,8 @@ public class PostController
     private readonly PostRepository _repo;
     private readonly PostWorkflowService _workflow;
     private readonly PostRecycleService _recycleService;
-    private readonly GenerationJob.GenerationJobPipelineService _generationPipeline;
-    private readonly PublishLog.IPublishPipelineService _publishPipeline;
+    private readonly IPostGenerationPipeline _generationPipeline;
+    private readonly IPostPublishProcessor _publishPipeline;
     private readonly PageContextRepository _pageContextRepository;
     private readonly PostMediaRepository _postMediaRepository;
     private readonly PostFromMediaService _fromMedia;
@@ -27,8 +28,8 @@ public class PostController
         PostRepository repository,
         PostWorkflowService workflow,
         PostRecycleService recycleService,
-        GenerationJob.GenerationJobPipelineService generationPipeline,
-        PublishLog.IPublishPipelineService publishPipeline,
+        IPostGenerationPipeline generationPipeline,
+        IPostPublishProcessor publishPipeline,
         PageContextRepository pageContextRepository,
         PostMediaRepository postMediaRepository,
         PostFromMediaService fromMedia) : base(repository)
@@ -673,7 +674,7 @@ public class PostController
             var result = await _publishPipeline.ProcessPendingForPostAsync(id, ct);
             var post = await _workflow.GetPostAsync(id, ct);
             return Ok(ApiResponse.Ok(ToResponse(post!),
-                result is not null ? "Đã đăng bài thành công" : "Đã tạo job đăng bài"));
+                result ? "Đã đăng bài thành công" : "Đã tạo job đăng bài"));
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {

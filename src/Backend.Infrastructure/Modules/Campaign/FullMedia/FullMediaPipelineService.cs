@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign.Enums;
+using Backend.Shared.Enums;
 using Backend.Modules.Campaign.FullMedia.Scoring;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
