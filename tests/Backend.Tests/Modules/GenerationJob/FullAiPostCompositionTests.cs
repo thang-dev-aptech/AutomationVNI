@@ -14,14 +14,13 @@ public sealed class FullAiPostCompositionTests
 {
     private const string DefaultCta = "Inbox ngay để được tư vấn chi tiết nhé 💬";
 
-    private static TextGenerationJobOutput Map(
-        AiTextGenerationResult ai, string? requestCta = null, bool newsStyle = false)
+    private static TextGenerationJobOutput Map(AiTextGenerationResult ai, string? requestCta = null)
     {
         var method = typeof(GenerationJobPipelineService).GetMethod(
             "MapAiResult", BindingFlags.NonPublic | BindingFlags.Static)
             ?? throw new InvalidOperationException("MapAiResult không còn là private static");
         var request = new AiTextGenerationRequest { CtaText = requestCta };
-        return (TextGenerationJobOutput)method.Invoke(null, [ai, request, newsStyle])!;
+        return (TextGenerationJobOutput)method.Invoke(null, [ai, request])!;
     }
 
     private static AiTextGenerationResult Ai(
@@ -123,15 +122,4 @@ public sealed class FullAiPostCompositionTests
         Assert.EndsWith("\n\n#t1 #t2 #t3 #t4 #t5 #t6 #t7 #t8", output.Content);
     }
 
-    [Fact]
-    public void NewsStyle_DropsCtaAndHashtagLinesAndSalesNoise()
-    {
-        var output = Map(
-            Ai("Bản tin\nNội dung\n#tag #tag2\nInbox ngay để được tư vấn", "Tiêu đề", "CTA", "x"),
-            newsStyle: true);
-
-        Assert.Equal("Bản tin\nNội dung", output.Content);
-        Assert.Empty(output.Hashtags);
-        Assert.Equal(string.Empty, output.Cta);
-    }
 }

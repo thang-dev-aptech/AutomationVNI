@@ -13,3 +13,8 @@ Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Sweep_Off_RejectsAn
 Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.TelegramApprove_Off_RepliesDisabledAndLeavesArticlePending(command: "/dang 7") | NewsSite/news-compose behavior removed by t5
 Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.TelegramApprove_Off_RepliesDisabledAndLeavesArticlePending(command: "/duyet 7") | NewsSite/news-compose behavior removed by t5
 Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Worker_Off_StillCrawlsAndScores_ButSkipsComposing | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.ContentCrawlPipelineStateTests.Worker_DisabledSkipsAllSteps_ThenEnabledRunsAllStepsWithoutRestart | ContentCrawl worker is removed by decision 3e3690ad.
+Backend.Tests.Modules.ContentCrawl.ContentCrawlPipelineStateTests.Repository_StateSurvivesFreshDbContext | ContentCrawl pipeline state table and repository are removed by decision 3e3690ad.
+Backend.Tests.Modules.ContentCrawl.ContentCrawlPipelineStateTests.PipelineStateEndpoints_EnforceAuthenticationAndRolesWithoutForbiddenWrites | ContentCrawl endpoint is removed by decision 3e3690ad.
+Backend.Tests.Modules.SocialChannel.PageOrderingTests.TelegramPageList_VniFirstAndSkipsInactive | Tests crawl Telegram page-selection behavior, removed with CrawlTelegramService by decision 3e3690ad.
+Backend.Tests.Modules.GenerationJob.FullAiPostCompositionTests.NewsStyle_DropsCtaAndHashtagLinesAndSalesNoise | Tests crawl-only text-generation formatting, removed with the crawl generation branch by decision 3e3690ad.

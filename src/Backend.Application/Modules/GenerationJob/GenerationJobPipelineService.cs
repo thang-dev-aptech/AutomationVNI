@@ -14,7 +14,6 @@ using Backend.Modules.Post.Enums;
 using Backend.Modules.PromptTemplate;
 using Backend.Modules.PromptTemplate.Enums;
 using Backend.Modules.SocialChannel;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.ShortLink;
 using Backend.Shared.Ai;
 using Backend.Shared.Repositories;
@@ -41,7 +40,6 @@ public class GenerationJobPipelineService(
     IAiTextGenerationService aiTextGenerationService,
     IAiImageGenerationService aiImageGenerationService,
     ISlideshowVideoRenderer slideshowVideoRenderService,
-    IOptions<ContentCrawlOptions> crawlOptions,
     IOptions<ReelsOptions> reelsOptions,
     IUserContext userContext,
     AiImageFolderService aiImageFolderService,
@@ -107,8 +105,7 @@ public class GenerationJobPipelineService(
 
         post = await RequirePostAsync(postId, ct);
 
-        // Bài từ tin cào: chỉ cần chữ + link nguồn, không sinh ảnh. Dừng ngay sau bước text —
-        // tiết kiệm một lượt gọi AI ảnh cho MỖI bài × MỖI page.
+        // TextOnly posts intentionally stop after text generation.
         if (post.GenerationFlow == GenerationFlow.TextOnly)
         {
             logger.LogInformation("Post {PostId} là TextOnly — bỏ qua sinh ảnh", postId);
@@ -731,9 +728,7 @@ public class GenerationJobPipelineService(
         job.OutputPayload = outputJson;
         ApplyJobUpdate(job);
 
-        // Bài từ tin cào: gắn link bài gốc xuống cuối. Vừa dẫn nguồn đàng hoàng, vừa để
-        // Facebook tự dựng thẻ xem trước từ URL trong nội dung.
-        post.Content = await ComposeCrawlPostContentAsync(output, post, ct);
+        post.Content = output.Content ?? string.Empty;
         post.ExtraJson = MergeTextGenerationExtraJson(post.ExtraJson, output);
         post.Status = PostStatus.WaitingReview;
         post.GenerationError = null;
@@ -764,8 +759,7 @@ public class GenerationJobPipelineService(
                 request.Provider ??= aiResult.Provider;
                 request.Model ??= aiResult.Model;
                 // Bài sinh từ tin cào → dựng nội dung kiểu bản tin, không CTA không hashtag.
-                var newsStyle = SourceArticleHelper.TryRead(post.ExtraJson) is not null;
-                return MapAiResult(aiResult, request, newsStyle);
+                return MapAiResult(aiResult, request);
             }
             catch (AiProviderUnavailableException)
             {
@@ -797,52 +791,6 @@ public class GenerationJobPipelineService(
         };
     }
 
-    /// <summary>
-    /// Ghép nội dung cuối cùng cho bài sinh từ tin cào, kèm link nguồn.
-    ///
-    /// Hai dạng bài:
-    /// - NỀN MÀU Facebook: trần CỨNG 130 ký tự tính cả link. URL báo Việt Nam trung bình 111 ký
-    ///   tự nên bắt buộc rút gọn, và tiêu đề phải cắt cho vừa phần còn lại. Vượt 130 thì
-    ///   Facebook từ chối nền màu và đăng thành bài chữ thường — mất hẳn thứ ta muốn.
-    /// - Bài chữ thường: tóm tắt đầy đủ + link ở cuối, không giới hạn.
-    /// </summary>
-    private async Task<string> ComposeCrawlPostContentAsync(
-        TextGenerationJobOutput output, PostModel post, CancellationToken ct)
-    {
-        var brief = SourceArticleHelper.TryRead(post.ExtraJson);
-        var url = brief?.SourceUrl?.Trim();
-        var caption = output.Content ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(url)) return caption;
-
-        var opt = crawlOptions.Value;
-        if (!opt.UseFacebookBackground)
-        {
-            if (caption.Contains(url, StringComparison.OrdinalIgnoreCase)) return caption;
-            var label = string.IsNullOrWhiteSpace(brief!.SourceName)
-                ? "Nguồn" : $"Nguồn ({brief.SourceName.Trim()})";
-            return $"{caption.TrimEnd()}\n\n👉 {label}: {url}";
-        }
-
-        // Bài nền màu: CHỈ tiêu đề, KHÔNG link. Link nguồn (URL gốc, đầy đủ) sẽ được đăng
-        // xuống bình luận đầu tiên ngay sau khi bài lên — xem PublishPipelineService.
-        // Lý do: URL báo Việt Nam trung bình 111 ký tự, nhét vào thân bài thì 11/12 bài không
-        // còn chỗ viết tiêu đề. Đưa xuống bình luận thì giữ được URL gốc mà tiêu đề vẫn đủ chỗ.
-        var headline = FirstNonEmpty(output.BannerHeadline, caption, post.Title).Trim();
-        return TrimToLength(headline, opt.BackgroundPostMaxChars);
-    }
-
-    /// <summary>Cắt theo RANH GIỚI TỪ rồi thêm dấu lửng — cắt giữa từ tiếng Việt đọc rất kỳ.</summary>
-    private static string TrimToLength(string text, int max)
-    {
-        var clean = text.Replace("\r", " ").Replace("\n", " ").Trim();
-        if (clean.Length <= max) return clean;
-
-        var cut = clean[..Math.Max(1, max - 1)];
-        var lastSpace = cut.LastIndexOf(' ');
-        if (lastSpace > max / 2) cut = cut[..lastSpace];
-        return cut.TrimEnd('.', ',', ':', ';', '-') + "…";
-    }
-
     private async Task<AiTextGenerationRequest> BuildAiTextRequestAsync(
         PostModel post, CancellationToken ct)
     {
@@ -859,41 +807,14 @@ public class GenerationJobPipelineService(
             Hashtags = ctx.Hashtags
         };
 
-        var sourceArticle = SourceArticleHelper.TryRead(post.ExtraJson);
-
-        // Bài từ tin cào KHÔNG dùng template bán hàng của Page. Template đó viết cho bài quảng
-        // cáo khoá học nên kéo theo CTA "Inbox ngay để được tư vấn" và hashtag thương hiệu —
-        // ghép vào một bản tin thời sự thì thành quảng cáo trá hình.
-        // Vẫn giữ BrandContext + Tone của từng Page (đặt ở request bên trên) nên mỗi Page vẫn
-        // ra một bản viết riêng, chỉ là theo prompt tin tức thay vì prompt bán hàng.
-        if (sourceArticle is null)
+        var templateBody = await ResolveTextTemplateBodyAsync(post, ctx.PageContext, ct);
+        if (!string.IsNullOrWhiteSpace(templateBody))
         {
-            var templateBody = await ResolveTextTemplateBodyAsync(post, ctx.PageContext, ct);
-            if (!string.IsNullOrWhiteSpace(templateBody))
-            {
-                request.PromptOverride = PromptTemplateRenderer.Render(
-                    templateBody, ctx.ToVariables(title: post.Title));
-                logger.LogInformation(
-                    "Post {PostId} text generation uses prompt template ({Len} chars rendered, pageContext={HasPc})",
-                    post.Id, request.PromptOverride.Length, ctx.PageContext is not null);
-            }
-        }
-        else
-        {
-            // Bỏ gợi ý CTA và hashtag của Page khỏi context — để nguyên thì model vẫn nhét vào
-            // dù prompt tin tức đã dặn không.
-            request.CtaText = null;
-            request.Hashtags = null;
-        }
-
-        // Prompt RIÊNG cho bài tin: tư liệu gốc + luật viết bản tin. Đây là toàn bộ PromptOverride,
-        // không ghép thêm template nào của Page.
-        if (sourceArticle is not null)
-        {
-            request.PromptOverride = SourceArticleHelper.BuildPromptBlock(sourceArticle);
+            request.PromptOverride = PromptTemplateRenderer.Render(
+                templateBody, ctx.ToVariables(title: post.Title));
             logger.LogInformation(
-                "Post {PostId} sinh từ tin crawl \"{SourceTitle}\" — dùng prompt tin tức, bỏ template Page",
-                post.Id, sourceArticle.Title);
+                "Post {PostId} text generation uses prompt template ({Len} chars rendered, pageContext={HasPc})",
+                post.Id, request.PromptOverride.Length, ctx.PageContext is not null);
         }
 
         return request;
@@ -1152,24 +1073,17 @@ public class GenerationJobPipelineService(
     }
 
     private static TextGenerationJobOutput MapAiResult(
-        AiTextGenerationResult ai, AiTextGenerationRequest request, bool newsStyle = false)
+        AiTextGenerationResult ai, AiTextGenerationRequest request)
     {
-        // Bản tin: bỏ hẳn CTA bán hàng và hashtag, chỉ giữ phần tóm tắt.
-        // Chặn ở đây chứ không chỉ dặn trong prompt — model vẫn trả CTA/hashtag khá thường
-        // xuyên dù đã bảo đừng, mà bài đã đăng lên Page rồi thì không rút lại được.
-        var hashtags = newsStyle ? [] : FacebookPostComposer.NormalizeHashtags(ai.Hashtags);
-        var cta = newsStyle
-            ? string.Empty
-            : FacebookPostComposer.ResolveCta(ai.Cta, request.CtaText);
+        var hashtags = FacebookPostComposer.NormalizeHashtags(ai.Hashtags);
+        var cta = FacebookPostComposer.ResolveCta(ai.Cta, request.CtaText);
 
         return new TextGenerationJobOutput
         {
             Source = "ai",
             Provider = request.Provider,
             Model = request.Model,
-            Content = newsStyle
-                ? StripTrailingNoise(ai.Caption)
-                : FacebookPostComposer.Compose(ai.BannerHeadline, ai.Caption, cta, hashtags),
+            Content = FacebookPostComposer.Compose(ai.BannerHeadline, ai.Caption, cta, hashtags),
             Hashtags = hashtags,
             Cta = cta,
             ImagePrompt = ai.ImagePrompt,
@@ -1179,34 +1093,6 @@ public class GenerationJobPipelineService(
             BannerBullets = ai.BannerBullets
         };
     }
-
-    /// <summary>
-    /// Dọn caption bản tin: cắt dòng hashtag và dòng mời chào bán hàng nếu model vẫn nhét vào
-    /// caption dù prompt đã cấm. Chỉ cắt ở CUỐI bài để không đụng nội dung chính.
-    /// </summary>
-    private static string StripTrailingNoise(string? caption)
-    {
-        var lines = (caption ?? string.Empty).Replace("\r\n", "\n").Split('\n').ToList();
-
-        static bool IsNoise(string raw)
-        {
-            var line = raw.Trim();
-            if (line.Length == 0) return true;
-            // Dòng chỉ toàn hashtag
-            var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (words.Length > 0 && words.All(w => w.StartsWith('#'))) return true;
-            // Dòng mời chào bán hàng
-            return line.Contains("inbox", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("đăng ký ngay", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("liên hệ ngay", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("để được tư vấn", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("hotline", StringComparison.OrdinalIgnoreCase);
-        }
-
-        while (lines.Count > 0 && IsNoise(lines[^1])) lines.RemoveAt(lines.Count - 1);
-        return string.Join('\n', lines).Trim();
-    }
-
 
     private static string? MergeTextGenerationExtraJson(
         string? existingExtraJson, TextGenerationJobOutput output)

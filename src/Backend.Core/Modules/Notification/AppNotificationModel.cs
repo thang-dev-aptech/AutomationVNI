@@ -42,7 +42,7 @@ public class AppNotificationModel : BaseEntity
     public string Title { get; set; } = "";
     public string? Message { get; set; }
 
-    /// <summary>Đường dẫn trong app để bấm vào xem, ví dụ /crawl hoặc /bulk/{batchId}.</summary>
+    /// <summary>Đường dẫn trong app để bấm vào xem, ví dụ /bulk/{batchId}.</summary>
     public string? LinkUrl { get; set; }
 
     /// <summary>Id của tin/bài liên quan — để sau này gộp hoặc lọc, không hiện ra ngoài.</summary>

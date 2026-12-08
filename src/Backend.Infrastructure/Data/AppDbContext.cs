@@ -2,7 +2,6 @@ using Backend.Modules.ApiLog;
 using Backend.Modules.Campaign;
 using Backend.Modules.Category;
 using Backend.Modules.ChannelGroup;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.QuickReplies.Infrastructure;
@@ -115,12 +114,6 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
         => Set<Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageModel>();
     public DbSet<Backend.Modules.Crm.Opportunities.CrmOpportunityWatcherModel> CrmOpportunityWatchers
         => Set<Backend.Modules.Crm.Opportunities.CrmOpportunityWatcherModel>();
-    public DbSet<CrawlSourceModel> CrawlSources => Set<CrawlSourceModel>();
-    public DbSet<CrawlRunModel> CrawlRuns => Set<CrawlRunModel>();
-    public DbSet<CrawledArticleModel> CrawledArticles => Set<CrawledArticleModel>();
-    public DbSet<ContentFingerprintModel> ContentFingerprints => Set<ContentFingerprintModel>();
-    public DbSet<ContentCrawlPipelineStateModel> ContentCrawlPipelineStates
-        => Set<ContentCrawlPipelineStateModel>();
     public DbSet<GoogleDriveSyncStateModel> GoogleDriveSyncStates
         => Set<GoogleDriveSyncStateModel>();
     public DbSet<GoogleDriveImportFailureModel> GoogleDriveImportFailures
@@ -620,25 +613,6 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
-        modelBuilder.Entity<CrawlSourceModel>(e =>
-        {
-            e.ToTable("CrawlSources");
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.SourceType);
-            e.HasIndex(x => x.IsActive);
-            e.HasIndex(x => x.CategoryId);
-            e.HasIndex(x => x.IsDeleted);
-            e.Property(x => x.Name).HasMaxLength(200);
-            e.Property(x => x.Url).HasMaxLength(1000);
-            e.Property(x => x.SiteDomain).HasMaxLength(200);
-            e.Property(x => x.BrowserProfile).HasMaxLength(100);
-            e.Property(x => x.LastError).HasColumnType("text");
-            e.Property(x => x.CrawlTimes).HasColumnType("text");
-            e.Property(x => x.IncludeKeywords).HasColumnType("text");
-            e.Property(x => x.ExcludeKeywords).HasColumnType("text");
-            e.Property(x => x.DefaultChannelIds).HasColumnType("text");
-        });
-
         modelBuilder.Entity<CrmTagModel>(e =>
         {
             e.ToTable("CrmTags");
@@ -887,20 +861,6 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
         });
 
-        modelBuilder.Entity<ContentCrawlPipelineStateModel>(e =>
-        {
-            e.ToTable("ContentCrawlPipelineState");
-            e.HasKey(x => x.Id);
-            e.Property(x => x.IsEnabled).HasDefaultValue(true);
-            e.Property(x => x.UpdatedByUserName).HasMaxLength(200);
-            e.HasData(new ContentCrawlPipelineStateModel
-            {
-                Id = ContentCrawlPipelineStateModel.SingletonId,
-                IsEnabled = true,
-                CreatedAt = new DateTime(2026, 9, 22, 0, 0, 0, DateTimeKind.Utc)
-            });
-        });
-
         modelBuilder.Entity<GoogleDriveSyncStateModel>(e =>
         {
             e.ToTable("GoogleDriveSyncState");
@@ -942,55 +902,6 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.Name).HasMaxLength(500);
         });
 
-        modelBuilder.Entity<CrawlRunModel>(e =>
-        {
-            e.ToTable("CrawlRuns");
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.CrawlSourceId);
-            e.HasIndex(x => x.Status);
-            e.HasIndex(x => x.StartedAt);
-            e.HasIndex(x => x.IsDeleted);
-            e.Property(x => x.TriggerSource).HasMaxLength(50);
-            e.Property(x => x.ErrorMessage).HasColumnType("text");
-        });
-
-        modelBuilder.Entity<CrawledArticleModel>(e =>
-        {
-            // Khoá sự việc được tra ở MỌI lượt chấm trùng — phải có chỉ mục.
-            e.HasIndex(x => x.EventKey);
-            e.Property(x => x.EventKey).HasMaxLength(120);
-            e.ToTable("CrawledArticles");
-            e.HasKey(x => x.Id);
-            e.HasIndex(x => x.CrawlSourceId);
-            e.HasIndex(x => x.CrawlRunId);
-            e.HasIndex(x => x.Status);
-            e.HasIndex(x => x.ContentHash);
-            e.HasIndex(x => x.SimHash);
-            e.HasIndex(x => x.PublishedAt);
-            e.HasIndex(x => x.FetchedAt);
-            e.HasIndex(x => x.DuplicateOfId);
-            e.HasIndex(x => x.ResultBatchId);
-            e.HasIndex(x => x.NormalizedUrl);
-            e.HasIndex(x => x.IsDeleted);
-            // KHÔNG unique: soft-delete rồi cào lại có thể va nhau hợp lệ. Chặn trùng bằng
-            // code như tiền lệ WebhookEventModel.EventKey.
-            e.HasIndex(x => new { x.CrawlSourceId, x.SourceGuid });
-            e.Property(x => x.Title).HasMaxLength(500);
-            e.Property(x => x.SourceUrl).HasMaxLength(1000);
-            e.Property(x => x.NormalizedUrl).HasMaxLength(1000);
-            e.Property(x => x.SourceGuid).HasMaxLength(1000);
-            e.Property(x => x.Author).HasMaxLength(200);
-            e.Property(x => x.SourceCategory).HasMaxLength(200);
-            e.Property(x => x.ThumbnailUrl).HasMaxLength(1000);
-            e.Property(x => x.ContentHash).HasMaxLength(64);
-            e.Property(x => x.ReviewedBy).HasMaxLength(200);
-            e.Property(x => x.Summary).HasColumnType("text");
-            e.Property(x => x.Content).HasColumnType("text");
-            e.Property(x => x.DuplicateReason).HasColumnType("text");
-            e.Property(x => x.ErrorMessage).HasColumnType("text");
-            e.Property(x => x.RejectReason).HasColumnType("text");
-        });
-
         modelBuilder.Entity<Backend.Modules.Notification.AppNotificationModel>(e =>
         {
             e.ToTable("AppNotifications");
@@ -1017,22 +928,5 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.TargetUrl).HasMaxLength(1000);
         });
 
-        modelBuilder.Entity<ContentFingerprintModel>(e =>
-        {
-            e.ToTable("ContentFingerprints");
-            e.HasKey(x => x.Id);
-            // Mỗi band một index riêng: truy vấn ứng viên bắn 4 câu Where(BandN == ...) độc lập
-            // rồi hợp nhất trong bộ nhớ. Gộp thành OR thì phải trông chờ vào query planner.
-            e.HasIndex(x => x.Band0);
-            e.HasIndex(x => x.Band1);
-            e.HasIndex(x => x.Band2);
-            e.HasIndex(x => x.Band3);
-            e.HasIndex(x => x.ContentHash);
-            e.HasIndex(x => x.ContentAt);
-            e.HasIndex(x => x.IsDeleted);
-            e.HasIndex(x => new { x.OwnerType, x.OwnerId });
-            e.Property(x => x.ContentHash).HasMaxLength(64);
-            e.Property(x => x.TitleSnippet).HasMaxLength(500);
-        });
     }
 }

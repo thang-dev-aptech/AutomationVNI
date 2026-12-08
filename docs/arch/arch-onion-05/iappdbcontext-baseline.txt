@@ -5,13 +5,6 @@ Backend.Modules.Campaign.CampaignRepository
 Backend.Modules.Campaign.FullMedia.MediaVisionService
 Backend.Modules.Category.CategoryRepository
 Backend.Modules.ChannelGroup.ChannelGroupRepository
-Backend.Modules.ContentCrawl.ContentCrawlPipelineService
-Backend.Modules.ContentCrawl.ContentCrawlRepository
-Backend.Modules.ContentCrawl.ContentDedupService
-Backend.Modules.ContentCrawl.CrawlAutoPublishService
-Backend.Modules.ContentCrawl.CrawlSourcePortability
-Backend.Modules.ContentCrawl.CrawlTelegramService
-Backend.Modules.ContentCrawl.NewsCategorySeeder
 Backend.Modules.Dashboard.DashboardController
 Backend.Modules.GenerationJob.AiImageFolderBackfillService
 Backend.Modules.GenerationJob.AiImageFolderService

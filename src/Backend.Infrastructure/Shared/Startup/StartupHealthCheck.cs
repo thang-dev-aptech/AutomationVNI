@@ -1,7 +1,5 @@
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.SocialChannel;
-using Backend.Shared.Ai;
 using Backend.Shared.Querying;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -13,23 +11,18 @@ namespace Backend.Shared.Startup;
 ///
 /// ═══ VÌ SAO ═══
 ///
-/// Hệ thống này hỏng câm rất giỏi. Thiếu khoá AI thì tin vẫn cào về, chỉ không ai chấm điểm —
-/// hàng chờ đầy tin không điểm, worker vẫn quay, log vẫn xanh. Thiếu nguồn cào thì worker chạy
-/// đủ nhịp mà không có gì để lấy.
+/// Hệ thống này hỏng câm rất giỏi. Thiếu khoá AI khiến các luồng sinh nội dung không thể dùng AI,
+/// dù ứng dụng vẫn khởi động.
 ///
 /// Ba lỗi đó đều đã xảy ra thật trong lúc dựng. Không cái nào ném exception.
 ///
-/// Đặc biệt nguy khi lên VPS: hai công tắc và toàn bộ khoá API đang nằm trong user-secrets —
-/// thứ KHÔNG theo git. Đẩy code lên máy mới là mất sạch, mà biểu hiện chỉ là "sao không thấy
-/// tin nào".
+/// Đặc biệt nguy khi lên VPS: khoá API có thể nằm trong user-secrets — thứ KHÔNG theo git.
 ///
 /// KHÔNG chặn khởi động. Nửa hệ thống vẫn dùng được khi thiếu vài thứ; chặn thì mất luôn phần
 /// còn lại. Chỉ ghi log ở mức Error để không ai bỏ sót.
 /// </summary>
 public class StartupHealthCheck(
     IServiceScopeFactory scopeFactory,
-    IAiJudgeService ai,
-    IOptions<ContentCrawlOptions> crawl,
     IWebHostEnvironment env,
     ILogger<StartupHealthCheck> logger) : IHostedService
 {
@@ -46,18 +39,6 @@ public class StartupHealthCheck(
     {
         var problems = new List<string>();
         var warnings = new List<string>();
-
-        if (!crawl.Value.Enabled)
-            problems.Add("ContentCrawl:Enabled = false → KHÔNG cào tin. "
-                         + "Đặt true trong appsettings.Production.json hoặc biến môi trường.");
-
-        if (!ai.IsAvailable())
-            problems.Add("Chưa có khoá AI → tin cào về KHÔNG được chấm điểm và KHÔNG viết được "
-                         + "bài. Đặt AiProviders:Providers:<tên>:ApiKey.");
-
-        if (crawl.Value.CrawlScheduleTimes.Count == 0)
-            warnings.Add("ContentCrawl:CrawlScheduleTimes trống → mỗi nguồn chạy theo chu kỳ "
-                         + "riêng trong CSDL, không theo lịch chung.");
 
         try
         {
@@ -77,13 +58,6 @@ public class StartupHealthCheck(
             if (!collationExists)
                 problems.Add($"PostgreSQL thiếu collation {collation} → sắp xếp A→Z tiếng Việt có thể lỗi. "
                              + "Kiểm tra migration PostgresBaseline và search_path.");
-
-            var active = await db.Set<CrawlSourceModel>()
-                .CountAsync(x => !x.IsDeleted && x.IsActive, ct);
-            if (active == 0)
-                problems.Add("KHÔNG có nguồn cào nào đang bật → worker chạy đủ nhịp nhưng không "
-                             + "lấy được gì. Nguồn nằm trong CSDL, không theo git: dùng "
-                             + "POST /api/ContentCrawl/sources/import để đưa sang.");
 
         }
         catch (Exception ex)

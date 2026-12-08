@@ -1,5 +1,4 @@
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
 using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
@@ -343,7 +342,6 @@ public sealed class AiImageFolderTests : IDisposable
             new UnavailableTextAi(),
             new UnavailableImageAi(),
             null!,
-            Options.Create(new ContentCrawlOptions()),
             Options.Create(new ReelsOptions()),
             user,
             folders ?? NewService(),

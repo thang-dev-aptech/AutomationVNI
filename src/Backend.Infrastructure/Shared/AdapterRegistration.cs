@@ -1,4 +1,3 @@
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.MediaAsset.Infrastructure;
@@ -21,63 +20,6 @@ public static class AdapterRegistration
         services.AddScoped<ISocialCommentProvider, ThreadsCommentProvider>();
         services.AddHttpClient(nameof(FacebookCommentProvider));
         services.AddHttpClient(nameof(ThreadsCommentProvider));
-    }
-
-    public static void AddContentCrawlAdapters(this IServiceCollection services, IConfiguration configuration)
-    {
-        services.AddHttpClient<IAiJudgeService, AiJudgeService>(client =>
-            // Trần 30s là quá chặt: đo thật trên gateway vietai, chấm điểm một bài mất ~28s nên 6/9
-            // bài bị cắt ngang rồi coi như AI hỏng. Mỗi lượt gọi tự đặt hạn riêng bằng CTS, để rộng
-            // ở đây chỉ là chặn treo vĩnh viễn.
-            client.Timeout = TimeSpan.FromSeconds(150));
-        // Cào bằng trình duyệt OpenClaw (thay hẳn RSS): lấy được TOÀN VĂN bài báo thay vì ~50 từ tóm tắt.
-        services.Configure<Backend.Shared.OpenClaw.OpenClawOptions>(
-            configuration.GetSection("OpenClaw"));
-        services.AddHttpClient<Backend.Shared.OpenClaw.IOpenClawBrowserClient,
-                Backend.Shared.OpenClaw.OpenClawBrowserClient>(client =>
-            // Mỗi lượt gọi tự đặt hạn riêng bằng CTS; để rộng ở đây cho khỏi cắt ngang trang tải chậm.
-            client.Timeout = TimeSpan.FromSeconds(120));
-        services.AddScoped<IOpenClawWebCrawler, OpenClawWebCrawler>();
-        services.AddScoped<FeedSourceFetcher>();
-        services.AddScoped<IFeedSourceFetcher>(sp => sp.GetRequiredService<FeedSourceFetcher>());
-        // Cùng handler giải nén như HttpArticleFetcher — giaoduc.net.vn trả gzip kể cả khi không xin.
-        services.AddHttpClient<RssFeedReader>(client => client.Timeout = TimeSpan.FromSeconds(25))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AutomaticDecompression = System.Net.DecompressionMethods.GZip
-                                         | System.Net.DecompressionMethods.Deflate
-                                         | System.Net.DecompressionMethods.Brotli,
-                AllowAutoRedirect = true,
-            });
-        // Đường lấy tin CHÍNH: HTTP thuần. Đo thật 12 bài/6 báo — 0,021s mỗi bài, lấy được 100-105%
-        // số ký tự so với OpenClaw (41s mỗi bài). Báo Việt render sẵn ở server.
-        services.AddScoped<ReadableArticleParser>();
-        // Bộ dò feed dùng handler tự giải nén như các client cào khác — nhiều báo trả gzip kể cả khi
-        // không xin, và chuỗi nén đọc ra là nhị phân chứ không phải XML.
-        services.AddHttpClient<FeedDiscoveryService>(c =>
-        {
-            c.Timeout = TimeSpan.FromSeconds(30);
-            c.DefaultRequestHeaders.UserAgent.ParseAdd("VNIAutomationBot/1.0 (+https://vni.edu.vn)");
-        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-        {
-            AutomaticDecompression = System.Net.DecompressionMethods.All,
-        });
-        services.AddHttpClient<HttpArticleFetcher>(client =>
-            {
-                // Trang chuyên mục của báo Việt nặng 250-520KB. 20s là rộng rãi; để mặc định 100s thì
-                // một trang chết treo cả lượt cào.
-                client.Timeout = TimeSpan.FromSeconds(20);
-            })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                // giaoduc.net.vn LUÔN trả gzip kể cả khi không xin. Không bật giải nén ở đây thì đọc
-                // ra nhị phân và bộ bóc trả về rỗng — hỏng câm, không có lỗi nào.
-                AutomaticDecompression = System.Net.DecompressionMethods.GZip
-                                         | System.Net.DecompressionMethods.Deflate
-                                         | System.Net.DecompressionMethods.Brotli,
-                AllowAutoRedirect = true,
-            });
-        services.AddTransient<IHttpArticleFetcher>(sp => sp.GetRequiredService<HttpArticleFetcher>());
     }
 
     public static void AddTelegramAdapter(this IServiceCollection services)

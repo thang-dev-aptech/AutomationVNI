@@ -4,8 +4,6 @@ using Backend.Data;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Auth;
 using Backend.Modules.Category;
-using Backend.Modules.ContentCrawl;
-using Backend.Modules.ContentCrawl.Infrastructure;
 using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.Campaign.Infrastructure;
@@ -46,11 +44,10 @@ var builder = WebApplication.CreateBuilder(args);
 // Tắt bằng ES_LOGGING_ENABLED=false hoặc bỏ biến; secret chỉ từ env (xem .env.example).
 builder.AddElasticsearchLogging();
 
-// Mặc định .NET: 1 BackgroundService (crawl, gửi mail, đồng bộ comment, refresh token...) ném
+// Mặc định .NET: 1 BackgroundService (gửi mail, đồng bộ comment, refresh token...) ném
 // exception chưa bắt là KÉO SẬP TOÀN BỘ app — kể cả API đăng nhập, không riêng gì worker đó.
-// Đã xảy ra thật: ContentCrawlWorker timeout gọi HTTP 20s, exception lọt qua catch lọc sai kiểu,
-// cả app tắt và không tự bật lại (log production 2026-08-30). Đã vá từng chỗ lọc sai, nhưng đây
-// là lưới an toàn cuối — lỗi nào sót/lỗi mới phát sinh chỉ dừng ĐÚNG worker đó, không giết cả app.
+// Worker từng kéo sập cả app do lỗi timeout lọt qua catch; đây là lưới an toàn cuối để lỗi chỉ
+// dừng đúng worker đó, không giết cả app.
 builder.Services.Configure<HostOptions>(o =>
     o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
 
@@ -139,6 +136,7 @@ builder.Services.AddScoped<AiImageFolderService>();
 builder.Services.AddHostedService<AiImageFolderBackfillService>();
 builder.Services.AddScoped<IPublishPipelineService, PublishPipelineService>();
 builder.Services.AddScoped<PublishLogRepository>();
+builder.Services.AddPublishFormatting(builder.Configuration);
 builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
@@ -164,18 +162,8 @@ builder.Services.Configure<Backend.Modules.ShortLink.ShortLinkOptions>(
     builder.Configuration.GetSection("ShortLink"));
 builder.Services.AddScoped<Backend.Modules.ShortLink.ShortLinkService>();
 
-// ── Cào tin (ContentCrawl) ────────────────────────────────────────────────────
-builder.Services.Configure<ContentCrawlOptions>(builder.Configuration.GetSection("ContentCrawl"));
-builder.Services.AddScoped<ContentCrawlRepository>();
-builder.Services.AddScoped<ContentDedupService>();
+// ── Notification dùng chung cho CRM và publish ────────────────────────────────
 builder.Services.AddScoped<Backend.Modules.Notification.NotificationService>();
-builder.Services.AddScoped<CrawlScreenService>();
-
-builder.Services.AddScoped<ContentCrawlPipelineService>();
-builder.Services.AddContentCrawlAdapters(builder.Configuration);
-builder.Services.AddContentCrawlPublishFormatting();
-builder.Services.AddScoped<CrawlSourcePortability>();
-builder.Services.AddHostedService<ContentCrawlWorker>();
 
 // ── Nhập file từ Google Drive (GDRIVE-01) ─────────────────────────────────────
 builder.Services.AddGoogleDrive(builder.Configuration);
@@ -188,14 +176,10 @@ builder.Services.AddHostedService<Backend.Modules.PageMetrics.PageMetricsWorker>
 // Soi cấu hình một lượt lúc khởi động — hệ thống này hỏng câm rất giỏi.
 builder.Services.AddHostedService<Backend.Shared.Startup.StartupHealthCheck>();
 
-// ── Bot Telegram duyệt tin ────────────────────────────────────────────────────
+// ── Telegram adapter dùng chung ───────────────────────────────────────────────
 builder.Services.Configure<Backend.Shared.Notification.TelegramOptions>(
     builder.Configuration.GetSection("Telegram"));
 builder.Services.AddTelegramAdapter();
-builder.Services.AddSingleton<CrawlTelegramSelectionStore>();
-builder.Services.AddScoped<CrawlTelegramService>();
-builder.Services.AddScoped<CrawlAutoPublishService>();
-builder.Services.AddHostedService<CrawlTelegramWorker>();
 builder.Services.AddMediaEmbedding();
 builder.Services.AddScoped<ApiLogRepository>();
 builder.Services.AddScoped<IDevDataSeeder, DevDataSeeder>();
@@ -242,7 +226,6 @@ if (devSeedOptions?.Enabled == true && !app.Environment.IsDevelopment())
     app.Logger.LogWarning("DevSeed is enabled outside Development — disable for production deployments");
 
 await IdentitySeeder.SeedAsync(app.Services);
-await NewsCategorySeeder.SeedAsync(app.Services);
 
 using (var seedScope = app.Services.CreateScope())
 {

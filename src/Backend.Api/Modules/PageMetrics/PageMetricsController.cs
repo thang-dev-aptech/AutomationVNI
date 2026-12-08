@@ -236,10 +236,6 @@ public class PageMetricsController(
             x => !x.IsDeleted && x.Status == PostStatus.WaitingReview, ct);
         var scheduled = await db.Posts.CountAsync(
             x => !x.IsDeleted && x.Status == PostStatus.Scheduled && x.ScheduledPublishAt > DateTime.UtcNow, ct);
-        var newsPending = await db.Set<Backend.Modules.ContentCrawl.CrawledArticleModel>()
-            .CountAsync(x => !x.IsDeleted
-                             && x.Status == Backend.Modules.ContentCrawl.Enums.CrawledArticleStatus.Pending, ct);
-
         var upcoming = await db.Posts
             .Where(x => !x.IsDeleted && x.Status == PostStatus.Scheduled
                         && x.ScheduledPublishAt > DateTime.UtcNow)
@@ -280,7 +276,7 @@ public class PageMetricsController(
             series,
             followerSeries,
             bucketDays,
-            todo = new { waitingReview, newsPending, scheduled },
+            todo = new { waitingReview, scheduled },
             pages,
             topPosts = topPosts.Select(p => new
             {

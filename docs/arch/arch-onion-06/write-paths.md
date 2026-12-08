@@ -77,28 +77,27 @@ Baseline `4bbe8ef`. `Save` đếm lời gọi `SaveChangesAsync`, kể cả flus
 | Process media match / `ProcessMediaMatchAsync` (`A/GenerationJob/GenerationJobPipelineService.cs:1774–1832`) | 2 | Không | Mark processing Save; persist matched PostMedia and job result Save.  |  |
 | Worker run / `PostGenerationWorker` (`I/Shared/Generation/PostGenerationWorker.cs:146`) | Số Save trong pipeline | Không | Hosted worker lấy pending jobs rồi gọi GenerationJob pipeline; flush thực hiện trong pipeline, không tại worker.  |  |
 
-## ContentCrawl
+## ContentCrawl (đã bỏ · t5b)
 
 | Use case / method (file:line) | B · Save | Transaction | B · thứ tự ghi, CAS/dedupe và điều kiện | Sau |
 | --- | ---: | --- | --- | --- |
-| Bật/tắt pipeline / `SetPipelineEnabledAsync` (`A/ContentCrawl/ContentCrawlRepository.cs:33–42`) | 1 | Không | Upsert singleton state → Save.  |  |
-| CRUD crawl source / `CreateSourceAsync`, `UpdateSourceAsync`, `SoftDeleteSourceAsync` (`A/ContentCrawl/ContentCrawlRepository.cs:160–225`) | 1/method | Không | Insert/update/soft-delete source + audit → Save.  |  |
-| Gán short codes / `EnsureShortCodesAsync` (`A/ContentCrawl/ContentCrawlRepository.cs:291–312`) | 0–1 | Không | Chỉ gán các article thiếu short code; Save khi `assigned>0`.  |  |
-| Import portable sources / `CrawlSourcePortability.ImportAsync` (`A/ContentCrawl/CrawlSourcePortability.cs:48–95`) | 1 | Không | Upsert source theo identity/export key → Save cuối.  |  |
-| Crawl một source / `ContentCrawlPipelineService.RunSourceAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:45–145`) | 2+ | Không | Chống run trùng: `Any` run cùng source đang Running (`:57–60`); insert CrawlRun/Running + Save; ingest articles + Save; finalize Completed + Save; lỗi finalize Failed + Save với CancellationToken.None.  |  |
-| Ingest article batch / `IngestAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:215–305`) | 1/lô | Không | Chuẩn hóa URL/GUID/fingerprint, bỏ duplicate/filtered theo known sets và DB; insert CrawledArticle → Save.  |  |
-| Process pending articles / `ProcessPendingAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:314–411`) | 2–3/article | Không | Claim status Deduping + Save; dedup/screen; duplicate/filtered/result state + Save; lỗi recovery Save. Không CAS atomic claim.  |  |
-| Recover lost duplicates / `RecoverLostDuplicatesAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:522–568`) | 0–1 | Không | Tìm filtered có duplicate winner và dangling Duplicate; reset/correct rows → Save nếu total > 0.  |  |
-| Approve and publish to website / `ApproveAsync`, `PublishToWebsiteAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:692–842`) | 2–3 | Không | Article Approved + Save; create/compose NewsSite article and mark state + Save; apply pending schedules may Save riêng. Dedupe NewsSite by crawled article ID in NewsSite store.  |  |
-| Apply pending schedule / `ApplyPendingScheduleAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:844–874`) | 1 | Không | Update pending Post schedule rows to selected open slots → Save.  |  |
-| Reject / mark not duplicate / rededup (`A/ContentCrawl/ContentCrawlPipelineService.cs:877–927`) | 1/method | Không | Set article status/reason/duplicate relation → Save.  |  |
-| Compose queued website article / `ComposeQueuedAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:938–1005`) | 1+ by invoked NewsSite services | Không | Load NewsArticle/CrawledArticle; transition failure on catch; NewsSite compose may perform separate saves; no cross-module transaction.  |  |
-| Upsert article fingerprint / `UpsertArticleFingerprintAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:1033–1055`) | 0–1 at caller | Không | Upsert by fingerprint identity; stage only, caller flushes.  |  |
-| Sync fingerprints from published Posts / `SyncPublishedPostFingerprintsAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:1079–1124`) | 0–1 | Không | Query published Posts since cutoff; skip fingerprints already present by external/identity keys; insert fingerprints → Save if candidates.  |  |
-| Seed default categories / `NewsCategorySeeder.SeedAsync` (`A/ContentCrawl/NewsCategorySeeder.cs:16–50`) | 0–1/category | Không | Ensure matching category exists before insert; Save each inserted category.  |  |
-| Auto publish / `CrawlAutoPublishService.TickAsync` (`A/ContentCrawl/CrawlAutoPublishService.cs:43–110`) | Saves in callees | Không | Select eligible pending article, transition via ContentCrawl/NewsSite/Publish services; no standalone flush.  |  |
-| Telegram approve/reject / `CrawlTelegramService.ApproveAsync`, `RejectAsync` (`A/ContentCrawl/CrawlTelegramService.cs:385–458,518–535`) | Save(s) in callees | Không | Resolve article ID/short code then call pipeline; NewsSite fanpage flow calls Post/Publish pipeline; writes occur in callees.  |  |
-
+| Bật/tắt pipeline / `SetPipelineEnabledAsync` (`A/ContentCrawl/ContentCrawlRepository.cs:33–42`) | 1 | Không | Upsert singleton state → Save.  | đã bỏ · t5b |
+| CRUD crawl source / `CreateSourceAsync`, `UpdateSourceAsync`, `SoftDeleteSourceAsync` (`A/ContentCrawl/ContentCrawlRepository.cs:160–225`) | 1/method | Không | Insert/update/soft-delete source + audit → Save.  | đã bỏ · t5b |
+| Gán short codes / `EnsureShortCodesAsync` (`A/ContentCrawl/ContentCrawlRepository.cs:291–312`) | 0–1 | Không | Chỉ gán các article thiếu short code; Save khi `assigned>0`.  | đã bỏ · t5b |
+| Import portable sources / `CrawlSourcePortability.ImportAsync` (`A/ContentCrawl/CrawlSourcePortability.cs:48–95`) | 1 | Không | Upsert source theo identity/export key → Save cuối.  | đã bỏ · t5b |
+| Crawl một source / `ContentCrawlPipelineService.RunSourceAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:45–145`) | 2+ | Không | Chống run trùng: `Any` run cùng source đang Running (`:57–60`); insert CrawlRun/Running + Save; ingest articles + Save; finalize Completed + Save; lỗi finalize Failed + Save với CancellationToken.None.  | đã bỏ · t5b |
+| Ingest article batch / `IngestAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:215–305`) | 1/lô | Không | Chuẩn hóa URL/GUID/fingerprint, bỏ duplicate/filtered theo known sets và DB; insert CrawledArticle → Save.  | đã bỏ · t5b |
+| Process pending articles / `ProcessPendingAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:314–411`) | 2–3/article | Không | Claim status Deduping + Save; dedup/screen; duplicate/filtered/result state + Save; lỗi recovery Save. Không CAS atomic claim.  | đã bỏ · t5b |
+| Recover lost duplicates / `RecoverLostDuplicatesAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:522–568`) | 0–1 | Không | Tìm filtered có duplicate winner và dangling Duplicate; reset/correct rows → Save nếu total > 0.  | đã bỏ · t5b |
+| Approve and publish to website / `ApproveAsync`, `PublishToWebsiteAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:692–842`) | 2–3 | Không | Article Approved + Save; create/compose NewsSite article and mark state + Save; apply pending schedules may Save riêng. Dedupe NewsSite by crawled article ID in NewsSite store.  | đã bỏ · t5b |
+| Apply pending schedule / `ApplyPendingScheduleAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:844–874`) | 1 | Không | Update pending Post schedule rows to selected open slots → Save.  | đã bỏ · t5b |
+| Reject / mark not duplicate / rededup (`A/ContentCrawl/ContentCrawlPipelineService.cs:877–927`) | 1/method | Không | Set article status/reason/duplicate relation → Save.  | đã bỏ · t5b |
+| Compose queued website article / `ComposeQueuedAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:938–1005`) | 1+ by invoked NewsSite services | Không | Load NewsArticle/CrawledArticle; transition failure on catch; NewsSite compose may perform separate saves; no cross-module transaction.  | đã bỏ · t5b |
+| Upsert article fingerprint / `UpsertArticleFingerprintAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:1033–1055`) | 0–1 at caller | Không | Upsert by fingerprint identity; stage only, caller flushes.  | đã bỏ · t5b |
+| Sync fingerprints from published Posts / `SyncPublishedPostFingerprintsAsync` (`A/ContentCrawl/ContentCrawlPipelineService.cs:1079–1124`) | 0–1 | Không | Query published Posts since cutoff; skip fingerprints already present by external/identity keys; insert fingerprints → Save if candidates.  | đã bỏ · t5b |
+| Seed default categories / `NewsCategorySeeder.SeedAsync` (`A/ContentCrawl/NewsCategorySeeder.cs:16–50`) | 0–1/category | Không | Ensure matching category exists before insert; Save each inserted category.  | đã bỏ · t5b |
+| Auto publish / `CrawlAutoPublishService.TickAsync` (`A/ContentCrawl/CrawlAutoPublishService.cs:43–110`) | Saves in callees | Không | Select eligible pending article, transition via ContentCrawl/NewsSite/Publish services; no standalone flush.  | đã bỏ · t5b |
+| Telegram approve/reject / `CrawlTelegramService.ApproveAsync`, `RejectAsync` (`A/ContentCrawl/CrawlTelegramService.cs:385–458,518–535`) | Save(s) in callees | Không | Resolve article ID/short code then call pipeline; NewsSite fanpage flow calls Post/Publish pipeline; writes occur in callees.  | đã bỏ · t5b |
 ## NewsSite
 
 | Use case / method (file:line) | B · Save | Transaction | B · thứ tự ghi, CAS/dedupe và điều kiện | Sau |

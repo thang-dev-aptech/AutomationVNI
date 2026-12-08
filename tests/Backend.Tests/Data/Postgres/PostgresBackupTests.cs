@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
+using Backend.Modules.Category;
+using Backend.Modules.Post;
 using Backend.Shared.Backup;
 using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
@@ -22,9 +23,17 @@ public sealed class PostgresBackupTests(PostgresTestDatabase database) : IClassF
         var server = await PostgresTestDatabase.GetServerAsync();
         await using var source = new AppDbContext(database.Options);
         var id = Guid.NewGuid();
-        source.CrawledArticles.Add(new CrawledArticleModel
+        source.Categories.Add(new CategoryModel
         {
-            Id = id, Title = "Tin thử sao lưu", FetchedAt = DateTime.UtcNow
+            Id = id, Name = "Danh mục sao lưu", Slug = $"backup-{id:N}"
+        });
+        var postId = Guid.NewGuid();
+        source.Posts.Add(new PostModel
+        {
+            Id = postId,
+            Title = "Bài sao lưu",
+            SocialChannelId = Guid.NewGuid(),
+            UserId = Guid.NewGuid(),
         });
         await source.SaveChangesAsync();
 
@@ -50,8 +59,9 @@ public sealed class PostgresBackupTests(PostgresTestDatabase database) : IClassF
             Assert.True(restore.ExitCode == 0, restore.Stderr);
 
             await using var restored = new AppDbContext(restoredDatabase.Options);
-            Assert.Equal(await source.CrawledArticles.CountAsync(), await restored.CrawledArticles.CountAsync());
-            Assert.Equal("Tin thử sao lưu", (await restored.CrawledArticles.SingleAsync(row => row.Id == id)).Title);
+            Assert.Equal(await source.Categories.CountAsync(), await restored.Categories.CountAsync());
+            Assert.Equal("Danh mục sao lưu", (await restored.Categories.SingleAsync(row => row.Id == id)).Name);
+            Assert.Equal("Bài sao lưu", (await restored.Posts.SingleAsync(row => row.Id == postId)).Title);
         }
         finally
         {

@@ -56,7 +56,7 @@ public sealed class ModuleCycleTests
         ];
         Assert.Equal(expected.OrderBy(x => x, StringComparer.Ordinal), ModuleCycleRules.Baseline);
         var pairs = ArchRules.ModulePairs(ProductionAssemblies.All, "Backend.Modules");
-        Assert.Equal(72, pairs.Count);
+        Assert.Equal(64, pairs.Count);
         var diff = ModuleCycleRules.Compare(ModuleCycleRules.FindCycles(pairs), ModuleCycleRules.Baseline);
         Assert.True(diff.Added.Count == 0 && diff.Removed.Count == 0,
             $"Added: {string.Join(", ", diff.Added)}; Removed: {string.Join(", ", diff.Removed)}");

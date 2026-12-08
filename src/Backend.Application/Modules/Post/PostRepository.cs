@@ -872,10 +872,8 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
         IReadOnlyDictionary<Guid, PageContextModel> pageContextByChannel,
         string? objective,
         Guid? categoryId = null,
-        SourceArticleBrief? sourceArticle = null,
         int? imageCount = null,
         bool generateAsReels = false,
-        Guid? newsArticleId = null,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(title))
@@ -894,7 +892,6 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
             return PageContextRepository.HasTemplateReady(pc);
         });
 
-        var channelIndex = 0;
         foreach (var ch in channelIds.Distinct())
         {
             pageContextByChannel.TryGetValue(ch, out var pc);
@@ -923,18 +920,12 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
                 ImageTemplateId = imageTpl,
                 ImageCount = imageCount,
                 BatchId = batchId,
-                NewsArticleId = newsArticleId,
                 UserId = userId,
                 Status = PostStatus.Queued
             };
             // Mỗi kênh một góc nhìn khác nhau. Không giao góc thì AI viết tiêu đề 60 ký tự
             // gần như y hệt cho mọi page — đo thực tế chỉ khác đúng một cụm từ.
-            post.ExtraJson = BuildFanOutExtraJson(
-                objective,
-                sourceArticle is null ? null
-                    : sourceArticle with { Angle = HeadlineAngles.ForIndex(channelIndex, sourceArticle.Title) },
-                generateAsReels);
-            channelIndex++;
+            post.ExtraJson = BuildFanOutExtraJson(objective, generateAsReels);
             posts.Add(post);
         }
 
@@ -947,18 +938,12 @@ public class PostRepository : GenericRepository<PostModel>, IGenericRepository<P
         };
     }
 
-    /// <summary>
-    /// Dựng ExtraJson lúc fan-out. Bài từ tin crawl mang thêm khối sourceArticle để pipeline
-    /// sinh text đọc lại lúc dựng prompt — xem SourceArticleHelper.
-    /// </summary>
-    private static string? BuildFanOutExtraJson(
-        string? objective, SourceArticleBrief? sourceArticle, bool reelsRequested = false)
+    /// <summary>Dựng ExtraJson lúc fan-out.</summary>
+    private static string? BuildFanOutExtraJson(string? objective, bool reelsRequested = false)
     {
         var root = new Dictionary<string, object?>();
         if (!string.IsNullOrWhiteSpace(objective))
             root["input"] = new Dictionary<string, object?> { ["objective"] = objective.Trim() };
-        if (sourceArticle is not null)
-            root[SourceArticleHelper.ExtraJsonKey] = SourceArticleHelper.ToJsonBlock(sourceArticle);
         if (reelsRequested)
             root["reelsRequested"] = true;
         return root.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(root);

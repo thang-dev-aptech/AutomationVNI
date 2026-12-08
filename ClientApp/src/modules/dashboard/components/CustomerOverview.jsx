@@ -44,7 +44,7 @@ export default function CustomerOverview({ data, days, onChangeDays, onSync, syn
     sync, unavailable = [], series = [], followerSeries = [], bucketDays = 1,
   } = data
   const maxEngagement = pages.reduce((m, p) => Math.max(m, p.engagement || 0), 0)
-  const needAction = (todo?.waitingReview ?? 0) + (todo?.newsPending ?? 0)
+  const needAction = todo?.waitingReview ?? 0
   const followersPartial = followers.measured < followers.totalPages
 
   return (
@@ -108,10 +108,10 @@ export default function CustomerOverview({ data, days, onChangeDays, onSync, syn
           label="Cần bạn xử lý"
           value={num(needAction)}
           sub={needAction > 0
-            ? `${todo.newsPending} tin chờ duyệt · ${todo.waitingReview} bài chờ duyệt`
+            ? `${todo.waitingReview} bài chờ duyệt`
             : 'không còn việc tồn'}
           tone={needAction > 0 ? 'action' : 'ok'}
-          to={needAction > 0 ? '/crawl' : undefined}
+          to={needAction > 0 ? '/posts' : undefined}
         />
       </div>
 

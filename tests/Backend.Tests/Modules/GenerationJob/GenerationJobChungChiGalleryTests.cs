@@ -1,6 +1,5 @@
 using System.Reflection;
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
 using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
@@ -238,7 +237,6 @@ public class GenerationJobChungChiGalleryTests : IDisposable
             null!,
             null!,
             null!,
-            Options.Create(new ContentCrawlOptions()),
             Options.Create(new ReelsOptions()),
             _userContext,
             new AiImageFolderService(ScopesFor(_db), NullLogger<AiImageFolderService>.Instance),

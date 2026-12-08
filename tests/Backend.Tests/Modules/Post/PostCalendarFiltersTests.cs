@@ -11,8 +11,6 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Category;
 using Backend.Modules.ChannelGroup;
-using Backend.Modules.ContentCrawl;
-using Backend.Modules.ContentCrawl.Infrastructure;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.MediaAsset;
@@ -22,6 +20,7 @@ using Backend.Modules.MediaEmbedding.Api;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
 using Backend.Modules.PublishLog.Infrastructure;
+using Backend.Modules.PublishLog.Application;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PromptTemplate;
 using Backend.Modules.PublishLog;
@@ -118,7 +117,7 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
                     services.AddScoped<PostRepository>();
                     services.AddScoped<PostWorkflowService>();
                     services.AddPostGenerationJobs();
-                    services.AddContentCrawlPublishFormatting();
+                    services.AddSingleton<IPublishFormattingOptions>(new PublishFormattingOptions());
                     services.AddPostPublishQueue();
                     services.AddScoped<PostFromMediaService>();
                     services.AddScoped<RecycleSourcePicker>();
@@ -136,8 +135,6 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
                     services.AddSingleton<IAiTextGenerationService>(new CountingTextService(new AiProbe()));
                     services.AddSingleton<IAiImageGenerationService>(new CountingImageService(new AiProbe()));
                     services.AddSingleton<ISocialPublishService, IdlePublishService>();
-                    services.AddSingleton<IOptions<ContentCrawlOptions>>(
-                        Options.Create(new ContentCrawlOptions()));
                     services.AddSingleton<IOptions<ReelsOptions>>(Options.Create(new ReelsOptions()));
                     services.AddSingleton<IOptions<AiProvidersOptions>>(
                         Options.Create(new AiProvidersOptions()));

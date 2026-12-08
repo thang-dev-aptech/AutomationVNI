@@ -12,7 +12,6 @@ public sealed class ArchOnion06LayerTests
         "Backend.Modules.PublishLog",
         "Backend.Modules.Campaign",
         "Backend.Modules.GenerationJob",
-        "Backend.Modules.ContentCrawl",
     ];
 
     [Fact]
