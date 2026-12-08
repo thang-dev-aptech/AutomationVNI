@@ -44,8 +44,6 @@ public static class ModuleCycleRules
     public static IReadOnlyList<string> Baseline { get; } = Array.AsReadOnly(new[]
     {
         "ContentCrawl→NewsSite→ContentCrawl",
-        "ContentCrawl→PublishLog→ContentCrawl",
-        "ContentCrawl→PublishLog→GenerationJob→ContentCrawl",
     });
 
     public static CycleDiff Compare(IEnumerable<string> actual, IEnumerable<string> baseline)

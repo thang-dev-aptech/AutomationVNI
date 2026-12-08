@@ -77,8 +77,6 @@ public sealed class ModuleBoundaryTests
         "Post→PageContext",
         "Post→PromptTemplate",
         "Post→SocialChannel",
-        "PublishLog→ContentCrawl",
-        "PublishLog→GenerationJob",
         "PublishLog→MediaAsset",
         "PublishLog→Post",
         "PublishLog→SocialChannel",

@@ -5,6 +5,7 @@ using Backend.Modules.ApiLog;
 using Backend.Modules.Auth;
 using Backend.Modules.Category;
 using Backend.Modules.ContentCrawl;
+using Backend.Modules.ContentCrawl.Infrastructure;
 using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.Campaign.Infrastructure;
@@ -190,6 +191,7 @@ builder.Services.AddScoped<Backend.Shared.Email.IEmailSender, Backend.Shared.Ema
 builder.Services.AddHostedService<Backend.Modules.NewsSite.NewsletterSendWorker>();
 builder.Services.AddScoped<ContentCrawlPipelineService>();
 builder.Services.AddContentCrawlAdapters(builder.Configuration);
+builder.Services.AddContentCrawlPublishFormatting();
 builder.Services.AddScoped<CrawlSourcePortability>();
 builder.Services.AddHostedService<ContentCrawlWorker>();
 

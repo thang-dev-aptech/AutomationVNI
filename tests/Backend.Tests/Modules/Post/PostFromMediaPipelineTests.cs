@@ -8,6 +8,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
+using Backend.Modules.ContentCrawl.Infrastructure;
 using Backend.Modules.GenerationJob;
 using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.MediaAsset;
@@ -91,6 +92,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddScoped<PostRepository>();
                     services.AddScoped<PostWorkflowService>();
                     services.AddPostGenerationJobs();
+                    services.AddContentCrawlPublishFormatting();
                     services.AddPostPublishQueue();
                     services.AddScoped<PostFromMediaService>();
                     services.AddScoped<RecycleSourcePicker>();

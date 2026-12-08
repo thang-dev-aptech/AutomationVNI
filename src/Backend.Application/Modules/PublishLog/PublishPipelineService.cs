@@ -1,5 +1,4 @@
 using Backend.Data;
-using Backend.Modules.GenerationJob;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.Post;
@@ -13,6 +12,8 @@ using Backend.Shared.Enums;
 using Backend.Shared.SocialPublish;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.MediaAsset.Application;
+using Backend.Modules.PublishLog.Application;
+using Backend.Shared.Publishing;
 
 namespace Backend.Modules.PublishLog;
 
@@ -24,7 +25,8 @@ public class PublishPipelineService(
     PostMediaRepository postMediaRepository,
     MediaAssetRepository mediaAssetRepository,
     ISocialPublishService socialPublishService,
-    Microsoft.Extensions.Options.IOptions<Backend.Modules.ContentCrawl.ContentCrawlOptions> crawlOptions,
+    IPublishGenerationJobStore publishGenerationJobStore,
+    IPublishFormattingOptions publishFormattingOptions,
     IUserContext userContext,
     ILogger<PublishPipelineService> logger) : IPublishPipelineService
 {
@@ -116,8 +118,8 @@ public class PublishPipelineService(
             // Bài tin (TextOnly, không ảnh) đăng dạng nền màu cho nổi trên bảng tin.
             TextFormatPresetId = post.GenerationFlow == GenerationFlow.TextOnly
                                  && mediaItems.Count == 0
-                                 && crawlOptions.Value.UseFacebookBackground
-                ? crawlOptions.Value.FacebookBackgroundPresetId
+                                 && publishFormattingOptions.UseFacebookBackground
+                ? publishFormattingOptions.FacebookBackgroundPresetId
                 : null,
             ForceReal = forceReal
         };
@@ -183,7 +185,7 @@ public class PublishPipelineService(
         bool forceReal, CancellationToken ct)
     {
         if (post.GenerationFlow != GenerationFlow.TextOnly) return;
-        if (!crawlOptions.Value.PostSourceLinkAsComment) return;
+        if (!publishFormattingOptions.PostSourceLinkAsComment) return;
         if (string.IsNullOrWhiteSpace(publishResult.PublishedExternalId)) return;
 
         var brief = Backend.Modules.Post.SourceArticleHelper.TryRead(post.ExtraJson);
@@ -675,80 +677,29 @@ public class PublishPipelineService(
 
     private async Task MarkPublishJobProcessingAsync(Guid postId, CancellationToken ct)
     {
-        var job = await FindActivePublishJobAsync(postId, ct);
-        if (job is null) return;
-
-        job.Status = JobStatus.Processing;
-        job.StartedAt = DateTime.UtcNow;
-        ApplyJobUpdate(job);
+        await publishGenerationJobStore.MarkProcessingAsync(postId, ct);
     }
 
     private async Task CompletePublishJobAsync(Guid postId, string outputJson, CancellationToken ct)
     {
-        var job = await FindActivePublishJobAsync(postId, ct);
-        if (job is null) return;
-
-        job.Status = JobStatus.Completed;
-        job.CompletedAt = DateTime.UtcNow;
-        job.OutputPayload = outputJson;
-        job.ErrorMessage = null;
-        job.ErrorCode = null;
-        ApplyJobUpdate(job);
+        await publishGenerationJobStore.MarkCompletedAsync(postId, outputJson, ct);
     }
 
     private async Task FailPublishJobAsync(
         Guid postId, string errorCode, string errorMessage, CancellationToken ct)
     {
-        var job = await FindActivePublishJobAsync(postId, ct);
-        if (job is null) return;
-
-        job.Status = JobStatus.Failed;
-        job.ErrorCode = errorCode;
-        job.ErrorMessage = errorMessage;
-        job.CompletedAt = DateTime.UtcNow;
-        ApplyJobUpdate(job);
+        await publishGenerationJobStore.MarkFailedAsync(postId, errorCode, errorMessage, ct);
     }
 
     private async Task RetryPublishJobAsync(Guid postId, CancellationToken ct)
     {
-        var job = await context.Set<GenerationJobModel>()
-            .Where(x => !x.IsDeleted
-                && x.PostId == postId
-                && x.JobType == JobType.Publish
-                && (x.Status == JobStatus.Failed || x.Status == JobStatus.DeadLetter))
-            .OrderByDescending(x => x.CreatedAt)
-            .FirstOrDefaultAsync(ct);
-
-        if (job is null) return;
-
-        job.Status = JobStatus.Retry;
-        job.ErrorCode = null;
-        job.ErrorMessage = null;
-        job.StartedAt = null;
-        job.CompletedAt = null;
-        ApplyJobUpdate(job);
+        await publishGenerationJobStore.RetryAsync(postId, ct);
     }
 
     private async Task CancelPublishJobAsync(Guid postId, CancellationToken ct)
     {
-        var job = await FindActivePublishJobAsync(postId, ct);
-        if (job is null) return;
-
-        job.Status = JobStatus.Cancelled;
-        job.CompletedAt = DateTime.UtcNow;
-        ApplyJobUpdate(job);
+        await publishGenerationJobStore.CancelAsync(postId, ct);
     }
-
-    private async Task<GenerationJobModel?> FindActivePublishJobAsync(Guid postId, CancellationToken ct)
-        => await context.Set<GenerationJobModel>()
-            .Where(x => !x.IsDeleted
-                && x.PostId == postId
-                && x.JobType == JobType.Publish
-                && (x.Status == JobStatus.Pending
-                    || x.Status == JobStatus.Retry
-                    || x.Status == JobStatus.Processing))
-            .OrderByDescending(x => x.CreatedAt)
-            .FirstOrDefaultAsync(ct);
 
     private static void EnsurePostStatus(PostModel post, string action, params PostStatus[] allowed)
     {
@@ -787,9 +738,4 @@ public class PublishPipelineService(
         log.UpdatedBy = userContext.GetCurrentUserName() ?? "scheduler";
     }
 
-    private void ApplyJobUpdate(GenerationJobModel job)
-    {
-        job.UpdatedAt = DateTime.UtcNow;
-        job.UpdatedBy = userContext.GetCurrentUserName() ?? "scheduler";
-    }
 }
