@@ -12,6 +12,7 @@ using Backend.Data;
 using Backend.Modules.Category;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
 using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
@@ -113,17 +114,17 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
                     services.AddSocialConnections();
                     services.AddScoped<ChannelGroupRepository>();
                     services.AddMediaEmbedding();
-                    services.AddScoped<GenerationJobRepository>();
+                    services.AddGenerationJobs();
                     services.AddPosts();
                     services.AddPublishLog(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
                     services.AddPostGenerationJobs();
                     services.AddSingleton<IPublishFormattingOptions>(new PublishFormattingOptions());
                     services.AddPostPublishQueue();
                     services.AddPostRecycleSource();
-                    services.AddScoped<AiImageFolderService>();
+
                     services.AddScoped<IMediaAnalysisService, MediaIntelligenceService>();
                     services.AddMediaVisionForTests();
-                    services.AddScoped<GenerationJobPipelineService>();
+
                     services.AddSingleton<IFileStorageService, InMemoryImageStorage>();
                     services.AddSingleton<IImageOverlayService, IdleOverlayService>();
                     services.AddSingleton<IAiTextGenerationService>(new CountingTextService(new AiProbe()));

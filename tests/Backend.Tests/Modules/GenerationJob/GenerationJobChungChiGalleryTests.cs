@@ -1,10 +1,14 @@
 using System.Reflection;
 using Backend.Data;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
+using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
+using Backend.Modules.MediaFolder.Infrastructure;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
@@ -215,6 +219,7 @@ public class GenerationJobChungChiGalleryTests : IDisposable
         var services = new ServiceCollection();
         services.AddScoped(_ => db);
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+        services.AddScoped<IMediaFolderStore, EfMediaFolderStore>();
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 
@@ -223,7 +228,7 @@ public class GenerationJobChungChiGalleryTests : IDisposable
         var folders = MediaFolderTestWiring.Create(_db, _userContext);
         var postMedia = MediaAssetTestWiring.CreatePostMedia(_db, _userContext);
         return new GenerationJobPipelineService(
-            _db,
+            new EfGenerationJobStore(_db),
             null!,
             null!,
             null!,

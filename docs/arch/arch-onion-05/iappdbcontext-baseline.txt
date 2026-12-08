@@ -3,10 +3,6 @@ Backend.Modules.ApiLog.ApiLogRepository
 Backend.Modules.Category.CategoryRepository
 Backend.Modules.ChannelGroup.ChannelGroupRepository
 Backend.Modules.Dashboard.DashboardController
-Backend.Modules.GenerationJob.AiImageFolderBackfillService
-Backend.Modules.GenerationJob.AiImageFolderService
-Backend.Modules.GenerationJob.GenerationJobPipelineService
-Backend.Modules.GenerationJob.GenerationJobRepository
 Backend.Modules.Inbox.InboxSuggestService
 Backend.Modules.MusicTrack.MusicTrackRepository
 Backend.Modules.Notification.NotificationService

@@ -1,4 +1,5 @@
 using Backend.Shared;
+using Backend.Modules.GenerationJob.Application;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 

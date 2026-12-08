@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using Backend.Data;
+using Backend.Modules.GenerationJob.Application;
 using Backend.Modules.Category;
 using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
@@ -19,14 +19,13 @@ using Backend.Shared.Ai;
 using Backend.Shared.Repositories;
 using Backend.Shared.SocialPublish;
 using Backend.Shared.Storage;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Backend.Modules.MediaAsset.Application;
 
-namespace Backend.Modules.GenerationJob;
+namespace Backend.Modules.GenerationJob.Application;
 
 public class GenerationJobPipelineService(
-    IAppDbContext context,
+    IGenerationJobStore pipelineStore,
     Backend.Modules.Post.Application.IPostStore postRepository,
     GenerationJobRepository jobRepository,
     MediaAssetRepository mediaAssetRepository,
@@ -210,7 +209,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.WaitingReview;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
     }
 
     private static (ChungChiSelectionMode Mode, int RandomCount) ReadChungChiSelection(PostModel post)
@@ -259,7 +258,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.NeedFix;
         post.GenerationError = message;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
         throw new InvalidOperationException(message);
     }
 
@@ -273,10 +272,7 @@ public class GenerationJobPipelineService(
     {
         if (folder is null) return [];
 
-        return await context.Set<MediaAssetModel>()
-            .Where(x => !x.IsDeleted && x.FolderId == folder.Id && x.MimeType.StartsWith("image/"))
-            .Select(x => x.Id)
-            .ToListAsync(ct);
+        return await pipelineStore.GetFolderImageCandidateIdsAsync(folder.Id, ct);
     }
 
     private async Task EnsureEnoughTemplateCandidatesAsync(
@@ -297,7 +293,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.NeedFix;
         post.GenerationError = message;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
         throw new InvalidOperationException(message);
     }
 
@@ -326,8 +322,7 @@ public class GenerationJobPipelineService(
     }
 
     private async Task<bool> HasAttachedMediaAsync(Guid postId, CancellationToken ct)
-        => await context.Set<PostMediaModel>()
-            .AnyAsync(x => !x.IsDeleted && x.PostId == postId, ct);
+        => await pipelineStore.HasAttachedMediaAsync(postId, ct);
 
     public async Task<QueueTextGenerationResponse> QueueTextGenerationAsync(
         Guid postId, CancellationToken ct = default)
@@ -356,7 +351,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.Queued;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new QueueTextGenerationResponse
         {
@@ -398,7 +393,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.GeneratingMedia;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new QueueImageGenerationResponse
         {
@@ -441,7 +436,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.RenderingTemplate;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new QueueImageRenderResponse
         {
@@ -463,9 +458,7 @@ public class GenerationJobPipelineService(
         var post = await RequirePostAsync(postId, ct);
         EnsurePostStatus(post, "queue reels render", QueueReelsRenderAllowedStatuses);
 
-        var frameCount = await context.Set<PostMediaModel>()
-            .CountAsync(x => !x.IsDeleted && x.PostId == postId
-                && (x.MediaRole == MediaRole.Attachment || x.MediaRole == MediaRole.Cover), ct);
+        var frameCount = await pipelineStore.CountReelsFramesAsync(postId, ct);
         if (frameCount == 0)
             throw new ArgumentException("Bài viết chưa có khung hình nào để dựng video — render ảnh trước");
 
@@ -489,7 +482,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.RenderingTemplate;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new QueueReelsRenderResponse
         {
@@ -547,7 +540,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.GeneratingMedia;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new QueueMediaMatchResponse
         {
@@ -609,7 +602,7 @@ public class GenerationJobPipelineService(
 
         ApplyJobUpdate(job);
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
         return job;
     }
 
@@ -633,7 +626,7 @@ public class GenerationJobPipelineService(
         post.Status = ResolveRetryPostStatus(job.JobType);
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
         return job;
     }
 
@@ -649,7 +642,7 @@ public class GenerationJobPipelineService(
         ApplyJobUpdate(job);
 
         ApplyCancelPostStatus(post, job.JobType);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
         return job;
     }
 
@@ -715,7 +708,7 @@ public class GenerationJobPipelineService(
 
         post.Status = PostStatus.Generating;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         // Build request (resolve template + thay biến) trước, ghi vào InputPayload để audit/verify.
         var request = await BuildAiTextRequestAsync(post, ct);
@@ -733,7 +726,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.WaitingReview;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new ProcessGenerationJobResponse
         {
@@ -828,10 +821,7 @@ public class GenerationJobPipelineService(
     {
         var pageContext = await pageContextRepository.GetByChannelAsync(post.SocialChannelId, ct);
         var categoryName = await ResolveCategoryNameAsync(post, ct);
-        var channelName = await context.Set<SocialChannelModel>()
-            .Where(x => !x.IsDeleted && x.Id == post.SocialChannelId)
-            .Select(x => x.PageName)
-            .FirstOrDefaultAsync(ct);
+        var channelName = await pipelineStore.GetChannelNameAsync(post.SocialChannelId, ct);
 
         var category = FirstNonEmpty(categoryName, PromptContextDefaults.FallbackCategory)!;
         var defaults = PromptContextDefaults.From(pageContext, channelName, category);
@@ -910,10 +900,7 @@ public class GenerationJobPipelineService(
     {
         if (post.CategoryId.HasValue)
         {
-            var fromCategory = await context.Set<CategoryModel>()
-                .Where(x => !x.IsDeleted && x.Id == post.CategoryId.Value)
-                .Select(x => x.Name)
-                .FirstOrDefaultAsync(ct);
+            var fromCategory = await pipelineStore.GetCategoryNameAsync(post.CategoryId.Value, ct);
             if (!string.IsNullOrWhiteSpace(fromCategory))
                 return fromCategory;
         }
@@ -1143,7 +1130,7 @@ public class GenerationJobPipelineService(
 
         post.Status = PostStatus.GeneratingMedia;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         var imagePrompt = await ResolveImagePromptAsync(post.Id, ct);
         var image = await GenerateImageAssetAsync(post, imagePrompt, ct);
@@ -1176,7 +1163,7 @@ public class GenerationJobPipelineService(
             if (aiFolderId is Guid folderId)
             {
                 mediaAsset.FolderId = folderId;
-                await context.SaveChangesAsync(ct);
+                await pipelineStore.SaveAsync(ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1236,7 +1223,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.WaitingReview;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new ProcessGenerationJobResponse
         {
@@ -1264,22 +1251,17 @@ public class GenerationJobPipelineService(
 
         post.Status = PostStatus.RenderingTemplate;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         // Template.ImageCount>=3: danh sách TemplateSource đã chọn ở GenerateFromTemplateAsync —
         // SortOrder = thứ tự ảnh. Không có TemplateSource nào → hành vi cũ, 1 ảnh lấy từ Cover.
-        var templateSources = await context.Set<PostMediaModel>()
-            .Where(x => !x.IsDeleted && x.PostId == post.Id && x.MediaRole == MediaRole.TemplateSource)
-            .OrderBy(x => x.SortOrder)
-            .ToListAsync(ct);
+        var templateSources = await pipelineStore.GetTemplateSourcesAsync(post.Id, ct);
 
         List<MediaAssetModel> sourceMedias;
         if (templateSources.Count > 0)
         {
             var mediaIds = templateSources.Select(x => x.MediaId).ToList();
-            var mediaById = await context.Set<MediaAssetModel>()
-                .Where(x => mediaIds.Contains(x.Id))
-                .ToDictionaryAsync(x => x.Id, ct);
+            var mediaById = await pipelineStore.GetMediaByIdsAsync(mediaIds, ct);
             sourceMedias = mediaIds.Where(mediaById.ContainsKey).Select(id => mediaById[id]).ToList();
         }
         else
@@ -1331,7 +1313,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.WaitingReview;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new ProcessGenerationJobResponse
         {
@@ -1504,20 +1486,13 @@ public class GenerationJobPipelineService(
 
         post.Status = PostStatus.RenderingTemplate;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
-        var currentMedia = await context.Set<PostMediaModel>()
-            .Where(x => !x.IsDeleted && x.PostId == post.Id
-                && (x.MediaRole == MediaRole.Attachment || x.MediaRole == MediaRole.Cover))
-            .OrderBy(x => x.SortOrder)
-            .ToListAsync(ct);
+        var currentMedia = await pipelineStore.GetReelsMediaAsync(post.Id, ct);
         if (currentMedia.Count == 0)
             throw new InvalidOperationException("Bài viết chưa có ảnh nào — sinh bài xong mới đăng Reels được");
 
-        var templateSources = await context.Set<PostMediaModel>()
-            .Where(x => !x.IsDeleted && x.PostId == post.Id && x.MediaRole == MediaRole.TemplateSource)
-            .OrderBy(x => x.SortOrder)
-            .ToListAsync(ct);
+        var templateSources = await pipelineStore.GetTemplateSourcesAsync(post.Id, ct);
 
         var order = frameMediaIds
             ?? (templateSources.Count > 0 ? templateSources.Select(x => x.MediaId).ToList() : null)
@@ -1527,9 +1502,7 @@ public class GenerationJobPipelineService(
 
         var currentAssetIds = currentMedia.Select(x => x.MediaId).ToHashSet();
         var neededIds = order.Concat(currentAssetIds).Distinct().ToList();
-        var assetsById = await context.Set<MediaAssetModel>()
-            .Where(x => neededIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, ct);
+        var assetsById = await pipelineStore.GetMediaByIdsAsync(neededIds, ct);
 
         FrameRenderContext? ctx = null;
         var frameBytesList = new List<byte[]>();
@@ -1621,7 +1594,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.WaitingReview;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         return new ProcessGenerationJobResponse
         {
@@ -1645,8 +1618,7 @@ public class GenerationJobPipelineService(
     {
         if (musicTrackId is not Guid trackId) return null;
 
-        var track = await context.Set<MusicTrackModel>()
-            .FirstOrDefaultAsync(x => x.Id == trackId && !x.IsDeleted, ct);
+        var track = await pipelineStore.GetMusicTrackAsync(trackId, ct);
         if (track is null) return null;
 
         await using var source = await fileStorageService.OpenReadAsync(track.StoragePath, ct);
@@ -1670,7 +1642,7 @@ public class GenerationJobPipelineService(
 
         post.Status = PostStatus.GeneratingMedia;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         var content = string.IsNullOrWhiteSpace(post.Content) ? post.Title : post.Content!;
         var match = await mediaIntelligenceService.MatchForPostAsync(content, post.CategoryId, take: 3, ct: ct);
@@ -1712,7 +1684,7 @@ public class GenerationJobPipelineService(
         post.Status = PostStatus.WaitingReview;
         post.GenerationError = null;
         ApplyPostUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveAsync(ct);
 
         logger.LogInformation(
             "Post {PostId} media match: gắn {Count} ảnh (nguồn={Source}, candidate={Cand})",
@@ -1775,25 +1747,11 @@ public class GenerationJobPipelineService(
 
     private async Task<GenerationJobModel?> FindActiveJobAsync(
         Guid postId, JobType jobType, CancellationToken ct)
-        => await context.Set<GenerationJobModel>()
-            .Where(x => !x.IsDeleted
-                && x.PostId == postId
-                && x.JobType == jobType
-                && (x.Status == JobStatus.Pending
-                    || x.Status == JobStatus.Retry
-                    || x.Status == JobStatus.Processing))
-            .FirstOrDefaultAsync(ct);
+        => await pipelineStore.FindActiveAsync(postId, jobType, ct);
 
     private async Task<string?> ResolveImagePromptAsync(Guid postId, CancellationToken ct)
     {
-        var textJob = await context.Set<GenerationJobModel>()
-            .Where(x => !x.IsDeleted
-                && x.PostId == postId
-                && x.JobType == JobType.TextGeneration
-                && x.Status == JobStatus.Completed
-                && x.OutputPayload != null)
-            .OrderByDescending(x => x.CompletedAt ?? x.CreatedAt)
-            .FirstOrDefaultAsync(ct);
+        var textJob = await pipelineStore.FindCompletedTextAsync(postId, ct);
 
         return textJob is null
             ? null
@@ -1806,14 +1764,7 @@ public class GenerationJobPipelineService(
     /// </summary>
     private async Task<string?> GetPreviousImagePromptAsync(Guid postId, CancellationToken ct)
     {
-        var imageJob = await context.Set<GenerationJobModel>()
-            .Where(x => !x.IsDeleted
-                && x.PostId == postId
-                && x.JobType == JobType.ImageGeneration
-                && x.Status == JobStatus.Completed
-                && x.OutputPayload != null)
-            .OrderByDescending(x => x.CompletedAt ?? x.CreatedAt)
-            .FirstOrDefaultAsync(ct);
+        var imageJob = await pipelineStore.FindCompletedImageAsync(postId, ct);
 
         if (imageJob?.OutputPayload is null) return null;
         try

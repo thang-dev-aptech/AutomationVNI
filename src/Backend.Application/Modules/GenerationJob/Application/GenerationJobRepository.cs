@@ -1,37 +1,19 @@
-using Backend.Data;
 using Backend.Shared;
-using Backend.Shared.Repositories;
 using Backend.Shared.Enums;
-using Microsoft.EntityFrameworkCore;
+using Backend.Shared.Repositories.Application;
+using Backend.Shared.Repositories;
 
-namespace Backend.Modules.GenerationJob;
+namespace Backend.Modules.GenerationJob.Application;
 
-public class GenerationJobRepository : GenericRepository<GenerationJobModel>
+public class GenerationJobRepository(
+    IGenerationJobStore store,
+    IUserContext userContext)
+    : StoredEntityRepository<GenerationJobModel, IGenerationJobStore>(store, userContext)
 {
-    public GenerationJobRepository(IAppDbContext context, IUserContext userContext)
-        : base(context, userContext) { }
-
     public async Task<PagedResult<GenerationJobResponse>> FilterAsync(
         GenerationJobFilterRequest request, CancellationToken ct = default)
     {
-        var query = QueryActive();
-
-        if (request.PostId.HasValue)
-            query = query.Where(x => x.PostId == request.PostId.Value);
-
-        if (request.JobType.HasValue)
-            query = query.Where(x => x.JobType == request.JobType.Value);
-
-        if (request.Status.HasValue)
-            query = query.Where(x => x.Status == request.Status.Value);
-
-        if (request.FlowType.HasValue)
-            query = query.Where(x => x.FlowType == request.FlowType.Value);
-
-        if (!string.IsNullOrWhiteSpace(request.Keyword))
-            query = query.Where(x => x.ErrorMessage != null && x.ErrorMessage.Contains(request.Keyword));
-
-        var paged = await PaginateAsync(query, request.Index, request.Size, ct);
+        var paged = await store.FilterAsync(request, ct);
         return new PagedResult<GenerationJobResponse>
         {
             Items = paged.Items.Select(ToResponse).ToList(),
@@ -41,23 +23,13 @@ public class GenerationJobRepository : GenericRepository<GenerationJobModel>
         };
     }
 
-    public async Task<List<GenerationJobModel>> GetPendingJobsAsync(int batchSize = 10, CancellationToken ct = default)
-        => await QueryActive()
-            .Where(x => (x.Status == JobStatus.Pending || x.Status == JobStatus.Retry) &&
-                        (x.ScheduledAt == null || x.ScheduledAt <= DateTime.UtcNow))
-            .OrderBy(x => x.Priority)
-            .ThenBy(x => x.CreatedAt)
-            .Take(batchSize)
-            .ToListAsync(ct);
+    public Task<List<GenerationJobModel>> GetPendingJobsAsync(int batchSize = 10, CancellationToken ct = default)
+        => store.GetPendingJobsAsync(batchSize, ct);
 
-    public async Task<List<GenerationJobModel>> GetByPostAsync(Guid postId, CancellationToken ct = default)
-        => await QueryActive()
-            .Where(x => x.PostId == postId)
-            .OrderBy(x => x.CreatedAt)
-            .ToListAsync(ct);
+    public Task<List<GenerationJobModel>> GetByPostAsync(Guid postId, CancellationToken ct = default)
+        => store.GetByPostAsync(postId, ct);
 
-    public async Task<GenerationJobModel> CreateAsync(
-        CreateGenerationJobRequest request, CancellationToken ct = default)
+    public Task<GenerationJobModel> CreateAsync(CreateGenerationJobRequest request, CancellationToken ct = default)
     {
         var entity = new GenerationJobModel
         {
@@ -71,16 +43,13 @@ public class GenerationJobRepository : GenericRepository<GenerationJobModel>
             IdempotencyKey = request.IdempotencyKey,
             Status = JobStatus.Pending
         };
-
-        return await base.CreateAsync(entity, ct);
+        return base.CreateAsync(entity, ct);
     }
 
-    public async Task<GenerationJobModel?> UpdateAsync(
-        Guid id, UpdateGenerationJobRequest request, CancellationToken ct = default)
+    public async Task<GenerationJobModel?> UpdateAsync(Guid id, UpdateGenerationJobRequest request, CancellationToken ct = default)
     {
-        var entity = await GetByIdAsync(id, ct);
+        var entity = await store.FindNotDeletedAsync(id, ct);
         if (entity is null) return null;
-
         if (request.Status.HasValue) entity.Status = request.Status.Value;
         if (request.StartedAt.HasValue) entity.StartedAt = request.StartedAt;
         if (request.CompletedAt.HasValue) entity.CompletedAt = request.CompletedAt;
@@ -88,9 +57,8 @@ public class GenerationJobRepository : GenericRepository<GenerationJobModel>
         if (request.ErrorMessage is not null) entity.ErrorMessage = request.ErrorMessage;
         if (request.OutputPayload is not null) entity.OutputPayload = request.OutputPayload;
         if (request.RetryCount.HasValue) entity.RetryCount = request.RetryCount.Value;
-
         ApplyUpdateAudit(entity);
-        await Context.SaveChangesAsync(ct);
+        await Store.SaveAsync(ct);
         return entity;
     }
 

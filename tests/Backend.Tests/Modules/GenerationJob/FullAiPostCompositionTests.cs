@@ -1,5 +1,7 @@
 using System.Reflection;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
+using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Shared.Ai;
 using Xunit;
 

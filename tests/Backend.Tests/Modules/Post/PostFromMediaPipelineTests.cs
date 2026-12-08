@@ -8,6 +8,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Backend.Data;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
 using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
@@ -87,17 +88,17 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddSocialChannels();
                     services.AddSocialConnections();
                     services.AddMediaEmbedding();
-                    services.AddScoped<GenerationJobRepository>();
+                    services.AddGenerationJobs();
                     services.AddPosts();
                     services.AddPublishLog(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
                     services.AddPostGenerationJobs();
                     services.AddSingleton<IPublishFormattingOptions>(new PublishFormattingOptions());
                     services.AddPostPublishQueue();
                     services.AddPostRecycleSource();
-                    services.AddScoped<AiImageFolderService>();
+
                     services.AddScoped<IMediaAnalysisService, MediaIntelligenceService>();
                     services.AddMediaVisionForTests();
-                    services.AddScoped<GenerationJobPipelineService>();
+
                     services.AddSingleton<IFileStorageService, InMemoryImageStorage>();
                     services.AddSingleton<IImageOverlayService, IdleOverlayService>();
                     services.AddSingleton<IAiTextGenerationService>(new CountingTextService(probe));

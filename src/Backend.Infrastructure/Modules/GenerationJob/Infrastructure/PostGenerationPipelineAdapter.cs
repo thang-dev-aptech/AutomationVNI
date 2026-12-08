@@ -1,4 +1,5 @@
 using Backend.Modules.Post.Application;
+using Backend.Modules.GenerationJob.Application;
 
 namespace Backend.Modules.GenerationJob.Infrastructure;
 

@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
 using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.GoogleDrive.Infrastructure;
 using Backend.Modules.PublishLog.Infrastructure;
@@ -66,7 +67,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
                     services.AddGoogleDriveAdapters();
                     services.AddMediaFoldersForTests();
                     services.AddPosts();
-                    services.AddScoped<GenerationJobRepository>();
+                    services.AddGenerationJobs();
                     services.AddPublishLog(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
                     services.AddPostGenerationJobs();
                     services.AddPostPublishQueue();

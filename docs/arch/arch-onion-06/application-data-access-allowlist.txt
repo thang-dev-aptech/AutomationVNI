@@ -1,4 +1,0 @@
-Backend.Modules.GenerationJob.AiImageFolderBackfillService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.GenerationJob.AiImageFolderService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.GenerationJob.GenerationJobPipelineService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.GenerationJob.GenerationJobRepository | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.

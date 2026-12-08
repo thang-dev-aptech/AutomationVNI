@@ -1,8 +1,7 @@
-using Backend.Data;
 using Backend.Modules.MediaFolder;
-using Microsoft.EntityFrameworkCore;
+using Backend.Modules.MediaFolder.Application;
 
-namespace Backend.Modules.GenerationJob;
+namespace Backend.Modules.GenerationJob.Application;
 
 /// <summary>
 /// Get-or-create folder "Ảnh AI" ngay dưới folder gốc của một Page.
@@ -17,20 +16,15 @@ public class AiImageFolderService(IServiceScopeFactory scopes, ILogger<AiImageFo
     public virtual async Task<Guid?> GetOrCreateAiFolderIdAsync(Guid socialChannelId, CancellationToken ct = default)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+        var store = scope.ServiceProvider.GetRequiredService<IMediaFolderStore>();
 
         await Gate.WaitAsync(ct);
         try
         {
-            var existing = await FindActiveAiFolderIdAsync(db, socialChannelId, ct);
+            var existing = await store.FindActiveAiFolderIdAsync(socialChannelId, FolderName, ct);
             if (existing is not null) return existing;
 
-            var root = await db.MediaFolders.AsNoTracking()
-                .Where(x => !x.IsDeleted
-                    && x.SocialChannelId == socialChannelId
-                    && x.ParentFolderId == null)
-                .Select(x => new { x.Id, x.SocialChannelId })
-                .FirstOrDefaultAsync(ct);
+            var root = await store.FindRootFolderAsync(socialChannelId, ct);
 
             if (root is null)
             {
@@ -40,24 +34,20 @@ public class AiImageFolderService(IServiceScopeFactory scopes, ILogger<AiImageFo
                 return null;
             }
 
-            db.MediaFolders.Add(new MediaFolderModel
+            var result = await store.TryAddAiFolderAsync(new MediaFolderModel
             {
                 Id = Guid.NewGuid(),
                 Name = FolderName,
                 ParentFolderId = root.Id,
                 SocialChannelId = root.SocialChannelId,
                 CreatedAt = DateTime.UtcNow
-            });
-            try
+            }, ct);
+            if (!result.Created)
             {
-                await db.SaveChangesAsync(ct);
-            }
-            catch (DbUpdateException ex)
-            {
-                logger.LogInformation(ex, "Folder Ảnh AI của Page {SocialChannelId} đã được tạo đồng thời", socialChannelId);
+                logger.LogInformation(result.Failure, "Folder Ảnh AI của Page {SocialChannelId} đã được tạo đồng thời", socialChannelId);
             }
 
-            return await FindActiveAiFolderIdAsync(db, socialChannelId, ct);
+            return await store.FindActiveAiFolderIdAsync(socialChannelId, FolderName, ct);
         }
         finally
         {
@@ -65,18 +55,4 @@ public class AiImageFolderService(IServiceScopeFactory scopes, ILogger<AiImageFo
         }
     }
 
-    private static Task<Guid?> FindActiveAiFolderIdAsync(IAppDbContext db, Guid socialChannelId, CancellationToken ct)
-        => db.MediaFolders.AsNoTracking()
-            .Where(x => !x.IsDeleted
-                && x.SocialChannelId == socialChannelId
-                && x.ParentFolderId != null
-                && x.Name == FolderName
-                && db.MediaFolders.Any(root =>
-                    !root.IsDeleted
-                    && root.Id == x.ParentFolderId
-                    && root.SocialChannelId == socialChannelId
-                    && root.ParentFolderId == null))
-            .OrderBy(x => x.CreatedAt)
-            .Select(x => (Guid?)x.Id)
-            .FirstOrDefaultAsync(ct);
 }
