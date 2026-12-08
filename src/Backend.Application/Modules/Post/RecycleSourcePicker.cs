@@ -1,9 +1,6 @@
-using Backend.Data;
-using Backend.Modules.MediaAsset;
 using Backend.Modules.Post.Application;
 using Backend.Modules.Post.Enums;
 using Backend.Shared.Enums;
-using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Post;
 
@@ -11,7 +8,7 @@ namespace Backend.Modules.Post;
 /// Chọn bài Published ngẫu nhiên trên một page (trừ TextOnly và bài từ tin/NewsArticle)
 /// + tuỳ chọn lọc Ảnh/Video. Dùng chung cho api/Post/recycle và CampaignGenerationService.
 /// </summary>
-public class RecycleSourcePicker(IAppDbContext context, IPostRecycleSource recycleSource)
+public class RecycleSourcePicker(IPostRecycleSource recycleSource, IPostMediaRecycleStore mediaStore)
 {
     public async Task<List<PostModel>> PickRandomPublishedAsync(
         Guid channelId,
@@ -30,22 +27,6 @@ public class RecycleSourcePicker(IAppDbContext context, IPostRecycleSource recyc
         string? actor,
         CancellationToken ct = default)
     {
-        var sourceMediaList = await context.Set<PostMediaModel>()
-            .Where(m => !m.IsDeleted && m.PostId == sourcePostId)
-            .ToListAsync(ct);
-
-        foreach (var media in sourceMediaList)
-        {
-            context.Set<PostMediaModel>().Add(new PostMediaModel
-            {
-                Id = Guid.NewGuid(),
-                PostId = newPostId,
-                MediaId = media.MediaId,
-                MediaRole = media.MediaRole,
-                SortOrder = media.SortOrder,
-                CreatedAt = now,
-                CreatedBy = actor,
-            });
-        }
+        await mediaStore.CopyMediaKeepOldAsync(newPostId, sourcePostId, now, actor, ct);
     }
 }

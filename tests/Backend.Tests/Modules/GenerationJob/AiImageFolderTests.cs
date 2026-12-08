@@ -6,6 +6,7 @@ using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PromptTemplate;
 using Backend.Shared.Ai;
@@ -329,7 +330,7 @@ public sealed class AiImageFolderTests : IDisposable
         var folderRepository = MediaFolderTestWiring.Create(db, user);
         return new GenerationJobPipelineService(
             db,
-            new PostRepository(db, user, folderRepository),
+            new EfPostStore(db, new Backend.Modules.ChannelGroup.ChannelGroupRepository(db, user)),
             new GenerationJobRepository(db, user),
             MediaAssetTestWiring.CreateAssets(db, user, storage),
             null!,

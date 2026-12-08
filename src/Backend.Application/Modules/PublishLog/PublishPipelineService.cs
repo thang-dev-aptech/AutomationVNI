@@ -1,4 +1,3 @@
-using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.Post;
@@ -10,7 +9,6 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
 using Backend.Shared.Enums;
 using Backend.Shared.SocialPublish;
-using Microsoft.EntityFrameworkCore;
 using Backend.Modules.MediaAsset.Application;
 using Backend.Modules.PublishLog.Application;
 using Backend.Shared.Publishing;
@@ -18,8 +16,7 @@ using Backend.Shared.Publishing;
 namespace Backend.Modules.PublishLog;
 
 public class PublishPipelineService(
-    IAppDbContext context,
-    PostRepository postRepository,
+    Backend.Modules.Post.Application.IPostStore postRepository,
     PublishLogRepository publishLogRepository,
     SocialChannelRepository socialChannelRepository,
     PostMediaRepository postMediaRepository,
@@ -28,7 +25,8 @@ public class PublishPipelineService(
     IPublishGenerationJobStore publishGenerationJobStore,
     IPublishFormattingOptions publishFormattingOptions,
     IUserContext userContext,
-    ILogger<PublishPipelineService> logger) : IPublishPipelineService
+    ILogger<PublishPipelineService> logger,
+    IPublishPipelineStore pipelineStore) : IPublishPipelineService
 {
     private const int MaxPublishAttempts = 3;
 
@@ -74,7 +72,7 @@ public class PublishPipelineService(
         post.Status = post.ScheduledPublishAt.HasValue ? PostStatus.Scheduled : PostStatus.Approved;
         ApplyPostUpdate(post);
         await CancelPublishJobAsync(postId, ct);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
     }
 
     private async Task<ProcessPublishLogResponse> ExecutePublishAsync(
@@ -96,7 +94,7 @@ public class PublishPipelineService(
         post.Status = PostStatus.Publishing;
         ApplyPostUpdate(post);
         await MarkPublishJobProcessingAsync(post.Id, ct);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
 
         var mediaItems = await ResolvePublishMediaListAsync(post.Id, ct);
         var firstMedia = mediaItems.FirstOrDefault();
@@ -151,7 +149,7 @@ public class PublishPipelineService(
         ApplyPostUpdate(post);
 
         await CompletePublishJobAsync(post.Id, responseJson, ct);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
 
         await TryCommentSourceLinkAsync(post, channel, publishResult, forceReal, ct);
 
@@ -247,7 +245,7 @@ public class PublishPipelineService(
         post.GenerationError = $"[{errorCode}] {errorMessage}";
         ApplyPostUpdate(post);
         await FailPublishJobAsync(post.Id, errorCode, errorMessage, ct);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
     }
 
     /// <summary>
@@ -293,7 +291,7 @@ public class PublishPipelineService(
         ApplyLogUpdate(log);
         ApplyPostUpdate(post);
         await FailPublishJobAsync(post.Id, errorCode, errorMessage, ct);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
         return log;
     }
 
@@ -322,7 +320,7 @@ public class PublishPipelineService(
         ApplyPostUpdate(post);
 
         await RetryPublishJobAsync(post.Id, ct);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
         return log;
     }
 
@@ -345,7 +343,7 @@ public class PublishPipelineService(
         }
 
         await CancelPublishJobAsync(post.Id, ct);
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
         return log;
     }
 
@@ -361,14 +359,7 @@ public class PublishPipelineService(
         int batchSize, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
-        var posts = await context.Set<PostModel>()
-            .Where(x => !x.IsDeleted
-                && x.Status == PostStatus.Scheduled
-                && x.ScheduledPublishAt != null
-                && x.ScheduledPublishAt <= now)
-            .OrderBy(x => x.ScheduledPublishAt)
-            .Take(batchSize)
-            .ToListAsync(ct);
+        var posts = await pipelineStore.GetDueScheduledPostsAsync(now, batchSize, ct);
 
         var result = new ProcessDueScheduledResult { Picked = posts.Count };
         logger.LogInformation("Scheduler picked {Count} scheduled post(s) due for publish", posts.Count);
@@ -444,10 +435,7 @@ public class PublishPipelineService(
         foreach (var group in posts.GroupBy(p => p.SocialChannelId))
         {
             var channelId = group.Key;
-            var lastScheduled = await context.Set<PostModel>()
-                .Where(x => !x.IsDeleted && x.SocialChannelId == channelId
-                    && x.Status == PostStatus.Scheduled && x.ScheduledPublishAt != null)
-                .MaxAsync(x => (DateTime?)x.ScheduledPublishAt, ct);
+            var lastScheduled = await pipelineStore.GetLastScheduledAtAsync(channelId, ct);
             var anchor = lastScheduled.HasValue && lastScheduled.Value > now ? lastScheduled.Value : now;
 
             var ordered = group.OrderBy(p => p.ScheduledPublishAt).ToList();
@@ -475,7 +463,7 @@ public class PublishPipelineService(
                 ordered.Count, StaleScheduleThreshold.TotalHours, channelId);
         }
 
-        await context.SaveChangesAsync(ct);
+        await pipelineStore.SaveChangesAsync(ct);
     }
 
     private async Task<ProcessDueScheduledItem> ProcessScheduledPostAsync(
@@ -579,11 +567,7 @@ public class PublishPipelineService(
         if (post.Status == PostStatus.Published || !string.IsNullOrWhiteSpace(post.ExternalPostId))
             throw new ArgumentException("Bài viết đã được đăng, không thể publish lại");
 
-        var hasSuccess = await context.Set<PublishLogModel>()
-            .AnyAsync(x => !x.IsDeleted
-                && x.PostId == post.Id
-                && x.Id != currentLogId
-                && x.Status == PublishStatus.Success, ct);
+        var hasSuccess = await pipelineStore.HasSuccessfulOtherLogAsync(post.Id, currentLogId, ct);
 
         if (hasSuccess)
             throw new ArgumentException("Đã có publish log thành công cho bài viết này");

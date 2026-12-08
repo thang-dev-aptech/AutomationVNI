@@ -1,14 +1,12 @@
-using Backend.Data;
 using Backend.Modules.Post.Application;
 using Backend.Modules.Post.Enums;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Post;
 
 public class PostWorkflowService(
-    PostRepository postRepository,
-    IAppDbContext context,
+    IPostStore postRepository,
+    IPostUnitOfWork unitOfWork,
     IUserContext userContext,
     IPostGenerationJobs generationJobs,
     IPostPublishQueue publishQueue)
@@ -26,7 +24,7 @@ public class PostWorkflowService(
         post.Status = PostStatus.WaitingReview;
         post.RejectionReason = null;
         ApplyUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await unitOfWork.SaveChangesAsync(ct);
         return post;
     }
 
@@ -40,7 +38,7 @@ public class PostWorkflowService(
         post.ApprovedAt = DateTime.UtcNow;
         post.RejectionReason = null;
         ApplyUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await unitOfWork.SaveChangesAsync(ct);
         return post;
     }
 
@@ -57,7 +55,7 @@ public class PostWorkflowService(
         post.ApprovedBy = null;
         post.ApprovedAt = null;
         ApplyUpdate(post);
-        await context.SaveChangesAsync(ct);
+        await unitOfWork.SaveChangesAsync(ct);
         return post;
     }
 
@@ -85,7 +83,7 @@ public class PostWorkflowService(
         await CreatePendingPublishJobAsync(post, scheduledAt, ct);
         await CreatePendingPublishLogAsync(post, ct);
 
-        await context.SaveChangesAsync(ct);
+        await unitOfWork.SaveChangesAsync(ct);
         return post;
     }
 
@@ -100,7 +98,7 @@ public class PostWorkflowService(
         ApplyUpdate(post);
 
         await CancelPendingPublishAsync(post.Id, ct);
-        await context.SaveChangesAsync(ct);
+        await unitOfWork.SaveChangesAsync(ct);
         return post;
     }
 
@@ -119,7 +117,7 @@ public class PostWorkflowService(
         await CreatePendingPublishJobAsync(post, DateTime.UtcNow, ct);
         await CreatePendingPublishLogAsync(post, ct);
 
-        await context.SaveChangesAsync(ct);
+        await unitOfWork.SaveChangesAsync(ct);
         return post;
     }
 
@@ -263,18 +261,18 @@ public class PostWorkflowService(
     /// việc tạo bản ghi mới — bài đổi lịch xong sẽ không còn job/log nào đi kèm.
     /// </summary>
     private async Task FlushCancelledPublishAsync(CancellationToken ct)
-        => await context.SaveChangesAsync(ct);
+        => await unitOfWork.SaveChangesAsync(ct);
 
     private async Task CreatePendingPublishJobAsync(
         PostModel post, DateTime scheduledAt, CancellationToken ct)
     {
         if (await generationJobs.AddPendingPublishAsync(post.Id, post.SocialChannelId, scheduledAt, ct))
-            await context.SaveChangesAsync(ct);
+            await unitOfWork.SaveChangesAsync(ct);
     }
 
     private async Task CreatePendingPublishLogAsync(PostModel post, CancellationToken ct)
     {
         if (await publishQueue.AddPendingAsync(post.Id, post.SocialChannelId, post.ScheduledPublishAt, ct))
-            await context.SaveChangesAsync(ct);
+            await unitOfWork.SaveChangesAsync(ct);
     }
 }

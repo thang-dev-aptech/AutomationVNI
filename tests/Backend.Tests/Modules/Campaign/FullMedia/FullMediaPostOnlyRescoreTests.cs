@@ -11,6 +11,7 @@ using Backend.Modules.MediaFolder;
 using Backend.Modules.Notification;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -293,7 +294,7 @@ public sealed class FullMediaPostOnlyRescoreTests : IAsyncLifetime
         services.AddScoped(_ => new AppDbContext(_options));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<CampaignGenerationService>();
-        services.AddScoped<RecycleSourcePicker>();
+        services.AddPosts();
         services.AddPostRecycleSource();
         services.AddGoogleDriveAdapters();
         services.AddMediaFoldersForTests();

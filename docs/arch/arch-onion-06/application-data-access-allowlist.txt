@@ -5,10 +5,3 @@ Backend.Modules.GenerationJob.AiImageFolderBackfillService | Tại B, Applicatio
 Backend.Modules.GenerationJob.AiImageFolderService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
 Backend.Modules.GenerationJob.GenerationJobPipelineService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
 Backend.Modules.GenerationJob.GenerationJobRepository | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.Post.PostFromMediaService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.Post.PostRecycleService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.Post.PostRepository | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.Post.PostWorkflowService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.Post.RecycleSourcePicker | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.PublishLog.PublishLogRepository | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.
-Backend.Modules.PublishLog.PublishPipelineService | Tại B, Application còn tham chiếu trực tiếp data access; sẽ chuyển qua port trong ARCH-ONION-06.

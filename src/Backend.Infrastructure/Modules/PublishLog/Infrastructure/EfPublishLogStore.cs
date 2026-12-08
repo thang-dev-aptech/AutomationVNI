@@ -1,16 +1,59 @@
 using Backend.Data;
+using Backend.Modules.PublishLog;
+using Backend.Modules.PublishLog.Application;
 using Backend.Shared;
 using Backend.Shared.Repositories;
 using Microsoft.EntityFrameworkCore;
 
-namespace Backend.Modules.PublishLog;
+namespace Backend.Modules.PublishLog.Infrastructure;
 
-public class PublishLogRepository : GenericRepository<PublishLogModel>
+public class EfPublishLogStore : IPublishLogStore
 {
-    public PublishLogRepository(IAppDbContext context, IUserContext userContext)
-        : base(context, userContext) { }
+    private readonly AppDbContext Context;
 
-    public async Task<PagedResult<PublishLogResponse>> FilterAsync(
+    public EfPublishLogStore(AppDbContext context) => Context = context;
+
+    private IQueryable<PublishLogModel> QueryActive() => Context.Set<PublishLogModel>().Where(x => !x.IsDeleted);
+
+    public async Task<List<PublishLogModel>> GetAllAsync(CancellationToken cancellationToken = default)
+        => await QueryActive().OrderByDescending(x => x.CreatedAt).ToListAsync(cancellationToken);
+
+    public Task<PublishLogModel?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+        => QueryActive().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public Task<PublishLogModel?> FindNotDeletedAsync(Guid id, CancellationToken ct)
+        => GetByIdAsync(id, ct);
+
+    public Task<List<PublishLogModel>> ListByCreationAsync(CancellationToken ct)
+        => GetAllAsync(ct);
+
+    public Task<PagedResult<PublishLogModel>> PaginateByCreationAsync(int index, int size, CancellationToken ct)
+        => PaginatePublicAsync(null, index, size, ct);
+
+    public void Add(PublishLogModel entity) => Context.Set<PublishLogModel>().Add(entity);
+
+    public void AddRange(IEnumerable<PublishLogModel> entities) => Context.Set<PublishLogModel>().AddRange(entities);
+
+    public void CopyValues(PublishLogModel target, PublishLogModel source)
+        => Context.Entry(target).CurrentValues.SetValues(source);
+
+    public async Task SaveAsync(CancellationToken ct) => await Context.SaveChangesAsync(ct);
+
+    public Task<PagedResult<PublishLogModel>> PaginatePublicAsync(string? keyword, int index, int size, CancellationToken cancellationToken = default)
+        => PaginateAsync(QueryActive(), index, size, cancellationToken);
+
+    private async Task<PagedResult<TEntity>> PaginateAsync<TEntity>(IQueryable<TEntity> query, int index, int size, CancellationToken ct)
+        where TEntity : BaseEntity
+    {
+        var safeIndex = index < 1 ? 1 : index;
+        var safeSize = size < 1 ? 20 : size;
+        var total = await query.CountAsync(ct);
+        var items = await query.OrderByDescending(x => x.CreatedAt)
+            .Skip((safeIndex - 1) * safeSize).Take(safeSize).ToListAsync(ct);
+        return new PagedResult<TEntity> { Items = items, Total = total, Index = safeIndex, Size = safeSize };
+    }
+
+    public async Task<PagedResult<PublishLogModel>> FilterAsync(
         PublishLogFilterRequest request, CancellationToken ct = default)
     {
         var query = QueryActive();
@@ -36,9 +79,9 @@ public class PublishLogRepository : GenericRepository<PublishLogModel>
                 (x.ExternalPostId != null && x.ExternalPostId.Contains(request.Keyword)));
 
         var paged = await PaginateAsync(query, request.Index, request.Size, ct);
-        return new PagedResult<PublishLogResponse>
+        return new PagedResult<PublishLogModel>
         {
-            Items = paged.Items.Select(ToResponse).ToList(),
+            Items = paged.Items,
             Total = paged.Total,
             Index = paged.Index,
             Size = paged.Size
@@ -57,47 +100,6 @@ public class PublishLogRepository : GenericRepository<PublishLogModel>
             .Where(x => x.PostId == postId)
             .MaxAsync(x => (int?)x.AttemptNumber, ct);
         return (max ?? 0) + 1;
-    }
-
-    public async Task<PublishLogModel> CreateAsync(
-        CreatePublishLogRequest request, CancellationToken ct = default)
-    {
-        var entity = new PublishLogModel
-        {
-            PostId = request.PostId,
-            SocialChannelId = request.SocialChannelId,
-            AttemptNumber = request.AttemptNumber,
-            Status = request.Status,
-            ExternalPostId = request.ExternalPostId,
-            PublishedUrl = request.PublishedUrl,
-            RequestPayload = request.RequestPayload,
-            ResponsePayload = request.ResponsePayload,
-            ErrorCode = request.ErrorCode,
-            ErrorMessage = request.ErrorMessage,
-            PublishedAt = request.PublishedAt,
-            IdempotencyKey = request.IdempotencyKey
-        };
-
-        return await base.CreateAsync(entity, ct);
-    }
-
-    public async Task<PublishLogModel?> UpdateAsync(
-        Guid id, UpdatePublishLogRequest request, CancellationToken ct = default)
-    {
-        var entity = await GetByIdAsync(id, ct);
-        if (entity is null) return null;
-
-        if (request.Status.HasValue) entity.Status = request.Status.Value;
-        if (request.ExternalPostId is not null) entity.ExternalPostId = request.ExternalPostId;
-        if (request.PublishedUrl is not null) entity.PublishedUrl = request.PublishedUrl;
-        if (request.ErrorCode is not null) entity.ErrorCode = request.ErrorCode;
-        if (request.ErrorMessage is not null) entity.ErrorMessage = request.ErrorMessage;
-        if (request.PublishedAt.HasValue) entity.PublishedAt = request.PublishedAt;
-        if (request.ResponsePayload is not null) entity.ResponsePayload = request.ResponsePayload;
-
-        ApplyUpdateAudit(entity);
-        await Context.SaveChangesAsync(ct);
-        return entity;
     }
 
     public async Task<bool> HasPendingAsync(Guid postId, CancellationToken ct = default)
@@ -125,20 +127,4 @@ public class PublishLogRepository : GenericRepository<PublishLogModel>
             .OrderByDescending(x => x.CreatedAt)
             .FirstOrDefaultAsync(ct);
 
-    public static PublishLogResponse ToResponse(PublishLogModel e) => new()
-    {
-        Id = e.Id,
-        PostId = e.PostId,
-        SocialChannelId = e.SocialChannelId,
-        AttemptNumber = e.AttemptNumber,
-        Status = e.Status,
-        ExternalPostId = e.ExternalPostId,
-        PublishedUrl = e.PublishedUrl,
-        ErrorCode = e.ErrorCode,
-        ErrorMessage = e.ErrorMessage,
-        ResponsePayload = e.ResponsePayload,
-        PublishedAt = e.PublishedAt,
-        IdempotencyKey = e.IdempotencyKey,
-        CreatedAt = e.CreatedAt
-    };
 }

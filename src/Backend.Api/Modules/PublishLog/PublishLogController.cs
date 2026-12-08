@@ -2,6 +2,7 @@ using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Backend.Modules.PublishLog.Application;
 
 namespace Backend.Modules.PublishLog;
 

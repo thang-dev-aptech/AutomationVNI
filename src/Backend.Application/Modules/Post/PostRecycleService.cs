@@ -1,13 +1,12 @@
-using Backend.Data;
 using Backend.Modules.MediaEmbedding.Application;
 using Backend.Modules.Post.Enums;
+using Backend.Modules.Post.Application;
 using Backend.Shared.Repositories;
-using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Post;
 
 public class PostRecycleService(
-    IAppDbContext context,
+    IPostRecyclePostStore postStore,
     IUserContext userContext,
     MediaEmbeddingRepository embeddingRepo,
     RecycleSourcePicker sourcePicker,
@@ -94,7 +93,7 @@ public class PostRecycleService(
                     ApprovedAt = request.Flow == GenerationFlow.Recycle ? now : null,
                     ScheduledPublishAt = scheduledAt
                 };
-                context.Set<PostModel>().Add(newPost);
+                postStore.Add(newPost);
                 newPostIds.Add(newPost.Id);
 
                 if (request.ImageStrategy == RecycleImageStrategy.KeepOld)
@@ -104,7 +103,7 @@ public class PostRecycleService(
             }
         }
 
-        await context.SaveChangesAsync(ct);
+        await postStore.SaveChangesAsync(ct);
 
         logger.LogInformation(
             "PostRecycleService created {Count} recycle posts (flow={Flow}, batchId={BatchId}, channels={ChannelsCount})",

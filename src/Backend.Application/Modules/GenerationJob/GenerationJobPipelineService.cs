@@ -27,7 +27,7 @@ namespace Backend.Modules.GenerationJob;
 
 public class GenerationJobPipelineService(
     IAppDbContext context,
-    PostRepository postRepository,
+    Backend.Modules.Post.Application.IPostStore postRepository,
     GenerationJobRepository jobRepository,
     MediaAssetRepository mediaAssetRepository,
     IMediaAnalysisService mediaIntelligenceService,

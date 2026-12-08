@@ -129,8 +129,6 @@ Backend.Modules.Post.PostFromMediaService | Tại B, namespace chưa có segment
 Backend.Modules.Post.PostGenerationStatusResponse | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Post.PostModel | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Post.PostRecycleService | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Post.PostRepository | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.Post.PostRepository+CalendarFilterRow | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Post.PostResponse | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Post.PostTimelineResponse | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.Post.PostTypeClassifier | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
@@ -160,7 +158,6 @@ Backend.Modules.PublishLog.ProcessPublishLogResponse | Tại B, namespace chưa 
 Backend.Modules.PublishLog.PublishIdempotency | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.PublishLog.PublishLogFilterRequest | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.PublishLog.PublishLogModel | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
-Backend.Modules.PublishLog.PublishLogRepository | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.PublishLog.PublishLogResponse | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.PublishLog.PublishPipelineService | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.
 Backend.Modules.PublishLog.UpdatePublishLogRequest | Tại B, namespace chưa có segment tầng đúng với project; migration tầng được theo dõi bởi ARCH-ONION-06.

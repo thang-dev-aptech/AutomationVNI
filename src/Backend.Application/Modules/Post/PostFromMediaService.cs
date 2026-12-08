@@ -1,9 +1,8 @@
-using Backend.Data;
 using Backend.Modules.Category;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder.Application;
 using Backend.Modules.Post.Enums;
-using Microsoft.EntityFrameworkCore;
+using Backend.Modules.Post.Application;
 using Backend.Modules.MediaAsset.Application;
 
 namespace Backend.Modules.Post;
@@ -14,7 +13,7 @@ public record PostFromMediaResult(PostResponse? Post, BulkCreateResult? Batch);
 /// Tạo bài Approved từ ảnh Media đã chọn. Không gọi AI. Mọi Page nằm trong một transaction.
 /// </summary>
 public class PostFromMediaService(
-    IAppDbContext context,
+    IPostFromMediaStore postStore,
     PostRepository posts,
     PostWorkflowService workflow,
     PostMediaRepository postMedia,
@@ -43,21 +42,29 @@ public class PostFromMediaService(
 
         if (request.CategoryId is Guid categoryId)
         {
-            var categoryExists = await context.Set<CategoryModel>()
-                .AnyAsync(x => x.Id == categoryId && !x.IsDeleted, ct);
+            var categoryExists = await postStore.CategoryExistsAsync(categoryId, ct);
             if (!categoryExists)
                 throw new ArgumentException("Danh mục không tồn tại");
         }
 
-        await EnsureMediaUsableAsync(mediaIds, ct);
+        var media = await postStore.GetMediaValidationDataAsync(mediaIds, ct);
+        var mediaById = media.ToDictionary(asset => asset.Id);
+        foreach (var mediaId in mediaIds)
+        {
+            if (!mediaById.TryGetValue(mediaId, out var asset)
+                || asset.IsDeleted
+                || string.IsNullOrWhiteSpace(asset.StoragePath)
+                || !asset.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Ảnh không hợp lệ.");
+        }
+
         await mediaFolders.EnsureChannelsWritableAsync(channelIds, ct);
 
         var title = ResolveTitle(request.Title, content);
         var batchId = channelIds.Count > 1 ? Guid.NewGuid() : (Guid?)null;
         var createdIds = new List<Guid>();
 
-        await using var tx = await context.BeginTransactionAsync(ct);
-        try
+        await postStore.RunInTransactionAsync(async () =>
         {
             foreach (var channelId in channelIds)
             {
@@ -69,13 +76,7 @@ public class PostFromMediaService(
                 createdIds.Add(post.Id);
             }
 
-            await tx.CommitAsync(ct);
-        }
-        catch
-        {
-            await tx.RollbackAsync(ct);
-            throw;
-        }
+        }, ct);
 
         if (createdIds.Count == 1)
         {
@@ -89,26 +90,6 @@ public class PostFromMediaService(
             Created = createdIds.Count,
             PostIds = createdIds,
         });
-    }
-
-    private async Task EnsureMediaUsableAsync(IReadOnlyList<Guid> mediaIds, CancellationToken ct)
-    {
-        var assets = await context.Set<MediaAssetModel>()
-            .IgnoreQueryFilters()
-            .Where(x => mediaIds.Contains(x.Id))
-            .ToListAsync(ct);
-        var byId = assets.ToDictionary(x => x.Id);
-
-        foreach (var id in mediaIds)
-        {
-            if (!byId.TryGetValue(id, out var asset)
-                || asset.IsDeleted
-                || string.IsNullOrWhiteSpace(asset.StoragePath)
-                || !asset.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException("Ảnh không hợp lệ.");
-            }
-        }
     }
 
     private static string ResolveTitle(string? title, string content)
