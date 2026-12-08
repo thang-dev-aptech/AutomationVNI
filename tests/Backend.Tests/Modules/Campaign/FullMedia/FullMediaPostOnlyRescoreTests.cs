@@ -5,7 +5,7 @@ using Backend.Modules.Campaign.Infrastructure;
 using Backend.Modules.Campaign.Enums;
 using Backend.Shared.Enums;
 using Backend.Modules.Campaign.FullMedia;
-using Backend.Modules.Campaign.FullMedia.Scoring;
+using Backend.Modules.Campaign.Application.FullMedia.Scoring;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.Notification;

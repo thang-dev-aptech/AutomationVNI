@@ -69,8 +69,6 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
                     services.AddPosts();
                     services.AddGenerationJobs();
                     services.AddPublishLog(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
-                    services.AddPostGenerationJobs();
-                    services.AddPostPublishQueue();
                     services.AddSingleton<IPublishPipelineService>(publish);
                     services.AddAuthentication(BulkAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, BulkAuthHandler>(

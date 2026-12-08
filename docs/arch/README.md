@@ -53,6 +53,22 @@ Hai helper dùng chung `StoredEntityRepository<TEntity, TStore>` và `EfEntitySt
 
 Port đọc `ISocialChannelDirectory` (SocialChannel.Application, hiện thực `EfSocialChannelDirectory`) là đường duy nhất để MediaAsset/MediaFolder đọc kênh có quyền ghi và Page của thư mục, nên không phát sinh cạnh ngược MediaAsset/MediaFolder → SocialConnection. Mẫu cắt cạnh ngược: khai báo port nhỏ ở Application của module cần dữ liệu, đặt adapter EF trong Infrastructure của module sở hữu dữ liệu, và truyền DTO/projection đã materialize; use case giữ nguyên thứ tự lưu, transaction và điều kiện WHERE. Các cạnh và chu trình của bảy module đã được xóa khỏi baseline ratchet, không đưa lại mục đã loại bỏ.
 
+### Pha 06
+
+Baseline B của ARCH-ONION-06 là `4bbe8ef4569093837c0ea2ff5b71cdab5cd14219`. Pha 06 đưa Post, Campaign, GenerationJob và PublishLog theo segment tầng; NewsSite và ContentCrawl đã bị xóa theo các quyết định `89f545b7` và `3e3690ad` cùng các migration drop đã duyệt. Sáu cạnh được cắt: Post→GenerationJob, Post→Campaign, Post→PublishLog, PublishLog→GenerationJob, PublishLog→ContentCrawl và ContentCrawl→NewsSite. Các cạnh còn lại được giữ theo [thiết kế](arch-onion-06/design.md).
+
+Ratchet `iappdbcontext-baseline.txt` không còn type thuộc sáu module; allowlist data-access rỗng. Allowlist segment chỉ giữ các ngoại lệ entity/enum Core có lý do riêng. `Program.cs` giữ thứ tự đăng ký hosted services đã có. Bốn module đăng ký qua extension; `AddFullMediaPipeline` vẫn được gọi riêng tại vị trí cũ vì extension này đăng ký worker CampaignFullMedia nằm xen thứ tự với các hosted service khác. Đường ghi trước/sau và vị trí Save/transaction/CAS được ghi trong [write-paths.md](arch-onion-06/write-paths.md), đối chiếu với code tại B và implementation hiện tại.
+
+Điều phối viên chạy OpenAPI probe trên TestServer/mock trước/sau, build và focused architecture tests. Gate suite/compare cho SHA cuối:
+
+```sh
+dotnet build AutomationVNI.slnx
+dotnet test tests/Backend.Tests --no-build --logger 'trx;LogFileName=current.trx' --results-directory <dir>
+python3 tests/tools/compare-trx.py --baseline docs/arch/arch-onion-06/baseline.trx --current <dir>/current.trx --rename-map docs/arch/arch-onion-06/rename-map.txt --removed docs/arch/arch-onion-06/removed-tests.txt
+```
+
+Không dùng `--artifacts-path`; đặt TRX trong thư mục riêng dưới `/tmp` và xóa sau khi compare. Chỉ test riêng NewsSite/ContentCrawl mới được liệt kê trong [removed-tests.txt](arch-onion-06/removed-tests.txt); tên lớp test đổi namespace phải được ánh xạ trong [rename-map.txt](arch-onion-06/rename-map.txt).
+
 ## Tổ chức module
 
 Ví dụ cấu trúc namespace khi chuyển một module:

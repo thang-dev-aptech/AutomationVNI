@@ -111,8 +111,6 @@ builder.Services.AddScoped<CategoryRepository>();
 builder.Services.AddScoped<Backend.Modules.ChannelGroup.ChannelGroupImportService>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddFullMediaPipeline(builder.Configuration);
-builder.Services.AddPostGenerationJobs();
-builder.Services.AddPostPublishQueue();
 builder.Services.AddSocialChannels();
 builder.Services.AddSocialConnections();
 builder.Services.AddScoped<PageContextRepository>();

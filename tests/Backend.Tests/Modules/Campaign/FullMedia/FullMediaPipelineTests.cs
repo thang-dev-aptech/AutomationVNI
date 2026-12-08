@@ -6,7 +6,7 @@ using Backend.Modules.Campaign.Infrastructure;
 using Backend.Modules.Campaign.Enums;
 using Backend.Shared.Enums;
 using Backend.Modules.Campaign.FullMedia;
-using Backend.Modules.Campaign.FullMedia.Scoring;
+using Backend.Modules.Campaign.Application.FullMedia.Scoring;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.PageContext;
@@ -67,7 +67,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         // T1: nguồn duy nhất chứa file FitThreshold.cs phải chứa ">="
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "src", "Backend.Core", "Modules", "Campaign", "FullMedia", "FitThreshold.cs"));
+            "src", "Backend.Core", "Modules", "Campaign", "Domain", "FullMedia", "FitThreshold.cs"));
         var text = File.ReadAllText(path);
         Assert.Contains("score >= minFitScore", text);
         Assert.DoesNotContain("score > minFitScore", text);
@@ -341,7 +341,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         Assert.True(new FullMediaPipelineOptions().MaxRescores > 0);
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "FullMediaPipelineService.cs"));
+            "src", "Backend.Infrastructure", "Modules", "Campaign", "Infrastructure", "FullMedia", "FullMediaPipelineService.cs"));
         Assert.Contains("MaxRescores", File.ReadAllText(path));
     }
 
@@ -428,11 +428,11 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         var root = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var service = File.ReadAllText(Path.Combine(
-            root, "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "FullMediaPipelineService.cs"));
+            root, "src", "Backend.Infrastructure", "Modules", "Campaign", "Infrastructure", "FullMedia", "FullMediaPipelineService.cs"));
         Assert.Contains("CircuitBreakerFailures", service);
         Assert.Contains("RecordInfraFailure", service);
         var breaker = File.ReadAllText(Path.Combine(
-            root, "src", "Backend.Application", "Modules", "Campaign", "FullMedia", "FullMediaCircuitBreaker.cs"));
+            root, "src", "Backend.Application", "Modules", "Campaign", "Application", "FullMedia", "FullMediaCircuitBreaker.cs"));
         Assert.Contains("_openUntil", breaker);
     }
 
@@ -510,7 +510,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         Assert.True(opts.MaxDailyCostUsd > 0);
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "FullMediaPipelineService.cs"));
+            "src", "Backend.Infrastructure", "Modules", "Campaign", "Infrastructure", "FullMedia", "FullMediaPipelineService.cs"));
         var text = File.ReadAllText(path);
         Assert.Contains("MaxImagesPerTick", text);
         Assert.Contains("MaxImagesPerDay", text);
@@ -524,7 +524,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         // T21
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "FullMediaPipelineService.cs"));
+            "src", "Backend.Infrastructure", "Modules", "Campaign", "Infrastructure", "FullMedia", "FullMediaPipelineService.cs"));
         var text = File.ReadAllText(path);
         Assert.DoesNotContain("Task.Run", text);
         Assert.DoesNotContain("Parallel.", text);
@@ -596,7 +596,7 @@ public sealed class FullMediaPipelineTests : IAsyncLifetime
         // T17
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "FullMediaPipelineService.cs"));
+            "src", "Backend.Infrastructure", "Modules", "Campaign", "Infrastructure", "FullMedia", "FullMediaPipelineService.cs"));
         Assert.Contains("ExecuteUpdateAsync", File.ReadAllText(path));
     }
 

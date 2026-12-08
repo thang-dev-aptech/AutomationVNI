@@ -91,9 +91,7 @@ public class PostFromMediaPipelineTests : IAsyncLifetime
                     services.AddGenerationJobs();
                     services.AddPosts();
                     services.AddPublishLog(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
-                    services.AddPostGenerationJobs();
                     services.AddSingleton<IPublishFormattingOptions>(new PublishFormattingOptions());
-                    services.AddPostPublishQueue();
                     services.AddPostRecycleSource();
 
                     services.AddScoped<IMediaAnalysisService, MediaIntelligenceService>();

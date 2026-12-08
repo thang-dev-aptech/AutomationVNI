@@ -26,7 +26,7 @@ public class PageMetricsController(
     ILogger<PageMetricsController> logger) : ControllerBase
 {
     private static readonly TimeZoneInfo VnTime =
-        Backend.Modules.Post.PendingScheduleHelper.ResolveTimeZone("Asia/Ho_Chi_Minh");
+        Backend.Modules.Post.Domain.PendingScheduleHelper.ResolveTimeZone("Asia/Ho_Chi_Minh");
 
     /// <summary>Gắn hậu tố UTC cho các mốc thời gian trả ra JSON.</summary>
     private static DateTime? Utc(DateTime? value)

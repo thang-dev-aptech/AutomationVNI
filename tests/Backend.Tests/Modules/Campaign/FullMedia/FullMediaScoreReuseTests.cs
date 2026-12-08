@@ -158,7 +158,7 @@ public sealed class FullMediaScoreReuseTests
     {
         var root = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        var file = Path.Combine(root, "src", "Backend.Core", "Modules", "Campaign", "FullMedia", "FullMediaScoreReuse.cs");
+        var file = Path.Combine(root, "src", "Backend.Core", "Modules", "Campaign", "Domain", "FullMedia", "FullMediaScoreReuse.cs");
         var text = File.ReadAllText(file);
         Assert.Contains("FitThreshold.Passes", text);
         foreach (var line in text.Split('\n'))

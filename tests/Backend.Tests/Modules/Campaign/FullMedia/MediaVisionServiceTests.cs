@@ -3,7 +3,7 @@ using Backend.Modules.MediaCaption.Infrastructure;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign.FullMedia;
-using Backend.Modules.Campaign.FullMedia.Application;
+using Backend.Modules.Campaign.Application.FullMedia;
 using Backend.Modules.Campaign.Infrastructure;
 using Backend.Modules.MediaAsset;
 using Backend.Shared.Storage;

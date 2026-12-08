@@ -9,6 +9,7 @@ public static class PublishLogRegistration
 {
     public static IServiceCollection AddPublishLog(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddPostPublishQueue();
         services.AddScoped<EfPublishLogStore>();
         services.AddScoped<IPublishLogStore>(sp => sp.GetRequiredService<EfPublishLogStore>());
         services.AddScoped<PublishLogRepository>();

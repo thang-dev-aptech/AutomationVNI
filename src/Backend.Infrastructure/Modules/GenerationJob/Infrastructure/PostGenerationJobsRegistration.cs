@@ -12,7 +12,8 @@ public static class PostGenerationJobsRegistration
             .AddScoped<IPublishGenerationJobStore, PublishGenerationJobAdapter>();
 
     public static IServiceCollection AddGenerationJobs(this IServiceCollection services)
-        => services.AddScoped<IGenerationJobStore, EfGenerationJobStore>()
+        => services.AddPostGenerationJobs()
+            .AddScoped<IGenerationJobStore, EfGenerationJobStore>()
             .AddScoped<IAiImageFolderBackfillStore, EfAiImageFolderBackfillStore>()
             .AddScoped<GenerationJobRepository>()
             .AddScoped<GenerationJobPipelineService>()
