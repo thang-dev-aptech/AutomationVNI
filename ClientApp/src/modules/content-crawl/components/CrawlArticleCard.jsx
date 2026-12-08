@@ -18,7 +18,6 @@ function scoreClass(score) {
 export default function CrawlArticleCard({
   article,
   canApprove,
-  canPublishToWebsite = true,
   onApprove,
   onReject,
   onNotDuplicate,
@@ -97,9 +96,9 @@ export default function CrawlArticleCard({
       )}
 
       <div className="crawl-actions">
-        {canApprove && canPublishToWebsite && (isPending || isDuplicate) && (
+        {canApprove && (isPending || isDuplicate) && (
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => onApprove(article)}>
-            Duyệt & đưa lên web
+            Duyệt & tạo bài
           </button>
         )}
         {canApprove && isDuplicate && (

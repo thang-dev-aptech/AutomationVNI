@@ -173,9 +173,6 @@ public class ApproveCrawledArticleResult
     public List<DateTime> ScheduledTimesUtc { get; set; } = [];
     public string Message { get; set; } = string.Empty;
 
-    /// <summary>CỬA 1: đường dẫn bài trên tintuc.vni.edu.vn. Null nghĩa là chưa lên web được.</summary>
-    public string? NewsUrl { get; set; }
-    public Guid? NewsArticleId { get; set; }
 }
 
 public class RejectCrawledArticleRequest
@@ -236,20 +233,4 @@ public class CrawlInboxSummaryResponse
     /// </summary>
     public List<string> CrawlScheduleTimes { get; set; } = [];
 
-    /// <summary>
-    /// Bấm Duyệt nghĩa là gì: true = đưa lên website (fanpage là bước riêng sau đó),
-    /// false = fan-out post rồi đăng fanpage ngay như luồng cũ.
-    ///
-    /// Giao diện PHẢI đọc cờ này. Cờ ContentCrawl:TwoGateFlow sinh ra để lùi về luồng cũ khi
-    /// khâu sinh bài web trục trặc; lùi được ở backend mà ô duyệt vẫn hỏi chọn page thì cú lùi
-    /// đó nửa vời — và ngược lại, bật cờ mà ô duyệt vẫn bắt chọn page rồi vứt đi là đánh lừa
-    /// người duyệt: họ chọn 3 page, bấm xong tưởng đã hẹn đăng, thực ra chưa page nào biết.
-    /// </summary>
-    public bool TwoGateFlow { get; set; }
-
-    /// <summary>
-    /// false = đăng lên trang tin tức đang tắt (ContentCrawl:WebsitePublishEnabled). Giao diện ẩn
-    /// nút "Duyệt & đưa lên web" và "Quét tồn đọng" — bấm vào chỉ nhận lỗi 400.
-    /// </summary>
-    public bool WebsitePublishEnabled { get; set; } = true;
 }

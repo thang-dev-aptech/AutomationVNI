@@ -40,7 +40,7 @@ function Bar({ value, max }) {
 
 export default function CustomerOverview({ data, days, onChangeDays, onSync, syncing }) {
   const {
-    followers, engagement, posts, todo, news, pages = [], topPosts = [], upcoming = [],
+    followers, engagement, posts, todo, pages = [], topPosts = [], upcoming = [],
     sync, unavailable = [], series = [], followerSeries = [], bucketDays = 1,
   } = data
   const maxEngagement = pages.reduce((m, p) => Math.max(m, p.engagement || 0), 0)
@@ -270,23 +270,6 @@ export default function CustomerOverview({ data, days, onChangeDays, onSync, syn
             )}
           </section>
 
-          <section className="card cust-panel">
-            <header className="cust-panel-head">
-              <h2>Trang tin</h2>
-              <p>Bài viết tự động lên website</p>
-            </header>
-            <div className="news-figs">
-              <div>
-                <span className="news-num">{num(news.published)}</span>
-                <span className="news-lbl">bài đang trên web</span>
-              </div>
-              <div>
-                <span className="news-num">{num(news.inWindow)}</span>
-                <span className="news-lbl">đăng trong {days} ngày</span>
-              </div>
-            </div>
-            <Link to="/news-site" className="news-link">Mở trang tin →</Link>
-          </section>
         </div>
       </div>
 

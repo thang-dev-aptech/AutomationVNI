@@ -7,7 +7,7 @@ namespace Backend.Modules.ContentCrawl;
 /// try/catch loại OperationCanceledException BÊN TRONG vòng lặp để một lần lỗi không giết
 /// cả worker, và chặn sàn cho khoảng nghỉ.
 ///
-/// Mỗi tick làm 3 việc, cố ý gộp vào một worker thay vì đẻ thêm hai BackgroundService nữa
+/// Mỗi tick làm hai việc, cố ý gộp vào một worker thay vì đẻ thêm BackgroundService nữa
 /// (đã có sẵn 5 cái rồi).
 /// </summary>
 public class ContentCrawlWorker(
@@ -80,9 +80,6 @@ public class ContentCrawlWorker(
 
         await FetchDueSourcesAsync(settings, ct);
         await ProcessArticlesAsync(ct);
-        // Đăng web tắt: vẫn cào + chấm điểm, chỉ không viết bài đang xếp hàng (giữ nguyên hàng đợi).
-        if (settings.WebsitePublishEnabled)
-            await ComposeQueuedArticlesAsync(ct);
     }
 
     /// <summary>
@@ -131,44 +128,6 @@ public class ContentCrawlWorker(
         var pipeline = scope.ServiceProvider.GetRequiredService<ContentCrawlPipelineService>();
         var processed = await pipeline.ProcessPendingAsync(ct);
         if (processed > 0) logger.LogInformation("Đã xử lý {Count} tin (chấm trùng + xào nháp)", processed);
-    }
-
-    /// <summary>
-    /// Viết những bài đang xếp hàng ở CỬA 1.
-    ///
-    /// TUẦN TỰ, MỘT scope mỗi bài. Không chạy song song vì mỗi bài là một lượt gọi AI 38 giây;
-    /// bắn năm lượt cùng lúc là ăn giới hạn tốc độ của nhà cung cấp, và cả năm cùng hỏng thay
-    /// vì hỏng một.
-    ///
-    /// Mỗi nhịp làm tối đa 3 bài để một hàng đợi dài không chặn hai việc kia của worker.
-    /// </summary>
-    protected virtual async Task ComposeQueuedArticlesAsync(CancellationToken ct)
-    {
-        List<Guid> queued;
-        using (var scope = scopeFactory.CreateScope())
-        {
-            var publisher = scope.ServiceProvider
-                .GetRequiredService<Backend.Modules.NewsSite.NewsPublisher>();
-            queued = (await publisher.GetQueuedAsync(3, ct)).Select(x => x.Id).ToList();
-        }
-        if (queued.Count == 0) return;
-
-        logger.LogInformation("Có {N} bài đang chờ viết", queued.Count);
-
-        foreach (var newsId in queued)
-        {
-            if (ct.IsCancellationRequested) return;
-            try
-            {
-                using var scope = scopeFactory.CreateScope();
-                var pipeline = scope.ServiceProvider.GetRequiredService<ContentCrawlPipelineService>();
-                await pipeline.ComposeQueuedAsync(newsId, ct);
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                logger.LogError(ex, "Viết bài {Id} lỗi", newsId);
-            }
-        }
     }
 
 }

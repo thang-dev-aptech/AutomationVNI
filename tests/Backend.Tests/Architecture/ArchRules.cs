@@ -13,7 +13,7 @@ namespace Backend.Tests.Architecture;
 public static class ArchRules
 {
     public static readonly string[] ControllerDbContextExceptions =
-        ["Dashboard", "NewsSite", "PageMetrics"];
+        ["Dashboard", "PageMetrics"];
 
     public readonly record struct ModulePair(string From, string To)
     {

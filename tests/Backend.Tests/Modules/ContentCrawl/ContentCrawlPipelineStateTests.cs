@@ -41,7 +41,6 @@ public class ContentCrawlPipelineStateTests
 
         Assert.Equal(0, worker.FetchCalls);
         Assert.Equal(0, worker.ProcessCalls);
-        Assert.Equal(0, worker.ComposeCalls);
         Assert.Single(logger.Messages, x => x.Contains("đã dừng", StringComparison.Ordinal));
 
         await fixture.SetEnabledAsync(true, "admin");
@@ -50,7 +49,6 @@ public class ContentCrawlPipelineStateTests
 
         Assert.Equal(2, worker.FetchCalls);
         Assert.Equal(2, worker.ProcessCalls);
-        Assert.Equal(2, worker.ComposeCalls);
         Assert.Single(logger.Messages, x => x.Contains("đã bật", StringComparison.Ordinal));
     }
 
@@ -225,7 +223,6 @@ public class ContentCrawlPipelineStateTests
     {
         public int FetchCalls { get; private set; }
         public int ProcessCalls { get; private set; }
-        public int ComposeCalls { get; private set; }
 
         public Task RunSingleTickAsync() =>
             RunTickAsync(new ContentCrawlOptions(), CancellationToken.None);
@@ -242,11 +239,6 @@ public class ContentCrawlPipelineStateTests
             return Task.CompletedTask;
         }
 
-        protected override Task ComposeQueuedArticlesAsync(CancellationToken ct)
-        {
-            ComposeCalls++;
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class StubUserContext : IUserContext

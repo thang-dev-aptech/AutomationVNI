@@ -179,7 +179,8 @@ internal static class SqliteToPostgresCopier
     {
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql(transaction.Connection!).Options);
-        var baseline = db.Database.GetMigrations().Single();
+        var baseline = db.Database.GetMigrations()
+            .Single(id => id.EndsWith("_PostgresBaseline", StringComparison.Ordinal));
         if (hasHistoryTable)
         {
             await using var command = TargetCommand(transaction,

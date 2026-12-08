@@ -13,7 +13,6 @@ public sealed class ArchOnion06LayerTests
         "Backend.Modules.Campaign",
         "Backend.Modules.GenerationJob",
         "Backend.Modules.ContentCrawl",
-        "Backend.Modules.NewsSite",
     ];
 
     [Fact]

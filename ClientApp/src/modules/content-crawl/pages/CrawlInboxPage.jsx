@@ -51,17 +51,10 @@ export default function CrawlInboxPage() {
   const sweep = useSweepAutoApprove()
 
   const busy = approve.isPending || reject.isPending || notDuplicate.isPending || rededup.isPending
-  // NEWS-PUBLISH-OFF-01: backend tắt đăng web (ContentCrawl:WebsitePublishEnabled=false) thì bấm
-  // Duyệt / Quét tồn đọng chỉ nhận lỗi 400 — ẩn hẳn. Chỉ chặn khi Duyệt đúng là "đưa lên web"
-  // (TwoGateFlow); luồng cũ đăng thẳng fanpage không đụng tới trang tin tức.
-  const websitePublishOff = summary?.websitePublishEnabled === false && summary?.twoGateFlow !== false
-
   const handleApprove = async (payload) => {
     try {
       const result = await approve.mutateAsync({ id: approving.id, payload })
-      // Kèm link web để bấm kiểm ngay. Thiếu link thì người duyệt phải tự đoán bài nằm ở đâu,
-      // mà "đã lên web" không kiểm được thì cũng như chưa biết có lên thật hay không.
-      toast.success(result.newsUrl ? `${result.message}\n${result.newsUrl}` : result.message)
+      toast.success(result.message)
       setApproving(null)
     } catch (e) { toast.error(getErrorMessage(e)) }
   }
@@ -91,8 +84,8 @@ export default function CrawlInboxPage() {
 
   const handleSweepAutoApprove = async () => {
     if (!window.confirm(
-      'Quét toàn bộ tin "chờ duyệt" đạt điểm ≥ ngưỡng tự duyệt và đưa hàng loạt lên web?\n\n'
-      + 'Dùng cho tin cào TRƯỚC lúc bật tính năng tự duyệt — không đăng fanpage, chỉ lên web.'
+      'Quét toàn bộ tin "chờ duyệt" đạt điểm ≥ ngưỡng tự duyệt và tạo bài theo page mặc định?\n\n'
+      + 'Dùng cho tin cào TRƯỚC lúc bật tính năng tự duyệt.'
     )) return
     try {
       const result = await sweep.mutateAsync()
@@ -145,13 +138,13 @@ export default function CrawlInboxPage() {
                     : 'Đang dừng · Bật lại toàn bộ chức năng tin tức')}
               </button>
             )}
-            {canManageCrawlSources && !websitePublishOff && (
+            {canManageCrawlSources && (
               <button
                 type="button"
                 className="btn btn-ghost"
                 onClick={handleSweepAutoApprove}
                 disabled={sweep.isPending}
-                title="Tự duyệt lên web các tin chờ duyệt đạt điểm ≥ ngưỡng, cào từ trước lúc bật tính năng tự duyệt"
+                title="Tự duyệt các tin chờ duyệt đạt điểm ≥ ngưỡng, cào từ trước lúc bật tính năng tự duyệt"
               >
                 {sweep.isPending ? 'Đang quét…' : 'Quét tồn đọng'}
               </button>
@@ -162,12 +155,6 @@ export default function CrawlInboxPage() {
           </>
         )}
       />
-
-      {websitePublishOff && (
-        <div className="crawl-note crawl-note-muted" role="status">
-          Đăng lên trang tin tức đang tắt — tin vẫn được cào và chấm điểm, nhưng không đưa lên web.
-        </div>
-      )}
 
       <div className="crawl-tabs">
         {STATUS_TABS.map((t) => {
@@ -205,7 +192,6 @@ export default function CrawlInboxPage() {
             key={article.id}
             article={article}
             canApprove={canApproveCrawl}
-            canPublishToWebsite={!websitePublishOff}
             busy={busy}
             onApprove={setApproving}
             onReject={handleReject}
@@ -231,7 +217,6 @@ export default function CrawlInboxPage() {
         onClose={() => setApproving(null)}
         onSubmit={handleApprove}
         submitting={approve.isPending}
-        twoGateFlow={summary?.twoGateFlow}
       />
       <CrawlSourceModal
         open={sourcesOpen}

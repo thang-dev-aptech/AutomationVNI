@@ -109,31 +109,6 @@ public class ContentCrawlOptions
     public string DefaultObjective { get; set; } = "Chia sẻ tin giáo dục mới tới phụ huynh và học sinh";
 
     /// <summary>Cho AI đọc và chấm điểm tin trước khi đưa vào hàng chờ duyệt.</summary>
-    /// <summary>
-    /// Luồng HAI CỬA: duyệt tin = đưa lên website (CỬA 1), đăng fanpage là bước riêng (CỬA 2).
-    ///
-    /// Tắt thì ApproveAsync chạy y như cũ — fan-out post rồi đăng thẳng Facebook. Cờ này bắt
-    /// buộc phải có vì ApproveAsync là đường mà CẢ web lẫn Telegram đều đi: một lỗi ở bước
-    /// viết bài web mà không có đường lui sẽ chặn toàn bộ việc duyệt tin, kể cả lệnh /dang
-    /// trên điện thoại.
-    /// </summary>
-    public bool TwoGateFlow { get; set; } = true;
-
-    /// <summary>
-    /// Cho phép đưa tin đã cào LÊN TRANG TIN TỨC (CỬA 1). Tắt thì mọi đường lên web đều bị chặn —
-    /// tự duyệt theo điểm, quét tồn đọng, nút Duyệt, /dang trên Telegram, NewsSite/compose và
-    /// worker viết bài đang xếp hàng — còn cào tin, chấm trùng, chấm điểm, Bỏ tin và đăng fanpage
-    /// từ bài web ĐÃ CÓ vẫn chạy (NEWS-PUBLISH-OFF-01).
-    ///
-    /// Mặc định true để thiếu key thì giữ hành vi cũ; appsettings.json đặt false. Hàng đợi bài
-    /// đang viết không bị xoá — bật lại thì worker viết tiếp.
-    /// </summary>
-    public bool WebsitePublishEnabled { get; set; } = true;
-
-    /// <summary>Câu báo chung khi đăng web đang tắt — web, Telegram và log dùng cùng một câu.</summary>
-    public const string WebsitePublishDisabledMessage =
-        "Đăng lên trang tin tức đang tắt — tin vẫn được cào và chấm điểm, nhưng không đưa lên web.";
-
     public bool ScreenEnabled { get; set; } = true;
     /// <summary>
     /// Dưới mức này thì đánh Filtered, không đưa cho người duyệt.
@@ -145,12 +120,11 @@ public class ContentCrawlOptions
     public int ScreenTimeoutSeconds { get; set; } = 120;
 
     /// <summary>
-    /// 0 = tắt (mặc định). Đặt &gt;0 (vd 80) thì tin chấm ĐẠT mức này tự động duyệt lên web
-    /// (CỬA 1) — KHÔNG qua người duyệt, KHÔNG đăng fanpage (CỬA 2 vẫn luôn cần tay bấm, kể cả
-    /// khi bài đã tự lên web qua ngưỡng này).
+    /// 0 = tắt (mặc định). Đặt &gt;0 (vd 80) thì tin chấm ĐẠT mức này tự động duyệt sang Post
+    /// và chạy luồng fanpage hiện có.
     ///
     /// Nên giữ 0 vài tuần đầu (cùng tinh thần AutoScheduleOnApprove) để soi chất lượng điểm số
-    /// AI trước khi thả tự động — chấm điểm sai một tin xấu vẫn tự lên web thì không ai chặn kịp.
+    /// AI trước khi thả tự động — chấm điểm sai một tin xấu vẫn được duyệt tự động.
     /// Phải LỚN HƠN MinQualityScore, không thì tin vừa đủ 60 điểm (rất mỏng) đã tự đăng.
     /// </summary>
     public int AutoApproveMinScore { get; set; }

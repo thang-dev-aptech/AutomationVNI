@@ -41,10 +41,7 @@ public static class ModuleCycleRules
         return cycles.OrderBy(cycle => cycle, StringComparer.Ordinal).ToArray();
     }
 
-    public static IReadOnlyList<string> Baseline { get; } = Array.AsReadOnly(new[]
-    {
-        "ContentCrawl→NewsSite→ContentCrawl",
-    });
+    public static IReadOnlyList<string> Baseline { get; } = Array.AsReadOnly(Array.Empty<string>());
 
     public static CycleDiff Compare(IEnumerable<string> actual, IEnumerable<string> baseline)
     {

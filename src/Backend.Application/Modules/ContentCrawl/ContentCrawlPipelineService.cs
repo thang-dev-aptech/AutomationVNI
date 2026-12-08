@@ -31,13 +31,9 @@ public class ContentCrawlPipelineService(
     IHttpArticleFetcher httpFetcher,
     IFeedSourceFetcher feedFetcher,
     CrawlScreenService screenService,
-    Backend.Modules.NewsSite.NewsPublisher newsPublisher,
-    Backend.Modules.NewsSite.NewsSiteRepository newsRepository,
     Backend.Modules.Notification.NotificationService notifications,
-    Backend.Shared.Notification.ITelegramClient telegram,
     IUserContext userContext,
     IOptions<ContentCrawlOptions> options,
-    IOptions<Backend.Modules.NewsSite.NewsSiteOptions> newsOptions,
     ILogger<ContentCrawlPipelineService> logger)
 {
     // ── Cào một nguồn ───────────────────────────────────────────────────────
@@ -428,11 +424,10 @@ public class ContentCrawlPipelineService(
                 if (article.Status == CrawledArticleStatus.Pending)
                     await repository.EnsureShortCodesAsync(ct);
 
-                // Tự duyệt lên web (CỬA 1) cho tin điểm cao — xem AutoApproveMinScore. Đặt SAU
+                // Tự duyệt sang Post/fanpage cho tin điểm cao — xem AutoApproveMinScore. Đặt SAU
                 // bước chống trùng sự việc ở trên: tin vừa bị đánh Duplicate thì Status không
                 // còn Pending nữa, tự động bỏ qua đúng ý, không cần điều kiện lặp lại ở đây.
                 if (article.Status == CrawledArticleStatus.Pending
-                    && opt.WebsitePublishEnabled
                     && opt.AutoApproveMinScore > 0
                     && article.QualityScore >= opt.AutoApproveMinScore)
                 {
@@ -442,7 +437,7 @@ public class ContentCrawlPipelineService(
                             article.Id, new ApproveCrawledArticleRequest(), ct,
                             actorOverride: $"Tự động (điểm {article.QualityScore} ≥ {opt.AutoApproveMinScore})");
                         logger.LogInformation(
-                            "Tự duyệt tin {Id} lên web — điểm {Score} ≥ ngưỡng {Min}",
+                            "Tự duyệt tin {Id} — điểm {Score} ≥ ngưỡng {Min}",
                             article.Id, article.QualityScore, opt.AutoApproveMinScore);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -471,20 +466,14 @@ public class ContentCrawlPipelineService(
     /// TRƯỚC lúc tính năng tự duyệt được bật, vì ProcessPendingAsync chỉ chấm tin MỚI cào về tại
     /// đúng thời điểm nó vào Pending, không quét ngược lại tin cũ sẵn có trong hàng chờ.
     ///
-    /// Chỉ CỬA 1 (lên web) — ApproveAsync tự rẽ theo TwoGateFlow, nhưng chặn cứng ở đây để một
-    /// thao tác quét hàng loạt không bao giờ vô tình fan-out sang Facebook nếu ai đó tắt
-    /// TwoGateFlow sau này. Từng bài lỗi không cắt ngang cả lượt quét — tin đó ở nguyên Pending,
+    /// Từng bài lỗi không cắt ngang cả lượt quét — tin đó ở nguyên Pending,
     /// người duyệt tay vẫn xử lý được bình thường.
     /// </summary>
     public async Task<SweepAutoApproveResult> SweepAutoApproveBacklogAsync(CancellationToken ct = default)
     {
         var opt = options.Value;
-        if (!opt.WebsitePublishEnabled)
-            throw new ArgumentException(ContentCrawlOptions.WebsitePublishDisabledMessage);
         if (opt.AutoApproveMinScore <= 0)
             throw new ArgumentException("Tính năng tự duyệt đang tắt (AutoApproveMinScore = 0) — không có ngưỡng để quét");
-        if (!opt.TwoGateFlow)
-            throw new ArgumentException("Chỉ quét được khi đang bật TwoGateFlow (Cửa 1) — an toàn không đăng thẳng Facebook");
 
         var backlog = await repository.GetPendingAboveScoreAsync(opt.AutoApproveMinScore, ct);
         var result = new SweepAutoApproveResult { Total = backlog.Count };
@@ -508,7 +497,7 @@ public class ContentCrawlPipelineService(
         }
 
         logger.LogInformation(
-            "Quét tồn đọng tự duyệt: {Approved}/{Total} tin lên hàng đợi viết bài (ngưỡng {Min})",
+            "Quét tồn đọng tự duyệt: {Approved}/{Total} tin (ngưỡng {Min})",
             result.Approved, result.Total, opt.AutoApproveMinScore);
         return result;
     }
@@ -702,19 +691,6 @@ public class ContentCrawlPipelineService(
 
         var source = await repository.GetSourceAsync(article.CrawlSourceId, ct);
 
-        // ── CỬA 1: duyệt tin = đưa lên website, KHÔNG tạo post nào ────────────
-        // Phải tách đôi thì bước đăng fanpage mới có link của mình để dán. Gộp một bước như
-        // trước thì lúc đăng Facebook chưa tồn tại URL nào trên tintuc.vni.edu.vn để trỏ về,
-        // nên bình luận buộc phải dùng link báo gốc.
-        if (options.Value.TwoGateFlow)
-        {
-            // Chặn TRƯỚC khi đụng trạng thái: PublishToWebsiteAsync ghi Approved ngay đầu hàm,
-            // chặn muộn hơn là để lại tin "đã duyệt" mà không có bài nào (NEWS-PUBLISH-OFF-01).
-            if (!options.Value.WebsitePublishEnabled)
-                throw new ArgumentException(ContentCrawlOptions.WebsitePublishDisabledMessage);
-            return await PublishToWebsiteAsync(article, source, actorOverride, ct);
-        }
-
         var channelIds = request.ChannelIds is { Count: > 0 }
             ? request.ChannelIds
             : ContentCrawlRepository.DeserializeGuidList(source?.DefaultChannelIds);
@@ -789,50 +765,6 @@ public class ContentCrawlPipelineService(
             Message = autoSchedule
                 ? $"Đã tạo {bulk.Created} bài và rải lịch theo khung giờ vàng"
                 : $"Đã tạo {bulk.Created} bài, chờ sinh nội dung rồi lên lịch thủ công",
-        };
-    }
-
-    /// <summary>
-    /// CỬA 1 — đưa tin lên website. Không đụng tới Post hay Facebook.
-    ///
-    /// Trả về ApproveCrawledArticleResult để mọi nơi gọi (web, Telegram) không phải đổi kiểu.
-    /// BatchId để rỗng và Created = 0 chính là tín hiệu "chưa có bài fanpage nào" — nơi gọi
-    /// dựa vào đó để nói đúng với người dùng rằng bài mới lên web.
-    /// </summary>
-    private async Task<ApproveCrawledArticleResult> PublishToWebsiteAsync(
-        CrawledArticleModel article, CrawlSourceModel? source, string? actorOverride, CancellationToken ct)
-    {
-        // Dẫn nguồn là điều kiện xuất bản, không phải tuỳ chọn.
-        if (string.IsNullOrWhiteSpace(article.SourceUrl))
-            throw new ArgumentException("Tin không có link nguồn — không đưa lên web được");
-
-        article.Status = CrawledArticleStatus.Approved;
-        article.ReviewedBy = actorOverride ?? userContext.GetCurrentUserName();
-        article.ReviewedAt = DateTime.UtcNow;
-        article.UpdatedAt = DateTime.UtcNow;
-        await UpsertArticleFingerprintAsync(article, ct);
-        await context.SaveChangesAsync(ct);
-
-        // XẾP HÀNG chứ không viết ngay.
-        //
-        // Đo thật: viết một bài mất 38 giây, trong đó 37,5 giây là một lượt gọi AI. Chạy đồng
-        // bộ trong request thì người duyệt ngồi nhìn vòng xoay 38 giây MỖI BÀI — 18 tin đang
-        // chờ là 11 phút. Và request dài như vậy sẽ đứt khi ra sau nginx với timeout mặc định
-        // 60 giây, để lại bài viết dở dang mà giao diện báo lỗi mạng.
-        //
-        // ContentCrawlWorker nhặt lên viết ở nền rồi tự bắn thông báo khi xong.
-        var news = await newsPublisher.QueueAsync(article, ct);
-
-        logger.LogInformation("CỬA 1 — tin {Id} đã vào hàng đợi viết bài", article.Id);
-
-        return new ApproveCrawledArticleResult
-        {
-            ArticleId = article.Id,
-            BatchId = Guid.Empty,
-            Created = 0,
-            Message = "Đã duyệt — AI đang viết bài, khoảng 40 giây nữa lên web. Chưa đăng fanpage.",
-            NewsUrl = null,
-            NewsArticleId = news.Id,
         };
     }
 
@@ -927,108 +859,6 @@ public class ContentCrawlPipelineService(
     }
 
     // ── Vân tay ─────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Viết một bài đang xếp hàng. Worker gọi ở nền, KHÔNG nằm trong request nào.
-    ///
-    /// Thông báo bắn từ đây chứ không từ lúc bấm Duyệt: lúc bấm chưa biết bài có lên được hay
-    /// không — có thể bị bộ soi dữ kiện hoặc chống trùng chặn. Báo "đã lên web" ngay lúc bấm
-    /// là nói sai với người duyệt.
-    /// </summary>
-    public async Task ComposeQueuedAsync(Guid newsArticleId, CancellationToken ct = default)
-    {
-        // Đăng web tắt ⇒ để nguyên bài trong hàng đợi (không đánh Failed), bật lại là viết tiếp.
-        if (!options.Value.WebsitePublishEnabled) return;
-
-        var news = await newsRepository.GetAsync(newsArticleId, ct);
-        // Nhận cả Failed vì worker cố tình đưa bài hỏng quay lại thử. Chốt số lần nằm ở
-        // ComposeAttemptCount trong PublishAsync, không cần chặn thêm ở đây.
-        if (news is null
-            || (news.Status != Backend.Modules.NewsSite.NewsArticleStatus.Composing
-                && news.Status != Backend.Modules.NewsSite.NewsArticleStatus.Failed))
-            return;
-
-        var crawled = news.CrawledArticleId is Guid cid
-            ? await context.Set<CrawledArticleModel>().FirstOrDefaultAsync(x => x.Id == cid, ct)
-            : null;
-
-        if (crawled is null)
-        {
-            news.Status = Backend.Modules.NewsSite.NewsArticleStatus.Failed;
-            news.ErrorMessage = "Không còn tin gốc để viết";
-            await newsRepository.SaveAsync(news, ct);
-            return;
-        }
-
-        var result = await newsPublisher.PublishAsync(crawled, ct);
-        var url = result is null ? null : newsRepository.PublicUrlOf(result.Slug);
-
-        // Đọc lại để lấy ErrorMessage mà PublishAsync vừa ghi — biến news ở đây là bản cũ.
-        var final = await newsRepository.GetAsync(newsArticleId, ct);
-
-        // Chỉ báo khi LÊN ĐƯỢC, hoặc khi hỏng lần cuối. Báo mỗi lượt thử hỏng là ba thông
-        // báo cho một tin, mà hai cái đầu chưa phải kết luận.
-        var lastTry = final is not null
-            && final.ComposeAttemptCount >= newsOptions.Value.MaxComposeAttempts;
-        if (result is null && !lastTry && final?.DuplicateOfNewsId is null) return;
-
-        await notifications.AddAsync(
-            Backend.Modules.Notification.NotificationKind.ArticleApproved,
-            Backend.Modules.Notification.NotificationSource.Web,
-            crawled.ReviewedBy ?? "Hệ thống",
-            result is null
-                ? $"Chưa lên web được: {Truncate(crawled.Title, 110)}"
-                : $"Đã lên web: {Truncate(result.Title, 110)}",
-            result is null ? final?.ErrorMessage : url,
-            result is null ? "/crawl" : "/news-site",
-            crawled.Id, ct);
-
-        logger.LogInformation("CỬA 1 — tin {Id} {Result}",
-            crawled.Id, result is null ? $"chưa lên web: {final?.ErrorMessage}" : $"đã lên {url}");
-
-        await ReportToTelegramAsync(crawled, result, final, url, ct);
-    }
-
-    /// <summary>
-    /// Sửa TẠI CHỖ tin nhắn Telegram đã hứa "xong sẽ báo lại".
-    ///
-    /// Trước đây chỉ luồng fanpage mới báo kết quả về Telegram (CrawlAutoPublishService). Lệnh
-    /// /dang hứa "xong sẽ báo lại ngay tại tin nhắn này" rồi im lặng mãi mãi — sếp phải tự mở
-    /// giao diện xem, mà lý do dùng bot chính là để khỏi phải mở giao diện.
-    ///
-    /// Sửa tại chỗ chứ không gửi tin mới: một tin duyệt là MỘT tin nhắn, đi từ "đang viết" sang
-    /// kết quả. Gửi thêm thì 20 tin duyệt là 40 tin nhắn.
-    /// </summary>
-    private async Task ReportToTelegramAsync(
-        CrawledArticleModel crawled,
-        Backend.Modules.NewsSite.NewsArticleModel? result,
-        Backend.Modules.NewsSite.NewsArticleModel? final,
-        string? url,
-        CancellationToken ct)
-    {
-        if (crawled.TelegramChatId is not long chatId || crawled.TelegramMessageId is not int messageId)
-            return;
-
-        var text = result is not null
-            ? $"✅ <b>Đã lên web</b>\n{TgEsc(result.Title)}\n\n"
-              + (url is null ? "" : $"{TgEsc(url)}\n\n")
-              + $"<i>Chưa đăng fanpage.</i> Gõ <code>/fb {crawled.ShortCode}</code> để đăng."
-            : $"⚠️ <b>Chưa lên web được</b>\n{TgEsc(crawled.Title)}\n\n"
-              + $"{TgEsc(final?.ErrorMessage ?? "chưa rõ lý do")}";
-
-        try
-        {
-            // Gỡ hết nút: tin nhắn này đã đi hết vòng đời, để nút lại là mời bấm nhầm lần nữa.
-            await telegram.EditMessageAsync(chatId, messageId, text, null, ct);
-        }
-        catch (Exception ex)
-        {
-            // Telegram hỏng KHÔNG được làm hỏng lượt viết bài — bài đã lên web rồi.
-            logger.LogWarning(ex, "Không báo được kết quả về Telegram cho tin {Id}", crawled.Id);
-        }
-    }
-
-    private static string TgEsc(string? s) => System.Net.WebUtility.HtmlEncode(s ?? "");
 
     private async Task UpsertArticleFingerprintAsync(CrawledArticleModel article, CancellationToken ct)
     {

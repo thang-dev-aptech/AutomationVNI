@@ -1,6 +1,5 @@
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
-using Backend.Modules.NewsSite;
 using Backend.Shared.Ai;
 using Backend.Shared.Startup;
 using Backend.Tests.Infrastructure;
@@ -66,7 +65,6 @@ public sealed class StartupHealthCheckTests
             services.GetRequiredService<IServiceScopeFactory>(),
             new AvailableAi(),
             Options.Create(new ContentCrawlOptions()),
-            Options.Create(new NewsSiteOptions { Enabled = false }),
             env,
             logger);
         await check.CheckAsync(CancellationToken.None);

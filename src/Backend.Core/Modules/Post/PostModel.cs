@@ -37,9 +37,9 @@ public class PostModel : BaseEntity
     public DateTime? CampaignSlotAt { get; set; }
 
     /// <summary>
-    /// Id NewsArticle nguồn nếu bài này được tạo từ CỬA 2 (NewsFanpageService — đăng tin đã lên
-    /// web sang fanpage). Null với mọi bài tạo theo cách khác. No FK — dùng để chặn đăng trùng
-    /// cùng 1 tin lên cùng 1 page nhiều lần (xem NewsFanpageService.PublishAsync).
+    /// Id NewsArticle nguồn của bài tạo từ trang tin tức cũ (CỬA 2, NewsFanpageService). Trang tin
+    /// đã bỏ (decision 89f545b7, bảng NewsArticles bị drop); cột giữ lại cho dữ liệu cũ: bài có giá
+    /// trị này được phân loại "News" và bị loại khỏi nguồn recycle. Không FK.
     /// </summary>
     public Guid? NewsArticleId { get; set; }
 

@@ -48,7 +48,7 @@ public class CrawlTelegramWorker(
         // Bọc try/catch: đây là lệnh gọi mạng ra Telegram DUY NHẤT nằm ngoài vòng lặp chính.
         // Trước đây không bọc — một lần api.telegram.org treo/timeout (90s) ném
         // TaskCanceledException chưa bắt, và vì HostOptions.BackgroundServiceExceptionBehavior
-        // mặc định là StopHost, lỗi này kéo sập LUÔN TOÀN BỘ ứng dụng (kể cả API, NewsSite —
+        // mặc định là StopHost, lỗi này kéo sập LUÔN TOÀN BỘ ứng dụng (kể cả API —
         // không riêng gì Telegram). Đăng ký lệnh bot là việc tiện ích, không đáng để đổi cả
         // backend lấy nó.
         //
@@ -233,7 +233,7 @@ public class CrawlTelegramWorker(
     /// <summary>
     /// Rỗng = cho tất cả, và CHỈ ở môi trường Development.
     ///
-    /// Trên production, danh sách rỗng nghĩa là bất kỳ ai biết tên bot đều gõ được /dang, /fb
+    /// Trên production, danh sách rỗng nghĩa là bất kỳ ai biết tên bot đều gõ được /dang
     /// — tức đăng thẳng lên 15 fanpage của khách. Tên bot không phải bí mật: Telegram cho tìm
     /// kiếm, và đã có 2 chat lạ từng nhắn bot này.
     ///

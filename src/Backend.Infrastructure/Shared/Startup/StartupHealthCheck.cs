@@ -1,6 +1,5 @@
 using Backend.Data;
 using Backend.Modules.ContentCrawl;
-using Backend.Modules.NewsSite;
 using Backend.Modules.SocialChannel;
 using Backend.Shared.Ai;
 using Backend.Shared.Querying;
@@ -16,8 +15,7 @@ namespace Backend.Shared.Startup;
 ///
 /// Hệ thống này hỏng câm rất giỏi. Thiếu khoá AI thì tin vẫn cào về, chỉ không ai chấm điểm —
 /// hàng chờ đầy tin không điểm, worker vẫn quay, log vẫn xanh. Thiếu nguồn cào thì worker chạy
-/// đủ nhịp mà không có gì để lấy. Tắt NewsSite thì bấm Duyệt vẫn báo thành công, chỉ không có
-/// bài nào lên web.
+/// đủ nhịp mà không có gì để lấy.
 ///
 /// Ba lỗi đó đều đã xảy ra thật trong lúc dựng. Không cái nào ném exception.
 ///
@@ -32,7 +30,6 @@ public class StartupHealthCheck(
     IServiceScopeFactory scopeFactory,
     IAiJudgeService ai,
     IOptions<ContentCrawlOptions> crawl,
-    IOptions<NewsSiteOptions> news,
     IWebHostEnvironment env,
     ILogger<StartupHealthCheck> logger) : IHostedService
 {
@@ -54,17 +51,9 @@ public class StartupHealthCheck(
             problems.Add("ContentCrawl:Enabled = false → KHÔNG cào tin. "
                          + "Đặt true trong appsettings.Production.json hoặc biến môi trường.");
 
-        if (!news.Value.Enabled)
-            problems.Add("NewsSite:Enabled = false → bấm Duyệt vẫn báo thành công nhưng "
-                         + "KHÔNG bài nào lên web.");
-
         if (!ai.IsAvailable())
             problems.Add("Chưa có khoá AI → tin cào về KHÔNG được chấm điểm và KHÔNG viết được "
                          + "bài. Đặt AiProviders:Providers:<tên>:ApiKey.");
-
-        if (string.IsNullOrWhiteSpace(news.Value.PublicBaseUrl))
-            problems.Add("NewsSite:PublicBaseUrl trống → link dán ở bình luận Facebook sẽ rỗng, "
-                         + "và og:url thiếu nên thẻ chia sẻ không có ảnh.");
 
         if (crawl.Value.CrawlScheduleTimes.Count == 0)
             warnings.Add("ContentCrawl:CrawlScheduleTimes trống → mỗi nguồn chạy theo chu kỳ "
@@ -96,11 +85,6 @@ public class StartupHealthCheck(
                              + "lấy được gì. Nguồn nằm trong CSDL, không theo git: dùng "
                              + "POST /api/ContentCrawl/sources/import để đưa sang.");
 
-            // Thư mục xuất bản không ghi được là lỗi câm kinh điển: build báo thành công mỗi
-            // lượt, trang ngoài không bao giờ đổi.
-            if (news.Value.Enabled &&
-                !scope.ServiceProvider.GetRequiredService<NewsSiteBuilder>().CanWrite(out var why))
-                problems.Add($"Không ghi được thư mục trang tin — {why}");
         }
         catch (Exception ex)
         {

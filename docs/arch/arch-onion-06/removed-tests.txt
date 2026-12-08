@@ -1,0 +1,15 @@
+Backend.Tests.Architecture.ProjectLayerTests.ProductionAssemblyTypesDoNotDependOnSqlite(marker: typeof(Backend.Modules.NewsSite.NewsPublicController)) | type marker only referenced NewsSite
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Approve_Off_RejectsBeforeTouchingTheArticle | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Approve_On_QueuesWebsiteArticle_AsBefore | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ComposeQueued_Off_LeavesQueuedArticleUntouchedAndCallsNoAi | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Defaults_MissingKeyKeepsOldBehavior_ShippedConfigTurnsItOff | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Http_Off_ApproveSweepAndComposeReturn400_SummaryReportsFlag | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Http_On_SummaryReportsFlagTrue | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.NewsPublisher_Off_RefusesQueueAndPublish | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ProcessPending_Off_LowScoreIsStillFiltered | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ProcessPending_Off_ScoresButNeverAutoApprovesToWebsite | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.ProcessPending_On_AutoApprovesHighScoreToWebsiteQueue_AsBefore | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Sweep_Off_RejectsAndApprovesNothing | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.TelegramApprove_Off_RepliesDisabledAndLeavesArticlePending(command: "/dang 7") | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.TelegramApprove_Off_RepliesDisabledAndLeavesArticlePending(command: "/duyet 7") | NewsSite/news-compose behavior removed by t5
+Backend.Tests.Modules.ContentCrawl.WebsitePublishToggleTests.Worker_Off_StillCrawlsAndScores_ButSkipsComposing | NewsSite/news-compose behavior removed by t5

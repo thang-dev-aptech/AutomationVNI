@@ -114,13 +114,12 @@ public class ContentDedupService(
         // BỎ HẲN vân tay bài đã đăng (OwnerType = Post). Ba lý do, đo được cả ba:
         //
         //  1. Nó so SAI VĂN BẢN — vân tay Post lưu tít AI VIẾT LẠI, còn tin mới cào là tít gốc
-        //     của báo. Đúng lỗi mà NewsDedupService đã ghi chú.
+        //     của báo.
         //  2. Nó ĐẦU ĐỘC tầng AI — 28 dòng nhưng chỉ 10 tiêu đề khác nhau, một bài lặp 15 lần
         //     (mỗi page một dòng), chiếm hết suất ứng viên của tầng đang bắt 80% ca trùng.
         //  3. Nó chỉ từng bắt được ĐÚNG 1 ca.
         //
-        // Việc "đừng đăng lại tin đã đưa" giờ do NewsArticles.EventKey lo — bảng đó mới là sổ
-        // ghi "mình đã đưa tin gì", và luồng hai cửa bắt mọi bài đi qua web trước.
+        // Cùng sự kiện giữa các feed được đối chiếu bằng EventKey trên CrawledArticles.
         var live = liveArticles.ToHashSet();
         var rows = all
             .Where(r => r.OwnerType == FingerprintOwner.CrawledArticle && live.Contains(r.OwnerId))

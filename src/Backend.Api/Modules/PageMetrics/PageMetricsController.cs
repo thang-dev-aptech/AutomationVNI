@@ -1,5 +1,4 @@
 using Backend.Data;
-using Backend.Modules.NewsSite;
 using Backend.Modules.Post.Enums;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
@@ -249,13 +248,6 @@ public class PageMetricsController(
             .Select(x => new { x.Id, x.Title, x.ScheduledPublishAt, x.SocialChannelId })
             .ToListAsync(ct);
 
-        // ─── Trang tin ───
-        var newsPublished = await db.Set<NewsArticleModel>()
-            .CountAsync(x => !x.IsDeleted && x.Status == NewsArticleStatus.Published, ct);
-        var newsThisWindow = await db.Set<NewsArticleModel>()
-            .CountAsync(x => !x.IsDeleted && x.Status == NewsArticleStatus.Published
-                             && x.PublishedAt >= windowStartUtc, ct);
-
         var totalFollowers = pages.Sum(x => x.followers ?? 0);
         var followersMeasured = pages.Count(x => x.followers.HasValue);
         var totalFollowersDelta = pages.Where(x => x.followersDelta.HasValue).Sum(x => x.followersDelta!.Value);
@@ -289,7 +281,6 @@ public class PageMetricsController(
             followerSeries,
             bucketDays,
             todo = new { waitingReview, newsPending, scheduled },
-            news = new { published = newsPublished, inWindow = newsThisWindow },
             pages,
             topPosts = topPosts.Select(p => new
             {

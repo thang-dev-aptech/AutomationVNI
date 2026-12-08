@@ -147,8 +147,7 @@ public class CrawlScreenService(
     /// "Thi-Lại-Tuyên-Quang" và "thi-lai-tuyen-quang" là hai khoá khác nhau, và cơ chế khớp
     /// chính xác trở nên vô dụng đúng lúc cần nhất.
     ///
-    /// PHẢI dùng chung luật với NewsComposeService.NormalizeEventKey — hai nơi sinh khoá mà ra
-    /// hai dạng chuỗi thì việc đối chiếu giữa tin đã cào và bài đã lên web không bao giờ khớp.
+        /// Các trường hợp tạo cùng sự kiện chuẩn hoá thành cùng một khoá.
     ///
     /// Khoá dưới 3 đoạn bị loại: "giao-duc" khớp với gần như mọi bài, chặn nhầm còn tệ hơn
     /// không chặn — người duyệt mất tin thật mà không hiểu vì sao.
@@ -157,7 +156,7 @@ public class CrawlScreenService(
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
 
-        var slug = Backend.Modules.NewsSite.NewsSiteRepository.Slugify(raw);
+        var slug = Backend.Shared.Text.SlugifyText.Slugify(raw);
         var parts = slug.Split('-', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 3)
         {

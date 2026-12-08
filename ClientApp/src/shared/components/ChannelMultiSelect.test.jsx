@@ -305,7 +305,6 @@ describe('CampaignFormModal disables snapshot groups', () => {
       'modules/bulk/pages/BulkCreatePage.jsx',
       'modules/bulk/pages/BulkChungChiPage.jsx',
       'modules/content-crawl/components/ApproveArticleModal.jsx',
-      'modules/news-site/components/FanpageModal.jsx',
       'modules/social-channels/components/ChannelGroupTab.jsx',
     ]
     for (const rel of consumers) {

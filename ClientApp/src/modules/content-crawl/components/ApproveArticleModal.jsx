@@ -9,26 +9,16 @@ import { useSocialChannelAll } from '@/modules/social-channels/hooks/useSocialCh
 import { usePromptTemplateList } from '@/modules/prompt-templates/hooks/usePromptTemplates'
 
 /**
- * Ô duyệt tin. Có HAI hình dạng, chọn theo cờ ContentCrawl:TwoGateFlow của backend:
- *
- *   twoGateFlow = true  → CỬA 1: bấm Duyệt là đưa lên website. Fanpage là bước riêng.
- *   twoGateFlow = false → luồng cũ: chọn page, fan-out post, đăng fanpage ngay.
- *
- * Vì sao phải đọc cờ chứ không viết cứng: khi cờ bật mà ô này vẫn hỏi chọn page, người duyệt
- * chọn 3 page rồi bấm, tưởng đã hẹn đăng — thực ra ApproveAsync thoát sớm và KHÔNG page nào
- * biết. Không lỗi nào hiện ra, chỉ có bài không bao giờ lên.
+ * Ô duyệt tin: chọn page, generation flow và lịch như luồng Post hiện có.
  */
-export default function ApproveArticleModal({ open, article, onClose, onSubmit, submitting, twoGateFlow }) {
-  // Chưa đọc được cờ thì coi như CỬA 1 — đó là mặc định của backend. Đoán nhầm về phía luồng
-  // cũ nguy hiểm hơn: nó hỏi page rồi vứt đi.
-  const twoGate = twoGateFlow !== false
+export default function ApproveArticleModal({ open, article, onClose, onSubmit, submitting }) {
 
   const { data: channelData } = useSocialChannelAll()
   const { data: templateData } = usePromptTemplateList()
   const [channelIds, setChannelIds] = useState([])
   const [templateId, setTemplateId] = useState('')
   const [autoSchedule, setAutoSchedule] = useState(false)
-  // Mặc định chỉ sinh chữ + link nguồn — tin tức không cần banner, đỡ hẳn một lượt gọi AI ảnh
+  // Mặc định chỉ sinh chữ + link nguồn — đỡ hẳn một lượt gọi AI ảnh
   // cho mỗi bài × mỗi page.
   const [withImage, setWithImage] = useState(false)
 
@@ -47,7 +37,6 @@ export default function ApproveArticleModal({ open, article, onClose, onSubmit, 
   if (!article) return null
 
   const handleSubmit = () => {
-    if (twoGate) { onSubmit({}); return }
     onSubmit({
       channelIds,
       promptTemplateId: templateId || null,
@@ -57,18 +46,14 @@ export default function ApproveArticleModal({ open, article, onClose, onSubmit, 
     })
   }
 
-  const submitLabel = twoGate
-    ? (submitting ? 'Đang viết bài…' : 'Đưa lên web')
-    // Cùng lỗi với FanpageModal: `Tạo ${n || ''} bài` cho ra "Tạo  bài" khi chưa chọn page.
-    // Nhánh này chỉ chạy khi TẮT luồng hai cửa, nhưng vẫn phải đúng.
-    : submitting ? 'Đang tạo...'
-      : channelIds.length === 0 ? 'Chọn page trước'
-        : `Tạo ${channelIds.length} bài`
+  const submitLabel = submitting ? 'Đang tạo...'
+    : channelIds.length === 0 ? 'Chọn page trước'
+      : `Tạo ${channelIds.length} bài`
 
   return (
     <Modal
       open={open}
-      title={twoGate ? 'Duyệt tin → đưa lên website' : 'Duyệt tin & tạo bài'}
+      title="Duyệt tin & tạo bài"
       onClose={onClose}
       footer={(
         <>
@@ -77,7 +62,7 @@ export default function ApproveArticleModal({ open, article, onClose, onSubmit, 
             type="button"
             className="btn btn-primary"
             onClick={handleSubmit}
-            disabled={submitting || (!twoGate && channelIds.length === 0)}
+            disabled={submitting || channelIds.length === 0}
           >
             {submitLabel}
           </button>
@@ -87,22 +72,6 @@ export default function ApproveArticleModal({ open, article, onClose, onSubmit, 
       <div className="crawl-approve">
         <p className="crawl-approve-title">{article.title}</p>
 
-        {twoGate ? (
-          <>
-            <p className="form-hint">
-              AI sẽ viết lại thành bài hoàn chỉnh 500–800 chữ rồi đăng lên
-              <b> tintuc.vni.edu.vn</b>. Mọi con số trong bài được đối chiếu với bản gốc,
-              bịa dữ kiện là chặn không cho lên.
-            </p>
-            <p className="form-hint">
-              <b>Chưa đăng fanpage ở bước này.</b> Bài lên web xong mới sang mục
-              “Bài đã lên web” chọn page — lúc đó link dán ở bình luận mới là link của mình.
-            </p>
-            <p className="form-hint">
-              Mất khoảng 20–40 giây vì phải chờ AI viết xong.
-            </p>
-          </>
-        ) : (
           <>
             <label className="form-label">Đăng lên page</label>
             <ChannelMultiSelect
@@ -169,7 +138,6 @@ export default function ApproveArticleModal({ open, article, onClose, onSubmit, 
               Không tick thì bài dừng ở trạng thái đã duyệt để bạn rà lại nội dung rồi mới lên lịch.
             </p>
           </>
-        )}
       </div>
     </Modal>
   )

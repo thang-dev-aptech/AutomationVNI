@@ -27,12 +27,9 @@ public class CrawlTelegramService(
     CrawlTelegramSelectionStore selections,
     ContentCrawlRepository repository,
     ContentCrawlPipelineService pipeline,
-    Backend.Modules.NewsSite.NewsSiteRepository newsRepository,
-    Backend.Modules.NewsSite.NewsFanpageService fanpage,
     Backend.Modules.Notification.NotificationService notifications,
     ITelegramClient telegram,
     IOptions<TelegramOptions> options,
-    IOptions<ContentCrawlOptions> crawlOptions,
     ILogger<CrawlTelegramService> logger)
 {
     /// <summary>
@@ -54,8 +51,7 @@ public class CrawlTelegramService(
         var articles = await repository.GetUnnotifiedPendingAsync(options.Value.MaxNotifyPerTick, ct);
         if (articles.Count == 0) return 0;
 
-        // Nạp trước tên page mặc định của từng nguồn: tin nhắn phải nói rõ bấm nút là đăng
-        // đi ĐÂU. Không có dòng đó thì nút "Duyệt & đăng" là một cú nhảy vào bóng tối.
+        // Nạp trước tên page mặc định của từng nguồn để người duyệt biết bài sẽ đi đâu.
         var pagesBySource = await ResolveDefaultPageNamesAsync(
             articles.Select(a => a.CrawlSourceId).Distinct().ToList(), ct);
 
@@ -65,17 +61,8 @@ public class CrawlTelegramService(
             ct.ThrowIfCancellationRequested();
             var code = ShortId(a);
             var caption = FormatArticle(a, pagesBySource.GetValueOrDefault(a.CrawlSourceId));
-            // HAI nút, không phải ba.
-            //
-            // Nút "📋 Chọn page" đã bị gỡ: từ khi tách hai cửa, luồng duyệt bỏ qua hoàn toàn
-            // danh sách page. Bấm vào là tick được 5 page, bấm Đăng rồi nhận "Đang viết 0 bài
-            // cho: " — trông như đã hẹn đăng, thực ra không page nào biết.
-            //
-            // Chọn page nằm ở /fb, sau khi bài đã lên web và có URL riêng để dán vào bình luận.
-            // Đăng web tắt (NEWS-PUBLISH-OFF-01) thì chỉ còn nút Bỏ — nút "Đưa lên web" bấm vào chỉ nhận lời từ chối.
-            List<List<TelegramButton>> buttons = crawlOptions.Value.WebsitePublishEnabled
-                ? [[new TelegramButton("✅ Đưa lên web", $"ok:{code}"), new TelegramButton("🗑 Bỏ", $"no:{code}")]]
-                : [[new TelegramButton("🗑 Bỏ", $"no:{code}")]];
+            List<List<TelegramButton>> buttons =
+                [[new TelegramButton("✅ Duyệt", $"ok:{code}"), new TelegramButton("🗑 Bỏ", $"no:{code}")]];
 
             // Ảnh minh hoạ chỉ để NHÌN cho dễ trong lúc duyệt — không bao giờ đăng lại lên
             // fanpage (bản quyền toà soạn), đó cũng là lý do ImportThumbnails mặc định false.
@@ -142,8 +129,8 @@ public class CrawlTelegramService(
         if (!string.IsNullOrWhiteSpace(a.SourceUrl)) sb.AppendLine(Esc(a.SourceUrl));
         sb.AppendLine();
         sb.AppendLine(string.IsNullOrWhiteSpace(defaultPages)
-            ? "Bấm nút = đưa lên web (chưa đăng fanpage)"
-            : $"Bấm nút = đưa lên web. Fanpage mặc định sau đó: <b>{Esc(defaultPages)}</b>");
+            ? "Bấm nút = duyệt và đăng theo page của nguồn"
+            : $"Bấm nút = duyệt và đăng lên: <b>{Esc(defaultPages)}</b>");
         return sb.ToString().TrimEnd();
     }
 
@@ -184,30 +171,9 @@ public class CrawlTelegramService(
 
         try
         {
-            // Ô CHỌN PAGE ĐÃ BỊ GỠ KHỎI /dang.
-            //
-            // Từ khi tách hai cửa, /dang chỉ đưa bài LÊN WEB — PublishToWebsiteAsync bỏ qua
-            // hoàn toàn danh sách page. Ô chọn vẫn hiện ra, vẫn cho tick 5 page, bấm Đăng xong
-            // báo "Đang viết 0 bài cho: " (rỗng) rồi im lặng mãi mãi.
-            //
-            // Sếp tick page, thấy chữ "Đang đăng", và tin là bài sắp lên fanpage. Không có gì
-            // lên cả. Đây là kiểu nói dối tệ nhất của một công cụ: nó trông như đã làm việc.
-            //
-            // Chọn page thuộc về /fb — nơi bài đã có URL riêng để dán vào bình luận.
-            if (cmd is "dang" or "duyet" && arg.Contains(' '))
-            {
-                var code = arg.Split(' ')[0];
-                return new BotReply(
-                    "Lệnh <code>/dang</code> chỉ đưa bài lên website, không chọn page.\n\n"
-                    + $"Đưa lên web:  <code>/dang {Esc(code)}</code>\n"
-                    + $"Rồi đăng page: <code>/fb {Esc(code)} &lt;tên page&gt;</code>\n\n"
-                    + "<i>Phải lên web trước thì bình luận mới dẫn về link của mình.</i>");
-            }
-
             return cmd switch
             {
                 "dang" or "duyet" => new BotReply(await ApproveAsync(chatId, arg, ct)),
-                "fb" or "dangfb" => new BotReply(await ToFanpageAsync(arg, ct)),
                 "bo" or "loai" => new BotReply(await RejectAsync(arg, ct)),
                 "ds" or "list" => new BotReply(await ListPendingAsync(ct)),
                 "tt" or "status" => new BotReply(await StatusAsync(ct)),
@@ -384,10 +350,6 @@ public class CrawlTelegramService(
 
     private async Task<string> ApproveAsync(long chatId, string arg, CancellationToken ct)
     {
-        // Trả lời thẳng: lỗi ném ra từ pipeline bị HandleCommandAsync nuốt thành câu chung chung.
-        if (crawlOptions.Value.TwoGateFlow && !crawlOptions.Value.WebsitePublishEnabled)
-            return "⛔ " + ContentCrawlOptions.WebsitePublishDisabledMessage;
-
         var bits = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
         var (article, error) = await ResolveAsync(bits.Length > 0 ? bits[0] : "", ct);
         if (article is null) return error!;
@@ -417,102 +379,10 @@ public class CrawlTelegramService(
             new ApproveCrawledArticleRequest { AutoPublish = true, ChannelIds = channelIds },
             ct);
 
-        // CỬA 1 — chỉ lên web. PHẢI nói thẳng "chưa đăng fanpage": đổi nghĩa lệnh mà giữ lời
-        // thoại cũ thì sếp bấm xong tưởng đã lên fanpage, và chỉ phát hiện khi khách hỏi sao
-        // chưa thấy bài. Đúng bài học từ lần đổi nhãn nút "Đăng" thành "Duyệt".
-        if (result.Created == 0)
-        {
-            // Có link nghĩa là bài đã viết xong ngay trong lượt này (luồng đồng bộ cũ).
-            if (!string.IsNullOrWhiteSpace(result.NewsUrl))
-                return $"✅ <b>Đã lên web</b>\n{Esc(article.Title)}\n\n"
-                     + $"{Esc(result.NewsUrl)}\n\n"
-                     + "<i>Chưa đăng fanpage.</i> Gõ <code>/fb " + ShortId(article) + "</code> để đăng.";
-
-            // KHÔNG có link mà CÓ NewsArticleId nghĩa là bài ĐANG XẾP HÀNG, không phải hỏng.
-            //
-            // Từ lúc chuyển khâu viết bài sang chạy nền, PublishToWebsiteAsync trả về ngay với
-            // Created = 0 và NewsUrl = null. Nhánh cũ đọc hai giá trị đó rồi kết luận "CHƯA lên
-            // web được" — nên MỌI lượt /dang đều báo thất bại dù bài vào hàng đợi thành công.
-            // Bot nói sai với sếp mỗi lần dùng.
-            if (result.NewsArticleId is not null)
-                return $"⏳ <b>Đang viết bài</b>\n{Esc(article.Title)}\n\n"
-                     + "AI đang viết, khoảng 40 giây nữa xong.\n"
-                     + "<i>Xong sẽ báo lại ngay tại tin nhắn này kèm link.</i>";
-
-            return $"⚠️ Đã duyệt <b>{Esc(article.Title)}</b>\n"
-                 + "Nhưng CHƯA lên web được — xem lý do trên giao diện.";
-        }
-
         var pages = string.Join(", ", result.Channels);
         return $"✅ Đã duyệt <b>{Esc(article.Title)}</b>\n"
              + $"Đang viết {result.Created} bài cho: {Esc(pages)}\n"
              + "<i>Viết xong sẽ đăng luôn và gửi link về đây.</i>";
-    }
-
-    /// <summary>
-    /// CỬA 2 — đăng bài đã lên web sang fanpage.
-    ///
-    /// Tra theo mã của TIN ĐÃ CÀO chứ không phải mã riêng: sếp vừa nhận tin nhắn "đã lên web"
-    /// kèm mã đó, bắt nhớ thêm một dãy số thứ hai là thừa.
-    /// </summary>
-    private async Task<string> ToFanpageAsync(string arg, CancellationToken ct)
-    {
-        var bits = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-        var (article, error) = await ResolveAnyAsync(bits.Length > 0 ? bits[0] : "", ct);
-        if (article is null) return error!;
-
-        var news = await newsRepository.GetByCrawledAsync(article.Id, ct);
-        if (news is null)
-            return $"Tin <code>{Esc(bits[0])}</code> chưa lên web. Gõ <code>/dang {Esc(bits[0])}</code> trước.";
-        if (news.Status != Backend.Modules.NewsSite.NewsArticleStatus.Published)
-            return $"Bài chưa xuất bản được: {Esc(news.ErrorMessage ?? "chưa rõ lý do")}";
-
-        List<Guid>? channelIds = null;
-        if (bits.Length > 1)
-        {
-            var (ids, pageError) = await ResolvePagesAsync(bits[1], ct);
-            if (ids is null) return pageError!;
-            channelIds = ids;
-        }
-        else
-        {
-            var source = await repository.GetSourceAsync(article.CrawlSourceId, ct);
-            channelIds = ContentCrawlRepository.DeserializeGuidList(source?.DefaultChannelIds);
-            if (channelIds.Count == 0)
-                return "Nguồn chưa đặt page mặc định. Gõ <code>/fb " + Esc(bits[0]) + " &lt;page&gt;</code>.";
-        }
-
-        var result = await fanpage.PublishAsync(news, channelIds, autoPublish: true, ct);
-
-        return $"📢 <b>Đang đăng fanpage</b>\n{Esc(news.Title)}\n\n"
-             + $"{result.Created} bài cho: {Esc(string.Join(", ", result.Channels))}\n"
-             + $"Bình luận sẽ dẫn về: {Esc(result.NewsUrl ?? news.SourceUrl)}\n\n"
-             + "<i>Xong sẽ báo lại kèm link bài Facebook.</i>";
-    }
-
-    /// <summary>
-    /// Tra tin theo mã, KHÔNG giới hạn trạng thái — khác ResolveAsync vốn chỉ nhận tin chờ
-    /// duyệt. Lệnh /fb làm việc với tin ĐÃ duyệt nên phải tra rộng hơn.
-    /// </summary>
-    private async Task<(CrawledArticleModel?, string?)> ResolveAnyAsync(string arg, CancellationToken ct)
-    {
-        var key = (arg ?? "").Split(' ')[0].TrimStart('#');
-        if (string.IsNullOrWhiteSpace(key))
-            return (null, "Thiếu mã tin.");
-
-        if (int.TryParse(key, out var code) && code > 0)
-        {
-            var byCode = await context.Set<CrawledArticleModel>()
-                .Where(x => !x.IsDeleted && x.ShortCode == code)
-                .OrderByDescending(x => x.FetchedAt)
-                .FirstOrDefaultAsync(ct);
-            if (byCode is not null) return (byCode, null);
-        }
-
-        var found = await repository.FindByShortIdAsync(key, ct);
-        return found.Count == 1
-            ? (found[0], null)
-            : (null, $"Không thấy tin <code>{Esc(key)}</code>.");
     }
 
     private async Task<string> RejectAsync(string arg, CancellationToken ct)
@@ -692,12 +562,8 @@ public class CrawlTelegramService(
         sb.AppendLine();
         sb.AppendLine("<b>Cách dùng</b>");
         sb.AppendLine("1. Tin mới cào xong sẽ tự hiện ở đây, kèm ảnh và 3 nút.");
-        sb.AppendLine("2. Bấm <b>✅ Đưa lên web</b> — AI viết bài rồi đăng lên tintuc.vni.edu.vn.");
-        sb.AppendLine("3. Bot báo lại link bài ngay tại tin nhắn đó để bấm vào xem.");
-        sb.AppendLine();
-        sb.AppendLine("Đăng lên fanpage là bước RIÊNG — xem bài trên web ưng rồi mới gõ");
-        sb.AppendLine("<code>/fb &lt;mã&gt;</code>. Nhờ vậy bài Facebook dẫn về web của mình,");
-        sb.AppendLine("không phải link báo gốc.");
+        sb.AppendLine("2. Bấm <b>✅ Duyệt</b> — AI viết riêng cho từng page rồi đăng theo luồng hiện có.");
+        sb.AppendLine("3. Bot báo lại kết quả ngay tại tin nhắn đó.");
         sb.AppendLine();
         sb.AppendLine($"Hiện có <b>{pending}</b> tin chờ duyệt · {sources.Count} nguồn đang bật.");
         sb.AppendLine();
@@ -710,8 +576,8 @@ public class CrawlTelegramService(
         <b>Lệnh</b>
 
         <code>/ds</code> — danh sách tin đang chờ duyệt kèm mã
-        <code>/dang &lt;mã&gt;</code> — mở ô chọn page rồi đăng
-        <code>/dang &lt;mã&gt; &lt;page&gt;</code> — đăng thẳng, bỏ qua ô chọn
+        <code>/dang &lt;mã&gt;</code> — duyệt tin theo page mặc định của nguồn
+        <code>/dang &lt;mã&gt; &lt;page&gt;</code> — duyệt cho page được chỉ định
             ví dụ: <code>/dang 3 toefl, su pham</code>
             gõ một phần tên là đủ, không cần dấu
         <code>/bo &lt;mã&gt; [lý do]</code> — bỏ tin, không đăng
@@ -726,6 +592,6 @@ public class CrawlTelegramService(
         · Cùng một tin đăng lên nhiều page sẽ được viết lại theo góc khác nhau,
           không phải copy cùng một bài.
         · Bài cào đăng dạng nền màu, link bài gốc nằm ở bình luận đầu tiên.
-        · Muốn xem lại trước khi đăng, đổi template hay sinh ảnh: duyệt trên web.
+        · Muốn đổi template, chọn kiểu sinh ảnh hay lịch đăng: duyệt trên giao diện.
         """;
 }

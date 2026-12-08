@@ -156,7 +156,8 @@ public sealed class SqliteToPostgresCopierTests
     private static async Task MarkBaselineAsync(PostgresTestDatabase target, NpgsqlConnection postgres)
     {
         await using var db = new AppDbContext(target.Options);
-        var migration = Assert.Single(db.Database.GetMigrations());
+        var migration = Assert.Single(db.Database.GetMigrations(),
+            id => id.EndsWith("_PostgresBaseline", StringComparison.Ordinal));
         await ExecuteAsync(postgres, """CREATE TABLE "__EFMigrationsHistory" ("MigrationId" text PRIMARY KEY)""");
         await using var command = new NpgsqlCommand("""INSERT INTO "__EFMigrationsHistory" VALUES (@migration)""", postgres);
         command.Parameters.AddWithValue("migration", migration);

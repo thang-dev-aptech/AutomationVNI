@@ -305,8 +305,7 @@ public sealed class PageOrderingTests : IDisposable
         _channels["Alpha"].IsActive = false;
         await _db.SaveChangesAsync();
         var service = new CrawlTelegramService(
-            _db, null!, null!, null!, null!, null!, null!, null!,
-            Options.Create(new TelegramOptions()), Options.Create(new ContentCrawlOptions()),
+            _db, null!, null!, null!, null!, null!, Options.Create(new TelegramOptions()),
             NullLogger<CrawlTelegramService>.Instance);
 
         var reply = await service.HandleCommandAsync(1, "/page");

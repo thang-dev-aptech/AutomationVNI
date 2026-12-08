@@ -128,10 +128,6 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<GoogleDriveKnownFolderModel> GoogleDriveKnownFolders
         => Set<GoogleDriveKnownFolderModel>();
     public DbSet<ShortLinkModel> ShortLinks => Set<ShortLinkModel>();
-    public DbSet<Backend.Modules.NewsSite.NewsArticleModel> NewsArticles
-        => Set<Backend.Modules.NewsSite.NewsArticleModel>();
-    public DbSet<Backend.Modules.NewsSite.NewsSubscriberModel> NewsSubscribers
-        => Set<Backend.Modules.NewsSite.NewsSubscriberModel>();
     public DbSet<Backend.Modules.Notification.AppNotificationModel> AppNotifications
         => Set<Backend.Modules.Notification.AppNotificationModel>();
 
@@ -993,46 +989,6 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.DuplicateReason).HasColumnType("text");
             e.Property(x => x.ErrorMessage).HasColumnType("text");
             e.Property(x => x.RejectReason).HasColumnType("text");
-        });
-
-        modelBuilder.Entity<Backend.Modules.NewsSite.NewsArticleModel>(e =>
-        {
-            e.Property(x => x.ImageUrl).HasMaxLength(1000);
-            e.Property(x => x.ImageCredit).HasMaxLength(200);
-            e.ToTable("NewsArticles");
-            e.HasKey(x => x.Id);
-            // Slug là khoá tra cứu duy nhất và là một phần của URL công khai.
-            e.HasIndex(x => x.Slug).IsUnique();
-            e.HasIndex(x => x.Status);
-            e.HasIndex(x => x.PublishedAt);
-            e.HasIndex(x => x.CategorySlug);
-            e.HasIndex(x => x.CrawledArticleId);
-            // Khoá sự việc được tra ở MỌI lượt xuất bản để bắt "cùng việc, khác chữ".
-            e.HasIndex(x => x.EventKey);
-            e.Property(x => x.EventKey).HasMaxLength(120);
-            e.Property(x => x.Slug).HasMaxLength(120);
-            e.Property(x => x.Title).HasMaxLength(300);
-            e.Property(x => x.CategorySlug).HasMaxLength(50);
-            e.Property(x => x.SourceName).HasMaxLength(200);
-            e.Property(x => x.SourceUrl).HasMaxLength(1000);
-            e.Property(x => x.Sapo).HasColumnType("text");
-            e.Property(x => x.BodyHtml).HasColumnType("text");
-            e.Property(x => x.KeyPointsJson).HasColumnType("text");
-            e.Property(x => x.TimelineJson).HasColumnType("text");
-            e.Property(x => x.ErrorMessage).HasColumnType("text");
-        });
-
-        modelBuilder.Entity<Backend.Modules.NewsSite.NewsSubscriberModel>(e =>
-        {
-            e.ToTable("NewsSubscribers");
-            e.HasKey(x => x.Id);
-            // Tra theo Email lúc đăng ký lại (idempotent) và theo UnsubscribeToken lúc bấm huỷ
-            // từ email — cả hai chạy trên mỗi lượt độc giả tương tác.
-            e.HasIndex(x => x.Email).IsUnique();
-            e.HasIndex(x => x.UnsubscribeToken).IsUnique();
-            e.HasIndex(x => x.IsActive);
-            e.Property(x => x.Email).HasMaxLength(320);
-            e.Property(x => x.UnsubscribeToken).HasMaxLength(64);
         });
 
         modelBuilder.Entity<Backend.Modules.Notification.AppNotificationModel>(e =>
