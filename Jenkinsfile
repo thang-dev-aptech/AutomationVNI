@@ -20,7 +20,9 @@ pipeline {
         string(name: 'SHARED_DB_NETWORK', defaultValue: 'vni-ielts_default', description: 'Docker network của PostgreSQL dùng chung với VNI IELTS.')
         string(name: 'SECRETS_CREDENTIAL_ID', defaultValue: 'vni-automation-env', description: 'Jenkins Secret file chứa cấu hình preview PostgreSQL.')
         booleanParam(name: 'RUN_CHECKS', defaultValue: true, description: 'Chạy lint và test trước khi build image.')
-        booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Triển khai preview sau khi đã hoàn tất chuyển SQLite sang PostgreSQL.')
+        booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Triển khai preview trên PostgreSQL.')
+        booleanParam(name: 'INITIAL_DEPLOY', defaultValue: false, description: 'Cài preview lần đầu trên host chưa có stack hoặc volume AutomationVNI.')
+        string(name: 'INITIAL_DATABASE_NAME', defaultValue: 'vni_automation', description: 'Tên database PostgreSQL rỗng dành riêng cho lần cài preview đầu tiên.')
         string(name: 'KEEP_IMAGE_BUILDS', defaultValue: '3', description: 'Số bản build Jenkins giữ lại cho mỗi image. Luôn giữ image đang được container sử dụng.')
     }
 

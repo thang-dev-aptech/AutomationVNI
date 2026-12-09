@@ -172,9 +172,11 @@ Sự kiện `ping` trả **405 là bình thường** — plugin GitHub của Jen
 - Gắn nhãn `docker-host` cho agent Linux kết nối Docker host chạy preview. Agent cần Git, Docker CLI, Docker Compose hỗ trợ `up --wait`, và quyền truy cập socket Docker. Các bộ kiểm thử chạy trong container tạm.
 - Job mặc định chạy kiểm thử, sau đó build hai image AutomationVNI và CRM có tag theo build/commit. Dùng `PUBLIC_HOST` và `CRM_HOST` cho hai domain preview. Nginx, AutomationVNI và CRM cùng tham gia `NGINX_NETWORK` (mặc định `vni-ielts-edge`). Chỉ backend tham gia thêm `SHARED_DB_NETWORK` (mặc định `vni-ielts_default`). Hai network do stack dùng chung quản lý và cần có trên Docker host khi deploy.
 
-### Đưa lên preview sau cutover
+### Cài mới hoặc cập nhật preview
 - Tạo Jenkins credential loại **Secret file**, mặc định ID `vni-automation-env`. Nội dung dùng cấu hình PostgreSQL đã chạy thành công của app preview và các biến tương ứng từ `.env.example`. Nếu kết nối qua network của VNI IELTS, dùng DNS alias của PostgreSQL trên network đó cùng database và role riêng của AutomationVNI.
-- Dùng `DEPLOY=true` sau khi hoàn tất runbook cutover bên dưới và xác minh dữ liệu. Pipeline chỉ cập nhật Compose project `vni-automation` đang chạy trên đúng kết nối PostgreSQL. Mặc định proxy đang trỏ web vào `127.0.0.1:8080` và CRM vào `127.0.0.1:8150`. Thay đổi cổng đi cùng cấu hình proxy của môi trường.
+- Với host preview mới, tạo database PostgreSQL rỗng và role riêng của AutomationVNI trên PostgreSQL dùng chung. Tên database trong Secret file phải khớp `INITIAL_DATABASE_NAME` (mặc định `vni_automation`). Role cần quyền dùng và tạo đối tượng trong schema `public`. Đặt `DEPLOY=true` và `INITIAL_DEPLOY=true` cho lần cài đầu. Pipeline từ chối chế độ này nếu phát hiện container, volume AutomationVNI hoặc database đích đã có đối tượng. App sẽ tự áp migration khi khởi động. Để tạo tài khoản quản trị đầu tiên, khai báo `Seed__AdminEmail` và `Seed__AdminPassword` trong Jenkins Secret file.
+- Với bản hiện hữu, để `INITIAL_DEPLOY=false`. Jenkins kiểm tra container ứng viên truy cập được đúng PostgreSQL cấu hình trong container hiện tại, kể cả container đã dừng sau lần khởi động thất bại. Nếu chỉ còn volume và chưa có container, kiểm tra volume trước khi thử lại cài mới. Nếu bản cũ dùng SQLite, hoàn tất runbook cutover bên dưới trước khi dùng Jenkins.
+- Mặc định proxy đang trỏ web vào `127.0.0.1:8080` và CRM vào `127.0.0.1:8150`. Thay đổi cổng đi cùng cấu hình proxy của môi trường.
 - Pipeline đợi cả hai container healthy và kiểm tra đường API qua CRM. Khi cần quay lại, dùng các image cũ và hướng dẫn rollback trong runbook, kiểm tra tương thích schema trước khi khởi động.
 
 ## 8. Dữ liệu và backup
