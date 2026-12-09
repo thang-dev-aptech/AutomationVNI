@@ -42,6 +42,17 @@ services:
       timeout: 3s
       retries: 5
 
+  db-probe:
+    profiles: [deploy-probe]
+    image: vni-automation:${VNI_IMAGE_TAG:?Set the Jenkins image tag}
+    env_file:
+      - ${VNI_SECRETS_FILE:-.env.production}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - edge
+      - shared_db
+
 networks:
   edge:
     external: true
