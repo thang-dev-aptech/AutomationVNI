@@ -41,13 +41,6 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
 
-if (args is ["--probe-postgres"])
-{
-    var configuration = WebApplication.CreateBuilder().Configuration;
-    Environment.ExitCode = await DeploymentDatabaseProbe.RunAsync(configuration, Console.Out);
-    return;
-}
-
 var builder = WebApplication.CreateBuilder(args);
 
 // Ship log sang Elasticsearch (ILoggerProvider + bulk background) — console logging mặc định vẫn giữ.

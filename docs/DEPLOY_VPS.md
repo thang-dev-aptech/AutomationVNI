@@ -173,11 +173,12 @@ Sự kiện `ping` trả **405 là bình thường** — plugin GitHub của Jen
 - Job mặc định chạy kiểm thử, sau đó build hai image AutomationVNI và CRM có tag theo build/commit. Dùng `PUBLIC_HOST` và `CRM_HOST` cho hai domain preview. Nginx, AutomationVNI và CRM cùng tham gia `NGINX_NETWORK` (mặc định `vni-ielts-edge`). Chỉ backend tham gia thêm `SHARED_DB_NETWORK` (mặc định `vni-ielts_default`). Hai network do stack dùng chung quản lý và cần có trên Docker host khi deploy.
 
 ### Cài mới hoặc cập nhật preview
-- Tạo Jenkins credential loại **Secret file**, mặc định ID `vni-automation-env`. Nội dung dùng cấu hình PostgreSQL đã chạy thành công của app preview và các biến tương ứng từ `.env.example`. Nếu kết nối qua network của VNI IELTS, dùng DNS alias của PostgreSQL trên network đó cùng database và role riêng của AutomationVNI.
-- Với host preview mới, tạo database PostgreSQL rỗng và role riêng của AutomationVNI trên PostgreSQL dùng chung. Tên database trong Secret file phải khớp `INITIAL_DATABASE_NAME` (mặc định `vni_automation`). Role cần quyền dùng và tạo đối tượng trong schema `public`. Đặt `DEPLOY=true` và `INITIAL_DEPLOY=true` cho lần cài đầu. Pipeline từ chối chế độ này nếu phát hiện container, volume AutomationVNI hoặc database đích đã có đối tượng. App sẽ tự áp migration khi khởi động. Để tạo tài khoản quản trị đầu tiên, khai báo `Seed__AdminEmail` và `Seed__AdminPassword` trong Jenkins Secret file.
-- Với bản hiện hữu, để `INITIAL_DEPLOY=false`. Jenkins kiểm tra container ứng viên truy cập được đúng PostgreSQL cấu hình trong container hiện tại, kể cả container đã dừng sau lần khởi động thất bại. Nếu chỉ còn volume và chưa có container, kiểm tra volume trước khi thử lại cài mới. Nếu bản cũ dùng SQLite, hoàn tất runbook cutover bên dưới trước khi dùng Jenkins.
-- Mặc định proxy đang trỏ web vào `127.0.0.1:8080` và CRM vào `127.0.0.1:8150`. Thay đổi cổng đi cùng cấu hình proxy của môi trường.
-- Pipeline đợi cả hai container healthy và kiểm tra đường API qua CRM. Khi cần quay lại, dùng các image cũ và hướng dẫn rollback trong runbook, kiểm tra tương thích schema trước khi khởi động.
+- Dùng Jenkins credential loại **Secret file**, mặc định ID `vni-automation-env`. Cấu hình `Jwt__SecretKey` như trong `.env.example`. Tạo thêm credential loại **Secret text** với ID `vni-automation-preview-db-password`, chứa mật khẩu riêng của role PostgreSQL preview trên một dòng (ví dụ sinh bằng `openssl rand -hex 24`). Để tạo tài khoản app quản trị đầu tiên, khai báo thêm `Seed__AdminEmail` và `Seed__AdminPassword`.
+- Với `DEPLOY=true`, stage **Start infrastructure** tìm service PostgreSQL đang chạy của Compose project `SHARED_PG_PROJECT` (mặc định `vni-ielts`) trên `SHARED_DB_NETWORK`. Jenkins dùng tài khoản bootstrap bên trong container để tạo role và database riêng `vni_automation_preview` nếu thiếu.
+- Sau khi build, pipeline gán kết nối preview tới tên container PostgreSQL đã chọn trên network dùng chung, cổng `5432`. Một truy vấn bằng `psql` từ image ứng viên kiểm tra quyền truy cập trước khi thay container. Với host mới, database đích phải rỗng; nếu tìm thấy app đang dùng một database khác hay volume cũ, pipeline dừng để giữ dữ liệu hiện có.
+- Pipeline dùng lại role và database preview khi chạy lại. Mật khẩu role đang tồn tại được giữ nguyên. Jenkins chặn thay đổi chuỗi kết nối của container hiện có, kể cả thay đổi mật khẩu. Nếu cần xoay mật khẩu, dùng quy trình riêng để đồng bộ PostgreSQL, cấu hình app đang chạy và Jenkins Secret text trước khi chạy lại pipeline.
+- Reverse proxy mặc định trỏ AutomationVNI vào `127.0.0.1:8080` và CRM vào `127.0.0.1:8150`. Nginx trong Docker dùng chung network trỏ tới container `vni-automation:8080` và `vni-automation-crm:80`.
+- Pipeline đợi hai container healthy và kiểm tra API qua CRM. Khi quay lại image cũ, kiểm tra tương thích schema trước khi khởi động.
 
 ## 8. Dữ liệu và backup
 
@@ -272,7 +273,7 @@ pg_restore --exit-on-error --no-owner --no-privileges \
    dừng nếu cột cần chuyển đổi đã có chuỗi escape đó.
 6. Lưu cấu hình SQLite hiện tại ở nơi bảo mật, rồi sửa `.env.production` để
    `ConnectionStrings__Default` trỏ tới PostgreSQL theo mục 2–3.
-   Sau khi xác minh cutover, cập nhật Jenkins Secret file bằng cấu hình PostgreSQL đã kiểm chứng.
+   Luồng Jenkins preview dùng database riêng. Đối với cutover của instance đã có dữ liệu, giữ file cấu hình đã kiểm chứng và dùng lệnh deploy thủ công bên dưới.
 7. Deploy image mới bằng `docker compose --env-file .env.production up -d --build app`.
 8. Kiểm tra đăng nhập, danh sách kênh, inbox và lịch đăng trong cửa sổ bảo trì.
    Mở lại lưu lượng và deploy tự động sau khi chủ dự án xác nhận smoke test đạt.

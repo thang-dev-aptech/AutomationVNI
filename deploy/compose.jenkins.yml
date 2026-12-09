@@ -11,6 +11,7 @@ services:
         io.automationvni.preview: jenkins
     image: vni-automation:${VNI_IMAGE_TAG:?Set the Jenkins image tag}
     environment:
+      ConnectionStrings__Default: ${VNI_PREVIEW_CONNECTION_STRING:-}
       # This server's preview uses fake Messenger data.
       MessageWorker__Enabled: "false"
       CommentWorker__Enabled: "false"
@@ -47,8 +48,14 @@ services:
     image: vni-automation:${VNI_IMAGE_TAG:?Set the Jenkins image tag}
     env_file:
       - ${VNI_SECRETS_FILE:-.env.production}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    environment:
+      PGHOST: ${VNI_PREVIEW_POSTGRES_HOST:-postgres}
+      PGPORT: "5432"
+      PGDATABASE: vni_automation_preview
+      PGUSER: vni_automation_preview
+      PGPASSWORD: ${VNI_PREVIEW_POSTGRES_PASSWORD:-}
+      PGCONNECT_TIMEOUT: "5"
+      PGOPTIONS: "-c statement_timeout=5000"
     networks:
       - edge
       - shared_db

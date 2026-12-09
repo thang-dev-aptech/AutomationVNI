@@ -18,11 +18,11 @@ pipeline {
         string(name: 'CRM_HOST', defaultValue: 'crm.vni.edu.vn', description: 'Domain CRM, không kèm https://.')
         string(name: 'NGINX_NETWORK', defaultValue: 'vni-ielts-edge', description: 'Docker network dùng chung với Nginx của VNI IELTS.')
         string(name: 'SHARED_DB_NETWORK', defaultValue: 'vni-ielts_default', description: 'Docker network của PostgreSQL dùng chung với VNI IELTS.')
+        string(name: 'SHARED_PG_PROJECT', defaultValue: 'vni-ielts', description: 'Compose project chạy PostgreSQL dùng chung.')
         string(name: 'SECRETS_CREDENTIAL_ID', defaultValue: 'vni-automation-env', description: 'Jenkins Secret file chứa cấu hình preview PostgreSQL.')
+        string(name: 'DB_PASSWORD_CREDENTIAL_ID', defaultValue: 'vni-automation-preview-db-password', description: 'Jenkins Secret text chứa mật khẩu role PostgreSQL preview riêng.')
         booleanParam(name: 'RUN_CHECKS', defaultValue: true, description: 'Chạy lint và test trước khi build image.')
         booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Triển khai preview trên PostgreSQL.')
-        booleanParam(name: 'INITIAL_DEPLOY', defaultValue: false, description: 'Cài preview lần đầu trên host chưa có stack hoặc volume AutomationVNI.')
-        string(name: 'INITIAL_DATABASE_NAME', defaultValue: 'vni_automation', description: 'Tên database PostgreSQL rỗng dành riêng cho lần cài preview đầu tiên.')
         string(name: 'KEEP_IMAGE_BUILDS', defaultValue: '3', description: 'Số bản build Jenkins giữ lại cho mỗi image. Luôn giữ image đang được container sử dụng.')
     }
 
@@ -39,7 +39,7 @@ pipeline {
             }
         }
 
-        stage('Validate') {
+        stage('Prepare deployment') {
             steps {
                 sh '''#!/usr/bin/env sh
 set -eu
@@ -58,6 +58,7 @@ if [ "$NGINX_NETWORK" = "$SHARED_DB_NETWORK" ]; then
     echo 'NGINX_NETWORK và SHARED_DB_NETWORK phải là hai network riêng.' >&2
     exit 1
 fi
+printf '%s\\n' "$SHARED_PG_PROJECT" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 docker version
 docker compose version
 '''
@@ -88,7 +89,24 @@ docker run --rm -i node:24-bookworm-slim sh -ec '
             }
         }
 
-        stage('Build images') {
+        stage('Start infrastructure') {
+            when { expression { params.DEPLOY } }
+            steps {
+                withCredentials([
+                    file(credentialsId: params.SECRETS_CREDENTIAL_ID, variable: 'SECRETS_FILE'),
+                    string(credentialsId: params.DB_PASSWORD_CREDENTIAL_ID, variable: 'PREVIEW_POSTGRES_PASSWORD')
+                ]) {
+                    sh '''#!/usr/bin/env sh
+set -eu
+export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
+export VNI_SECRETS_FILE="$SECRETS_FILE"
+sh deploy/jenkins-preview-postgres.sh provision
+'''
+                }
+            }
+        }
+
+        stage('Build and deploy application') {
             steps {
                 sh '''#!/usr/bin/env sh
 set -eu
@@ -99,51 +117,20 @@ export VNI_SECRETS_FILE=/dev/null
 docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null config --quiet
 docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null build app crm
 '''
-            }
-        }
-
-        stage('Database and migrate') {
-            when { expression { params.DEPLOY } }
-            steps {
-                withCredentials([file(credentialsId: params.SECRETS_CREDENTIAL_ID, variable: 'SECRETS_FILE')]) {
-                    sh '''#!/usr/bin/env sh
+                script {
+                    if (params.DEPLOY) {
+                        withCredentials([
+                            file(credentialsId: params.SECRETS_CREDENTIAL_ID, variable: 'SECRETS_FILE'),
+                            string(credentialsId: params.DB_PASSWORD_CREDENTIAL_ID, variable: 'PREVIEW_POSTGRES_PASSWORD')
+                        ]) {
+                            sh '''#!/usr/bin/env sh
 set -eu
 export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
 export VNI_SECRETS_FILE="$SECRETS_FILE"
-sh deploy/check-jenkins-database.sh
+sh deploy/jenkins-preview-postgres.sh deploy
 '''
-                }
-            }
-        }
-
-        stage('Deploy app') {
-            when { expression { params.DEPLOY } }
-            steps {
-                withCredentials([file(credentialsId: params.SECRETS_CREDENTIAL_ID, variable: 'SECRETS_FILE')]) {
-                    sh '''#!/usr/bin/env sh
-set -eu
-export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
-export VNI_SECRETS_FILE="$SECRETS_FILE"
-compose() {
-    docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file "$SECRETS_FILE" "$@"
-}
-# Kiểm tra lại dưới cùng credential binding dùng cho deploy.
-sh deploy/check-jenkins-database.sh
-compose images
-compose up -d --no-build --pull never --wait --wait-timeout 180 app crm
-compose exec -T --interactive=false app curl -fsS http://127.0.0.1:8080/ -o /dev/null
-compose exec -T --interactive=false crm wget -q -O /dev/null http://127.0.0.1/inbox
-status=$(compose exec -T --interactive=false app curl -sS -o /dev/null -w '%{http_code}' http://vni-automation-crm/api/auth/me)
-test "$status" = 401
-'''
-                }
-            }
-        }
-
-        stage('Cleanup old images') {
-            steps {
-                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
-                    sh 'sh deploy/cleanup-jenkins-images.sh'
+                        }
+                    }
                 }
             }
         }
@@ -160,6 +147,13 @@ fi
 printf 'AutomationVNI: https://%s/\\nCRM: https://%s/inbox\\n' "$PUBLIC_HOST" "$CRM_HOST"
 printf 'Nginx trên network %s proxy đến vni-automation:8080 và vni-automation-crm:80\\n' "$NGINX_NETWORK"
 '''
+            }
+        }
+        stage('Cleanup old images') {
+            steps {
+                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                    sh 'sh deploy/cleanup-jenkins-images.sh'
+                }
             }
         }
     }
