@@ -12,6 +12,8 @@ RUN npm ci
 COPY ClientApp/ ./
 # Same-origin in production → axios uses relative /api (VITE_API_BASE_URL empty).
 ENV VITE_API_BASE_URL=""
+ARG VITE_CRM_URL=""
+ENV VITE_CRM_URL=$VITE_CRM_URL
 RUN npm run build
 
 # ---------------------------------------------------------------------------

@@ -167,35 +167,15 @@ GitHub repo → Settings → Webhooks → Add webhook:
 
 Sự kiện `ping` trả **405 là bình thường** — plugin GitHub của Jenkins chỉ xử lý `push`. Miễn là 405 chứ không phải 403 hay redirect về `/login` thì endpoint đang hoạt động đúng. Chỉ cần quan tâm delivery của `push` trả 200.
 
-### File env cho Jenkins
+### Cấu hình job
+- Dùng **Pipeline script from SCM**, trỏ tới repository AutomationVNI và đường dẫn `Jenkinsfile`. Job checkout theo tham số `BRANCH`. Chỉ build nhánh tin cậy vì agent có quyền Docker.
+- Gắn nhãn `docker-host` cho agent Linux kết nối Docker host chạy preview. Agent cần Git, Docker CLI, Docker Compose hỗ trợ `up --wait`, và quyền truy cập socket Docker. Các bộ kiểm thử chạy trong container tạm.
+- Job mặc định chạy kiểm thử, sau đó build hai image AutomationVNI và CRM có tag theo build/commit. Dùng `PUBLIC_HOST` và `CRM_HOST` cho hai domain preview. Nginx, AutomationVNI và CRM cùng tham gia `NGINX_NETWORK` (mặc định `vni-ielts-edge`). Chỉ backend tham gia thêm `SHARED_DB_NETWORK` (mặc định `vni-ielts_default`). Hai network do stack dùng chung quản lý và cần có trên Docker host khi deploy.
 
-`.env.production` bị `.gitignore` chặn nên **không có trong bản clone của Jenkins**. Giữ một bản gốc trên VPS, ngoài workspace:
-
-```bash
-sudo mkdir -p /opt/vni-automation
-sudo cp .env.production /opt/vni-automation/.env.production
-sudo chmod 600 /opt/vni-automation/.env.production
-sudo chown jenkins:jenkins /opt/vni-automation/.env.production
-```
-
-Build step trong Jenkins job:
-
-```bash
-cp /opt/vni-automation/.env.production .
-docker compose --env-file .env.production up -d --build
-docker image prune -f
-```
-
-Đừng gỡ `.env.production` khỏi `.gitignore` cho tiện — làm vậy là đẩy toàn bộ App Secret và JWT key lên GitHub.
-
-### Quyền Docker cho Jenkins
-
-```bash
-sudo usermod -aG docker jenkins
-sudo systemctl restart jenkins
-```
-
-Thiếu bước này job sẽ fail với `permission denied` khi gọi Docker socket.
+### Đưa lên preview sau cutover
+- Tạo Jenkins credential loại **Secret file**, mặc định ID `vni-automation-env`. Nội dung dùng cấu hình PostgreSQL đã chạy thành công của app preview và các biến tương ứng từ `.env.example`. Nếu kết nối qua network của VNI IELTS, dùng DNS alias của PostgreSQL trên network đó cùng database và role riêng của AutomationVNI.
+- Dùng `DEPLOY=true` sau khi hoàn tất runbook cutover bên dưới và xác minh dữ liệu. Pipeline chỉ cập nhật Compose project `vni-automation` đang chạy trên đúng kết nối PostgreSQL. Mặc định proxy đang trỏ web vào `127.0.0.1:8080` và CRM vào `127.0.0.1:8150`. Thay đổi cổng đi cùng cấu hình proxy của môi trường.
+- Pipeline đợi cả hai container healthy và kiểm tra đường API qua CRM. Khi cần quay lại, dùng các image cũ và hướng dẫn rollback trong runbook, kiểm tra tương thích schema trước khi khởi động.
 
 ## 8. Dữ liệu và backup
 
@@ -290,7 +270,7 @@ pg_restore --exit-on-error --no-owner --no-privileges \
    dừng nếu cột cần chuyển đổi đã có chuỗi escape đó.
 6. Lưu cấu hình SQLite hiện tại ở nơi bảo mật, rồi sửa `.env.production` để
    `ConnectionStrings__Default` trỏ tới PostgreSQL theo mục 2–3.
-   Nếu dùng Jenkins, cập nhật cả bản gốc mà job chép vào workspace.
+   Sau khi xác minh cutover, cập nhật Jenkins Secret file bằng cấu hình PostgreSQL đã kiểm chứng.
 7. Deploy image mới bằng `docker compose --env-file .env.production up -d --build app`.
 8. Kiểm tra đăng nhập, danh sách kênh, inbox và lịch đăng trong cửa sổ bảo trì.
    Mở lại lưu lượng và deploy tự động sau khi chủ dự án xác nhận smoke test đạt.
@@ -302,7 +282,7 @@ sau cutover sẽ mất khi quay lại SQLite.
 
 1. Dừng app PostgreSQL và khôi phục cấu hình SQLite cũ trong `.env.production`
    (ví dụ `ConnectionStrings__Default=Data Source=/app/Data/vni_automation.db`).
-   Khôi phục cả bản gốc của Jenkins nếu có.
+   Thực hiện rollback thủ công và giữ deploy Jenkins ở chế độ chỉ build cho đến khi preview dùng lại PostgreSQL.
 2. Gắn lại tag Compose cho image đã lưu và khởi động với cùng volume `vni-data`.
    File SQLite gốc vẫn ở trong volume, dùng lại trực tiếp.
 

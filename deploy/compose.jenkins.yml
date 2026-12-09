@@ -1,0 +1,51 @@
+services:
+  app:
+    networks:
+      - edge
+      - shared_db
+    build:
+      args:
+        VITE_CRM_URL: ${VNI_CRM_URL:-}
+      labels:
+        org.opencontainers.image.revision: ${VNI_REVISION:-}
+        io.automationvni.preview: jenkins
+    image: vni-automation:${VNI_IMAGE_TAG:?Set the Jenkins image tag}
+    environment:
+      # This server's preview uses fake Messenger data.
+      MessageWorker__Enabled: "false"
+      CommentWorker__Enabled: "false"
+      PageMetrics__Enabled: "false"
+      CrmMockMessaging__Enabled: "true"
+      CrmMockMessaging__ReplyDelaySeconds: "4"
+      CrmScheduledMessageWorker__Enabled: "true"
+
+  crm:
+    networks:
+      - edge
+    build:
+      context: .
+      dockerfile: deploy/crm.Dockerfile
+      labels:
+        org.opencontainers.image.revision: ${VNI_REVISION:-}
+        io.automationvni.preview: jenkins
+    image: vni-automation-crm:${VNI_IMAGE_TAG:?Set the Jenkins image tag}
+    container_name: vni-automation-crm
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CRM_PORT:-8150}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/inbox"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+networks:
+  edge:
+    external: true
+    name: ${NGINX_NETWORK:-vni-ielts-edge}
+  shared_db:
+    external: true
+    name: ${SHARED_DB_NETWORK:-vni-ielts_default}

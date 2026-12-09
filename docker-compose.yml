@@ -2,10 +2,7 @@
 #
 # Dùng --env-file để Compose lấy các biến nội suy cấu hình từ .env.production.
 #
-# CI/CD: .env.production bị .gitignore chặn nên KHÔNG có trong bản clone của
-# Jenkins. Giữ một bản gốc trên VPS ngoài workspace (vd
-# /opt/vni-automation/.env.production) rồi copy vào trước khi build — xem
-# docs/DEPLOY_VPS.md mục Jenkins. Đừng gỡ nó khỏi .gitignore để tiện.
+# Jenkins bind Secret file qua VNI_SECRETS_FILE. Deploy thủ công mặc định dùng .env.production.
 
 services:
   app:
@@ -18,7 +15,7 @@ services:
 
     # Nạp toàn bộ biến trong file env vào container.
     env_file:
-      - .env.production
+      - ${VNI_SECRETS_FILE:-.env.production}
 
     extra_hosts:
       - "host.docker.internal:host-gateway"
