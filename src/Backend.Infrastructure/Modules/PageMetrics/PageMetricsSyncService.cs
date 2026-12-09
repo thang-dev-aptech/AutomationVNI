@@ -31,7 +31,7 @@ public class PageMetricsSyncService(
 {
     /// <summary>Múi giờ chốt ngày. Xem ghi chú ở <see cref="ChannelMetricDailyModel.Date"/>.</summary>
     private static readonly TimeZoneInfo VnTime =
-        Backend.Modules.Post.PendingScheduleHelper.ResolveTimeZone("Asia/Ho_Chi_Minh");
+        Backend.Modules.Post.Domain.PendingScheduleHelper.ResolveTimeZone("Asia/Ho_Chi_Minh");
 
     public async Task<MetricsSyncResult> SyncAllAsync(int maxPostsPerChannel = 100, CancellationToken ct = default)
     {

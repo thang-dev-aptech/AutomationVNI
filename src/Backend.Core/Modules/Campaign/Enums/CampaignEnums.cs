@@ -1,12 +1,5 @@
 namespace Backend.Modules.Campaign.Enums;
 
-/// <summary>Loại bài nguồn chiến dịch lọc theo media.</summary>
-public enum CampaignMediaType
-{
-    Image = 1,
-    Video = 2,
-}
-
 /// <summary>Chiến lược hình ảnh — chỉ khi MediaType = Image (giống RecycleImageStrategy).</summary>
 public enum CampaignImageStrategy
 {

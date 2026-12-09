@@ -1,12 +1,16 @@
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
-using Backend.Modules.GenerationJob.Enums;
+using Backend.Modules.GenerationJob.Application;
+using Backend.Modules.GenerationJob.Infrastructure;
+using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
+using Backend.Modules.MediaFolder.Infrastructure;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PromptTemplate;
 using Backend.Shared.Ai;
@@ -226,12 +230,15 @@ public sealed class AiImageFolderTests : IDisposable
         var services = new ServiceCollection();
         services.AddScoped(_ => NewDb());
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+        services.AddScoped<IMediaFolderStore, EfMediaFolderStore>();
+        services.AddScoped<IAiImageFolderBackfillStore, EfAiImageFolderBackfillStore>();
         services.AddScoped<AiImageFolderService>();
+        services.AddScoped<AiImageFolderBackfillService>();
         services.AddLogging();
         var provider = services.BuildServiceProvider();
-        var service = new AiImageFolderBackfillService(
+        var service = new AiImageFolderBackfillHostedService(
             provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<AiImageFolderBackfillService>.Instance);
+            NullLogger<AiImageFolderBackfillHostedService>.Instance);
         await service.StartAsync(CancellationToken.None);
     }
 
@@ -329,9 +336,9 @@ public sealed class AiImageFolderTests : IDisposable
         var user = new TestUserContext();
         var folderRepository = MediaFolderTestWiring.Create(db, user);
         return new GenerationJobPipelineService(
-            db,
-            new PostRepository(db, user, folderRepository),
-            new GenerationJobRepository(db, user),
+            new EfGenerationJobStore(db),
+            new EfPostStore(db, new Backend.Modules.ChannelGroup.ChannelGroupRepository(db, user)),
+            new GenerationJobRepository(new EfGenerationJobStore(db), user),
             MediaAssetTestWiring.CreateAssets(db, user, storage),
             null!,
             MediaAssetTestWiring.CreatePostMedia(db, user),
@@ -343,7 +350,6 @@ public sealed class AiImageFolderTests : IDisposable
             new UnavailableTextAi(),
             new UnavailableImageAi(),
             null!,
-            Options.Create(new ContentCrawlOptions()),
             Options.Create(new ReelsOptions()),
             user,
             folders ?? NewService(),
@@ -415,6 +421,7 @@ public sealed class AiImageFolderTests : IDisposable
         var services = new ServiceCollection();
         services.AddScoped(_ => NewDb());
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+        services.AddScoped<IMediaFolderStore, EfMediaFolderStore>();
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 }

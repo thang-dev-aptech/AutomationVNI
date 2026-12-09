@@ -53,24 +53,10 @@ public sealed class ModuleCycleTests
     public void BackendCyclesMatchExplicitSnapshot()
     {
         string[] expected = [
-            "Campaign→Post→Campaign",
-            "ContentCrawl→NewsSite→ContentCrawl",
-            "ContentCrawl→NewsSite→Post→GenerationJob→ContentCrawl",
-            "ContentCrawl→NewsSite→Post→PublishLog→ContentCrawl",
-            "ContentCrawl→NewsSite→Post→PublishLog→GenerationJob→ContentCrawl",
-            "ContentCrawl→Post→GenerationJob→ContentCrawl",
-            "ContentCrawl→Post→PublishLog→ContentCrawl",
-            "ContentCrawl→Post→PublishLog→GenerationJob→ContentCrawl",
-            "ContentCrawl→PublishLog→ContentCrawl",
-            "ContentCrawl→PublishLog→GenerationJob→ContentCrawl",
-            "ContentCrawl→PublishLog→Post→GenerationJob→ContentCrawl",
-            "GenerationJob→Post→GenerationJob",
-            "GenerationJob→Post→PublishLog→GenerationJob",
-            "Post→PublishLog→Post",
         ];
         Assert.Equal(expected.OrderBy(x => x, StringComparer.Ordinal), ModuleCycleRules.Baseline);
         var pairs = ArchRules.ModulePairs(ProductionAssemblies.All, "Backend.Modules");
-        Assert.Equal(83, pairs.Count);
+        Assert.Equal(64, pairs.Count);
         var diff = ModuleCycleRules.Compare(ModuleCycleRules.FindCycles(pairs), ModuleCycleRules.Baseline);
         Assert.True(diff.Added.Count == 0 && diff.Removed.Count == 0,
             $"Added: {string.Join(", ", diff.Added)}; Removed: {string.Join(", ", diff.Removed)}");

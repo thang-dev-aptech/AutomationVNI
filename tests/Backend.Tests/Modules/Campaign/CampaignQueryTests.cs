@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Campaign;
+using Backend.Modules.Campaign.Application;
+using Backend.Modules.Campaign.Infrastructure;
 using Backend.Modules.Campaign.Enums;
+using Backend.Shared.Enums;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Application;
@@ -183,8 +186,8 @@ public sealed class CampaignQueryTests : IAsyncLifetime
     {
         var db = new AppDbContext(_options);
         var user = new StubUserContext();
-        var repo = new CampaignRepository(db, user);
-        return new CampaignQueryService(db, repo, _clock);
+        var repo = new CampaignRepository(new EfCampaignStore(db), user);
+        return new CampaignQueryService(new EfCampaignQueries(db), repo, _clock);
     }
 
     private async Task<Guid> SeedChannelAsync(string name)

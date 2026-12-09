@@ -5,8 +5,6 @@ import { useMarkAllRead, useNotificationFeed } from '../hooks/useNotifications'
 import './NotificationBell.css'
 
 const KIND_ICON = {
-  1: '🔄', // CrawlStarted
-  2: '📥', // CrawlFinished
   3: '✅', // ArticleApproved
   4: '🗑', // ArticleRejected
   5: '🚀', // PostPublished
@@ -52,7 +50,7 @@ export default function NotificationBell() {
 
   const goTo = (item) => {
     setOpen(false)
-    if (item.linkUrl) navigate(item.linkUrl)
+    if (item.linkUrl && !item.linkUrl.startsWith('/crawl')) navigate(item.linkUrl)
   }
 
   return (

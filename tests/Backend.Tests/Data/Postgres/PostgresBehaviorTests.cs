@@ -7,6 +7,7 @@ using Backend.Modules.Crm.QuickReplies.Application;
 using Backend.Modules.MediaCaption;
 using Backend.Modules.PageMetrics;
 using Backend.Modules.Post;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Shared;
 using Backend.Shared.Querying;
@@ -58,7 +59,7 @@ public sealed class PostgresBehaviorTests(PostgresTestDatabase database) : IClas
 
         var user = new AnonymousUser();
         var folders = MediaFolderTestWiring.Create(db, user);
-        var repo = new PostRepository(db, user, folders);
+        var repo = new EfPostStore(db, new Backend.Modules.ChannelGroup.ChannelGroupRepository(db, user));
         var posts = await repo.GetCalendarAsync(new PostCalendarRequest
         {
             FromUtc = scheduled.AddHours(-1), ToUtc = scheduled.AddHours(1), Keyword = "đà"

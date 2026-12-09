@@ -1,0 +1,18 @@
+Backend.Modules.Campaign.CampaignChannelGroupModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.Campaign.CampaignChannelModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.Campaign.CampaignModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.Campaign.Enums.CampaignImageStrategy | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Campaign.Enums.CampaignMode | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Campaign.Enums.CampaignScheduleMode | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Campaign.Enums.CampaignStatus | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Campaign.FullMedia.CampaignMediaEvaluationModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.Campaign.FullMedia.CampaignMediaEvaluationStatus | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Campaign.FullMedia.CampaignMediaScoreModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.Campaign.FullMedia.MediaVisionProfileModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.GenerationJob.GenerationJobModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.Post.Enums.GenerationFlow | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Post.Enums.PostStatus | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Post.Enums.TikTokPostMode | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.Post.PostModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.
+Backend.Modules.PublishLog.Enums.PublishStatus | Core enum contract: retained namespace and numeric/JSON representation for persisted and HTTP values.
+Backend.Modules.PublishLog.PublishLogModel | Core persistence entity: retained namespace to preserve EF entity identity and existing schema mapping.

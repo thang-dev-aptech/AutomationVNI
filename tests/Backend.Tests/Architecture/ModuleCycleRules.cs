@@ -41,23 +41,7 @@ public static class ModuleCycleRules
         return cycles.OrderBy(cycle => cycle, StringComparer.Ordinal).ToArray();
     }
 
-    public static IReadOnlyList<string> Baseline { get; } = Array.AsReadOnly(new[]
-    {
-        "Campaign→Post→Campaign",
-        "ContentCrawl→NewsSite→ContentCrawl",
-        "ContentCrawl→NewsSite→Post→GenerationJob→ContentCrawl",
-        "ContentCrawl→NewsSite→Post→PublishLog→ContentCrawl",
-        "ContentCrawl→NewsSite→Post→PublishLog→GenerationJob→ContentCrawl",
-        "ContentCrawl→Post→GenerationJob→ContentCrawl",
-        "ContentCrawl→Post→PublishLog→ContentCrawl",
-        "ContentCrawl→Post→PublishLog→GenerationJob→ContentCrawl",
-        "ContentCrawl→PublishLog→ContentCrawl",
-        "ContentCrawl→PublishLog→GenerationJob→ContentCrawl",
-        "ContentCrawl→PublishLog→Post→GenerationJob→ContentCrawl",
-        "GenerationJob→Post→GenerationJob",
-        "GenerationJob→Post→PublishLog→GenerationJob",
-        "Post→PublishLog→Post",
-    });
+    public static IReadOnlyList<string> Baseline { get; } = Array.AsReadOnly(Array.Empty<string>());
 
     public static CycleDiff Compare(IEnumerable<string> actual, IEnumerable<string> baseline)
     {

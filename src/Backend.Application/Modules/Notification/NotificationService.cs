@@ -12,15 +12,13 @@ public sealed record NotificationFeed(List<NotificationItem> Items, int Unread);
 /// <summary>
 /// Ghi và đọc nhật ký hoạt động cho chuông thông báo.
 ///
-/// Mục đích thật của tính năng này KHÔNG phải là báo cho vui, mà là chống làm trùng: sếp bấm
-/// cào trên Telegram xong, người ngồi web thấy ngay "Telegram vừa cào Dân trí" nên không bấm
-/// lại. Vì vậy trường Actor và Source là bắt buộc và luôn hiện ra — một dòng "Đã cào xong"
-/// không nói ai làm thì vô dụng đúng ở tình huống nó sinh ra để giải quyết.
+/// Trường Actor và Source cho biết ai hoặc worker nào đã thực hiện thao tác, giúp cả nhóm
+/// hiểu trạng thái công việc mà không phải lặp lại hành động.
 /// </summary>
 public class NotificationService(IAppDbContext context, ILogger<NotificationService> logger)
 {
     /// <summary>
-    /// Ghi một thông báo. KHÔNG BAO GIỜ ném: chỗ gọi là giữa luồng cào/duyệt/đăng, ghi nhật ký
+    /// Ghi một thông báo. KHÔNG BAO GIỜ ném: chỗ gọi có thể nằm giữa luồng nghiệp vụ, ghi nhật ký
     /// hỏng mà làm chết cả việc chính thì đúng là lấy phụ đè lên chính.
     /// </summary>
     public async Task AddAsync(

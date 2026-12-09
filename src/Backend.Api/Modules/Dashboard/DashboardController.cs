@@ -1,10 +1,10 @@
 using Backend.Data;
-using Backend.Modules.GenerationJob.Enums;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.PromptTemplate.Enums;
 using Backend.Modules.PublishLog.Enums;
 using Backend.Shared;
 using Backend.Shared.Repositories;
+using Backend.Shared.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;

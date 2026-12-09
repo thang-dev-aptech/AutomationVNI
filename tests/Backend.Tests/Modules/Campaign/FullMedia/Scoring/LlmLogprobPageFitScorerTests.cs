@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Backend.Modules.Campaign.FullMedia.Scoring;
+using Backend.Modules.Campaign.Application.FullMedia.Scoring;
 using Backend.Shared.Ai;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -416,7 +416,7 @@ public sealed class LlmLogprobPageFitScorerTests
         Assert.Contains("AddFullMediaPipeline", program);
         Assert.DoesNotContain("AddFullMediaPageFit(builder.Configuration)", program);
 
-        var extPath = Path.Combine(root, "src", "Backend.Api", "Modules", "Campaign", "FullMedia",
+        var extPath = Path.Combine(root, "src", "Backend.Api", "Modules", "Campaign", "Api", "FullMedia",
             "FullMediaPipelineServiceCollectionExtensions.cs");
         Assert.True(File.Exists(extPath));
         Assert.Contains("AddFullMediaPageFit", File.ReadAllText(extPath));

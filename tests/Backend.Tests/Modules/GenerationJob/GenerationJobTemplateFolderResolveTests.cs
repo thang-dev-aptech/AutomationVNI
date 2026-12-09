@@ -1,9 +1,12 @@
 using System.Reflection;
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
+using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
+using Backend.Modules.MediaFolder.Application;
+using Backend.Modules.MediaFolder.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.SocialPublish;
@@ -126,6 +129,7 @@ public class GenerationJobTemplateFolderResolveTests : IDisposable
         var services = new ServiceCollection();
         services.AddScoped(_ => db);
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+        services.AddScoped<IMediaFolderStore, EfMediaFolderStore>();
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 
@@ -133,7 +137,7 @@ public class GenerationJobTemplateFolderResolveTests : IDisposable
     {
         var folders = MediaFolderTestWiring.Create(_db, _userContext);
         return new GenerationJobPipelineService(
-            _db,
+            new EfGenerationJobStore(_db),
             null!,
             null!,
             null!,
@@ -147,7 +151,6 @@ public class GenerationJobTemplateFolderResolveTests : IDisposable
             null!,
             null!,
             null!,
-            Options.Create(new ContentCrawlOptions()),
             Options.Create(new ReelsOptions()),
             _userContext,
             new AiImageFolderService(ScopesFor(_db), NullLogger<AiImageFolderService>.Instance),

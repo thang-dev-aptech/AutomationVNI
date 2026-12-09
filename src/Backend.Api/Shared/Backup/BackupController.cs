@@ -44,6 +44,6 @@ public class BackupController(DatabaseBackupService backup) : ControllerBase
             sizeMb = Math.Round(r.Bytes / 1024.0 / 1024.0, 1),
             articles = r.Articles,
             kept = r.Kept,
-        }, $"Đã sao lưu {r.Articles} tin, giữ {r.Kept} bản"));
+        }, $"Đã sao lưu {r.Articles} bài, giữ {r.Kept} bản"));
     }
 }

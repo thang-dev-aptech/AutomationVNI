@@ -1,9 +1,14 @@
 using Backend.Data;
 using Backend.Modules.Campaign;
+using Backend.Modules.Campaign.Application;
+using Backend.Modules.Campaign.Infrastructure;
 using Backend.Modules.Campaign.Enums;
+using Backend.Shared.Enums;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.Post;
+using Backend.Modules.Post.Application;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.Post.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -52,7 +57,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
 
         await using (var db = new AppDbContext(_options))
         {
-            var picker = new RecycleSourcePicker(db);
+            var picker = new RecycleSourcePicker(new PostRecycleSourceAdapter(db), new EfPostMediaRecycleStore(db));
             var picked = await picker.PickRandomPublishedAsync(ch, 50, CampaignMediaType.Image);
             Assert.NotEmpty(picked);
             Assert.All(picked, p => Assert.Equal("organic", p.Title));
@@ -103,7 +108,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
         for (var i = 0; i < 25; i++)
         {
             await using var db = new AppDbContext(_options);
-            var picker = new RecycleSourcePicker(db);
+            var picker = new RecycleSourcePicker(new PostRecycleSourceAdapter(db), new EfPostMediaRecycleStore(db));
 
             var images = await picker.PickRandomPublishedAsync(ch, 50, CampaignMediaType.Image);
             Assert.NotEmpty(images);
@@ -301,7 +306,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
         // (a) Create qua repository (giống API Create)
         await using (var db = new AppDbContext(_options))
         {
-            var repo = new CampaignRepository(db, new StubUserContext(AuthorA, "author-a"));
+            var repo = new CampaignRepository(new EfCampaignStore(db), new StubUserContext(AuthorA, "author-a"));
             var created = await repo.CreateAsync(new CreateCampaignRequest
             {
                 Name = "AuthorCamp",
@@ -317,7 +322,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
 
             // (c) B sửa — CreatedByUserId không đổi
             var updated = await new CampaignRepository(
-                new AppDbContext(_options),
+                new EfCampaignStore(new AppDbContext(_options)),
                 new StubUserContext(AuthorB, "author-b"))
                 .UpdateAsync(created.Id, new UpdateCampaignRequest { Name = "RenamedByB" });
             Assert.NotNull(updated);
@@ -343,7 +348,8 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
             // Calendar AuthorName + filter Authors
             var user = new StubUserContext(AuthorA, "author-a");
             var folders = MediaFolderTestWiring.Create(db, user);
-            var postRepo = new PostRepository(db, user, folders);
+            var postRepo = new PostRepository(
+                new EfPostStore(db, new Backend.Modules.ChannelGroup.ChannelGroupRepository(db, user)), user, folders);
             var from = _clock.GetUtcNow().UtcDateTime.Date;
             var to = from.AddDays(10);
             var calendar = await postRepo.GetCalendarAsync(new PostCalendarRequest
@@ -446,7 +452,7 @@ public sealed class CampaignReviewFixesTests : IAsyncLifetime
         var db = new AppDbContext(_options);
         return new CampaignGenerationService(
             db,
-            new RecycleSourcePicker(db),
+            new RecycleSourcePicker(new PostRecycleSourceAdapter(db), new EfPostMediaRecycleStore(db)),
             _clock,
             NullLogger<CampaignGenerationService>.Instance);
     }

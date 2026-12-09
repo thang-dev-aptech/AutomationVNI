@@ -3,7 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Backend.Modules.Campaign.FullMedia;
-using Backend.Modules.Campaign.FullMedia.Scoring;
+using Backend.Modules.Campaign.Application.FullMedia.Scoring;
 using Backend.Shared.Ai;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -714,13 +714,13 @@ public sealed class VotingPageFitScorerTests
     {
         var root = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        var scoringDir = Path.Combine(root, "src", "Backend.Api", "Modules", "Campaign", "FullMedia", "Scoring");
+        var scoringDir = Path.Combine(root, "src", "Backend.Api", "Modules", "Campaign", "Api", "FullMedia", "Scoring");
         Assert.True(Directory.Exists(scoringDir));
         var infrastructureScoringDir = Path.Combine(
-            root, "src", "Backend.Infrastructure", "Modules", "Campaign", "FullMedia", "Scoring");
+            root, "src", "Backend.Infrastructure", "Modules", "Campaign", "Infrastructure", "FullMedia", "Scoring");
         var usesPasses = false;
         var applicationScoringDir = Path.Combine(
-            root, "src", "Backend.Application", "Modules", "Campaign", "FullMedia", "Scoring");
+            root, "src", "Backend.Application", "Modules", "Campaign", "Application", "FullMedia", "Scoring");
         foreach (var file in Directory.GetFiles(scoringDir, "*.cs")
             .Concat(Directory.GetFiles(applicationScoringDir, "*.cs"))
             .Concat(Directory.GetFiles(infrastructureScoringDir, "*.cs")))

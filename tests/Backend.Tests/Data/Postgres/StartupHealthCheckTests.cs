@@ -1,7 +1,4 @@
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
-using Backend.Modules.NewsSite;
-using Backend.Shared.Ai;
 using Backend.Shared.Startup;
 using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
@@ -64,9 +61,6 @@ public sealed class StartupHealthCheckTests
         var logger = new RecordingLogger();
         var check = new StartupHealthCheck(
             services.GetRequiredService<IServiceScopeFactory>(),
-            new AvailableAi(),
-            Options.Create(new ContentCrawlOptions()),
-            Options.Create(new NewsSiteOptions { Enabled = false }),
             env,
             logger);
         await check.CheckAsync(CancellationToken.None);
@@ -80,13 +74,6 @@ public sealed class StartupHealthCheckTests
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter) => Messages.Add((logLevel, formatter(state, exception)));
-    }
-
-    private sealed class AvailableAi : IAiJudgeService
-    {
-        public bool IsAvailable(string? provider = null) => true;
-        public Task<string?> AskAsync(string systemPrompt, string userPrompt, int maxTokens,
-            double temperature, TimeSpan? timeout, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class TestEnvironment : IWebHostEnvironment

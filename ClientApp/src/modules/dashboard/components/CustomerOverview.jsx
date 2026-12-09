@@ -40,11 +40,11 @@ function Bar({ value, max }) {
 
 export default function CustomerOverview({ data, days, onChangeDays, onSync, syncing }) {
   const {
-    followers, engagement, posts, todo, news, pages = [], topPosts = [], upcoming = [],
+    followers, engagement, posts, todo, pages = [], topPosts = [], upcoming = [],
     sync, unavailable = [], series = [], followerSeries = [], bucketDays = 1,
   } = data
   const maxEngagement = pages.reduce((m, p) => Math.max(m, p.engagement || 0), 0)
-  const needAction = (todo?.waitingReview ?? 0) + (todo?.newsPending ?? 0)
+  const needAction = todo?.waitingReview ?? 0
   const followersPartial = followers.measured < followers.totalPages
 
   return (
@@ -108,10 +108,10 @@ export default function CustomerOverview({ data, days, onChangeDays, onSync, syn
           label="Cần bạn xử lý"
           value={num(needAction)}
           sub={needAction > 0
-            ? `${todo.newsPending} tin chờ duyệt · ${todo.waitingReview} bài chờ duyệt`
+            ? `${todo.waitingReview} bài chờ duyệt`
             : 'không còn việc tồn'}
           tone={needAction > 0 ? 'action' : 'ok'}
-          to={needAction > 0 ? '/crawl' : undefined}
+          to={needAction > 0 ? '/posts' : undefined}
         />
       </div>
 
@@ -270,23 +270,6 @@ export default function CustomerOverview({ data, days, onChangeDays, onSync, syn
             )}
           </section>
 
-          <section className="card cust-panel">
-            <header className="cust-panel-head">
-              <h2>Trang tin</h2>
-              <p>Bài viết tự động lên website</p>
-            </header>
-            <div className="news-figs">
-              <div>
-                <span className="news-num">{num(news.published)}</span>
-                <span className="news-lbl">bài đang trên web</span>
-              </div>
-              <div>
-                <span className="news-num">{num(news.inWindow)}</span>
-                <span className="news-lbl">đăng trong {days} ngày</span>
-              </div>
-            </div>
-            <Link to="/news-site" className="news-link">Mở trang tin →</Link>
-          </section>
         </div>
       </div>
 

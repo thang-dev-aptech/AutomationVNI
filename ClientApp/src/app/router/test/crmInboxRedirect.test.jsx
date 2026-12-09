@@ -1,9 +1,9 @@
 import { render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRouter from '@/app/router'
-import MainLayout, { NAV_GROUPS } from '@/app/layouts/MainLayout'
+import MainLayout from '@/app/layouts/MainLayout'
 import { buildCrmRedirectUrl } from '@/app/router/CrmRedirectPage'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -13,7 +13,6 @@ vi.mock('@/shared/hooks/usePermissions', () => ({
     canViewDashboard: true,
     canViewPosts: true,
     canCreatePost: true,
-    canViewCrawl: true,
     canViewComments: true,
     canViewMessages: true,
     canViewPlatforms: true,

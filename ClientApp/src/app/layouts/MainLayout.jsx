@@ -103,41 +103,6 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    kind: 'group',
-    key: 'tin-tuc',
-    label: 'Tin tức',
-    icon: (
-      <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="sidebar-link-icon"><path d="M4 5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a1 1 0 0 1-1-1V5Z"/><path d="M8 9h7M8 13h5"/></svg>
-    ),
-    children: [
-      {
-      to: '/crawl',
-      label: 'Tin đã cào',
-      icon: (
-        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="sidebar-link-icon">
-          <path d="M4 11a9 9 0 0 1 9 9" />
-          <path d="M4 4a16 16 0 0 1 16 16" />
-          <circle cx="5" cy="19" r="1" />
-        </svg>
-      ),
-      visible: (p) => p.canViewCrawl,
-    },
-      {
-      to: '/news-site',
-      label: 'Bài đã lên web',
-      icon: (
-        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="sidebar-link-icon">
-          <rect x="3" y="4" width="18" height="16" rx="2" />
-          <path d="M3 9h18" />
-          <path d="M7 13h6" />
-          <path d="M7 16h10" />
-        </svg>
-      ),
-      visible: (p) => p.canViewCrawl,
-    },
-    ],
-  },
-  {
     kind: 'item',
     external: true,
     href: () => import.meta.env.VITE_CRM_URL || '',

@@ -80,12 +80,13 @@ public class DatabaseBackupService(
         await using var command = conn.CreateCommand();
         command.Transaction = transaction;
 
-        // Đếm tin trên cùng snapshot mà pg_dump sẽ dùng, kể cả khi app đang ghi thêm tin.
         command.CommandText = "SET TRANSACTION READ ONLY";
         await command.ExecuteNonQueryAsync(ct);
         command.CommandText = "SELECT pg_export_snapshot()";
         var snapshot = (string)(await command.ExecuteScalarAsync(ct))!;
-        command.CommandText = """SELECT count(*) FROM "CrawledArticles" """;
+        // Keep the historical articles result field meaningful: CrawledArticles was dropped
+        // with ContentCrawl (decision 3e3690ad), so Posts now proves the dump contains data.
+        command.CommandText = "SELECT COUNT(*) FROM \"Posts\"";
         var articles = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
 
         var start = new ProcessStartInfo("pg_dump")

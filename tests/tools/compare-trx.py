@@ -42,6 +42,22 @@ def load_rename_map(path: str | None) -> list[tuple[str, str]]:
     return rules
 
 
+def load_removed(path: str | None) -> list[str]:
+    if not path:
+        return []
+    removed: list[str] = []
+    for line_no, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not raw.strip():
+            continue
+        if "|" not in raw:
+            fail([f"removed dòng {line_no} thiếu '|': {raw}"])
+        name, reason = (part.strip() for part in raw.split("|", 1))
+        if not name or not reason:
+            fail([f"removed dòng {line_no} thiếu test name hoặc lý do"])
+        removed.append(name)
+    return removed
+
+
 def apply_rename(test_name: str, rules: list[tuple[str, str]]) -> str:
     """Ưu tiên tên test đầy đủ, sau đó dùng tiền tố lớp dài nhất khớp."""
     for old, new in rules:
@@ -132,11 +148,24 @@ def main() -> None:
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--current", required=True)
     parser.add_argument("--rename-map")
+    parser.add_argument("--removed", help="danh sách test được phép xóa, mỗi dòng FQN | lý do")
     args = parser.parse_args()
 
     rules = load_rename_map(args.rename_map)
+    removed = load_removed(args.removed)
     baseline = [apply_rename(name, rules) for name in load_results(args.baseline)]
     current = load_results(args.current)
+    if removed:
+        baseline_counts = Counter(baseline)
+        current_counts = Counter(current)
+        removed_counts = Counter(removed)
+        invalid = [name for name, count in removed_counts.items() if count > baseline_counts.get(name, 0)]
+        still_present = [name for name in removed_counts if current_counts.get(name, 0)]
+        if invalid:
+            fail(["removed test không có trong baseline:", *invalid])
+        if still_present:
+            fail(["removed test vẫn còn trong current:", *still_present])
+        baseline = [name for name in baseline if name not in removed_counts]
     missing = compare(baseline, current)
     if missing:
         print("thiếu kết quả của baseline:")

@@ -1,5 +1,6 @@
 using Backend.Api;
 using Backend.Modules.GoogleDrive.Infrastructure;
+using Backend.Modules.Campaign.Infrastructure;
 using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
@@ -10,15 +11,19 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.Category;
 using Backend.Modules.ChannelGroup;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
+using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaAsset.Enums;
 using Backend.Modules.MediaCaption.Infrastructure;
 using Backend.Modules.MediaEmbedding.Api;
 using Backend.Modules.PageContext;
 using Backend.Modules.Post;
+using Backend.Modules.PublishLog.Infrastructure;
+using Backend.Modules.PublishLog.Application;
 using Backend.Modules.Post.Enums;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.PromptTemplate;
 using Backend.Modules.PublishLog;
 using Backend.Modules.SocialChannel;
@@ -109,27 +114,20 @@ public sealed class PostCalendarFiltersTests : IAsyncLifetime
                     services.AddSocialConnections();
                     services.AddScoped<ChannelGroupRepository>();
                     services.AddMediaEmbedding();
-                    services.AddScoped<GenerationJobRepository>();
-                    services.AddScoped<PublishLogRepository>();
-                    services.AddScoped<PostRepository>();
-                    services.AddScoped<PostWorkflowService>();
-                    services.AddScoped<PostFromMediaService>();
-                    services.AddScoped<RecycleSourcePicker>();
-                    services.AddScoped<PostRecycleService>();
-                    services.AddScoped<AiImageFolderService>();
+                    services.AddGenerationJobs();
+                    services.AddPosts();
+                    services.AddPublishLog(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+                    services.AddSingleton<IPublishFormattingOptions>(new PublishFormattingOptions());
+                    services.AddPostRecycleSource();
+
                     services.AddScoped<IMediaAnalysisService, MediaIntelligenceService>();
                     services.AddMediaVisionForTests();
-                    services.AddScoped<GenerationJobPipelineService>();
-                    services.AddScoped<PublishPipelineService>();
-                    services.AddScoped<IPublishPipelineService>(sp =>
-                        sp.GetRequiredService<PublishPipelineService>());
+
                     services.AddSingleton<IFileStorageService, InMemoryImageStorage>();
                     services.AddSingleton<IImageOverlayService, IdleOverlayService>();
                     services.AddSingleton<IAiTextGenerationService>(new CountingTextService(new AiProbe()));
                     services.AddSingleton<IAiImageGenerationService>(new CountingImageService(new AiProbe()));
                     services.AddSingleton<ISocialPublishService, IdlePublishService>();
-                    services.AddSingleton<IOptions<ContentCrawlOptions>>(
-                        Options.Create(new ContentCrawlOptions()));
                     services.AddSingleton<IOptions<ReelsOptions>>(Options.Create(new ReelsOptions()));
                     services.AddSingleton<IOptions<AiProvidersOptions>>(
                         Options.Create(new AiProvidersOptions()));

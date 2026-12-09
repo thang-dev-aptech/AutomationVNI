@@ -3,7 +3,9 @@ using Backend.Data;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
 using Backend.Modules.Post;
+using Backend.Modules.Post.Application;
 using Backend.Modules.Post.Enums;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Tests.Infrastructure;
@@ -29,7 +31,8 @@ public class PostBulkCreateChungChiTests : IDisposable
         _db = new AppDbContext(options);
         var user = new TestUserContext();
         var folders = MediaFolderTestWiring.Create(_db, user);
-        _repo = new PostRepository(_db, user, folders);
+        var store = new EfPostStore(_db, new Backend.Modules.ChannelGroup.ChannelGroupRepository(_db, user));
+        _repo = new PostRepository(store, user, folders);
     }
 
     public void Dispose()

@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Xml.Linq;
 using Backend.Data;
-using Backend.Modules.NewsSite;
 using Fixture.Modules;
 using Fixture.Modules.Alpha;
 using Fixture.Modules.Crm.Opportunities.Application;
@@ -158,7 +157,6 @@ public sealed class ProjectLayerTests
     [InlineData(typeof(ApplicationUser))]
     [InlineData(typeof(IAppDbContext))]
     [InlineData(typeof(AppDbContext))]
-    [InlineData(typeof(NewsPublicController))]
     public void ProductionAssemblyTypesDoNotDependOnSqlite(Type marker)
     {
         var result = Types.InAssembly(marker.Assembly).Should()

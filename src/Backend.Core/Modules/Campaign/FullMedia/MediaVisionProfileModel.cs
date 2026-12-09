@@ -1,3 +1,4 @@
+using Backend.Modules.Campaign.Domain.FullMedia;
 using Backend.Shared;
 
 namespace Backend.Modules.Campaign.FullMedia;

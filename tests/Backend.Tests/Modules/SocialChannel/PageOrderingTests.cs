@@ -1,6 +1,5 @@
 using Backend.Modules.MediaFolder.Application;
 using Backend.Data;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.GoogleDrive;
 using Backend.Modules.MediaAsset;
 using Backend.Modules.MediaFolder;
@@ -12,7 +11,6 @@ using Backend.Modules.SocialChannel.Infrastructure;
 using Backend.Modules.SocialConnection;
 using Backend.Modules.SocialConnection.Application;
 using Backend.Modules.SocialConnection.Infrastructure;
-using Backend.Shared.Notification;
 using Backend.Tests.Infrastructure;
 using Backend.Tests.Modules.MediaFolder;
 using Backend.Tests.Shared;
@@ -297,23 +295,4 @@ public sealed class PageOrderingTests : IDisposable
         Assert.Equal(["Brand Alpha"], single.Items.Select(x => x.BrandName));
     }
 
-    // ── Telegram ────────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task TelegramPageList_VniFirstAndSkipsInactive()
-    {
-        _channels["Alpha"].IsActive = false;
-        await _db.SaveChangesAsync();
-        var service = new CrawlTelegramService(
-            _db, null!, null!, null!, null!, null!, null!, null!,
-            Options.Create(new TelegramOptions()), Options.Create(new ContentCrawlOptions()),
-            NullLogger<CrawlTelegramService>.Instance);
-
-        var reply = await service.HandleCommandAsync(1, "/page");
-
-        // Bot HTML-encode tên (Esc) để gửi Telegram; giải mã lại trước khi so sánh.
-        var names = reply.Text.Split('\n').Where(l => l.StartsWith("· "))
-            .Select(l => System.Net.WebUtility.HtmlDecode(l[2..])).ToList();
-        Assert.Equal(Expected.Where(n => n != "Alpha"), names);
-    }
 }

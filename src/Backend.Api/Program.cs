@@ -4,10 +4,13 @@ using Backend.Data;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Auth;
 using Backend.Modules.Category;
-using Backend.Modules.ContentCrawl;
 using Backend.Modules.Crm;
 using Backend.Modules.Campaign.FullMedia;
+using Backend.Modules.Campaign.Infrastructure;
+using Backend.Modules.Campaign.Api;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
+using Backend.Modules.GenerationJob.Infrastructure;
 using Backend.Modules.GoogleDrive.Api;
 using Backend.Modules.MediaCaption.Api;
 using Backend.Modules.MediaEmbedding.Api;
@@ -15,7 +18,9 @@ using Backend.Modules.PageContext;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.Post;
+using Backend.Modules.Post.Infrastructure;
 using Backend.Modules.PublishLog;
+using Backend.Modules.PublishLog.Infrastructure;
 using Backend.Modules.SocialChannel.Api;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialConnection.Api;
@@ -42,11 +47,10 @@ var builder = WebApplication.CreateBuilder(args);
 // Tắt bằng ES_LOGGING_ENABLED=false hoặc bỏ biến; secret chỉ từ env (xem .env.example).
 builder.AddElasticsearchLogging();
 
-// Mặc định .NET: 1 BackgroundService (crawl, gửi mail, đồng bộ comment, refresh token...) ném
+// Mặc định .NET: 1 BackgroundService (gửi mail, đồng bộ comment, refresh token...) ném
 // exception chưa bắt là KÉO SẬP TOÀN BỘ app — kể cả API đăng nhập, không riêng gì worker đó.
-// Đã xảy ra thật: ContentCrawlWorker timeout gọi HTTP 20s, exception lọt qua catch lọc sai kiểu,
-// cả app tắt và không tự bật lại (log production 2026-08-30). Đã vá từng chỗ lọc sai, nhưng đây
-// là lưới an toàn cuối — lỗi nào sót/lỗi mới phát sinh chỉ dừng ĐÚNG worker đó, không giết cả app.
+// Worker từng kéo sập cả app do lỗi timeout lọt qua catch; đây là lưới an toàn cuối để lỗi chỉ
+// dừng đúng worker đó, không giết cả app.
 builder.Services.Configure<HostOptions>(o =>
     o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
 
@@ -104,34 +108,19 @@ builder.Services.AddSingleton<IFileStorageService, LocalFileStorageService>();
 
 // Module repositories
 builder.Services.AddScoped<CategoryRepository>();
-builder.Services.AddScoped<Backend.Modules.ChannelGroup.ChannelGroupRepository>();
 builder.Services.AddScoped<Backend.Modules.ChannelGroup.ChannelGroupImportService>();
-builder.Services.AddScoped<Backend.Modules.Campaign.CampaignRepository>();
-builder.Services.AddScoped<Backend.Modules.Campaign.CampaignGenerationService>();
-builder.Services.AddScoped<Backend.Modules.Campaign.CampaignQueryService>();
-builder.Services.AddScoped<Backend.Modules.Post.RecycleSourcePicker>();
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.Configure<Backend.Modules.Campaign.CampaignWorkerOptions>(
-    builder.Configuration.GetSection("CampaignWorker"));
 builder.Services.AddFullMediaPipeline(builder.Configuration);
 builder.Services.AddSocialChannels();
 builder.Services.AddSocialConnections();
 builder.Services.AddScoped<PageContextRepository>();
 builder.Services.AddScoped<Backend.Modules.PromptTemplate.PromptTemplateRepository>();
-builder.Services.AddScoped<PostRepository>();
-builder.Services.AddScoped<PostFromMediaService>();
-builder.Services.AddScoped<PostWorkflowService>();
-builder.Services.AddScoped<PostBulkActionService>();
+builder.Services.AddPosts();
 builder.Services.AddMediaFolders();
 builder.Services.AddScoped<Backend.Modules.MusicTrack.MusicTrackRepository>();
 builder.Services.AddMediaAssets();
-builder.Services.AddScoped<PostRecycleService>();
-builder.Services.AddScoped<GenerationJobRepository>();
-builder.Services.AddScoped<GenerationJobPipelineService>();
-builder.Services.AddScoped<AiImageFolderService>();
-builder.Services.AddHostedService<AiImageFolderBackfillService>();
-builder.Services.AddScoped<IPublishPipelineService, PublishPipelineService>();
-builder.Services.AddScoped<PublishLogRepository>();
+builder.Services.AddGenerationJobs();
+builder.Services.AddPublishLog(builder.Configuration);
 builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
@@ -146,7 +135,7 @@ builder.Services.AddHostedService<Backend.Shared.Backup.DatabaseBackupWorker>();
 
 builder.Services.AddHostedService<Backend.Shared.Scheduler.ScheduledPostPublisherService>();
 builder.Services.AddHostedService<Backend.Shared.Generation.PostGenerationWorker>();
-builder.Services.AddHostedService<Backend.Modules.Campaign.CampaignWorker>();
+builder.Services.AddCampaigns(builder.Configuration);
 builder.Services.AddMediaCaption(builder.Configuration);
 builder.Services.AddHostedService<CommentWebhookHydrationWorker>();
 builder.Services.AddHostedService<CommentReconcileWorker>();
@@ -157,35 +146,8 @@ builder.Services.Configure<Backend.Modules.ShortLink.ShortLinkOptions>(
     builder.Configuration.GetSection("ShortLink"));
 builder.Services.AddScoped<Backend.Modules.ShortLink.ShortLinkService>();
 
-// ── Cào tin (ContentCrawl) ────────────────────────────────────────────────────
-builder.Services.Configure<ContentCrawlOptions>(builder.Configuration.GetSection("ContentCrawl"));
-builder.Services.AddScoped<ContentCrawlRepository>();
-builder.Services.AddScoped<ContentDedupService>();
+// ── Notification dùng chung cho CRM và publish ────────────────────────────────
 builder.Services.AddScoped<Backend.Modules.Notification.NotificationService>();
-builder.Services.AddScoped<CrawlScreenService>();
-
-// ── Trang tin công khai (NewsSite) ────────────────────────────────────────────
-builder.Services.Configure<Backend.Modules.NewsSite.NewsSiteOptions>(
-    builder.Configuration.GetSection("NewsSite"));
-builder.Services.AddScoped<Backend.Modules.NewsSite.NewsSiteRepository>();
-builder.Services.AddScoped<Backend.Modules.NewsSite.NewsComposeService>();
-builder.Services.AddScoped<Backend.Modules.NewsSite.NewsOgImageService>();
-builder.Services.AddScoped<Backend.Modules.NewsSite.NewsSiteBuilder>();
-builder.Services.AddScoped<Backend.Modules.NewsSite.INewsSiteBuilder>(sp =>
-    sp.GetRequiredService<Backend.Modules.NewsSite.NewsSiteBuilder>());
-builder.Services.AddScoped<Backend.Modules.NewsSite.NewsDedupService>();
-builder.Services.AddScoped<Backend.Modules.NewsSite.NewsPublisher>();
-builder.Services.AddScoped<Backend.Modules.NewsSite.NewsFanpageService>();
-
-// ── Email (bản tin trang tin) ─────────────────────────────────────────────────
-builder.Services.Configure<Backend.Shared.Email.EmailOptions>(
-    builder.Configuration.GetSection("Email"));
-builder.Services.AddScoped<Backend.Shared.Email.IEmailSender, Backend.Shared.Email.SmtpEmailSender>();
-builder.Services.AddHostedService<Backend.Modules.NewsSite.NewsletterSendWorker>();
-builder.Services.AddScoped<ContentCrawlPipelineService>();
-builder.Services.AddContentCrawlAdapters(builder.Configuration);
-builder.Services.AddScoped<CrawlSourcePortability>();
-builder.Services.AddHostedService<ContentCrawlWorker>();
 
 // ── Nhập file từ Google Drive (GDRIVE-01) ─────────────────────────────────────
 builder.Services.AddGoogleDrive(builder.Configuration);
@@ -198,14 +160,10 @@ builder.Services.AddHostedService<Backend.Modules.PageMetrics.PageMetricsWorker>
 // Soi cấu hình một lượt lúc khởi động — hệ thống này hỏng câm rất giỏi.
 builder.Services.AddHostedService<Backend.Shared.Startup.StartupHealthCheck>();
 
-// ── Bot Telegram duyệt tin ────────────────────────────────────────────────────
+// ── Telegram adapter dùng chung ───────────────────────────────────────────────
 builder.Services.Configure<Backend.Shared.Notification.TelegramOptions>(
     builder.Configuration.GetSection("Telegram"));
 builder.Services.AddTelegramAdapter();
-builder.Services.AddSingleton<CrawlTelegramSelectionStore>();
-builder.Services.AddScoped<CrawlTelegramService>();
-builder.Services.AddScoped<CrawlAutoPublishService>();
-builder.Services.AddHostedService<CrawlTelegramWorker>();
 builder.Services.AddMediaEmbedding();
 builder.Services.AddScoped<ApiLogRepository>();
 builder.Services.AddScoped<IDevDataSeeder, DevDataSeeder>();
@@ -245,77 +203,6 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// ── Xem thử trang tin ngay trên backend ──────────────────────────────────────
-//
-// Trang tin là HTML tĩnh sinh ra ở Storage/News. Trên VPS thật nginx phục vụ thư mục đó tại
-// tintuc.vni.edu.vn. Lúc chưa gắn tên miền, nút "Xem trên web" trỏ vào một địa chỉ không tồn
-// tại — bấm ra lỗi DNS, và người duyệt không có cách nào xem bài mình vừa duyệt.
-//
-// PHỤC VỤ Ở GỐC CỦA MỘT TÊN MIỀN PHỤ, không phải ở đường dẫn con.
-//
-// Đã thử /preview trước và HỎNG: HTML trỏ tài nguyên bằng đường dẫn tuyệt đối từ gốc
-// ("/assets/styles.css", "/chuyen-muc/giao-duc/"), nên đặt dưới /preview thì trình duyệt đi
-// tìm /assets/styles.css của ứng dụng quản trị. Trang hiện ra trần trụi không CSS — nội dung
-// vẫn đúng nên nhìn qua tưởng chỉ lỗi giao diện, thực ra MỌI link trong trang đều sai.
-//
-// preview.localhost trỏ về 127.0.0.1 sẵn trên mọi trình duyệt hiện đại, không phải sửa /etc/hosts.
-// Trang tin nằm ở gốc của tên miền đó nên đường dẫn tuyệt đối khớp y như trên VPS thật.
-//
-// Chỉ để XEM THỬ. Địa chỉ đi ra ngoài (canonical, og:url, sitemap, link dán ở bình luận
-// Facebook) vẫn lấy từ NewsSite:PublicBaseUrl.
-var newsRoot = Path.Combine(app.Environment.ContentRootPath, "Storage", "News");
-Directory.CreateDirectory(newsRoot);
-var newsFiles = new PhysicalFileProvider(newsRoot);
-
-app.MapWhen(
-    ctx => ctx.Request.Host.Host.StartsWith("preview.", StringComparison.OrdinalIgnoreCase),
-    branch =>
-    {
-        // Tự đổi "/" và "/chuyen-muc/giao-duc/" thành file index.html.
-        //
-        // UseDefaultFiles KHÔNG ăn bên trong nhánh MapWhen dù đã truyền FileProvider — tệp gọi
-        // thẳng tên thì 200, còn thư mục vẫn 404. Viết tay ba dòng thì chắc chắn và đọc là hiểu,
-        // hơn là đi dò xem middleware kia quyết định dựa vào cái gì.
-        branch.Use(async (ctx, next) =>
-        {
-            // GỠ endpoint đã được định tuyến chọn trước đó.
-            //
-            // .NET tự chèn UseRouting ở đầu pipeline, nên khi tới đây "/" đã khớp fallback của
-            // ứng dụng quản trị. StaticFileMiddleware CỐ Ý bỏ qua mọi yêu cầu đã có endpoint —
-            // để không giẫm lên route thật. Kết quả: /index.html gọi thẳng thì 200, còn "/" thì
-            // 404, dù đã đổi đường dẫn đúng. Mất khá lâu mới tìm ra vì hai đường dẫn cuối cùng
-            // giống hệt nhau, chỉ khác cái endpoint vô hình đi kèm.
-            ctx.SetEndpoint(null);
-
-            // Thư mục → file index.html. UseDefaultFiles không ăn trong nhánh MapWhen.
-            var path = ctx.Request.Path.Value ?? "/";
-            if (path.EndsWith('/'))
-                ctx.Request.Path = path + "index.html";
-
-            await next();
-        });
-
-        branch.UseStaticFiles(new StaticFileOptions
-        {
-            FileProvider = newsFiles,
-            // Trang dựng lại mỗi lượt duyệt. Cache lâu thì vừa duyệt xong mở ra vẫn thấy bài cũ
-            // và tưởng hệ thống hỏng.
-            OnPrepareResponse = ctx =>
-                ctx.Context.Response.Headers.CacheControl = "no-cache, must-revalidate",
-        });
-
-        // KẾT THÚC nhánh tại đây. Không có dòng này thì yêu cầu không khớp file nào sẽ đi tiếp
-        // xuống pipeline chính, gặp fallback của ứng dụng quản trị và ném lỗi 500 khó hiểu —
-        // đúng thứ vừa gặp khi đặt nhánh này sai chỗ.
-        branch.Run(async ctx =>
-        {
-            ctx.Response.StatusCode = 404;
-            ctx.Response.ContentType = "text/plain; charset=utf-8";
-            await ctx.Response.WriteAsync("Không có trang này trên bản xem thử.");
-        });
-    });
-
-
 await app.Services.MigrateBackendDatabaseAsync();
 
 var devSeedOptions = app.Configuration.GetSection("DevSeed").Get<DevSeedOptions>();
@@ -323,7 +210,6 @@ if (devSeedOptions?.Enabled == true && !app.Environment.IsDevelopment())
     app.Logger.LogWarning("DevSeed is enabled outside Development — disable for production deployments");
 
 await IdentitySeeder.SeedAsync(app.Services);
-await Backend.Modules.ContentCrawl.NewsCategorySeeder.SeedAsync(app.Services);
 
 using (var seedScope = app.Services.CreateScope())
 {
@@ -360,6 +246,20 @@ app.UseMiddleware<ApiLogMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+
+// Removed NewsSite and ContentCrawl APIs must not fall through to the SPA shell.
+// Keep these fallbacks scoped to the removed route roots; matched API endpoints still win.
+foreach (var removedApiPrefix in new[]
+         {
+             "/api/NewsSite/{**path}",
+             "/api/ContentCrawl/{**path}",
+             "/api/news-public/{**path}"
+         })
+{
+    app.MapFallback(removedApiPrefix, () => Results.NotFound())
+        .WithOrder(int.MaxValue - 1)
+        .ExcludeFromDescription();
+}
 
 // SPA fallback for client-side routes (e.g. /platforms, /posts/:id) → serve dist/index.html.
 if (spaAvailable)

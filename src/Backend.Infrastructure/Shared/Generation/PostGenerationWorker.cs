@@ -1,5 +1,6 @@
 using Backend.Data;
 using Backend.Modules.GenerationJob;
+using Backend.Modules.GenerationJob.Application;
 using Backend.Modules.Post;
 using Backend.Modules.Post.Enums;
 using Microsoft.EntityFrameworkCore;
