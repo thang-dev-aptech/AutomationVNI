@@ -129,27 +129,8 @@ public sealed class ZaloOaReplyPolicyTests
     }
 
     [Fact]
-    public async Task PageConversationCommand_AllowsVerifiedDirectReplyPast24HoursButBefore7Days()
+    public async Task PageConversationCommand_BlocksMissingVerificationBeforeGateway()
     {
-        var gateway = new RecordingGateway();
-        var conversation = ConversationAt(Now.AddDays(-6).AddHours(-23));
-        var commands = Commands(conversation, gateway);
-
-        await commands.SendWithMessageIdAsync(conversation.Id, new SendPageMessageRequest { Text = "xin chào" }, CancellationToken.None);
-
-        Assert.Equal(1, gateway.Calls);
-    }
-
-    [Fact]
-    public async Task PageConversationCommand_BlocksExpiredOrUnverifiedDirectBeforeGateway()
-    {
-        var expiredGateway = new RecordingGateway();
-        var expired = ConversationAt(Now.AddDays(-7).AddHours(-1));
-        var expiredCommands = Commands(expired, expiredGateway);
-        await Assert.ThrowsAsync<ReplyWindowClosedException>(() => expiredCommands.SendWithMessageIdAsync(
-            expired.Id, new SendPageMessageRequest { Text = "xin chào" }, CancellationToken.None));
-        Assert.Equal(0, expiredGateway.Calls);
-
         var unverifiedGateway = new RecordingGateway();
         var unverified = ConversationAt(lastCustomerAt: null);
         var unverifiedCommands = Commands(unverified, unverifiedGateway);
@@ -157,6 +138,21 @@ public sealed class ZaloOaReplyPolicyTests
             unverified.Id, new SendPageMessageRequest { Text = "xin chào" }, CancellationToken.None));
         Assert.Equal("DirectInteractionUnverified", blocked.ReasonCode);
         Assert.Equal(0, unverifiedGateway.Calls);
+    }
+
+    [Fact]
+    public async Task PageConversationCommand_DoesNotTreatFreshGenericUtcMessageTimeAsVerifiedOaUidEvidence()
+    {
+        var gateway = new RecordingGateway();
+        var conversation = ConversationAt(Now.AddMinutes(-1));
+        var commands = Commands(conversation, gateway);
+
+        var blocked = await Assert.ThrowsAsync<ZaloReplyPolicyException>(() => commands.SendWithMessageIdAsync(
+            conversation.Id, new SendPageMessageRequest { Text = "xin chào" }, CancellationToken.None));
+
+        Assert.Equal("DirectInteractionUnverified", blocked.ReasonCode);
+        Assert.Equal("Chưa xác minh được tương tác gần nhất giữa OA và UID này.", blocked.Message);
+        Assert.Equal(0, gateway.Calls);
     }
 
     private static ZaloReplyPolicyDecision EvaluateDirect(DateTimeOffset occurredAt, string oaId = "oa-verified", string uid = "uid-verified")

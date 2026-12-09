@@ -38,7 +38,7 @@ public sealed class PageConversationCommands(
             if (replyPolicy is null)
                 throw new ZaloReplyPolicyException("ZaloOaDisabled", "Tích hợp Zalo OA chưa được bật.");
 
-            var context = CreateZaloPolicyContext(channel, conversation);
+            var context = CreateZaloPolicyContext();
             var decision = replyPolicy.Evaluate(channel, conversation, context);
             if (!decision.CanReply)
             {
@@ -75,13 +75,11 @@ public sealed class PageConversationCommands(
         return (response, string.IsNullOrWhiteSpace(result.MessageId) ? null : result.MessageId);
     }
 
-    private static ZaloReplyPolicyContext CreateZaloPolicyContext(SocialChannelModel channel, PageConversationModel conversation)
-    {
-        var interactions = conversation.LastCustomerMessageAt is { Kind: DateTimeKind.Utc } at
-            ? new[] { new VerifiedOaUidInteraction(channel.ExternalPageId, conversation.ParticipantExternalId, new DateTimeOffset(at)) }
-            : Array.Empty<VerifiedOaUidInteraction>();
-        return new ZaloReplyPolicyContext(ZaloConversationKind.Direct, VerifiedDirectInteractions: interactions);
-    }
+    // The current inbox timestamp is generic message metadata, not provider-verified
+    // OA/UID evidence. Until the provider ingestion path supplies verified evidence,
+    // production sends must fail closed even when this timestamp is recent.
+    private static ZaloReplyPolicyContext CreateZaloPolicyContext()
+        => new(ZaloConversationKind.Direct);
 
     public async Task<PageConversationResponse> SetStatusAsync(Guid id, MessageInboxStatus status, CancellationToken ct)
     {
