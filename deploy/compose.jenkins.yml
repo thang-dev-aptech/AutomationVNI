@@ -1,5 +1,8 @@
 services:
   app:
+    networks:
+      - edge
+      - shared_db
     build:
       args:
         VITE_CRM_URL: ${VNI_CRM_URL:-}
@@ -17,6 +20,8 @@ services:
       CrmScheduledMessageWorker__Enabled: "true"
 
   crm:
+    networks:
+      - edge
     build:
       context: .
       dockerfile: deploy/crm.Dockerfile
@@ -36,3 +41,11 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+
+networks:
+  edge:
+    external: true
+    name: ${NGINX_NETWORK:-vni-ielts-edge}
+  shared_db:
+    external: true
+    name: ${SHARED_DB_NETWORK:-vni-ielts_default}

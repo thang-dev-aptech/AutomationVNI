@@ -16,6 +16,8 @@ pipeline {
         string(name: 'BRANCH', defaultValue: 'main', description: 'Nhánh Git cần build và triển khai.')
         string(name: 'PUBLIC_HOST', defaultValue: 'auto.vni.edu.vn', description: 'Domain AutomationVNI, không kèm https://.')
         string(name: 'CRM_HOST', defaultValue: 'crm.vni.edu.vn', description: 'Domain CRM, không kèm https://.')
+        string(name: 'NGINX_NETWORK', defaultValue: 'vni-ielts-edge', description: 'Docker network dùng chung với Nginx của VNI IELTS.')
+        string(name: 'SHARED_DB_NETWORK', defaultValue: 'vni-ielts_default', description: 'Docker network của PostgreSQL dùng chung với VNI IELTS.')
         string(name: 'SECRETS_CREDENTIAL_ID', defaultValue: 'vni-automation-env', description: 'Jenkins Secret file chứa cấu hình preview PostgreSQL.')
         booleanParam(name: 'RUN_CHECKS', defaultValue: true, description: 'Chạy lint và test trước khi build image.')
         booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Triển khai preview sau khi đã hoàn tất chuyển SQLite sang PostgreSQL.')
@@ -25,7 +27,6 @@ pipeline {
     environment {
         COMPOSE_FILE_PATH = 'deploy/compose.jenkins.yml'
         COMPOSE_PROJECT_NAME = 'vni-automation'
-        NGINX_NETWORK = 'vni-automation_default'
     }
 
     stages {
@@ -44,11 +45,19 @@ for host in "$PUBLIC_HOST" "$CRM_HOST"; do
     printf '%s\\n' "$host" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9.-]*$'
 done
 printf '%s\\n' "$KEEP_IMAGE_BUILDS" | grep -Eq '^[1-9][0-9]*$'
+for network in "$NGINX_NETWORK" "$SHARED_DB_NETWORK"; do
+    printf '%s\\n' "$network" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+    if [ "$DEPLOY" = "true" ] && ! docker network inspect "$network" >/dev/null 2>&1; then
+        printf 'Thiếu Docker network dùng chung: %s\\n' "$network" >&2
+        exit 1
+    fi
+done
+if [ "$NGINX_NETWORK" = "$SHARED_DB_NETWORK" ]; then
+    echo 'NGINX_NETWORK và SHARED_DB_NETWORK phải là hai network riêng.' >&2
+    exit 1
+fi
 docker version
 docker compose version
-if [ "$DEPLOY" = "true" ]; then
-    docker network inspect "$NGINX_NETWORK" >/dev/null
-fi
 '''
             }
         }
@@ -122,7 +131,7 @@ compose images
 compose up -d --no-build --pull never --wait --wait-timeout 180 app crm
 compose exec -T --interactive=false app curl -fsS http://127.0.0.1:8080/ -o /dev/null
 compose exec -T --interactive=false crm wget -q -O /dev/null http://127.0.0.1/inbox
-status=$(compose exec -T --interactive=false app curl -sS -o /dev/null -w '%{http_code}' http://crm/api/auth/me)
+status=$(compose exec -T --interactive=false app curl -sS -o /dev/null -w '%{http_code}' http://vni-automation-crm/api/auth/me)
 test "$status" = 401
 '''
                 }
