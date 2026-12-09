@@ -1,35 +1,54 @@
+// AutomationVNI: triển khai bản preview lên Docker host bằng Jenkins.
+// Hai image: AutomationVNI (API + SPA) và CRM (Nginx phục vụ SPA, chuyển tiếp API).
+// Nginx bên ngoài phải join NGINX_NETWORK và trỏ PUBLIC_HOST/CRM_HOST vào hai container.
 pipeline {
     agent { label 'docker-host' }
 
     options {
         timestamps()
         timeout(time: 45, unit: 'MINUTES')
-        buildDiscarder(logRotator(numToKeepStr: '5'))
+        buildDiscarder(logRotator(numToKeepStr: '3'))
         disableConcurrentBuilds()
         skipDefaultCheckout(true)
     }
 
     parameters {
-        booleanParam(name: 'RUN_CHECKS', defaultValue: true, description: 'Run the backend and both frontend test suites before building.')
-        booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Update the existing preview after its PostgreSQL cutover has been verified.')
-        string(name: 'CRM_URL', defaultValue: 'https://crm.northstarhq.dpdns.org/inbox', trim: true, description: 'Public URL of the CRM inbox.')
-        string(name: 'SECRETS_CREDENTIAL_ID', defaultValue: 'vni-automation-env', trim: true, description: 'Jenkins Secret file with the existing PostgreSQL preview configuration.')
+        string(name: 'BRANCH', defaultValue: 'main', description: 'Nhánh Git cần build và triển khai.')
+        string(name: 'PUBLIC_HOST', defaultValue: 'auto.vni.edu.vn', description: 'Domain AutomationVNI, không kèm https://.')
+        string(name: 'CRM_HOST', defaultValue: 'crm.vni.edu.vn', description: 'Domain CRM, không kèm https://.')
+        string(name: 'SECRETS_CREDENTIAL_ID', defaultValue: 'vni-automation-env', description: 'Jenkins Secret file chứa cấu hình preview PostgreSQL.')
+        booleanParam(name: 'RUN_CHECKS', defaultValue: true, description: 'Chạy lint và test trước khi build image.')
+        booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Triển khai preview sau khi đã hoàn tất chuyển SQLite sang PostgreSQL.')
+        string(name: 'KEEP_IMAGE_BUILDS', defaultValue: '3', description: 'Số bản build Jenkins giữ lại cho mỗi image. Luôn giữ image đang được container sử dụng.')
+    }
+
+    environment {
+        COMPOSE_FILE_PATH = 'deploy/compose.jenkins.yml'
+        COMPOSE_PROJECT_NAME = 'vni-automation'
+        NGINX_NETWORK = 'vni-automation_default'
     }
 
     stages {
-        stage('Checkout and validate') {
+        stage('Checkout') {
             steps {
                 deleteDir()
-                checkout scm
-                script {
-                    env.VNI_REVISION = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
-                    env.VNI_IMAGE_TAG = "build-${env.BUILD_NUMBER}-${env.VNI_REVISION.take(12)}"
-                }
-                sh '''#!/bin/sh
+                git branch: params.BRANCH, url: 'https://github.com/thang-dev-aptech/AutomationVNI.git'
+            }
+        }
+
+        stage('Validate') {
+            steps {
+                sh '''#!/usr/bin/env sh
 set -eu
-printf '%s\\n' "$CRM_URL" | grep -Eq '^https://[A-Za-z0-9][A-Za-z0-9.-]*/inbox/?$'
+for host in "$PUBLIC_HOST" "$CRM_HOST"; do
+    printf '%s\\n' "$host" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9.-]*$'
+done
+printf '%s\\n' "$KEEP_IMAGE_BUILDS" | grep -Eq '^[1-9][0-9]*$'
 docker version
 docker compose version
+if [ "$DEPLOY" = "true" ]; then
+    docker network inspect "$NGINX_NETWORK" >/dev/null
+fi
 '''
             }
         }
@@ -37,10 +56,10 @@ docker compose version
         stage('Checks') {
             when { expression { params.RUN_CHECKS } }
             steps {
-                sh '''#!/bin/sh
+                sh '''#!/usr/bin/env sh
 set -eu
 source_archive=$(mktemp)
-trap 'rm -f "$source_archive"' EXIT
+trap 'unlink "$source_archive"' EXIT
 git archive HEAD > "$source_archive"
 docker run --rm -i --network host \\
     -v /var/run/docker.sock:/var/run/docker.sock \\
@@ -60,70 +79,85 @@ docker run --rm -i node:24-bookworm-slim sh -ec '
 
         stage('Build images') {
             steps {
-                sh '''#!/bin/sh
+                sh '''#!/usr/bin/env sh
 set -eu
-docker build --label "org.opencontainers.image.revision=$VNI_REVISION" \\
-    --build-arg "VITE_CRM_URL=$CRM_URL" -t "vni-automation:$VNI_IMAGE_TAG" .
-docker build --label "org.opencontainers.image.revision=$VNI_REVISION" \\
-    -f deploy/crm.Dockerfile -t "vni-automation-crm:$VNI_IMAGE_TAG" .
-docker image inspect --format '{{index .RepoTags 0}} {{.Id}}' \\
-    "vni-automation:$VNI_IMAGE_TAG" "vni-automation-crm:$VNI_IMAGE_TAG"
+export VNI_REVISION="$(git rev-parse HEAD)"
+export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
+export VNI_CRM_URL="https://${CRM_HOST}/inbox"
+export VNI_SECRETS_FILE=/dev/null
+docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null config --quiet
+docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null build app crm
 '''
             }
         }
 
-        stage('Deploy existing PostgreSQL preview') {
+        stage('Database and migrate') {
             when { expression { params.DEPLOY } }
             steps {
-                withCredentials([file(credentialsId: params.SECRETS_CREDENTIAL_ID, variable: 'VNI_SECRETS_FILE')]) {
-                    sh '''#!/bin/sh
+                withCredentials([file(credentialsId: params.SECRETS_CREDENTIAL_ID, variable: 'SECRETS_FILE')]) {
+                    sh '''#!/usr/bin/env sh
 set -eu
+export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
+export VNI_SECRETS_FILE="$SECRETS_FILE"
+sh deploy/check-jenkins-database.sh
+'''
+                }
+            }
+        }
+
+        stage('Deploy app') {
+            when { expression { params.DEPLOY } }
+            steps {
+                withCredentials([file(credentialsId: params.SECRETS_CREDENTIAL_ID, variable: 'SECRETS_FILE')]) {
+                    sh '''#!/usr/bin/env sh
+set -eu
+export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
+export VNI_SECRETS_FILE="$SECRETS_FILE"
 compose() {
-    docker compose -p vni-automation --env-file "$VNI_SECRETS_FILE" \\
-        -f docker-compose.yml -f deploy/compose.jenkins.yml "$@"
+    docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file "$SECRETS_FILE" "$@"
 }
-
-# A rebuild is not the SQLite data cutover. Check the running service before changing it.
-current_app=$(compose ps -q app)
-if [ -z "$current_app" ]; then
-    echo 'Deploy requires the existing vni-automation app to be running on PostgreSQL.' >&2
-    exit 1
-fi
-if ! docker exec "$current_app" sh -ec 'printf "%s\\n" "${ConnectionStrings__Default:-}" | grep -Eiq "(^|;)[[:space:]]*host[[:space:]]*=[[:space:]]*[^;[:space:]]"'; then
-    echo 'The running app has no PostgreSQL connection configured. Complete the SQLite cutover first.' >&2
-    exit 1
-fi
-
-# Let Compose parse the secret file, including quoted values, without printing it.
-compose config --quiet
-
-# Refuse a different connection string, including one that would point to an empty database.
-# Compare in the containers and only return a digest to the pipeline.
-connection_digest='test -n "${ConnectionStrings__Default:-}" && printf "%s" "$ConnectionStrings__Default" | sha256sum'
-current_digest=$(docker exec "$current_app" sh -ec "$connection_digest")
-if ! compose run --rm --no-deps -T --interactive=false -e "EXPECTED_CONNECTION_DIGEST=$current_digest" \\
-    --entrypoint sh app -ec 'test -n "${Jwt__SecretKey:-}" && test -n "${ConnectionStrings__Default:-}" && test "$(printf "%s" "$ConnectionStrings__Default" | sha256sum)" = "$EXPECTED_CONNECTION_DIGEST"'; then
-    echo 'The preview credential needs a JWT key and the running PostgreSQL connection string.' >&2
-    exit 1
-fi
-
-# Keep the previous image IDs available for the operator. The app applies EF migrations on startup.
+# Kiểm tra lại dưới cùng credential binding dùng cho deploy.
+sh deploy/check-jenkins-database.sh
 compose images
 compose up -d --no-build --pull never --wait --wait-timeout 180 app crm
 compose exec -T --interactive=false app curl -fsS http://127.0.0.1:8080/ -o /dev/null
 compose exec -T --interactive=false crm wget -q -O /dev/null http://127.0.0.1/inbox
 status=$(compose exec -T --interactive=false app curl -sS -o /dev/null -w '%{http_code}' http://crm/api/auth/me)
 test "$status" = 401
-compose ps
 '''
                 }
+            }
+        }
+
+        stage('Cleanup old images') {
+            steps {
+                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                    sh 'sh deploy/cleanup-jenkins-images.sh'
+                }
+            }
+        }
+
+        stage('Show URLs') {
+            steps {
+                sh '''#!/usr/bin/env sh
+set -eu
+tag="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
+printf 'Image AutomationVNI: vni-automation:%s\\nImage CRM: vni-automation-crm:%s\\n' "$tag" "$tag"
+if [ "$DEPLOY" = "true" ]; then
+    docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format '{{.Names}} {{.Status}}'
+fi
+printf 'AutomationVNI: https://%s/\\nCRM: https://%s/inbox\\n' "$PUBLIC_HOST" "$CRM_HOST"
+printf 'Nginx trên network %s proxy đến vni-automation:8080 và vni-automation-crm:80\\n' "$NGINX_NETWORK"
+'''
             }
         }
     }
 
     post {
         failure {
-            echo 'Review the failed stage. The pipeline never removes volumes or prunes shared Docker images.'
+            sh '''#!/usr/bin/env sh
+docker ps -a --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format '{{.Names}} {{.Status}}' || true
+'''
         }
     }
 }

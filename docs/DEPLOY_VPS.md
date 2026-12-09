@@ -168,9 +168,9 @@ GitHub repo → Settings → Webhooks → Add webhook:
 Sự kiện `ping` trả **405 là bình thường** — plugin GitHub của Jenkins chỉ xử lý `push`. Miễn là 405 chứ không phải 403 hay redirect về `/login` thì endpoint đang hoạt động đúng. Chỉ cần quan tâm delivery của `push` trả 200.
 
 ### Cấu hình job
-- Dùng **Pipeline script from SCM**, trỏ tới repository AutomationVNI và đường dẫn `Jenkinsfile`. Chỉ dùng nhánh tin cậy vì build agent có quyền Docker.
+- Dùng **Pipeline script from SCM**, trỏ tới repository AutomationVNI và đường dẫn `Jenkinsfile`. Job checkout theo tham số `BRANCH`. Chỉ build nhánh tin cậy vì agent có quyền Docker.
 - Gắn nhãn `docker-host` cho agent Linux kết nối Docker host chạy preview. Agent cần Git, Docker CLI, Docker Compose hỗ trợ `up --wait`, và quyền truy cập socket Docker. Các bộ kiểm thử chạy trong container tạm.
-- Job mặc định chạy kiểm thử, sau đó build hai image AutomationVNI và CRM có tag theo build/commit. Tham số `CRM_URL` phải trỏ tới inbox HTTPS của CRM.
+- Job mặc định chạy kiểm thử, sau đó build hai image AutomationVNI và CRM có tag theo build/commit. Dùng `PUBLIC_HOST` và `CRM_HOST` cho hai domain preview. Nginx tham gia network `vni-automation_default` để truy cập hai container.
 
 ### Đưa lên preview sau cutover
 - Tạo Jenkins credential loại **Secret file**, mặc định ID `vni-automation-env`. Nội dung dùng cấu hình PostgreSQL đã chạy thành công của app preview và các biến tương ứng từ `.env.example`.
