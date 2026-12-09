@@ -123,6 +123,7 @@ builder.Services.AddGenerationJobs();
 builder.Services.AddPublishLog(builder.Configuration);
 builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
+builder.Services.AddZaloOa(builder.Configuration);
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
 builder.Services.AddScoped<Backend.Modules.Inbox.InboxSuggestService>();
 builder.Services.AddCrmModule(builder.Configuration);
