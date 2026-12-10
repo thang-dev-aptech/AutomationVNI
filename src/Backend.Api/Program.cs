@@ -124,6 +124,7 @@ builder.Services.AddPublishLog(builder.Configuration);
 builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
+builder.Services.AddScoped<Backend.Modules.Users.Application.UserAdministrationService>();
 builder.Services.AddScoped<Backend.Modules.Inbox.InboxSuggestService>();
 builder.Services.AddCrmModule(builder.Configuration);
 builder.Services.AddSocialCommentProviders();

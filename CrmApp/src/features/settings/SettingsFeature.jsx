@@ -5,10 +5,11 @@ import Icon from '../../shared/components/Icon'
 import TagsSettings from './components/TagsSettings'
 import AutoAssignSettings from './components/AutoAssignSettings'
 import QuickReplySettings from './components/QuickReplySettings'
+import UserAccountsSettings from './components/UserAccountsSettings'
 import './SettingsFeature.css'
 
 export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChange, onDirtyChange }) => {
-  const { user, roles, canManage } = useAuth()
+  const { user, roles, canManage, isAdmin } = useAuth()
   const [localActiveTab, setLocalActiveTab] = useState(requestedTab)
   const activeTab = onTabChange ? requestedTab : localActiveTab
   const [visitedTabs, setVisitedTabs] = useState(() => new Set([requestedTab]))
@@ -40,6 +41,8 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
           >
             Thông tin tài khoản
           </button>
+          {isAdmin && <button type="button" className={`crm-settings-tab ${activeTab === 'accounts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('accounts')} data-testid="tab-accounts">Tài khoản</button>}
 
           <button
             type="button"
@@ -121,6 +124,7 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
 
           {visitedTabs.has('quick-replies') && <div hidden={activeTab !== 'quick-replies'}><QuickReplySettings canManage={canManage}
             onDirtyChange={(dirty) => setTabDirty('quick-replies', dirty)} /></div>}
+          {isAdmin && visitedTabs.has('accounts') && <div hidden={activeTab !== 'accounts'}><UserAccountsSettings currentUser={user} onDirtyChange={(dirty) => setTabDirty('accounts', dirty)} /></div>}
         </div>
       </div>
     </div>

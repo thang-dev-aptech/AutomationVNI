@@ -20,6 +20,7 @@ using Backend.Modules.PromptTemplate;
 using Backend.Modules.PublishLog;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialComment;
+using Backend.Modules.Users;
 using Backend.Modules.ShortLink;
 using Backend.Modules.SocialConnection;
 using Backend.Shared.Querying;
@@ -123,10 +124,23 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ShortLinkModel> ShortLinks => Set<ShortLinkModel>();
     public DbSet<Backend.Modules.Notification.AppNotificationModel> AppNotifications
         => Set<Backend.Modules.Notification.AppNotificationModel>();
+    public DbSet<UserManagementAuditModel> UserManagementAudits => Set<UserManagementAuditModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<UserManagementAuditModel>(e =>
+        {
+            e.ToTable("UserManagementAudits");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ActorName).HasMaxLength(200);
+            e.Property(x => x.TargetEmail).HasMaxLength(320);
+            e.Property(x => x.TargetName).HasMaxLength(200);
+            e.Property(x => x.Action).HasMaxLength(40);
+            e.Property(x => x.RolesBefore).HasMaxLength(200);
+            e.Property(x => x.RolesAfter).HasMaxLength(200);
+            e.HasIndex(x => x.CreatedAt);
+        });
         modelBuilder.HasCollation(PageOrdering.VietnameseCollation, "vi-VN", provider: "icu", deterministic: true);
         modelBuilder.HasCollation("ci_icu", "und-u-ks-level2", provider: "icu", deterministic: false);
         modelBuilder.ApplyConfiguration(new CrmQuickReplyConfiguration());

@@ -71,6 +71,12 @@ const CrmLayoutContent = () => {
 
   const userInitial = user?.userName?.[0] || user?.email?.[0] || 'U'
   const isInbox = location.pathname.startsWith('/inbox')
+  const autoUrl = (() => {
+    try {
+      const parsed = new URL(import.meta.env.VITE_AUTO_URL || '')
+      return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : null
+    } catch { return null }
+  })()
 
   return (
     <div
@@ -164,6 +170,10 @@ const CrmLayoutContent = () => {
             borderTop: '1px solid var(--crm-sidebar-border)',
           }}
         >
+          {autoUrl && <a className="crm-sidebar-auto-link" href={autoUrl} title="Về trang Auto" aria-label="Về trang Auto" onClick={() => setMobileOpen(false)}>
+            <Icon name="external-link" size={16} />
+            {!isCollapsed && <span className="crm-sidebar-footer-text">Về trang Auto</span>}
+          </a>}
           <Button
             variant="ghost"
             size="sm"

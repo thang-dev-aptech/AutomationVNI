@@ -42,11 +42,12 @@ public class UsersService(UserManager<ApplicationUser> userManager)
     }
 
     /// <summary>
-    /// Tên hiển thị không bao giờ là email đầy đủ (decision efa09653). Chưa có cột FullName nên: UserName không
-    /// phải email thì dùng nguyên; là email thì chỉ giữ tối đa 4 ký tự đầu của phần trước @ kèm "…".
+    /// Tên hiển thị không bao giờ là email đầy đủ (decision efa09653). Ưu tiên FullName; chưa có thì: UserName
+    /// không phải email dùng nguyên; là email thì chỉ giữ tối đa 4 ký tự đầu của phần trước @ kèm "…".
     /// </summary>
     public static string ResolveDisplayName(ApplicationUser user)
     {
+        if (!string.IsNullOrWhiteSpace(user.FullName)) return user.FullName.Trim();
         var name = user.UserName?.Trim();
         if (string.IsNullOrEmpty(name))
             return user.Id.ToString("N");

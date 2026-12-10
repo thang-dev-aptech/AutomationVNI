@@ -48,6 +48,25 @@
   min-width: 0;
 }
 
+.crm-account-settings-header, .crm-account-row, .crm-account-actions { display: flex; align-items: center; gap: 8px; }
+.crm-account-settings-header { justify-content: space-between; margin-bottom: 16px; }
+.crm-account-settings-header h3, .crm-account-settings-header p { margin: 0 0 4px; }
+.crm-account-row { justify-content: space-between; border: 1px solid var(--crm-border); border-radius: var(--crm-radius-md); padding: 12px; margin-bottom: 8px; }
+.crm-account-person { display: grid; min-width: 0; overflow-wrap: anywhere; gap: 3px; }
+.crm-account-person span, .crm-account-person small { color: var(--crm-text-muted); }
+.crm-account-actions { flex-wrap: wrap; }
+.crm-account-form-wrap { border: 1px solid var(--crm-border); border-radius: var(--crm-radius-md); padding: 16px; margin: 16px 0; }
+.crm-account-form-wrap form, .crm-account-form-wrap label { display: grid; gap: 8px; }
+.crm-account-form-wrap label { margin: 10px 0; }
+.crm-account-password-field { display: grid; gap: 8px; margin: 10px 0; }
+.crm-account-password-field > label { margin: 0; }
+.crm-account-form-wrap button { max-width: 100%; }
+.crm-account-form-wrap small[role="alert"], .crm-account-error { color: var(--crm-danger); }
+@media (max-width: 640px) {
+  .crm-account-row, .crm-account-settings-header { align-items: stretch; flex-direction: column; }
+  .crm-account-actions > button { flex: 1 1 auto; }
+}
+
 .crm-quick-reply-settings-header,
 .crm-quick-reply-actions {
   display: flex;

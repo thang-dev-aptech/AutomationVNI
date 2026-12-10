@@ -133,6 +133,12 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("POST", "api/CrmTag/{id:guid}/detach", Care),
 
         ("GET", "api/Users", Care),
+        ("GET", "api/Users/admin", AdminOnly),
+        ("POST", "api/Users", AdminOnly),
+        ("PUT", "api/Users/{id:guid}", AdminOnly),
+        ("PUT", "api/Users/{id:guid}/lock", AdminOnly),
+        ("PUT", "api/Users/{id:guid}/unlock", AdminOnly),
+        ("PUT", "api/Users/{id:guid}/password", AdminOnly),
     ];
 
     /// <summary>Endpoint chỉ đọc nhưng dùng POST (body là bộ lọc).</summary>
@@ -148,7 +154,14 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         "POST api/CrmTag", "PUT api/CrmTag/{id:guid}", "DELETE api/CrmTag/{id:guid}",
         "GET api/CrmAutoAssign", "PUT api/CrmAutoAssign",
         "GET api/CrmCustomer/import/template", "POST api/CrmCustomer/import/preview",
-        "POST api/CrmCustomer/import/commit", "DELETE api/CrmCustomer/{id:guid}/hard"
+        "POST api/CrmCustomer/import/commit", "DELETE api/CrmCustomer/{id:guid}/hard",
+        "GET api/Users/admin", "POST api/Users", "PUT api/Users/{id:guid}",
+        "PUT api/Users/{id:guid}/lock", "PUT api/Users/{id:guid}/unlock", "PUT api/Users/{id:guid}/password"
+    ];
+    private static readonly HashSet<string> AdminOnlyOperations =
+    [
+        "GET api/Users/admin", "POST api/Users", "PUT api/Users/{id:guid}",
+        "PUT api/Users/{id:guid}/lock", "PUT api/Users/{id:guid}/unlock", "PUT api/Users/{id:guid}/password"
     ];
 
     private readonly PostgresTestDatabase _database;
@@ -235,7 +248,7 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
             if (route.EndsWith("/hard", StringComparison.Ordinal)) Assert.Equal(AdminOnly, roles);
             // Admin luôn có quyền; ContentManager có mọi quyền trừ xoá hẳn.
             Assert.Contains(A, roles);
-            if (!route.EndsWith("/hard", StringComparison.Ordinal)) Assert.Contains(C, roles);
+            if (!route.EndsWith("/hard", StringComparison.Ordinal) && !AdminOnlyOperations.Contains(key)) Assert.Contains(C, roles);
         }
     }
 
@@ -273,7 +286,8 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         var controllers = assembly.GetTypes().Where(t =>
             typeof(ControllerBase).IsAssignableFrom(t) && !t.IsAbstract
             && (t.Namespace?.StartsWith("Backend.Modules.Crm", StringComparison.Ordinal) == true
-                || t == typeof(UsersController)));
+                || t == typeof(UsersController)
+                || t == typeof(UserAccountsController)));
 
         var result = new Dictionary<string, string[]>();
         foreach (var controller in controllers)

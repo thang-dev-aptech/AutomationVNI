@@ -1,12 +1,13 @@
 import React from 'react'
 import { describe, it, expect, beforeEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import CrmLayout from '../layouts/CrmLayout'
 import App from '../App'
 import ConfirmDialog from '../shared/components/ConfirmDialog'
 import { useSettingsModal } from '../shared/settings/useSettingsModal'
 import { useAuthStore } from '../auth/authStore'
+import { usersApi } from '../features/settings/api/settingsApi'
 
 function RouteContent({ title }) {
   const location = useLocation()
@@ -120,6 +121,24 @@ describe('CRM settings modal navigation and behavior', () => {
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Cài đặt hệ thống' })).not.toBeInTheDocument()
+  })
+
+  it('asks before closing when an account form is dirty and preserves it when closing is cancelled', async () => {
+    vi.spyOn(usersApi, 'adminList').mockResolvedValue([])
+    render(<MemoryRouter initialEntries={['/inbox']}><Routes><Route path="/" element={<CrmLayout />}><Route path="inbox" element={<RouteContent title="Inbox" />} /></Route></Routes></MemoryRouter>)
+    fireEvent.click(screen.getByTestId('nav-settings'))
+    fireEvent.click(screen.getByTestId('tab-accounts'))
+    await screen.findByText('Chưa có tài khoản nào.')
+    fireEvent.click(screen.getByText('Tạo tài khoản'))
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Tên chưa lưu' } })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    const prompt = screen.getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })
+    fireEvent.click(within(prompt).getByText('Huỷ'))
+    expect(screen.getByLabelText('Họ tên')).toHaveValue('Tên chưa lưu')
+    expect(screen.getByRole('dialog', { name: 'Cài đặt hệ thống' })).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })).getByText('Bỏ thay đổi'))
     expect(screen.queryByRole('dialog', { name: 'Cài đặt hệ thống' })).not.toBeInTheDocument()
   })
 
