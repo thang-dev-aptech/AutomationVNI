@@ -214,6 +214,12 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
             .Select(x => x.ConsecutiveTemporaryFailures)
             .SingleOrDefaultAsync(ct);
 
+    public async Task<bool> MarkAccessTokenDueAsync(Guid channelId, Guid tokenRowId, long version, DateTime now, CancellationToken ct)
+        => await db.ZaloOaTokens.Where(x => x.SocialChannelId == channelId && x.Id == tokenRowId
+                && x.Version == version && !x.NeedsReconnect)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.AccessTokenExpiresAt, now)
+                .SetProperty(x => x.NextRefreshAttemptAt, (DateTime?)null), ct) == 1;
+
     public async Task ClearRefreshLeaseAsync(Guid channelId, Guid tokenRowId, long version, Guid ownerId, CancellationToken ct)
         => await db.Set<ZaloOaTokenModel>().Where(x => x.SocialChannelId == channelId && x.Id == tokenRowId
                 && x.Version == version && x.RefreshOwnerId == ownerId)

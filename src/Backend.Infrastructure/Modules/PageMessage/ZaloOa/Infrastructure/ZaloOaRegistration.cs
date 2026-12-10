@@ -12,11 +12,22 @@ namespace Backend.Modules.PageMessage.ZaloOa.Infrastructure;
 
 public static class ZaloOaRegistration
 {
+    internal static SocketsHttpHandler CreateMessagingHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    };
+
+    internal static HttpClient CreateMessagingHttpClient() =>
+        new(CreateMessagingHandler()) { Timeout = TimeSpan.FromSeconds(15) };
+
     public static IServiceCollection AddZaloOa(this IServiceCollection services, IConfiguration configuration)
     {
         // Hosting diagnostics run before middleware. Strip only this callback query there, then restore
         // it at the start of the app pipeline so model binding still receives OAuth parameters.
         services.Replace(ServiceDescriptor.Transient<IHttpContextFactory, ZaloOaCallbackQueryHttpContextFactory>());
+        services.TryAddScoped<IZaloOaManualReplyService, DisabledZaloOaManualReplyService>();
+        services.TryAddScoped<IZaloReplyStateReader, DisabledZaloReplyStateReader>();
         var section = configuration.GetSection("ZaloOa");
         var options = section.Get<ZaloOaOptions>() ?? new ZaloOaOptions();
         services.Configure<ZaloOaOptions>(section);
@@ -30,6 +41,8 @@ public static class ZaloOaRegistration
         services.AddScoped<IZaloOaStore, EfZaloOaStore>();
         services.AddScoped<IZaloOaOAuthService, ZaloOaOAuthService>();
         services.AddScoped<IZaloOaWebhookStore, EfZaloOaWebhookStore>();
+        services.AddScoped<IZaloOaOutboundStore, EfZaloOaOutboundStore>();
+        services.AddScoped<ZaloOaOutboundRecovery>();
         services.AddScoped<IZaloOaWebhookReceiver, ZaloOaWebhookReceiver>();
         services.AddScoped<ZaloOaWebhookProcessor>();
 
@@ -65,6 +78,11 @@ public static class ZaloOaRegistration
             return services;
         }
 
+        services.Replace(ServiceDescriptor.Scoped<IZaloOaManualReplyService, ZaloOaManualReplyService>());
+        services.Replace(ServiceDescriptor.Scoped<IZaloReplyStateReader, ZaloReplyStateReader>());
+        services.AddScoped<IZaloOaManualGateway, ZaloOaMessagingGateway>();
+        services.TryAddSingleton<IZaloOaMessagingClient>(_ =>
+            new ZaloOaMessagingClient(CreateMessagingHttpClient()));
         services.AddSingleton<IZaloOaSecretProtector, ZaloOaDataProtector>();
         services.AddHttpClient<IZaloOaProvider, ZaloOaHttpProvider>(client =>
             client.Timeout = TimeSpan.FromSeconds(30))

@@ -1,4 +1,5 @@
 using Backend.Modules.PageMessage.Application;
+using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.Repositories;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -40,6 +41,7 @@ public class CrmScheduledMessageService(
         var scheduledAt = AsUtc(request.ScheduledAtUtc);
         var conversation = await store.FindLiveConversationAsync(request.PageConversationId, ct)
             ?? throw new KeyNotFoundException("Hội thoại không tồn tại");
+        await RejectZaloScheduleAsync(conversation.SocialChannelId, ct);
         ValidateSchedule(scheduledAt, conversation.LastCustomerMessageAt);
 
         var entity = new CrmScheduledMessageModel
@@ -64,6 +66,10 @@ public class CrmScheduledMessageService(
         if (entity is null) return null;
         if (entity.Status != CrmScheduledMessageStatus.Pending)
             throw new InvalidOperationException("Chỉ sửa được tin đang chờ gửi");
+
+        var conversation = await store.FindLiveConversationAsync(entity.PageConversationId, ct)
+            ?? throw new KeyNotFoundException("Hội thoại không tồn tại");
+        await RejectZaloScheduleAsync(conversation.SocialChannelId, ct);
 
         var text = NormalizeText(request.Text);
         var scheduledAt = AsUtc(request.ScheduledAtUtc);
@@ -119,6 +125,14 @@ public class CrmScheduledMessageService(
                 return true;
             }
 
+            var channel = await store.FindLiveChannelAsync(conversation.SocialChannelId, ct);
+            if (channel?.Platform == SocialPlatform.Zalo)
+            {
+                await FinishAsync(id, token, CrmScheduledMessageStatus.Failed,
+                    "Không thể gửi tin Zalo hẹn giờ.", null, ct);
+                return true;
+            }
+
             var closesAt = conversation.LastCustomerMessageAt?.Add(ReplyWindow);
             if (closesAt is null || closesAt <= Now)
             {
@@ -128,7 +142,6 @@ public class CrmScheduledMessageService(
                 return true;
             }
 
-            var channel = await store.FindLiveChannelAsync(conversation.SocialChannelId, ct);
             if (channel is null || !channel.IsActive || string.IsNullOrWhiteSpace(channel.AccessToken))
             {
                 await FinishAsync(id, token, CrmScheduledMessageStatus.Failed,
@@ -197,6 +210,13 @@ public class CrmScheduledMessageService(
     private Task FinishAsync(
         Guid id, Guid token, CrmScheduledMessageStatus status, string? error, string? sentMessageId, CancellationToken ct)
         => store.FinishAsync(id, token, status, error, sentMessageId, Now, ct);
+
+    private async Task RejectZaloScheduleAsync(Guid channelId, CancellationToken ct)
+    {
+        var channel = await store.FindLiveChannelAsync(channelId, ct);
+        if (channel?.Platform == SocialPlatform.Zalo)
+            throw new InvalidOperationException("Không thể tạo hoặc sửa tin Zalo hẹn giờ.");
+    }
 
     private void ValidateSchedule(DateTime scheduledAtUtc, DateTime? lastCustomerMessageAt)
     {

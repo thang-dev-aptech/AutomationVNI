@@ -77,6 +77,7 @@ public sealed class SqliteToPostgresCopierTests
         await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaGroupMembers\" (\"Id\" uuid PRIMARY KEY)");
         await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaVerifiedInteractions\" (\"Id\" uuid PRIMARY KEY)");
         await ExecuteAsync(postgres, "CREATE TABLE \"UserManagementAudits\" (\"Id\" uuid PRIMARY KEY)");
+        await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaOutboundAttempts\" (\"Id\" uuid PRIMARY KEY)");
 
         Assert.Equal(0, await source.CopyAsync(target));
         Assert.True(File.Exists(source.Report));

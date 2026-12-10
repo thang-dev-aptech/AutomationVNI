@@ -32,11 +32,12 @@ public sealed class PageMessageReplyPolicy(TimeProvider timeProvider) : IPageMes
         if (context.ConversationKind != ZaloConversationKind.Direct)
             return Block("ConversationTypeUnknown");
 
-        var interaction = context.VerifiedDirectInteractions?
+        var matches = context.VerifiedDirectInteractions?
             .Where(evidence => evidence.ProviderOccurredAtUtc.Offset == TimeSpan.Zero
                 && string.Equals(evidence.OaExternalId, channel.ExternalPageId, StringComparison.Ordinal)
                 && string.Equals(evidence.Uid, conversation.ParticipantExternalId, StringComparison.Ordinal))
-            .MaxBy(evidence => evidence.ProviderOccurredAtUtc);
+            .ToArray() ?? [];
+        var interaction = matches.MaxBy(evidence => evidence.ProviderOccurredAtUtc);
         if (interaction is null)
             return Block("DirectInteractionUnverified");
 
@@ -50,7 +51,8 @@ public sealed class PageMessageReplyPolicy(TimeProvider timeProvider) : IPageMes
         return new ZaloReplyPolicyDecision(
             IsApplicable: true,
             CanReply: true,
-            DirectFeeWarning: age > ZaloDirectFreeWindow,
+            DirectFeeWarning: !matches.Any(x => x.Kind == ZaloOaVerifiedInteractionKind.DirectMessage
+                && x.ProviderOccurredAtUtc <= now && now - x.ProviderOccurredAtUtc <= ZaloDirectFreeWindow),
             ReasonCode: null);
     }
 

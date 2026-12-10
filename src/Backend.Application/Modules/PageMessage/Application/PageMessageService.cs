@@ -16,12 +16,11 @@ public class PageMessageService
         IPageConversationStore store,
         IPageMessageIngestor ingestor,
         IPageMessageEchoRecorder echoRecorder,
-        MessagingGatewayResolver resolver,
-        IPageMessageReplyPolicy? replyPolicy = null)
+        MessagingGatewayResolver resolver)
     {
         _store = store;
         _queries = new PageConversationQueries(readStore);
-        _commands = new PageConversationCommands(store, resolver, echoRecorder, replyPolicy);
+        _commands = new PageConversationCommands(store, resolver, echoRecorder);
         _ingestor = ingestor;
     }
 

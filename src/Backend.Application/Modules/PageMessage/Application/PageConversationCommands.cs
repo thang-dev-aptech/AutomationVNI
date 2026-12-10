@@ -23,8 +23,7 @@ public interface IPageMessageEchoRecorder
 public sealed class PageConversationCommands(
     IPageConversationStore store,
     MessagingGatewayResolver resolver,
-    IPageMessageEchoRecorder echoRecorder,
-    IPageMessageReplyPolicy? replyPolicy = null)
+    IPageMessageEchoRecorder echoRecorder)
 {
     public async Task<PageConversationResponse> SendAsync(Guid id, SendPageMessageRequest request, CancellationToken ct)
         => (await SendWithMessageIdAsync(id, request, ct)).Conversation;
@@ -33,27 +32,11 @@ public sealed class PageConversationCommands(
     {
         var conversation = await store.GetConversationOrThrowAsync(id, ct);
         var channel = await store.GetChannelOrThrowAsync(conversation.SocialChannelId, ct);
+        if (channel.Platform == SocialPlatform.Zalo)
+            throw new ZaloReplyPolicyException("ZaloManualReplyOnly", "Tin Zalo chỉ được gửi bằng thao tác trả lời thủ công.");
         if (string.IsNullOrWhiteSpace(request.Text))
             throw new ArgumentException("Nội dung tin nhắn không được để trống");
-        if (channel.Platform == SocialPlatform.Zalo)
-        {
-            if (replyPolicy is null)
-                throw new ZaloReplyPolicyException("ZaloOaDisabled", "Tích hợp Zalo OA chưa được bật.");
-
-            var context = CreateZaloPolicyContext();
-            var decision = replyPolicy.Evaluate(channel, conversation, context);
-            if (!decision.CanReply)
-            {
-                if (decision.ReasonCode == "ReplyWindowClosed")
-                    throw new ReplyWindowClosedException("Cửa sổ trả lời Zalo Direct đã đóng sau 7 ngày kể từ tương tác OA/UID đã xác minh.");
-                throw new ZaloReplyPolicyException(
-                    decision.ReasonCode ?? "ZaloReplyBlocked",
-                    decision.ReasonCode == "DirectInteractionUnverified"
-                        ? "Chưa xác minh được tương tác gần nhất giữa OA và UID này."
-                        : "Hội thoại Zalo chưa đủ điều kiện để trả lời.");
-            }
-        }
-        else if (!conversation.LastCustomerMessageAt.HasValue || conversation.LastCustomerMessageAt.Value.Add(TimeSpan.FromHours(24)) <= DateTime.UtcNow)
+        if (!conversation.LastCustomerMessageAt.HasValue || conversation.LastCustomerMessageAt.Value.Add(TimeSpan.FromHours(24)) <= DateTime.UtcNow)
         {
             throw new ReplyWindowClosedException("Cửa sổ gửi tin 24 giờ đã đóng (kể từ tin cuối của khách). " +
                 "Không dùng thẻ HUMAN_AGENT — hãy chờ khách nhắn lại hoặc dùng Private Reply từ bình luận.");
@@ -76,12 +59,6 @@ public sealed class PageConversationCommands(
         }, ct);
         return (response, string.IsNullOrWhiteSpace(result.MessageId) ? null : result.MessageId);
     }
-
-    // The current inbox timestamp is generic message metadata, not provider-verified
-    // OA/UID evidence. Until the provider ingestion path supplies verified evidence,
-    // production sends must fail closed even when this timestamp is recent.
-    private static ZaloReplyPolicyContext CreateZaloPolicyContext()
-        => new(ZaloConversationKind.Direct);
 
     public async Task<PageConversationResponse> SetStatusAsync(Guid id, MessageInboxStatus status, CancellationToken ct)
     {

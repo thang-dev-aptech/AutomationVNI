@@ -45,6 +45,18 @@ public sealed class ZaloOaReplyPolicyTests
         Assert.True(beyondBoundary.DirectFeeWarning);
     }
 
+    [Theory]
+    [InlineData(ZaloOaVerifiedInteractionKind.Follow)]
+    [InlineData(ZaloOaVerifiedInteractionKind.UserClickChatNow)]
+    public void Direct_NonMessageInteractionOpensWindowButDoesNotProveFreeDelivery(ZaloOaVerifiedInteractionKind kind)
+    {
+        var decision = Policy().Evaluate(Channel, Conversation, new ZaloReplyPolicyContext(
+            ZaloConversationKind.Direct,
+            VerifiedDirectInteractions: [new("oa-verified", "uid-verified", Now.AddMinutes(-1), kind)]));
+        Assert.True(decision.CanReply);
+        Assert.True(decision.DirectFeeWarning);
+    }
+
     [Fact]
     public void Direct_Exactly7DaysIsClosed_OneTickBeforeRemainsOpen()
     {
@@ -137,7 +149,7 @@ public sealed class ZaloOaReplyPolicyTests
         var unverifiedCommands = Commands(unverified, unverifiedGateway);
         var blocked = await Assert.ThrowsAsync<ZaloReplyPolicyException>(() => unverifiedCommands.SendWithMessageIdAsync(
             unverified.Id, new SendPageMessageRequest { Text = "xin chào" }, CancellationToken.None));
-        Assert.Equal("DirectInteractionUnverified", blocked.ReasonCode);
+        Assert.Equal("ZaloManualReplyOnly", blocked.ReasonCode);
         Assert.Equal(0, unverifiedGateway.Calls);
     }
 
@@ -151,8 +163,8 @@ public sealed class ZaloOaReplyPolicyTests
         var blocked = await Assert.ThrowsAsync<ZaloReplyPolicyException>(() => commands.SendWithMessageIdAsync(
             conversation.Id, new SendPageMessageRequest { Text = "xin chào" }, CancellationToken.None));
 
-        Assert.Equal("DirectInteractionUnverified", blocked.ReasonCode);
-        Assert.Equal("Chưa xác minh được tương tác gần nhất giữa OA và UID này.", blocked.Message);
+        Assert.Equal("ZaloManualReplyOnly", blocked.ReasonCode);
+        Assert.Equal("Tin Zalo chỉ được gửi bằng thao tác trả lời thủ công.", blocked.Message);
         Assert.Equal(0, gateway.Calls);
     }
 
@@ -162,7 +174,7 @@ public sealed class ZaloOaReplyPolicyTests
             VerifiedDirectInteractions: [Evidence(oaId, uid, occurredAt)]));
 
     private static VerifiedOaUidInteraction Evidence(string oaId, string uid, DateTimeOffset occurredAt)
-        => new(oaId, uid, occurredAt);
+        => new(oaId, uid, occurredAt, ZaloOaVerifiedInteractionKind.DirectMessage);
 
     private static PageMessageReplyPolicy Policy() => new(new FixedTimeProvider(Now));
 
@@ -179,7 +191,7 @@ public sealed class ZaloOaReplyPolicyTests
     {
         var store = new FakeConversationStore(Channel, conversation);
         var resolver = new MessagingGatewayResolver([gateway], new LiveOnlyModePolicy());
-        return new PageConversationCommands(store, resolver, new FakeEchoRecorder(), Policy());
+        return new PageConversationCommands(store, resolver, new FakeEchoRecorder());
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

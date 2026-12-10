@@ -4,6 +4,8 @@ using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.SocialChannel;
+using Backend.Modules.PageMessage.ZaloOa.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
@@ -28,9 +30,24 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
                 .Select(x => x.DisplayName).FirstOrDefaultAsync(ct);
         var messageId = Limit(dto.MessageId, 500) ?? string.Empty;
         var safeAttachments = SanitizeAttachmentUrls(dto.AttachmentsJson);
+        int? insertedEcho = null;
+        if (dto.IsFromOa)
+        {
+            var id = Guid.NewGuid();
+            var createdAt = clock.GetUtcNow().UtcDateTime;
+            var sender = Limit(dto.SenderExternalId, 200) ?? string.Empty;
+            var recipient = Limit(dto.ConversationExternalId, 200);
+            var cleanText = RemoveNul(dto.Text);
+            var cleanName = Limit(RemoveNul(senderName), 300);
+            insertedEcho = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "SenderExternalId", "SenderName", "RecipientExternalId", "Text", "AttachmentsJson", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
+                VALUES ({id}, {conversation.Id}, {channel.Id}, {(int)SocialPlatform.Zalo}, {messageId}, {sender}, {cleanName}, {recipient}, {cleanText}, {safeAttachments}, true, {dto.IsEcho}, false, false, {dto.SentAt}, {createdAt}, false)
+                ON CONFLICT DO NOTHING
+                """, ct);
+        }
         var message = await db.PageMessages.SingleOrDefaultAsync(x => x.SocialChannelId == channel.Id
                 && x.Platform == SocialPlatform.Zalo && x.ExternalMessageId == messageId && !x.IsDeleted, ct);
-        var isNew = message is null;
+        var isNew = insertedEcho.HasValue ? insertedEcho == 1 : message is null;
         if (message is null)
         {
             message = new PageMessageModel
@@ -69,7 +86,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
                 conversation.Snippet = RemoveNul(dto.Text) ?? (safeAttachments is null ? "Tin nhắn" : "Tệp đính kèm");
             }
             conversation.MessageCount = await db.PageMessages.CountAsync(x =>
-                x.PageConversationId == conversation.Id && !x.IsDeleted, ct) + 1;
+                x.PageConversationId == conversation.Id && !x.IsDeleted, ct) + (insertedEcho.HasValue ? 0 : 1);
             conversation.UpdatedAt = clock.GetUtcNow().UtcDateTime;
         }
         await db.SaveChangesAsync(ct);
@@ -96,6 +113,44 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        await transaction.DisposeAsync();
+        if (dto.IsFromOa && !string.IsNullOrWhiteSpace(dto.Text))
+            await new EfZaloOaOutboundStore(db).SettleByEchoAsync(conversation.Id, messageId,
+                ZaloOaOutboundContentHash.Compute(conversation.Id, dto.Text), dto.SentAt, clock.GetUtcNow().UtcDateTime, ct);
+    }
+
+    private async Task<PageConversationResponse> RecordZaloOutboundAsync(SocialChannelModel channel,
+        PageConversationModel conversation, string? messageId, string text, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(messageId)) throw new InvalidOperationException("Thiếu mã tin Zalo.");
+        var now = clock.GetUtcNow().UtcDateTime;
+        var messageGuid = Guid.NewGuid();
+        var sentTime = await db.ZaloOaOutboundAttempts.AsNoTracking()
+            .Where(x => x.SocialChannelId == channel.Id && x.ProviderMessageId == messageId)
+            .Select(x => (DateTime?)x.StartedAt)
+            .SingleOrDefaultAsync(ct);
+        if (sentTime is null)
+        {
+            var contentHash = ZaloOaOutboundContentHash.Compute(conversation.Id, text);
+            sentTime = await db.ZaloOaOutboundAttempts.AsNoTracking()
+                .Where(x => x.PageConversationId == conversation.Id && x.ContentHash == contentHash)
+                .OrderBy(x => x.StartedAt)
+                .Select(x => (DateTime?)x.StartedAt)
+                .FirstOrDefaultAsync(ct);
+        }
+        sentTime ??= now;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "SenderExternalId", "RecipientExternalId", "Text", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
+            VALUES ({messageGuid}, {conversation.Id}, {channel.Id}, {(int)SocialPlatform.Zalo}, {messageId}, {channel.ExternalPageId}, {conversation.ParticipantExternalId}, {text}, true, true, false, false, {sentTime}, {now}, false)
+            ON CONFLICT DO NOTHING
+            """, ct);
+        // The provider timestamp wins when an echo arrived first.
+        var sentAt = await db.PageMessages.AsNoTracking()
+            .Where(x => x.SocialChannelId == channel.Id && x.ExternalMessageId == messageId && !x.IsDeleted)
+            .Select(x => x.SentAt ?? x.CreatedAt)
+            .SingleAsync(ct);
+        await ZaloOaConversationReplyState.ApplyAsync(db, conversation.Id, text, sentAt, now, ct);
+        return (await new EfPageConversationReadStore(db, replyState).GetAsync(conversation.Id, ct))!;
     }
 
     public async Task RecordGroupMembersAsync(Guid socialChannelId, string groupId,
