@@ -16,6 +16,7 @@ using Backend.Modules.Crm.ScheduledMessages.Application;
 using Backend.Modules.Crm.ScheduledMessages.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
@@ -349,6 +350,12 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
             channelId = conversation.SocialChannelId;
             var channel = await db.SocialChannels.SingleAsync(x => x.Id == channelId);
             channel.Platform = SocialPlatform.Zalo;
+            db.ZaloOaVerifiedInteractions.Add(new ZaloOaVerifiedInteractionModel
+            {
+                Id = Guid.NewGuid(), OaExternalId = channel.ExternalPageId,
+                UserExternalId = conversation.ParticipantExternalId, Kind = ZaloOaVerifiedInteractionKind.DirectMessage,
+                ProviderOccurredAt = inboundAt, CreatedAt = inboundAt
+            });
             db.PageMessages.Add(new PageMessageModel
             {
                 Id = Guid.NewGuid(), PageConversationId = conversationId, SocialChannelId = channel.Id,
@@ -368,6 +375,30 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
         Assert.Equal(0, _graph.SendCount);
         Assert.Equal(SocialPlatform.Zalo,
             (await verify.SocialChannels.SingleAsync(x => x.Id == channelId)).Platform);
+    }
+
+    [Fact]
+    public async Task ZaloScheduledMessage_CreateAndUpdateAreRejected()
+    {
+        var conversationId = await SeedConversationAsync();
+        await using (var db = new AppDbContext(_options))
+        {
+            var conversation = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
+            var channel = await db.SocialChannels.SingleAsync(x => x.Id == conversation.SocialChannelId);
+            channel.Platform = SocialPlatform.Zalo;
+            await db.SaveChangesAsync();
+        }
+        var scheduledId = await SeedScheduledAsync(conversationId, CrmScheduledMessageStatus.Pending);
+        using var create = await PostAsync("/api/CrmScheduledMessage", "Admin",
+            new { pageConversationId = conversationId, text = "test", scheduledAtUtc = _clock.UtcNow.AddMinutes(5) });
+        using var update = await SendAsync(HttpMethod.Put, $"/api/CrmScheduledMessage/{scheduledId}", "Admin",
+            new { text = "test", scheduledAtUtc = _clock.UtcNow.AddMinutes(5) });
+
+        Assert.Equal(HttpStatusCode.BadRequest, create.StatusCode);
+        Assert.Contains("Zalo", await create.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, update.StatusCode);
+        Assert.Contains("Zalo", await update.Content.ReadAsStringAsync());
+        Assert.Equal(0, _graph.SendCount);
     }
 
     // ── (e) hai worker song song → gửi đúng 1 lần ───────────────────────────

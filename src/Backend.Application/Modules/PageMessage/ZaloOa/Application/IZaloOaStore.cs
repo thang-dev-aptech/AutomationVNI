@@ -14,6 +14,8 @@ public interface IZaloOaStore
     Task<bool> DisconnectAsync(Guid channelId, CancellationToken ct);
     Task<IReadOnlyList<ZaloOaTokenSnapshot>> ListRefreshCandidatesAsync(DateTime now, CancellationToken ct);
     Task<ZaloOaTokenSnapshot?> GetTokenAsync(Guid channelId, CancellationToken ct);
+    Task<bool> MarkAccessTokenDueAsync(Guid channelId, Guid tokenRowId, long version, DateTime now, CancellationToken ct)
+        => Task.FromResult(false);
     Task<bool> TryAcquireRefreshAsync(Guid channelId, Guid tokenRowId, long version, Guid ownerId, DateTime now,
         DateTime leaseUntil, CancellationToken ct);
     Task<bool> SaveRefreshedAsync(Guid channelId, Guid tokenRowId, long version, Guid ownerId, string encryptedAccessToken,
@@ -51,6 +53,7 @@ public interface IZaloOaOAuthService
     Task<bool> CompleteCallbackAsync(string? code, string? state, string? oaId, string? browserBinding, CancellationToken ct);
     Task<bool> DisconnectAsync(Guid channelId, CancellationToken ct);
     Task<string?> GetUsableAccessTokenAsync(Guid channelId, CancellationToken ct);
+    Task MarkAccessTokenRejectedAsync(Guid channelId, string accessToken, CancellationToken ct) => Task.CompletedTask;
     Task RefreshDueTokensAsync(CancellationToken ct);
     Task CleanupStatesAsync(CancellationToken ct);
 }

@@ -1,11 +1,13 @@
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.ZaloOa.Application;
+using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
 
-public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversationReadStore
+public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyStateReader? replyState = null) : IPageConversationReadStore
 {
     private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
 
@@ -54,11 +56,14 @@ public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversa
             .Where(x => channelIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, x => (x.PageName, x.Platform), ct);
 
+        var items = entities.Select(x => PageConversationQueries.ToResponse(x,
+            channels.GetValueOrDefault(x.SocialChannelId).PageName,
+            channels.GetValueOrDefault(x.SocialChannelId).Platform)).ToList();
+        await ZaloReplyStateApplier.ApplyAsync(replyState, entities.Select((x, i) =>
+            (x, items[i], (SocialPlatform?)channels.GetValueOrDefault(x.SocialChannelId).Platform)), ct);
         return new PagedResult<PageConversationResponse>
         {
-            Items = entities.Select(x => PageConversationQueries.ToResponse(x,
-                channels.GetValueOrDefault(x.SocialChannelId).PageName,
-                channels.GetValueOrDefault(x.SocialChannelId).Platform)).ToList(),
+            Items = items,
             Total = total,
             Index = index,
             Size = size
@@ -105,6 +110,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversa
             && m.SentAt.HasValue
             && (conversation.LastReadAtUtc is null || m.SentAt > conversation.LastReadAtUtc));
         result.Messages = messages.Select(PageConversationQueries.ToMessageResponse).ToList();
+        await ZaloReplyStateApplier.ApplyAsync(replyState, [(conversation, result, channel?.Platform)], ct);
         return result;
     }
 
@@ -113,6 +119,8 @@ public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversa
         var fresh = await db.PageConversations.AsNoTracking().FirstAsync(x => x.Id == id, ct);
         var channel = await db.SocialChannels.FirstOrDefaultAsync(x => x.Id == fresh.SocialChannelId && !x.IsDeleted, ct)
             ?? throw new KeyNotFoundException("Facebook Page không tồn tại");
-        return PageConversationQueries.ToResponse(fresh, channel.PageName, channel.Platform);
+        var response = PageConversationQueries.ToResponse(fresh, channel.PageName, channel.Platform);
+        await ZaloReplyStateApplier.ApplyAsync(replyState, [(fresh, response, channel.Platform)], ct);
+        return response;
     }
 }

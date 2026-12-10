@@ -10,6 +10,7 @@ public sealed class ZaloOaWebhookWorker(IServiceScopeFactory scopes, TimeProvide
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var lastCleanup = DateTime.MinValue;
+        var lastOutboundRecovery = DateTime.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -17,6 +18,11 @@ public sealed class ZaloOaWebhookWorker(IServiceScopeFactory scopes, TimeProvide
                 using var scope = scopes.CreateScope();
                 var store = scope.ServiceProvider.GetRequiredService<IZaloOaWebhookStore>();
                 var now = clock.GetUtcNow().UtcDateTime;
+                if (now - lastOutboundRecovery >= TimeSpan.FromSeconds(30))
+                {
+                    await scope.ServiceProvider.GetRequiredService<ZaloOaOutboundRecovery>().RunAsync(now, stoppingToken);
+                    lastOutboundRecovery = now;
+                }
                 if (now - lastCleanup >= TimeSpan.FromHours(1))
                 {
                     await store.CleanupAsync(now, stoppingToken);

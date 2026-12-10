@@ -134,6 +134,14 @@ public sealed class ZaloOaOAuthService(
         return null;
     }
 
+    public async Task MarkAccessTokenRejectedAsync(Guid channelId, string accessToken, CancellationToken ct)
+    {
+        if (!IsAvailable) return;
+        var token = await store.GetTokenAsync(channelId, ct);
+        if (token is null || token.NeedsReconnect || protector!.UnprotectToken(token.EncryptedAccessToken) != accessToken) return;
+        await store.MarkAccessTokenDueAsync(channelId, token.TokenRowId, token.Version, clock.GetUtcNow().UtcDateTime, ct);
+    }
+
     public async Task RefreshDueTokensAsync(CancellationToken ct)
     {
         if (!IsAvailable) return;

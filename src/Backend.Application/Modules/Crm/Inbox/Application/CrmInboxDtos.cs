@@ -71,6 +71,8 @@ public class CrmInboxListItemResponse
     public DateTime? ReplyWindowClosesAt { get; set; }
     /// <summary>Hội thoại tin nhắn có tin hẹn giờ đang chờ gửi (icon đồng hồ).</summary>
     public bool HasPendingScheduled { get; set; }
+    /// <summary>Chỉ có với hội thoại Zalo; kênh khác null.</summary>
+    public Backend.Modules.PageMessage.Application.ReplyPolicyResponse? ReplyPolicy { get; set; }
     public IReadOnlyList<CrmTagResponse> Tags { get; set; } = [];
 }
 
@@ -107,6 +109,8 @@ public class CrmInboxCustomerPanelResponse
     /// </summary>
     public IReadOnlyList<CrmInboxMediaItemResponse> Media { get; set; } = [];
     public IReadOnlyList<CrmTimelineItemResponse> Activities { get; set; } = [];
+    /// <summary>Chỉ có với hội thoại Zalo; kênh khác null.</summary>
+    public Backend.Modules.PageMessage.Application.ReplyPolicyResponse? ReplyPolicy { get; set; }
 }
 
 public class CrmInboxParticipantResponse

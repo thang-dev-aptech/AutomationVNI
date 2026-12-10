@@ -55,6 +55,20 @@ public class PageConversationResponse
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
     public List<PageMessageResponse> Messages { get; set; } = [];
+    /// <summary>Chỉ có với kênh Zalo; kênh khác luôn null.</summary>
+    public ReplyPolicyResponse? ReplyPolicy { get; set; }
+}
+
+/// <summary>Trạng thái trả lời cho giao diện: Allowed, Blocked, CheckOnSend hoặc DeliveryUncertain.</summary>
+public class ReplyPolicyResponse
+{
+    public string State { get; set; } = string.Empty;
+    public string? ReasonCode { get; set; }
+    public bool DirectFeeWarning { get; set; }
+    /// <summary>null, "Sending" hoặc "Uncertain".</summary>
+    public string? DeliveryState { get; set; }
+    /// <summary>Chỉ có giá trị khi State là DeliveryUncertain; gửi kèm khi xác nhận gửi lại.</summary>
+    public Guid? UncertainAttemptId { get; set; }
 }
 
 public class MessageInboxSummaryResponse
@@ -69,6 +83,11 @@ public class MessageInboxSummaryResponse
 public class SendPageMessageRequest
 {
     public string Text { get; set; } = string.Empty;
+    public bool AcknowledgeFee { get; set; }
+    public Guid? ClientRequestId { get; set; }
+    public bool ConfirmUncertain { get; set; }
+    /// <summary>Lượt Uncertain mà nhân viên đã nhìn thấy; khác lượt hiện tại thì bị từ chối.</summary>
+    public Guid? UncertainAttemptId { get; set; }
 }
 
 public class SetMessageStatusRequest

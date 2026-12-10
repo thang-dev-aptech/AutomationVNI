@@ -21,6 +21,23 @@ namespace Backend.Tests.ZaloOa;
 public sealed class ZaloOaTokenLifecycleTests(PostgresTestDatabase database) : IClassFixture<PostgresTestDatabase>
 {
     [Fact]
+    public async Task MarkAccessTokenDueDoesNotOverwriteNewerVersion()
+    {
+        var channel = Guid.NewGuid(); var tokenId = Guid.NewGuid();
+        var now = DateTime.UtcNow; var expiry = now.AddHours(2);
+        await using var db = new AppDbContext(database.Options);
+        db.SocialChannels.Add(new SocialChannelModel { Id = channel, Platform = SocialPlatform.Zalo, PageName = "OA", ExternalPageId = Guid.NewGuid().ToString(), AccessToken = "", IsActive = true });
+        db.ZaloOaTokens.Add(new ZaloOaTokenModel { Id = tokenId, SocialChannelId = channel, EncryptedAccessToken = "new", EncryptedRefreshToken = "refresh", Version = 2, AccessTokenExpiresAt = expiry });
+        await db.SaveChangesAsync();
+        var store = new EfZaloOaStore(db, null!, TimeProvider.System);
+        Assert.False(await store.MarkAccessTokenDueAsync(channel, tokenId, 1, now, default));
+        var row = await db.ZaloOaTokens.AsNoTracking().SingleAsync(x => x.Id == tokenId);
+        Assert.Equal(expiry.Ticks / 10, row.AccessTokenExpiresAt.Ticks / 10);
+        Assert.Equal("new", row.EncryptedAccessToken);
+        Assert.True(await store.MarkAccessTokenDueAsync(channel, tokenId, 2, now, default));
+    }
+
+    [Fact]
     public async Task TokensAndVerifier_AreEncryptedAtRestAndReadableWithSharedKeyRingOnSecondHost()
     {
         var ring = Directory.CreateTempSubdirectory("zalo-keyring-");

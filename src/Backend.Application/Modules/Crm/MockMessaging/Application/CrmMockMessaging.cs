@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Enums;
 using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.Crm.MockMessaging.Application;
@@ -41,7 +42,7 @@ public class CrmMockMessagingService(
     public ChannelReader<CrmMockIncoming> Reader => queue.Reader;
 
     public bool AppliesTo(SocialChannelModel channel)
-        => options.Value.Enabled && channel.SocialConnectionId is null;
+        => options.Value.Enabled && channel.Platform == SocialPlatform.Facebook && channel.SocialConnectionId is null;
 
     /// <summary>Gửi giả: không gọi mạng, trả mã tin giả; xếp lịch khách trả lời nếu bật AutoReply.</summary>
     public SendPageMessageResult FakeSend(Guid conversationId, string recipientId, string text)

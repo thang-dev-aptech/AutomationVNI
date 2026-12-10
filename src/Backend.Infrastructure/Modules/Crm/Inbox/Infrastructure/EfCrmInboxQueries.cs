@@ -5,6 +5,7 @@ using Backend.Modules.Crm.Tags;
 using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
+using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
@@ -16,7 +17,8 @@ namespace Backend.Modules.Crm.Inbox.Infrastructure;
 internal sealed class EfCrmInboxQueries(
     AppDbContext db,
     CrmCustomerCareService customerCare,
-    IUserContext userContext) : ICrmInboxQueries
+    IUserContext userContext,
+    IZaloReplyStateReader? zaloReply = null) : ICrmInboxQueries
 {
     public async Task<(int Total, List<InboxKey> Keys)> ReadPageAsync(
         CrmInboxFilterRequest request, InboxFilter filter, CancellationToken ct)
@@ -248,7 +250,20 @@ internal sealed class EfCrmInboxQueries(
             },
             Media = CrmInboxQueries.ExtractMedia(messages.Select(m => (m.AttachmentsJson, m.SentAt ?? m.CreatedAt)), max: 30)
         };
-        if (platform == SocialPlatform.Zalo) panel.Stats.IsReplyWindowOpen = false;
+        if (platform == SocialPlatform.Zalo)
+        {
+            panel.Stats.IsReplyWindowOpen = false;
+            if (zaloReply is not null)
+            {
+                var views = await zaloReply.ReadAsync([conversation], ct);
+                if (views.TryGetValue(conversation.Id, out var view))
+                {
+                    panel.ReplyPolicy = view.Policy;
+                    panel.Stats.IsReplyWindowOpen = view.IsReplyWindowOpen;
+                    panel.Stats.ReplyWindowClosesAt = view.ReplyWindowClosesAt;
+                }
+            }
+        }
 
         if (conversation.ConversationKind != ZaloConversationKind.GmfGroup)
             await AttachCustomerAsync(panel, platform, conversation.SocialChannelId, externalId, ct);
@@ -665,8 +680,26 @@ internal sealed class EfCrmInboxQueries(
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();
 
-        return CrmInboxQueries.BuildListItems(
+        var items = CrmInboxQueries.BuildListItems(
             pageKeys, messages, comments, channels, platforms, allTags, messageUnread, commentUnread, pendingScheduled);
+        await ApplyZaloReplyStateAsync(items, messages, platforms, ct);
+        return items;
+    }
+
+    private async Task ApplyZaloReplyStateAsync(List<CrmInboxListItemResponse> items,
+        Dictionary<Guid, PageConversationModel> messages, Dictionary<Guid, SocialPlatform?> platforms, CancellationToken ct)
+    {
+        var zalo = items.Where(x => x.Kind == CrmInboxItemKind.Message && x.Platform == SocialPlatform.Zalo
+            && messages.ContainsKey(x.Id)).ToList();
+        if (zaloReply is null || zalo.Count == 0) return;
+        var views = await zaloReply.ReadAsync(zalo.Select(x => messages[x.Id]).ToList(), ct);
+        foreach (var item in zalo)
+        {
+            if (!views.TryGetValue(item.Id, out var view)) continue;
+            item.ReplyPolicy = view.Policy;
+            item.CanReply = view.CanReply;
+            item.ReplyWindowClosesAt = view.ReplyWindowClosesAt;
+        }
     }
 
     private async Task<Dictionary<Guid, int>> CountMessageUnreadAsync(

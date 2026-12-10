@@ -35,7 +35,8 @@ public sealed class LiveOnlyModePolicy : IMessagingModePolicy
 }
 
 /// <summary>Provider evidence is scoped to the OA and UID; the timestamp is the provider event time.</summary>
-public sealed record VerifiedOaUidInteraction(string OaExternalId, string Uid, DateTimeOffset ProviderOccurredAtUtc);
+public sealed record VerifiedOaUidInteraction(string OaExternalId, string Uid, DateTimeOffset ProviderOccurredAtUtc,
+    ZaloOaVerifiedInteractionKind Kind);
 
 /// <summary>GMF permissions are separate from Direct interaction-window evidence.</summary>
 public sealed record ZaloGmfReplyPermissions(bool IsOaGroupLeader, bool CanSendGroupMessages);

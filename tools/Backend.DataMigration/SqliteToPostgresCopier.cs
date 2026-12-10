@@ -70,7 +70,7 @@ internal static class SqliteToPostgresCopier
         var knownPostgresOnly = new HashSet<string>(StringComparer.Ordinal)
         {
             "ZaloOaOAuthStates", "ZaloOaTokens", "ZaloOaWebhookEvents",
-            "ZaloOaGroupMembers", "ZaloOaVerifiedInteractions"
+            "ZaloOaGroupMembers", "ZaloOaVerifiedInteractions", "ZaloOaOutboundAttempts"
         };
         var unexpectedTargetOnly = targetTables.Keys.Where(name => name != HistoryTable
                 && !sourceTables.ContainsKey(name) && !knownPostgresOnly.Contains(name))

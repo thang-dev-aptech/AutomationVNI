@@ -127,6 +127,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloOaOAuthStateModel> ZaloOaOAuthStates => Set<ZaloOaOAuthStateModel>();
     public DbSet<ZaloOaTokenModel> ZaloOaTokens => Set<ZaloOaTokenModel>();
     public DbSet<ZaloOaWebhookEventModel> ZaloOaWebhookEvents => Set<ZaloOaWebhookEventModel>();
+    public DbSet<ZaloOaOutboundAttemptModel> ZaloOaOutboundAttempts => Set<ZaloOaOutboundAttemptModel>();
     public DbSet<ZaloOaGroupMemberModel> ZaloOaGroupMembers => Set<ZaloOaGroupMemberModel>();
     public DbSet<ZaloOaVerifiedInteractionModel> ZaloOaVerifiedInteractions => Set<ZaloOaVerifiedInteractionModel>();
 
@@ -633,6 +634,23 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.RecipientExternalId).HasMaxLength(200);
             e.Property(x => x.Text).HasColumnType("text");
             e.Property(x => x.AttachmentsJson).HasColumnType("text");
+        });
+
+        modelBuilder.Entity<ZaloOaOutboundAttemptModel>(e =>
+        {
+            e.ToTable("ZaloOaOutboundAttempts");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.PageConversationId, "IX_ZaloOaOutboundAttempts_Open").IsUnique()
+                .HasFilter("\"Status\" IN (0, 3)");
+            e.HasIndex(x => new { x.PageConversationId, x.ClientRequestId }).IsUnique()
+                .HasFilter("\"ClientRequestId\" IS NOT NULL");
+            e.HasIndex(x => new { x.SocialChannelId, x.ProviderMessageId }).IsUnique()
+                .HasFilter("\"ProviderMessageId\" IS NOT NULL");
+            e.HasIndex(x => new { x.Status, x.StartedAt });
+            e.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.EncryptedContent).HasColumnType("text");
+            e.Property(x => x.ProviderMessageId).HasMaxLength(500);
+            e.Property(x => x.ResultCode).HasMaxLength(100);
         });
 
         modelBuilder.Entity<ZaloOaWebhookEventModel>(e =>

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.PageMessage;
@@ -17,7 +18,8 @@ internal sealed partial class PageMessageIngestor(
     IConversationCustomerLinkPort customerLink,
     IOptions<SocialPublishOptions> publishOptions,
     ILogger<PageMessageService> logger,
-    TimeProvider clock) : IPageMessageEchoRecorder, IPageMessageIngestor
+    TimeProvider clock,
+    IZaloReplyStateReader? replyState = null) : IPageMessageEchoRecorder, IPageMessageIngestor
 {
     public async Task<SyncPageMessagesResult> SyncAsync(
         SyncPageMessagesRequest request,
@@ -553,6 +555,8 @@ internal sealed partial class PageMessageIngestor(
         Action updateConversation,
         CancellationToken ct)
     {
+        if (channel.Platform == SocialPlatform.Zalo)
+            return await RecordZaloOutboundAsync(channel, conversation, messageId, text, ct);
         if (!string.IsNullOrWhiteSpace(messageId))
         {
             await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
@@ -567,6 +571,6 @@ internal sealed partial class PageMessageIngestor(
         }
         updateConversation();
         await db.SaveChangesAsync(ct);
-        return (await new EfPageConversationReadStore(db).GetAsync(conversation.Id, ct))!;
+        return (await new EfPageConversationReadStore(db, replyState).GetAsync(conversation.Id, ct))!;
     }
 }
