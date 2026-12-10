@@ -22,6 +22,8 @@ public sealed class ZaloOaQuoteAndAvatarTests
         var formatted = ZaloOaMentionFormatter.Format("Chào [@111] [@222] [@333] [@444] [@555] [@abc]",
             "222", "333", "Kênh OA", names);
         Assert.Equal("Chào @Lan $& 🌿 @Tất cả @Kênh OA @thành viên @thành viên [@abc]", formatted);
+        Assert.Equal("@Tất cả nhớ nhé", ZaloOaMentionFormatter.Format("[@f414c8f76fa586fbdfb4] nhớ nhé",
+            "f414c8f76fa586fbdfb4", "333", "Kênh OA", names));
     }
 }
 

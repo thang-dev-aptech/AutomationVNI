@@ -18,7 +18,7 @@ const detail = (extra = {}) => ({ conversation: { canReply: true, participantNam
 const tree = (props = {}) => <MemoryRouter><InboxDetail item={item} detail={detail()} canCare isReadOnly={false} {...props} /></MemoryRouter>
 const type = text => fireEvent.change(screen.getByTestId('reply-input'), { target: { value: text } })
 const submit = () => fireEvent.submit(screen.getByTestId('reply-form'))
-const choose = (id = 'm1') => fireEvent.click(within(screen.getByTestId(`msg-bubble-${id}`)).getByRole('button', { name: /Trả lời tin của/ }))
+const choose = (id = 'm1') => fireEvent.click(within(screen.getByTestId(`msg-bubble-${id}`).closest('.crm-thread-item')).getByRole('button', { name: /Trả lời tin của/ }))
 const fail = (errorCode, status = 400, message = 'Lỗi từ máy chủ') => ({ response: { status, data: { errorCode, message } } })
 const deferred = () => { let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j }); return { promise, resolve, reject } }
 beforeEach(() => {
@@ -36,7 +36,7 @@ describe('Chọn tin gốc Zalo', () => {
     expect(screen.getByTestId('zalo-reply-target')).toHaveTextContent('Tin gốc của khách')
     expect(screen.getByTestId('reply-input')).toHaveFocus()
     expect(screen.getByTestId('reply-input')).toHaveValue('đang gõ')
-    expect(within(screen.getByTestId('msg-bubble-m3')).queryByRole('button', { name: /Trả lời tin/ })).toBeNull()
+    expect(within(screen.getByTestId('msg-bubble-m3').closest('.crm-thread-item')).queryByRole('button', { name: /Trả lời tin/ })).toBeNull()
     choose('m2'); expect(screen.getByTestId('zalo-reply-target')).toHaveTextContent('Tin khác')
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ trả lời tin gốc' }))
     expect(screen.queryByTestId('zalo-reply-target')).toBeNull()
@@ -66,8 +66,8 @@ describe('Chọn tin gốc Zalo', () => {
   })
   it('CSS hỗ trợ hover, focus và cảm ứng với vùng bấm 32px', () => {
     const css = readFileSync('src/features/inbox/InboxFeature.css', 'utf8')
-    expect(css).toMatch(/\.crm-message-reply\s*\{[^}]*position:\s*absolute[^}]*min-height:\s*32px/s)
-    expect(css).toMatch(/\.crm-message-bubble--replyable:focus-within/); expect(css).toMatch(/@media\s*\(hover:\s*none\)/)
+    expect(css).toMatch(/\.crm-message-reply\s*\{[^}]*flex:\s*0 0 32px[^}]*min-height:\s*32px/s)
+    expect(css).toMatch(/\.crm-message-row:focus-within/); expect(css).toMatch(/@media\s*\(hover:\s*none\)/)
   })
 })
 

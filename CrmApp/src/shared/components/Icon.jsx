@@ -43,6 +43,7 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  Reply,
   RotateCw,
   Search,
   Send,
@@ -83,6 +84,7 @@ export const ICON_MAP = {
   search: Search,
   plus: Plus,
   send: Send,
+  reply: Reply,
   user: User,
   tag: Tag,
 

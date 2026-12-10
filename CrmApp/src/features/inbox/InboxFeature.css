@@ -1302,32 +1302,29 @@
 .crm-message-avatar-slot { flex: 0 0 28px; width: 28px; height: 28px; }
 .crm-message-row .crm-msg-bubble { min-width: 0; max-width: min(70%, calc(100% - 36px)); }
 .crm-message-row .crm-msg-sender { overflow-wrap: anywhere; }
-.crm-message-bubble--replyable { position: relative; padding-right: 72px; }
+.crm-message-row--in .crm-msg-bubble { max-width: min(70%, calc(100% - 76px)); }
+/* Nút nằm cạnh bong bóng và luôn chiếm chỗ: hiện ra không che chữ, không đẩy bố cục. */
 .crm-message-reply {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+  display: grid;
+  flex: 0 0 32px;
+  align-self: center;
+  place-items: center;
+  width: 32px;
   min-height: 32px;
-  min-width: 58px;
-  padding: 4px 6px;
+  padding: 0;
   border: 0;
-  border-radius: var(--crm-radius-sm);
-  background: var(--crm-primary-light);
-  color: var(--crm-primary-text);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--crm-text-secondary);
   opacity: 0;
-  pointer-events: none;
   cursor: pointer;
 }
-.crm-message-bubble--replyable:hover .crm-message-reply,
-.crm-message-bubble--replyable:focus-within .crm-message-reply {
-  opacity: 1;
-  pointer-events: auto;
-}
+.crm-message-reply:hover,
+.crm-message-reply:focus-visible { background: var(--crm-surface); color: var(--crm-primary-text); }
+.crm-message-row:hover .crm-message-reply,
+.crm-message-row:focus-within .crm-message-reply { opacity: 1; }
 @media (hover: none) {
-  .crm-message-reply { opacity: 1; pointer-events: auto; }
+  .crm-message-reply { opacity: 1; }
 }
 .crm-zalo-reply-target {
   display: flex;
@@ -1388,4 +1385,5 @@ button.crm-message-quote { cursor: pointer; }
 @media (max-width: 900px) {
   .crm-chat-messages { padding: 12px; overflow-x: hidden; }
   .crm-message-row .crm-msg-bubble { max-width: min(85%, calc(100% - 36px)); }
+  .crm-message-row--in .crm-msg-bubble { max-width: calc(100% - 76px); }
 }

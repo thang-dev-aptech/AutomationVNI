@@ -870,14 +870,8 @@ const InboxDetailBody = ({
               const avatar = isGroup ? m.senderAvatarUrl : conv.participantAvatarUrl
               const id = m.id || m.externalMessageId
               const body = (
-                <div className={`crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}${highlightedMessage === m.id ? ' crm-message-highlight' : ''}${isZalo && !isOutgoing && canSend && m.id ? ' crm-message-bubble--replyable' : ''}`}
+                <div className={`crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}${highlightedMessage === m.id ? ' crm-message-highlight' : ''}`}
                   data-testid={`msg-bubble-${id}`}>
-                  {isZalo && !isOutgoing && canSend && m.id && (
-                    <button type="button" className="crm-message-reply" aria-label={`Trả lời tin của ${name}`}
-                      onClick={() => { changeReplyTarget({ id: m.id, name, text: m.text || 'Tệp đính kèm' }); replyInputRef.current?.focus() }}>
-                      Trả lời
-                    </button>
-                  )}
                   {isGroup && !isOutgoing && firstInRun && <div className="crm-msg-sender">{name}</div>}
                   <QuotedMessage quote={m.quoted} channelName={conv.channelName} onJump={jumpToMessage} />
                   <p className="crm-message-text">{m.text}</p>
@@ -893,6 +887,12 @@ const InboxDetailBody = ({
                 >
                   {!isOutgoing && <div className="crm-message-avatar-slot" aria-hidden="true">{lastInRun && <Avatar url={avatar} name={name} size={28} className="crm-message-avatar" />}</div>}
                   {body}
+                  {isZalo && !isOutgoing && canSend && m.id && (
+                    <button type="button" className="crm-message-reply" aria-label={`Trả lời tin của ${name}`} title="Trả lời"
+                      onClick={() => { changeReplyTarget({ id: m.id, name, text: m.text || 'Tệp đính kèm' }); replyInputRef.current?.focus() }}>
+                      <Icon name="reply" size={16} />
+                    </button>
+                  )}
                 </div>
               )
             })
