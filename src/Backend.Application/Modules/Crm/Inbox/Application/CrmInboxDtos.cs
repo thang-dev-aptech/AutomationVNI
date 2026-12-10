@@ -123,6 +123,8 @@ public class CrmInboxLinkedCustomerResponse
     public Guid Id { get; set; }
     public string DisplayName { get; set; } = string.Empty;
     public string? PhoneE164 { get; set; }
+    /// <summary>Confirmed secondary phones stored in CrmCustomerPhoneSuggestions.</summary>
+    public IReadOnlyList<CrmCustomerPhoneSuggestionResponse> PhoneSuggestions { get; set; } = [];
     /// <summary>Model CRM chưa có email — luôn null.</summary>
     public string? Email { get; set; }
     public IReadOnlyList<Guid> TagIds { get; set; } = [];

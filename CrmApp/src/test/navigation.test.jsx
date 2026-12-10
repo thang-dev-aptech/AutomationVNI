@@ -14,14 +14,14 @@ describe('CRM Navigation & Menu', () => {
     })
   })
 
-  it('renders all 4 main CRM navigation items and navigates between them', () => {
+  it('keeps route navigation in the menu and opens settings as a modal button', () => {
     render(
       <MemoryRouter initialEntries={['/inbox']}>
         <App />
       </MemoryRouter>,
     )
 
-    // Check presence of all 4 links in sidebar
+    // Main sections are links; settings is a footer button.
     const inboxNav = screen.getByTestId('nav-inbox')
     const customersNav = screen.getByTestId('nav-customers')
     const tasksNav = screen.getByTestId('nav-tasks')
@@ -30,7 +30,7 @@ describe('CRM Navigation & Menu', () => {
     expect(inboxNav).toHaveTextContent('Hộp thư')
     expect(customersNav).toHaveTextContent('Khách hàng')
     expect(tasksNav).toHaveTextContent('Việc của tôi')
-    expect(settingsNav).toHaveTextContent('Cài đặt')
+    expect(settingsNav).toHaveAttribute('aria-label', 'Cài đặt')
 
     // Navigate to Khách hàng
     fireEvent.click(customersNav)
@@ -40,8 +40,9 @@ describe('CRM Navigation & Menu', () => {
     fireEvent.click(tasksNav)
     expect(screen.getByRole('heading', { name: 'Cơ hội' })).toBeInTheDocument()
 
-    // Navigate to Cài đặt
+    // Open settings without replacing the current route.
     fireEvent.click(settingsNav)
-    expect(screen.getByRole('heading', { level: 2, name: 'Cài đặt hệ thống' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Cài đặt hệ thống' })).toBeInTheDocument()
+    expect(screen.getByTestId('nav-settings').tagName).toBe('BUTTON')
   })
 })

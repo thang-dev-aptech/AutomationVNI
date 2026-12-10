@@ -374,6 +374,14 @@ internal sealed class EfCrmInboxQueries(
             .CountAsync(x => !x.IsDeleted && x.CrmCustomerId == customer.Id, ct);
         var reminderCount = await db.CrmCustomerReminders.AsNoTracking()
             .CountAsync(x => !x.IsDeleted && x.CrmCustomerId == customer.Id, ct);
+        var phoneSuggestions = await db.CrmCustomerPhoneSuggestions.AsNoTracking()
+            .Where(x => !x.IsDeleted && !x.IsDismissed && x.CrmCustomerId == customer.Id)
+            .OrderBy(x => x.CreatedAt)
+            .Select(x => new CrmCustomerPhoneSuggestionResponse
+            {
+                Id = x.Id, PhoneE164 = x.PhoneE164, RawMatched = x.RawMatched,
+                SourceMessageId = x.SourceMessageId, SourceCommentId = x.SourceCommentId
+            }).ToListAsync(ct);
 
         panel.Linked = true;
         panel.Customer = new CrmInboxLinkedCustomerResponse
@@ -381,6 +389,7 @@ internal sealed class EfCrmInboxQueries(
             Id = customer.Id,
             DisplayName = customer.DisplayName,
             PhoneE164 = customer.PhoneE164,
+            PhoneSuggestions = phoneSuggestions,
             Email = null,
             TagIds = tagIds,
             NoteCount = noteCount,
@@ -485,7 +494,9 @@ internal sealed class EfCrmInboxQueries(
                         && i.ExternalId == x.ParticipantExternalId.Trim()
                         && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
                         && db.CrmCustomers.Any(c =>
-                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
+                            c.Id == i.CrmCustomerId && !c.IsDeleted
+                            && (c.PhoneE164 == phoneE164 || db.CrmCustomerPhoneSuggestions.Any(s =>
+                                !s.IsDeleted && !s.IsDismissed && s.CrmCustomerId == c.Id && s.PhoneE164 == phoneE164))))));
         }
 
         return query;
@@ -602,7 +613,9 @@ internal sealed class EfCrmInboxQueries(
                         && i.ExternalId == x.AuthorExternalId.Trim()
                         && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
                         && db.CrmCustomers.Any(c =>
-                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
+                            c.Id == i.CrmCustomerId && !c.IsDeleted
+                            && (c.PhoneE164 == phoneE164 || db.CrmCustomerPhoneSuggestions.Any(s =>
+                                !s.IsDeleted && !s.IsDismissed && s.CrmCustomerId == c.Id && s.PhoneE164 == phoneE164))))));
         }
 
         return query;

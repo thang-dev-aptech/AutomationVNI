@@ -78,7 +78,7 @@ describe('AC 85ef074a — CrmApp: nav trái thu gọn/mở rộng (chỉ icon kh
       expect(within(sidebar).getByText('Hộp thư')).toBeVisible()
       expect(within(sidebar).getByText('Khách hàng')).toBeVisible()
       expect(within(sidebar).getByText('Việc của tôi')).toBeVisible()
-      expect(within(sidebar).getByText('Cài đặt')).toBeVisible()
+      expect(screen.getByTestId('nav-settings')).toHaveTextContent('Cài đặt')
 
       // Bấm nút thu gọn
       fireEvent.click(toggleBtn)
@@ -93,7 +93,7 @@ describe('AC 85ef074a — CrmApp: nav trái thu gọn/mở rộng (chỉ icon kh
       expect(within(sidebar).getByText('Hộp thư')).not.toBeVisible()
       expect(within(sidebar).getByText('Khách hàng')).not.toBeVisible()
       expect(within(sidebar).getByText('Việc của tôi')).not.toBeVisible()
-      expect(within(sidebar).getByText('Cài đặt')).not.toBeVisible()
+      expect(screen.getByTestId('nav-settings')).not.toHaveTextContent('Cài đặt')
 
       // Mỗi link vẫn giữ icon và có aria-label / title đúng tên mục
       const navInbox = screen.getByTestId('nav-inbox')
@@ -112,6 +112,8 @@ describe('AC 85ef074a — CrmApp: nav trái thu gọn/mở rộng (chỉ icon kh
 
       expect(navSettings).toHaveAttribute('aria-label', 'Cài đặt')
       expect(navSettings).toHaveAttribute('title', 'Cài đặt')
+      expect(navSettings.tagName).toBe('BUTTON')
+      expect(navSettings.compareDocumentPosition(screen.getByTestId('sidebar-logout-btn')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
       // Link active (/customers) vẫn có class active
       expect(navCustomers).toHaveClass('active')

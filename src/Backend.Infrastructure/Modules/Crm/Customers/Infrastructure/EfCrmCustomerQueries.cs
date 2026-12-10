@@ -20,6 +20,8 @@ internal sealed class EfCrmCustomerQueries(AppDbContext db) : ICrmCustomerQuerie
                 x.DisplayName.Contains(kw)
                 || (x.PhoneE164 != null && x.PhoneE164.Contains(kw))
                 || (phoneNorm != null && x.PhoneE164 == phoneNorm)
+                || db.CrmCustomerPhoneSuggestions.Any(s => !s.IsDeleted && !s.IsDismissed
+                    && s.CrmCustomerId == x.Id && (s.PhoneE164.Contains(kw) || (phoneNorm != null && s.PhoneE164 == phoneNorm)))
                 || db.CrmCustomerIdentities.Any(i =>
                     !i.IsDeleted
                     && i.CrmCustomerId == x.Id
@@ -31,13 +33,16 @@ internal sealed class EfCrmCustomerQueries(AppDbContext db) : ICrmCustomerQuerie
         {
             var phone = VietnamesePhoneNormalizer.TryNormalize(request.PhoneE164)
                         ?? request.PhoneE164.Trim();
-            query = query.Where(x => x.PhoneE164 == phone);
+            query = query.Where(x => x.PhoneE164 == phone || db.CrmCustomerPhoneSuggestions.Any(s =>
+                !s.IsDeleted && !s.IsDismissed && s.CrmCustomerId == x.Id && s.PhoneE164 == phone));
         }
 
         if (request.HasPhone == true)
-            query = query.Where(x => x.PhoneE164 != null && x.PhoneE164 != "");
+            query = query.Where(x => (x.PhoneE164 != null && x.PhoneE164 != "")
+                || db.CrmCustomerPhoneSuggestions.Any(s => !s.IsDeleted && !s.IsDismissed && s.CrmCustomerId == x.Id));
         else if (request.HasPhone == false)
-            query = query.Where(x => x.PhoneE164 == null || x.PhoneE164 == "");
+            query = query.Where(x => (x.PhoneE164 == null || x.PhoneE164 == "")
+                && !db.CrmCustomerPhoneSuggestions.Any(s => !s.IsDeleted && !s.IsDismissed && s.CrmCustomerId == x.Id));
 
         var total = await query.CountAsync(ct);
         var index = Math.Max(1, request.Index);
@@ -202,11 +207,19 @@ internal sealed class EfCrmCustomerQueries(AppDbContext db) : ICrmCustomerQuerie
         };
     }
 
-    public Task<List<CustomerMergeCandidate>> ListMergeCandidatesAsync(CancellationToken ct)
-        => db.CrmCustomers.AsNoTracking()
-            .Where(x => !x.IsDeleted)
-            .Select(x => new CustomerMergeCandidate(x.Id, x.DisplayName, x.PhoneE164))
-            .ToListAsync(ct);
+    public async Task<List<CustomerMergeCandidate>> ListMergeCandidatesAsync(CancellationToken ct)
+    {
+        var customers = await db.CrmCustomers.AsNoTracking().Where(x => !x.IsDeleted)
+            .Select(x => new CustomerMergeCandidate(x.Id, x.DisplayName, x.PhoneE164)).ToListAsync(ct);
+        var customerIds = customers.Select(x => x.Id).ToList();
+        var otherPhones = await db.CrmCustomerPhoneSuggestions.AsNoTracking()
+            .Where(x => !x.IsDeleted && !x.IsDismissed && customerIds.Contains(x.CrmCustomerId))
+            .Select(x => new { x.CrmCustomerId, x.PhoneE164 }).ToListAsync(ct);
+        var byCustomer = customers.ToDictionary(x => x.Id);
+        customers.AddRange(otherPhones.Select(x => new CustomerMergeCandidate(
+            x.CrmCustomerId, byCustomer[x.CrmCustomerId].DisplayName, x.PhoneE164)));
+        return customers;
+    }
 
     public Task<List<CustomerMergeIdentity>> ListMergeIdentitiesAsync(CancellationToken ct)
         => db.CrmCustomerIdentities.AsNoTracking()

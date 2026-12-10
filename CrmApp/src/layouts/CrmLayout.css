@@ -231,6 +231,8 @@
 
 /* Sidebar Footer */
 .crm-sidebar-footer {
+  display: grid;
+  gap: 4px;
   transition: padding var(--crm-transition-base, 0.25s ease);
 }
 
@@ -242,8 +244,10 @@
 .crm-sidebar.crm-sidebar--collapsed .crm-sidebar-footer,
 .crm-sidebar.collapsed .crm-sidebar-footer {
   padding: 12px 8px !important;
-  display: flex;
-  justify-content: center;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  justify-content: stretch;
 }
 
 .crm-sidebar.crm-sidebar--collapsed .crm-sidebar-footer button,

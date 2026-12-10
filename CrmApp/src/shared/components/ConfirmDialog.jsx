@@ -25,7 +25,10 @@ export const ConfirmDialog = ({
     const previous = document.activeElement
     cancelRef.current?.focus()
     const onKey = (event) => {
-      if (event.key === 'Escape') onCancelRef.current?.()
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        onCancelRef.current?.()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => {
@@ -49,7 +52,7 @@ export const ConfirmDialog = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 80,
+        zIndex: document.querySelector('[data-settings-dialog]') ? 700 : 80,
         padding: 16,
       }}
     >

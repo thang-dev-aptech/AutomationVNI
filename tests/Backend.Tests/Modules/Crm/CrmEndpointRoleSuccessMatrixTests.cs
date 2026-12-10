@@ -204,6 +204,19 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         },
         ["POST api/CrmCustomer/{id:guid}/phone/confirm"] = async () =>
             new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/phone/confirm", Json(new { phoneE164 = Phone() })),
+        ["DELETE api/CrmCustomer/{id:guid}/phone/{phoneId:guid}"] = async () =>
+        {
+            var customerId = await SeedCustomerAsync();
+            var phoneId = Guid.NewGuid();
+            await using var db = new AppDbContext(_options);
+            db.CrmCustomerPhoneSuggestions.Add(new CrmCustomerPhoneSuggestionModel
+            {
+                Id = phoneId, CrmCustomerId = customerId, PhoneE164 = Phone(),
+                IsDismissed = false, IsDeleted = false, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            await db.SaveChangesAsync();
+            return new Call($"api/CrmCustomer/{customerId}/phone/{phoneId}");
+        },
         ["POST api/CrmCustomer/{id:guid}/tags"] = async () =>
             new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/tags", Json(new { tagId = await SeedTagAsync() })),
         ["POST api/CrmCustomer/backfill"] = () => Url("api/CrmCustomer/backfill", new { }),

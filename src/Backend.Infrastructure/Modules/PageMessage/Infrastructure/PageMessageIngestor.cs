@@ -485,7 +485,20 @@ internal sealed class PageMessageIngestor(
             var customerId = await LinkConversationCustomerAsync(channel, conversation, ct);
             if (customerId != Guid.Empty)
             {
-                await customerLink.SuggestPhonesFromMessageAsync(customerId, dto.Text, message.Id, ct);
+                try
+                {
+                    await customerLink.SuggestPhonesFromMessageAsync(customerId, dto.Text, message.Id, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // The message is already durable. Phone extraction is best effort and must not
+                    // block this or later message ingestion; never include message text/phone in logs.
+                    logger.LogWarning("CRM phone extraction failed for customer {CustomerId}, message {MessageId} ({ErrorType})", customerId, message.Id, ex.GetType().Name);
+                }
             }
         }
 

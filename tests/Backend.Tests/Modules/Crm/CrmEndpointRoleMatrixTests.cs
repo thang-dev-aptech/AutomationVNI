@@ -68,6 +68,7 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("POST", "api/CrmCustomer/{keptId:guid}/merge", Care),
         ("POST", "api/CrmCustomer/merge/{mergeRecordId:guid}/split", Care),
         ("POST", "api/CrmCustomer/{id:guid}/phone/confirm", Care),
+        ("DELETE", "api/CrmCustomer/{id:guid}/phone/{phoneId:guid}", Care),
         ("POST", "api/CrmCustomer/{id:guid}/tags", Care),
         ("POST", "api/CrmCustomer/backfill", Manage),
 

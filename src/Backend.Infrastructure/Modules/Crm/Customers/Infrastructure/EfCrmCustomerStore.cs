@@ -9,6 +9,10 @@ internal sealed class EfCrmCustomerStore(AppDbContext db) : ICrmCustomerStore
     public Task<CrmCustomerModel?> FindActiveCustomerAsync(Guid id, CancellationToken ct)
         => db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
 
+    public Task<CrmCustomerModel?> FindActiveCustomerForUpdateAsync(Guid id, CancellationToken ct)
+        => db.CrmCustomers.FromSqlInterpolated($"SELECT * FROM \"CrmCustomers\" WHERE \"Id\" = {id} AND NOT \"IsDeleted\" FOR UPDATE")
+            .SingleOrDefaultAsync(ct);
+
     public Task<CrmCustomerPhoneSuggestionModel?> FindOpenPhoneSuggestionAsync(
         Guid customerId, Guid suggestionId, CancellationToken ct)
         => db.CrmCustomerPhoneSuggestions.FirstOrDefaultAsync(x =>
@@ -38,6 +42,8 @@ internal sealed class EfCrmCustomerStore(AppDbContext db) : ICrmCustomerStore
     public void StageTagLink(CrmCustomerTagLinkModel tagLink) => db.CrmCustomerTagLinks.Add(tagLink);
 
     public void StageActionLog(CrmCustomerActionLogModel log) => db.CrmCustomerActionLogs.Add(log);
+
+    public void StagePhoneSuggestion(CrmCustomerPhoneSuggestionModel suggestion) => db.CrmCustomerPhoneSuggestions.Add(suggestion);
 
     public void StageCustomer(CrmCustomerModel customer) => db.CrmCustomers.Add(customer);
 

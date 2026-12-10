@@ -4,12 +4,16 @@ import { useAuth } from '../auth/useAuth'
 import Icon from '../shared/components/Icon'
 import Badge from '../shared/components/Badge'
 import Button from '../shared/components/Button'
+import SettingsModal from '../shared/settings/SettingsModal'
+import { SettingsModalProvider } from '../shared/settings/SettingsModalProvider'
+import { useSettingsModal } from '../shared/settings/useSettingsModal'
 import './CrmLayout.css'
 
 const COLLAPSE_KEY = 'vni.crm.sidebar.collapsed'
 
-export const CrmLayout = () => {
+const CrmLayoutContent = () => {
   const { user, logout, roles } = useAuth()
+  const { openSettings } = useSettingsModal()
   const [mobileOpen, setMobileOpen] = useState(false)
   // Mặc định thu gọn (chỉ icon). Chỉ mở rộng khi người dùng đã chọn mở rộng trước đó.
   const [isCollapsed, setIsCollapsed] = useState(() => {
@@ -38,7 +42,6 @@ export const CrmLayout = () => {
     { name: 'Hộp thư', path: '/inbox', icon: 'inbox', badge: null },
     { name: 'Khách hàng', path: '/customers', icon: 'customers', badge: null },
     { name: 'Việc của tôi', path: '/tasks', icon: 'tasks', badge: null },
-    { name: 'Cài đặt', path: '/settings', icon: 'settings', badge: null },
   ]
 
   const handleLogout = async () => {
@@ -170,6 +173,26 @@ export const CrmLayout = () => {
               color: 'var(--crm-sidebar-text)',
               padding: isCollapsed ? '8px 0' : undefined,
             }}
+            onClick={() => {
+              setMobileOpen(false)
+              openSettings()
+            }}
+            icon={<Icon name="settings" size={16} />}
+            title="Cài đặt"
+            aria-label="Cài đặt"
+            data-testid="nav-settings"
+          >
+            {!isCollapsed && <span className="crm-sidebar-footer-text">Cài đặt</span>}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            style={{
+              width: '100%',
+              justifyContent: isCollapsed ? 'center' : 'flex-start',
+              color: 'var(--crm-sidebar-text)',
+              padding: isCollapsed ? '8px 0' : undefined,
+            }}
             onClick={handleLogout}
             icon={<Icon name="logout" size={16} />}
             title="Đăng xuất"
@@ -221,8 +244,15 @@ export const CrmLayout = () => {
             <Outlet />
           </main>
         </div>
+      <SettingsModal />
       </div>
     )
 }
+
+export const CrmLayout = () => (
+  <SettingsModalProvider>
+    <CrmLayoutContent />
+  </SettingsModalProvider>
+)
 
 export default CrmLayout
