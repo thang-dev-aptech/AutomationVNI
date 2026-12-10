@@ -24,9 +24,20 @@ public static class ZaloOaRegistration
 
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.TryAddSingleton<ZaloOaRotationCache>();
+        services.TryAddSingleton<ZaloOaProfileRefreshThrottle>();
+        services.TryAddSingleton<ZaloOaProfileRefreshQueue>();
         services.TryAddSingleton<IPageMessageReplyPolicy, PageMessageReplyPolicy>();
         services.AddScoped<IZaloOaStore, EfZaloOaStore>();
         services.AddScoped<IZaloOaOAuthService, ZaloOaOAuthService>();
+        services.AddScoped<IZaloOaWebhookStore, EfZaloOaWebhookStore>();
+        services.AddScoped<IZaloOaWebhookReceiver, ZaloOaWebhookReceiver>();
+        services.AddScoped<ZaloOaWebhookProcessor>();
+
+        services.TryAddSingleton<IZaloOaProfileClient>(_ =>
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            return new ZaloOaProfileClient(client);
+        });
 
         var hasKeyRing = Path.IsPathFullyQualified(options.KeyRingPath);
         var hasOAuthConfig = !string.IsNullOrWhiteSpace(options.AppId)
@@ -34,6 +45,17 @@ public static class ZaloOaRegistration
             && !string.IsNullOrWhiteSpace(options.CallbackUrl)
             && !string.IsNullOrWhiteSpace(options.AuthorizationUrl)
             && !string.IsNullOrWhiteSpace(options.FrontendResultUrl);
+        if (hasKeyRing)
+        {
+            services.AddDataProtection()
+                .PersistKeysToFileSystem(new DirectoryInfo(options.KeyRingPath))
+                .SetApplicationName("AutomationVNI.ZaloOa");
+            services.TryAddSingleton<IZaloOaWebhookPayloadProtector, ZaloOaWebhookPayloadProtector>();
+            services.AddHostedService<ZaloOaWebhookWorker>();
+            services.AddHostedService<ZaloOaProfileRefreshWorker>();
+        }
+        else services.TryAddSingleton<IZaloOaWebhookPayloadProtector>(_ => null!);
+
         if (!hasKeyRing || !hasOAuthConfig)
         {
             // Explicit null service registrations make optional capabilities resolvable under
@@ -43,9 +65,6 @@ public static class ZaloOaRegistration
             return services;
         }
 
-        services.AddDataProtection()
-            .PersistKeysToFileSystem(new DirectoryInfo(options.KeyRingPath))
-            .SetApplicationName("AutomationVNI.ZaloOa");
         services.AddSingleton<IZaloOaSecretProtector, ZaloOaDataProtector>();
         services.AddHttpClient<IZaloOaProvider, ZaloOaHttpProvider>(client =>
             client.Timeout = TimeSpan.FromSeconds(30))

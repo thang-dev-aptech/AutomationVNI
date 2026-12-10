@@ -65,11 +65,12 @@ internal static class SqliteToPostgresCopier
             existingTables.Contains(new TableName("public", HistoryTable)));
         var targetTables = await ReadTargetSchemaAsync(transaction);
         var report = await DescribeSchemaDifferencesAsync(snapshot, sourceTables, targetTables);
-        // Only the two OAuth tables are known PostgreSQL-only additions after the SQLite baseline.
+        // Only the explicitly-listed Zalo OAuth/webhook tables are PostgreSQL-only after the SQLite baseline.
         // Any other target-only table means the source is stale or incomplete and must fail closed.
         var knownPostgresOnly = new HashSet<string>(StringComparer.Ordinal)
         {
-            "ZaloOaOAuthStates", "ZaloOaTokens"
+            "ZaloOaOAuthStates", "ZaloOaTokens", "ZaloOaWebhookEvents",
+            "ZaloOaGroupMembers", "ZaloOaVerifiedInteractions"
         };
         var unexpectedTargetOnly = targetTables.Keys.Where(name => name != HistoryTable
                 && !sourceTables.ContainsKey(name) && !knownPostgresOnly.Contains(name))

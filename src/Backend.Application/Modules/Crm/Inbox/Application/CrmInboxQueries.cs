@@ -94,14 +94,15 @@ internal static class CrmInboxQueries
                     SocialChannelId = msg.SocialChannelId,
                     ChannelName = channels.GetValueOrDefault(msg.SocialChannelId),
                     Platform = platforms.GetValueOrDefault(msg.SocialChannelId),
-                    DisplayName = msg.ParticipantName,
+                    DisplayName = msg.ConversationKind == Backend.Modules.PageMessage.Domain.ZaloOa.ZaloConversationKind.GmfGroup
+                        ? msg.GroupName ?? msg.ParticipantName : msg.ParticipantName,
                     Snippet = msg.Snippet,
                     LastCustomerActivityAt = msg.LastCustomerMessageAt ?? msg.LastMessageAt,
                     Status = (int)msg.InboxStatus,
                     AssignedUserId = msg.AssignedUserId,
                     AssignedTo = msg.AssignedTo,
                     UnreadCount = messageUnread.GetValueOrDefault(msg.Id),
-                    CanReply = closesAt > now,
+                    CanReply = platforms.GetValueOrDefault(msg.SocialChannelId) != SocialPlatform.Zalo && closesAt > now,
                     ReplyWindowClosesAt = closesAt,
                     HasPendingScheduled = pendingScheduled.Contains(msg.Id),
                     Tags = allTags.GetValueOrDefault((CrmTagTargetType.PageConversation, msg.Id)) ?? []

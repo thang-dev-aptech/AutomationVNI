@@ -36,7 +36,16 @@ public sealed class EfAutoAssignStore(AppDbContext db, UsersService usersService
 
     public Task ReloadSettingsAsync(CrmAutoAssignSettingsModel settings, CancellationToken ct) => db.Entry(settings).ReloadAsync(ct);
     public async Task SaveChangesAsync(CancellationToken ct) => await db.SaveChangesAsync(ct);
-    public async Task<IAutoAssignTransaction> BeginTransactionAsync(CancellationToken ct) => new Transaction(await db.Database.BeginTransactionAsync(ct));
+    public async Task<IAutoAssignTransaction> BeginTransactionAsync(CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is { } current)
+        {
+            var savepoint = $"auto_assign_{Guid.NewGuid():N}";
+            await current.CreateSavepointAsync(savepoint, ct);
+            return new SavepointTransaction(current, savepoint);
+        }
+        return new Transaction(await db.Database.BeginTransactionAsync(ct));
+    }
 
     public async Task<(bool IsEnabled, int NextIndex, string AssigneeUserIdsJson)> ReadLiveSettingsAsync(CancellationToken ct)
     {
@@ -80,5 +89,19 @@ public sealed class EfAutoAssignStore(AppDbContext db, UsersService usersService
         public Task CommitAsync(CancellationToken ct) => transaction.CommitAsync(ct);
         public Task RollbackAsync(CancellationToken ct) => transaction.RollbackAsync(ct);
         public ValueTask DisposeAsync() => transaction.DisposeAsync();
+    }
+
+    private sealed class SavepointTransaction(IDbContextTransaction transaction, string savepoint) : IAutoAssignTransaction
+    {
+        public async Task CommitAsync(CancellationToken ct)
+            => await transaction.ReleaseSavepointAsync(savepoint, ct);
+
+        public async Task RollbackAsync(CancellationToken ct)
+        {
+            await transaction.RollbackToSavepointAsync(savepoint, ct);
+            await transaction.ReleaseSavepointAsync(savepoint, ct);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

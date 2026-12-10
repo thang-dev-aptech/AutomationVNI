@@ -1,0 +1,296 @@
+using System.Text.Json.Nodes;
+using Backend.Data;
+using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
+using Backend.Modules.PageMessage.ZaloOa.Application;
+using Backend.Modules.SocialChannel.Enums;
+using Microsoft.EntityFrameworkCore;
+
+namespace Backend.Modules.PageMessage.Infrastructure;
+
+internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
+{
+    public async Task IngestAsync(ZaloOaIncomingMessage dto, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == dto.SocialChannelId
+                && x.Platform == SocialPlatform.Zalo && !x.IsDeleted, ct)
+            ?? throw new InvalidOperationException("Zalo channel no longer exists.");
+
+        var kind = dto.Kind == ZaloOaIncomingMessageKind.GmfGroup
+            ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct;
+        var conversation = await FindOrCreateZaloConversationAsync(channel.Id, kind,
+            Limit(dto.ConversationExternalId, 200)!, ct);
+        var senderName = dto.SenderName;
+        if (kind == ZaloConversationKind.GmfGroup && string.IsNullOrWhiteSpace(senderName))
+            senderName = await db.ZaloOaGroupMembers.AsNoTracking()
+                .Where(x => x.PageConversationId == conversation.Id && x.UserExternalId == dto.SenderExternalId)
+                .Select(x => x.DisplayName).FirstOrDefaultAsync(ct);
+        var messageId = Limit(dto.MessageId, 500) ?? string.Empty;
+        var safeAttachments = SanitizeAttachmentUrls(dto.AttachmentsJson);
+        var message = await db.PageMessages.SingleOrDefaultAsync(x => x.SocialChannelId == channel.Id
+                && x.Platform == SocialPlatform.Zalo && x.ExternalMessageId == messageId && !x.IsDeleted, ct);
+        var isNew = message is null;
+        if (message is null)
+        {
+            message = new PageMessageModel
+            {
+                Id = Guid.NewGuid(), PageConversationId = conversation.Id, SocialChannelId = channel.Id,
+                Platform = SocialPlatform.Zalo, ExternalMessageId = messageId,
+                CreatedAt = clock.GetUtcNow().UtcDateTime
+            };
+            db.PageMessages.Add(message);
+        }
+
+        if (isNew)
+        {
+            message.SenderExternalId = Limit(dto.SenderExternalId, 200) ?? string.Empty;
+            message.SenderName = Limit(RemoveNul(senderName), 300);
+            message.RecipientExternalId = Limit(dto.IsFromOa ? dto.ConversationExternalId : dto.OaExternalId, 200);
+            message.Text = RemoveNul(dto.Text);
+            message.AttachmentsJson = safeAttachments;
+            message.IsFromPage = dto.IsFromOa || dto.IsEcho;
+            message.IsEcho = dto.IsEcho;
+            message.SentAt = dto.SentAt;
+            message.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+
+            if (!message.IsFromPage && !message.IsEcho)
+            {
+                if (!conversation.LastCustomerMessageAt.HasValue || dto.SentAt > conversation.LastCustomerMessageAt.Value)
+                    conversation.LastCustomerMessageAt = dto.SentAt;
+                if (dto.SentAt > (conversation.LastReadAtUtc ?? DateTime.MinValue))
+                    conversation.UnreadCount++;
+            }
+            if (message.IsFromPage && (!conversation.LastPageMessageAt.HasValue || dto.SentAt > conversation.LastPageMessageAt.Value))
+                conversation.LastPageMessageAt = dto.SentAt;
+            if (!conversation.LastMessageAt.HasValue || dto.SentAt >= conversation.LastMessageAt.Value)
+            {
+                conversation.LastMessageAt = dto.SentAt;
+                conversation.Snippet = RemoveNul(dto.Text) ?? (safeAttachments is null ? "Tin nhắn" : "Tệp đính kèm");
+            }
+            conversation.MessageCount = await db.PageMessages.CountAsync(x =>
+                x.PageConversationId == conversation.Id && !x.IsDeleted, ct) + 1;
+            conversation.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+        }
+        await db.SaveChangesAsync(ct);
+
+        if (isNew && !message.IsFromPage && !message.IsEcho)
+            await ApplyReopenAsync(conversation, dto.SentAt);
+
+        if (isNew && kind == ZaloConversationKind.Direct && !message.IsFromPage && !message.IsEcho)
+        {
+            var customerId = await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, channel.Id,
+                Limit(dto.SenderExternalId, 200)!, Limit(senderName, 300), null, ct);
+            if (customerId != Guid.Empty)
+                await customerLink.SuggestPhonesFromMessageAsync(customerId, RemoveNul(dto.Text), message.Id, ct);
+        }
+        else if (isNew && kind == ZaloConversationKind.GmfGroup && !message.IsFromPage && !message.IsEcho)
+        {
+            // A group id identifies the conversation, never a customer. Each human sender gets its own identity.
+            var customerId = await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, channel.Id,
+                Limit(dto.SenderExternalId, 200)!, Limit(senderName, 300), null, ct);
+            if (customerId != Guid.Empty)
+                await customerLink.SuggestPhonesFromMessageAsync(customerId, RemoveNul(dto.Text), message.Id, ct);
+            await UpsertGroupMemberAsync(conversation.Id, Limit(dto.SenderExternalId, 200)!, Limit(senderName, 300), null,
+                dto.SentAt, ct);
+        }
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    public async Task RecordGroupMembersAsync(Guid socialChannelId, string groupId,
+        IReadOnlyCollection<(string UserId, string? Name, string? Avatar)> members,
+        DateTime observedAt, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var channelExists = await db.SocialChannels.AnyAsync(x => x.Id == socialChannelId
+            && x.Platform == SocialPlatform.Zalo && !x.IsDeleted, ct);
+        if (!channelExists) return;
+        var conversation = await db.PageConversations.FirstOrDefaultAsync(x => !x.IsDeleted
+            && x.SocialChannelId == socialChannelId && x.ConversationKind == ZaloConversationKind.GmfGroup
+            && x.ParticipantExternalId == groupId, ct);
+        if (conversation is null) return;
+        foreach (var member in members.Where(x => !string.IsNullOrWhiteSpace(x.UserId)))
+        {
+            await UpsertGroupMemberAsync(conversation.Id, member.UserId, member.Name,
+                member.Avatar, observedAt, ct);
+            var hasSpoken = await db.PageMessages.AnyAsync(x => x.PageConversationId == conversation.Id
+                && x.SenderExternalId == member.UserId && !x.IsFromPage && !x.IsEcho && !x.IsDeleted, ct);
+            if (hasSpoken)
+            {
+                await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, socialChannelId,
+                    Limit(member.UserId, 200)!, Limit(member.Name, 300), Limit(member.Avatar, 1000), ct);
+                if (!string.IsNullOrWhiteSpace(member.Name))
+                    await db.PageMessages.Where(x => x.PageConversationId == conversation.Id
+                            && x.SenderExternalId == member.UserId && string.IsNullOrWhiteSpace(x.SenderName))
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.SenderName, Limit(RemoveNul(member.Name), 300)), ct);
+            }
+        }
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    public async Task<bool> ShouldRefreshProfileAsync(Guid socialChannelId, string participantId, bool group,
+        DateTime now, CancellationToken ct, string? groupMemberId = null)
+    {
+        var conversation = await db.PageConversations.AsNoTracking().FirstOrDefaultAsync(x => !x.IsDeleted
+            && x.SocialChannelId == socialChannelId
+            && x.ConversationKind == (group ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct)
+            && x.ParticipantExternalId == participantId, ct);
+        if (conversation is null) return false;
+        if (group && !string.IsNullOrWhiteSpace(groupMemberId))
+        {
+            var memberHasName = await db.ZaloOaGroupMembers.AsNoTracking().AnyAsync(x =>
+                x.PageConversationId == conversation.Id && x.UserExternalId == groupMemberId
+                && !string.IsNullOrWhiteSpace(x.DisplayName) && x.DisplayName != groupMemberId, ct);
+            if (!memberHasName) return true;
+        }
+        var displayName = group ? conversation.GroupName : conversation.ParticipantName;
+        return string.IsNullOrWhiteSpace(displayName) || displayName == participantId
+            || conversation.ProfileFetchedAt == null || conversation.ProfileFetchedAt <= now.AddHours(-24);
+    }
+
+    public async Task EnrichParticipantAsync(Guid socialChannelId, string participantId,
+        string? displayName, string? avatarUrl, bool group, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(displayName) && string.IsNullOrWhiteSpace(avatarUrl)) return;
+        var kind = group ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct;
+        var conversation = await db.PageConversations.FirstOrDefaultAsync(x => !x.IsDeleted
+            && x.SocialChannelId == socialChannelId && x.ConversationKind == kind
+            && x.ParticipantExternalId == participantId, ct);
+        if (conversation is null) return;
+        if (group)
+        {
+            // Keep names that an operator has already replaced in CRM.
+            if (!string.IsNullOrWhiteSpace(displayName)
+                && (string.IsNullOrWhiteSpace(conversation.GroupName)
+                    || string.Equals(conversation.GroupName, participantId, StringComparison.Ordinal)))
+                conversation.GroupName = Limit(displayName, 300);
+        }
+        else if (!string.IsNullOrWhiteSpace(displayName)
+                 && (string.IsNullOrWhiteSpace(conversation.ParticipantName)
+                     || string.Equals(conversation.ParticipantName, participantId, StringComparison.Ordinal)))
+        {
+            conversation.ParticipantName = Limit(displayName, 300);
+        }
+        if (!group)
+            await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, socialChannelId,
+                Limit(participantId, 200)!, Limit(displayName, 300), Limit(avatarUrl, 1000), ct);
+        if (!string.IsNullOrWhiteSpace(avatarUrl)
+            && Uri.TryCreate(avatarUrl, UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https"
+            && string.IsNullOrWhiteSpace(conversation.ParticipantAvatarUrl))
+            conversation.ParticipantAvatarUrl = Limit(uri.ToString(), 1000);
+        conversation.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+        conversation.ProfileFetchedAt = clock.GetUtcNow().UtcDateTime;
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task<PageConversationModel> FindOrCreateZaloConversationAsync(Guid channelId,
+        ZaloConversationKind kind, string externalId, CancellationToken ct)
+    {
+        var conversation = await db.PageConversations.FirstOrDefaultAsync(x => !x.IsDeleted
+            && x.SocialChannelId == channelId && x.ConversationKind == kind
+            && x.ParticipantExternalId == externalId, ct);
+        if (conversation is not null) return conversation;
+
+        conversation = new PageConversationModel
+        {
+            Id = Guid.NewGuid(), SocialChannelId = channelId, ConversationKind = kind,
+            ExternalConversationId = Limit(kind == ZaloConversationKind.GmfGroup ? $"zalo-group:{externalId}" : $"zalo-direct:{externalId}", 300),
+            ParticipantExternalId = Limit(externalId, 200),
+            ParticipantName = kind == ZaloConversationKind.Direct ? Limit(externalId, 300) : null,
+            GroupName = kind == ZaloConversationKind.GmfGroup ? Limit(externalId, 300) : null,
+            InboxStatus = MessageInboxStatus.New,
+            CreatedAt = clock.GetUtcNow().UtcDateTime
+        };
+        db.PageConversations.Add(conversation);
+        await db.SaveChangesAsync(ct);
+        await AutoAssignNewConversationAsync(conversation, ct);
+        return conversation;
+    }
+
+    private async Task UpsertGroupMemberAsync(Guid conversationId, string userId, string? name,
+        string? avatar, DateTime seenAt, CancellationToken ct)
+    {
+        userId = Limit(userId, 200) ?? string.Empty;
+        name = Limit(name, 300);
+        avatar = Limit(avatar, 1000);
+        var member = await db.ZaloOaGroupMembers.FirstOrDefaultAsync(x =>
+            x.PageConversationId == conversationId && x.UserExternalId == userId, ct);
+        if (member is null)
+        {
+            member = new ZaloOaGroupMemberModel
+            {
+                Id = Guid.NewGuid(), PageConversationId = conversationId, UserExternalId = userId,
+                FirstSeenAt = seenAt, LastSeenAt = seenAt, CreatedAt = clock.GetUtcNow().UtcDateTime
+            };
+            db.ZaloOaGroupMembers.Add(member);
+        }
+        else if (seenAt > member.LastSeenAt) member.LastSeenAt = seenAt;
+        if (!string.IsNullOrWhiteSpace(name)
+            && (string.IsNullOrWhiteSpace(member.DisplayName)
+                || string.Equals(member.DisplayName, userId, StringComparison.Ordinal)))
+            member.DisplayName = Limit(RemoveNul(name), 300);
+        if (string.IsNullOrWhiteSpace(member.AvatarUrl) && Uri.TryCreate(avatar, UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https") member.AvatarUrl = Limit(uri.ToString(), 1000);
+        member.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+    }
+
+    private static string? SanitizeAttachmentUrls(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var node = JsonNode.Parse(json);
+            SanitizeNode(node);
+            return node?.ToJsonString();
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    private static void SanitizeNode(JsonNode? node)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var pair in obj.ToArray())
+            {
+                if (pair.Key is "url" or "thumbnail" or "href" or "link")
+                {
+                    var value = pair.Value is JsonValue scalar && scalar.TryGetValue<string>(out var text)
+                        ? text : null;
+                    if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
+                        || value!.Length > 1000)
+                        obj.Remove(pair.Key);
+                }
+                else if (pair.Value is JsonValue anyScalar && anyScalar.TryGetValue<string>(out var scalarText)
+                    && IsDangerousScheme(scalarText)) obj.Remove(pair.Key);
+                else SanitizeNode(pair.Value);
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            for (var i = array.Count - 1; i >= 0; i--)
+            {
+                if (array[i] is JsonValue scalar && scalar.TryGetValue<string>(out var text)
+                    && IsDangerousScheme(text)) array.RemoveAt(i);
+                else SanitizeNode(array[i]);
+            }
+        }
+    }
+
+    private static bool IsDangerousScheme(string value)
+    {
+        value = value.TrimStart();
+        var colon = value.IndexOf(':');
+        if (colon <= 0 || !Uri.CheckSchemeName(value[..colon])) return false;
+        return value[..colon].ToLowerInvariant() is "javascript" or "data" or "file" or "vbscript" or "blob";
+    }
+
+    private static string? RemoveNul(string? value) => value?.Replace("\0", string.Empty, StringComparison.Ordinal);
+    private static string? Limit(string? value, int length)
+    {
+        value = RemoveNul(value);
+        return value is { Length: > 0 } && value.Length > length ? value[..length] : value;
+    }
+}

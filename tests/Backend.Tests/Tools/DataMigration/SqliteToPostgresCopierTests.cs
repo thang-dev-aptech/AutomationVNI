@@ -63,7 +63,7 @@ public sealed class SqliteToPostgresCopierTests
     }
 
     [Fact]
-    public async Task AllowsOnlyTheExplicitZaloOAuthPostgresOnlyTables()
+    public async Task AllowsOnlyTheExplicitZaloOAuthAndWebhookPostgresOnlyTables()
     {
         using var source = new SourceFile();
         await source.CreateAsync("");
@@ -73,6 +73,9 @@ public sealed class SqliteToPostgresCopierTests
         await MarkBaselineAsync(target, postgres);
         await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaOAuthStates\" (\"Id\" uuid PRIMARY KEY)");
         await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaTokens\" (\"Id\" uuid PRIMARY KEY)");
+        await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaWebhookEvents\" (\"Id\" uuid PRIMARY KEY)");
+        await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaGroupMembers\" (\"Id\" uuid PRIMARY KEY)");
+        await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaVerifiedInteractions\" (\"Id\" uuid PRIMARY KEY)");
 
         Assert.Equal(0, await source.CopyAsync(target));
         Assert.True(File.Exists(source.Report));

@@ -1,6 +1,7 @@
 using Backend.Data;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Opportunities.Application;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.SocialComment;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,6 +19,8 @@ public class EfOpportunitySourceLookup(AppDbContext db) : IOpportunitySourceLook
             var channel = await db.SocialChannels
                 .FirstOrDefaultAsync(x => x.Id == conv.SocialChannelId, ct)
                 ?? throw new KeyNotFoundException("Kênh không tồn tại");
+            if (conv.ConversationKind == ZaloConversationKind.GmfGroup)
+                throw new InvalidOperationException("Không thể tạo cơ hội từ hội thoại nhóm vì không có khách hàng cá nhân");
             if (string.IsNullOrWhiteSpace(conv.ParticipantExternalId))
                 throw new InvalidOperationException("Hội thoại thiếu ParticipantExternalId");
 

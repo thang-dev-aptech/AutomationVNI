@@ -9,4 +9,6 @@ public sealed class ZaloOaOptions
     public string AuthorizationUrl { get; set; } = string.Empty;
     public string FrontendResultUrl { get; set; } = string.Empty;
     public string KeyRingPath { get; set; } = string.Empty;
+    public string OaSecretKey { get; set; } = string.Empty;
+    public int WebhookMaxAgeMinutes { get; set; } = 180;
 }

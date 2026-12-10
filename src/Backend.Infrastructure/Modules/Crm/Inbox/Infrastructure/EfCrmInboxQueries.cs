@@ -4,6 +4,7 @@ using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
@@ -226,7 +227,8 @@ internal sealed class EfCrmInboxQueries(
         {
             Participant = new CrmInboxParticipantResponse
             {
-                DisplayName = conversation.ParticipantName,
+                DisplayName = conversation.ConversationKind == ZaloConversationKind.GmfGroup
+                    ? conversation.GroupName ?? conversation.ParticipantName : conversation.ParticipantName,
                 ExternalId = string.IsNullOrEmpty(externalId) ? null : externalId,
                 AvatarUrl = conversation.ParticipantAvatarUrl,
                 ChannelName = channel.PageName,
@@ -246,8 +248,10 @@ internal sealed class EfCrmInboxQueries(
             },
             Media = CrmInboxQueries.ExtractMedia(messages.Select(m => (m.AttachmentsJson, m.SentAt ?? m.CreatedAt)), max: 30)
         };
+        if (platform == SocialPlatform.Zalo) panel.Stats.IsReplyWindowOpen = false;
 
-        await AttachCustomerAsync(panel, platform, conversation.SocialChannelId, externalId, ct);
+        if (conversation.ConversationKind != ZaloConversationKind.GmfGroup)
+            await AttachCustomerAsync(panel, platform, conversation.SocialChannelId, externalId, ct);
         return panel;
     }
 
@@ -470,6 +474,7 @@ internal sealed class EfCrmInboxQueries(
             var phoneE164 = CrmInboxQueries.TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.ParticipantName != null && x.ParticipantName.Contains(keyword))
+                || (x.GroupName != null && x.GroupName.Contains(keyword))
                 || x.ParticipantExternalId.Contains(keyword)
                 || (x.Snippet != null && x.Snippet.Contains(keyword))
                 || (x.AssignedTo != null && x.AssignedTo.Contains(keyword))

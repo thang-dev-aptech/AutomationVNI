@@ -1,4 +1,5 @@
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 
@@ -31,12 +32,6 @@ public interface IMessagingModePolicy
 public sealed class LiveOnlyModePolicy : IMessagingModePolicy
 {
     public MessagingMode ModeFor(SocialChannelModel channel) => MessagingMode.Live;
-}
-
-public enum ZaloConversationKind
-{
-    Direct = 0,
-    GmfGroup = 1,
 }
 
 /// <summary>Provider evidence is scoped to the OA and UID; the timestamp is the provider event time.</summary>

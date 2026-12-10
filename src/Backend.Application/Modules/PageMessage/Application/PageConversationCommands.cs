@@ -1,5 +1,7 @@
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 
 namespace Backend.Modules.PageMessage.Application;
 

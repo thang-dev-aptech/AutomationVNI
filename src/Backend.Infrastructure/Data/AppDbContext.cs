@@ -126,6 +126,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
         => Set<Backend.Modules.Notification.AppNotificationModel>();
     public DbSet<ZaloOaOAuthStateModel> ZaloOaOAuthStates => Set<ZaloOaOAuthStateModel>();
     public DbSet<ZaloOaTokenModel> ZaloOaTokens => Set<ZaloOaTokenModel>();
+    public DbSet<ZaloOaWebhookEventModel> ZaloOaWebhookEvents => Set<ZaloOaWebhookEventModel>();
+    public DbSet<ZaloOaGroupMemberModel> ZaloOaGroupMembers => Set<ZaloOaGroupMemberModel>();
+    public DbSet<ZaloOaVerifiedInteractionModel> ZaloOaVerifiedInteractions => Set<ZaloOaVerifiedInteractionModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -601,6 +604,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.LastReadAtUtc);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.ExternalConversationId).HasMaxLength(300);
+            e.Property(x => x.GroupName).HasMaxLength(300);
+            e.Property(x => x.ProfileFetchedAt);
             e.Property(x => x.ParticipantExternalId).HasMaxLength(200);
             e.Property(x => x.ParticipantName).HasMaxLength(300);
             e.Property(x => x.ParticipantAvatarUrl).HasMaxLength(1000);
@@ -617,13 +622,53 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.PageConversationId);
             e.HasIndex(x => x.SocialChannelId);
             e.HasIndex(x => new { x.SocialChannelId, x.ExternalMessageId });
+            e.HasIndex(x => new { x.SocialChannelId, x.ExternalMessageId }, "IX_PageMessages_ZaloUniqueExternalMessage").IsUnique()
+                .HasFilter("\"Platform\" = 6 AND \"IsDeleted\" = false")
+                .HasDatabaseName("IX_PageMessages_ZaloUniqueExternalMessage");
             e.HasIndex(x => x.SentAt);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.ExternalMessageId).HasMaxLength(500);
             e.Property(x => x.SenderExternalId).HasMaxLength(200);
+            e.Property(x => x.SenderName).HasMaxLength(300);
             e.Property(x => x.RecipientExternalId).HasMaxLength(200);
             e.Property(x => x.Text).HasColumnType("text");
             e.Property(x => x.AttachmentsJson).HasColumnType("text");
+        });
+
+        modelBuilder.Entity<ZaloOaWebhookEventModel>(e =>
+        {
+            e.ToTable("ZaloOaWebhookEvents");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.DeduplicationKey).IsUnique();
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt, x.CreatedAt });
+            e.HasIndex(x => new { x.ConversationKey, x.CreatedAt, x.Id });
+            e.HasIndex(x => x.PayloadExpiresAt);
+            e.Property(x => x.OaExternalId).HasMaxLength(200);
+            e.Property(x => x.EventName).HasMaxLength(100);
+            e.Property(x => x.DeduplicationKey).HasMaxLength(64);
+            e.Property(x => x.ConversationKey).HasMaxLength(64);
+            e.Property(x => x.EncryptedPayload).HasColumnType("text");
+            e.Property(x => x.FailureCode).HasMaxLength(100);
+        });
+
+        modelBuilder.Entity<ZaloOaGroupMemberModel>(e =>
+        {
+            e.ToTable("ZaloOaGroupMembers");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.PageConversationId, x.UserExternalId }).IsUnique();
+            e.HasIndex(x => x.UserExternalId);
+            e.Property(x => x.UserExternalId).HasMaxLength(200);
+            e.Property(x => x.DisplayName).HasMaxLength(300);
+            e.Property(x => x.AvatarUrl).HasMaxLength(1000);
+        });
+
+        modelBuilder.Entity<ZaloOaVerifiedInteractionModel>(e =>
+        {
+            e.ToTable("ZaloOaVerifiedInteractions");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.OaExternalId, x.UserExternalId, x.Kind }).IsUnique();
+            e.Property(x => x.OaExternalId).HasMaxLength(200);
+            e.Property(x => x.UserExternalId).HasMaxLength(200);
         });
 
         modelBuilder.Entity<MessageActionLogModel>(e =>

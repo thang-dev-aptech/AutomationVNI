@@ -1,4 +1,5 @@
 using Backend.Shared;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 
 namespace Backend.Modules.PageMessage.Application;
 
@@ -15,6 +16,7 @@ public class PageMessageResponse
     public Guid Id { get; set; }
     public string ExternalMessageId { get; set; } = string.Empty;
     public string? SenderExternalId { get; set; }
+    public string? SenderName { get; set; }
     public string? RecipientExternalId { get; set; }
     public string? Text { get; set; }
     public string? AttachmentsJson { get; set; }
@@ -34,6 +36,8 @@ public class PageConversationResponse
     public string ParticipantExternalId { get; set; } = string.Empty;
     public string? ParticipantName { get; set; }
     public string? ParticipantAvatarUrl { get; set; }
+    public ZaloConversationKind ConversationKind { get; set; } = ZaloConversationKind.Direct;
+    public string? GroupName { get; set; }
     public string? Snippet { get; set; }
     public DateTime? LastMessageAt { get; set; }
     public DateTime? LastCustomerMessageAt { get; set; }

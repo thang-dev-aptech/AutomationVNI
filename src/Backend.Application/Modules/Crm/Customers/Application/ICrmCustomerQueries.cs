@@ -16,5 +16,5 @@ public interface ICrmCustomerQueries
 
 public sealed record CustomerMergeCandidate(Guid Id, string DisplayName, string? PhoneE164);
 public sealed record CustomerMergeIdentity(SocialPlatform Platform, string ExternalId, Guid SocialChannelId, Guid CrmCustomerId);
-public sealed record CustomerBackfillConversation(Guid SocialChannelId, string ParticipantExternalId, string? ParticipantName, string? ParticipantAvatarUrl);
+public sealed record CustomerBackfillConversation(SocialPlatform Platform, Guid SocialChannelId, string ParticipantExternalId, string? ParticipantName, string? ParticipantAvatarUrl);
 public sealed record CustomerBackfillComment(SocialPlatform Platform, Guid SocialChannelId, string AuthorExternalId, string? AuthorName);
