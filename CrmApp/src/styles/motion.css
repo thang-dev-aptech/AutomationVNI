@@ -8,7 +8,21 @@
  *  - Nhấn nút: lún scale(0.97) ~160ms để có cảm giác "bấm được".
  *  - Thời lượng: phản hồi 160ms, menu 200ms, modal 260ms, drawer 360ms; danh sách so le 30–40ms/mục.
  *  - Tôn trọng "giảm chuyển động" của hệ điều hành (cuối file).
+ *  - Keyframes dùng translate/scale riêng, không dùng transform, để không đè lên transform mà
+ *    component đang dùng để canh vị trí.
+ *
+ * Component nào dùng kiểu nào: docs/ui/component-motion.md. ClientApp/src/styles/motion.css theo cùng nhịp này.
+ * Khối viết style trực tiếp thì gắn một trong ba class: crm-anim-rise (khối hiện ra),
+ * crm-anim-list (các con hiện so le), crm-anim-alert (thông báo lỗi/thành công).
  */
+
+/* Độ trễ so le, không truyền xuống phần tử con. */
+@property --crm-delay {
+  syntax: '<time>';
+  inherits: false;
+  initial-value: 0ms;
+}
+
 :root {
   --crm-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --crm-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
@@ -16,6 +30,7 @@
   --crm-motion-press: 160ms;
   --crm-motion-fast: 160ms;
   --crm-motion-menu: 200ms;
+  --crm-motion-page: 300ms;
   --crm-motion-dialog: 260ms;
   --crm-motion-drawer: 360ms;
 }
@@ -38,7 +53,7 @@
   .crm-opp-stat-card,
   .crm-platform-rail__item
 ) {
-  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform, translate, scale;
   transition-duration: var(--crm-motion-fast);
   transition-timing-function: ease;
 }
@@ -56,7 +71,7 @@
   .crm-filter-chip:active,
   .crm-platform-rail__item:active
 ) {
-  transform: scale(0.97);
+  scale: 0.97;
   transition-duration: 80ms;
 }
 
@@ -97,33 +112,38 @@
 }
 
 @keyframes crm-menu-in {
-  from { opacity: 0; transform: scale(0.95); }
+  from { opacity: 0; scale: 0.95; }
 }
 
 @keyframes crm-rise-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; translate: 0 8px; }
+}
+
+/* Mở ra từ phía trên: phần gập/mở và thông báo. */
+@keyframes crm-drop-in {
+  from { opacity: 0; translate: 0 -6px; }
 }
 
 @keyframes crm-dialog-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  from { opacity: 0; translate: 0 10px; scale: 0.96; }
 }
 
 @keyframes crm-drawer-in {
-  from { transform: translateX(100%); }
+  from { translate: 100% 0; }
 }
 
 @keyframes crm-msg-in-left {
-  from { opacity: 0; transform: translateY(8px) scale(0.96); transform-origin: bottom left; }
+  from { opacity: 0; translate: 0 8px; scale: 0.96; transform-origin: bottom left; }
 }
 
 @keyframes crm-msg-in-right {
-  from { opacity: 0; transform: translateY(8px) scale(0.96); transform-origin: bottom right; }
+  from { opacity: 0; translate: 0 8px; scale: 0.96; transform-origin: bottom right; }
 }
 
 @keyframes crm-badge-pop {
-  0% { transform: scale(0.4); opacity: 0; }
-  60% { transform: scale(1.12); opacity: 1; }
-  100% { transform: scale(1); }
+  0% { scale: 0.4; opacity: 0; }
+  60% { scale: 1.12; opacity: 1; }
+  100% { scale: 1; }
 }
 
 @keyframes crm-shimmer {
@@ -135,20 +155,22 @@
 
 :root .crm-ss-list,
 :root .crm-action-menu-dropdown,
-:root .crm-opp-col-settings-dropdown,
-:root .crm-opp-customer-results-dropdown {
+:root .crm-opp-col-dropdown,
+:root .crm-opp-picker-results,
+:root .crm-quick-reply-picker {
   animation: crm-menu-in var(--crm-motion-menu) var(--crm-ease-out) backwards;
   transform-origin: top center;
 }
 
 /* Danh sách ô chọn bị lật lên trên thì mở ra từ đáy (phía ô chọn). */
-:root .crm-ss-list[data-placement='top'] {
+:root .crm-ss-list[data-placement='top'],
+:root .crm-quick-reply-picker {
   transform-origin: bottom center;
 }
 
 /* Panel bộ lọc */
 .crm-inbox-filter-sheet:not([hidden]),
-.crm-opp-filters {
+.crm-opp-filters-bar {
   animation: crm-rise-in var(--crm-motion-menu) var(--crm-ease-out) backwards;
 }
 
@@ -158,6 +180,9 @@
 .crm-opp-form-modal-backdrop,
 .crm-opp-drawer-backdrop,
 .crm-confirm-backdrop,
+.crm-modal-backdrop,
+.crm-settings-modal-backdrop,
+.crm-schedule-modal-backdrop,
 .crm-customer-lightbox-backdrop,
 .crm-mobile-backdrop.crm-backdrop-open {
   animation: crm-fade-in var(--crm-motion-menu) ease-out backwards;
@@ -166,6 +191,10 @@
 .crm-opp-modal-content,
 .crm-opp-form-modal-content,
 .crm-confirm-backdrop > [role='dialog'],
+.crm-modal-panel,
+.crm-settings-modal,
+.crm-schedule-modal,
+.crm-login-card,
 .crm-customer-lightbox-content {
   animation: crm-dialog-in var(--crm-motion-dialog) var(--crm-ease-spring) backwards;
   transform-origin: center;
@@ -209,34 +238,130 @@
 .crm-chat-messages .crm-thread-item:nth-last-child(2) { animation-delay: 80ms; }
 .crm-chat-messages .crm-thread-item:nth-last-child(1) { animation-delay: 120ms; }
 
-/* Danh sách hội thoại, dòng bảng, thẻ pipeline, thẻ thống kê: hiện so le khi tải. */
-.crm-conv-item,
-.crm-opp-table tbody tr,
-.crm-opp-card,
-.crm-opp-stat-card {
-  animation: crm-rise-in 320ms var(--crm-ease-out) backwards;
+/*
+ * Trang: mỗi lần chuyển trang React gắn phần tử mới vào vùng nội dung nên hiệu ứng tự chạy.
+ * Hộp thư chỉ hiện mờ dần, không trượt: nó cao đúng bằng màn hình và có khung con position: fixed.
+ */
+.crm-content > :not(.crm-page-switch),
+.crm-page-switch > :not(.crm-modal-backdrop) {
+  animation: crm-rise-in var(--crm-motion-page) var(--crm-ease-out) backwards;
 }
 
-.crm-conv-item:nth-child(2), .crm-opp-table tbody tr:nth-child(2), .crm-opp-card:nth-child(2), .crm-opp-stat-card:nth-child(2) { animation-delay: 30ms; }
-.crm-conv-item:nth-child(3), .crm-opp-table tbody tr:nth-child(3), .crm-opp-card:nth-child(3), .crm-opp-stat-card:nth-child(3) { animation-delay: 60ms; }
-.crm-conv-item:nth-child(4), .crm-opp-table tbody tr:nth-child(4), .crm-opp-card:nth-child(4), .crm-opp-stat-card:nth-child(4) { animation-delay: 90ms; }
-.crm-conv-item:nth-child(5), .crm-opp-table tbody tr:nth-child(5), .crm-opp-card:nth-child(5), .crm-opp-stat-card:nth-child(5) { animation-delay: 120ms; }
-.crm-conv-item:nth-child(6), .crm-opp-table tbody tr:nth-child(6), .crm-opp-card:nth-child(6), .crm-opp-stat-card:nth-child(6) { animation-delay: 150ms; }
-.crm-conv-item:nth-child(7), .crm-opp-table tbody tr:nth-child(7), .crm-opp-card:nth-child(7) { animation-delay: 180ms; }
-.crm-conv-item:nth-child(8), .crm-opp-table tbody tr:nth-child(8), .crm-opp-card:nth-child(8) { animation-delay: 210ms; }
-.crm-conv-item:nth-child(n + 9), .crm-opp-table tbody tr:nth-child(n + 9), .crm-opp-card:nth-child(n + 9) { animation-delay: 240ms; }
+.crm-content.crm-content--full > * {
+  animation-name: crm-fade-in;
+}
 
-/* Khung chi tiết, hồ sơ khách, mục hồ sơ mở ra */
-.crm-customer-section--expanded .crm-customer-section-body,
-.crm-mock-banner {
+/* Danh sách, dòng bảng, thẻ: hiện so le khi tải. */
+.crm-conv-item,
+.crm-table tbody tr,
+.crm-opp-table tbody tr,
+.crm-opp-card,
+.crm-opp-stat-card,
+.crm-opp-pipeline-column,
+.crm-scheduled-card,
+.crm-account-row,
+.crm-quick-reply-settings-list > li,
+.crm-channel-preview__thread,
+.crm-channel-bubbles__item,
+.crm-platform-rail__item,
+.crm-anim-list > * {
+  animation: crm-rise-in 320ms var(--crm-ease-out) var(--crm-delay, 0ms) backwards;
+}
+
+:where(
+  .crm-conv-item,
+  .crm-table tbody tr,
+  .crm-opp-table tbody tr,
+  .crm-opp-card,
+  .crm-opp-stat-card,
+  .crm-opp-pipeline-column,
+  .crm-scheduled-card,
+  .crm-account-row,
+  .crm-quick-reply-settings-list > li,
+  .crm-channel-preview__thread,
+  .crm-channel-bubbles__item,
+  .crm-platform-rail__item,
+  .crm-anim-list > *
+) {
+  &:nth-child(2) { --crm-delay: 30ms; }
+  &:nth-child(3) { --crm-delay: 60ms; }
+  &:nth-child(4) { --crm-delay: 90ms; }
+  &:nth-child(5) { --crm-delay: 120ms; }
+  &:nth-child(6) { --crm-delay: 150ms; }
+  &:nth-child(7) { --crm-delay: 180ms; }
+  &:nth-child(8) { --crm-delay: 210ms; }
+  &:nth-child(n + 9) { --crm-delay: 240ms; }
+}
+
+/* Khung, tab và trạng thái trống: hiện ra khi được gắn vào hoặc hết hidden. */
+.crm-customer-panel-inner,
+.crm-customer-empty,
+.crm-mock-banner,
+.crm-readonly-notice,
+.crm-opp-table-container,
+.crm-opp-pipeline-container,
+.crm-opp-empty-state,
+.crm-opp-column-empty,
+.crm-opp-drawer-content,
+.crm-settings-card > div:not([hidden]),
+.crm-quick-reply-form,
+.crm-account-form-wrap,
+.crm-account-empty,
+.crm-channel-preview__empty,
+.crm-conv-loading-more,
+.crm-anim-rise {
   animation: crm-rise-in 240ms var(--crm-ease-out) backwards;
 }
 
-/* Số chưa đọc và chip "Đang lọc" bật lên khi xuất hiện */
+/* Phần gập/mở và thông báo: trượt xuống từ tiêu đề phía trên. */
+.crm-customer-section--expanded .crm-customer-section-body,
+.crm-quick-reply-settings details[open] > :not(summary),
+.crm-opp-active-filters,
+.crm-alert-error,
+.crm-toast-error,
+.crm-conv-page-error,
+.crm-customer-error-banner,
+.crm-channel-preview__error,
+.crm-scheduled-error,
+.crm-account-error,
+.crm-opp-form-error,
+.crm-opp-error-banner,
+.crm-opp-drawer-error,
+.crm-opp-pipeline-error,
+.crm-anim-alert {
+  animation: crm-drop-in 220ms var(--crm-ease-out) backwards;
+}
+
+/* Số đếm và thẻ "Đang lọc" bật lên khi xuất hiện */
 .crm-platform-rail__count,
+.crm-channel-bubbles__badge,
+.crm-source-tab-badge,
 .crm-nav-link-badge,
-.crm-opp-filter-chip {
+.crm-opp-tab-badge,
+.crm-opp-filter-badge,
+.crm-opp-selected-customer-pill,
+.crm-opp-filter-chip,
+.crm-active-filter {
   animation: crm-badge-pop 360ms var(--crm-ease-spring) backwards;
+}
+
+/* Nhãn trạng thái đổi màu mượt khi trạng thái thay đổi. */
+:where(.crm-badge, .crm-card, .crm-opp-badge, .crm-opp-stage-pill, .crm-conv-source-badge) {
+  transition: color var(--crm-motion-fast) ease, background-color var(--crm-motion-fast) ease,
+    border-color var(--crm-motion-fast) ease;
+}
+
+/* Icon trên thanh điều hướng nhích nhẹ khi rê chuột. */
+.crm-nav-link svg,
+.crm-sidebar-footer svg {
+  transition: scale 220ms var(--crm-ease-spring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .crm-nav-link:hover svg,
+  .crm-sidebar-footer :is(a, button):hover svg {
+    scale: 1.12;
+  }
 }
 
 /* Skeleton: dải sáng chạy ngang thay vì nhấp nháy */

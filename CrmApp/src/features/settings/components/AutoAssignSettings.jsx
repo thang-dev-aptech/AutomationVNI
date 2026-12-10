@@ -149,6 +149,7 @@ export const AutoAssignSettings = ({ canManage = false, onDirtyChange }) => {
 
       {successMessage && (
         <div
+          className="crm-anim-alert"
           style={{
             padding: '12px 16px',
             marginBottom: '16px',
@@ -169,6 +170,7 @@ export const AutoAssignSettings = ({ canManage = false, onDirtyChange }) => {
 
       {error && (
         <div
+          className="crm-anim-alert"
           style={{
             padding: '12px 16px',
             marginBottom: '16px',
@@ -312,6 +314,7 @@ export const AutoAssignSettings = ({ canManage = false, onDirtyChange }) => {
             )}
 
             <div
+              className="crm-anim-list"
               style={{
                 maxHeight: '300px',
                 overflowY: 'auto',

@@ -86,6 +86,7 @@ export const MergeModal = ({ isOpen, onClose, onSuccess, initialCustomerId = nul
 
   return (
     <div
+      className="crm-modal-backdrop"
       style={{
         position: 'fixed',
         inset: 0,
@@ -99,6 +100,7 @@ export const MergeModal = ({ isOpen, onClose, onSuccess, initialCustomerId = nul
       data-testid="merge-modal"
     >
       <div
+        className="crm-modal-panel"
         style={{
           background: '#ffffff',
           borderRadius: 'var(--crm-radius-lg)',
@@ -129,12 +131,12 @@ export const MergeModal = ({ isOpen, onClose, onSuccess, initialCustomerId = nul
 
         <div style={{ padding: '24px', overflowY: 'auto', flex: 1 }}>
           {error && (
-            <div style={{ padding: '12px', background: 'var(--crm-danger-light)', color: 'var(--crm-danger-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px', fontSize: '13px' }} data-testid="merge-error-alert">
+            <div className="crm-anim-alert" style={{ padding: '12px', background: 'var(--crm-danger-light)', color: 'var(--crm-danger-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px', fontSize: '13px' }} data-testid="merge-error-alert">
               {error}
             </div>
           )}
           {message && (
-            <div style={{ padding: '12px', background: 'var(--crm-success-light)', color: 'var(--crm-success-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px', fontSize: '13px' }} data-testid="merge-success-alert">
+            <div className="crm-anim-alert" style={{ padding: '12px', background: 'var(--crm-success-light)', color: 'var(--crm-success-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px', fontSize: '13px' }} data-testid="merge-success-alert">
               {message}
             </div>
           )}
@@ -149,7 +151,7 @@ export const MergeModal = ({ isOpen, onClose, onSuccess, initialCustomerId = nul
                 Hiện không có cặp khách hàng nào trùng lặp số điện thoại hoặc tên.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} data-testid="merge-suggestions-list">
+              <div className="crm-anim-list" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} data-testid="merge-suggestions-list">
                 {suggestions.map((s, index) => (
                   <div
                     key={index}

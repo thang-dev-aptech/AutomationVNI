@@ -100,6 +100,7 @@ const CsvImportModalBody = ({ onClose, onSuccess }) => {
 
   return (
     <div
+      className="crm-modal-backdrop"
       style={{
         position: 'fixed',
         inset: 0,
@@ -113,6 +114,7 @@ const CsvImportModalBody = ({ onClose, onSuccess }) => {
       data-testid="csv-import-modal"
     >
       <div
+        className="crm-modal-panel"
         style={{
           background: '#ffffff',
           borderRadius: 'var(--crm-radius-lg)',
@@ -145,7 +147,7 @@ const CsvImportModalBody = ({ onClose, onSuccess }) => {
 
         <div style={{ padding: '24px', overflowY: 'auto', flex: 1 }}>
           {error && (
-            <div style={{ padding: '12px', background: 'var(--crm-danger-light)', color: 'var(--crm-danger-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px', fontSize: '13px' }}>
+            <div className="crm-anim-alert" style={{ padding: '12px', background: 'var(--crm-danger-light)', color: 'var(--crm-danger-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px', fontSize: '13px' }}>
               {error}
             </div>
           )}
@@ -180,7 +182,7 @@ const CsvImportModalBody = ({ onClose, onSuccess }) => {
 
           {/* Preview Details */}
           {previewData && !commitResult && (
-            <div data-testid="csv-preview-pane">
+            <div className="crm-anim-rise" data-testid="csv-preview-pane">
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px', marginBottom: '16px' }}>
                 <div style={{ padding: '10px', background: 'var(--crm-surface-subtle)', borderRadius: 'var(--crm-radius-md)', textAlign: 'center' }}>
                   <div style={{ fontSize: '11px', color: 'var(--crm-text-muted)' }}>Tổng số dòng</div>
@@ -231,7 +233,7 @@ const CsvImportModalBody = ({ onClose, onSuccess }) => {
 
           {/* Commit Result */}
           {commitResult && (
-            <div style={{ padding: '20px', background: 'var(--crm-success-light)', borderRadius: 'var(--crm-radius-md)', textAlign: 'center' }} data-testid="csv-commit-success">
+            <div className="crm-anim-rise" style={{ padding: '20px', background: 'var(--crm-success-light)', borderRadius: 'var(--crm-radius-md)', textAlign: 'center' }} data-testid="csv-commit-success">
               <h4 style={{ margin: '0 0 8px', color: 'var(--crm-success-text)', fontSize: '16px' }}>Đã nhập thành công!</h4>
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--crm-success-text)' }}>
                 Đã tạo mới <strong>{commitResult.created}</strong> khách hàng.

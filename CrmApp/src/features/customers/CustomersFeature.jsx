@@ -9,7 +9,7 @@ export const CustomersFeature = () => {
   const navigate = useNavigate()
 
   return (
-    <div>
+    <div className="crm-page-switch">
       {id ? (
         <CustomerProfile
           key={id}

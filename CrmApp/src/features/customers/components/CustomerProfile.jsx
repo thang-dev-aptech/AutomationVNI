@@ -194,7 +194,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
   }
 
   return (
-    <div data-testid="customer-profile-page">
+    <div key="loaded" data-testid="customer-profile-page">
       {/* Header Bar */}
       <div style={{ marginBottom: '20px' }}>
         <Button
@@ -273,6 +273,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
       {/* Active CrmCustomerPhoneSuggestion rows represent confirmed secondary numbers. */}
       {customer.phoneSuggestions && customer.phoneSuggestions.length > 0 && (
         <div
+          className="crm-anim-rise"
           style={{
             background: 'var(--crm-surface)',
             border: '1px solid var(--crm-border)',
@@ -340,11 +341,11 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
 
       {/* Tab 1: Dòng thời gian (Timeline) */}
       {activeTab === 'timeline' && (
-        <div data-testid="timeline-pane">
+        <div className="crm-anim-rise" data-testid="timeline-pane">
           {timeline.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '32px', color: 'var(--crm-text-muted)' }}>Chưa có sự kiện nào trong dòng thời gian.</div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} data-testid="timeline-list">
+            <div className="crm-anim-list" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} data-testid="timeline-list">
               {timeline.map((item, idx) => (
                 <div
                   key={idx}
@@ -384,7 +385,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
 
       {/* Tab 2: Ghi chú (Notes) */}
       {activeTab === 'notes' && (
-        <div data-testid="notes-pane">
+        <div className="crm-anim-rise" data-testid="notes-pane">
           {canCare && (
             <form onSubmit={handleAddNote} style={{ marginBottom: '20px' }} data-testid="add-note-form">
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>
@@ -407,7 +408,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
             </form>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} data-testid="notes-list">
+          <div className="crm-anim-list" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} data-testid="notes-list">
             {notes.map((note) => (
               <div
                 key={note.id}
@@ -447,12 +448,12 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
 
       {/* Tab 3: Danh tính liên kết (Identities) */}
       {activeTab === 'identities' && (
-        <div data-testid="identities-pane">
+        <div className="crm-anim-rise" data-testid="identities-pane">
           <p style={{ margin: '0 0 16px', fontSize: '13px', color: 'var(--crm-text-muted)' }}>
             Mỗi khách hàng có thể sở hữu nhiều danh tính từ các kênh (Facebook Fanpage, Zalo OA...) sau khi được gắn tự động hoặc người dùng xác nhận gộp.
           </p>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }} data-testid="identities-list">
+          <div className="crm-anim-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }} data-testid="identities-list">
             {customer.identities?.map((idnt) => (
               <div
                 key={idnt.id}
@@ -500,6 +501,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
       {/* Edit Customer Info Modal */}
       {editOpen && (
         <div
+          className="crm-modal-backdrop"
           style={{
             position: 'fixed',
             inset: 0,
@@ -512,7 +514,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
           }}
           data-testid="edit-customer-modal"
         >
-          <div style={{ background: '#ffffff', borderRadius: 'var(--crm-radius-lg)', padding: '24px', maxWidth: '420px', width: '100%' }}>
+          <div className="crm-modal-panel" style={{ background: '#ffffff', borderRadius: 'var(--crm-radius-lg)', padding: '24px', maxWidth: '420px', width: '100%' }}>
             <h3 style={{ margin: '0 0 16px', fontSize: '18px', fontWeight: '700' }}>Cập nhật thông tin khách hàng</h3>
             <form onSubmit={handleUpdateCustomer}>
               <div style={{ marginBottom: '12px' }}>

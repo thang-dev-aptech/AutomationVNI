@@ -174,6 +174,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
 
       {actionMessage && (
         <div
+          className="crm-anim-alert"
           style={{
             padding: '10px 14px',
             marginBottom: '16px',
@@ -194,6 +195,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
 
       {error && (
         <div
+          className="crm-anim-alert"
           style={{
             padding: '10px 14px',
             marginBottom: '16px',
@@ -295,6 +297,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
       {/* Form sửa tag (nếu đang edit) */}
       {editingTagId && (
         <div
+          className="crm-anim-rise"
           style={{
             background: 'var(--crm-primary-light, #e0e7ff)',
             padding: '16px',
@@ -345,6 +348,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
         </div>
       ) : tags.length === 0 ? (
         <div
+          className="crm-anim-rise"
           style={{
             padding: '24px',
             textAlign: 'center',
@@ -359,6 +363,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
         </div>
       ) : (
         <div
+          className="crm-anim-list"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',

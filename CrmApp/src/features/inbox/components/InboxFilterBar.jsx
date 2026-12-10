@@ -20,17 +20,17 @@ export const InboxFilterBar = ({
   const advanced = []
   if (filters.socialChannelId) {
     const channel = channels.find((item) => item.id === filters.socialChannelId)
-    advanced.push({ key: 'socialChannelId', label: channel?.pageName || channel?.name || 'Trang' })
+    advanced.push({ key: 'socialChannelId', kind: 'Trang', label: channel?.pageName || channel?.name || 'Trang' })
   }
-  if (filters.status) advanced.push({ key: 'status', label: STATUS_LABELS[filters.status] || 'Trạng thái' })
+  if (filters.status) advanced.push({ key: 'status', kind: 'Trạng thái', label: STATUS_LABELS[filters.status] || 'Trạng thái' })
   if (filters.tagId) {
     const tag = tags.find((item) => item.id === filters.tagId)
-    advanced.push({ key: 'tagId', label: tag?.name || 'Tag' })
+    advanced.push({ key: 'tagId', kind: 'Tag', label: tag?.name || 'Tag', color: tag?.color })
   }
   // Nguồn (Messenger/Facebook…) đã hiện ở cột logo bên trái nên không lặp lại thành chip.
   if (filters.assignedFilter && filters.assignedFilter !== 'all' && filters.assignedFilter !== 'mine') {
     const user = users.find((item) => item.id === filters.assignedFilter)
-    advanced.push({ key: 'assignedFilter', label: user?.displayName || user?.userName || 'Phụ trách' })
+    advanced.push({ key: 'assignedFilter', kind: 'Phụ trách', label: user?.displayName || user?.userName || 'Phụ trách' })
   }
 
   const clearKey = (key) => {
@@ -95,11 +95,15 @@ export const InboxFilterBar = ({
       </div>
 
       {advanced.length > 0 && (
-        <div data-testid="active-filter-chips" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+        <div data-testid="active-filter-chips" className="crm-active-filters">
           {advanced.map((chip) => (
-            <span key={chip.key} data-testid={`filter-chip-${chip.key}`}>
-              {chip.label}
-              <button type="button" className="crm-chip-remove" aria-label={`Gỡ ${chip.label}`} onClick={() => clearKey(chip.key)}>×</button>
+            <span key={chip.key} className="crm-active-filter" data-testid={`filter-chip-${chip.key}`}>
+              {chip.color && <span className="crm-active-filter__dot" style={{ backgroundColor: chip.color }} aria-hidden="true" />}
+              <span className="crm-active-filter__kind">{chip.kind}:</span>
+              <span className="crm-active-filter__label" title={chip.label}>{chip.label}</span>
+              <button type="button" className="crm-chip-remove crm-active-filter__remove" aria-label={`Gỡ ${chip.label}`} onClick={() => clearKey(chip.key)}>
+                <Icon name="close" size={13} />
+              </button>
             </span>
           ))}
         </div>
