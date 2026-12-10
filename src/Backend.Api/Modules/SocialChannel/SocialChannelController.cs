@@ -23,13 +23,20 @@ public class SocialChannelController
 
     protected override async Task<SocialChannelModel> CreateEntityAsync(CreateSocialChannelRequest request, CancellationToken ct)
     {
+        if (request.Platform == Backend.Modules.SocialChannel.Enums.SocialPlatform.Zalo)
+            throw new UnauthorizedAccessException("Zalo OA channels must be created through OAuth.");
         if (string.IsNullOrWhiteSpace(request.PageName)) throw new ArgumentException("Tên page không được để trống");
         if (string.IsNullOrWhiteSpace(request.AccessToken)) throw new ArgumentException("Access token không được để trống");
         return await _repo.CreateAsync(request, ct);
     }
 
-    protected override Task<SocialChannelModel?> UpdateEntityAsync(Guid id, UpdateSocialChannelRequest request, CancellationToken ct)
-        => _repo.UpdateAsync(id, request, ct);
+    protected override async Task<SocialChannelModel?> UpdateEntityAsync(Guid id, UpdateSocialChannelRequest request, CancellationToken ct)
+    {
+        var current = await _repo.GetByIdAsync(id, ct);
+        if (current?.Platform == Backend.Modules.SocialChannel.Enums.SocialPlatform.Zalo)
+            throw new UnauthorizedAccessException("Zalo OA channels must be managed through OAuth.");
+        return await _repo.UpdateAsync(id, request, ct);
+    }
 
     protected override Task<PagedResult<SocialChannelResponse>> FilterEntitiesAsync(SocialChannelFilterRequest request, CancellationToken ct)
         => _repo.FilterAsync(request, ct);
@@ -38,13 +45,25 @@ public class SocialChannelController
     // (không phải helper protected); verb và template kế thừa từ BaseController.
     [Authorize(Roles = "Admin")]
     public override Task<IActionResult> Create([FromBody] CreateSocialChannelRequest request, CancellationToken ct)
-        => base.Create(request, ct);
+        => request.Platform == Backend.Modules.SocialChannel.Enums.SocialPlatform.Zalo
+            ? Task.FromResult<IActionResult>(Forbid()) : base.Create(request, ct);
 
     [Authorize(Roles = "Admin")]
-    public override Task<IActionResult> Update(Guid id, [FromBody] UpdateSocialChannelRequest request, CancellationToken ct)
-        => base.Update(id, request, ct);
+    public override async Task<IActionResult> Update(Guid id, [FromBody] UpdateSocialChannelRequest request, CancellationToken ct)
+    {
+        if ((await _repo.GetByIdAsync(id, ct))?.Platform == Backend.Modules.SocialChannel.Enums.SocialPlatform.Zalo)
+            return Forbid();
+        return await base.Update(id, request, ct);
+    }
 
     [Authorize(Roles = "Admin")]
     public override Task<IActionResult> SoftDelete(Guid id, CancellationToken ct)
-        => base.SoftDelete(id, ct);
+        => GuardedSoftDelete(id, ct);
+
+    private async Task<IActionResult> GuardedSoftDelete(Guid id, CancellationToken ct)
+    {
+        var current = await _repo.GetByIdAsync(id, ct);
+        if (current?.Platform == Backend.Modules.SocialChannel.Enums.SocialPlatform.Zalo) return Forbid();
+        return await base.SoftDelete(id, ct);
+    }
 }

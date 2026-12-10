@@ -65,8 +65,22 @@ internal static class SqliteToPostgresCopier
             existingTables.Contains(new TableName("public", HistoryTable)));
         var targetTables = await ReadTargetSchemaAsync(transaction);
         var report = await DescribeSchemaDifferencesAsync(snapshot, sourceTables, targetTables);
+        // Only the explicitly-listed Zalo and user-management audit tables are PostgreSQL-only after the SQLite baseline.
+        // Any other target-only table means the source is stale or incomplete and must fail closed.
+        var knownPostgresOnly = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "ZaloOaOAuthStates", "ZaloOaTokens", "ZaloOaWebhookEvents",
+            "ZaloOaGroupMembers", "ZaloOaVerifiedInteractions",
+            "UserManagementAudits"
+        };
+        var unexpectedTargetOnly = targetTables.Keys.Where(name => name != HistoryTable
+                && !sourceTables.ContainsKey(name) && !knownPostgresOnly.Contains(name))
+            .Order(StringComparer.Ordinal).ToArray();
+        if (unexpectedTargetOnly.Length > 0)
+            throw new MigrationException($"SQLite source is missing PostgreSQL target table(s): {string.Join(", ", unexpectedTargetOnly)}.");
+
         var tables = await OrderByDependenciesAsync(transaction, targetTables.Keys
-            .Where(name => name != HistoryTable).ToArray());
+            .Where(name => name != HistoryTable && sourceTables.ContainsKey(name)).ToArray());
         if (appliedBaseline && tables.Count > 0)
         {
             // The initial migration inserts reference rows. The entire SQLite dataset replaces them.

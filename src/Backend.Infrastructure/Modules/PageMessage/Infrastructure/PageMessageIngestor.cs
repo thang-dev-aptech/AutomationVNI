@@ -10,13 +10,14 @@ using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
 
-internal sealed class PageMessageIngestor(
+internal sealed partial class PageMessageIngestor(
     AppDbContext db,
     IFacebookPageMessagingProvider provider,
     IConversationAssignmentPort autoAssignService,
     IConversationCustomerLinkPort customerLink,
     IOptions<SocialPublishOptions> publishOptions,
-    ILogger<PageMessageService> logger) : IPageMessageEchoRecorder, IPageMessageIngestor
+    ILogger<PageMessageService> logger,
+    TimeProvider clock) : IPageMessageEchoRecorder, IPageMessageIngestor
 {
     public async Task<SyncPageMessagesResult> SyncAsync(
         SyncPageMessagesRequest request,
@@ -458,6 +459,7 @@ internal sealed class PageMessageIngestor(
             db.PageMessages.Add(message);
         }
 
+        message.Platform = channel.Platform;
         message.SenderExternalId = dto.SenderExternalId;
         message.RecipientExternalId = dto.RecipientExternalId;
         message.Text = dto.Text;

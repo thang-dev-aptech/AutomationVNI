@@ -13,4 +13,5 @@ public interface ISocialChannelStore : IEntityStore<SocialChannelModel>
     Task<List<SocialChannelModel>> ListNotDeletedByConnectionAsync(Guid connectionId, CancellationToken ct);
     Task<List<SocialChannelModel>> ListStaleAsync(IReadOnlyCollection<Guid> deadConnectionIds, CancellationToken ct);
     Task<List<SocialChannelModel>> ListOrphansAsync(CancellationToken ct);
+    Task<bool> HasZaloChannelForConnectionAsync(Guid connectionId, CancellationToken ct);
 }

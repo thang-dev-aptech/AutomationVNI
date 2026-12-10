@@ -11,6 +11,9 @@ public class SocialChannelRepository(
     IUserContext userContext)
     : StoredEntityRepository<SocialChannelModel, ISocialChannelStore>(store, userContext)
 {
+    public Task<bool> HasZaloChannelForConnectionAsync(Guid connectionId, CancellationToken ct = default)
+        => Store.HasZaloChannelForConnectionAsync(connectionId, ct);
+
     /// <summary>
     /// Kênh dùng được để chọn đăng bài: đang active, chưa xóa, và thuộc connection Meta còn sống
     /// (hoặc kênh thủ công không gắn connection). Page của tài khoản đã disconnect không còn hiện.

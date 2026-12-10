@@ -311,6 +311,65 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
         Assert.Contains("token", row.Error);
     }
 
+    [Fact]
+    public async Task ZaloSendEndpoint_RejectsAfterNewInboundWithoutCallingProvider()
+    {
+        var inboundAt = DateTime.UtcNow.AddMinutes(-1);
+        var conversationId = await SeedConversationAsync(lastCustomer: inboundAt);
+        await using (var db = new AppDbContext(_options))
+        {
+            var conversation = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
+            var channel = await db.SocialChannels.SingleAsync(x => x.Id == conversation.SocialChannelId);
+            channel.Platform = SocialPlatform.Zalo;
+            db.PageMessages.Add(new PageMessageModel
+            {
+                Id = Guid.NewGuid(), PageConversationId = conversationId, SocialChannelId = channel.Id,
+                ExternalMessageId = "zalo-received-before-send", Text = "xin chào", IsFromPage = false,
+                SentAt = inboundAt, CreatedAt = inboundAt, CreatedBy = "webhook"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var response = await PostAsync($"/api/PageMessage/{conversationId}/send", "Admin",
+            new { text = "phản hồi" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, _graph.SendCount);
+    }
+
+    [Fact]
+    public async Task ZaloScheduledSend_RejectsAfterNewInboundWithoutCallingProvider()
+    {
+        var inboundAt = DateTime.UtcNow.AddMinutes(-1);
+        var conversationId = await SeedConversationAsync(lastCustomer: inboundAt);
+        Guid channelId;
+        await using (var db = new AppDbContext(_options))
+        {
+            var conversation = await db.PageConversations.SingleAsync(x => x.Id == conversationId);
+            channelId = conversation.SocialChannelId;
+            var channel = await db.SocialChannels.SingleAsync(x => x.Id == channelId);
+            channel.Platform = SocialPlatform.Zalo;
+            db.PageMessages.Add(new PageMessageModel
+            {
+                Id = Guid.NewGuid(), PageConversationId = conversationId, SocialChannelId = channel.Id,
+                ExternalMessageId = "zalo-received-before-scheduled-send", Text = "xin chào", IsFromPage = false,
+                SentAt = inboundAt, CreatedAt = inboundAt, CreatedBy = "webhook"
+            });
+            await db.SaveChangesAsync();
+        }
+        var scheduledId = await SeedScheduledAsync(conversationId, CrmScheduledMessageStatus.Pending,
+            _clock.UtcNow.AddMinutes(-1));
+
+        Assert.Equal(1, await NewWorker().RunOnceAsync());
+
+        await using var verify = new AppDbContext(_options);
+        Assert.Equal(CrmScheduledMessageStatus.Failed,
+            (await verify.CrmScheduledMessages.SingleAsync(x => x.Id == scheduledId)).Status);
+        Assert.Equal(0, _graph.SendCount);
+        Assert.Equal(SocialPlatform.Zalo,
+            (await verify.SocialChannels.SingleAsync(x => x.Id == channelId)).Platform);
+    }
+
     // ── (e) hai worker song song → gửi đúng 1 lần ───────────────────────────
     [Fact]
     [Trait("Category", "Slow")]

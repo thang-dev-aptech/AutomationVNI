@@ -8,6 +8,7 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Api;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialConnection.Api;
+using Backend.Modules.SocialConnection;
 using Backend.Shared.Repositories;
 using Backend.Tests.Infrastructure;
 using Backend.Tests.Shared;
@@ -41,6 +42,8 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
     private readonly IHost _host;
     private readonly HttpClient _client;
     private readonly Guid _channelId = Guid.NewGuid();
+    private readonly Guid _zaloChannelId = Guid.NewGuid();
+    private readonly Guid _zaloConnectionId = Guid.NewGuid();
 
     public SocialChannelWriteAuthorizationPipelineTests()
     {
@@ -60,6 +63,17 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = "seed"
+            });
+            seed.SocialConnections.Add(new SocialConnectionModel
+            {
+                Id = _zaloConnectionId, Provider = SocialProvider.Meta, ExternalUserId = "legacy-zalo-owner",
+                DisplayName = "Legacy connection", ConnectedAt = DateTime.UtcNow, IsActive = true
+            });
+            seed.SocialChannels.Add(new SocialChannelModel
+            {
+                Id = _zaloChannelId, Platform = SocialPlatform.Zalo, ChannelType = SocialChannelType.Page,
+                PageName = "Zalo OA cũ", ExternalPageId = $"oa-{Guid.NewGuid():N}", AccessToken = string.Empty,
+                SocialConnectionId = _zaloConnectionId, IsActive = true, CreatedAt = DateTime.UtcNow
             });
             seed.SaveChanges();
         }
@@ -184,6 +198,60 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
         using var delete = await SendAsync(HttpMethod.Delete, $"/api/SocialChannel/{Guid.NewGuid()}", "Admin");
         Assert.Equal(HttpStatusCode.NotFound, update.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, delete.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("Admin", HttpStatusCode.Forbidden)]
+    [InlineData("ContentManager", HttpStatusCode.Forbidden)]
+    [InlineData("Reviewer", HttpStatusCode.Forbidden)]
+    [InlineData("Viewer", HttpStatusCode.Forbidden)]
+    [InlineData(null, HttpStatusCode.Unauthorized)]
+    public async Task CommonSocialChannelWrites_CannotCreateEditOrDeleteZalo(string? role, HttpStatusCode expected)
+    {
+        var before = await SnapshotAsync();
+        using var create = await SendAsync(HttpMethod.Post, "/api/SocialChannel", role, new
+        {
+            platform = (int)SocialPlatform.Zalo, channelType = (int)SocialChannelType.Page,
+            pageName = "Bypass", externalPageId = "oa-bypass", accessToken = "must-not-save"
+        });
+        using var update = await SendAsync(HttpMethod.Put, $"/api/SocialChannel/{_zaloChannelId}", role,
+            new { pageName = "Hijack", accessToken = "must-not-save", isActive = false });
+        using var delete = await SendAsync(HttpMethod.Delete, $"/api/SocialChannel/{_zaloChannelId}", role);
+        Assert.Equal(expected, create.StatusCode);
+        Assert.Equal(expected, update.StatusCode);
+        Assert.Equal(expected, delete.StatusCode);
+        Assert.Equal(before, await SnapshotAsync());
+    }
+
+    [Theory]
+    [InlineData("Admin")]
+    [InlineData("ContentManager")]
+    public async Task SocialConnectionDisconnect_CannotRemoveZaloChannel(string role)
+    {
+        using var response = await SendAsync(HttpMethod.Delete, $"/api/SocialConnection/{_zaloConnectionId}", role);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await using var db = new AppDbContext(_options);
+        Assert.True(await db.SocialChannels.AnyAsync(x => x.Id == _zaloChannelId && x.IsActive && !x.IsDeleted));
+        Assert.True(await db.SocialConnections.AnyAsync(x => x.Id == _zaloConnectionId && x.IsActive && !x.IsDeleted));
+    }
+
+    [Theory]
+    [InlineData(SocialPlatform.Facebook)]
+    [InlineData(SocialPlatform.Threads)]
+    [InlineData(SocialPlatform.TikTok)]
+    public async Task AdminCanStillCreateOtherPlatformChannels(SocialPlatform platform)
+    {
+        var externalId = $"unchanged-{Guid.NewGuid():N}";
+        using var response = await SendAsync(HttpMethod.Post, "/api/SocialChannel", "Admin", new
+        {
+            platform = (int)platform, channelType = platform == SocialPlatform.Threads
+                ? (int)SocialChannelType.Threads : platform == SocialPlatform.TikTok
+                    ? (int)SocialChannelType.TikTok : (int)SocialChannelType.Page,
+            pageName = "Existing path", externalPageId = externalId, accessToken = "platform-token"
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        await using var db = new AppDbContext(_options);
+        Assert.True(await db.SocialChannels.AnyAsync(x => x.Platform == platform && x.ExternalPageId == externalId));
     }
 
     [Theory]

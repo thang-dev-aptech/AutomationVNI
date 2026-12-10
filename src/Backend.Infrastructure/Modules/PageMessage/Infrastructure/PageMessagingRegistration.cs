@@ -15,7 +15,8 @@ public static class PageMessagingRegistration
             sp.GetRequiredService<IPageConversationStore>(),
             sp.GetRequiredService<IPageMessageIngestor>(),
             sp.GetRequiredService<IPageMessageEchoRecorder>(),
-            sp.GetRequiredService<MessagingGatewayResolver>()));
+            sp.GetRequiredService<MessagingGatewayResolver>(),
+            sp.GetService<IPageMessageReplyPolicy>()));
         services.AddFacebookMessagingGateway(configureFacebookClient);
         services.AddScoped<MessagingGatewayResolver>();
         services.TryAddSingleton<IMessagingModePolicy, LiveOnlyModePolicy>();

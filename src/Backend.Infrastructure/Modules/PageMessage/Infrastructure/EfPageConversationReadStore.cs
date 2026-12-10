@@ -35,6 +35,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversa
             var keyword = request.Keyword.Trim();
             query = query.Where(x =>
                 (x.ParticipantName != null && x.ParticipantName.Contains(keyword))
+                || (x.GroupName != null && x.GroupName.Contains(keyword))
                 || x.ParticipantExternalId.Contains(keyword)
                 || (x.Snippet != null && x.Snippet.Contains(keyword)));
         }
@@ -51,11 +52,13 @@ public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversa
         var channelIds = entities.Select(x => x.SocialChannelId).Distinct().ToList();
         var channels = await db.SocialChannels.AsNoTracking()
             .Where(x => channelIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, x => x.PageName, ct);
+            .ToDictionaryAsync(x => x.Id, x => (x.PageName, x.Platform), ct);
 
         return new PagedResult<PageConversationResponse>
         {
-            Items = entities.Select(x => PageConversationQueries.ToResponse(x, channels.GetValueOrDefault(x.SocialChannelId))).ToList(),
+            Items = entities.Select(x => PageConversationQueries.ToResponse(x,
+                channels.GetValueOrDefault(x.SocialChannelId).PageName,
+                channels.GetValueOrDefault(x.SocialChannelId).Platform)).ToList(),
             Total = total,
             Index = index,
             Size = size
@@ -87,16 +90,16 @@ public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversa
             .FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
         if (conversation is null) return null;
 
-        var channelName = await db.SocialChannels.AsNoTracking()
+        var channel = await db.SocialChannels.AsNoTracking()
             .Where(x => x.Id == conversation.SocialChannelId)
-            .Select(x => x.PageName)
+            .Select(x => new { x.PageName, x.Platform })
             .FirstOrDefaultAsync(ct);
         var messages = await db.PageMessages.AsNoTracking()
             .Where(x => x.PageConversationId == id && !x.IsDeleted)
             .OrderBy(x => x.SentAt ?? x.CreatedAt)
             .ToListAsync(ct);
 
-        var result = PageConversationQueries.ToResponse(conversation, channelName);
+        var result = PageConversationQueries.ToResponse(conversation, channel?.PageName, channel?.Platform);
         result.UnreadCount = messages.Count(m =>
             !m.IsFromPage
             && m.SentAt.HasValue
@@ -110,6 +113,6 @@ public sealed class EfPageConversationReadStore(AppDbContext db) : IPageConversa
         var fresh = await db.PageConversations.AsNoTracking().FirstAsync(x => x.Id == id, ct);
         var channel = await db.SocialChannels.FirstOrDefaultAsync(x => x.Id == fresh.SocialChannelId && !x.IsDeleted, ct)
             ?? throw new KeyNotFoundException("Facebook Page không tồn tại");
-        return PageConversationQueries.ToResponse(fresh, channel.PageName);
+        return PageConversationQueries.ToResponse(fresh, channel.PageName, channel.Platform);
     }
 }

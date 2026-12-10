@@ -1,4 +1,7 @@
 using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 
 namespace Backend.Modules.PageMessage.Application;
 
@@ -17,7 +20,11 @@ public interface IPageMessageEchoRecorder
     Task<PageConversationResponse> RecordAsync(SocialChannelModel channel, PageConversationModel conversation, string? messageId, string text, Action updateConversation, CancellationToken ct);
 }
 
-public sealed class PageConversationCommands(IPageConversationStore store, MessagingGatewayResolver resolver, IPageMessageEchoRecorder echoRecorder)
+public sealed class PageConversationCommands(
+    IPageConversationStore store,
+    MessagingGatewayResolver resolver,
+    IPageMessageEchoRecorder echoRecorder,
+    IPageMessageReplyPolicy? replyPolicy = null)
 {
     public async Task<PageConversationResponse> SendAsync(Guid id, SendPageMessageRequest request, CancellationToken ct)
         => (await SendWithMessageIdAsync(id, request, ct)).Conversation;
@@ -28,9 +35,29 @@ public sealed class PageConversationCommands(IPageConversationStore store, Messa
         var channel = await store.GetChannelOrThrowAsync(conversation.SocialChannelId, ct);
         if (string.IsNullOrWhiteSpace(request.Text))
             throw new ArgumentException("Nội dung tin nhắn không được để trống");
-        if (!conversation.LastCustomerMessageAt.HasValue || conversation.LastCustomerMessageAt.Value.Add(TimeSpan.FromHours(24)) <= DateTime.UtcNow)
+        if (channel.Platform == SocialPlatform.Zalo)
+        {
+            if (replyPolicy is null)
+                throw new ZaloReplyPolicyException("ZaloOaDisabled", "Tích hợp Zalo OA chưa được bật.");
+
+            var context = CreateZaloPolicyContext();
+            var decision = replyPolicy.Evaluate(channel, conversation, context);
+            if (!decision.CanReply)
+            {
+                if (decision.ReasonCode == "ReplyWindowClosed")
+                    throw new ReplyWindowClosedException("Cửa sổ trả lời Zalo Direct đã đóng sau 7 ngày kể từ tương tác OA/UID đã xác minh.");
+                throw new ZaloReplyPolicyException(
+                    decision.ReasonCode ?? "ZaloReplyBlocked",
+                    decision.ReasonCode == "DirectInteractionUnverified"
+                        ? "Chưa xác minh được tương tác gần nhất giữa OA và UID này."
+                        : "Hội thoại Zalo chưa đủ điều kiện để trả lời.");
+            }
+        }
+        else if (!conversation.LastCustomerMessageAt.HasValue || conversation.LastCustomerMessageAt.Value.Add(TimeSpan.FromHours(24)) <= DateTime.UtcNow)
+        {
             throw new ReplyWindowClosedException("Cửa sổ gửi tin 24 giờ đã đóng (kể từ tin cuối của khách). " +
                 "Không dùng thẻ HUMAN_AGENT — hãy chờ khách nhắn lại hoặc dùng Private Reply từ bình luận.");
+        }
 
         var result = await resolver.Resolve(channel).SendTextAsync(conversation.Id, channel, conversation.ParticipantExternalId, request.Text, ct);
         await store.AddActionLogAsync(conversation.Id, MessageActionType.Reply, request.Text.Trim(), result.Success, result.ErrorMessage, result.MessageId, ct);
@@ -49,6 +76,12 @@ public sealed class PageConversationCommands(IPageConversationStore store, Messa
         }, ct);
         return (response, string.IsNullOrWhiteSpace(result.MessageId) ? null : result.MessageId);
     }
+
+    // The current inbox timestamp is generic message metadata, not provider-verified
+    // OA/UID evidence. Until the provider ingestion path supplies verified evidence,
+    // production sends must fail closed even when this timestamp is recent.
+    private static ZaloReplyPolicyContext CreateZaloPolicyContext()
+        => new(ZaloConversationKind.Direct);
 
     public async Task<PageConversationResponse> SetStatusAsync(Guid id, MessageInboxStatus status, CancellationToken ct)
     {
@@ -91,4 +124,9 @@ public sealed class PageConversationCommands(IPageConversationStore store, Messa
         await store.AddActionLogAsync(id, MessageActionType.AddNote, conversation.InternalNote, true, null, null, ct);
         return (await store.GetAsync(id, ct))!;
     }
+}
+
+public sealed class ZaloReplyPolicyException(string reasonCode, string message) : InvalidOperationException(message)
+{
+    public string ReasonCode { get; } = reasonCode;
 }

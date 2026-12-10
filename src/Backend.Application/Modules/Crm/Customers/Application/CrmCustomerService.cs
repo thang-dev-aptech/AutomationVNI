@@ -63,7 +63,7 @@ public class CrmCustomerService(
         foreach (var c in conversations)
         {
             await EnsureLinkedAsync(
-                SocialPlatform.Facebook,
+                c.Platform,
                 c.SocialChannelId,
                 c.ParticipantExternalId,
                 c.ParticipantName,

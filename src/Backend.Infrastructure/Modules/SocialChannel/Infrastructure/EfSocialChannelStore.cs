@@ -59,4 +59,8 @@ internal sealed class EfSocialChannelStore(AppDbContext db)
         => NotDeleted.Where(channel => channel.IsActive && channel.SocialConnectionId == null)
             .OrderByDescending(channel => channel.CreatedAt)
             .ToListAsync(ct);
+
+    public Task<bool> HasZaloChannelForConnectionAsync(Guid connectionId, CancellationToken ct)
+        => Db.SocialChannels.AnyAsync(channel => channel.SocialConnectionId == connectionId
+            && channel.Platform == SocialPlatform.Zalo && !channel.IsDeleted, ct);
 }

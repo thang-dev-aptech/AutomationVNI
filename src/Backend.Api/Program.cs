@@ -24,6 +24,8 @@ using Backend.Modules.PublishLog.Infrastructure;
 using Backend.Modules.SocialChannel.Api;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialConnection.Api;
+using Backend.Modules.PageMessage.ZaloOa.Api;
+using Backend.Modules.PageMessage.ZaloOa.Infrastructure;
 using Backend.Shared;
 using Backend.Shared.Ai;
 using Backend.Shared.Meta;
@@ -123,6 +125,7 @@ builder.Services.AddGenerationJobs();
 builder.Services.AddPublishLog(builder.Configuration);
 builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
+builder.Services.AddZaloOa(builder.Configuration);
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
 builder.Services.AddScoped<Backend.Modules.Users.Application.UserAdministrationService>();
 builder.Services.AddScoped<Backend.Modules.Inbox.InboxSuggestService>();
@@ -244,6 +247,8 @@ else
 }
 
 app.UseMiddleware<ApiLogMiddleware>();
+app.UseMiddleware<ZaloOaCallbackQueryRestoreMiddleware>();
+app.UseMiddleware<ZaloOaRouteGuardMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
