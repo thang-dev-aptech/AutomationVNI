@@ -761,6 +761,53 @@ public sealed class ZaloOaWebhookTests(PostgresTestDatabase database) : IClassFi
 
 public sealed class ZaloOaWebhookCrmRegressionTests(PostgresTestDatabase database) : IClassFixture<PostgresTestDatabase>
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Quote_ReplayFillsOnlyMissingValue(bool group, bool fromOa)
+    {
+        await using var services = Build(realAssignment: false);
+        var oa = $"quote-{group}-{fromOa}";
+        var channel = await SeedAsync(oa);
+        var input = Message(channel, oa, "111", "quoted-message", "hello", Now, group: group, conv: "222")
+            with { IsFromOa = fromOa, IsEcho = fromOa };
+        await Ingest(services, input);
+        await Ingest(services, input with { QuotedExternalMessageId = "original" });
+        await Ingest(services, input with { QuotedExternalMessageId = "other" });
+        await using var verify = new AppDbContext(database.Options);
+        Assert.Equal("original", (await verify.PageMessages.SingleAsync(x => x.SocialChannelId == channel)).QuotedExternalMessageId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProfileAvatars_ReplaceValidAndKeepInvalid(bool group)
+    {
+        await using var services = Build(realAssignment: false);
+        var channel = await SeedAsync(group ? "avatar-group" : "avatar-direct");
+        var participant = group ? "avatar-group-id" : "avatar-user-id";
+        await Ingest(services, Message(channel, group ? "avatar-group" : "avatar-direct", "avatar-user-id",
+            "avatar-msg", "hello", Now, group: group, conv: participant));
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var ingestor = scope.ServiceProvider.GetRequiredService<IZaloOaPageMessageIngestor>();
+            foreach (var avatar in new[] { "https://cdn.test/old.png", "https://cdn.test/new.png", "", "file:///bad", "https://cdn.test/" + new string('a', 1001) })
+            {
+                await ingestor.EnrichParticipantAsync(channel, participant, null, avatar, group, default);
+                if (group)
+                    await ingestor.RecordGroupMembersAsync(channel, participant,
+                        [("avatar-user-id", "User", avatar)], Now, default);
+            }
+        }
+        await using var verify = new AppDbContext(database.Options);
+        var conversation = await verify.PageConversations.SingleAsync(x => x.SocialChannelId == channel);
+        Assert.Equal("https://cdn.test/new.png", conversation.ParticipantAvatarUrl);
+        if (group)
+            Assert.Equal("https://cdn.test/new.png", (await verify.ZaloOaGroupMembers.SingleAsync(x => x.PageConversationId == conversation.Id)).AvatarUrl);
+    }
+
     private static readonly DateTime Now = DateTime.UtcNow.AddMinutes(-5);
 
     private ServiceProvider Build(bool realAssignment)

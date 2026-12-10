@@ -96,6 +96,7 @@ internal static class CrmInboxQueries
                     Platform = platforms.GetValueOrDefault(msg.SocialChannelId),
                     DisplayName = msg.ConversationKind == Backend.Modules.PageMessage.Domain.ZaloOa.ZaloConversationKind.GmfGroup
                         ? msg.GroupName ?? msg.ParticipantName : msg.ParticipantName,
+                    AvatarUrl = msg.ParticipantAvatarUrl,
                     Snippet = msg.Snippet,
                     LastCustomerActivityAt = msg.LastCustomerMessageAt ?? msg.LastMessageAt,
                     Status = (int)msg.InboxStatus,

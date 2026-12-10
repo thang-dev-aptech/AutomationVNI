@@ -5,6 +5,7 @@ using Backend.Modules.Crm.Tags;
 using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
@@ -667,7 +668,7 @@ internal sealed class EfCrmInboxQueries(
             .ToList();
         var channelRows = await db.SocialChannels.AsNoTracking()
             .Where(x => channelIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.PageName, x.Platform })
+            .Select(x => new { x.Id, x.PageName, x.Platform, x.ExternalPageId })
             .ToListAsync(ct);
         var channels = channelRows.ToDictionary(x => x.Id, x => x.PageName);
         var platforms = channelRows.ToDictionary(x => x.Id, x => (SocialPlatform?)x.Platform);
@@ -695,6 +696,15 @@ internal sealed class EfCrmInboxQueries(
 
         var items = CrmInboxQueries.BuildListItems(
             pageKeys, messages, comments, channels, platforms, allTags, messageUnread, commentUnread, pendingScheduled);
+        var channelInfo = channelRows.ToDictionary(x => x.Id);
+        await ZaloOaSnippetFormatter.ApplyAsync(db, items.Where(x => x.Kind == CrmInboxItemKind.Message && messages.ContainsKey(x.Id))
+            .Select(item =>
+            {
+                var conversation = messages[item.Id];
+                var channel = channelInfo.GetValueOrDefault(conversation.SocialChannelId);
+                return new ZaloOaSnippetFormatter.Item(conversation, channel?.Platform, channel?.ExternalPageId,
+                    channel?.PageName, snippet => item.Snippet = snippet);
+            }), ct);
         await ApplyZaloReplyStateAsync(items, messages, platforms, ct);
         return items;
     }

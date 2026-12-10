@@ -87,7 +87,8 @@ public sealed record ZaloOaIncomingMessage(
     string MessageId,
     DateTime SentAt,
     bool IsFromOa,
-    bool IsEcho);
+    bool IsEcho,
+    string? QuotedExternalMessageId = null);
 
 public interface IZaloOaPageMessageIngestor
 {

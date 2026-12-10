@@ -8,10 +8,10 @@ public sealed record ZaloOaGroupPermission(bool Allowed, string Code, string Mes
 public interface IZaloOaMessagingClient
 {
     Task<ZaloOaGroupPermission> CheckGroupAsync(string accessToken, string groupId, CancellationToken ct);
-    Task<ZaloOaSendResult> SendAsync(string accessToken, string recipientId, string text, bool group, CancellationToken ct);
+    Task<ZaloOaSendResult> SendAsync(string accessToken, string recipientId, string text, bool group, CancellationToken ct, string? quoteMessageId = null);
 }
 
 public interface IZaloOaManualGateway
 {
-    Task<ZaloOaSendResult> SendManualAsync(Guid channelId, string recipientId, string text, bool group, CancellationToken ct);
+    Task<ZaloOaSendResult> SendManualAsync(Guid channelId, string recipientId, string text, bool group, CancellationToken ct, string? quoteMessageId = null);
 }

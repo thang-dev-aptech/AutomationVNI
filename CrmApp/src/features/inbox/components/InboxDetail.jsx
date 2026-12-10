@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 import Icon from '../../../shared/components/Icon'
+import Avatar from '../../../shared/components/Avatar'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { inboxApi } from '../api/inboxApi'
 import { scheduledMessageApi } from '../api/scheduledMessageApi'
@@ -42,6 +43,26 @@ const STATUS_OPTIONS = [
   { value: 3, label: 'Đã trả lời', variant: 'success' },
   { value: 4, label: 'Bỏ qua', variant: 'default' },
 ]
+
+function sameSender(first, second, isGroup) {
+  if (!first || !second || first.isFromPage || second.isFromPage) return false
+  if (first.senderExternalId && second.senderExternalId) return first.senderExternalId === second.senderExternalId
+  const a = first.senderName?.trim()
+  const b = second.senderName?.trim()
+  if (a && b) return a === b
+  return !isGroup && !first.senderExternalId && !second.senderExternalId && !a && !b
+}
+
+function QuotedMessage({ quote, channelName, onJump }) {
+  if (!quote) return null
+  if (!quote.available) return <div className="crm-message-quote crm-message-quote--unavailable">Trả lời một tin trước đó</div>
+  const sender = quote.isFromPage ? (channelName || 'VNI') : (quote.senderName || 'Khách hàng')
+  return (
+    <button type="button" className="crm-message-quote" onClick={() => onJump(quote.messageId)}>
+      <strong>{sender}</strong><span className="crm-message-quote__text">{quote.text || 'Tin nhắn'}</span>
+    </button>
+  )
+}
 
 /**
  * Nháp, AI, ghi chú, hẹn giờ và cơ hội sống theo đúng một hội thoại: đổi khoá thì dựng lại từ đầu,
@@ -90,9 +111,16 @@ const InboxDetailBody = ({
   const [zaloNetworkError, setZaloNetworkError] = useState(false)
   const [confirmation, setConfirmation] = useState(null)
   const [pendingDelivery, setPendingDelivery] = useState(null)
+  const [replyTarget, setReplyTarget] = useState(null)
+  const replyTargetRef = useRef(null)
+  const replyInputRef = useRef(null)
   const sendLockRef = useRef(false)
   const confirmationRef = useRef(null)
   const requestRef = useRef(null)
+  const changeReplyTarget = (target) => {
+    replyTargetRef.current = target
+    setReplyTarget(target)
+  }
   const replyTextRef = useRef(replyText)
   const refreshRef = useRef(onRefreshDetail)
   useLayoutEffect(() => {
@@ -106,6 +134,19 @@ const InboxDetailBody = ({
   const [tagSelectOpen, setTagSelectOpen] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState(null)
+  const messageRefs = useRef(new Map())
+  const highlightTimerRef = useRef(null)
+  const [highlightedMessage, setHighlightedMessage] = useState(null)
+  useEffect(() => () => clearTimeout(highlightTimerRef.current), [])
+  const jumpToMessage = (messageId) => {
+    const target = messageRefs.current.get(messageId)
+    if (!target) return
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+    setHighlightedMessage(messageId)
+    clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = setTimeout(() => setHighlightedMessage(null), 1200)
+  }
 
   // false sau khi rời hội thoại: kết quả trễ không được hiện như thể thuộc hội thoại mới.
   const mountedRef = useRef(true)
@@ -166,18 +207,26 @@ const InboxDetailBody = ({
     const messages = detail?.conversation?.messages || []
     const arrived = messages.some((message) => {
       const id = message.id || message.externalMessageId
-      return id && !pendingDelivery.ids.has(id) && message.isFromPage && message.text?.trim() === pendingDelivery.text
+      const expected = pendingDelivery.groupMention
+        ? `@${pendingDelivery.targetName} ${pendingDelivery.text}` : pendingDelivery.text
+      return id && !pendingDelivery.ids.has(id) && message.isFromPage && message.text?.trim() === expected
     })
     if (!arrived) return
     let active = true
     queueMicrotask(() => {
       if (!active) return
       if (requestRef.current?.id === pendingDelivery.requestId) requestRef.current = null
-      if (replyTextRef.current.trim() === pendingDelivery.text) {
+      const sameTarget = (replyTargetRef.current?.id ?? null) === pendingDelivery.targetId
+      if (sameTarget && pendingDelivery.targetId) {
+        replyTargetRef.current = null
+        setReplyTarget(null)
+      }
+      if (replyTextRef.current.trim() === pendingDelivery.text && sameTarget) {
         replyTextRef.current = ''
         setReplyText('')
         setZaloError('')
-        if (confirmationRef.current?.text === pendingDelivery.text) {
+        if (confirmationRef.current?.text === pendingDelivery.text
+            && (confirmationRef.current?.target?.id ?? null) === pendingDelivery.targetId) {
           confirmationRef.current = null
           setConfirmation(null)
         }
@@ -330,6 +379,7 @@ const InboxDetailBody = ({
     let id
     try {
       id = previous?.retryable && previous.text === snapshot.text && previous.confirmAttemptId === confirmAttemptId
+        && previous.targetId === (snapshot.target?.id ?? null)
         ? previous.id : createZaloRequestId()
     } catch {
       sendLockRef.current = false
@@ -337,9 +387,10 @@ const InboxDetailBody = ({
       setZaloError('Không thể chuẩn bị gửi tin. Vui lòng thử lại.')
       return
     }
-    requestRef.current = { id, text: snapshot.text, confirmAttemptId, retryable: false }
+    requestRef.current = { id, text: snapshot.text, confirmAttemptId, targetId: snapshot.target?.id ?? null, retryable: false }
     const sentMessageIds = new Set((conv?.messages || []).map((message) => message.id || message.externalMessageId).filter(Boolean))
     const options = { clientRequestId: id }
+    if (snapshot.target) options.replyToMessageId = snapshot.target.id
     if (snapshot.fee) options.acknowledgeFee = true
     if (snapshot.confirmUncertain) {
       options.confirmUncertain = true
@@ -349,30 +400,36 @@ const InboxDetailBody = ({
       await onSendReply(snapshot.text, item, options)
       requestRef.current = null
       if (mountedRef.current) {
-        if (replyTextRef.current.trim() === snapshot.text) {
+        if (replyTextRef.current.trim() === snapshot.text && (replyTargetRef.current?.id ?? null) === (snapshot.target?.id ?? null)) {
           replyTextRef.current = ''
           setReplyText('')
         }
+        if (snapshot.target && replyTargetRef.current?.id === snapshot.target.id) changeReplyTarget(null)
         setPendingDelivery(null)
       }
     } catch (err) {
       const status = err?.response?.status
       const code = err?.response?.data?.errorCode
       const uncertainNetwork = !err?.notSent && (!err?.response || status === 408 || status >= 500)
-      if (uncertainNetwork) requestRef.current.retryable = true
-      else requestRef.current = null
+      if (requestRef.current?.id === id) {
+        if (uncertainNetwork) requestRef.current.retryable = true
+        else requestRef.current = null
+      }
       let message = err?.notSent ? err.message : (err?.response?.data?.message || 'Không thể gửi tin. Vui lòng thử lại.')
       if (uncertainNetwork) message = 'Mất kết nối khi gửi, chưa rõ tin đã đi chưa. Bấm gửi lại với cùng nội dung sẽ không tạo tin trùng.'
       else if (code === 'ZALO_UNCERTAIN_ALREADY_RESOLVED') message = 'Tin trước đã có kết quả. Hãy xem lại hội thoại trước khi gửi tiếp.'
       else if (code === 'ZALO_SEND_IN_PROGRESS') message = 'Một tin khác đang được gửi, hãy chờ giây lát.'
       else if (code === 'ZALO_DELIVERY_UNCERTAIN') message = 'Chưa rõ khách đã nhận tin hay chưa. Hãy kiểm tra trên Zalo trước khi gửi lại.'
+      else if (code === 'ZALO_REPLY_TARGET_INVALID') message = 'Tin bạn muốn trả lời không còn hợp lệ. Hãy kiểm tra rồi gửi lại.'
       if (!mountedRef.current) {
         toast.error(withRecipient(message))
         return
       }
       setZaloNetworkError(uncertainNetwork)
+      if (code === 'ZALO_REPLY_TARGET_INVALID' && replyTargetRef.current?.id === snapshot.target?.id) changeReplyTarget(null)
       if (uncertainNetwork || code === 'ZALO_DELIVERY_UNCERTAIN') {
-        setPendingDelivery({ text: snapshot.text, ids: sentMessageIds, requestId: id })
+        setPendingDelivery({ text: snapshot.text, ids: sentMessageIds, requestId: id,
+          targetId: snapshot.target?.id ?? null, targetName: snapshot.target?.name, groupMention: Boolean(snapshot.target && snapshot.group) })
       }
       if (code === 'ZALO_FEE_ACKNOWLEDGEMENT_REQUIRED' && !snapshot.fee) {
         openConfirmation({ ...snapshot, fee: true })
@@ -392,7 +449,7 @@ const InboxDetailBody = ({
     if (!text || sending || sendLockRef.current || confirmationRef.current || effectiveIsReadOnly || !canSend) return
     if (isZalo) {
       setZaloError('')
-      if (text.length > 2000) {
+      if (!isGroup && text.length > 2000) {
         setZaloError(`Tin nhắn có ${text.length} ký tự. Tối đa 2.000 ký tự.`)
         return
       }
@@ -406,6 +463,8 @@ const InboxDetailBody = ({
         fee: Boolean(policy?.directFeeWarning),
         confirmUncertain: policy?.state === 'DeliveryUncertain',
         uncertainAttemptId: policy?.uncertainAttemptId ?? null,
+        target: replyTargetRef.current,
+        group: isGroup,
       }
       if (snapshot.fee || snapshot.confirmUncertain) openConfirmation(snapshot)
       else await sendZalo(snapshot)
@@ -801,28 +860,39 @@ const InboxDetailBody = ({
         ) : isMessage ? (
           /* Messenger Thread */
           conv?.messages && conv.messages.length > 0 ? (
-            conv.messages.map((m) => {
+            conv.messages.map((m, index) => {
               const isOutgoing = m.isFromPage
+              const previous = conv.messages[index - 1]
+              const next = conv.messages[index + 1]
+              const firstInRun = !sameSender(previous, m, isGroup)
+              const lastInRun = !sameSender(m, next, isGroup)
+              const name = isGroup ? (m.senderName?.trim() || 'Thành viên nhóm') : (conv.participantName || item.displayName || 'Khách hàng')
+              const avatar = isGroup ? m.senderAvatarUrl : conv.participantAvatarUrl
+              const id = m.id || m.externalMessageId
+              const body = (
+                <div className={`crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}${highlightedMessage === m.id ? ' crm-message-highlight' : ''}${isZalo && !isOutgoing && canSend && m.id ? ' crm-message-bubble--replyable' : ''}`}
+                  data-testid={`msg-bubble-${id}`}>
+                  {isZalo && !isOutgoing && canSend && m.id && (
+                    <button type="button" className="crm-message-reply" aria-label={`Trả lời tin của ${name}`}
+                      onClick={() => { changeReplyTarget({ id: m.id, name, text: m.text || 'Tệp đính kèm' }); replyInputRef.current?.focus() }}>
+                      Trả lời
+                    </button>
+                  )}
+                  {isGroup && !isOutgoing && firstInRun && <div className="crm-msg-sender">{name}</div>}
+                  <QuotedMessage quote={m.quoted} channelName={conv.channelName} onJump={jumpToMessage} />
+                  <p className="crm-message-text">{m.text}</p>
+                  <span className="crm-message-time" style={{ textAlign: isOutgoing ? 'right' : 'left' }}>{formatVietnamDateTime(m.sentAt)}</span>
+                </div>
+              )
               return (
                 <div
-                  key={m.id || m.externalMessageId}
-                  className={`crm-thread-item crm-msg-bubble ${isOutgoing ? 'crm-msg-outgoing' : 'crm-msg-incoming'}`}
+                  key={id}
+                  ref={(element) => { if (element && m.id) messageRefs.current.set(m.id, element); else if (m.id) messageRefs.current.delete(m.id) }}
+                  className={`crm-thread-item crm-message-row ${isOutgoing ? 'crm-message-row--out' : 'crm-message-row--in'}`}
                   data-direction={isOutgoing ? 'out' : 'in'}
-                  data-testid={`msg-bubble-${m.id || m.externalMessageId}`}
                 >
-                  {isGroup && !isOutgoing && <div className="crm-msg-sender">{m.senderName?.trim() || 'Thành viên nhóm'}</div>}
-                  <p style={{ margin: 0 }}>{m.text}</p>
-                  <span
-                    style={{
-                      display: 'block',
-                      fontSize: '11px',
-                      marginTop: '4px',
-                      opacity: 0.8,
-                      textAlign: isOutgoing ? 'right' : 'left',
-                    }}
-                  >
-                    {formatVietnamDateTime(m.sentAt)}
-                  </span>
+                  {!isOutgoing && <div className="crm-message-avatar-slot" aria-hidden="true">{lastInRun && <Avatar url={avatar} name={name} size={28} className="crm-message-avatar" />}</div>}
+                  {body}
                 </div>
               )
             })
@@ -1024,6 +1094,15 @@ const InboxDetailBody = ({
             )}
 
             {/* Reply Form */}
+            {isZalo && replyTarget && (
+              <div className="crm-zalo-reply-target" data-testid="zalo-reply-target">
+                <div className="crm-zalo-reply-target__content">
+                  <strong>{isGroup ? 'Nhắc tên' : 'Trả lời'} {replyTarget.name}</strong>
+                  <span>{isGroup ? `Nhóm Zalo chưa hỗ trợ trích dẫn, tin sẽ bắt đầu bằng @${replyTarget.name}` : replyTarget.text}</span>
+                </div>
+                <button type="button" className="crm-zalo-reply-target__clear" aria-label="Bỏ trả lời tin gốc" onClick={() => { changeReplyTarget(null); replyInputRef.current?.focus() }}><Icon name="close" size={16} /></button>
+              </div>
+            )}
             <form
               onSubmit={handleSend}
               className={`crm-chat-input-box${narrow ? ' crm-chat-input-box--compact' : ''}`}
@@ -1044,6 +1123,8 @@ const InboxDetailBody = ({
                       : 'Nhập câu trả lời bình luận Facebook...'
                 }
                 value={replyText}
+                textareaRef={replyInputRef}
+                onEscape={replyTarget ? () => changeReplyTarget(null) : undefined}
                 onChange={(value) => { replyTextRef.current = value; setReplyText(value); if (isZalo) setZaloError('') }}
                 disabled={!canSend || sending}
                 variables={{

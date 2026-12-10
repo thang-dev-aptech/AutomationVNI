@@ -33,7 +33,9 @@ Trong CRM, khối viết style trực tiếp thì gắn `crm-anim-rise`, `crm-an
 | InboxFilterBar | Khung lọc nhô lên; thẻ đang lọc bật lên |
 | InboxList | Danh sách |
 | InboxDetail | Tin khách vào từ trái, tin trang vào từ phải |
+| Tin gốc trong InboxDetail | Cuộn đến tin và làm nổi nhẹ 1,2 giây; giảm chuyển động dùng cuộn tức thì |
 | Thông báo trả lời Zalo | Thông báo trượt xuống |
+| Khung chọn tin gốc Zalo | Thông báo trượt xuống; tắt khi giảm chuyển động |
 | QuickReplyInput | Menu, mở từ dưới lên |
 | ScheduleMessagePopover | Hộp thoại |
 | ScheduledMessageList | Danh sách |

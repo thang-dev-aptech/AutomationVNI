@@ -31,19 +31,40 @@ public sealed class ZaloOaManualReplyService(
     public async Task<PageConversationResponse> ReplyAsync(PageConversationModel conversation, SocialChannelModel channel,
         SendPageMessageRequest request, CancellationToken requestCt)
     {
+        ZaloOaOutboundAttemptModel? existing = null;
+        if (request.ClientRequestId is { } requestId)
+            existing = await outbound.FindRequestAsync(conversation.Id, requestId, requestCt);
         var text = request.Text?.Trim() ?? "";
-        if (text.Length is 0 or > 2000)
+        var emptyText = text.Length == 0;
+        var group = conversation.ConversationKind == ZaloConversationKind.GmfGroup;
+        string? quoteId = null;
+        if (request.ReplyToMessageId is { } replyId)
+        {
+            var target = await outbound.FindReplyTargetAsync(conversation.Id, replyId, requestCt);
+            var invalid = target is null || target.IsDeleted || target.IsFromPage || target.IsEcho
+                || string.IsNullOrWhiteSpace(target.ExternalMessageId)
+                || (group && (string.IsNullOrEmpty(target.SenderExternalId)
+                    || target.SenderExternalId.Any(c => c is < '0' or > '9')));
+            if (target is null || (invalid && existing is null))
+                throw Error(existing is null ? "ReplyTargetInvalid" : "ClientRequestMismatch",
+                    existing is null ? "Tin được trả lời không còn hợp lệ." : "Mã yêu cầu đã được dùng với nội dung khác.");
+            if (group)
+            {
+                if (string.IsNullOrEmpty(target.SenderExternalId) || target.SenderExternalId.Any(c => c is < '0' or > '9'))
+                    throw Error("ClientRequestMismatch", "Mã yêu cầu đã được dùng với nội dung khác.");
+                text = $"[@{target.SenderExternalId}] {text}";
+            }
+            else quoteId = target.ExternalMessageId;
+        }
+        var hash = ZaloOaOutboundContentHash.Compute(conversation.Id, text);
+        if (existing is not null)
+            return await ExistingAsync(existing, hash, quoteId, conversation.Id, requestCt);
+        if (emptyText || text.Length > 2000)
             throw Error("InvalidText", "Nội dung phải có từ 1 đến 2.000 ký tự.");
         if (mode.ModeFor(channel) != MessagingMode.Live)
             throw Error("ZaloOaDisabled", "Kênh thử nghiệm không thể gửi tin Zalo.");
         if (!channel.IsActive || channel.IsDeleted)
             throw Error("ReconnectRequired", "OA cần kết nối lại.");
-        var hash = ZaloOaOutboundContentHash.Compute(conversation.Id, text);
-        if (request.ClientRequestId is { } requestId)
-        {
-            var existing = await outbound.FindRequestAsync(conversation.Id, requestId, requestCt);
-            if (existing is not null) return await ExistingAsync(existing, hash, conversation.Id, requestCt);
-        }
         var now = clock.GetUtcNow().UtcDateTime;
         await outbound.ExpireSendingAsync(now.AddMinutes(-2), requestCt);
         var open = await outbound.FindOpenAsync(conversation.Id, requestCt);
@@ -56,7 +77,6 @@ public sealed class ZaloOaManualReplyService(
         if (open is not null && !request.ConfirmUncertain)
             throw Error("DeliveryUncertain", UncertainMessage);
 
-        var group = conversation.ConversationKind == ZaloConversationKind.GmfGroup;
         if (!group)
         {
             if (conversation.ConversationKind != ZaloConversationKind.Direct)
@@ -81,11 +101,11 @@ public sealed class ZaloOaManualReplyService(
         requestCt.ThrowIfCancellationRequested();
         var claim = open is null
             ? await outbound.ClaimAsync(conversation.Id, channel.Id, request.ClientRequestId,
-                hash, encrypted, now, CancellationToken.None)
+                hash, encrypted, quoteId, now, CancellationToken.None)
             : await outbound.ConfirmAndClaimAsync(conversation.Id, channel.Id, request.ClientRequestId,
-                hash, encrypted, actor!.Value, open.Id, now, CancellationToken.None);
+                hash, encrypted, actor!.Value, open.Id, quoteId, now, CancellationToken.None);
         if (claim.Kind == ZaloOaOutboundClaimKind.Existing)
-            return await ExistingAsync(claim.Attempt!, hash, conversation.Id, requestCt);
+            return await ExistingAsync(claim.Attempt!, hash, quoteId, conversation.Id, requestCt);
         if (claim.Kind == ZaloOaOutboundClaimKind.UncertainAlreadyResolved)
             throw Error("UncertainAlreadyResolved", ResolvedMessage);
         if (claim.Kind == ZaloOaOutboundClaimKind.ContentMismatch)
@@ -126,7 +146,7 @@ public sealed class ZaloOaManualReplyService(
         ZaloOaSendResult result;
         try
         {
-            result = await gateway.SendManualAsync(channel.Id, conversation.ParticipantExternalId, text, group, ct);
+            result = await gateway.SendManualAsync(channel.Id, conversation.ParticipantExternalId, text, group, ct, quoteId);
         }
         catch (Exception)
         {
@@ -224,10 +244,10 @@ public sealed class ZaloOaManualReplyService(
         }
     }
 
-    private async Task<PageConversationResponse> ExistingAsync(ZaloOaOutboundAttemptModel row, string hash,
+    private async Task<PageConversationResponse> ExistingAsync(ZaloOaOutboundAttemptModel row, string hash, string? quoteId,
         Guid conversationId, CancellationToken ct)
     {
-        if (row.ContentHash != hash) throw Error("ClientRequestMismatch", "Mã yêu cầu đã được dùng với nội dung khác.");
+        if (row.ContentHash != hash || row.QuotedExternalMessageId != quoteId) throw Error("ClientRequestMismatch", "Mã yêu cầu đã được dùng với nội dung khác.");
         if (row.Status == ZaloOaOutboundStatus.Sent)
             return await conversations.GetAsync(conversationId, ct)
                 ?? throw Error("ConversationUnavailable", "Không tìm thấy hội thoại.");

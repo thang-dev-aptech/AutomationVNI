@@ -318,6 +318,7 @@
 .crm-quick-reply-settings details[open] > :not(summary),
 .crm-opp-active-filters,
 .crm-zalo-reply-notice,
+.crm-zalo-reply-target,
 .crm-alert-error,
 .crm-toast-error,
 .crm-conv-page-error,

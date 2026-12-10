@@ -57,6 +57,7 @@ public class PageMessageModel : BaseEntity
     public Guid SocialChannelId { get; set; }
     public SocialPlatform Platform { get; set; } = SocialPlatform.Facebook;
     public string ExternalMessageId { get; set; } = string.Empty;
+    public string? QuotedExternalMessageId { get; set; }
     public string? SenderExternalId { get; set; }
     public string? SenderName { get; set; }
     public string? RecipientExternalId { get; set; }

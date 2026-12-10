@@ -17,6 +17,8 @@ public class PageMessageResponse
     public string ExternalMessageId { get; set; } = string.Empty;
     public string? SenderExternalId { get; set; }
     public string? SenderName { get; set; }
+    public string? SenderAvatarUrl { get; set; }
+    public PageMessageQuoteResponse? Quoted { get; set; }
     public string? RecipientExternalId { get; set; }
     public string? Text { get; set; }
     public string? AttachmentsJson { get; set; }
@@ -25,6 +27,15 @@ public class PageMessageResponse
     public bool IsDelivered { get; set; }
     public bool IsRead { get; set; }
     public DateTime? SentAt { get; set; }
+}
+
+public class PageMessageQuoteResponse
+{
+    public Guid? MessageId { get; set; }
+    public string? SenderName { get; set; }
+    public string? Text { get; set; }
+    public bool? IsFromPage { get; set; }
+    public bool Available { get; set; }
 }
 
 public class PageConversationResponse
@@ -83,6 +94,7 @@ public class MessageInboxSummaryResponse
 public class SendPageMessageRequest
 {
     public string Text { get; set; } = string.Empty;
+    public Guid? ReplyToMessageId { get; set; }
     public bool AcknowledgeFee { get; set; }
     public Guid? ClientRequestId { get; set; }
     public bool ConfirmUncertain { get; set; }

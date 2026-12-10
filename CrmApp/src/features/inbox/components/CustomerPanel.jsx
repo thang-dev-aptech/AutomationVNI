@@ -7,6 +7,7 @@ import { PLATFORM_LABELS, platformKeyFromEnum } from './platformLogoData'
 import { opportunityApi } from '../../opportunities/api/opportunityApi'
 import './CustomerPanel.css'
 import Icon from '../../../shared/components/Icon'
+import Avatar from '../../../shared/components/Avatar'
 import { formatVnPhone } from '../../../shared/utils/phone'
 
 const MESSAGE_KIND = 1
@@ -32,14 +33,6 @@ function getStatusLabel(status) {
   if (s === 3) return 'Đã trả lời'
   if (s === 4) return 'Bỏ qua'
   return `Trạng thái ${status}`
-}
-
-function getInitials(name) {
-  const str = String(name || '?').trim()
-  const parts = str.split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
 export function CustomerPanel({
@@ -363,17 +356,7 @@ export function CustomerPanel({
               {expandedSections.info && (
                 <div className="crm-customer-section-body">
                   <div className="crm-customer-profile-hero" data-testid="customer-panel-hero">
-                    <div className="crm-customer-avatar">
-                      {avatarUrl ? (
-                        <img
-                          src={avatarUrl}
-                          alt={displayName}
-                          className="crm-customer-avatar"
-                        />
-                      ) : (
-                        <span>{getInitials(displayName)}</span>
-                      )}
-                    </div>
+                    <Avatar url={avatarUrl} name={displayName} size={48} className="crm-customer-avatar" />
                     <div className="crm-customer-hero-meta">
                       <h5 className="crm-customer-name" data-testid="customer-display-name">
                         {displayName}

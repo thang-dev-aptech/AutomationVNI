@@ -643,6 +643,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.SentAt);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.ExternalMessageId).HasMaxLength(500);
+            e.Property(x => x.QuotedExternalMessageId).HasMaxLength(500);
             e.Property(x => x.SenderExternalId).HasMaxLength(200);
             e.Property(x => x.SenderName).HasMaxLength(300);
             e.Property(x => x.RecipientExternalId).HasMaxLength(200);
@@ -664,6 +665,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
             e.Property(x => x.EncryptedContent).HasColumnType("text");
             e.Property(x => x.ProviderMessageId).HasMaxLength(500);
+            e.Property(x => x.QuotedExternalMessageId).HasMaxLength(500);
             e.Property(x => x.ResultCode).HasMaxLength(100);
         });
 

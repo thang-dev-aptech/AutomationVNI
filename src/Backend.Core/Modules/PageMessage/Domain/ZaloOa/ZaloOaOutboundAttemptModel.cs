@@ -13,6 +13,7 @@ public sealed class ZaloOaOutboundAttemptModel : BaseEntity
     public string? EncryptedContent { get; set; }
     public ZaloOaOutboundStatus Status { get; set; }
     public string? ProviderMessageId { get; set; }
+    public string? QuotedExternalMessageId { get; set; }
     public string? ResultCode { get; set; }
     public DateTime StartedAt { get; set; }
     public Guid? ConfirmedByUserId { get; set; }

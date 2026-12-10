@@ -3,7 +3,7 @@ import { quickReplyApi } from '../../../api/quickReplyApi'
 import Icon from '../../../shared/components/Icon'
 import { expandQuickReply, normalizeQuickReplySearch, quickReplyToken } from './quickReplyText'
 
-export default function QuickReplyInput({ value, onChange, disabled, placeholder, variables }) {
+export default function QuickReplyInput({ value, onChange, disabled, placeholder, variables, textareaRef, onEscape }) {
   const [picker, setPicker] = useState(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const [replies, setReplies] = useState(null)
@@ -94,6 +94,12 @@ export default function QuickReplyInput({ value, onChange, disabled, placeholder
       return
     }
 
+    if (key === 'Escape' && onEscape) {
+      event.preventDefault()
+      onEscape()
+      return
+    }
+
     if (open && (key === 'ArrowDown' || key === 'ArrowUp')) {
       event.preventDefault()
       if (matches.length) {
@@ -128,7 +134,7 @@ export default function QuickReplyInput({ value, onChange, disabled, placeholder
       if (!event.currentTarget.contains(event.relatedTarget)) close()
     }}>
       <textarea
-        ref={inputRef}
+        ref={(element) => { inputRef.current = element; if (textareaRef) textareaRef.current = element }}
         rows={1}
         className="crm-chat-input"
         placeholder={placeholder}

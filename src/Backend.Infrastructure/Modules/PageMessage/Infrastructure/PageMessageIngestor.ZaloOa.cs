@@ -29,6 +29,8 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
                 .Where(x => x.PageConversationId == conversation.Id && x.UserExternalId == dto.SenderExternalId)
                 .Select(x => x.DisplayName).FirstOrDefaultAsync(ct);
         var messageId = Limit(dto.MessageId, 500) ?? string.Empty;
+        var quoteId = Limit(dto.QuotedExternalMessageId, 500);
+        if (string.IsNullOrWhiteSpace(quoteId)) quoteId = null;
         var safeAttachments = SanitizeAttachmentUrls(dto.AttachmentsJson);
         int? insertedEcho = null;
         if (dto.IsFromOa)
@@ -40,8 +42,8 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             var cleanText = RemoveNul(dto.Text);
             var cleanName = Limit(RemoveNul(senderName), 300);
             insertedEcho = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "SenderExternalId", "SenderName", "RecipientExternalId", "Text", "AttachmentsJson", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
-                VALUES ({id}, {conversation.Id}, {channel.Id}, {(int)SocialPlatform.Zalo}, {messageId}, {sender}, {cleanName}, {recipient}, {cleanText}, {safeAttachments}, true, {dto.IsEcho}, false, false, {dto.SentAt}, {createdAt}, false)
+                INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "QuotedExternalMessageId", "SenderExternalId", "SenderName", "RecipientExternalId", "Text", "AttachmentsJson", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
+                VALUES ({id}, {conversation.Id}, {channel.Id}, {(int)SocialPlatform.Zalo}, {messageId}, {quoteId}, {sender}, {cleanName}, {recipient}, {cleanText}, {safeAttachments}, true, {dto.IsEcho}, false, false, {dto.SentAt}, {createdAt}, false)
                 ON CONFLICT DO NOTHING
                 """, ct);
         }
@@ -62,6 +64,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         if (isNew)
         {
             message.SenderExternalId = Limit(dto.SenderExternalId, 200) ?? string.Empty;
+            message.QuotedExternalMessageId = quoteId;
             message.SenderName = Limit(RemoveNul(senderName), 300);
             message.RecipientExternalId = Limit(dto.IsFromOa ? dto.ConversationExternalId : dto.OaExternalId, 200);
             message.Text = RemoveNul(dto.Text);
@@ -84,11 +87,22 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             {
                 conversation.LastMessageAt = dto.SentAt;
                 conversation.Snippet = RemoveNul(dto.Text) ?? (safeAttachments is null ? "Tin nhắn" : "Tệp đính kèm");
+                if (kind == ZaloConversationKind.GmfGroup)
+                {
+                    var names = await db.ZaloOaGroupMembers.AsNoTracking().Where(x => x.PageConversationId == conversation.Id && !x.IsDeleted)
+                        .ToDictionaryAsync(x => x.UserExternalId, x => x.DisplayName, ct);
+                    if (!string.IsNullOrWhiteSpace(senderName)) names[dto.SenderExternalId] = senderName;
+                    conversation.Snippet = ZaloOaMentionFormatter.Format(conversation.Snippet,
+                        conversation.ParticipantExternalId, channel.ExternalPageId, channel.PageName, names);
+                }
             }
             conversation.MessageCount = await db.PageMessages.CountAsync(x =>
                 x.PageConversationId == conversation.Id && !x.IsDeleted, ct) + (insertedEcho.HasValue ? 0 : 1);
             conversation.UpdatedAt = clock.GetUtcNow().UtcDateTime;
         }
+        if (!isNew && quoteId is not null)
+            await db.PageMessages.Where(x => x.Id == message.Id && x.QuotedExternalMessageId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.QuotedExternalMessageId, quoteId), ct);
         await db.SaveChangesAsync(ct);
 
         if (isNew && !message.IsFromPage && !message.IsEcho)
@@ -125,25 +139,28 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         if (string.IsNullOrWhiteSpace(messageId)) throw new InvalidOperationException("Thiếu mã tin Zalo.");
         var now = clock.GetUtcNow().UtcDateTime;
         var messageGuid = Guid.NewGuid();
-        var sentTime = await db.ZaloOaOutboundAttempts.AsNoTracking()
+        var attempt = await db.ZaloOaOutboundAttempts.AsNoTracking()
             .Where(x => x.SocialChannelId == channel.Id && x.ProviderMessageId == messageId)
-            .Select(x => (DateTime?)x.StartedAt)
             .SingleOrDefaultAsync(ct);
-        if (sentTime is null)
+        if (attempt is null)
         {
             var contentHash = ZaloOaOutboundContentHash.Compute(conversation.Id, text);
-            sentTime = await db.ZaloOaOutboundAttempts.AsNoTracking()
-                .Where(x => x.PageConversationId == conversation.Id && x.ContentHash == contentHash)
-                .OrderBy(x => x.StartedAt)
-                .Select(x => (DateTime?)x.StartedAt)
+            attempt = await db.ZaloOaOutboundAttempts.AsNoTracking()
+                .Where(x => x.PageConversationId == conversation.Id && x.ContentHash == contentHash && x.ProviderMessageId == null)
+                .OrderByDescending(x => x.StartedAt)
                 .FirstOrDefaultAsync(ct);
         }
-        sentTime ??= now;
+        var sentTime = attempt?.StartedAt ?? now;
+        var quoteId = attempt?.QuotedExternalMessageId;
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "SenderExternalId", "RecipientExternalId", "Text", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
-            VALUES ({messageGuid}, {conversation.Id}, {channel.Id}, {(int)SocialPlatform.Zalo}, {messageId}, {channel.ExternalPageId}, {conversation.ParticipantExternalId}, {text}, true, true, false, false, {sentTime}, {now}, false)
+            INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "QuotedExternalMessageId", "SenderExternalId", "RecipientExternalId", "Text", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
+            VALUES ({messageGuid}, {conversation.Id}, {channel.Id}, {(int)SocialPlatform.Zalo}, {messageId}, {quoteId}, {channel.ExternalPageId}, {conversation.ParticipantExternalId}, {text}, true, true, false, false, {sentTime}, {now}, false)
             ON CONFLICT DO NOTHING
             """, ct);
+        if (quoteId is not null)
+            await db.PageMessages.Where(x => x.PageConversationId == conversation.Id && x.SocialChannelId == channel.Id
+                    && x.ExternalMessageId == messageId && !x.IsDeleted && x.QuotedExternalMessageId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.QuotedExternalMessageId, quoteId), ct);
         // The provider timestamp wins when an echo arrived first.
         var sentAt = await db.PageMessages.AsNoTracking()
             .Where(x => x.SocialChannelId == channel.Id && x.ExternalMessageId == messageId && !x.IsDeleted)
@@ -174,7 +191,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             if (hasSpoken)
             {
                 await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, socialChannelId,
-                    Limit(member.UserId, 200)!, Limit(member.Name, 300), Limit(member.Avatar, 1000), ct);
+                    Limit(member.UserId, 200)!, Limit(member.Name, 300), ValidAvatar(member.Avatar, 500), ct);
                 if (!string.IsNullOrWhiteSpace(member.Name))
                     await db.PageMessages.Where(x => x.PageConversationId == conversation.Id
                             && x.SenderExternalId == member.UserId && string.IsNullOrWhiteSpace(x.SenderName))
@@ -230,12 +247,9 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         }
         if (!group)
             await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, socialChannelId,
-                Limit(participantId, 200)!, Limit(displayName, 300), Limit(avatarUrl, 1000), ct);
-        if (!string.IsNullOrWhiteSpace(avatarUrl)
-            && Uri.TryCreate(avatarUrl, UriKind.Absolute, out var uri)
-            && uri.Scheme is "http" or "https"
-            && string.IsNullOrWhiteSpace(conversation.ParticipantAvatarUrl))
-            conversation.ParticipantAvatarUrl = Limit(uri.ToString(), 1000);
+                Limit(participantId, 200)!, Limit(displayName, 300), ValidAvatar(avatarUrl, 500), ct);
+        if (ValidAvatar(avatarUrl, 1000) is { } validAvatar)
+            conversation.ParticipantAvatarUrl = validAvatar;
         conversation.UpdatedAt = clock.GetUtcNow().UtcDateTime;
         conversation.ProfileFetchedAt = clock.GetUtcNow().UtcDateTime;
         await db.SaveChangesAsync(ct);
@@ -270,7 +284,6 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     {
         userId = Limit(userId, 200) ?? string.Empty;
         name = Limit(name, 300);
-        avatar = Limit(avatar, 1000);
         var member = await db.ZaloOaGroupMembers.FirstOrDefaultAsync(x =>
             x.PageConversationId == conversationId && x.UserExternalId == userId, ct);
         if (member is null)
@@ -287,8 +300,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             && (string.IsNullOrWhiteSpace(member.DisplayName)
                 || string.Equals(member.DisplayName, userId, StringComparison.Ordinal)))
             member.DisplayName = Limit(RemoveNul(name), 300);
-        if (string.IsNullOrWhiteSpace(member.AvatarUrl) && Uri.TryCreate(avatar, UriKind.Absolute, out var uri)
-            && uri.Scheme is "http" or "https") member.AvatarUrl = Limit(uri.ToString(), 1000);
+        if (ValidAvatar(avatar, 1000) is { } validAvatar) member.AvatarUrl = validAvatar;
         member.UpdatedAt = clock.GetUtcNow().UtcDateTime;
     }
 
@@ -343,6 +355,10 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     }
 
     private static string? RemoveNul(string? value) => value?.Replace("\0", string.Empty, StringComparison.Ordinal);
+    private static string? ValidAvatar(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Contains('\0')
+        && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? value : null;
     private static string? Limit(string? value, int length)
     {
         value = RemoveNul(value);

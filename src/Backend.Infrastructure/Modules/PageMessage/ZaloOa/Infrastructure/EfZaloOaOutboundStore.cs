@@ -9,6 +9,8 @@ namespace Backend.Modules.PageMessage.ZaloOa.Infrastructure;
 
 public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStore
 {
+    public Task<PageMessageModel?> FindReplyTargetAsync(Guid conversationId, Guid messageId, CancellationToken ct)
+        => db.PageMessages.AsNoTracking().SingleOrDefaultAsync(x => x.PageConversationId == conversationId && x.Id == messageId, ct);
     public Task<ZaloOaOutboundAttemptModel?> FindRequestAsync(Guid conversationId, Guid requestId, CancellationToken ct)
         => db.ZaloOaOutboundAttempts.AsNoTracking()
             .SingleOrDefaultAsync(x => x.PageConversationId == conversationId && x.ClientRequestId == requestId, ct);
@@ -70,6 +72,7 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
         if (owner is not null && existing is null) return false;
         if (existing is not null)
         {
+            await AttachQuoteAsync(existing, messageId, ct);
             var firstSettle = existing.Status != ZaloOaOutboundStatus.Abandoned
                 && (existing.Status != ZaloOaOutboundStatus.Sent || existing.RecordedAt is null);
             if (existing.Status != ZaloOaOutboundStatus.Abandoned)
@@ -93,6 +96,7 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
             && echoNotBeforeSend(x.StartedAt));
         if (abandoned is not null)
         {
+            await AttachQuoteAsync(abandoned, messageId, ct);
             await db.ZaloOaOutboundAttempts.Where(x => x.Id == abandoned.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.ProviderMessageId, messageId), ct);
             await ZaloOaConversationReplyState.ApplyForMessageAsync(db, conversationId, messageId, now, ct);
@@ -106,6 +110,7 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
             && x.ContentHash == contentHash
             && echoNotBeforeSend(x.StartedAt));
         if (target is null) return false;
+        await AttachQuoteAsync(target, messageId, ct);
         await db.ZaloOaOutboundAttempts.Where(x => x.Id == target.Id)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.Status, ZaloOaOutboundStatus.Sent)
@@ -118,8 +123,22 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
         return true;
     }
 
+    private async Task AttachQuoteAsync(ZaloOaOutboundAttemptModel attempt, string messageId, CancellationToken ct)
+    {
+        if (attempt.QuotedExternalMessageId is null) return;
+        await db.PageMessages.Where(x => x.PageConversationId == attempt.PageConversationId
+                && x.SocialChannelId == attempt.SocialChannelId && x.ExternalMessageId == messageId
+                && !x.IsDeleted && x.QuotedExternalMessageId == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.QuotedExternalMessageId, attempt.QuotedExternalMessageId), ct);
+    }
+
     public async Task<ZaloOaOutboundClaim> ConfirmAndClaimAsync(Guid conversationId, Guid channelId, Guid? clientRequestId,
         string contentHash, string encryptedContent, Guid confirmedByUserId, Guid expectedUncertainAttemptId, DateTime now, CancellationToken ct)
+        => await ConfirmAndClaimAsync(conversationId, channelId, clientRequestId, contentHash, encryptedContent,
+            confirmedByUserId, expectedUncertainAttemptId, null, now, ct);
+
+    public async Task<ZaloOaOutboundClaim> ConfirmAndClaimAsync(Guid conversationId, Guid channelId, Guid? clientRequestId,
+        string contentHash, string encryptedContent, Guid confirmedByUserId, Guid expectedUncertainAttemptId, string? quotedExternalMessageId, DateTime now, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (clientRequestId is not null)
@@ -127,7 +146,7 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
             var existing = await db.ZaloOaOutboundAttempts.AsNoTracking().SingleOrDefaultAsync(
                 x => x.PageConversationId == conversationId && x.ClientRequestId == clientRequestId, ct);
             if (existing is not null)
-                return new(existing.ContentHash == contentHash ? ZaloOaOutboundClaimKind.Existing : ZaloOaOutboundClaimKind.ContentMismatch, existing);
+                return new(existing.ContentHash == contentHash && existing.QuotedExternalMessageId == quotedExternalMessageId ? ZaloOaOutboundClaimKind.Existing : ZaloOaOutboundClaimKind.ContentMismatch, existing);
         }
         await db.ZaloOaOutboundAttempts.Where(x => x.PageConversationId == conversationId
                 && x.Status == ZaloOaOutboundStatus.Sending && x.StartedAt <= now.AddMinutes(-2))
@@ -153,6 +172,7 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
             ClientRequestId = clientRequestId,
             ContentHash = contentHash,
             EncryptedContent = encryptedContent,
+            QuotedExternalMessageId = quotedExternalMessageId,
             ConfirmedByUserId = confirmedByUserId,
             ReplacesAttemptId = replacedId,
             StartedAt = now,
@@ -176,12 +196,17 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
 
     public async Task<ZaloOaOutboundClaim> ClaimAsync(Guid conversationId, Guid channelId, Guid? clientRequestId,
         string contentHash, string encryptedContent, DateTime now, CancellationToken ct)
+        => await ClaimAsync(conversationId, channelId, clientRequestId, contentHash, encryptedContent, null, now, ct);
+
+    public async Task<ZaloOaOutboundClaim> ClaimAsync(Guid conversationId, Guid channelId, Guid? clientRequestId,
+        string contentHash, string encryptedContent, string? quotedExternalMessageId, DateTime now, CancellationToken ct)
     {
         await ExpireSendingAsync(now.AddMinutes(-2), ct);
         var row = new ZaloOaOutboundAttemptModel
         {
             Id = Guid.NewGuid(), PageConversationId = conversationId, SocialChannelId = channelId,
             ClientRequestId = clientRequestId, ContentHash = contentHash, EncryptedContent = encryptedContent,
+            QuotedExternalMessageId = quotedExternalMessageId,
             Status = ZaloOaOutboundStatus.Sending, StartedAt = now, CreatedAt = now
         };
         db.ZaloOaOutboundAttempts.Add(row);
@@ -197,7 +222,7 @@ public sealed class EfZaloOaOutboundStore(AppDbContext db) : IZaloOaOutboundStor
                 .SingleOrDefaultAsync(x => x.PageConversationId == conversationId && x.ClientRequestId == clientRequestId, ct);
             if (existing is not null)
             {
-                var kind = existing.ContentHash == contentHash
+                var kind = existing.ContentHash == contentHash && existing.QuotedExternalMessageId == quotedExternalMessageId
                     ? ZaloOaOutboundClaimKind.Existing
                     : ZaloOaOutboundClaimKind.ContentMismatch;
                 return new(kind, existing);

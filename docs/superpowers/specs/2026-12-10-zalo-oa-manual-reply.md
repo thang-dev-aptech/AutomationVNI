@@ -46,6 +46,8 @@ Mã tạo từ lý do bằng quy tắc PascalCase sang SNAKE_CASE có tiền t�
 | ZALO_OA_DISABLED | cờ tắt, thiếu cấu hình hoặc kênh mock | không |
 | ZALO_RECONNECT_REQUIRED | OA ngắt kết nối hoặc thiếu token | không |
 | ZALO_INVALID_TEXT | rỗng hoặc quá 2.000 ký tự | không |
+| ZALO_REPLY_TARGET_INVALID | tin gốc không hợp lệ, đã xoá, của OA hoặc không thuộc hội thoại | không |
+| REPLY_NOT_SUPPORTED | kênh khác Zalo không hỗ trợ trả lời một tin cụ thể | không |
 | ZALO_CONVERSATION_TYPE_UNKNOWN | không biết là Direct hay nhóm | không |
 | ZALO_DIRECT_INTERACTION_UNVERIFIED | thiếu bằng chứng tương tác đúng OA và UID | không |
 | REPLY_WINDOW_CLOSED | quá 7 ngày kể từ tương tác mới nhất (hoặc Zalo trả -230, -232) | không (hoặc có, nếu do Zalo) |
@@ -89,6 +91,10 @@ Trường thêm (chỉ Zalo, kênh khác null): `replyPolicy { state, reasonCode
 state: Allowed, Blocked, CheckOnSend (nhóm), DeliveryUncertain. Tính bằng một dịch vụ đọc theo lô (4 câu SQL cố định cho mọi số hội thoại), dùng `IPageMessageReplyPolicy` như đường gửi, không gọi mạng và không ghi DB.
 Direct: `replyWindowClosesAt` = bằng chứng mới nhất + 7 ngày. Nhóm: luôn cho phép, kiểm tra quyền khi gửi.
 
+## Trả lời một tin cụ thể
+
+CRM gửi `replyToMessageId` là ID nội bộ của tin gốc. Tin gốc phải thuộc hội thoại, chưa xoá, là tin khách và có mã tin Zalo. Direct gửi `message.quote_message_id` với mã tin gốc. Nhóm gửi tiền tố `[@user_id] ` trong nội dung và không gửi quote; mã người gửi phải chỉ gồm chữ số. Giới hạn 2.000 ký tự, hash, nội dung mã hoá và tin được ghi đều tính trên nội dung cuối cùng. Lượt Direct lưu mã tin gốc ngay khi claim; phát lại cùng clientRequestId chỉ hợp lệ khi nội dung và tin gốc khớp. Echo và phục hồi điền quote còn thiếu mà không ghi đè quote đã có.
+
 ## 5. Nguồn tài liệu Zalo
 
 - Gửi tin tư vấn dạng văn bản (tài liệu "Gửi tin tư vấn dạng văn bản" trên https://developers.zalo.me/, bản lưu t4/docs), endpoint https://openapi.zalo.me/v3.0/oa/message/cs
@@ -101,3 +107,4 @@ Direct: `replyWindowClosesAt` = bằng chứng mới nhất + 7 ngày. Nhóm: lu
 - Giới hạn độ dài tin nhóm GMF. Hệ thống đang dùng chung giới hạn 2.000 ký tự.
 - Mốc 48 giờ miễn phí tính theo loại tương tác nào. Hiện chỉ tin nhắn trực tiếp của khách (DirectMessage) tính vào mốc miễn phí; các tương tác khác (follow, click) chỉ mở cửa sổ 7 ngày và có cảnh báo phí.
 - Thứ tự giữa echo và response HTTP, và thời gian chênh tối đa giữa hai sự kiện (đang cho phép lệch 5 giây khi so mốc bắt đầu).
+- Hành vi khi trích dẫn tin gốc quá cũ và dạng text trong echo nhóm có nhắc tên chưa được kiểm chứng với Zalo thật.

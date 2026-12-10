@@ -73,12 +73,16 @@ public sealed class ZaloOaWebhookProcessor(
         if (string.IsNullOrWhiteSpace(senderId)) throw new InvalidDataException("sender_id_missing");
         var senderName = TryGetScalar(root, "sender", "name", out var name) ? name : null;
         var text = TryGetScalar(message, "text", out var content) ? content : null;
+        var quote = TryGetScalar(message, "quote_msg_id", out var quoteId)
+            ? quoteId.Replace("\0", string.Empty, StringComparison.Ordinal) : null;
+        if (string.IsNullOrWhiteSpace(quote)) quote = null;
+        else if (quote.Length > 500) quote = quote[..500];
         var attachments = message.TryGetProperty("attachments", out var attachmentList)
             ? attachmentList.GetRawText() : null;
 
         await ingestor.IngestAsync(new ZaloOaIncomingMessage(queued.SocialChannelId, queued.OaExternalId,
             isGroup ? ZaloOaIncomingMessageKind.GmfGroup : ZaloOaIncomingMessageKind.Direct,
-            conversationId, senderId, senderName, text, attachments, messageId, occurredAt, isFromOa, isFromOa), ct);
+            conversationId, senderId, senderName, text, attachments, messageId, occurredAt, isFromOa, isFromOa, quote), ct);
 
         if (!isGroup && !isFromOa)
             await store.RecordVerifiedInteractionAsync(queued.OaExternalId, senderId,

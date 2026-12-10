@@ -37,8 +37,10 @@ public sealed class ZaloOaMessagingClient(HttpClient http) : IZaloOaMessagingCli
         }
     }
 
-    public async Task<ZaloOaSendResult> SendAsync(string accessToken, string recipientId, string text, bool group, CancellationToken ct)
+    public async Task<ZaloOaSendResult> SendAsync(string accessToken, string recipientId, string text, bool group, CancellationToken ct, string? quoteMessageId = null)
     {
+        if (group && quoteMessageId is not null)
+            return new(ZaloOaSendDisposition.Failed, "ReplyTargetInvalid", "Tin được trả lời không còn hợp lệ.");
         text = text.Trim();
         if (text.Length is 0 or > 2000)
             return new(ZaloOaSendDisposition.Failed, "InvalidText", "Nội dung phải có từ 1 đến 2.000 ký tự.");
@@ -47,7 +49,9 @@ public sealed class ZaloOaMessagingClient(HttpClient http) : IZaloOaMessagingCli
             using var request = Request(HttpMethod.Post, BaseUrl + (group ? "group/message" : "message/cs"), accessToken);
             var body = group
                 ? JsonSerializer.Serialize(new { recipient = new { group_id = recipientId }, message = new { text } })
-                : JsonSerializer.Serialize(new { recipient = new { user_id = recipientId }, message = new { text } });
+                : quoteMessageId is null
+                    ? JsonSerializer.Serialize(new { recipient = new { user_id = recipientId }, message = new { text } })
+                    : JsonSerializer.Serialize(new { recipient = new { user_id = recipientId }, message = new { text, quote_message_id = quoteMessageId } });
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
             using var response = await http.SendAsync(request, ct);
             if ((int)response.StatusCode >= 500) return Uncertain();

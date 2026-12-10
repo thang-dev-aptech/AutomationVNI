@@ -60,6 +60,7 @@ public class CrmInboxListItemResponse
     /// <summary>Nền tảng của kênh — frontend dùng để gắn badge nguồn lên avatar.</summary>
     public SocialPlatform? Platform { get; set; }
     public string? DisplayName { get; set; }
+    public string? AvatarUrl { get; set; }
     public string? Snippet { get; set; }
     /// <summary>Thời điểm hoạt động phía khách — dùng để sắp xếp.</summary>
     public DateTime? LastCustomerActivityAt { get; set; }

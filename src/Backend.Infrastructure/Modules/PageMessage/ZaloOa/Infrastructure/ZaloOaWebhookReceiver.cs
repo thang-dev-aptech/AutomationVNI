@@ -88,6 +88,18 @@ public sealed class ZaloOaWebhookReceiver(
             var dedupSource = !string.IsNullOrWhiteSpace(messageId)
                 ? $"{oaId}\n{eventName}\n{messageId}"
                 : $"{oaId}\n{eventName}\n{subjectId}\n{timestampText}";
+            // A later delivery may supply a quote omitted from the original event. Keep
+            // identical deliveries deduplicated, but allow that information to reach the ingestor.
+            if (!string.IsNullOrWhiteSpace(messageId) && TryGetObject(root, "message", out var quotedMessage)
+                && TryGetScalar(quotedMessage, "quote_msg_id", out var quotedId))
+            {
+                quotedId = quotedId.Replace("\0", string.Empty, StringComparison.Ordinal);
+                if (!string.IsNullOrWhiteSpace(quotedId))
+                {
+                    if (quotedId.Length > 500) quotedId = quotedId[..500];
+                    dedupSource += "\nquote\n" + quotedId;
+                }
+            }
             var deduplicationKey = HashHex(dedupSource);
             var group = eventName.StartsWith("user_send_group_", StringComparison.Ordinal)
                 || eventName.StartsWith("oa_send_group_", StringComparison.Ordinal)

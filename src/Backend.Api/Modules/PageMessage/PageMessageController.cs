@@ -60,6 +60,8 @@ public class PageMessageController(PageMessageService service, IZaloOaManualRepl
             var conversation = await service.GetConversationOrThrowAsync(id, ct);
             var channel = await service.GetChannelOrThrowAsync(conversation.SocialChannelId, ct);
             isZalo = channel.Platform == SocialPlatform.Zalo;
+            if (!isZalo && request.ReplyToMessageId is not null)
+                return BadRequest(ApiResponse.Fail("REPLY_NOT_SUPPORTED", "Kênh này chưa hỗ trợ trả lời tin cụ thể."));
             var response = isZalo
                 ? await zaloReply.ReplyAsync(conversation, channel, request, ct)
                 : await service.SendAsync(id, request, ct);

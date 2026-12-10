@@ -30,7 +30,7 @@ using Xunit;
 
 namespace Backend.Tests.ZaloOa;
 
-public sealed class ZaloOaWebhookPipelineTests : IAsyncLifetime
+public sealed partial class ZaloOaWebhookPipelineTests : IAsyncLifetime
 {
     private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly string _ring = Path.Combine(Path.GetTempPath(), "zalo-webhook-pipeline-" + Guid.NewGuid().ToString("N"));

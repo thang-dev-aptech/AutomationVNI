@@ -80,11 +80,17 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         var channelIds = entities.Select(x => x.SocialChannelId).Distinct().ToList();
         var channels = await db.SocialChannels.AsNoTracking()
             .Where(x => channelIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, x => (x.PageName, x.Platform), ct);
+            .ToDictionaryAsync(x => x.Id, x => (x.PageName, x.Platform, x.ExternalPageId), ct);
 
         var items = entities.Select(x => PageConversationQueries.ToResponse(x,
             channels.GetValueOrDefault(x.SocialChannelId).PageName,
             channels.GetValueOrDefault(x.SocialChannelId).Platform)).ToList();
+        await ZaloOaSnippetFormatter.ApplyAsync(db, entities.Select((x, i) =>
+        {
+            var channel = channels.GetValueOrDefault(x.SocialChannelId);
+            return new ZaloOaSnippetFormatter.Item(x, channel.Platform, channel.ExternalPageId, channel.PageName,
+                snippet => items[i].Snippet = snippet);
+        }), ct);
         await ZaloReplyStateApplier.ApplyAsync(replyState, entities.Select((x, i) =>
             (x, items[i], (SocialPlatform?)channels.GetValueOrDefault(x.SocialChannelId).Platform)), ct);
         return new PagedResult<PageConversationResponse>
@@ -124,7 +130,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
 
         var channel = await db.SocialChannels.AsNoTracking()
             .Where(x => x.Id == conversation.SocialChannelId)
-            .Select(x => new { x.PageName, x.Platform })
+            .Select(x => new { x.PageName, x.Platform, x.ExternalPageId })
             .FirstOrDefaultAsync(ct);
         var messages = await db.PageMessages.AsNoTracking()
             .Where(x => x.PageConversationId == id && !x.IsDeleted)
@@ -137,6 +143,32 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
             && m.SentAt.HasValue
             && (conversation.LastReadAtUtc is null || m.SentAt > conversation.LastReadAtUtc));
         result.Messages = messages.Select(PageConversationQueries.ToMessageResponse).ToList();
+        var group = channel?.Platform == SocialPlatform.Zalo && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
+        var members = group
+            ? await db.ZaloOaGroupMembers.AsNoTracking().Where(x => x.PageConversationId == id && !x.IsDeleted).ToListAsync(ct)
+            : [];
+        var memberNames = members.ToDictionary(x => x.UserExternalId, x => x.DisplayName);
+        var avatars = members.ToDictionary(x => x.UserExternalId, x => x.AvatarUrl);
+        string? Display(string? text) => group ? ZaloOaMentionFormatter.Format(text, conversation.ParticipantExternalId, channel?.ExternalPageId, channel?.PageName, memberNames) : text;
+        result.Snippet = Display(result.Snippet);
+        var byExternalId = messages.GroupBy(x => x.ExternalMessageId).ToDictionary(x => x.Key, x => x.First());
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var source = messages[i];
+            var target = result.Messages[i];
+            target.Text = Display(source.Text);
+            if (group && !source.IsFromPage && source.SenderExternalId is not null)
+                target.SenderAvatarUrl = avatars.GetValueOrDefault(source.SenderExternalId);
+            if (source.QuotedExternalMessageId is null) continue;
+            target.Quoted = new PageMessageQuoteResponse();
+            if (!byExternalId.TryGetValue(source.QuotedExternalMessageId, out var original)) continue;
+            var quoteText = Display(original.Text);
+            if (string.IsNullOrWhiteSpace(quoteText) && original.AttachmentsJson is not null) quoteText = "Tệp đính kèm";
+            if (quoteText?.Length > 200)
+                quoteText = quoteText[..(char.IsHighSurrogate(quoteText[199]) ? 199 : 200)];
+            target.Quoted = new PageMessageQuoteResponse { Available = true, MessageId = original.Id,
+                SenderName = original.SenderName, Text = quoteText, IsFromPage = original.IsFromPage };
+        }
         await ZaloReplyStateApplier.ApplyAsync(replyState, [(conversation, result, channel?.Platform)], ct);
         return result;
     }
@@ -147,6 +179,8 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         var channel = await db.SocialChannels.FirstOrDefaultAsync(x => x.Id == fresh.SocialChannelId && !x.IsDeleted, ct)
             ?? throw new KeyNotFoundException("Facebook Page không tồn tại");
         var response = PageConversationQueries.ToResponse(fresh, channel.PageName, channel.Platform);
+        await ZaloOaSnippetFormatter.ApplyAsync(db,
+            [new(fresh, channel.Platform, channel.ExternalPageId, channel.PageName, snippet => response.Snippet = snippet)], ct);
         await ZaloReplyStateApplier.ApplyAsync(replyState, [(fresh, response, channel.Platform)], ct);
         return response;
     }

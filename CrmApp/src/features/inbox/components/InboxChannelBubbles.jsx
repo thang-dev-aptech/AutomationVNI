@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Icon from '../../../shared/components/Icon'
+import Avatar from '../../../shared/components/Avatar'
 import PlatformLogo from './PlatformLogo'
 import { inboxApi } from '../api/inboxApi'
 import { PLATFORM_LABELS, platformKeyFromEnum } from './platformLogoData'
@@ -9,17 +10,6 @@ import { useNarrowInbox } from '../inboxHelpers'
 const OPEN_DELAY = 160
 const CLOSE_DELAY = 180
 const CACHE_DURATION = 15_000
-
-function ChannelAvatar({ name, url, className = 'crm-channel-bubbles__avatar' }) {
-  const [failed, setFailed] = useState(false)
-  return url && !failed ? (
-    <img className={className} src={url} alt="" onError={() => setFailed(true)} />
-  ) : (
-    <span className={className} aria-hidden="true">
-      {Array.from(name.trim())[0]?.toLocaleUpperCase('vi') || '?'}
-    </span>
-  )
-}
 
 function readField(item, camel, pascal) {
   return item?.[camel] ?? item?.[pascal]
@@ -439,7 +429,7 @@ export default function InboxChannelBubbles({
               }}
             >
               <span className="crm-channel-bubbles__portrait">
-                <ChannelAvatar key={avatarUrl} name={name} url={avatarUrl} />
+                <Avatar name={name} url={avatarUrl} className="crm-channel-bubbles__avatar" />
                 <span className="crm-channel-bubbles__logo"><PlatformLogo name={logo} /></span>
                 {unreadConversations > 0 && (
                   <span className="crm-channel-bubbles__badge" aria-hidden="true">
@@ -496,7 +486,7 @@ export default function InboxChannelBubbles({
           <div key={activeChannelId} className="crm-channel-preview__inner" style={{ maxHeight: position?.maxHeight ? `${position.maxHeight}px` : undefined }}>
             <header className="crm-channel-preview__head">
               <span className="crm-channel-preview__page-avatar" aria-hidden="true">
-                <ChannelAvatar key={activeChannel.avatarUrl} name={pageName} url={activeChannel.avatarUrl} className="crm-channel-preview__page-image" />
+                <Avatar name={pageName} url={activeChannel.avatarUrl} className="crm-channel-preview__page-image" />
                 <span className="crm-channel-preview__page-logo"><PlatformLogo name={platform} /></span>
               </span>
               <span className="crm-channel-preview__head-copy">

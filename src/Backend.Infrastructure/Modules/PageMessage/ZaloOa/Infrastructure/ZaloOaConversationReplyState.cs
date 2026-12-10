@@ -1,4 +1,6 @@
 using Backend.Data;
+using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.ZaloOa.Infrastructure;
@@ -12,6 +14,17 @@ public static class ZaloOaConversationReplyState
     public static async Task ApplyAsync(AppDbContext db, Guid conversationId, string text, DateTime sentAt,
         DateTime now, CancellationToken ct)
     {
+        var info = await (from conversation in db.PageConversations.AsNoTracking()
+                          join channel in db.SocialChannels.AsNoTracking() on conversation.SocialChannelId equals channel.Id
+                          where conversation.Id == conversationId
+                          select new { conversation.ConversationKind, conversation.ParticipantExternalId, channel.ExternalPageId, channel.PageName })
+            .FirstOrDefaultAsync(ct);
+        if (info?.ConversationKind == ZaloConversationKind.GmfGroup)
+        {
+            var names = await db.ZaloOaGroupMembers.AsNoTracking().Where(x => x.PageConversationId == conversationId && !x.IsDeleted)
+                .ToDictionaryAsync(x => x.UserExternalId, x => x.DisplayName, ct);
+            text = ZaloOaMentionFormatter.Format(text, info.ParticipantExternalId, info.ExternalPageId, info.PageName, names)!;
+        }
         // Never move a conversation backwards when the customer already wrote something newer.
         await db.PageConversations.Where(x => x.Id == conversationId).ExecuteUpdateAsync(s => s
             .SetProperty(x => x.Snippet, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? text : x.Snippet)

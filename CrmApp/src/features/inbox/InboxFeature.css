@@ -1276,3 +1276,116 @@
 .crm-zalo-send-error { display: flex; align-items: flex-start; gap: 8px; }
 .crm-zalo-send-error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .crm-zalo-send-error > button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
+
+/* Ảnh trang trí và tin gốc trong luồng tin nhắn. */
+.crm-conv-avatar-image,
+.crm-message-avatar {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--crm-primary-light);
+  color: var(--crm-primary-text);
+  font-weight: 700;
+}
+
+.crm-message-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.crm-message-row--out { justify-content: flex-end; }
+.crm-message-row--in { justify-content: flex-start; }
+.crm-message-avatar-slot { flex: 0 0 28px; width: 28px; height: 28px; }
+.crm-message-row .crm-msg-bubble { min-width: 0; max-width: min(70%, calc(100% - 36px)); }
+.crm-message-row .crm-msg-sender { overflow-wrap: anywhere; }
+.crm-message-bubble--replyable { position: relative; padding-right: 72px; }
+.crm-message-reply {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-height: 32px;
+  min-width: 58px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--crm-radius-sm);
+  background: var(--crm-primary-light);
+  color: var(--crm-primary-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+}
+.crm-message-bubble--replyable:hover .crm-message-reply,
+.crm-message-bubble--replyable:focus-within .crm-message-reply {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .crm-message-reply { opacity: 1; pointer-events: auto; }
+}
+.crm-zalo-reply-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: var(--crm-radius-sm);
+  background: var(--crm-primary-light);
+  color: var(--crm-text);
+}
+.crm-zalo-reply-target__content { display: grid; min-width: 0; gap: 2px; font-size: 12px; }
+.crm-zalo-reply-target__content strong,
+.crm-zalo-reply-target__content span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crm-zalo-reply-target__clear {
+  display: grid;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--crm-radius-sm);
+  background: transparent;
+  color: var(--crm-text);
+  cursor: pointer;
+}
+.crm-message-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.crm-message-time { display: block; font-size: 11px; margin-top: 4px; opacity: .8; }
+.crm-message-highlight { box-shadow: 0 0 0 3px var(--crm-primary-light); transition: box-shadow 240ms var(--crm-ease-out); }
+
+.crm-message-quote {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-left: 3px solid var(--crm-primary);
+  border-radius: var(--crm-radius-sm);
+  background: var(--crm-surface);
+  color: var(--crm-text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 12px;
+}
+
+button.crm-message-quote { cursor: pointer; }
+.crm-message-quote strong { display: block; }
+.crm-message-quote__text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.crm-msg-outgoing .crm-message-quote span { color: var(--crm-text); }
+.crm-message-quote--unavailable { color: var(--crm-text-secondary); }
+
+@media (max-width: 900px) {
+  .crm-chat-messages { padding: 12px; overflow-x: hidden; }
+  .crm-message-row .crm-msg-bubble { max-width: min(85%, calc(100% - 36px)); }
+}
