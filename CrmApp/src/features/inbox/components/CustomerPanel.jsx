@@ -250,6 +250,11 @@ export function CustomerPanel({
   const customer = profile?.customer
   const participant = profile?.participant || {}
   const stats = profile?.stats || {}
+  const isZalo = item?.platform === 6 || participant.platform === 6 || profile?.replyPolicy != null
+  const policy = profile?.replyPolicy
+  const zaloBlocked = !policy || !['Allowed', 'CheckOnSend', 'DeliveryUncertain'].includes(policy.state)
+  const zaloGroup = !zaloBlocked && (policy.state === 'CheckOnSend' || !stats.replyWindowClosesAt)
+  const zaloWindowLabel = zaloBlocked ? (policy?.reasonCode === 'ReplyWindowClosed' ? 'Hết hạn' : 'Chưa gửi được') : zaloGroup ? 'Không giới hạn' : 'Còn hạn'
   const mediaList = profile?.media || []
   const activitiesList = profile?.activities || []
 
@@ -581,15 +586,15 @@ export function CustomerPanel({
                   {(item?.kind === 1 || String(item?.kind).toLowerCase() === 'message') && (
                     <div className="crm-customer-window-block" data-testid="reply-window-block">
                       <div className="crm-customer-window-row">
-                        <span style={{ fontWeight: 600, fontSize: '12px' }}>Cửa sổ 24h:</span>
+                        <span style={{ fontWeight: 600, fontSize: '12px' }}>{isZalo ? 'Hạn trả lời:' : 'Cửa sổ 24h:'}</span>
                         <span
-                          className={`crm-customer-window-badge ${stats.isReplyWindowOpen ? 'crm-customer-window-badge--open' : 'crm-customer-window-badge--closed'}`}
+                          className={`crm-customer-window-badge ${(isZalo ? !zaloBlocked : stats.isReplyWindowOpen) ? 'crm-customer-window-badge--open' : 'crm-customer-window-badge--closed'}`}
                           data-testid="badge-reply-window"
                         >
-                          {stats.isReplyWindowOpen ? 'Còn hạn 24h' : 'Hết hạn'}
+                          {isZalo ? zaloWindowLabel : stats.isReplyWindowOpen ? 'Còn hạn 24h' : 'Hết hạn'}
                         </span>
                       </div>
-                      {stats.replyWindowClosesAt && (
+                      {stats.replyWindowClosesAt && (!isZalo || (!zaloBlocked && !zaloGroup)) && (
                         <div className="crm-customer-window-time">
                           Hạn chót: {formatVietnamDateTime(stats.replyWindowClosesAt)}
                         </div>

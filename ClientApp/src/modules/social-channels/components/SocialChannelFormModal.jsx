@@ -45,7 +45,7 @@ export default function SocialChannelFormModal({
           }
         : {
             ...emptyForm,
-            platform: defaultPlatform ? String(defaultPlatform) : emptyForm.platform,
+            platform: defaultPlatform && Number(defaultPlatform) !== 6 ? String(defaultPlatform) : emptyForm.platform,
           },
     )
   }, [open, initialData, defaultPlatform])
@@ -60,7 +60,7 @@ export default function SocialChannelFormModal({
   const handleSubmit = (event) => {
     event.preventDefault()
 
-    if (!isEdit && !form.accessToken.trim()) {
+    if (!isEdit && (Number(form.platform) === 6 || !form.accessToken.trim())) {
       return
     }
 
@@ -124,7 +124,7 @@ export default function SocialChannelFormModal({
             disabled={isEdit}
             required
           >
-            {SOCIAL_PLATFORM_OPTIONS.map((option) => (
+            {SOCIAL_PLATFORM_OPTIONS.filter((option) => option.value !== 6 || (isEdit && Number(initialData?.platform) === 6)).map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>

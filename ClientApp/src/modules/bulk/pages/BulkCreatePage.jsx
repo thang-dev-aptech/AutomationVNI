@@ -81,7 +81,8 @@ export default function BulkCreatePage() {
     } catch { /* ignore */ }
   }
 
-  const { data: channels = [], isLoading: channelsLoading } = useSocialChannelAll()
+  const { data: allChannels = [], isLoading: channelsLoading } = useSocialChannelAll()
+  const channels = useMemo(() => allChannels.filter((channel) => Number(channel.platform) !== 6), [allChannels])
   const { data: tplData } = usePromptTemplateList({ isActive: true, index: 1, size: 100 })
   const categoryTemplates = tplData?.items ?? []
   // Danh mục mặc định (⭐) trong số danh mục đang active; không có thì lựa chọn 2 bị khoá.

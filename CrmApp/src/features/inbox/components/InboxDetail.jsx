@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
@@ -15,7 +15,9 @@ import ActionMenu from '../../../shared/components/ActionMenu'
 import { whiteTextBackground } from '../../../shared/utils/color'
 import SearchableSelect from '../../../shared/components/SearchableSelect'
 import QuickReplyInput from './QuickReplyInput'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { canReplyTo, conversationKey } from './inboxDetailHelpers'
+import { isZaloConversation, isZaloGroup, zaloReplyNotice, createZaloRequestId } from './zaloReply'
 
 function useNarrowInbox() {
   const read = () =>
@@ -73,6 +75,7 @@ const InboxDetailBody = ({
   isReadOnly,
   onBack,
   onSendReply,
+  onRefreshDetail,
   onAddNote,
   onChangeStatus,
   onAssign,
@@ -83,6 +86,19 @@ const InboxDetailBody = ({
   onMockIncoming,
 }) => {
   const [replyText, setReplyText] = useState('')
+  const [zaloError, setZaloError] = useState('')
+  const [zaloNetworkError, setZaloNetworkError] = useState(false)
+  const [confirmation, setConfirmation] = useState(null)
+  const [pendingDelivery, setPendingDelivery] = useState(null)
+  const sendLockRef = useRef(false)
+  const confirmationRef = useRef(null)
+  const requestRef = useRef(null)
+  const replyTextRef = useRef(replyText)
+  const refreshRef = useRef(onRefreshDetail)
+  useLayoutEffect(() => {
+    replyTextRef.current = replyText
+    refreshRef.current = onRefreshDetail
+  })
   const [mockBusy, setMockBusy] = useState(false)
   const [sending, setSending] = useState(false)
   const [noteOpen, setNoteOpen] = useState(false)
@@ -126,9 +142,54 @@ const InboxDetailBody = ({
   const scheduleReqRef = useRef(0)
   const itemId = item?.id ?? null
   const itemKind = item?.kind
+  const isZalo = itemKind === 1 && isZaloConversation(item, detail?.conversation)
+  const deliveryState = detail?.conversation?.replyPolicy?.deliveryState
+  useEffect(() => {
+    if (!isZalo || !['Sending', 'Uncertain'].includes(deliveryState)) return undefined
+    let timer
+    const update = () => {
+      clearInterval(timer)
+      if (document.visibilityState === 'visible') {
+        timer = setInterval(() => { void refreshRef.current?.() }, 10000)
+      }
+    }
+    update()
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [isZalo, deliveryState, itemId])
+
+  useEffect(() => {
+    if (!pendingDelivery) return
+    const messages = detail?.conversation?.messages || []
+    const arrived = messages.some((message) => {
+      const id = message.id || message.externalMessageId
+      return id && !pendingDelivery.ids.has(id) && message.isFromPage && message.text?.trim() === pendingDelivery.text
+    })
+    if (!arrived) return
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      if (requestRef.current?.id === pendingDelivery.requestId) requestRef.current = null
+      if (replyTextRef.current.trim() === pendingDelivery.text) {
+        replyTextRef.current = ''
+        setReplyText('')
+        setZaloError('')
+        if (confirmationRef.current?.text === pendingDelivery.text) {
+          confirmationRef.current = null
+          setConfirmation(null)
+        }
+        toast.success('Tin trước đã tới khách.')
+      }
+      setPendingDelivery(null)
+    })
+    return () => { active = false }
+  }, [detail, pendingDelivery])
   const loadScheduledMessages = useCallback(async () => {
     const req = ++scheduleReqRef.current
-    if (!itemId || itemKind !== 1 || effectiveIsReadOnly) {
+    if (!itemId || itemKind !== 1 || effectiveIsReadOnly || isZalo) {
       setScheduledMessages([])
       return
     }
@@ -140,7 +201,7 @@ const InboxDetailBody = ({
       list = []
     }
     if (req === scheduleReqRef.current && mountedRef.current) setScheduledMessages(list)
-  }, [itemId, itemKind, effectiveIsReadOnly])
+  }, [itemId, itemKind, effectiveIsReadOnly, isZalo])
 
   useEffect(() => {
     let active = true
@@ -220,6 +281,8 @@ const InboxDetailBody = ({
   const isMessage = item.kind === 1
   const conv = isMessage ? detail?.conversation : null
   const thread = !isMessage ? detail?.thread : null
+  const isGroup = isZalo && isZaloGroup(conv)
+  const zaloNotice = isZalo && !loading ? zaloReplyNotice(conv) : null
 
   // N2: chưa có dữ liệu xác nhận (đang tải hoặc lỗi) thì khoá. Xem canReplyTo.
   const canSend = !effectiveIsReadOnly && canReplyTo(item, detail, loading)
@@ -252,12 +315,105 @@ const InboxDetailBody = ({
     }
   }
 
+  const openConfirmation = (snapshot) => {
+    confirmationRef.current = snapshot
+    setConfirmation(snapshot)
+  }
+
+  const sendZalo = async (snapshot) => {
+    if (sendLockRef.current) return
+    sendLockRef.current = true
+    setSending(true)
+    setZaloError('')
+    const confirmAttemptId = snapshot.confirmUncertain ? snapshot.uncertainAttemptId : null
+    const previous = requestRef.current
+    let id
+    try {
+      id = previous?.retryable && previous.text === snapshot.text && previous.confirmAttemptId === confirmAttemptId
+        ? previous.id : createZaloRequestId()
+    } catch {
+      sendLockRef.current = false
+      setSending(false)
+      setZaloError('Không thể chuẩn bị gửi tin. Vui lòng thử lại.')
+      return
+    }
+    requestRef.current = { id, text: snapshot.text, confirmAttemptId, retryable: false }
+    const sentMessageIds = new Set((conv?.messages || []).map((message) => message.id || message.externalMessageId).filter(Boolean))
+    const options = { clientRequestId: id }
+    if (snapshot.fee) options.acknowledgeFee = true
+    if (snapshot.confirmUncertain) {
+      options.confirmUncertain = true
+      options.uncertainAttemptId = snapshot.uncertainAttemptId
+    }
+    try {
+      await onSendReply(snapshot.text, item, options)
+      requestRef.current = null
+      if (mountedRef.current) {
+        if (replyTextRef.current.trim() === snapshot.text) {
+          replyTextRef.current = ''
+          setReplyText('')
+        }
+        setPendingDelivery(null)
+      }
+    } catch (err) {
+      const status = err?.response?.status
+      const code = err?.response?.data?.errorCode
+      const uncertainNetwork = !err?.notSent && (!err?.response || status === 408 || status >= 500)
+      if (uncertainNetwork) requestRef.current.retryable = true
+      else requestRef.current = null
+      let message = err?.notSent ? err.message : (err?.response?.data?.message || 'Không thể gửi tin. Vui lòng thử lại.')
+      if (uncertainNetwork) message = 'Mất kết nối khi gửi, chưa rõ tin đã đi chưa. Bấm gửi lại với cùng nội dung sẽ không tạo tin trùng.'
+      else if (code === 'ZALO_UNCERTAIN_ALREADY_RESOLVED') message = 'Tin trước đã có kết quả. Hãy xem lại hội thoại trước khi gửi tiếp.'
+      else if (code === 'ZALO_SEND_IN_PROGRESS') message = 'Một tin khác đang được gửi, hãy chờ giây lát.'
+      else if (code === 'ZALO_DELIVERY_UNCERTAIN') message = 'Chưa rõ khách đã nhận tin hay chưa. Hãy kiểm tra trên Zalo trước khi gửi lại.'
+      if (!mountedRef.current) {
+        toast.error(withRecipient(message))
+        return
+      }
+      setZaloNetworkError(uncertainNetwork)
+      if (uncertainNetwork || code === 'ZALO_DELIVERY_UNCERTAIN') {
+        setPendingDelivery({ text: snapshot.text, ids: sentMessageIds, requestId: id })
+      }
+      if (code === 'ZALO_FEE_ACKNOWLEDGEMENT_REQUIRED' && !snapshot.fee) {
+        openConfirmation({ ...snapshot, fee: true })
+      } else if ((code !== 'ZALO_DELIVERY_UNCERTAIN' || !err?.zaloRefreshSucceeded)
+          && !(uncertainNetwork && err?.zaloRefreshSucceeded && err.zaloDeliveryState != null)) {
+        setZaloError(message)
+      }
+    } finally {
+      sendLockRef.current = false
+      if (mountedRef.current) setSending(false)
+    }
+  }
+
   const handleSend = async (e) => {
     e.preventDefault()
-    if (!replyText.trim() || sending || effectiveIsReadOnly || !canSend) return
+    const text = replyText.trim()
+    if (!text || sending || sendLockRef.current || confirmationRef.current || effectiveIsReadOnly || !canSend) return
+    if (isZalo) {
+      setZaloError('')
+      if (text.length > 2000) {
+        setZaloError(`Tin nhắn có ${text.length} ký tự. Tối đa 2.000 ký tự.`)
+        return
+      }
+      const policy = conv?.replyPolicy
+      if (policy?.state === 'DeliveryUncertain' && !policy.uncertainAttemptId) {
+        setZaloError('Chưa xác định được tin trước. Hãy tải lại hội thoại và kiểm tra trên Zalo.')
+        return
+      }
+      const snapshot = {
+        text,
+        fee: Boolean(policy?.directFeeWarning),
+        confirmUncertain: policy?.state === 'DeliveryUncertain',
+        uncertainAttemptId: policy?.uncertainAttemptId ?? null,
+      }
+      if (snapshot.fee || snapshot.confirmUncertain) openConfirmation(snapshot)
+      else await sendZalo(snapshot)
+      return
+    }
     setSending(true)
     try {
-      await onSendReply(replyText.trim(), item)
+      await onSendReply(text, item)
       setReplyText('')
     } catch (err) {
       const msg = 'Lỗi gửi phản hồi: ' + (err?.response?.data?.message || err?.message)
@@ -267,7 +423,6 @@ const InboxDetailBody = ({
       setSending(false)
     }
   }
-
 
   const handleOpenScheduleModal = () => {
     if (!canSend || effectiveIsReadOnly || !isMessage) return
@@ -390,6 +545,7 @@ const InboxDetailBody = ({
               <Badge variant={isMessage ? 'primary' : 'default'} size="sm">
                 <><Icon name={isMessage ? 'message' : 'note'} size={12} /> {isMessage ? 'Tin nhắn' : 'Bình luận'}</>
               </Badge>
+              {isGroup && <Badge variant="info" size="sm">Nhóm Zalo</Badge>}
             </div>
             <div style={{ fontSize: '13px', color: 'var(--crm-text-muted)', marginTop: '2px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               <span>Kênh: <strong className="crm-channel-name">{item.channelName || 'Facebook'}</strong></span>
@@ -654,6 +810,7 @@ const InboxDetailBody = ({
                   data-direction={isOutgoing ? 'out' : 'in'}
                   data-testid={`msg-bubble-${m.id || m.externalMessageId}`}
                 >
+                  {isGroup && !isOutgoing && <div className="crm-msg-sender">{m.senderName?.trim() || 'Thành viên nhóm'}</div>}
                   <p style={{ margin: 0 }}>{m.text}</p>
                   <span
                     style={{
@@ -755,7 +912,7 @@ const InboxDetailBody = ({
       </div>
 
       {/* Scheduled Messages List */}
-      {isMessage && scheduledMessages.length > 0 && (
+      {isMessage && !isZalo && scheduledMessages.length > 0 && (
         <ScheduledMessageList
           messages={scheduledMessages}
           onEdit={handleOpenEditSchedule}
@@ -773,7 +930,7 @@ const InboxDetailBody = ({
         ) : (
           <>
             {/* TẠM THỜI (demo): Messenger giả */}
-            {mockMessaging && item?.kind === 1 && canCare && (
+            {mockMessaging && item?.kind === 1 && !isZalo && canCare && (
               <div className="crm-mock-banner" data-testid="mock-messaging-banner">
                 <span className="crm-mock-banner-text">
                   <Icon name="sparkles" size={14} /> Chế độ tin nhắn mẫu: tin gửi không tới Facebook, khách mẫu sẽ tự trả lời sau vài giây.
@@ -800,7 +957,14 @@ const InboxDetailBody = ({
             )}
 
             {/* 24h locked banner when window is confirmed closed */}
-            {isWindowClosed && (
+            {zaloNotice && (
+              <div className="crm-zalo-reply-notice" data-testid="zalo-reply-notice" data-tone={zaloNotice.tone} role={zaloNotice.tone === 'info' ? undefined : 'status'}>
+                {zaloNotice.tone === 'info' ? (
+                  <><strong>{zaloNotice.title}:</strong>{' '}{zaloNotice.title === 'Nhóm Zalo' ? 'mọi thành viên đều thấy tin này' : zaloNotice.text.replace(/^Trả lời được /, '')}</>
+                ) : <><strong>{zaloNotice.title}</strong><p>{zaloNotice.text}</p></>}
+              </div>
+            )}
+            {!isZalo && isWindowClosed && (
               <div
                 style={{
                   padding: '12px 16px',
@@ -819,6 +983,13 @@ const InboxDetailBody = ({
                 <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.5 }}>
                   Đã quá cửa sổ 24 giờ kể từ tin nhắn cuối của khách hàng. Theo chính sách của Meta (Standard Messaging 24-hour RESPONSE window), trang không thể gửi thêm tin nhắn trả lời tự do cho khách.
                 </p>
+              </div>
+            )}
+
+            {zaloError && !(zaloNetworkError && deliveryState != null) && (
+              <div className="crm-zalo-reply-notice crm-zalo-send-error" data-tone="danger" role="alert" data-testid="zalo-send-error">
+                <span>{zaloError}</span>
+                <button type="button" onClick={() => setZaloError('')} aria-label="Đóng thông báo"><Icon name="close" size={16} /></button>
               </div>
             )}
 
@@ -860,7 +1031,9 @@ const InboxDetailBody = ({
             >
               <QuickReplyInput
                 placeholder={
-                  isMessage
+                  isZalo
+                    ? loading ? 'Đang tải thông tin hội thoại...' : !canSend ? 'Chưa thể gửi tin cho khách này' : isGroup ? 'Nhập nội dung gửi vào nhóm Zalo...' : 'Nhập nội dung trả lời khách trên Zalo...'
+                    : isMessage
                     ? isWindowClosed
                       ? 'Cửa sổ 24 giờ đã đóng — không thể gửi tin nhắn'
                       : loading
@@ -871,7 +1044,7 @@ const InboxDetailBody = ({
                       : 'Nhập câu trả lời bình luận Facebook...'
                 }
                 value={replyText}
-                onChange={setReplyText}
+                onChange={(value) => { replyTextRef.current = value; setReplyText(value); if (isZalo) setZaloError('') }}
                 disabled={!canSend || sending}
                 variables={{
                   customerName: conv?.participantName || thread?.authorName || item.displayName,
@@ -896,7 +1069,7 @@ const InboxDetailBody = ({
                     <Icon name="sparkles" size={16} /> {narrow ? null : 'AI gợi ý'}
                   </Button>
                 )}
-                {isMessage && !effectiveIsReadOnly && (
+                {isMessage && !isZalo && !effectiveIsReadOnly && (
                   <Button
                     type="button"
                     variant="secondary"
@@ -928,8 +1101,27 @@ const InboxDetailBody = ({
         )}
       </div>
 
+      {confirmation && (
+        <ConfirmDialog
+          title={confirmation.confirmUncertain ? 'Gửi lại tin cho khách?' : 'Tin này có thể bị tính phí'}
+          variant={confirmation.confirmUncertain ? 'danger' : 'primary'}
+          confirmLabel={confirmation.confirmUncertain ? 'Vẫn gửi' : 'Đồng ý và gửi'}
+          onCancel={() => { confirmationRef.current = null; setConfirmation(null) }}
+          onConfirm={() => {
+            const snapshot = confirmationRef.current
+            if (!snapshot || sendLockRef.current) return
+            confirmationRef.current = null
+            setConfirmation(null)
+            void sendZalo(snapshot)
+          }}
+        >
+          {confirmation.confirmUncertain && <p>Khách có thể nhận tin hai lần. Hãy kiểm tra trên Zalo trước khi gửi lại.</p>}
+          {confirmation.fee && <p>Khách nhắn lần cuối đã hơn 48 giờ nên Zalo có thể tính phí tin này.</p>}
+        </ConfirmDialog>
+      )}
+
       {/* Schedule Message Popover/Modal */}
-      {isMessage && !effectiveIsReadOnly && (
+      {isMessage && !isZalo && !effectiveIsReadOnly && (
         <ScheduleMessagePopover
           isOpen={scheduleModalOpen}
           onClose={() => {

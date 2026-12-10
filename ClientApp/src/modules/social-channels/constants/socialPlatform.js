@@ -5,6 +5,7 @@ export const SOCIAL_PLATFORMS = {
   3: { value: 3, label: 'Instagram' },
   4: { value: 4, label: 'TikTok' },
   5: { value: 5, label: 'Threads' },
+  6: { value: 6, label: 'Zalo OA' },
 }
 
 export const SOCIAL_PLATFORM_OPTIONS = Object.values(SOCIAL_PLATFORMS)

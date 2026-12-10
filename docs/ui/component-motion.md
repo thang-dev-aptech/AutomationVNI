@@ -33,6 +33,7 @@ Trong CRM, khối viết style trực tiếp thì gắn `crm-anim-rise`, `crm-an
 | InboxFilterBar | Khung lọc nhô lên; thẻ đang lọc bật lên |
 | InboxList | Danh sách |
 | InboxDetail | Tin khách vào từ trái, tin trang vào từ phải |
+| Thông báo trả lời Zalo | Thông báo trượt xuống |
 | QuickReplyInput | Menu, mở từ dưới lên |
 | ScheduleMessagePopover | Hộp thoại |
 | ScheduledMessageList | Danh sách |
@@ -84,4 +85,5 @@ Trong CRM, khối viết style trực tiếp thì gắn `crm-anim-rise`, `crm-an
 | PostCalendar, WeekView, ChannelTimelineView, ScheduleListView | Khối khi đổi chế độ xem; bài trong lịch mở như menu |
 | CalendarFilterSidebar | Gập/mở; ngăn kéo trên điện thoại |
 | ChannelGroupTab, ConnectionCard, PlatformCard | Danh sách hoặc thẻ; phần chi tiết gập/mở |
+| ZaloOaConnectionPanel | Danh sách OA hiện so le |
 | AppProviders, AuthBootstrap, GuestRoute, ProtectedRoute | Không có giao diện |

@@ -1,4 +1,6 @@
+using System.Linq.Expressions;
 using Backend.Data;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel.Enums;
@@ -7,9 +9,33 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
 
-public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyStateReader? replyState = null) : IPageConversationReadStore
+public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyStateReader? replyState = null, TimeProvider? timeProvider = null) : IPageConversationReadStore
 {
     private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
+
+    // Một biểu thức SQL dùng chung cho lọc và thống kê; bằng chứng tương lai mới nhất khoá Direct.
+    private Expression<Func<PageConversationModel, bool>> OpenReplyWindow(DateTime now)
+    {
+        var standardCutoff = now.Subtract(StandardReplyWindow);
+        var zaloCutoff = now.Subtract(PageMessageReplyPolicy.ZaloDirectReplyWindow);
+        return conversation =>
+            (!db.SocialChannels.Any(channel => channel.Id == conversation.SocialChannelId
+                    && channel.Platform == SocialPlatform.Zalo)
+                && conversation.LastCustomerMessageAt >= standardCutoff)
+            || db.SocialChannels.Any(channel => channel.Id == conversation.SocialChannelId
+                && channel.Platform == SocialPlatform.Zalo
+                && (conversation.ConversationKind == ZaloConversationKind.GmfGroup
+                    || (conversation.ConversationKind == ZaloConversationKind.Direct
+                        && db.ZaloOaVerifiedInteractions.Any(evidence => !evidence.IsDeleted
+                            && evidence.OaExternalId == channel.ExternalPageId
+                            && evidence.UserExternalId == conversation.ParticipantExternalId
+                            && evidence.ProviderOccurredAt > zaloCutoff
+                            && evidence.ProviderOccurredAt <= now)
+                        && !db.ZaloOaVerifiedInteractions.Any(evidence => !evidence.IsDeleted
+                            && evidence.OaExternalId == channel.ExternalPageId
+                            && evidence.UserExternalId == conversation.ParticipantExternalId
+                            && evidence.ProviderOccurredAt > now))));
+    }
 
     public async Task<PagedResult<PageConversationResponse>> FilterAsync(PageConversationFilterRequest request, CancellationToken ct)
     {
@@ -29,8 +55,8 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         }
         if (request.OpenWindowOnly == true)
         {
-            var cutoff = DateTime.UtcNow.Subtract(StandardReplyWindow);
-            query = query.Where(x => x.LastCustomerMessageAt >= cutoff);
+            var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+            query = query.Where(OpenReplyWindow(now));
         }
         if (!string.IsNullOrWhiteSpace(request.Keyword))
         {
@@ -73,20 +99,21 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
     public async Task<MessageInboxSummaryResponse> SummaryAsync(CancellationToken ct)
     {
         var query = db.PageConversations.AsNoTracking().Where(x => !x.IsDeleted);
-        var cutoff = DateTime.UtcNow.Subtract(StandardReplyWindow);
-        return new MessageInboxSummaryResponse
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        var openQuery = query.Where(OpenReplyWindow(now));
+        return await query.GroupBy(_ => 1).Select(group => new MessageInboxSummaryResponse
         {
-            Total = await query.CountAsync(ct),
-            NewCount = await query.CountAsync(x => x.InboxStatus == MessageInboxStatus.New, ct),
-            InProgress = await query.CountAsync(x => x.InboxStatus == MessageInboxStatus.InProgress, ct),
-            Unread = await query.CountAsync(x => db.PageMessages.Any(m =>
+            Total = group.Count(),
+            NewCount = group.Count(x => x.InboxStatus == MessageInboxStatus.New),
+            InProgress = group.Count(x => x.InboxStatus == MessageInboxStatus.InProgress),
+            Unread = group.Count(x => db.PageMessages.Any(m =>
                 !m.IsDeleted
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
                 && m.SentAt != null
-                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc)), ct),
-            ReplyWindowOpen = await query.CountAsync(x => x.LastCustomerMessageAt >= cutoff, ct)
-        };
+                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc))),
+            ReplyWindowOpen = openQuery.Count()
+        }).FirstOrDefaultAsync(ct) ?? new MessageInboxSummaryResponse();
     }
 
     public async Task<PageConversationResponse?> GetAsync(Guid id, CancellationToken ct)

@@ -18,7 +18,7 @@ export default function PostFromMediaForm() {
   const [pageIds, setPageIds] = useState([])
   const [errorMessage, setErrorMessage] = useState('')
   const pagesQuery = useWritableMediaFolderPages()
-  const pages = pagesQuery.data ?? []
+  const pages = (pagesQuery.data ?? []).filter((page) => Number(page.platform) !== 6)
   const createMutation = useCreatePostFromMedia()
   const captionMutation = useGenerateCaption()
 

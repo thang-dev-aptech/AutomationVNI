@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import PageHeader from '@/shared/components/PageHeader'
 import LoadingState from '@/shared/components/LoadingState'
@@ -12,6 +12,9 @@ import ConnectionCard from '../components/ConnectionCard'
 import SocialChannelTable from '../components/SocialChannelTable'
 import SocialChannelFormModal from '../components/SocialChannelFormModal'
 import ChannelGroupTab from '../components/ChannelGroupTab'
+import ZaloOaConnectionPanel from '../components/ZaloOaConnectionPanel'
+import { useZaloOaStatus, useZaloOaConnect, useZaloOaDisconnect } from '../hooks/useZaloOa'
+import { zaloOaApi } from '../services/zaloOaApi'
 import { PROVIDER_CATALOG } from '../constants/socialPlatform'
 import {
   useCreateSocialChannel,
@@ -28,9 +31,54 @@ import { sortChannelsVniFirst } from '@/shared/utils/channelSort'
 import './PlatformsPage.css'
 
 export default function PlatformsPage() {
+  const permissions = usePermissions()
+  const isAdmin = permissions.hasRole(['Admin'])
+  if (isAdmin) return <AdminPlatformsPage permissions={permissions} />
+  return <PlatformsPageContent permissions={permissions} />
+}
+
+function AdminPlatformsPage({ permissions }) {
+  const status = useZaloOaStatus(true)
+  const connect = useZaloOaConnect()
+  const disconnect = useZaloOaDisconnect()
+  const busyRef = useRef(false)
+  const handleConnect = async (id = null) => {
+    if (busyRef.current || status.data?.available !== true) return
+    busyRef.current = true
+    try {
+      const result = await connect.mutateAsync(id)
+      let valid = false
+      try { valid = result?.available === true && new URL(result.url).protocol === 'https:' } catch { /* URL không hợp lệ */ }
+      if (!valid) {
+        toast.error('Không thể kết nối Zalo OA. Vui lòng thử lại.')
+        return
+      }
+      zaloOaApi.redirect(result.url)
+    } catch {
+      toast.error('Không thể kết nối Zalo OA. Vui lòng thử lại.')
+    } finally {
+      busyRef.current = false
+    }
+  }
+  const handleDisconnect = async (oa) => {
+    if (busyRef.current || !confirmAction(`Ngắt kết nối "${oa.name || 'Zalo OA'}"? Bạn sẽ không nhận và không gửi được tin cho tới khi kết nối lại.`)) return
+    busyRef.current = true
+    try {
+      await disconnect.mutateAsync(oa.socialChannelId)
+      toast.success('Đã ngắt kết nối Zalo OA')
+    } catch {
+      toast.error('Không thể ngắt kết nối Zalo OA. Vui lòng thử lại.')
+    } finally {
+      busyRef.current = false
+    }
+  }
+  return <PlatformsPageContent permissions={permissions} zalo={{ status, handleConnect, handleDisconnect, busy: connect.isPending || disconnect.isPending }} />
+}
+
+function PlatformsPageContent({ permissions, zalo }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { canManageChannels } = usePermissions()
+  const { canManageChannels } = permissions
   const [activeTab, setActiveTab] = useState('channels')
   const [keyword, setKeyword] = useState('')
   const [expandedIds, setExpandedIds] = useState(() => new Set())
@@ -66,14 +114,14 @@ export default function PlatformsPage() {
   const orphanChannels = useMemo(() => {
     const kw = keyword.trim().toLowerCase()
     return sortChannelsVniFirst(allChannels.filter((ch) => {
-      if (ch.socialConnectionId) return false
+      if (ch.socialConnectionId || zalo?.status.data?.items?.some((oa) => oa.socialChannelId === ch.id)) return false
       if (!kw) return true
       return (
         ch.pageName?.toLowerCase().includes(kw) ||
         ch.externalPageId?.toLowerCase().includes(kw)
       )
     }))
-  }, [allChannels, keyword])
+  }, [allChannels, keyword, zalo?.status.data])
 
   const filteredConnections = useMemo(() => {
     const kw = keyword.trim().toLowerCase()
@@ -164,6 +212,20 @@ export default function PlatformsPage() {
 
     navigate('/platforms', { replace: true })
   }, [searchParams, navigate, refetchConnections, refetchChannels])
+
+  const refetchZalo = zalo?.status.refetch
+  useEffect(() => {
+    const status = searchParams.get('zaloOa')
+    if (!status) return
+    if (status === 'connected') {
+      toast.success('Đã kết nối Zalo OA')
+      if (refetchZalo) void refetchZalo()
+      void refetchChannels()
+    } else if (status === 'failed') {
+      toast.error('Kết nối Zalo OA thất bại')
+    }
+    navigate('/platforms', { replace: true })
+  }, [searchParams, navigate, refetchZalo, refetchChannels])
 
   useEffect(() => {
     if (connections.length === 0) return
@@ -262,6 +324,7 @@ export default function PlatformsPage() {
   }
 
   const handleProviderAction = (provider) => {
+    if (provider.id === 'zalo' && (!zalo || zalo.status.data?.available !== true)) return
     if (provider.connectAction === 'meta') {
       handleConnectMeta()
       return
@@ -272,6 +335,11 @@ export default function PlatformsPage() {
     }
     if (provider.connectAction === 'tiktok') {
       handleConnectTikTok()
+      return
+    }
+    if (provider.connectAction === 'zalo' && zalo) {
+      setConnectMenuOpen(false)
+      void zalo.handleConnect(null)
       return
     }
     if (provider.connectAction === 'manual') {
@@ -334,19 +402,24 @@ export default function PlatformsPage() {
                 </button>
                 {connectMenuOpen && (
                   <ul className="connect-menu-list">
-                    {PROVIDER_CATALOG.map((p) => (
-                      <li key={p.id}>
+                    {PROVIDER_CATALOG.map((entry) => {
+                      const p = entry.id !== 'zalo' ? entry : !zalo
+                        ? { ...entry, supported: false, description: 'Chỉ Admin kết nối được' }
+                        : zalo.status.data?.available !== true
+                          ? { ...entry, supported: false, description: 'Máy chủ chưa bật Zalo OA' }
+                          : { ...entry, connectAction: 'zalo', description: 'Kết nối Zalo OA' }
+                      return <li key={p.id}>
                         <button
                           type="button"
                           className="connect-menu-item"
-                          disabled={!p.supported}
+                          disabled={!p.supported || (p.connectAction === 'zalo' && zalo?.busy)}
                           onClick={() => handleProviderAction(p)}
                         >
                           <strong>{p.label}</strong>
                           <span>{p.description}</span>
                         </button>
                       </li>
-                    ))}
+                    })}
                   </ul>
                 )}
               </div>
@@ -394,6 +467,8 @@ export default function PlatformsPage() {
               />
             </div>
           </div>
+
+          {zalo && <ZaloOaConnectionPanel status={zalo.status} onRetry={zalo.status.refetch} onConnect={zalo.handleConnect} onDisconnect={zalo.handleDisconnect} busy={zalo.busy} />}
 
           {isLoading && <LoadingState />}
           {isError && <ErrorState message={getErrorMessage(error)} onRetry={refetchAll} />}

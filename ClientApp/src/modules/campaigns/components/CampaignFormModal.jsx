@@ -199,7 +199,7 @@ export default function CampaignFormModal({
         <div className="form-group" style={{ marginBottom: 0 }}>
           <label>Kênh</label>
           <ChannelMultiSelect
-            channels={channels}
+            channels={channels.filter((channel) => Number(channel.platform) !== 6)}
             value={form.channelIds}
             onChange={(ids) => setField('channelIds', ids)}
             disabled={isSubmitting}

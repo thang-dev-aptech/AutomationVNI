@@ -8,6 +8,7 @@ import InboxChannelBubbles from './components/InboxChannelBubbles'
 import InboxList from './components/InboxList'
 import InboxDetail from './components/InboxDetail'
 import { canReplyTo, conversationKey } from './components/inboxDetailHelpers'
+import { isZaloConversation } from './components/zaloReply'
 import CustomerPanel from './components/CustomerPanel'
 import {
   getInitialCustomerPanelOpen,
@@ -66,6 +67,7 @@ export const InboxFeature = () => {
   const activeKeyRef = useRef(activeKey)
   const activeDetailRef = useRef({ detail, loading: loadingDetail })
   const detailReqRef = useRef(0)
+  const normalDetailReqRef = useRef(null)
   useLayoutEffect(() => {
     activeKeyRef.current = activeKey
     activeDetailRef.current = { detail, loading: loadingDetail }
@@ -554,27 +556,46 @@ export const InboxFeature = () => {
 
   // 5. Tải chi tiết: mỗi lần đổi khoá tải một lần. Kết quả chỉ được nhận khi khoá vẫn đang chọn
   // và đây là lượt tải mới nhất.
-  const loadDetail = useCallback(async (target) => {
+  const loadDetail = useCallback(async (target, { silent = false } = {}) => {
     const key = conversationKey(target)
-    if (!key || key !== activeKeyRef.current) return
+    if (!key || key !== activeKeyRef.current) return false
     const reqId = ++detailReqRef.current
-    setDetailState((prev) => ({ key, data: prev.key === key ? prev.data : null, loading: true }))
+    if (!silent) {
+      normalDetailReqRef.current = { key, reqId }
+      setDetailState((prev) => ({ key, data: prev.key === key ? prev.data : null, loading: true }))
+    }
     let data = null
+    let succeeded = false
     try {
       data = target.kind === 1 ? await inboxApi.getMessage(target.id) : await inboxApi.getComment(target.id)
+      succeeded = true
     } catch {
-      data = null
+      // Silent refresh retains the last verified detail.
     }
-    if (!isMountedRef.current || reqId !== detailReqRef.current || key !== activeKeyRef.current) return
-    setDetailState({ key, data, loading: false })
+    if (!isMountedRef.current || key !== activeKeyRef.current) return false
+    const latest = reqId === detailReqRef.current
+    const normalSettled = !silent && normalDetailReqRef.current?.reqId === reqId
+    if (normalSettled) normalDetailReqRef.current = null
+    if (latest || normalSettled) {
+      setDetailState((prev) => {
+        if (prev.key !== key) return prev
+        return {
+          key,
+          data: latest && (succeeded || !silent) ? data : prev.data,
+          loading: normalSettled ? false : prev.loading,
+        }
+      })
+    }
+    return latest && succeeded ? data : false
   }, [])
 
   const selectedId = selectedItem?.id
   const selectedKind = selectedItem?.kind
   useEffect(() => {
-    if (selectedId) {
-      loadDetail({ id: selectedId, kind: selectedKind })
+    async function loadSelected() {
+      if (selectedId) await loadDetail({ id: selectedId, kind: selectedKind })
     }
+    void loadSelected()
   }, [selectedId, selectedKind, loadDetail])
 
   // Handlers
@@ -710,21 +731,42 @@ export const InboxFeature = () => {
     await refreshListInBackground()
   }
 
-  const handleSendReply = async (text, target) => {
-    assertActive(target)
+  const handleSendReply = async (text, target, options) => {
+    try {
+      assertActive(target)
+    } catch (err) {
+      err.notSent = true
+      throw err
+    }
     const { detail: currentDetail, loading } = activeDetailRef.current
     if (isReadOnly || !canReplyTo(target, currentDetail, loading)) {
-      throw new Error('Hội thoại chưa xác nhận được quyền trả lời')
+      const err = new Error('Hội thoại chưa xác nhận được quyền trả lời')
+      err.notSent = true
+      throw err
     }
-    if (target.kind === 1) {
-      await inboxApi.sendMessage(target.id, text)
-    } else {
-      await inboxApi.replyComment(target.id, text)
+    const isZalo = target.kind === 1 && isZaloConversation(target, currentDetail?.conversation)
+    try {
+      if (target.kind === 1) {
+        if (isZalo) await inboxApi.sendMessage(target.id, text, options)
+        else await inboxApi.sendMessage(target.id, text)
+      } else {
+        await inboxApi.replyComment(target.id, text)
+      }
+    } catch (err) {
+      if (isZalo) {
+        const refreshed = await loadDetail(target, { silent: true })
+        await refreshListInBackground()
+        if (err && typeof err === 'object') {
+          err.zaloRefreshSucceeded = Boolean(refreshed)
+          if (refreshed) err.zaloDeliveryState = refreshed.conversation?.replyPolicy?.deliveryState ?? null
+        }
+      }
+      throw err
     }
     readTimestampsRef.current.set(conversationKey(target), activityMs(target))
-    await loadDetail(target)
+    await loadDetail(target, { silent: isZalo })
     await refreshListInBackground()
-    if (mockMessaging && target.kind === 1) refreshAfterMockReply(target)
+    if (!isZalo && mockMessaging && target.kind === 1) refreshAfterMockReply(target)
   }
 
   const handleAddNote = async (note, target) => {
@@ -845,6 +887,7 @@ export const InboxFeature = () => {
         isReadOnly={isReadOnly}
         onBack={handleBackToList}
         onSendReply={handleSendReply}
+        onRefreshDetail={() => loadDetail(selectedItem, { silent: true })}
         onAddNote={handleAddNote}
         onChangeStatus={handleChangeStatus}
         onAssign={handleAssign}

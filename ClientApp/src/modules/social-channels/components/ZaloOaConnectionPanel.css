@@ -1,0 +1,7 @@
+.zalo-oa-panel { margin-bottom: 28px; }
+.zalo-oa-panel p { color: var(--color-text-muted); }
+.zalo-oa-list { display: flex; flex-direction: column; gap: 10px; padding: 0; margin: 0 0 16px; list-style: none; }
+.zalo-oa-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.zalo-oa-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.zalo-oa-info span { color: var(--color-text-muted); font-size: 0.875rem; }
+.zalo-oa-actions { display: flex; flex-wrap: wrap; gap: 8px; }
