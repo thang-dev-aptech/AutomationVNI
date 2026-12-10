@@ -26,8 +26,49 @@
   transition: width var(--crm-transition-base, 0.25s ease), transform var(--crm-transition-base);
 }
 
+/*
+ * Sóng xanh dâng từ dưới lên trên nền sidebar. Hai lớp lệch nhịp, trôi ngang ngược chiều nên mặt sóng
+ * không lặp đều. Mỗi vòng dịch đúng một ô nền nên nối liền không giật; chỉ animate transform.
+ * Tổng độ phủ của hai lớp giữ chữ #C9D8EA trên nền sidebar vẫn đạt tương phản 4.5:1.
+ */
+.crm-sidebar {
+  overflow: clip;
+}
+
+.crm-sidebar::before,
+.crm-sidebar::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
 .crm-sidebar::before {
-  content: none;
+  --crm-wave-x: -120px;
+  --crm-wave-y: -220px;
+  inset: 0 -120px -220px 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='220'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop stop-color='%232867AC' stop-opacity='.4'/%3E%3Cstop offset='1' stop-color='%232867AC' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cpath fill='url(%23g)' d='M0 24C20 10 40 10 60 24S100 38 120 24V200H0Z'/%3E%3C/svg%3E") 0 0 / 120px 220px;
+}
+
+.crm-sidebar::after {
+  --crm-wave-x: 160px;
+  --crm-wave-y: -300px;
+  inset: 0 0 -300px -160px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='300'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop stop-color='%232867AC' stop-opacity='.3'/%3E%3Cstop offset='1' stop-color='%232867AC' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cpath fill='url(%23g)' d='M0 130C27 148 53 148 80 130S133 112 160 130V290H0Z'/%3E%3C/svg%3E") 0 0 / 160px 300px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .crm-sidebar::before {
+    animation: crm-sidebar-wave 7s linear infinite;
+  }
+
+  .crm-sidebar::after {
+    animation: crm-sidebar-wave 12s linear infinite;
+  }
+}
+
+@keyframes crm-sidebar-wave {
+  to { transform: translate3d(var(--crm-wave-x), var(--crm-wave-y), 0); }
 }
 
 /* Collapsed sidebar (desktop) */
