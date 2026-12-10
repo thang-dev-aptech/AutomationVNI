@@ -47,6 +47,38 @@ public sealed class SqliteToPostgresCopierTests
     }
 
     [Fact]
+    public async Task RefusesUnexpectedPostgresOnlyTableWhenSqliteSourceIsMissingIt()
+    {
+        using var source = new SourceFile();
+        await source.CreateAsync("");
+        await using var target = await PostgresTestDatabase.CreateAsync(empty: true);
+        await using var postgres = new NpgsqlConnection(target.ConnectionString);
+        await postgres.OpenAsync();
+        await MarkBaselineAsync(target, postgres);
+        await ExecuteAsync(postgres, "CREATE TABLE \"Posts\" (\"Id\" integer PRIMARY KEY)");
+
+        var error = await Assert.ThrowsAsync<MigrationException>(() => source.CopyAsync(target));
+        Assert.Contains("Posts", error.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(source.Report));
+    }
+
+    [Fact]
+    public async Task AllowsOnlyTheExplicitZaloOAuthPostgresOnlyTables()
+    {
+        using var source = new SourceFile();
+        await source.CreateAsync("");
+        await using var target = await PostgresTestDatabase.CreateAsync(empty: true);
+        await using var postgres = new NpgsqlConnection(target.ConnectionString);
+        await postgres.OpenAsync();
+        await MarkBaselineAsync(target, postgres);
+        await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaOAuthStates\" (\"Id\" uuid PRIMARY KEY)");
+        await ExecuteAsync(postgres, "CREATE TABLE \"ZaloOaTokens\" (\"Id\" uuid PRIMARY KEY)");
+
+        Assert.Equal(0, await source.CopyAsync(target));
+        Assert.True(File.Exists(source.Report));
+    }
+
+    [Fact]
     public async Task CopiesSharedColumnsWithForeignKeysDefaultsAndIdentitySequence()
     {
         using var source = new SourceFile();

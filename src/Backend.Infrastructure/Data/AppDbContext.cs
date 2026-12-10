@@ -22,6 +22,7 @@ using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialComment;
 using Backend.Modules.ShortLink;
 using Backend.Modules.SocialConnection;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Shared.Querying;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -123,6 +124,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ShortLinkModel> ShortLinks => Set<ShortLinkModel>();
     public DbSet<Backend.Modules.Notification.AppNotificationModel> AppNotifications
         => Set<Backend.Modules.Notification.AppNotificationModel>();
+    public DbSet<ZaloOaOAuthStateModel> ZaloOaOAuthStates => Set<ZaloOaOAuthStateModel>();
+    public DbSet<ZaloOaTokenModel> ZaloOaTokens => Set<ZaloOaTokenModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -206,6 +209,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.Platform);
             e.HasIndex(x => x.ChannelType);
             e.HasIndex(x => x.SocialConnectionId);
+            e.HasIndex(x => new { x.Platform, x.ExternalPageId }).IsUnique()
+                .HasFilter("\"Platform\" = 6 AND \"IsDeleted\" = false")
+                .HasDatabaseName("IX_SocialChannels_ActiveZaloOaId");
             e.HasIndex(x => x.IsActive);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.PageName).HasMaxLength(300);
@@ -249,6 +255,26 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.DisplayName).HasMaxLength(300);
             e.Property(x => x.AvatarUrl).HasMaxLength(1000);
             e.Property(x => x.Scopes).HasColumnType("text");
+        });
+
+        modelBuilder.Entity<ZaloOaOAuthStateModel>(e =>
+        {
+            e.ToTable("ZaloOaOAuthStates");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.StateHash).IsUnique();
+            e.HasIndex(x => x.ExpiresAt);
+            e.Property(x => x.StateHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.BrowserBindingHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.EncryptedCodeVerifier).HasColumnType("text").IsRequired();
+        });
+        modelBuilder.Entity<ZaloOaTokenModel>(e =>
+        {
+            e.ToTable("ZaloOaTokens");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.SocialChannelId).IsUnique();
+            e.HasIndex(x => new { x.NeedsReconnect, x.AccessTokenExpiresAt, x.NextRefreshAttemptAt });
+            e.Property(x => x.EncryptedAccessToken).HasColumnType("text").IsRequired();
+            e.Property(x => x.EncryptedRefreshToken).HasColumnType("text").IsRequired();
         });
 
         modelBuilder.Entity<PageContextModel>(e =>

@@ -12,6 +12,9 @@ public class SocialConnectionRepository(
     SocialChannelRepository socialChannelRepository)
     : StoredEntityRepository<SocialConnectionModel, ISocialConnectionStore>(store, userContext)
 {
+    public Task<bool> HasZaloChannelAsync(Guid connectionId, CancellationToken ct = default)
+        => socialChannelRepository.HasZaloChannelForConnectionAsync(connectionId, ct);
+
     public async Task<SocialConnectionModel> UpsertFromMetaAsync(
         string externalUserId,
         string displayName,
@@ -126,6 +129,7 @@ public class SocialConnectionRepository(
 
     public async Task<bool> SoftDisconnectAsync(Guid id, CancellationToken ct = default)
     {
+        if (await socialChannelRepository.HasZaloChannelForConnectionAsync(id, ct)) return false;
         var entity = await GetByIdAsync(id, ct);
         if (entity is null) return false;
 

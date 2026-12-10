@@ -31,6 +31,7 @@ public class SocialConnectionController(SocialConnectionRepository repository) :
     [Authorize(Roles = "Admin,ContentManager")]
     public async Task<IActionResult> Disconnect(Guid id, CancellationToken ct)
     {
+        if (await repository.HasZaloChannelAsync(id, ct)) return Forbid();
         var ok = await repository.SoftDisconnectAsync(id, ct);
         if (!ok)
             return NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy kết nối"));
