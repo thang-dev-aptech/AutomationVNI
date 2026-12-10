@@ -17,44 +17,6 @@ import {
 } from './inboxHelpers'
 import './InboxFeature.css'
 
-const DEFAULT_INITIAL_ITEM = {
-  id: 'c1',
-  kind: 1, // Message
-  socialChannelId: '00000000-0000-0000-0000-000000000001',
-  channelName: 'VNI Fanpage Tuyển sinh',
-  displayName: 'Nguyễn Văn An',
-  snippet: 'Chào shop, em muốn hỏi thông tin khóa học kế toán thực hành...',
-  lastCustomerActivityAt: '2026-10-07T03:15:00Z',
-  status: 1, // Mới
-  assignedUserId: null,
-  assignedTo: null,
-  unreadCount: 1,
-  canReply: false,
-  tags: [],
-}
-
-const DEFAULT_INITIAL_DETAIL = {
-  kind: 1,
-  conversation: {
-    id: 'c1',
-    participantName: 'Nguyễn Văn An',
-    channelName: 'VNI Fanpage Tuyển sinh',
-    canReply: false,
-    isReplyWindowOpen: false,
-    inboxStatus: 1,
-    messages: [
-      {
-        id: 'm1',
-        text: 'Chào shop, em muốn hỏi thông tin khóa học kế toán thực hành...',
-        isFromPage: false,
-        sentAt: '2026-10-07T03:15:00Z',
-      },
-    ],
-  },
-  tags: [],
-  replyEndpoint: '/api/PageMessage/c1/send',
-}
-
 /**
  * Mốc hoạt động khách của item (ms, theo đồng hồ server); không có/không hợp lệ → 0. Dấu "đã đọc" chỉ so
  * với mốc này, không dùng giờ trình duyệt: đồng hồ client chạy trước không được che tin khách mới hơn.
@@ -85,16 +47,13 @@ export const InboxFeature = () => {
   const searchParamsRef = useRef(searchParams)
 
   // State
-  const [items, setItems] = useState([DEFAULT_INITIAL_ITEM])
-  const [selectedItem, setSelectedItem] = useState(DEFAULT_INITIAL_ITEM)
+  const [items, setItems] = useState([])
+  const [selectedItem, setSelectedItem] = useState(null)
   // Hồ sơ và chi tiết luôn đi kèm khoá kind:id đã tải; lệch khoá đang chọn thì coi như chưa có.
   const [customerProfile, setCustomerProfile] = useState({ key: null, data: null })
-  const [detailState, setDetailState] = useState({
-    key: conversationKey(DEFAULT_INITIAL_ITEM),
-    data: DEFAULT_INITIAL_DETAIL,
-    loading: false,
-  })
-  const [loadingList, setLoadingList] = useState(false)
+  const [detailState, setDetailState] = useState({ key: null, data: null, loading: false })
+  // Bắt đầu ở trạng thái đang tải để lần vẽ đầu không báo nhầm hộp thư trống.
+  const [loadingList, setLoadingList] = useState(true)
   const [error, setError] = useState(null)
 
   const activeKey = conversationKey(selectedItem)
@@ -611,7 +570,7 @@ export const InboxFeature = () => {
   const selectedId = selectedItem?.id
   const selectedKind = selectedItem?.kind
   useEffect(() => {
-    if (selectedId && selectedId !== DEFAULT_INITIAL_ITEM.id) {
+    if (selectedId) {
       loadDetail({ id: selectedId, kind: selectedKind })
     }
   }, [selectedId, selectedKind, loadDetail])

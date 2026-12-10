@@ -7,6 +7,7 @@ import InboxPage from '../modules/inbox/InboxPage'
 import CustomersPage from '../modules/customers/CustomersPage'
 import SettingsPage from '../modules/settings/SettingsPage'
 import { customerApi } from '../features/customers/api/customerApi'
+import { inboxApi } from '../features/inbox/api/inboxApi'
 
 const fixtureCustomer = {
   id: 'cust-1',
@@ -14,6 +15,26 @@ const fixtureCustomer = {
   phoneE164: '+84901234567',
   identityCount: 1,
   createdAt: '2026-10-06T10:00:00Z',
+}
+
+// Hộp thư không còn hội thoại mẫu viết cứng: test tự cấp một hội thoại như server trả về.
+const mockInboxConversation = () => {
+  const conversation = {
+    id: 'conv-1', kind: 1, displayName: 'Trần Thị Bích', snippet: 'Em muốn hỏi học phí', channelName: 'VNI',
+    lastCustomerActivityAt: '2026-10-07T03:15:00Z', status: 1, unreadCount: 0, canReply: true, tags: [],
+  }
+  vi.spyOn(inboxApi, 'getSources').mockResolvedValue([])
+  vi.spyOn(inboxApi, 'getChannelActivity').mockResolvedValue([])
+  vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [conversation], total: 1 })
+  vi.spyOn(inboxApi, 'getMessage').mockResolvedValue({
+    kind: 1,
+    conversation: {
+      id: conversation.id, participantName: conversation.displayName, channelName: 'VNI',
+      canReply: true, isReplyWindowOpen: true, messages: [],
+    },
+    tags: [],
+  })
+  vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue(null)
 }
 
 describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () => {
@@ -40,17 +61,18 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       })
     })
 
-    it('hides reply, notes and care action buttons in Inbox for Viewer', () => {
+    it('hides reply, notes and care action buttons in Inbox for Viewer', async () => {
+      mockInboxConversation()
       render(
         <MemoryRouter>
           <InboxPage />
         </MemoryRouter>,
       )
 
+      expect(await screen.findByTestId('viewer-readonly-notice')).toBeInTheDocument()
       expect(screen.queryByTestId('reply-form')).not.toBeInTheDocument()
       expect(screen.queryByTestId('btn-send-reply')).not.toBeInTheDocument()
       expect(screen.queryByTestId('btn-add-note')).not.toBeInTheDocument()
-      expect(screen.getByTestId('viewer-readonly-notice')).toBeInTheDocument()
     })
 
     it('hides all create, merge, import, export, delete buttons in Customers for Viewer', async () => {
@@ -96,14 +118,15 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       })
     })
 
-    it('shows reply and note buttons in Inbox for Reviewer', () => {
+    it('shows reply and note buttons in Inbox for Reviewer', async () => {
+      mockInboxConversation()
       render(
         <MemoryRouter>
           <InboxPage />
         </MemoryRouter>,
       )
 
-      expect(screen.getByTestId('reply-form')).toBeInTheDocument()
+      expect(await screen.findByTestId('reply-form')).toBeInTheDocument()
       expect(screen.getByTestId('btn-send-reply')).toBeInTheDocument()
       expect(screen.getByTestId('btn-add-note')).toBeInTheDocument()
       expect(screen.queryByTestId('viewer-readonly-notice')).not.toBeInTheDocument()
