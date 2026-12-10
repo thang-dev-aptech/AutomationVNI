@@ -4,6 +4,7 @@ import Icon from '../../../shared/components/Icon'
 import PlatformLogo from './PlatformLogo'
 import { inboxApi } from '../api/inboxApi'
 import { PLATFORM_LABELS, platformKeyFromEnum } from './platformLogoData'
+import { useNarrowInbox } from '../inboxHelpers'
 
 const OPEN_DELAY = 160
 const CLOSE_DELAY = 180
@@ -148,8 +149,8 @@ export default function InboxChannelBubbles({
   const lastInputRef = useRef('keyboard')
   const restoringFocusRef = useRef(false)
   const cardId = `crm-channel-preview-${useId().replaceAll(':', '')}`
-  const [canScrollLeft, setCanScrollLeft] = useState(false)
-  const [canScrollRight, setCanScrollRight] = useState(false)
+  // Màn rộng: cột dọc dưới thanh nền tảng. Màn hẹp: hàng ngang như thanh nền tảng.
+  const vertical = !useNarrowInbox()
   const [activeChannelId, setActiveChannelId] = useState(null)
   const [isOpen, setIsOpen] = useState(false)
   const [preview, setPreview] = useState({ status: 'idle', items: [] })
@@ -162,22 +163,6 @@ export default function InboxChannelBubbles({
   useLayoutEffect(() => { channelsRef.current = channels }, [channels])
   useLayoutEffect(() => { sourceRef.current = source }, [source])
   useLayoutEffect(() => { previewRef.current = preview }, [preview])
-
-  const updateScrollButtons = useCallback((row) => {
-    setCanScrollLeft(row.scrollLeft > 1)
-    setCanScrollRight(row.scrollWidth - row.clientWidth - row.scrollLeft > 1)
-  }, [])
-
-  useEffect(() => {
-    const row = rowRef.current
-    if (!row) return undefined
-    const update = () => updateScrollButtons(row)
-    update()
-    if (typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(update)
-    observer.observe(row)
-    return () => observer.disconnect()
-  }, [channelCount, updateScrollButtons])
 
   const closeCard = useCallback((restoreFocus = false) => {
     clearTimeout(closeTimerRef.current)
@@ -343,7 +328,11 @@ export default function InboxChannelBubbles({
     let left = Math.max(padding, Math.min(rect.left, viewportWidth - width - padding))
     let top
 
-    if (height <= below) {
+    if (vertical && viewportWidth - rect.right - gap - padding >= width) {
+      // Cột dọc: mở sang phải để không che các trang bên dưới.
+      placement = 'right'
+      left = rect.right + gap
+    } else if (height <= below) {
       top = rect.bottom + gap
     } else if (height <= above) {
       placement = 'above'
@@ -377,12 +366,7 @@ export default function InboxChannelBubbles({
       arrowX: Math.max(12, Math.min(width - 20, rect.left + rect.width / 2 - left - 5)),
       arrowY: Math.max(12, Math.min(height - 20, rect.top + rect.height / 2 - top - 5)),
     })
-  }, [activeChannelId, isOpen, preview.status, preview.items, scrollVersion])
-
-  const scroll = (direction) => {
-    const row = rowRef.current
-    row?.scrollBy({ left: direction * row.clientWidth })
-  }
+  }, [activeChannelId, isOpen, preview.status, preview.items, scrollVersion, vertical])
 
   const openByKeyboard = (channel) => {
     if (lastInputRef.current === 'keyboard' && !restoringFocusRef.current) scheduleOpen(channel, 0)
@@ -403,22 +387,11 @@ export default function InboxChannelBubbles({
 
   return (
     <div className="crm-channel-bubbles" data-testid="inbox-channel-bubbles">
-      <button
-        type="button"
-        className="crm-channel-bubbles__arrow"
-        aria-label="Cuộn kênh sang trái"
-        aria-disabled={!canScrollLeft}
-        tabIndex={canScrollLeft ? 0 : -1}
-        onClick={() => { if (canScrollLeft) scroll(-1) }}
-      >
-        <Icon name="chevron-left" size={16} />
-      </button>
       <div
         className="crm-channel-bubbles__row"
         role="group"
         aria-label="Lọc hộp thư theo kênh"
         ref={rowRef}
-        onScroll={(event) => updateScrollButtons(event.currentTarget)}
       >
         {channels.map((channel) => {
           const { socialChannelId, name, avatarUrl, platform: channelPlatform, unreadConversations } = channel
@@ -479,16 +452,6 @@ export default function InboxChannelBubbles({
           )
         })}
       </div>
-      <button
-        type="button"
-        className="crm-channel-bubbles__arrow"
-        aria-label="Cuộn kênh sang phải"
-        aria-disabled={!canScrollRight}
-        tabIndex={canScrollRight ? 0 : -1}
-        onClick={() => { if (canScrollRight) scroll(1) }}
-      >
-        <Icon name="chevron-right" size={16} />
-      </button>
       {isOpen && activeChannel && createPortal(
         <section
           ref={cardRef}

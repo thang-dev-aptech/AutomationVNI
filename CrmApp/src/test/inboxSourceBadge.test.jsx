@@ -16,6 +16,7 @@ describe('Badge nguồn trên avatar danh sách hội thoại', () => {
     expect(resolveInboxSource({ kind: 2, platform: 1 })).toBe('facebook')
     expect(resolveInboxSource({ kind: 1, platform: 3 })).toBe('instagram')
     expect(resolveInboxSource({ kind: 2, platform: 3 })).toBe('instagram')
+    expect(resolveInboxSource({ kind: 1, platform: 6 })).toBe('zalo')
     // Dữ liệu cũ chưa có platform: suy theo loại.
     expect(resolveInboxSource({ kind: 1 })).toBe('messenger')
     expect(resolveInboxSource({ kind: 2 })).toBe('facebook')

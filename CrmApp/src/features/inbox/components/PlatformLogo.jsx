@@ -20,7 +20,8 @@ const LOGO_SRC = {
 
 /**
  * Logo nền tảng dùng chung cho SourceBadge (inbox/cơ hội), rail lọc nền tảng và Kênh liên lạc.
- * `name`: messenger | facebook | instagram | linkedin | tiktok | threads | generic.
+ * `name`: messenger | facebook | instagram | linkedin | tiktok | threads | zalo | generic.
+ * Zalo OA dùng chữ "OA" thay cho logo hãng.
  * Nền tảng có logo chính thức hiển thị file gốc của hãng; 'generic' là biểu tượng quả địa cầu trung tính.
  */
 export function PlatformLogo({ name = 'generic' }) {
@@ -36,6 +37,14 @@ export function PlatformLogo({ name = 'generic' }) {
         data-testid={`platform-logo-${key}`}
         style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
       />
+    )
+  }
+  if (key === 'zalo') {
+    return (
+      <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true" data-testid="platform-logo-zalo">
+        <circle cx="12" cy="12" r="12" fill="#0068FF" />
+        <text x="12" y="16.4" textAnchor="middle" fontSize="12" fontWeight="800" letterSpacing="-0.4" fill="#fff">OA</text>
+      </svg>
     )
   }
   return (

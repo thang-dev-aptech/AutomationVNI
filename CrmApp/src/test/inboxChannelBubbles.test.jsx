@@ -59,24 +59,22 @@ describe('InboxChannelBubbles', () => {
     expect(within(first).getByText('Ư')).toBeInTheDocument()
   })
 
-  it('cuộn một hàng ngang có scroll snap và nút cuộn desktop', () => {
-    render(<InboxChannelBubbles channels={[facebook, instagram]} onSelectChannel={vi.fn()} />)
-    const row = screen.getByRole('group', { name: 'Lọc hộp thư theo kênh' })
+  it('màn rộng xếp dọc và tự cuộn dưới thanh nền tảng, màn hẹp là hàng ngang', () => {
     const css = readFileSync('src/features/inbox/InboxFeature.css', 'utf8')
-    const rowStyles = css.match(/\.crm-channel-bubbles__row\s*\{([^}]+)\}/)[1]
-    expect(rowStyles).toMatch(/flex-wrap:\s*nowrap/)
-    expect(rowStyles).toMatch(/overflow-x:\s*auto/)
-    expect(rowStyles).toMatch(/scroll-snap-type:\s*x proximity/)
+    const [desktop, narrow] = [...css.matchAll(/\.crm-channel-bubbles__row\s*\{([^}]+)\}/g)].map((match) => match[1])
+    expect(desktop).toMatch(/flex-direction:\s*column/)
+    expect(desktop).toMatch(/overflow-y:\s*auto/)
+    expect(narrow).toMatch(/flex-direction:\s*row/)
+    expect(narrow).toMatch(/overflow-x:\s*auto/)
+    expect(narrow).toMatch(/scroll-snap-type:\s*x proximity/)
+    render(<InboxChannelBubbles channels={[facebook, instagram]} onSelectChannel={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: /Cuộn kênh/ })).not.toBeInTheDocument()
+  })
 
-    Object.defineProperties(row, {
-      clientWidth: { value: 100 },
-      scrollWidth: { value: 170 },
-      scrollBy: { value: vi.fn() },
-    })
-    fireEvent.scroll(row)
-    expect(screen.getByRole('button', { name: 'Cuộn kênh sang trái' })).toHaveAttribute('aria-disabled', 'true')
-    fireEvent.click(screen.getByRole('button', { name: 'Cuộn kênh sang phải' }))
-    expect(row.scrollBy).toHaveBeenCalledWith({ left: 100 })
+  it('trang Zalo OA mang chữ OA, không phải biểu tượng chung', () => {
+    render(<InboxChannelBubbles channels={[{ socialChannelId: 'oa', name: 'VNI', platform: 6, unreadConversations: 2 }]} onSelectChannel={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'VNI, Zalo OA, 2 chưa đọc' })
+    expect(within(button).getByTestId('platform-logo-zalo')).toHaveTextContent('OA')
   })
 
   it('đứng ngay sau thanh nguồn, bấm chọn kênh và bấm lại bỏ lọc', async () => {

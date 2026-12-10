@@ -1,5 +1,5 @@
 // SocialPlatform của backend (src/Backend.Core/Modules/SocialChannel/Enums/SocialChannelEnums.cs).
-export const PLATFORM = { Facebook: 1, LinkedIn: 2, Instagram: 3, TikTok: 4, Threads: 5 }
+export const PLATFORM = { Facebook: 1, LinkedIn: 2, Instagram: 3, TikTok: 4, Threads: 5, Zalo: 6 }
 
 const PLATFORM_KEYS = {
   [PLATFORM.Facebook]: 'facebook',
@@ -7,6 +7,7 @@ const PLATFORM_KEYS = {
   [PLATFORM.Instagram]: 'instagram',
   [PLATFORM.TikTok]: 'tiktok',
   [PLATFORM.Threads]: 'threads',
+  [PLATFORM.Zalo]: 'zalo',
 }
 
 export const PLATFORM_LABELS = {
@@ -16,6 +17,7 @@ export const PLATFORM_LABELS = {
   linkedin: 'LinkedIn',
   tiktok: 'TikTok',
   threads: 'Threads',
+  zalo: 'Zalo OA',
   generic: 'Mạng xã hội',
 }
 
