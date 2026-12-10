@@ -3,6 +3,7 @@ namespace Backend.Modules.Crm.Customers.Application;
 public interface ICrmCustomerStore
 {
     Task<CrmCustomerModel?> FindActiveCustomerAsync(Guid id, CancellationToken ct);
+    Task<CrmCustomerModel?> FindActiveCustomerForUpdateAsync(Guid id, CancellationToken ct);
     Task<CrmCustomerPhoneSuggestionModel?> FindOpenPhoneSuggestionAsync(Guid customerId, Guid suggestionId, CancellationToken ct);
     Task<List<CrmCustomerPhoneSuggestionModel>> ListPhoneSuggestionsForNumberAsync(Guid customerId, string phone, CancellationToken ct);
     Task<bool> CustomerExistsAsync(Guid id, CancellationToken ct);
@@ -11,6 +12,7 @@ public interface ICrmCustomerStore
     Task<bool> HasTagAsync(Guid customerId, Guid tagId, CancellationToken ct);
     void StageTagLink(CrmCustomerTagLinkModel tagLink);
     void StageActionLog(CrmCustomerActionLogModel log);
+    void StagePhoneSuggestion(CrmCustomerPhoneSuggestionModel suggestion);
     void StageCustomer(CrmCustomerModel customer);
     Task<ICrmCustomerTransaction> BeginTransactionAsync(CancellationToken ct);
     Task SaveChangesAsync(CancellationToken ct);

@@ -166,6 +166,16 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
             channelId,
             psid,
             platform: SocialPlatform.Facebook);
+        var otherPhoneId = Guid.NewGuid();
+        await using (var phoneDb = new AppDbContext(_options))
+        {
+            phoneDb.CrmCustomerPhoneSuggestions.Add(new CrmCustomerPhoneSuggestionModel
+            {
+                Id = otherPhoneId, CrmCustomerId = customerId, PhoneE164 = "+84999888777",
+                SourceMessageId = Guid.NewGuid(), CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            await phoneDb.SaveChangesAsync();
+        }
         var tagId = await SeedCustomerTagAsync(customerId, "VIP");
         await SeedNoteAsync(customerId, "Ghi chú test");
         await SeedReminderAsync(customerId, "Nhắc gọi lại");
@@ -200,6 +210,10 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
         Assert.Equal(customerId, customer.GetProperty("id").GetGuid());
         Assert.Equal("+84901234567", customer.GetProperty("phoneE164").GetString());
         Assert.Equal(JsonValueKind.Null, customer.GetProperty("email").ValueKind);
+        var phoneSuggestions = customer.GetProperty("phoneSuggestions").EnumerateArray().ToList();
+        Assert.Single(phoneSuggestions);
+        Assert.Equal(otherPhoneId, phoneSuggestions[0].GetProperty("id").GetGuid());
+        Assert.Equal("+84999888777", phoneSuggestions[0].GetProperty("phoneE164").GetString());
         Assert.Contains(tagId, customer.GetProperty("tagIds").EnumerateArray().Select(x => x.GetGuid()));
         Assert.Equal(1, customer.GetProperty("noteCount").GetInt32());
         Assert.Equal(1, customer.GetProperty("reminderCount").GetInt32());
@@ -354,6 +368,33 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
         Assert.Equal(1, body.GetProperty("stats").GetProperty("commentCount").GetInt32());
         Assert.Equal(JsonValueKind.Null, body.GetProperty("stats").GetProperty("messageCount").ValueKind);
         Assert.Empty(body.GetProperty("media").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task PageAuthoredComment_DoesNotLinkOrSaveItsPhone()
+    {
+        var channelId = await SeedChannelAsync("Page authored comment");
+        await using var scope = _host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var channel = await db.SocialChannels.SingleAsync(x => x.Id == channelId);
+        var post = new SocialPostModel
+        {
+            Id = Guid.NewGuid(), SocialChannelId = channelId, Platform = SocialPlatform.Facebook,
+            ExternalPostId = $"post-{Guid.NewGuid():N}", CreatedAt = DateTime.UtcNow
+        };
+        db.SocialPosts.Add(post);
+        await db.SaveChangesAsync();
+        var service = scope.ServiceProvider.GetRequiredService<SocialCommentService>();
+        await service.UpsertCommentAsync(channel, post, new ProviderCommentDto
+        {
+            ExternalCommentId = $"page-comment-{Guid.NewGuid():N}",
+            AuthorExternalId = channel.ExternalPageId,
+            AuthorName = "Page", IsFromPage = true,
+            Message = "Call 0912345678"
+        }, default);
+
+        Assert.Empty(await db.CrmCustomerIdentities.Where(x => x.ExternalId == channel.ExternalPageId).ToListAsync());
+        Assert.Empty(await db.CrmCustomerPhoneSuggestions.ToListAsync());
     }
 
     private async Task<JsonElement> GetCustomerAsync(string kind, Guid id, string role)

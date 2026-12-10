@@ -286,6 +286,21 @@ public class CrmCustomerController(
         }
     }
 
+    [HttpDelete("{id:guid}/phone/{phoneId:guid}")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
+    public async Task<IActionResult> DeleteOtherPhone(Guid id, Guid phoneId, CancellationToken ct)
+    {
+        try
+        {
+            await service.DeleteOtherPhoneAsync(id, phoneId, ct);
+            return Ok(ApiResponse.Ok("Đã xoá số điện thoại khác"));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ApiResponse.Fail("NOT_FOUND", ex.Message));
+        }
+    }
+
     [HttpPost("{id:guid}/tags")]
     [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> AttachTag(

@@ -39,6 +39,12 @@ export const usersApi = {
     const res = await crmApi.get('/Users')
     return res.data?.data ?? res.data ?? []
   },
+  adminList: async () => { const res = await crmApi.get('/Users/admin'); return res.data?.data ?? res.data ?? [] },
+  create: async (data) => { const res = await crmApi.post('/Users', data); return res.data?.data ?? res.data },
+  update: async (id, data) => { const res = await crmApi.put(`/Users/${id}`, data); return res.data?.data ?? res.data },
+  lock: async (id) => crmApi.put(`/Users/${id}/lock`),
+  unlock: async (id) => crmApi.put(`/Users/${id}/unlock`),
+  resetPassword: async (id, password) => crmApi.put(`/Users/${id}/password`, { password }),
 }
 
 export const settingsApi = {

@@ -23,7 +23,7 @@ public sealed class CrmConversationCustomerLinkAdapter(CrmCustomerService custom
         => _customers.EnsureLinkedAsync(platform, socialChannelId, participantExternalId, participantName, CrmIdentitySource.Message, avatarUrl, ct);
 
     public Task SuggestPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId, CancellationToken ct)
-        => _customers.SuggestPhonesFromTextAsync(customerId, messageText, sourceMessageId: messageId, ct: ct);
+        => _customers.SuggestPhonesFromMessageAsync(customerId, messageText, messageId, ct);
 }
 
 public sealed class CrmCommentAuthorLinkAdapter(CrmCustomerService customers) : ICommentAuthorLinkPort

@@ -3,6 +3,8 @@ WORKDIR /crm
 COPY CrmApp/package.json CrmApp/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY CrmApp/ ./
+ARG VITE_AUTO_URL=""
+ENV VITE_AUTO_URL=$VITE_AUTO_URL
 RUN npm exec -- vite build
 
 FROM nginx:1.27-alpine

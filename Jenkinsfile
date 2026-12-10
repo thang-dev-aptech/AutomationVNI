@@ -113,6 +113,7 @@ set -eu
 export VNI_REVISION="$(git rev-parse HEAD)"
 export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
 export VNI_CRM_URL="https://${CRM_HOST}/inbox"
+export VNI_AUTO_URL="https://${PUBLIC_HOST}/"
 export VNI_SECRETS_FILE=/dev/null
 docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null config --quiet
 docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null build app crm

@@ -46,6 +46,12 @@ public class CrmCustomerService(
         await useCase.SuggestPhonesFromTextAsync(customerId, text, sourceMessageId, sourceCommentId, ct);
     }
 
+    public async Task SuggestPhonesFromMessageAsync(Guid customerId, string? text, Guid messageId, CancellationToken ct = default)
+    {
+        var useCase = new CustomerIdentityLinking(identityStore);
+        await useCase.SuggestPhonesFromMessageAsync(customerId, text, messageId, ct);
+    }
+
     public async Task<CrmCustomerBackfillResult> BackfillAsync(CancellationToken ct = default)
     {
         var result = new CrmCustomerBackfillResult();
@@ -154,7 +160,7 @@ public class CrmCustomerService(
         // Cùng ExternalId ở Page khác → gợi ý (không tự gộp). Đối chiếu các ứng viên trong bộ nhớ.
         var identities = await queries.ListMergeIdentitiesAsync(ct);
 
-        var nameById = customers.ToDictionary(x => x.Id, x => x.DisplayName);
+        var nameById = customers.GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().DisplayName);
         foreach (var g in identities.GroupBy(x => new { x.Platform, x.ExternalId }))
         {
             if (g.Select(x => x.SocialChannelId).Distinct().Count() <= 1) continue;
@@ -334,17 +340,21 @@ public class CrmCustomerService(
 
     public async Task ConfirmPhoneAsync(Guid customerId, ConfirmPhoneRequest request, CancellationToken ct = default)
     {
-        var customer = await store.FindActiveCustomerAsync(customerId, ct)
+        await using var tx = await store.BeginTransactionAsync(ct);
+        var customer = await store.FindActiveCustomerForUpdateAsync(customerId, ct)
                        ?? throw new KeyNotFoundException("Khách không tồn tại");
 
         string e164;
+        Guid? sourceSuggestionId = null;
         if (request.SuggestionId.HasValue)
         {
             var suggestion = await store.FindOpenPhoneSuggestionAsync(customerId, request.SuggestionId.Value, ct)
-                ?? throw new KeyNotFoundException("Gợi ý số không tồn tại");
+                ?? throw new KeyNotFoundException("Số điện thoại khác không tồn tại");
             e164 = suggestion.PhoneE164;
             suggestion.IsDismissed = true;
             suggestion.UpdatedAt = DateTime.UtcNow;
+            suggestion.UpdatedBy = userContext.GetCurrentUserName();
+            sourceSuggestionId = suggestion.Id;
         }
         else
         {
@@ -352,20 +362,63 @@ public class CrmCustomerService(
                    ?? throw new InvalidOperationException("Số điện thoại không hợp lệ (cần di động VN)");
         }
 
+        var previousPrimary = customer.PhoneE164;
         customer.PhoneE164 = e164;
         customer.UpdatedAt = DateTime.UtcNow;
         customer.UpdatedBy = userContext.GetCurrentUserName();
 
-        // Đóng các gợi ý cùng số
+        // A promoted other phone is represented by IsDismissed; the prior primary becomes an active other.
         var dupes = await store.ListPhoneSuggestionsForNumberAsync(customerId, e164, ct);
         foreach (var d in dupes)
         {
             d.IsDismissed = true;
             d.UpdatedAt = DateTime.UtcNow;
+            d.UpdatedBy = userContext.GetCurrentUserName();
         }
 
+        if (!string.IsNullOrWhiteSpace(previousPrimary) && previousPrimary != e164)
+            await EnsureOtherPhoneAsync(customerId, previousPrimary, ct);
+
+        StageLog(customerId, "SetPrimaryPhone", System.Text.Json.JsonSerializer.Serialize(new { sourceSuggestionId }));
         await store.SaveChangesAsync(ct);
-        await AddLogAsync(customerId, "ConfirmPhone", e164, ct);
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task DeleteOtherPhoneAsync(Guid customerId, Guid phoneId, CancellationToken ct = default)
+    {
+        await using var tx = await store.BeginTransactionAsync(ct);
+        _ = await store.FindActiveCustomerForUpdateAsync(customerId, ct)
+            ?? throw new KeyNotFoundException("Khách không tồn tại");
+        var phone = await store.FindOpenPhoneSuggestionAsync(customerId, phoneId, ct)
+            ?? throw new KeyNotFoundException("Số điện thoại khác không tồn tại");
+        phone.IsDeleted = true;
+        phone.IsDismissed = true; // Together these flags mark a staff deletion and prevent auto-saving it again.
+        phone.DeletedAt = DateTime.UtcNow;
+        phone.DeletedBy = userContext.GetCurrentUserName();
+        phone.UpdatedAt = phone.DeletedAt;
+        phone.UpdatedBy = phone.DeletedBy;
+        StageLog(customerId, "DeleteOtherPhone", System.Text.Json.JsonSerializer.Serialize(new { phoneId }));
+        await store.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    private async Task EnsureOtherPhoneAsync(Guid customerId, string phone, CancellationToken ct)
+    {
+        var matches = await store.ListPhoneSuggestionsForNumberAsync(customerId, phone, ct);
+        var active = matches.FirstOrDefault(x => !x.IsDeleted);
+        if (active is not null)
+        {
+            active.IsDismissed = false;
+            active.UpdatedAt = DateTime.UtcNow;
+            active.UpdatedBy = userContext.GetCurrentUserName();
+            return;
+        }
+
+        store.StagePhoneSuggestion(new CrmCustomerPhoneSuggestionModel
+        {
+            Id = Guid.NewGuid(), CrmCustomerId = customerId, PhoneE164 = phone,
+            CreatedAt = DateTime.UtcNow, CreatedBy = userContext.GetCurrentUserName()
+        });
     }
 
     public async Task AttachTagAsync(Guid customerId, Guid tagId, CancellationToken ct = default)

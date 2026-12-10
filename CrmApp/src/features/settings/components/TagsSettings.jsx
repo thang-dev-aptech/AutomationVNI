@@ -16,7 +16,7 @@ const PRESET_COLORS = [
   '#607D8B', // Blue Grey
 ]
 
-export const TagsSettings = ({ canManage = false }) => {
+export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
   const [tags, setTags] = useState([])
   const [loading, setLoading] = useState(() => Boolean(canManage))
   const [error, setError] = useState(null)
@@ -27,6 +27,13 @@ export const TagsSettings = ({ canManage = false }) => {
   const [editTagName, setEditTagName] = useState('')
   const [editTagColor, setEditTagColor] = useState('#607D8B')
   const [actionMessage, setActionMessage] = useState(null)
+
+  useEffect(() => {
+    const createDirty = newTagName.trim() !== '' || newTagColor !== '#607D8B'
+    const editingTag = tags.find((tag) => tag.id === editingTagId)
+    const editDirty = Boolean(editingTag && (editTagName !== editingTag.name || editTagColor !== (editingTag.color || '#607D8B')))
+    onDirtyChange?.(createDirty || editDirty)
+  }, [newTagName, newTagColor, tags, editingTagId, editTagName, editTagColor, onDirtyChange])
 
   const loadTags = useCallback(async () => {
     try {

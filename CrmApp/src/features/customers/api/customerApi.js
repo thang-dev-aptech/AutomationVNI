@@ -61,6 +61,11 @@ export const customerApi = {
     return res.data?.data || res.data
   },
 
+  deleteOtherPhone: async (id, phoneId) => {
+    const res = await crmApi.delete(`/CrmCustomer/${id}/phone/${phoneId}`)
+    return res.data?.data || res.data
+  },
+
   listMergeSuggestions: async () => {
     const res = await crmApi.get('/CrmCustomer/merge-suggestions')
     return res.data?.data || res.data

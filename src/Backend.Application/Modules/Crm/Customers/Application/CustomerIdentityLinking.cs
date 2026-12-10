@@ -8,7 +8,9 @@ public interface ICustomerIdentityStore
     Task<CrmCustomerIdentityModel?> FindIdentityAsync(SocialPlatform platform, Guid socialChannelId, string externalId, CancellationToken ct);
     Task<CrmCustomerModel?> FindCustomerAsync(Guid id, CancellationToken ct);
     Task<bool> CustomerExistsAsync(Guid id, CancellationToken ct);
-    Task<bool> SuggestionExistsAsync(Guid customerId, string phone, CancellationToken ct);
+    /// <summary>Atomically stores new message/comment phones as primary or active other phones.</summary>
+    Task SaveDetectedPhonesAsync(Guid customerId, IReadOnlyList<(string E164, string RawMatched)> phones,
+        Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct);
     void AddCustomer(CrmCustomerModel customer);
     void AddIdentity(CrmCustomerIdentityModel identity);
     void AddSuggestion(CrmCustomerPhoneSuggestionModel suggestion);
@@ -86,27 +88,12 @@ public class CustomerIdentityLinking(ICustomerIdentityStore store)
 
     public async Task SuggestPhonesFromTextAsync(Guid customerId, string? text, Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct)
     {
-        if (!await store.CustomerExistsAsync(customerId, ct))
-            return;
+        // CrmCustomerPhoneSuggestion rows that remain open now represent confirmed "other phones".
+        await store.SaveDetectedPhonesAsync(customerId, VietnamesePhoneNormalizer.ExtractFromText(text), sourceMessageId, sourceCommentId, ct);
+    }
 
-        foreach (var (e164, raw) in VietnamesePhoneNormalizer.ExtractFromText(text))
-        {
-            var exists = await store.SuggestionExistsAsync(customerId, e164, ct);
-            if (exists) continue;
-
-            store.AddSuggestion(new CrmCustomerPhoneSuggestionModel
-            {
-                Id = Guid.NewGuid(),
-                CrmCustomerId = customerId,
-                PhoneE164 = e164,
-                RawMatched = raw,
-                SourceMessageId = sourceMessageId,
-                SourceCommentId = sourceCommentId,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = "system:phone-extract"
-            });
-        }
-
-        await store.SaveChangesAsync(ct);
+    public async Task SuggestPhonesFromMessageAsync(Guid customerId, string? text, Guid messageId, CancellationToken ct)
+    {
+        await store.SaveDetectedPhonesAsync(customerId, VietnamesePhoneNormalizer.ExtractFromText(text), messageId, null, ct);
     }
 }

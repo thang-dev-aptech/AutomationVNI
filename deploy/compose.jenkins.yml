@@ -26,6 +26,8 @@ services:
     build:
       context: .
       dockerfile: deploy/crm.Dockerfile
+      args:
+        VITE_AUTO_URL: ${VNI_AUTO_URL:-}
       labels:
         org.opencontainers.image.revision: ${VNI_REVISION:-}
         io.automationvni.preview: jenkins

@@ -110,6 +110,13 @@ npm --prefix CrmApp run build    # vite build + đóng gói, dừng nếu thiế
 unzip -Z1 CrmApp/publish_crm.zip
 ```
 
+Gói CRM DirectAdmin cần build với URL trang Auto để hiện liên kết quay về:
+
+```bash
+VITE_AUTO_URL="https://auto.example/" npm --prefix CrmApp run build
+```
+Chỉ dùng URL tuyệt đối `http://` hoặc `https://`; để trống thì mục liên kết được ẩn.
+
 Lệnh build ghi đè `CrmApp/dist/`, `CrmApp/publish_crm.zip` và bản sao `publish_crm.zip` ở repository
 root (đều nằm trong `.gitignore`). Trước khi chép lên máy chủ, đối chiếu danh sách file trong ZIP:
 
@@ -122,6 +129,7 @@ root (đều nằm trong `.gitignore`). Trước khi chép lên máy chủ, đ�
 - CRM luôn gọi API cùng origin qua `/api`, không cần khai báo URL backend lúc build và không cần CORS.
 - `VITE_API_TARGET` trong `CrmApp/.env.example` chỉ dùng cho proxy của dev server (`npm run dev`).
 - `VITE_CRM_URL` thuộc ClientApp, là URL mà ClientApp mở sang CRM. Biến này không ảnh hưởng gói CRM.
+- `VITE_AUTO_URL` thuộc CrmApp, là URL mà mục “Về trang Auto” mở. Khi build Docker Compose/Jenkins, truyền qua `VNI_AUTO_URL`; Jenkins đặt `https://${PUBLIC_HOST}/`.
 
 ### Triển khai lên document root của subdomain CRM
 

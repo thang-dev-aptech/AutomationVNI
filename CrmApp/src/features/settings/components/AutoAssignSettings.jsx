@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { autoAssignApi, usersApi } from '../api/settingsApi'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 import Icon from '../../../shared/components/Icon'
 
-export const AutoAssignSettings = ({ canManage = false }) => {
+export const AutoAssignSettings = ({ canManage = false, onDirtyChange }) => {
   const [loading, setLoading] = useState(() => Boolean(canManage))
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
@@ -15,6 +15,7 @@ export const AutoAssignSettings = ({ canManage = false }) => {
   const [nextIndex, setNextIndex] = useState(0)
   const [users, setUsers] = useState([])
   const [searchUser, setSearchUser] = useState('')
+  const baseline = useRef(null)
 
   const loadData = useCallback(async () => {
     try {
@@ -26,8 +27,11 @@ export const AutoAssignSettings = ({ canManage = false }) => {
       ])
 
       if (settingsRes) {
-        setIsEnabled(Boolean(settingsRes.isEnabled))
-        setAssigneeUserIds(Array.isArray(settingsRes.assigneeUserIds) ? settingsRes.assigneeUserIds : [])
+        const nextEnabled = Boolean(settingsRes.isEnabled)
+        const nextIds = Array.isArray(settingsRes.assigneeUserIds) ? settingsRes.assigneeUserIds : []
+        baseline.current = { isEnabled: nextEnabled, ids: nextIds }
+        setIsEnabled(nextEnabled)
+        setAssigneeUserIds(nextIds)
         setNextIndex(settingsRes.nextIndex ?? 0)
       }
 
@@ -43,6 +47,13 @@ export const AutoAssignSettings = ({ canManage = false }) => {
       setLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (!baseline.current) return
+    const currentIds = [...assigneeUserIds].sort()
+    const baselineIds = [...baseline.current.ids].sort()
+    onDirtyChange?.(isEnabled !== baseline.current.isEnabled || currentIds.join('|') !== baselineIds.join('|'))
+  }, [isEnabled, assigneeUserIds, onDirtyChange])
 
   useEffect(() => {
     if (!canManage) return
@@ -89,6 +100,8 @@ export const AutoAssignSettings = ({ canManage = false }) => {
           setNextIndex(res.nextIndex)
         }
       }
+      baseline.current = { isEnabled, ids: [...assigneeUserIds] }
+      onDirtyChange?.(false)
 
       setSuccessMessage('Đã lưu cấu hình tự chia thành công!')
       setTimeout(() => setSuccessMessage(null), 4000)

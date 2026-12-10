@@ -7,6 +7,7 @@ import { PLATFORM_LABELS, platformKeyFromEnum } from './platformLogoData'
 import { opportunityApi } from '../../opportunities/api/opportunityApi'
 import './CustomerPanel.css'
 import Icon from '../../../shared/components/Icon'
+import { formatVnPhone } from '../../../shared/utils/phone'
 
 const MESSAGE_KIND = 1
 
@@ -89,6 +90,8 @@ export function CustomerPanel({
   }
   const panelKeyRef = useRef(panelKey)
   const onCustomerLoadedRef = useRef(onCustomerLoaded)
+  const currentReqRef = useRef(0)
+  const initialLoadKeyRef = useRef(null)
   useLayoutEffect(() => {
     panelKeyRef.current = panelKey
     onCustomerLoadedRef.current = onCustomerLoaded
@@ -125,8 +128,6 @@ export function CustomerPanel({
   }, [item?.id, item?.kind])
 
   // Ref to track current request id to prevent race conditions on item switch
-  const currentReqRef = useRef(0)
-
   const fetchCustomer = async () => {
     if (!item?.id) return
     const reqId = ++currentReqRef.current
@@ -145,6 +146,7 @@ export function CustomerPanel({
       if (currentReqRef.current === reqId) {
         setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
         setLoading(false)
+        if (initialLoadKeyRef.current === loadKey) initialLoadKeyRef.current = null
       }
     }
   }
@@ -155,6 +157,8 @@ export function CustomerPanel({
     const reqId = ++currentReqRef.current
     const kind = item.kind
     const id = item.id
+    const loadKey = String(kind) + ':' + String(id)
+    initialLoadKeyRef.current = loadKey
 
     async function run() {
       setLoading(true)
@@ -164,11 +168,13 @@ export function CustomerPanel({
         if (!active || currentReqRef.current !== reqId) return
         setProfile(data)
         setLoading(false)
+        if (initialLoadKeyRef.current === loadKey) initialLoadKeyRef.current = null
         onCustomerLoadedRef.current?.(data)
       } catch (err) {
         if (!active || currentReqRef.current !== reqId) return
         setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
         setLoading(false)
+        if (initialLoadKeyRef.current === loadKey) initialLoadKeyRef.current = null
       }
     }
 
@@ -179,6 +185,33 @@ export function CustomerPanel({
 
     return () => {
       active = false
+    }
+  }, [item?.id, item?.kind])
+
+  useEffect(() => {
+    if (!item?.id) return undefined
+    let active = true
+    const kind = item.kind
+    const id = item.id
+    const refresh = async () => {
+      if (document.visibilityState === 'hidden' || initialLoadKeyRef.current === String(kind) + ':' + String(id)) return
+      const requestId = ++currentReqRef.current
+      try {
+        const data = await inboxApi.getCustomer(kind, id)
+        if (active && currentReqRef.current === requestId) {
+          setProfile(data)
+          onCustomerLoadedRef.current?.(data)
+        }
+      } catch {
+        // Keep the last successfully loaded profile during a background refresh failure.
+      }
+    }
+    const timer = setInterval(refresh, 20000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
     }
   }, [item?.id, item?.kind])
 
@@ -225,7 +258,7 @@ export function CustomerPanel({
     : participant?.displayName || 'Khách hàng'
 
   const avatarUrl = participant?.avatarUrl
-  const phone = linked ? (customer?.phoneE164 || '—') : '—'
+  const phone = linked ? (customer?.phoneE164 ? formatVnPhone(customer.phoneE164) : '—') : '—'
   const email = linked ? (customer?.email || '—') : '—'
 
   // Match tag objects from tagIds
@@ -378,6 +411,14 @@ export function CustomerPanel({
                         {phone}
                       </span>
                     </div>
+                    {(customer?.phoneSuggestions || []).length > 0 && (
+                      <div className="crm-customer-kv-row" data-testid="customer-other-phones">
+                        <span className="crm-customer-kv-label">Số khác</span>
+                        <span className="crm-customer-kv-value">
+                          {customer.phoneSuggestions.map((number) => formatVnPhone(number.phoneE164)).join(', ')}
+                        </span>
+                      </div>
+                    )}
                     <div className="crm-customer-kv-row">
                       <span className="crm-customer-kv-label">Email</span>
                       <span className="crm-customer-kv-value" data-testid="customer-email">

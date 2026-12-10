@@ -131,6 +131,7 @@ export const InboxFeature = () => {
   const [tags, setTags] = useState([])
   const [sources, setSources] = useState([])
   const [channelActivity, setChannelActivity] = useState(null)
+  const [channelPreviewRefreshVersion, setChannelPreviewRefreshVersion] = useState(0)
 
   // Filters — source từ ?source=, kind khởi tạo từ ?kind= (ClientApp redirect /messages|/comments)
   const [filters, setFilters] = useState({
@@ -251,6 +252,7 @@ export const InboxFeature = () => {
   const loadList = useCallback(
     async (isBackground = false) => {
       const paramsAtCall = searchParamsRef.current
+      setChannelPreviewRefreshVersion((version) => version + 1)
       if (!isBackground) {
         listGenRef.current++
         // loadMore của bộ lọc cũ (nếu còn treo) không được chặn loadMore của bộ lọc mới.
@@ -797,9 +799,13 @@ export const InboxFeature = () => {
           onSelectSource={(source) => handleChangeFilters({ ...filters, source })}
         />
         <InboxChannelBubbles
+          key={filters.source ?? 'all'}
           channels={channelActivity?.source === filters.source ? channelActivity.rows : []}
           selectedChannelId={filters.socialChannelId}
+          source={filters.source}
+          refreshVersion={channelPreviewRefreshVersion}
           onSelectChannel={(socialChannelId) => handleChangeFilters({ ...filters, socialChannelId })}
+          onSelectConversation={handleSelectItem}
         />
         <div className="crm-inbox-sidebar">
         <InboxFilterBar

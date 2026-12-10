@@ -9,7 +9,7 @@ public static partial class VietnamesePhoneNormalizer
 {
     // Ứng viên: 0xxx hoặc +84/84, sau đó đầu số di động 3/5/7/8/9 + đủ 8 số còn lại.
     [GeneratedRegex(
-        @"(?<!\d)(?:\+?84|0)\s*[35789](?:[\s.\-]*\d){8}(?!\d)",
+        @"(?<!\d)(?:\+?84|0)[\s().\-]*[35789](?:[\s().\-]*\d){8}(?!\d)",
         RegexOptions.CultureInvariant)]
     private static partial Regex CandidateRegex();
 
@@ -32,15 +32,16 @@ public static partial class VietnamesePhoneNormalizer
     {
         if (string.IsNullOrWhiteSpace(text)) return Array.Empty<(string, string)>();
 
-        // Loại nhanh chuỗi tiền / năm trước khi match.
-        if (MoneyOrYearOnly(text)) return Array.Empty<(string, string)>();
+        // Năm đứng riêng không phải số điện thoại. Currency is checked against each candidate suffix below.
+        if (YearOnlyRegex().IsMatch(text.Trim())) return Array.Empty<(string, string)>();
 
         var results = new List<(string, string)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (Match match in CandidateRegex().Matches(text))
         {
             var raw = match.Value;
-            // Bỏ qua nếu match nằm trong cụm tiền (có 'đ' hoặc dấu chấm nhóm nghìn liền kề).
+            if (LooksLikeUrlContext(text, match.Index, match.Length)) continue;
+            // Chỉ loại candidate khi có đơn vị tiền đứng riêng ngay sau số.
             if (LooksLikeMoneyContext(text, match.Index, match.Length)) continue;
 
             var e164 = TryNormalize(raw);
@@ -52,34 +53,37 @@ public static partial class VietnamesePhoneNormalizer
         return results;
     }
 
-    private static bool MoneyOrYearOnly(string text)
-    {
-        var t = text.Trim();
-        if (YearOnlyRegex().IsMatch(t)) return true;
-        if (t.Contains('đ', StringComparison.OrdinalIgnoreCase)
-            || t.Contains("vnd", StringComparison.OrdinalIgnoreCase))
-        {
-            // Nếu toàn bộ chuỗi là tiền + số → bỏ; nếu có chữ khác vẫn cho Extract lọc từng match.
-            var withoutMoney = MoneyTokenRegex().Replace(t, " ");
-            return string.IsNullOrWhiteSpace(withoutMoney)
-                   || !CandidateRegex().IsMatch(withoutMoney);
-        }
-
-        return false;
-    }
-
     private static bool LooksLikeMoneyContext(string text, int index, int length)
     {
-        var start = Math.Max(0, index - 3);
-        var end = Math.Min(text.Length, index + length + 3);
-        var window = text[start..end];
-        return window.Contains('đ', StringComparison.OrdinalIgnoreCase)
-               || window.Contains("vnd", StringComparison.OrdinalIgnoreCase);
+        var suffix = text[(index + length)..];
+        var match = CurrencySuffixRegex().Match(suffix);
+        if (!match.Success) return false;
+
+        // “đồng ý” is ordinary text; only a standalone currency marker immediately after the number counts.
+        var afterUnit = suffix[match.Length..];
+        if (match.Value.Trim().Equals("đồng", StringComparison.OrdinalIgnoreCase)
+            && Regex.IsMatch(afterUnit, @"^\s*ý\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return false;
+
+        var raw = text.Substring(index, length);
+        // Grouped thousands written as 84.912.345.678đ are account/amount notation, not a phone.
+        return raw.StartsWith("84", StringComparison.Ordinal);
+    }
+
+    private static bool LooksLikeUrlContext(string text, int index, int length)
+    {
+        var start = text.LastIndexOfAny([' ', '\t', '\r', '\n'], Math.Max(0, index - 1));
+        start = start < 0 ? 0 : start + 1;
+        var end = text.IndexOfAny([' ', '\t', '\r', '\n'], index + length);
+        end = end < 0 ? text.Length : end;
+        var token = text[start..end];
+        return token.Contains("://", StringComparison.OrdinalIgnoreCase)
+               || token.StartsWith("www.", StringComparison.OrdinalIgnoreCase);
     }
 
     [GeneratedRegex(@"^\s*20\d{2}\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex YearOnlyRegex();
 
-    [GeneratedRegex(@"[\d.]+(?:\s*)(?:đ|vnd|VND)", RegexOptions.CultureInvariant)]
-    private static partial Regex MoneyTokenRegex();
+    [GeneratedRegex(@"^\s*(?:₫|đ|vnđ|vnd|đồng)(?![\p{L}\d])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CurrencySuffixRegex();
 }

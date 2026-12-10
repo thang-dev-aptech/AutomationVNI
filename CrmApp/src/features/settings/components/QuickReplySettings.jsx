@@ -1,15 +1,22 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { quickReplyApi } from '../../../api/quickReplyApi'
 import Button from '../../../shared/components/Button'
 
 const emptyDraft = { title: '', shortcut: '', content: '' }
 
-export default function QuickReplySettings({ canManage }) {
+export default function QuickReplySettings({ canManage, onDirtyChange }) {
   const [replies, setReplies] = useState([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [draft, setDraft] = useState(null)
+  const draftBaseline = useRef(null)
+
+  useEffect(() => {
+    const baseline = draftBaseline.current
+    const dirty = Boolean(draft && baseline && ['title', 'shortcut', 'content'].some((key) => draft[key] !== baseline[key]))
+    onDirtyChange?.(dirty)
+  }, [draft, onDirtyChange])
 
   useEffect(() => {
     let active = true
@@ -39,7 +46,11 @@ export default function QuickReplySettings({ canManage }) {
     event.preventDefault()
     const { id, title, shortcut, content } = draft
     const request = { title, shortcut, content }
-    void write(() => id ? quickReplyApi.update(id, request) : quickReplyApi.create(request), () => setDraft(null))
+    void write(() => id ? quickReplyApi.update(id, request) : quickReplyApi.create(request), () => {
+      draftBaseline.current = null
+      setDraft(null)
+      onDirtyChange?.(false)
+    })
   }
 
   function remove(reply) {
@@ -62,7 +73,10 @@ export default function QuickReplySettings({ canManage }) {
       <div className="crm-quick-reply-settings-header">
         <h3>Tin nhắn nhanh</h3>
         {canManage && (
-          <Button type="button" size="sm" disabled={busy || loading || Boolean(draft)} onClick={() => setDraft(emptyDraft)}>
+          <Button type="button" size="sm" disabled={busy || loading || Boolean(draft)} onClick={() => {
+            draftBaseline.current = emptyDraft
+            setDraft(emptyDraft)
+          }}>
             Thêm mẫu
           </Button>
         )}
@@ -112,7 +126,10 @@ export default function QuickReplySettings({ canManage }) {
                     <Button type="button" size="sm" variant="secondary" disabled={busy || index === replies.length - 1}
                       aria-label={`Đưa ${reply.title} xuống`} onClick={() => move(index, 1)}>↓</Button>
                     <Button type="button" size="sm" variant="secondary" disabled={busy || Boolean(draft)}
-                      aria-label={`Sửa ${reply.title}`} onClick={() => setDraft(reply)}>Sửa</Button>
+                      aria-label={`Sửa ${reply.title}`} onClick={() => {
+                        draftBaseline.current = reply
+                        setDraft(reply)
+                      }}>Sửa</Button>
                     <Button type="button" size="sm" variant="secondary" disabled={busy}
                       aria-label={`Xoá ${reply.title}`} onClick={() => remove(reply)}>Xoá</Button>
                   </div>

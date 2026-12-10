@@ -715,6 +715,9 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
     [InlineData("0912 345 678", "+84912345678")]
     [InlineData("+84912345678", "+84912345678")]
     [InlineData("0912.345.678", "+84912345678")]
+    [InlineData("+84 912 345 678", "+84912345678")]
+    [InlineData("84912345678", "+84912345678")]
+    [InlineData("(0912) 345 678", "+84912345678")]
     public void PhoneNormalize_AcceptsMobileVariants(string raw, string expected)
         => Assert.Equal(expected, VietnamesePhoneNormalizer.TryNormalize(raw));
 
@@ -722,11 +725,20 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
     [InlineData("5.000.000đ")]
     [InlineData("2026")]
     [InlineData("0241234567")]
+    [InlineData("09123456789")]
     public void PhoneNormalize_RejectsMoneyYearLandline(string raw)
         => Assert.Null(VietnamesePhoneNormalizer.TryNormalize(raw));
 
     [Fact]
-    public async Task PhoneSuggestion_ExtractedButNotAutoSaved_UntilConfirm()
+    public void PhoneExtract_FindsPhoneBesideMoneyAndSkipsUrlsAndLongAccounts()
+    {
+        Assert.Equal("+84912345678", Assert.Single(VietnamesePhoneNormalizer.ExtractFromText("Phí 5.000.000đ, SĐT 0912 345 678" )).E164);
+        Assert.Empty(VietnamesePhoneNormalizer.ExtractFromText("https://example.test/contact/0912345678"));
+        Assert.Empty(VietnamesePhoneNormalizer.ExtractFromText("STK 01234567890123456789"));
+    }
+
+    [Fact]
+    public async Task PhoneDetection_SavesPrimaryAndPromotesOtherWithoutLosingOldPrimary()
     {
         var channelId = await SeedChannelAsync("Page A");
         await using var scope = _host.Services.CreateAsyncScope();
@@ -734,18 +746,22 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
         var customerId = await svc.EnsureLinkedAsync(
             SocialPlatform.Facebook, channelId, "PHONE-1", "Gina", CrmIdentitySource.Message);
 
-        await svc.SuggestPhonesFromTextAsync(customerId, "Liên hệ mình 0912 345 678 nhé");
+        var sourceMessageId = Guid.NewGuid();
+        await svc.SuggestPhonesFromTextAsync(customerId, "Liên hệ mình 0912 345 678 hoặc 0988 776 655 nhé", sourceMessageId);
 
         await using (var db = new AppDbContext(_options))
         {
             var customer = await db.CrmCustomers.SingleAsync(x => x.Id == customerId);
-            Assert.Null(customer.PhoneE164);
-            Assert.Equal("+84912345678", (await db.CrmCustomerPhoneSuggestions
-                .SingleAsync(x => x.CrmCustomerId == customerId && !x.IsDeleted)).PhoneE164);
+            Assert.Equal("+84912345678", customer.PhoneE164);
+            var other = await db.CrmCustomerPhoneSuggestions.SingleAsync(x => x.CrmCustomerId == customerId && !x.IsDeleted && !x.IsDismissed);
+            Assert.Equal("+84988776655", other.PhoneE164);
+            Assert.Equal(sourceMessageId, other.SourceMessageId);
+            Assert.Contains(await db.CrmCustomerActionLogs.Where(x => x.CrmCustomerId == customerId).ToListAsync(), x => x.ActionType == "AutoSavePhonePrimary");
+            Assert.Contains(await db.CrmCustomerActionLogs.Where(x => x.CrmCustomerId == customerId).ToListAsync(), x => x.ActionType == "AutoSavePhoneOther");
         }
 
         var suggestionId = await new AppDbContext(_options).CrmCustomerPhoneSuggestions
-            .Where(x => x.CrmCustomerId == customerId)
+            .Where(x => x.CrmCustomerId == customerId && !x.IsDeleted && !x.IsDismissed)
             .Select(x => x.Id)
             .SingleAsync();
 
@@ -760,8 +776,9 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
 
         await using (var db = new AppDbContext(_options))
         {
-            Assert.Equal("+84912345678",
+            Assert.Equal("+84988776655",
                 (await db.CrmCustomers.SingleAsync(x => x.Id == customerId)).PhoneE164);
+            Assert.Contains(await db.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == customerId && !x.IsDeleted && !x.IsDismissed).ToListAsync(), x => x.PhoneE164 == "+84912345678");
         }
     }
 
@@ -843,6 +860,219 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var json = await res.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(1, json.GetProperty("data").GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task OtherPhone_SearchesCustomerAndCreatesSamePhoneMergeSuggestionOnly()
+    {
+        var channel = await SeedChannelAsync("Other phone search");
+        Guid firstId;
+        Guid secondId;
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            firstId = await service.EnsureLinkedAsync(SocialPlatform.Facebook, channel, "other-search-a", "First", CrmIdentitySource.Message);
+            await service.SuggestPhonesFromTextAsync(firstId, "0912345678; 0988776655", Guid.NewGuid());
+            secondId = await service.EnsureLinkedAsync(SocialPlatform.Facebook, channel, "other-search-b", "Second", CrmIdentitySource.Message);
+        }
+        await using (var db = new AppDbContext(_options))
+        {
+            var second = await db.CrmCustomers.SingleAsync(x => x.Id == secondId);
+            second.PhoneE164 = "+84988776655";
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var query in new[] { new { keyword = "0988776655", phoneE164 = (string?)null }, new { keyword = (string?)null, phoneE164 = "0988776655" } })
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/CrmCustomer/filter")
+            {
+                Content = JsonContent.Create(new { query.keyword, query.phoneE164, index = 1, size = 20 })
+            };
+            Authorize(req, "Viewer");
+            using var res = await _client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(2, json.GetProperty("data").GetProperty("total").GetInt32());
+            var ids = json.GetProperty("data").GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).ToList();
+            Assert.Equal(2, ids.Distinct().Count());
+        }
+
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            var merges = await service.ListMergeSuggestionsAsync();
+            Assert.Contains(merges, x => x.Reason == "same-phone" && x.SharedPhoneE164 == "+84988776655"
+                && new[] { x.CustomerAId, x.CustomerBId }.Contains(firstId)
+                && new[] { x.CustomerAId, x.CustomerBId }.Contains(secondId));
+        }
+        await using var verify = new AppDbContext(_options);
+        Assert.Equal(2, await verify.CrmCustomers.CountAsync(x => !x.IsDeleted));
+    }
+
+    [Fact]
+    public async Task DeletingOtherPhone_ConcurrentWithPromotion_PreservesOnePrimaryAndConsistentFlags()
+    {
+        Guid customerId;
+        Guid otherId;
+        const string main = "+84912345678";
+        const string other = "+84988776655";
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            var channel = await SeedChannelAsync("Delete and promote race");
+            customerId = await service.EnsureLinkedAsync(SocialPlatform.Facebook, channel, "delete-promote-race", "D", CrmIdentitySource.Message);
+            await service.SuggestPhonesFromTextAsync(customerId, "0912345678 / 0988776655", Guid.NewGuid());
+        }
+        await using (var db = new AppDbContext(_options))
+            otherId = await db.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == customerId && x.PhoneE164 == other)
+                .Select(x => x.Id).SingleAsync();
+
+        async Task DeleteAsync()
+        {
+            await using var scope = _host.Services.CreateAsyncScope();
+            try { await scope.ServiceProvider.GetRequiredService<CrmCustomerService>().DeleteOtherPhoneAsync(customerId, otherId); }
+            catch (KeyNotFoundException) { }
+        }
+        async Task PromoteAsync()
+        {
+            await using var scope = _host.Services.CreateAsyncScope();
+            try
+            {
+                await scope.ServiceProvider.GetRequiredService<CrmCustomerService>()
+                    .ConfirmPhoneAsync(customerId, new ConfirmPhoneRequest { SuggestionId = otherId, PhoneE164 = other });
+            }
+            catch (KeyNotFoundException) { }
+        }
+        await Task.WhenAll(DeleteAsync(), PromoteAsync());
+
+        await using var verify = new AppDbContext(_options);
+        var customer = await verify.CrmCustomers.SingleAsync(x => x.Id == customerId);
+        var row = await verify.CrmCustomerPhoneSuggestions.SingleAsync(x => x.Id == otherId);
+        if (row.IsDeleted)
+        {
+            Assert.True(row.IsDismissed);
+            Assert.Equal(main, customer.PhoneE164);
+        }
+        else
+        {
+            Assert.True(row.IsDismissed);
+            Assert.Equal(other, customer.PhoneE164);
+            Assert.Contains(await verify.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == customerId && !x.IsDeleted && !x.IsDismissed).ToListAsync(),
+                x => x.PhoneE164 == main);
+        }
+    }
+
+    [Fact]
+    public async Task DeletingOtherPhone_ConcurrentWithDetection_DoesNotRestoreDeletedNumber()
+    {
+        Guid customerId;
+        Guid otherId;
+        const string main = "+84912345678";
+        const string other = "+84988776655";
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            var channel = await SeedChannelAsync("Delete and detect race");
+            customerId = await service.EnsureLinkedAsync(SocialPlatform.Facebook, channel, "delete-detect-race", "D", CrmIdentitySource.Message);
+            await service.SuggestPhonesFromTextAsync(customerId, "0912345678 / 0988776655", Guid.NewGuid());
+        }
+        await using (var db = new AppDbContext(_options))
+            otherId = await db.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == customerId && x.PhoneE164 == other)
+                .Select(x => x.Id).SingleAsync();
+
+        async Task DeleteAsync()
+        {
+            await using var scope = _host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerService>().DeleteOtherPhoneAsync(customerId, otherId);
+        }
+        async Task DetectAsync()
+        {
+            await using var scope = _host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerService>()
+                .SuggestPhonesFromTextAsync(customerId, "0988776655", Guid.NewGuid());
+        }
+        await Task.WhenAll(DeleteAsync(), DetectAsync());
+
+        await using var verify = new AppDbContext(_options);
+        var customer = await verify.CrmCustomers.SingleAsync(x => x.Id == customerId);
+        var row = await verify.CrmCustomerPhoneSuggestions.SingleAsync(x => x.Id == otherId);
+        Assert.Equal(main, customer.PhoneE164);
+        Assert.True(row.IsDeleted);
+        Assert.True(row.IsDismissed);
+        Assert.Empty(await verify.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == customerId && x.PhoneE164 == other
+            && !x.IsDeleted && !x.IsDismissed).ToListAsync());
+    }
+
+    [Theory]
+    [InlineData("Admin", HttpStatusCode.OK)]
+    [InlineData("ContentManager", HttpStatusCode.OK)]
+    [InlineData("Reviewer", HttpStatusCode.OK)]
+    [InlineData("Viewer", HttpStatusCode.Forbidden)]
+    [InlineData("anonymous", HttpStatusCode.Unauthorized)]
+    public async Task DeleteOtherPhone_EnforcesRolesAndKeepsDeletedPhoneOptedOut(string role, HttpStatusCode expected)
+    {
+        Guid customerId;
+        Guid phoneId;
+        const string mainPhone = "+84912345678";
+        const string otherPhone = "+84988776655";
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<CrmCustomerService>();
+            var channel = await SeedChannelAsync("Phone deletion");
+            customerId = await service.EnsureLinkedAsync(SocialPlatform.Facebook, channel, "delete-phone", "D", CrmIdentitySource.Message);
+            await service.SuggestPhonesFromTextAsync(customerId, "SĐT 0912345678 và 0988776655", Guid.NewGuid());
+        }
+        await using (var seed = new AppDbContext(_options))
+            phoneId = await seed.CrmCustomerPhoneSuggestions.Where(x => x.CrmCustomerId == customerId && x.PhoneE164 == otherPhone)
+                .Select(x => x.Id).SingleAsync();
+
+        using var invalidCustomer = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{Guid.NewGuid()}/phone/{phoneId}");
+        Authorize(invalidCustomer, "Admin");
+        using var wrongOwner = await _client.SendAsync(invalidCustomer);
+        Assert.Equal(HttpStatusCode.NotFound, wrongOwner.StatusCode);
+
+        using var missingPhone = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{customerId}/phone/{Guid.NewGuid()}");
+        Authorize(missingPhone, "Admin");
+        using var missingResponse = await _client.SendAsync(missingPhone);
+        Assert.Equal(HttpStatusCode.NotFound, missingResponse.StatusCode);
+
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{customerId}/phone/{phoneId}");
+        if (role != "anonymous") Authorize(request, role);
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(expected, response.StatusCode);
+
+        if (expected == HttpStatusCode.OK)
+        {
+            using var duplicateDelete = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmCustomer/{customerId}/phone/{phoneId}");
+            Authorize(duplicateDelete, role);
+            using var secondResponse = await _client.SendAsync(duplicateDelete);
+            Assert.Equal(HttpStatusCode.NotFound, secondResponse.StatusCode);
+
+            using var db = new AppDbContext(_options);
+            var customer = await db.CrmCustomers.SingleAsync(x => x.Id == customerId);
+            var deleted = await db.CrmCustomerPhoneSuggestions.SingleAsync(x => x.Id == phoneId);
+            Assert.Equal(mainPhone, customer.PhoneE164);
+            Assert.True(deleted.IsDeleted);
+            Assert.True(deleted.IsDismissed);
+            Assert.NotNull(deleted.DeletedAt);
+            Assert.Equal("actor", deleted.DeletedBy);
+            Assert.Contains(await db.CrmCustomerActionLogs.Where(x => x.CrmCustomerId == customerId).ToListAsync(), x => x.ActionType == "DeleteOtherPhone");
+
+            await using (var scope = _host.Services.CreateAsyncScope())
+                await scope.ServiceProvider.GetRequiredService<CrmCustomerService>()
+                    .SuggestPhonesFromTextAsync(customerId, "0988776655", Guid.NewGuid());
+            Assert.False(await db.CrmCustomerPhoneSuggestions.AnyAsync(x => x.CrmCustomerId == customerId
+                && x.PhoneE164 == otherPhone && !x.IsDeleted && !x.IsDismissed));
+
+            using var filter = new HttpRequestMessage(HttpMethod.Post, "/api/CrmCustomer/filter")
+            {
+                Content = JsonContent.Create(new { keyword = "0988776655", index = 1, size = 20 })
+            };
+            Authorize(filter, "Viewer");
+            using var filterResponse = await _client.SendAsync(filter);
+            var json = await filterResponse.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(0, json.GetProperty("data").GetProperty("total").GetInt32());
+        }
     }
 
     private static void Authorize(HttpRequestMessage request, string role)

@@ -60,6 +60,7 @@ public class CrmCustomerTagLinkModel : BaseEntity
 
 public class CrmCustomerPhoneSuggestionModel : BaseEntity
 {
+    // Active (not deleted, not dismissed) rows are confirmed "other phones"; dismissed rows were promoted to primary.
     public Guid CrmCustomerId { get; set; }
     public string PhoneE164 { get; set; } = string.Empty;
     public string? RawMatched { get; set; }
