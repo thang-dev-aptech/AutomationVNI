@@ -10,7 +10,7 @@ public sealed class EfZaloOaWebhookStore(AppDbContext db, TimeProvider clock) : 
 {
     public Task<Guid?> FindConnectedChannelIdAsync(string oaExternalId, CancellationToken ct)
         => db.SocialChannels.AsNoTracking()
-            .Where(x => x.Platform == SocialPlatform.Zalo && x.IsActive && !x.IsDeleted
+            .Where(x => x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal && x.IsActive && !x.IsDeleted
                 && x.ExternalPageId == oaExternalId)
             .Select(x => (Guid?)x.Id)
             .SingleOrDefaultAsync(ct);

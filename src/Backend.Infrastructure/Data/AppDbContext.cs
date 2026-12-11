@@ -24,6 +24,7 @@ using Backend.Modules.Users;
 using Backend.Modules.ShortLink;
 using Backend.Modules.SocialConnection;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
+using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Shared.Querying;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -132,6 +133,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloOaOutboundAttemptModel> ZaloOaOutboundAttempts => Set<ZaloOaOutboundAttemptModel>();
     public DbSet<ZaloOaGroupMemberModel> ZaloOaGroupMembers => Set<ZaloOaGroupMemberModel>();
     public DbSet<ZaloOaVerifiedInteractionModel> ZaloOaVerifiedInteractions => Set<ZaloOaVerifiedInteractionModel>();
+    public DbSet<ZaloPersonalDeviceModel> ZaloPersonalDevices => Set<ZaloPersonalDeviceModel>();
+    public DbSet<ZaloPersonalPairingCodeModel> ZaloPersonalPairingCodes => Set<ZaloPersonalPairingCodeModel>();
+    public DbSet<ZaloPersonalSelectedChatModel> ZaloPersonalSelectedChats => Set<ZaloPersonalSelectedChatModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -151,6 +155,30 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
         modelBuilder.HasCollation(PageOrdering.VietnameseCollation, "vi-VN", provider: "icu", deterministic: true);
         modelBuilder.HasCollation("ci_icu", "und-u-ks-level2", provider: "icu", deterministic: false);
         modelBuilder.ApplyConfiguration(new CrmQuickReplyConfiguration());
+
+        modelBuilder.Entity<ZaloPersonalDeviceModel>(e =>
+        {
+            e.ToTable("ZaloPersonalDevices"); e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.SocialChannelId, x.RevokedAt });
+        });
+        modelBuilder.Entity<ZaloPersonalPairingCodeModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPairingCodes"); e.HasKey(x => x.Id);
+            e.Property(x => x.CodeHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(x => x.CodeHash).IsUnique();
+            e.HasIndex(x => new { x.ExpiresAt, x.UsedAt });
+        });
+        modelBuilder.Entity<ZaloPersonalSelectedChatModel>(e =>
+        {
+            e.ToTable("ZaloPersonalSelectedChats");
+            e.HasKey(x => new { x.SocialChannelId, x.IsGroup, x.ThreadId });
+            e.Property(x => x.ThreadId).HasMaxLength(300).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.HasIndex(x => new { x.SocialChannelId, x.IsGroup, x.ThreadId }).IsUnique();
+        });
 
         modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(ViLower), [typeof(string)])!)
             .HasName("lower").IsBuiltIn();

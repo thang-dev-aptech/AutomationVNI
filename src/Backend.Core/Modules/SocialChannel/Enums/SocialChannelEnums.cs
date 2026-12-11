@@ -17,7 +17,8 @@ public enum SocialChannelType
     Instagram = 2,
     Group = 3,
     Threads = 4,
-    TikTok = 5
+    TikTok = 5,
+    ZaloPersonal = 6
 }
 
 /// <summary>OAuth provider for SocialConnection (Meta, LinkedIn, …).</summary>

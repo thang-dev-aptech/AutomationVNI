@@ -25,7 +25,7 @@ public sealed class ZaloReplyStateReader(AppDbContext db, IPageMessageReplyPolic
 
         var channelIds = zaloConversations.Select(x => x.SocialChannelId).Distinct().ToList();
         var channels = await db.SocialChannels.AsNoTracking()
-            .Where(x => channelIds.Contains(x.Id) && x.Platform == SocialPlatform.Zalo)
+            .Where(x => channelIds.Contains(x.Id) && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal)
             .ToDictionaryAsync(x => x.Id, ct);
         var needsReconnect = await db.ZaloOaTokens.AsNoTracking()
             .Where(x => channelIds.Contains(x.SocialChannelId))

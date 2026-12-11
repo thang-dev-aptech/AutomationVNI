@@ -16,7 +16,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == dto.SocialChannelId
-                && x.Platform == SocialPlatform.Zalo, ct)
+                && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal, ct)
             ?? throw new InvalidOperationException("Zalo channel no longer exists.");
 
         var kind = dto.Kind == ZaloOaIncomingMessageKind.GmfGroup
@@ -178,7 +178,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var channelExists = await db.SocialChannels.AnyAsync(x => x.Id == socialChannelId
-            && x.Platform == SocialPlatform.Zalo, ct);
+            && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal, ct);
         if (!channelExists) return;
         var conversation = await db.PageConversations.FirstOrDefaultAsync(x => !x.IsDeleted
             && x.SocialChannelId == socialChannelId && x.ConversationKind == ZaloConversationKind.GmfGroup

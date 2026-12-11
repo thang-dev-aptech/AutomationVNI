@@ -23,7 +23,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
                     && channel.Platform == SocialPlatform.Zalo)
                 && conversation.LastCustomerMessageAt >= standardCutoff)
             || db.SocialChannels.Any(channel => channel.Id == conversation.SocialChannelId
-                && channel.Platform == SocialPlatform.Zalo
+                && channel.Platform == SocialPlatform.Zalo && channel.ChannelType != SocialChannelType.ZaloPersonal
                 && (conversation.ConversationKind == ZaloConversationKind.GmfGroup
                     || (conversation.ConversationKind == ZaloConversationKind.Direct
                         && db.ZaloOaVerifiedInteractions.Any(evidence => !evidence.IsDeleted
@@ -132,7 +132,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
 
         var channel = await db.SocialChannels.AsNoTracking()
             .Where(x => x.Id == conversation.SocialChannelId)
-            .Select(x => new { x.PageName, x.Platform, x.ExternalPageId })
+            .Select(x => new { x.PageName, x.Platform, x.ChannelType, x.ExternalPageId })
             .FirstOrDefaultAsync(ct);
         var messages = await db.PageMessages.AsNoTracking()
             .Where(x => x.PageConversationId == id && !x.IsDeleted)
@@ -146,7 +146,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
             && (conversation.LastReadAtUtc is null || (channel?.Platform == SocialPlatform.Zalo
                 ? m.CreatedAt > conversation.LastReadAtUtc : m.SentAt > conversation.LastReadAtUtc)));
         result.Messages = messages.Select(PageConversationQueries.ToMessageResponse).ToList();
-        var group = channel?.Platform == SocialPlatform.Zalo && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
+        var group = channel?.Platform == SocialPlatform.Zalo && channel.ChannelType != SocialChannelType.ZaloPersonal && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
         var members = group
             ? await db.ZaloOaGroupMembers.AsNoTracking().Where(x => x.PageConversationId == id && !x.IsDeleted).ToListAsync(ct)
             : [];

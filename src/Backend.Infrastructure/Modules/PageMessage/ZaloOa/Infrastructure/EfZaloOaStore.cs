@@ -12,7 +12,7 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
 {
     public async Task<IReadOnlyList<ZaloOaStatusDto>> ListStatusesAsync(CancellationToken ct)
     {
-        var channels = await db.SocialChannels.AsNoTracking().Where(x => x.Platform == SocialPlatform.Zalo)
+        var channels = await db.SocialChannels.AsNoTracking().Where(x => x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal)
             .Select(x => new { x.Id, x.ExternalPageId, x.PageName, x.IsActive, x.IsDeleted }).ToListAsync(ct);
         var tokens = await db.Set<ZaloOaTokenModel>().AsNoTracking().ToDictionaryAsync(x => x.SocialChannelId, ct);
         return channels.Select(x => ToStatus(x.Id, x.ExternalPageId, x.PageName, x.IsActive, x.IsDeleted,
@@ -21,7 +21,7 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
 
     public async Task<ZaloOaStatusDto?> GetStatusAsync(Guid channelId, CancellationToken ct)
     {
-        var channel = await db.SocialChannels.AsNoTracking().Where(x => x.Id == channelId && x.Platform == SocialPlatform.Zalo)
+        var channel = await db.SocialChannels.AsNoTracking().Where(x => x.Id == channelId && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal)
             .Select(x => new { x.Id, x.ExternalPageId, x.PageName, x.IsActive, x.IsDeleted }).SingleOrDefaultAsync(ct);
         if (channel is null) return null;
         var token = await db.Set<ZaloOaTokenModel>().AsNoTracking().SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
@@ -60,7 +60,7 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
     }
 
     public Task<Guid?> FindChannelIdByOaAsync(string oaId, CancellationToken ct)
-        => db.SocialChannels.AsNoTracking().Where(x => x.Platform == SocialPlatform.Zalo
+        => db.SocialChannels.AsNoTracking().Where(x => x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal
                 && x.ExternalPageId == oaId)
             .OrderBy(x => x.IsDeleted)
             .ThenByDescending(x => x.UpdatedAt ?? x.DeletedAt ?? x.CreatedAt)
@@ -74,7 +74,11 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
         // Serialize first-time callbacks for one OA so parallel grants converge on one channel row.
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({oaId}, 731249))", ct);
+        var personalCollision = await db.SocialChannels.AnyAsync(x => x.Platform == SocialPlatform.Zalo
+                && x.ExternalPageId == oaId && x.ChannelType == SocialChannelType.ZaloPersonal, ct);
+        if (personalCollision) throw new InvalidOperationException("UID is already associated with a personal Zalo account.");
         var existing = await db.SocialChannels.Where(x => x.Platform == SocialPlatform.Zalo
+                && x.ChannelType != SocialChannelType.ZaloPersonal
                 && x.ExternalPageId == oaId)
             .OrderBy(x => x.IsDeleted)
             .ThenByDescending(x => x.UpdatedAt ?? x.DeletedAt ?? x.CreatedAt)
@@ -82,7 +86,7 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
             .FirstOrDefaultAsync(ct);
         var channel = reconnectChannelId is null
             ? existing
-            : await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == reconnectChannelId && x.Platform == SocialPlatform.Zalo, ct);
+            : await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == reconnectChannelId && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal, ct);
         if (reconnectChannelId is not null && channel is null) throw new InvalidOperationException("OAuth target no longer exists.");
         if (reconnectChannelId is not null && existing is not null && existing.Id != reconnectChannelId)
             throw new InvalidOperationException("OA is already associated with a different channel.");
@@ -139,7 +143,7 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
 
     public async Task<bool> DisconnectAsync(Guid channelId, CancellationToken ct)
     {
-        var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == channelId && x.Platform == SocialPlatform.Zalo, ct);
+        var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == channelId && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal, ct);
         if (channel is null) return false;
         var token = await db.Set<ZaloOaTokenModel>().SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
         if (token is not null) db.Set<ZaloOaTokenModel>().Remove(token);

@@ -23,6 +23,8 @@ public class SocialChannelController
 
     protected override async Task<SocialChannelModel> CreateEntityAsync(CreateSocialChannelRequest request, CancellationToken ct)
     {
+        if (request.ChannelType == Backend.Modules.SocialChannel.Enums.SocialChannelType.ZaloPersonal)
+            throw new UnauthorizedAccessException("Personal Zalo channels must be paired through Zalo Personal.");
         if (request.Platform == Backend.Modules.SocialChannel.Enums.SocialPlatform.Zalo)
             throw new UnauthorizedAccessException("Zalo OA channels must be created through OAuth.");
         if (string.IsNullOrWhiteSpace(request.PageName)) throw new ArgumentException("Tên page không được để trống");
@@ -46,6 +48,7 @@ public class SocialChannelController
     [Authorize(Roles = "Admin")]
     public override Task<IActionResult> Create([FromBody] CreateSocialChannelRequest request, CancellationToken ct)
         => request.Platform == Backend.Modules.SocialChannel.Enums.SocialPlatform.Zalo
+            || request.ChannelType == Backend.Modules.SocialChannel.Enums.SocialChannelType.ZaloPersonal
             ? Task.FromResult<IActionResult>(Forbid()) : base.Create(request, ct);
 
     [Authorize(Roles = "Admin")]

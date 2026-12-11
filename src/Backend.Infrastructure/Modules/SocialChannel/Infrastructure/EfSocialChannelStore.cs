@@ -14,10 +14,11 @@ internal sealed class EfSocialChannelStore(AppDbContext db)
     public Task<SocialChannelModel?> FindByExternalIdAsync(
         SocialPlatform platform, string externalId, CancellationToken ct)
         => Db.SocialChannels.FirstOrDefaultAsync(
-            channel => channel.Platform == platform && channel.ExternalPageId == externalId, ct);
+            channel => channel.Platform == platform && channel.ExternalPageId == externalId
+                && (platform != SocialPlatform.Zalo || channel.ChannelType != SocialChannelType.ZaloPersonal), ct);
 
     private IQueryable<SocialChannelModel> QueryAvailable(IReadOnlyCollection<Guid> liveConnectionIds)
-        => NotDeleted.Where(channel => channel.IsActive
+        => NotDeleted.Where(channel => channel.ChannelType != SocialChannelType.ZaloPersonal && channel.IsActive
             && (channel.SocialConnectionId == null || liveConnectionIds.Contains(channel.SocialConnectionId.Value)));
 
     public Task<List<SocialChannelModel>> ListAvailableAsync(
@@ -62,5 +63,5 @@ internal sealed class EfSocialChannelStore(AppDbContext db)
 
     public Task<bool> HasZaloChannelForConnectionAsync(Guid connectionId, CancellationToken ct)
         => Db.SocialChannels.AnyAsync(channel => channel.SocialConnectionId == connectionId
-            && channel.Platform == SocialPlatform.Zalo && !channel.IsDeleted, ct);
+            && channel.Platform == SocialPlatform.Zalo && channel.ChannelType != SocialChannelType.ZaloPersonal && !channel.IsDeleted, ct);
 }

@@ -20,7 +20,7 @@ internal sealed class EfSocialChannelDirectory(
     public Task<List<SocialChannelDirectoryEntry>> ListAvailableAsync(CancellationToken ct = default)
     {
         var liveIds = connections.QueryLiveIds();
-        var available = NotDeleted.Where(channel => channel.IsActive
+        var available = NotDeleted.Where(channel => channel.ChannelType != Backend.Modules.SocialChannel.Enums.SocialChannelType.ZaloPersonal && channel.IsActive
             && (channel.SocialConnectionId == null || liveIds.Contains(channel.SocialConnectionId.Value)));
         return Project(available, liveIds).ToListAsync(ct);
     }
@@ -38,15 +38,15 @@ internal sealed class EfSocialChannelDirectory(
     internal IQueryable<SocialChannelModel> QueryWritableChannels()
     {
         if (userContext.GetCurrentUserRoles().Any(role => string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase)))
-            return NotDeleted;
+            return NotDeleted.Where(channel => channel.ChannelType != Backend.Modules.SocialChannel.Enums.SocialChannelType.ZaloPersonal);
 
         var userName = userContext.GetCurrentUserName()?.Trim();
         if (string.IsNullOrWhiteSpace(userName))
             return NotDeleted.Where(_ => false);
 
         var ownedIds = connections.QueryOwnedIds(userName);
-        return NotDeleted.Where(channel => channel.CreatedBy == userName
-            || (channel.SocialConnectionId.HasValue && ownedIds.Contains(channel.SocialConnectionId.Value)));
+        return NotDeleted.Where(channel => channel.ChannelType != Backend.Modules.SocialChannel.Enums.SocialChannelType.ZaloPersonal && (channel.CreatedBy == userName
+            || (channel.SocialConnectionId.HasValue && ownedIds.Contains(channel.SocialConnectionId.Value))));
     }
 
     private static IQueryable<SocialChannelDirectoryEntry> Project(
