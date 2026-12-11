@@ -74,19 +74,26 @@ describe('API Zalo OA', () => {
 })
 
 describe('Giao diện Zalo OA', () => {
-  it('đang tải, lỗi và thử lại', async () => {
-    const pending = defer(); zaloOaApi.status.mockReturnValueOnce(pending.promise).mockResolvedValue(envelope({ available: true, items: [] }))
-    show(); expect(screen.getByText('Đang tải Zalo OA...')).toBeInTheDocument()
+  it('ẩn khi đang tải và khi không đọc được trạng thái', async () => {
+    const pending = defer(); zaloOaApi.status.mockReturnValueOnce(pending.promise)
+    show(); expect(screen.queryByText(/Zalo/)).not.toBeInTheDocument()
     await act(async () => pending.reject(new Error('lỗi kỹ thuật')))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được Zalo OA')
+    expect(screen.queryByText(/Zalo/)).not.toBeInTheDocument()
     expect(screen.queryByText('lỗi kỹ thuật')).not.toBeInTheDocument()
+  })
+  it('đã bật mà tải lại lỗi thì báo lỗi và cho thử lại', async () => {
+    const { client } = show(); await screen.findByRole('button', { name: 'Kết nối Zalo OA' })
+    zaloOaApi.status.mockRejectedValueOnce(new Error('lỗi kỹ thuật'))
+    await act(async () => { await client.refetchQueries({ queryKey: ['zalo-oa', 'status'] }) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được Zalo OA')
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
     expect(await screen.findByRole('button', { name: 'Kết nối Zalo OA' })).toBeInTheDocument()
   })
-  it('máy chủ chưa bật không hiện nút', async () => {
+  it('máy chủ chưa bật thì không hiện gì về Zalo', async () => {
     zaloOaApi.status.mockResolvedValue(envelope({ available: false, items: [] }))
-    show(); expect(await screen.findByText('Máy chủ chưa bật Zalo OA')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Kết nối Zalo OA' })).not.toBeInTheDocument()
+    show(); await waitFor(() => expect(zaloOaApi.status).toHaveBeenCalled())
+    await act(async () => {})
+    expect(screen.queryByText(/Zalo/)).not.toBeInTheDocument()
   })
   it('nhiều OA, đủ trạng thái và không lộ id', async () => {
     zaloOaApi.status.mockResolvedValue(envelope({ available: true, items: [oa('a', 'connected', 'OA A'), oa('b', 'reconnect', 'OA B'), oa('c', 'disconnected', 'OA C'), oa('d', 'other', 'OA D')] }))
@@ -170,21 +177,17 @@ describe('Kết nối và ngắt', () => {
     fireEvent.click(screen.getByRole('button', { name: /Zalo\s*Kết nối Zalo OA/ }))
     await waitFor(() => expect(zaloOaApi.connect).toHaveBeenCalledWith(null))
   })
-  it('menu Zalo khoá khi server chưa bật', async () => {
+  it('menu không có Zalo khi server chưa bật', async () => {
     zaloOaApi.status.mockResolvedValue(envelope({ available: false, items: [] })); show()
-    await screen.findByText('Máy chủ chưa bật Zalo OA')
+    await waitFor(() => expect(zaloOaApi.status).toHaveBeenCalled())
     fireEvent.click(screen.getByRole('button', { name: '+ Connect' }))
-    const button = screen.getByRole('button', { name: /Zalo\s*Máy chủ chưa bật Zalo OA/ })
-    expect(button).toBeDisabled()
-    fireEvent.click(button)
-    expect(screen.queryByText('Kết nối kênh MXH')).not.toBeInTheDocument()
-    expect(zaloOaApi.connect).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Threads/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Zalo/ })).not.toBeInTheDocument()
   })
-  it('menu Zalo khoá với người không phải Admin', () => {
+  it('menu không có Zalo với người không phải Admin', () => {
     mocks.isAdmin = false; mocks.canManage = true
     show(); fireEvent.click(screen.getByRole('button', { name: '+ Connect' }))
-    const button = screen.getByRole('button', { name: /Zalo\s*Chỉ Admin kết nối được/ })
-    expect(button).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /Zalo/ })).not.toBeInTheDocument()
     expect(zaloOaApi.status).not.toHaveBeenCalled()
   })
   it('form tạo không cho chọn Zalo, nhưng form sửa Zalo vẫn hiện và khoá', () => {

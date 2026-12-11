@@ -7,13 +7,15 @@ const stateLabels = {
 }
 
 export default function ZaloOaConnectionPanel({ status, onRetry, onConnect, onDisconnect, busy }) {
+  // Zalo OA đang tạm ẩn: chỉ hiện khi máy chủ báo đã bật (ZaloOa:Enabled).
+  if (status.data?.available !== true) return null
   const items = Array.isArray(status.data?.items) ? status.data.items : []
   return (
     <section className="zalo-oa-panel card card-body" aria-labelledby="zalo-oa-title">
       <h2 id="zalo-oa-title" className="platforms-section-title">Zalo OA</h2>
-      {status.isLoading ? <p>Đang tải Zalo OA...</p> : status.isError ? (
+      {status.isError ? (
         <div role="alert">Không tải được Zalo OA. <button type="button" className="btn btn-secondary" onClick={onRetry}>Thử lại</button></div>
-      ) : status.data?.available !== true ? <p>Máy chủ chưa bật Zalo OA</p> : (
+      ) : (
         <>
           {items.length > 0 && (
             <ul className="zalo-oa-list">

@@ -402,12 +402,8 @@ function PlatformsPageContent({ permissions, zalo }) {
                 </button>
                 {connectMenuOpen && (
                   <ul className="connect-menu-list">
-                    {PROVIDER_CATALOG.map((entry) => {
-                      const p = entry.id !== 'zalo' ? entry : !zalo
-                        ? { ...entry, supported: false, description: 'Chỉ Admin kết nối được' }
-                        : zalo.status.data?.available !== true
-                          ? { ...entry, supported: false, description: 'Máy chủ chưa bật Zalo OA' }
-                          : { ...entry, connectAction: 'zalo', description: 'Kết nối Zalo OA' }
+                    {PROVIDER_CATALOG.filter((entry) => entry.id !== 'zalo' || zalo?.status.data?.available === true).map((entry) => {
+                      const p = entry.id !== 'zalo' ? entry : { ...entry, connectAction: 'zalo', description: 'Kết nối Zalo OA' }
                       return <li key={p.id}>
                         <button
                           type="button"
