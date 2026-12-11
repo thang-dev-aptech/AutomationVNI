@@ -41,6 +41,12 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
     return () => { active = false }
   }, [isAdmin])
   const showZaloPersonal = isAdmin && zaloPersonal
+  const hideZaloPersonal = useCallback(() => {
+    setZaloPersonal(null)
+    setLocalActiveTab('profile')
+    setVisitedTabs((prev) => new Set(prev).add('profile'))
+    onTabChange?.('profile')
+  }, [onTabChange])
 
   return (
     <div className="crm-settings-feature">
@@ -141,7 +147,7 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
           {visitedTabs.has('quick-replies') && <div hidden={activeTab !== 'quick-replies'}><QuickReplySettings canManage={canManage}
             onDirtyChange={(dirty) => setTabDirty('quick-replies', dirty)} /></div>}
           {isAdmin && visitedTabs.has('accounts') && <div hidden={activeTab !== 'accounts'}><UserAccountsSettings currentUser={user} onDirtyChange={(dirty) => setTabDirty('accounts', dirty)} /></div>}
-          {showZaloPersonal && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><ZaloPersonalSettings initial={zaloPersonal} active={activeTab === 'zalo-personal'} /></div>}
+          {showZaloPersonal && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><ZaloPersonalSettings initial={zaloPersonal} active={activeTab === 'zalo-personal'} onDisabled={hideZaloPersonal} /></div>}
         </div>
       </div>
     </div>

@@ -151,7 +151,9 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             message.Text = "Tin nhắn đã được thu hồi";
             message.AttachmentsJson = null;
             message.UpdatedAt = clock.GetUtcNow().UtcDateTime;
-            if (conversation.LastMessageAt == message.SentAt)
+            // Hai tin cùng giờ gửi: đoạn xem trước là của tin vào sau, thu hồi tin vào trước thì giữ nguyên.
+            if (conversation.LastMessageAt == message.SentAt && !await db.PageMessages.AnyAsync(x => x.PageConversationId == conversation.Id
+                    && x.Id != message.Id && !x.IsDeleted && x.SentAt == message.SentAt && x.CreatedAt > message.CreatedAt, ct))
                 conversation.Snippet = message.Text;
         }
         if (!isNew && quoteId is not null)

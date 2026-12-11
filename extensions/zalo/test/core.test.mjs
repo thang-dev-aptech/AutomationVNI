@@ -88,3 +88,14 @@ test('mã số đã mất độ chính xác thì bỏ, không gửi mã sai', ()
   assert.equal(core.normalizeMessage({ ...base, msgId: 123 }).messageId, '123')
   assert.equal(core.normalizeMessage({ ...base, msgId: '1', content: { deleteMsg: 1, globalMsgId: 98765432101234567890 } }), null)
 })
+
+test('bản ghi đi vào hàng đợi chỉ còn đúng các trường của hợp đồng', () => {
+  const good = { type: 'message', messageId: 'm', threadId: 't', isGroup: false, senderId: 's', senderName: 'Lan', isSelf: false, sentAt: 5, text: 'x', contentKind: 'webchat', attachments: [{ kind: 'link', url: 'https://a.test/', thumbnailUrl: null, title: 'T' }], quotedMessageId: null }
+  const extra = { ...good, zpw_enk: 'SECRET', __proto__: { y: 1 }, attachments: [{ ...good.attachments[0], cookie: 'SECRET' }, { kind: 'link', url: 'javascript:alert(1)', title: '' }, null] }
+  const picked = core.pickMessage(extra)
+  assert.deepEqual(Object.keys(picked).sort(), Object.keys(good).sort())
+  assert.equal(JSON.stringify(picked).includes('SECRET'), false)
+  assert.deepEqual(picked.attachments[0], good.attachments[0])
+  assert.equal(picked.attachments[1].url, null)
+  for (const bad of [null, 'x', { ...good, messageId: { a: 1 } }, { ...good, type: 'other' }, { ...good, threadId: '' }]) assert.equal(core.pickMessage(bad), null)
+})

@@ -217,6 +217,32 @@ public sealed class ZaloPersonalStoreTests
             || selected.Select(x => x.ThreadId).SequenceEqual(["b1"]));
     }
 
+    [Fact]
+    public async Task Disconnect_WaitsForARunningChatReplacement_AndLeavesNoSelection()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var setup = new AppDbContext(database.Options);
+        var store = new EfZaloPersonalStore(setup, TimeProvider.System);
+        var code = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
+        var pair = (await store.PairAsync(code.Code, "uid", "User", "Device", default))!;
+        var deviceId = (await store.AuthenticateDeviceAsync(pair.DeviceToken, default))!.DeviceId;
+
+        // Lượt lưu danh sách chat đang giữ khoá kênh, đã kiểm tra thiết bị xong nhưng chưa ghi.
+        await using var writer = new AppDbContext(database.Options);
+        await using var tx = await writer.Database.BeginTransactionAsync();
+        await writer.Database.ExecuteSqlAsync($"SELECT 1 FROM \"SocialChannels\" WHERE \"Id\" = {pair.ChannelId} FOR UPDATE");
+        await using var db = new AppDbContext(database.Options);
+        var disconnecting = Task.Run(() => new EfZaloPersonalStore(db, TimeProvider.System).DisconnectAsync(pair.ChannelId, default));
+        await Task.Delay(1000);
+        Assert.False(disconnecting.IsCompleted);
+        writer.ZaloPersonalSelectedChats.Add(new() { SocialChannelId = pair.ChannelId, ThreadId = "late", Name = "Chat", SelectedAt = DateTime.UtcNow, SelectedByDeviceId = deviceId });
+        await writer.SaveChangesAsync();
+        await tx.CommitAsync();
+
+        Assert.True(await disconnecting.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Empty(await setup.ZaloPersonalSelectedChats.AsNoTracking().ToListAsync());
+    }
+
     private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
     {
         private DateTimeOffset _now = now;

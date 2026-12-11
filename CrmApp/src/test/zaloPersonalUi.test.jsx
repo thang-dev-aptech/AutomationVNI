@@ -81,7 +81,7 @@ describe('cài đặt Zalo cá nhân', () => {
     accounts = [account([...accounts[0].devices, device('d9', { lastSeenAt: '2026-12-11T10:00:00Z' })])]
     await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
     expect(screen.queryByTestId('zalo-pairing-code')).toBeNull()
-    expect(screen.getByRole('status')).toHaveTextContent('Đã ghép nối')
+    expect(screen.getByRole('status')).toHaveTextContent('Đã ghép nối thiết bị mới cho “Zalo Tư vấn”')
   })
 
   it('mã hết hạn thì không còn hiện mã', async () => {
@@ -102,6 +102,22 @@ describe('cài đặt Zalo cá nhân', () => {
     fireEvent.click(screen.getByText('Ngắt tài khoản'))
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByText('Ngắt tài khoản')) })
     await waitFor(() => expect(calls).toContain('delete /zalo-personal/accounts/c1'))
+  })
+
+  it('máy chủ tắt tính năng lúc đang mở thì mục này biến mất và quay về hồ sơ', async () => {
+    await openTab()
+    accounts = 404
+    await act(async () => { fireEvent.click(screen.getByText('Tải lại')) })
+    await waitFor(() => expect(screen.queryByTestId('tab-zalo-personal')).toBeNull())
+    expect(screen.queryByTestId('settings-zalo-personal-pane')).toBeNull()
+    expect(screen.getByTestId('settings-profile-pane')).toBeVisible()
+  })
+
+  it('mở mục này thì hỏi lại trạng thái ngay, không dùng dữ liệu từ lúc mở Cài đặt', async () => {
+    await open()
+    accounts = [account([device('d1', { lastSeenAt: '2026-12-11T09:00:00Z' })])]
+    fireEvent.click(screen.getByTestId('tab-zalo-personal'))
+    await waitFor(() => expect(screen.getByTestId('zalo-device-d1')).toHaveTextContent('Mất kết nối'))
   })
 
   it('tải lỗi thì báo và giữ danh sách cũ', async () => {

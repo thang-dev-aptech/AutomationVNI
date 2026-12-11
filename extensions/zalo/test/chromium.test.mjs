@@ -74,16 +74,20 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     window.pushMsgs=(cmd,msgs)=>fetch('/fixture-push',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({cmd,msgs})});
     window.safeState=()=>({wsCount,workerCount,wsInstance:ws instanceof WebSocket,workerInstance:w instanceof Worker,postCount});
   </script>`
-  const zalo = http.createServer((req, res) => {
+  let hiddenIds = ['peer-hidden']
+  let loginUid = 'my-work-uid'
+  let holdHidden = null // đặt một promise để giả Zalo trả danh sách chat ẩn chậm
+  const zalo = http.createServer(async (req, res) => {
     if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(page.replace('127.0.0.1:0', `127.0.0.1:${zalo.address()?.port || 0}`)) }
     const fixtures = {
-      '/login': { error_code: 0, data: { error_code: 0, data: { uid: 'my-work-uid', zpw_enk: secretMarker, zpw_ws: ['wss://x'] } } },
+      '/login': { error_code: 0, data: { error_code: 0, data: { uid: loginUid, zpw_enk: secretMarker, zpw_ws: ['wss://x'] } } },
       // Danh bạ cũng có uid và hồ sơ của người khác: không được nhận nhầm là tài khoản đang mở.
       '/friends': { data: { uid: 'friend-1', profiles: { 'friend-1': { userId: 'friend-1', displayName: 'Bạn bè' } } } },
       '/me': { error_code: 0, data: { profile: { userId: 'my-work-uid', displayName: 'Tài khoản công việc', phoneNumber: secretMarker } } },
       '/groups': { data: { gridInfoMap: { 'group-unselected': { name: 'Nhóm chưa chọn', totalMember: 4 }, 'group-selected': { name: 'Nhóm được chọn', totalMember: 5 } } } },
-      '/hidden': { error_code: 0, data: { pin: pinMarker, threads: [{ is_group: 0, thread_id: 'peer-hidden' }] } },
+      '/hidden': { error_code: 0, data: { pin: pinMarker, threads: hiddenIds.map(thread_id => ({ is_group: 0, thread_id })) } },
     }
+    if (req.url === '/hidden') await holdHidden
     if (fixtures[req.url]) { zaloRequests.push(req.url); res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(fixtures[req.url])) }
     if (req.url === '/fixture-worker.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`setTimeout(()=>postMessage({data:{msgs:[{msgId:'worker-message',uidFrom:'peer-selected',idTo:'my-work-uid',dName:'Khách chọn',ts:'1765424000000',msgType:'webchat',content:'từ worker'}]}}),1000)`) }
     if (req.url === '/fixture-push' && req.method === 'POST') {
@@ -155,6 +159,7 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     const notice = popupSession ? await run(popupSession, "document.querySelector('#notice')?.textContent").catch(() => '') : ''
     assert.fail(`${message}${notice ? `; popup=${notice}` : ''}`)
   }
+  const openZaloTab = async () => (await call('Target.createTarget', { url: `http://127.0.0.1:${zaloPort}/` })).result.targetId
   const openPopup = async () => {
     popupSession = await target(`chrome-extension://${extId}/popup.html`)
     await delay(300)
@@ -248,9 +253,32 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     const page1 = JSON.parse(await run(zaloSession, 'JSON.stringify(window.safeState())'))
     assert.ok(page1.wsInstance && page1.workerInstance && page1.wsCount > 0, 'WebSocket/Worker của trang phải hoạt động như cũ')
 
+    // Chat đã chọn bị ẩn từ điện thoại lúc Chrome đóng: tin của nó về trước danh sách chat ẩn mới thì cũng không được gửi.
+    await toggle('Nhóm được chọn', true, 'group-selected')
     await closeBrowser()
     failId = ''
+    hiddenIds = ['peer-hidden', 'group-selected']
+    let releaseHidden
+    holdHidden = new Promise(resolve => { releaseHidden = resolve })
+    const requestsBefore = messageRequests.length
     popupSession = await launch()
+    await waitFor(async () => JSON.parse(await getPopupState() || '{}').status === 'waiting-hidden', 'chưa có danh sách chat ẩn thì phải chờ')
+    await emit(521, [{ msgId: 'hidden-while-closed', uidFrom: 'member-1', idTo: 'group-selected', dName: 'Thành viên', ts: '1765424002000', msgType: 'webchat', content: 'tin nhóm vừa ẩn' }], 'groupMsgs')
+    await emit(501, [msg('while-waiting-hidden', 'peer-selected')])
+    await delay(1500)
+    assert.equal(messageRequests.length, requestsBefore, 'chưa biết chat nào ẩn thì không gửi tin nào')
+    // Danh sách của một tài khoản khác ở tab khác không mở được chặn cho tài khoản đã ghép.
+    const [waiting, release] = [holdHidden, releaseHidden]
+    holdHidden = null; hiddenIds = ['of-another-account']; loginUid = 'another-account'
+    const otherTab = await openZaloTab()
+    await delay(2500)
+    assert.equal(messageRequests.length, requestsBefore, 'danh sách chat ẩn của tài khoản khác đã mở chặn')
+    await call('Target.closeTarget', { targetId: otherTab })
+    hiddenIds = ['peer-hidden', 'group-selected']; loginUid = 'my-work-uid'
+    release(); await waiting
+    await waitFor(() => got('while-waiting-hidden') === 1, 'có danh sách chat ẩn rồi thì tin đang chờ phải được gửi', 40000)
+    assert.equal(sent('hidden-while-closed'), false, 'tin của chat vừa ẩn đã bị gửi')
+    assert.equal(JSON.parse(await getPopupState()).selectedChats.some(c => c.threadId === 'group-selected'), false, 'chat vừa ẩn phải tự bỏ chọn')
     await waitFor(() => got('retry-after-restart') === 1, 'hàng đợi không phục hồi sau khi mở lại trình duyệt', 100000)
     // Trang tiện ích vừa mở có thể chưa nạp xong.
     await waitFor(async () => JSON.parse(await getPopupState() || '{}').selectedChats?.some(c => c.threadId === 'peer-selected'), 'lựa chọn phải còn sau khi mở lại')

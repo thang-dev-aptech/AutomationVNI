@@ -5,6 +5,7 @@ const STATUS = {
   'not-paired': ['Chưa nối', ''],
   'no-tab': ['Chưa thấy tab Zalo', 'Hãy mở chat.zalo.me. Nếu tab đã mở sẵn thì tải lại tab đó. Tin chỉ về CRM khi tab Zalo đang mở.'],
   'wrong-account': ['Sai tài khoản', 'Zalo đang mở không phải tài khoản đã ghép, hoặc CRM đã ngừng tài khoản này. Tin đang không được chuyển.'],
+  'waiting-hidden': ['Đang chờ Zalo', 'Tiện ích đợi Zalo tải xong danh sách chat ẩn rồi mới chuyển tin, để không chuyển nhầm. Nếu chờ quá 1 phút, hãy đóng các tab Zalo thừa rồi tải lại tab còn lại.'],
   offline: ['Không tới được CRM', 'Tin đang được giữ trên máy này và sẽ tự gửi lại.'],
   'needs-pair': ['Cần ghép lại', 'CRM đã thu hồi thiết bị này. Hãy xin Admin mã ghép nối mới.'],
 }

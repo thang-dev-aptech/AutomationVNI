@@ -216,6 +216,30 @@ public sealed class ZaloPersonalReceiveTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DeselectedChat_DoesNotRevealWhichMessagesAreStored()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"));
+        var stored = Msg("m1", "lan", "lan", "Lan", "Đã lưu");
+        Assert.Equal(["accepted"], await SendAsync(device, stored));
+        Assert.Equal(["duplicate"], await SendAsync(device, stored));
+        await using (var scope = _sp.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<IZaloPersonalStore>().ReplaceChatsAsync(device.Id, device.Uid, [], default);
+        Assert.Equal(["not-selected", "not-selected"], await SendAsync(device, stored, Msg("m2", "lan", "lan", "Lan", "Chưa lưu")));
+    }
+
+    [Fact]
+    public async Task RecallingTheEarlierOfTwoMessagesSentTogether_KeepsTheLatestPreview()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"));
+        var first = Msg("m1", "lan", "lan", "Lan", "Tin một");
+        await SendAsync(device, first, first with { MessageId = "m2", Text = "Tin hai" });
+        await SendAsync(device, first with { Type = "recall", Text = null });
+        Assert.Equal("Tin hai", (await ReadAsync(db => db.PageConversations.SingleAsync())).Snippet);
+        await SendAsync(device, first with { MessageId = "m2", Type = "recall", Text = null });
+        Assert.Equal("Tin nhắn đã được thu hồi", (await ReadAsync(db => db.PageConversations.SingleAsync())).Snippet);
+    }
+
+    [Fact]
     public async Task DeselectingOrRevoking_StopsTheVeryNextMessage()
     {
         var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"));

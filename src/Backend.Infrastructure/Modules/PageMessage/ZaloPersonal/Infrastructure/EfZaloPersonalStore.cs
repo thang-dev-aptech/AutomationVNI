@@ -42,6 +42,8 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
     public async Task<bool> DisconnectAsync(Guid channelId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Khoá kênh trước khi đọc: lượt lưu danh sách chat đang dở phải xong trước, nếu không lựa chọn của nó sẽ sót lại.
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
         var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == channelId && x.ChannelType == SocialChannelType.ZaloPersonal, ct);
         if (channel is null) return false;
         var now = clock.GetUtcNow().UtcDateTime;
@@ -160,9 +162,13 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
         if (identity is null) return null;
         if (zaloIngestor is null) throw new InvalidOperationException("Zalo message ingestion is unavailable.");
         var results = new List<ZaloPersonalMessageResult>(messages.Count);
+        var selected = (await db.ZaloPersonalSelectedChats.AsNoTracking().Where(x => x.SocialChannelId == identity.ChannelId)
+            .Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct)).Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
         foreach (var item in messages)
         {
             if (!ValidIncoming(item)) { results.Add(new(item?.MessageId, "invalid")); continue; }
+            // Chat đã bỏ chọn thì không trả lời gì thêm, kể cả việc tin đó đã có trong CRM hay chưa.
+            if (!selected.Contains((item!.IsGroup, item.ThreadId!))) { results.Add(new(item.MessageId, "not-selected")); continue; }
             // Read selection for the exact channel and chat. The ingestion path owns persistence and deduplication.
             var existing = item!.Type != "recall" && await db.PageMessages.AsNoTracking().AnyAsync(x => x.SocialChannelId == identity.ChannelId
                 && x.ExternalMessageId == item.MessageId && !x.IsDeleted, ct);

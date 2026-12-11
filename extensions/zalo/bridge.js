@@ -16,12 +16,13 @@
     }
   }
   const forward = data => { chain = chain.then(() => deliver(data)) }
+  forward({ kind: 'page-start' }) // trước mọi dữ liệu của trang này
   document.addEventListener('crm-zalo-event', event => {
     let data
     try { data = JSON.parse(String(event.detail || '')) } catch { return }
     if (!data || typeof data !== 'object') return
     if (data.kind === 'hook-ready') { hookReady = true; return }
-    if (['messages', 'groups'].includes(data.kind) && !uid) { waiting = [...waiting, data].slice(-MAX_WAITING); return }
+    if (['messages', 'groups', 'hidden'].includes(data.kind) && !uid) { waiting = [...waiting, data].slice(-MAX_WAITING); return }
     if (data.kind === 'account' && typeof data.uid === 'string' && data.uid) {
       if (uid && uid !== data.uid) waiting = []
       uid = data.uid

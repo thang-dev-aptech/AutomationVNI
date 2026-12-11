@@ -7,7 +7,7 @@ import SettingsFeature from '../../features/settings/SettingsFeature'
 import { useSettingsModal } from './useSettingsModal'
 import './SettingsModal.css'
 
-const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
 
 export default function SettingsModal() {
   const {

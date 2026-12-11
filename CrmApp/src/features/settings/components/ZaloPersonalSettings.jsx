@@ -32,7 +32,7 @@ function DeviceRow({ device, now, busy, onRevoke }) {
 }
 
 /** Quản lý tài khoản Zalo cá nhân đã ghép với tiện ích Chrome. `initial` là lần tải SettingsFeature dùng để quyết định hiện tab. */
-export default function ZaloPersonalSettings({ initial, active = true }) {
+export default function ZaloPersonalSettings({ initial, active = true, onDisabled }) {
   const [snapshot, setSnapshot] = useState(initial)
   const [loadError, setLoadError] = useState(initial.error ? 'Không tải được danh sách tài khoản Zalo.' : '')
   const [actionError, setActionError] = useState('')
@@ -63,22 +63,32 @@ export default function ZaloPersonalSettings({ initial, active = true }) {
       if (!isCurrent()) return
       setSnapshot(next)
       setLoadError('')
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return
+      if (error?.response?.status === 404) { onDisabled?.(); return } // máy chủ vừa tắt tính năng
       // Giờ vẫn phải chạy tiếp, nếu không thiết bị cũ sẽ hiện “Đang kết nối” mãi khi CRM mất mạng.
       setSnapshot((prev) => ({ ...prev, now: Date.now() + prev.clockOffset }))
       setLoadError('Không tải được danh sách tài khoản Zalo.')
     }
     const waiting = pairingRef.current
     if (!waiting) return
-    if (next && deviceIds(next.accounts).some((id) => !waiting.known.includes(id))) {
+    const paired = next?.accounts.find((account) => account.devices.some((device) => !waiting.known.includes(device.id)))
+    if (paired) {
       showPairing(null)
-      setNotice('Đã ghép nối thiết bị mới. Hãy chọn các chat cần đưa về CRM trong tiện ích.')
+      // Nêu tên tài khoản: Admin khác có thể vừa ghép một tài khoản khác bằng mã của họ.
+      setNotice(`Đã ghép nối thiết bị mới cho “${paired.displayName}”. Hãy chọn các chat cần đưa về CRM trong tiện ích.`)
     } else if (Date.now() + waiting.clockOffset >= new Date(waiting.expiresAt).getTime()) {
       showPairing(null)
       setNotice('Mã ghép nối đã hết hạn. Hãy tạo mã mới.')
     }
-  }, [showPairing])
+  }, [showPairing, onDisabled])
+
+  // `initial` có từ lúc mở Cài đặt nên có thể đã cũ: mở mục này thì hỏi lại ngay.
+  useEffect(() => {
+    if (!active) return undefined
+    const first = setTimeout(() => void refresh(), 0)
+    return () => clearTimeout(first)
+  }, [active, refresh])
 
   useEffect(() => {
     if (!active) return undefined

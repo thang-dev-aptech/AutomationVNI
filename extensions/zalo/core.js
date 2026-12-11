@@ -90,6 +90,19 @@
       }
     } catch { return null }
   }
+  /** Dữ liệu tới từ trang: chỉ chép đúng các trường của hợp đồng gửi CRM, trường lạ không bao giờ vào hàng đợi. */
+  const pickMessage = m => {
+    if (!m || typeof m !== 'object' || !['message', 'recall'].includes(m.type)) return null
+    const [messageId, threadId, senderId] = [m.messageId, m.threadId, m.senderId].map(value => typeof value === 'string' ? value : '')
+    if (!messageId || messageId.length > 500 || !threadId || threadId.length > 200 || !senderId || senderId.length > 200) return null
+    return {
+      type: m.type, messageId, threadId, isGroup: m.isGroup === true, senderId, senderName: clip(m.senderName, 300), isSelf: m.isSelf === true,
+      sentAt: Math.max(1, Math.min(253402300799999, Math.trunc(Number(m.sentAt) || Date.now()))), text: clip(m.text, MAX_TEXT), contentKind: clip(m.contentKind, 120),
+      attachments: list(m.attachments).slice(0, 100).filter(a => a && typeof a === 'object')
+        .map(a => ({ kind: clip(a.kind, 60), url: safeUrl(a.url), thumbnailUrl: safeUrl(a.thumbnailUrl), title: clip(a.title, 500) })),
+      quotedMessageId: typeof m.quotedMessageId === 'string' && m.quotedMessageId.length <= 500 ? m.quotedMessageId : null,
+    }
+  }
   const eventsFromPayload = (data, ownUid = '') => [
     ...list(data?.msgs).map(m => normalizeMessage(m, false, ownUid)),
     ...list(data?.groupMsgs).map(m => normalizeMessage(m, true, ownUid)),
@@ -133,7 +146,7 @@
   // Mã 4xx lạ (ví dụ 404 khi máy chủ tắt tính năng) là lỗi phía máy chủ: giữ tin lại, không bỏ.
   const classifyHttp = status => status >= 200 && status < 300 ? 'success' : status === 401 ? 'reauth' : status === 403 ? 'wrong-account' : status === 400 || status === 413 ? 'split' : 'retry'
   const retryDelay = (attempt, retryAfter = 0) => Math.min(300000, Math.max(Math.max(1000, Number(retryAfter) || 0), 1000 * (2 ** Math.min(8, Math.max(0, attempt)))))
-  const api = { SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
+  const api = { SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()
