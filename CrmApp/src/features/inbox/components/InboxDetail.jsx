@@ -19,6 +19,7 @@ import QuickReplyInput from './QuickReplyInput'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { canReplyTo, conversationKey } from './inboxDetailHelpers'
 import { isZaloConversation, isZaloGroup, zaloReplyNotice, createZaloRequestId } from './zaloReply'
+import useChatScroll from './useChatScroll'
 
 function useNarrowInbox() {
   const read = () =>
@@ -134,6 +135,7 @@ const InboxDetailBody = ({
   const [tagSelectOpen, setTagSelectOpen] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState(null)
+  const chatScroll = useChatScroll({ kind: item?.kind, detail, loading })
   const messageRefs = useRef(new Map())
   const highlightTimerRef = useRef(null)
   const [highlightedMessage, setHighlightedMessage] = useState(null)
@@ -141,6 +143,7 @@ const InboxDetailBody = ({
   const jumpToMessage = (messageId) => {
     const target = messageRefs.current.get(messageId)
     if (!target) return
+    chatScroll.stopFollowing()
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     target.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
     setHighlightedMessage(messageId)
@@ -396,8 +399,10 @@ const InboxDetailBody = ({
       options.confirmUncertain = true
       options.uncertainAttemptId = snapshot.uncertainAttemptId
     }
+    chatScroll.startSend()
     try {
       await onSendReply(snapshot.text, item, options)
+      chatScroll.finishSend('success')
       requestRef.current = null
       if (mountedRef.current) {
         if (replyTextRef.current.trim() === snapshot.text && (replyTargetRef.current?.id ?? null) === (snapshot.target?.id ?? null)) {
@@ -408,6 +413,7 @@ const InboxDetailBody = ({
         setPendingDelivery(null)
       }
     } catch (err) {
+      chatScroll.finishSend('error')
       const status = err?.response?.status
       const code = err?.response?.data?.errorCode
       const uncertainNetwork = !err?.notSent && (!err?.response || status === 408 || status >= 500)
@@ -471,10 +477,13 @@ const InboxDetailBody = ({
       return
     }
     setSending(true)
+    chatScroll.startSend()
     try {
       await onSendReply(text, item)
+      chatScroll.finishSend('success')
       setReplyText('')
     } catch (err) {
+      chatScroll.finishSend('error')
       const msg = 'Lỗi gửi phản hồi: ' + (err?.response?.data?.message || err?.message)
       if (mountedRef.current) alert(msg)
       else toast.error(withRecipient(msg))
@@ -852,7 +861,7 @@ const InboxDetailBody = ({
       )}
 
       {/* Messages Thread Body */}
-      <div className="crm-chat-messages" data-testid="chat-messages">
+      <div ref={chatScroll.ref} className="crm-chat-messages" data-testid="chat-messages">
         {loading ? (
           <div style={{ textAlign: 'center', padding: '32px', color: 'var(--crm-text-muted)' }}>
             Đang tải nội dung chi tiết...

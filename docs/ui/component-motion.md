@@ -89,3 +89,4 @@ Trong CRM, khối viết style trực tiếp thì gắn `crm-anim-rise`, `crm-an
 | ChannelGroupTab, ConnectionCard, PlatformCard | Danh sách hoặc thẻ; phần chi tiết gập/mở |
 | ZaloOaConnectionPanel | Danh sách OA hiện so le |
 | AppProviders, AuthBootstrap, GuestRoute, ProtectedRoute | Không có giao diện |
+| InboxDetail | Cuộn mượt tới phản hồi đã gửi; giảm chuyển động thì cuộn tức thời |
