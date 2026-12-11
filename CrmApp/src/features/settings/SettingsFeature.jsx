@@ -6,6 +6,8 @@ import TagsSettings from './components/TagsSettings'
 import AutoAssignSettings from './components/AutoAssignSettings'
 import QuickReplySettings from './components/QuickReplySettings'
 import UserAccountsSettings from './components/UserAccountsSettings'
+import ZaloPersonalSettings from './components/ZaloPersonalSettings'
+import { zaloPersonalApi } from './api/settingsApi'
 import './SettingsFeature.css'
 
 export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChange, onDirtyChange }) => {
@@ -27,6 +29,18 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
   }
 
   useEffect(() => onDirtyChange?.(Object.values(dirtyTabs).some(Boolean)), [dirtyTabs, onDirtyChange])
+
+  // Chỉ hiện mục Zalo cá nhân khi máy chủ đang bật tính năng (tắt thì trả 404).
+  const [zaloPersonal, setZaloPersonal] = useState(null)
+  useEffect(() => {
+    if (!isAdmin) return undefined
+    let active = true
+    zaloPersonalApi.accounts()
+      .then((data) => { if (active) setZaloPersonal(data) })
+      .catch((error) => { if (active && error?.response && error.response.status !== 404) setZaloPersonal({ accounts: [], now: Date.now(), clockOffset: 0, error: true }) })
+    return () => { active = false }
+  }, [isAdmin])
+  const showZaloPersonal = isAdmin && zaloPersonal
 
   return (
     <div className="crm-settings-feature">
@@ -70,6 +84,8 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
           >
             Tin nhắn nhanh
           </button>
+          {showZaloPersonal && <button type="button" className={`crm-settings-tab ${activeTab === 'zalo-personal' ? 'active' : ''}`}
+            onClick={() => setActiveTab('zalo-personal')} data-testid="tab-zalo-personal">Zalo cá nhân</button>}
         </div>
 
         {/* Content */}
@@ -125,6 +141,7 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
           {visitedTabs.has('quick-replies') && <div hidden={activeTab !== 'quick-replies'}><QuickReplySettings canManage={canManage}
             onDirtyChange={(dirty) => setTabDirty('quick-replies', dirty)} /></div>}
           {isAdmin && visitedTabs.has('accounts') && <div hidden={activeTab !== 'accounts'}><UserAccountsSettings currentUser={user} onDirtyChange={(dirty) => setTabDirty('accounts', dirty)} /></div>}
+          {showZaloPersonal && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><ZaloPersonalSettings initial={zaloPersonal} active={activeTab === 'zalo-personal'} /></div>}
         </div>
       </div>
     </div>

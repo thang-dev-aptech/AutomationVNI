@@ -67,6 +67,16 @@
   .crm-account-actions > button { flex: 1 1 auto; }
 }
 
+.crm-account-settings-header > .crm-account-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+.crm-zalo-personal-notice { margin: 0 0 12px; color: var(--crm-text-muted); }
+.crm-zalo-personal-notice:empty { margin: 0; }
+.crm-zalo-personal-code { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.crm-zalo-personal-code code { font-size: 20px; font-weight: 700; letter-spacing: 1px; overflow-wrap: anywhere; user-select: all; }
+.crm-zalo-personal-account { border-top: 1px solid var(--crm-border); padding-top: 16px; margin-top: 16px; }
+.crm-zalo-personal-account h4 { margin: 0; overflow-wrap: anywhere; }
+.crm-zalo-personal-devices { list-style: none; margin: 0 0 8px; padding: 0; }
+.crm-zalo-personal-account summary { cursor: pointer; margin-bottom: 8px; color: var(--crm-text-muted); }
+
 .crm-quick-reply-settings-header,
 .crm-quick-reply-actions {
   display: flex;

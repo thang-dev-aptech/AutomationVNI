@@ -47,6 +47,22 @@ export const usersApi = {
   resetPassword: async (id, password) => crmApi.put(`/Users/${id}/password`, { password }),
 }
 
+const unwrap = (res) => res.data?.data ?? res.data
+
+/** Chỉ Admin. Máy chủ tắt tính năng thì mọi đường dẫn trả 404. */
+export const zaloPersonalApi = {
+  /** `now` và `clockOffset` theo giờ máy chủ: giờ máy nhân viên sai không làm sai trạng thái kết nối. */
+  accounts: async () => {
+    const res = await crmApi.get('/zalo-personal/accounts')
+    const serverTime = Date.parse(res.headers?.date ?? '')
+    const clockOffset = Number.isNaN(serverTime) ? 0 : serverTime - Date.now()
+    return { accounts: unwrap(res) ?? [], now: Date.now() + clockOffset, clockOffset }
+  },
+  createPairingCode: async () => unwrap(await crmApi.post('/zalo-personal/pairing-codes')),
+  revokeDevice: async (id) => crmApi.delete(`/zalo-personal/devices/${id}`),
+  disconnect: async (channelId) => crmApi.delete(`/zalo-personal/accounts/${channelId}`),
+}
+
 export const settingsApi = {
   tag: tagApi,
   autoAssign: autoAssignApi,

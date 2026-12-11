@@ -18,6 +18,7 @@ export const PLATFORM_LABELS = {
   tiktok: 'TikTok',
   threads: 'Threads',
   zalo: 'Zalo OA',
+  'zalo-personal': 'Zalo cá nhân',
   generic: 'Mạng xã hội',
 }
 

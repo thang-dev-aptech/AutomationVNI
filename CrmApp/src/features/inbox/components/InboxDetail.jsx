@@ -18,7 +18,7 @@ import SearchableSelect from '../../../shared/components/SearchableSelect'
 import QuickReplyInput from './QuickReplyInput'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { canReplyTo, conversationKey } from './inboxDetailHelpers'
-import { isZaloConversation, isZaloGroup, zaloReplyNotice, createZaloRequestId } from './zaloReply'
+import { isZaloConversation, isZaloGroup, isZaloPersonal, zaloReplyNotice, createZaloRequestId } from './zaloReply'
 import useChatScroll from './useChatScroll'
 import { safeHttpUrl } from '../../../shared/utils/safeUrl'
 
@@ -335,7 +335,8 @@ const InboxDetailBody = ({
   const conv = isMessage ? detail?.conversation : null
   const thread = !isMessage ? detail?.thread : null
   const isGroup = isZalo && isZaloGroup(conv)
-  const zaloNotice = isZalo && !loading ? zaloReplyNotice(conv) : null
+  const zaloPersonal = isZalo && isZaloPersonal(item, conv)
+  const zaloNotice = isZalo && !zaloPersonal && !loading ? zaloReplyNotice(conv) : null
 
   // N2: chưa có dữ liệu xác nhận (đang tải hoặc lỗi) thì khoá. Xem canReplyTo.
   const canSend = !effectiveIsReadOnly && canReplyTo(item, detail, loading)
@@ -614,6 +615,7 @@ const InboxDetailBody = ({
               <Badge variant={isMessage ? 'primary' : 'default'} size="sm">
                 <><Icon name={isMessage ? 'message' : 'note'} size={12} /> {isMessage ? 'Tin nhắn' : 'Bình luận'}</>
               </Badge>
+              {zaloPersonal && <Badge variant="info" size="sm">Zalo cá nhân</Badge>}
               {isGroup && <Badge variant="info" size="sm">Nhóm Zalo</Badge>}
             </div>
             <div style={{ fontSize: '13px', color: 'var(--crm-text-muted)', marginTop: '2px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1006,6 +1008,14 @@ const InboxDetailBody = ({
         {effectiveIsReadOnly ? (
           <div className="crm-readonly-notice" data-testid="viewer-readonly-notice">
             <Icon name="lock" size={14} /> Chế độ Chỉ đọc (Viewer) — Thao tác trả lời và chỉnh sửa bị vô hiệu hoá
+          </div>
+        ) : zaloPersonal ? (
+          <div className="crm-zalo-reply-notice crm-zalo-personal-guide" data-tone="info" data-testid="zalo-personal-reply-guide">
+            <div>
+              <strong>Trả lời trong Zalo</strong>
+              <p>CRM chỉ nhận tin của tài khoản này. Hãy trả lời trên điện thoại hoặc Zalo Web, tin bạn gửi sẽ hiện lại ở đây khi Zalo Web đang mở.</p>
+            </div>
+            <a href="https://chat.zalo.me/" target="_blank" rel="noopener noreferrer">Mở Zalo Web</a>
           </div>
         ) : (
           <>

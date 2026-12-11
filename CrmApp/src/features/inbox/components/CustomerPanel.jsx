@@ -10,6 +10,7 @@ import Icon from '../../../shared/components/Icon'
 import Avatar from '../../../shared/components/Avatar'
 import { formatVnPhone } from '../../../shared/utils/phone'
 import { safeHttpUrl } from '../../../shared/utils/safeUrl'
+import { isZaloPersonal } from './zaloReply'
 
 const MESSAGE_KIND = 1
 
@@ -225,6 +226,7 @@ export function CustomerPanel({
   const stats = profile?.stats || {}
   const isZalo = item?.platform === 6 || participant.platform === 6 || profile?.replyPolicy != null
   const policy = profile?.replyPolicy
+  const zaloPersonal = isZaloPersonal(item, profile)
   const zaloBlocked = !policy || !['Allowed', 'CheckOnSend', 'DeliveryUncertain'].includes(policy.state)
   const zaloGroup = !zaloBlocked && (policy.state === 'CheckOnSend' || !stats.replyWindowClosesAt)
   const zaloWindowLabel = zaloBlocked ? (policy?.reasonCode === 'ReplyWindowClosed' ? 'Hết hạn' : 'Chưa gửi được') : zaloGroup ? 'Không giới hạn' : 'Còn hạn'
@@ -547,7 +549,7 @@ export function CustomerPanel({
                   </div>
 
                   {/* Cửa sổ 24h đối với tin nhắn */}
-                  {(item?.kind === 1 || String(item?.kind).toLowerCase() === 'message') && (
+                  {!zaloPersonal && (item?.kind === 1 || String(item?.kind).toLowerCase() === 'message') && (
                     <div className="crm-customer-window-block" data-testid="reply-window-block">
                       <div className="crm-customer-window-row">
                         <span style={{ fontWeight: 600, fontSize: '12px' }}>{isZalo ? 'Hạn trả lời:' : 'Cửa sổ 24h:'}</span>

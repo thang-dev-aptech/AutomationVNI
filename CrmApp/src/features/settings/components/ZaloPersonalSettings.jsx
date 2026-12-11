@@ -1,0 +1,209 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import Badge from '../../../shared/components/Badge'
+import Button from '../../../shared/components/Button'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
+import { zaloPersonalApi } from '../api/settingsApi'
+
+const OFFLINE_AFTER_MS = 2 * 60 * 1000
+const REFRESH_MS = 30 * 1000
+const PAIRING_REFRESH_MS = 5 * 1000
+const errorText = (error, fallback) => error?.response?.data?.message || fallback
+const deviceIds = (accounts) => accounts.flatMap((account) => account.devices.map((device) => device.id))
+
+function DeviceRow({ device, now, busy, onRevoke }) {
+  const online = device.lastSeenAt && now - new Date(device.lastSeenAt).getTime() <= OFFLINE_AFTER_MS
+  return (
+    <li className="crm-account-row" data-testid={`zalo-device-${device.id}`}>
+      <div className="crm-account-person">
+        <strong>{device.name}</strong>
+        {device.revokedAt ? <small>Thu hồi lúc {formatVietnamDateTime(device.revokedAt)}</small>
+          : !device.lastSeenAt ? <small>Chưa có tín hiệu</small>
+          : <small>{online ? 'Tín hiệu gần nhất' : 'Nhận lần cuối'}: {formatVietnamDateTime(device.lastSeenAt)}</small>}
+      </div>
+      {!device.revokedAt && (
+        <div className="crm-account-actions">
+          {device.lastSeenAt && <Badge variant={online ? 'success' : 'danger'}>{online ? 'Đang kết nối' : 'Mất kết nối'}</Badge>}
+          <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={`Thu hồi ${device.name}`} onClick={onRevoke}>Thu hồi</Button>
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** Quản lý tài khoản Zalo cá nhân đã ghép với tiện ích Chrome. `initial` là lần tải SettingsFeature dùng để quyết định hiện tab. */
+export default function ZaloPersonalSettings({ initial, active = true }) {
+  const [snapshot, setSnapshot] = useState(initial)
+  const [loadError, setLoadError] = useState(initial.error ? 'Không tải được danh sách tài khoản Zalo.' : '')
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [pairing, setPairing] = useState(null)
+  const [confirm, setConfirm] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const mountedRef = useRef(true)
+  const requestRef = useRef(0)
+  const pairingRef = useRef(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  const showPairing = useCallback((next) => {
+    pairingRef.current = next
+    setPairing(next)
+  }, [])
+
+  const refresh = useCallback(async () => {
+    const request = ++requestRef.current
+    const isCurrent = () => mountedRef.current && request === requestRef.current
+    let next = null
+    try {
+      next = await zaloPersonalApi.accounts()
+      if (!isCurrent()) return
+      setSnapshot(next)
+      setLoadError('')
+    } catch {
+      if (!isCurrent()) return
+      // Giờ vẫn phải chạy tiếp, nếu không thiết bị cũ sẽ hiện “Đang kết nối” mãi khi CRM mất mạng.
+      setSnapshot((prev) => ({ ...prev, now: Date.now() + prev.clockOffset }))
+      setLoadError('Không tải được danh sách tài khoản Zalo.')
+    }
+    const waiting = pairingRef.current
+    if (!waiting) return
+    if (next && deviceIds(next.accounts).some((id) => !waiting.known.includes(id))) {
+      showPairing(null)
+      setNotice('Đã ghép nối thiết bị mới. Hãy chọn các chat cần đưa về CRM trong tiện ích.')
+    } else if (Date.now() + waiting.clockOffset >= new Date(waiting.expiresAt).getTime()) {
+      showPairing(null)
+      setNotice('Mã ghép nối đã hết hạn. Hãy tạo mã mới.')
+    }
+  }, [showPairing])
+
+  useEffect(() => {
+    if (!active) return undefined
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, pairing ? PAIRING_REFRESH_MS : REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [active, pairing, refresh])
+
+  const run = async (action, fallback) => {
+    setBusy(true)
+    setActionError('')
+    setNotice('')
+    try {
+      await action()
+    } catch (error) {
+      if (mountedRef.current) setActionError(errorText(error, fallback))
+    } finally {
+      if (mountedRef.current) setBusy(false)
+    }
+  }
+
+  const createCode = () => run(async () => {
+    // Danh sách thiết bị trước khi có mã: thiết bị lạ xuất hiện sau đó nghĩa là đã ghép xong.
+    const before = await zaloPersonalApi.accounts()
+    const code = await zaloPersonalApi.createPairingCode()
+    if (!mountedRef.current) return
+    requestRef.current += 1
+    setSnapshot(before)
+    setLoadError('')
+    showPairing({ ...code, known: deviceIds(before.accounts), clockOffset: before.clockOffset })
+  }, 'Không tạo được mã ghép nối.')
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(pairing.code)
+      setNotice('Đã sao chép mã ghép nối.')
+    } catch {
+      setNotice('Trình duyệt không cho phép sao chép. Hãy chọn và chép mã bằng tay.')
+    }
+  }
+
+  const confirmAction = () => {
+    const { kind, id } = confirm
+    setConfirm(null)
+    void run(async () => {
+      if (kind === 'device') await zaloPersonalApi.revokeDevice(id)
+      else await zaloPersonalApi.disconnect(id)
+      await refresh()
+    }, kind === 'device' ? 'Không thu hồi được thiết bị.' : 'Không ngắt được tài khoản.')
+  }
+
+  const { accounts, now } = snapshot
+  return (
+    <section data-testid="settings-zalo-personal-pane">
+      <header className="crm-account-settings-header">
+        <div>
+          <h3>Zalo cá nhân</h3>
+          <p>Nhận tin từ tài khoản Zalo của trung tâm qua tiện ích Chrome. Chỉ những chat đã chọn mới được đưa về CRM.</p>
+        </div>
+        <div className="crm-account-actions">
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void refresh()}>Tải lại</Button>
+          <Button type="button" size="sm" variant="primary" disabled={busy} onClick={createCode}>Tạo mã ghép nối</Button>
+        </div>
+      </header>
+
+      {(actionError || loadError) && <p role="alert" className="crm-account-error">{actionError || loadError}</p>}
+      <p role="status" className="crm-zalo-personal-notice">{notice}</p>
+
+      {pairing && (
+        <div className="crm-account-form-wrap" data-testid="zalo-pairing-code">
+          <h4>Mã ghép nối</h4>
+          <div className="crm-zalo-personal-code">
+            <code>{pairing.code}</code>
+            <Button type="button" size="sm" variant="secondary" onClick={copyCode}>Sao chép mã</Button>
+          </div>
+          <p>Mã dùng một lần, hết hạn lúc {formatVietnamDateTime(pairing.expiresAt)}.</p>
+          <ol>
+            <li>Mở Zalo Web bằng tài khoản công việc trên máy đã cài tiện ích.</li>
+            <li>Bấm biểu tượng tiện ích, nhập địa chỉ CRM <strong>{window.location.origin}</strong> và mã ở trên.</li>
+            <li>Chọn các chat cần đưa về CRM.</li>
+          </ol>
+        </div>
+      )}
+
+      {accounts.length === 0 && !loadError && <p>Chưa có tài khoản Zalo nào. Hãy tạo mã ghép nối để bắt đầu.</p>}
+      {accounts.map((account) => {
+        const devices = account.devices.filter((device) => !device.revokedAt)
+        const revoked = account.devices.filter((device) => device.revokedAt)
+        return (
+          <article key={account.channelId} className="crm-zalo-personal-account" aria-label={account.displayName}>
+            <div className="crm-account-settings-header">
+              <div><h4>{account.displayName}</h4>{!account.isActive && <Badge variant="default">Đã ngắt</Badge>}</div>
+              {account.isActive && (
+                <Button type="button" size="sm" variant="danger" disabled={busy} aria-label={`Ngắt tài khoản ${account.displayName}`}
+                  onClick={() => setConfirm({ kind: 'account', id: account.channelId, name: account.displayName })}>Ngắt tài khoản</Button>
+              )}
+            </div>
+            {devices.length > 0 ? (
+              <ul className="crm-zalo-personal-devices">
+                {devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={busy}
+                  onRevoke={() => setConfirm({ kind: 'device', id: device.id, name: device.name })} />)}
+              </ul>
+            ) : <p>Không còn thiết bị nào, tin mới sẽ không về CRM.</p>}
+            {revoked.length > 0 && (
+              <details>
+                <summary>Thiết bị đã thu hồi ({revoked.length})</summary>
+                <ul className="crm-zalo-personal-devices">{revoked.map((device) => <DeviceRow key={device.id} device={device} now={now} />)}</ul>
+              </details>
+            )}
+          </article>
+        )
+      })}
+
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.kind === 'device' ? `Thu hồi ${confirm.name}?` : `Ngắt tài khoản ${confirm.name}?`}
+          variant="danger"
+          confirmLabel={confirm.kind === 'device' ? 'Thu hồi' : 'Ngắt tài khoản'}
+          onCancel={() => setConfirm(null)}
+          onConfirm={confirmAction}
+        >
+          <p>{confirm.kind === 'device'
+            ? 'Thiết bị này sẽ ngừng gửi tin về CRM ngay. Muốn dùng lại phải ghép nối bằng mã mới.'
+            : 'Mọi thiết bị của tài khoản sẽ ngừng gửi tin và danh sách chat đã chọn bị xoá. Tin đã nhận vẫn còn trong CRM.'}</p>
+        </ConfirmDialog>
+      )}
+    </section>
+  )
+}

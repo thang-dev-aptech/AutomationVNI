@@ -1,6 +1,9 @@
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 
 export const isZaloConversation = (item, conversation) => item?.platform === 6 || conversation?.replyPolicy != null
+/** Tài khoản Zalo cá nhân nhận tin qua tiện ích Chrome: CRM chỉ hiện tin, nhân viên trả lời ngay trong Zalo. */
+export const isZaloPersonal = (item, conversation) =>
+  (conversation?.replyPolicy ?? item?.replyPolicy)?.reasonCode === 'ZaloPersonalReplyInZalo'
 export const isZaloGroup = (conversation) => conversation?.conversationKind === 1
 
 const blockedReasons = {

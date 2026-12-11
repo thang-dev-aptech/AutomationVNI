@@ -1279,6 +1279,10 @@
 .crm-msg-sender { font-size: 12px; font-weight: 700; }
 
 .crm-zalo-reply-notice[data-tone="info"] { padding: 6px 10px; }
+/* Cùng độ ưu tiên với [data-tone="info"] và đứng sau nên thắng. */
+.crm-zalo-reply-notice.crm-zalo-personal-guide { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 10px 12px; margin-bottom: 0; }
+.crm-zalo-personal-guide > div { flex: 1 1 240px; min-width: 0; }
+.crm-zalo-personal-guide > a { display: inline-flex; align-items: center; min-height: 36px; font-weight: 700; color: inherit; text-decoration: underline; }
 .crm-zalo-send-error { display: flex; align-items: flex-start; gap: 8px; }
 .crm-zalo-send-error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .crm-zalo-send-error > button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
