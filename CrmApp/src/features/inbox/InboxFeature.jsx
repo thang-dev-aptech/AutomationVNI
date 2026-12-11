@@ -68,6 +68,7 @@ export const InboxFeature = () => {
   const activeDetailRef = useRef({ detail, loading: loadingDetail })
   const detailReqRef = useRef(0)
   const normalDetailReqRef = useRef(null)
+  const pendingDetailsRef = useRef(new Map())
   useLayoutEffect(() => {
     activeKeyRef.current = activeKey
     activeDetailRef.current = { detail, loading: loadingDetail }
@@ -560,6 +561,8 @@ export const InboxFeature = () => {
     const key = conversationKey(target)
     if (!key || key !== activeKeyRef.current) return false
     const reqId = ++detailReqRef.current
+    const pending = pendingDetailsRef.current
+    pending.set(key, (pending.get(key) || 0) + 1)
     if (!silent) {
       normalDetailReqRef.current = { key, reqId }
       setDetailState((prev) => ({ key, data: prev.key === key ? prev.data : null, loading: true }))
@@ -571,6 +574,10 @@ export const InboxFeature = () => {
       succeeded = true
     } catch {
       // Silent refresh retains the last verified detail.
+    } finally {
+      const remaining = pending.get(key) - 1
+      if (remaining) pending.set(key, remaining)
+      else pending.delete(key)
     }
     if (!isMountedRef.current || key !== activeKeyRef.current) return false
     const latest = reqId === detailReqRef.current
@@ -596,6 +603,24 @@ export const InboxFeature = () => {
       if (selectedId) await loadDetail({ id: selectedId, kind: selectedKind })
     }
     void loadSelected()
+  }, [selectedId, selectedKind, loadDetail])
+
+  useEffect(() => {
+    if (!selectedId) return undefined
+    const target = { id: selectedId, kind: selectedKind }
+    const refresh = () => {
+      if (document.visibilityState === 'hidden' || !isDetailOnScreen(mobileViewRef.current)) return
+      if (pendingDetailsRef.current.has(conversationKey(target))) return
+      void loadDetail(target, { silent: true })
+    }
+    const timer = setInterval(refresh, 20000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
   }, [selectedId, selectedKind, loadDetail])
 
   // Handlers
