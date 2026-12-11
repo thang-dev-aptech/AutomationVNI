@@ -450,7 +450,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
       {activeTab === 'identities' && (
         <div className="crm-anim-rise" data-testid="identities-pane">
           <p style={{ margin: '0 0 16px', fontSize: '13px', color: 'var(--crm-text-muted)' }}>
-            Mỗi khách hàng có thể sở hữu nhiều danh tính từ các kênh (Facebook Fanpage, Zalo OA...) sau khi được gắn tự động hoặc người dùng xác nhận gộp.
+            Mỗi khách hàng có thể sở hữu nhiều danh tính từ các kênh (Facebook Fanpage, Instagram...) sau khi được gắn tự động hoặc người dùng xác nhận gộp.
           </p>
 
           <div className="crm-anim-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }} data-testid="identities-list">
