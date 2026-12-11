@@ -50,6 +50,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
                 !m.IsDeleted
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
+                && (!db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal) || !m.IsRead)
                 && m.SentAt != null
                 && (x.LastReadAtUtc == null || (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.Platform == SocialPlatform.Zalo)
                     ? m.CreatedAt > x.LastReadAtUtc : m.SentAt > x.LastReadAtUtc))));
@@ -81,7 +82,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         var channelIds = entities.Select(x => x.SocialChannelId).Distinct().ToList();
         var channels = await db.SocialChannels.AsNoTracking()
             .Where(x => channelIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, x => (x.PageName, x.Platform, x.ExternalPageId), ct);
+            .ToDictionaryAsync(x => x.Id, x => (x.PageName, x.Platform, x.ExternalPageId, x.ChannelType), ct);
 
         var items = entities.Select(x => PageConversationQueries.ToResponse(x,
             channels.GetValueOrDefault(x.SocialChannelId).PageName,
@@ -94,6 +95,9 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         }), ct);
         await ZaloReplyStateApplier.ApplyAsync(replyState, entities.Select((x, i) =>
             (x, items[i], (SocialPlatform?)channels.GetValueOrDefault(x.SocialChannelId).Platform)), ct);
+        foreach (var item in entities.Select((x, i) => (x, response: items[i]))
+            .Where(x => channels.GetValueOrDefault(x.x.SocialChannelId).ChannelType == SocialChannelType.ZaloPersonal))
+            SetPersonalReplyBlocked(item.response);
         return new PagedResult<PageConversationResponse>
         {
             Items = items,
@@ -117,6 +121,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
                 !m.IsDeleted
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
+                && (!db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal) || !m.IsRead)
                 && m.SentAt != null
                 && (x.LastReadAtUtc == null || (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.Platform == SocialPlatform.Zalo)
                     ? m.CreatedAt > x.LastReadAtUtc : m.SentAt > x.LastReadAtUtc)))),
@@ -142,11 +147,12 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         var result = PageConversationQueries.ToResponse(conversation, channel?.PageName, channel?.Platform);
         result.UnreadCount = messages.Count(m =>
             !m.IsFromPage
+            && (channel?.ChannelType != SocialChannelType.ZaloPersonal || !m.IsRead)
             && m.SentAt.HasValue
             && (conversation.LastReadAtUtc is null || (channel?.Platform == SocialPlatform.Zalo
                 ? m.CreatedAt > conversation.LastReadAtUtc : m.SentAt > conversation.LastReadAtUtc)));
         result.Messages = messages.Select(PageConversationQueries.ToMessageResponse).ToList();
-        var group = channel?.Platform == SocialPlatform.Zalo && channel.ChannelType != SocialChannelType.ZaloPersonal && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
+        var group = channel?.Platform == SocialPlatform.Zalo && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
         var members = group
             ? await db.ZaloOaGroupMembers.AsNoTracking().Where(x => x.PageConversationId == id && !x.IsDeleted).ToListAsync(ct)
             : [];
@@ -173,6 +179,7 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
                 SenderName = original.SenderName, Text = quoteText, IsFromPage = original.IsFromPage };
         }
         await ZaloReplyStateApplier.ApplyAsync(replyState, [(conversation, result, channel?.Platform)], ct);
+        if (channel?.ChannelType == SocialChannelType.ZaloPersonal) SetPersonalReplyBlocked(result);
         return result;
     }
 
@@ -185,6 +192,14 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         await ZaloOaSnippetFormatter.ApplyAsync(db,
             [new(fresh, channel.Platform, channel.ExternalPageId, channel.PageName, snippet => response.Snippet = snippet)], ct);
         await ZaloReplyStateApplier.ApplyAsync(replyState, [(fresh, response, channel.Platform)], ct);
+        if (channel.ChannelType == SocialChannelType.ZaloPersonal) SetPersonalReplyBlocked(response);
         return response;
+    }
+
+    private static void SetPersonalReplyBlocked(PageConversationResponse response)
+    {
+        response.CanReply = false;
+        response.IsReplyWindowOpen = false;
+        response.ReplyPolicy = new ReplyPolicyResponse { State = "Blocked", ReasonCode = "ZaloPersonalReplyInZalo" };
     }
 }

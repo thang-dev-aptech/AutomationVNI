@@ -3,6 +3,7 @@ using Backend.Data;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.ZaloOa.Application;
+using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.PageMessage.ZaloOa.Infrastructure;
@@ -12,19 +13,58 @@ namespace Backend.Modules.PageMessage.Infrastructure;
 
 internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
 {
-    public async Task IngestAsync(ZaloOaIncomingMessage dto, CancellationToken ct)
+    public Task IngestAsync(ZaloOaIncomingMessage dto, CancellationToken ct)
+        => IngestCoreAsync(dto, null, ct);
+
+    public Task<bool> IngestPersonalAsync(ZaloOaIncomingMessage dto, Guid deviceId, CancellationToken ct)
+        => IngestCoreAsync(dto, deviceId, ct);
+
+    private async Task<bool> IngestCoreAsync(ZaloOaIncomingMessage dto, Guid? personalDeviceId, CancellationToken ct)
     {
+        var isRecall = personalDeviceId.HasValue && dto.IsRecall;
+        if (isRecall) dto = dto with { Text = "Tin nhắn đã được thu hồi", AttachmentsJson = null };
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == dto.SocialChannelId
-                && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal, ct)
+                && x.Platform == SocialPlatform.Zalo
+                && (personalDeviceId.HasValue ? x.ChannelType == SocialChannelType.ZaloPersonal : x.ChannelType != SocialChannelType.ZaloPersonal), ct)
             ?? throw new InvalidOperationException("Zalo channel no longer exists.");
+        DateTime? selectedAt = null;
+        if (personalDeviceId is { } deviceId)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channel.Id} FOR UPDATE", ct);
+            var activeDevice = await (from d in db.ZaloPersonalDevices
+                join c in db.SocialChannels on d.SocialChannelId equals c.Id
+                where d.Id == deviceId && d.SocialChannelId == channel.Id && d.RevokedAt == null
+                    && c.IsActive && !c.IsDeleted && c.ExternalPageId == dto.OaExternalId
+                select d.Id).AnyAsync(ct);
+            if (!activeDevice) throw new ZaloPersonalDeviceRevokedException();
+            var selectedChat = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channel.Id
+                && x.ThreadId == dto.ConversationExternalId && x.IsGroup == (dto.Kind == ZaloOaIncomingMessageKind.GmfGroup))
+                .Select(x => new { x.SelectedAt, x.Name }).SingleOrDefaultAsync(ct);
+            if (selectedChat is null) return false;
+            selectedAt = selectedChat.SelectedAt;
+            dto = dto with { ConversationName = selectedChat.Name };
+        }
 
         var kind = dto.Kind == ZaloOaIncomingMessageKind.GmfGroup
             ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct;
+        // Kênh cá nhân: tin trước lúc chọn chat là lịch sử, chỉ để xem. Tự chia chờ tới tin mới đầu tiên của khách.
+        var countsAsNew = !personalDeviceId.HasValue || (!isRecall && dto.SentAt >= selectedAt);
         var conversation = await FindOrCreateZaloConversationAsync(channel.Id, kind,
-            Limit(dto.ConversationExternalId, 200)!, ct);
+            Limit(dto.ConversationExternalId, 200)!, ct, autoAssign: !personalDeviceId.HasValue);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"PageConversations\" WHERE \"Id\" = {conversation.Id} FOR UPDATE", ct);
         await db.Entry(conversation).ReloadAsync(ct);
+        if (personalDeviceId.HasValue && !string.IsNullOrWhiteSpace(dto.ConversationName))
+        {
+            // Chỉ điền khi chưa có tên, và không bao giờ lấy tên của chính mình (tin tự gửi) làm tên khách.
+            if (kind == ZaloConversationKind.GmfGroup
+                && (string.IsNullOrWhiteSpace(conversation.GroupName) || conversation.GroupName == dto.ConversationExternalId))
+                conversation.GroupName = Limit(RemoveNul(dto.ConversationName), 300);
+            else if (kind == ZaloConversationKind.Direct
+                && (string.IsNullOrWhiteSpace(conversation.ParticipantName) || conversation.ParticipantName == dto.ConversationExternalId))
+                conversation.ParticipantName = Limit(RemoveNul(
+                    !dto.IsFromOa && !string.IsNullOrWhiteSpace(dto.SenderName) ? dto.SenderName : dto.ConversationName), 300);
+        }
         var senderName = dto.SenderName;
         if (kind == ZaloConversationKind.GmfGroup && string.IsNullOrWhiteSpace(senderName))
             senderName = await db.ZaloOaGroupMembers.AsNoTracking()
@@ -52,6 +92,9 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         var message = await db.PageMessages.SingleOrDefaultAsync(x => x.SocialChannelId == channel.Id
                 && x.Platform == SocialPlatform.Zalo && x.ExternalMessageId == messageId && !x.IsDeleted, ct);
         var isNew = insertedEcho.HasValue ? insertedEcho == 1 : message is null;
+        // Mã tin thuộc chat khác: không được sửa tin của chat đó qua chat đang gửi lên.
+        if (personalDeviceId.HasValue && message is not null && message.PageConversationId != conversation.Id) return false;
+        var firstCustomerMessage = conversation.LastCustomerMessageAt is null;
         if (message is null)
         {
             message = new PageMessageModel
@@ -74,9 +117,10 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             message.IsFromPage = dto.IsFromOa || dto.IsEcho;
             message.IsEcho = dto.IsEcho;
             message.SentAt = dto.SentAt;
+            message.IsRead = !countsAsNew;
             message.UpdatedAt = clock.GetUtcNow().UtcDateTime;
 
-            if (!message.IsFromPage && !message.IsEcho)
+            if (!message.IsFromPage && !message.IsEcho && countsAsNew)
             {
                 if (!conversation.LastCustomerMessageAt.HasValue || dto.SentAt > conversation.LastCustomerMessageAt.Value)
                     conversation.LastCustomerMessageAt = dto.SentAt;
@@ -102,22 +146,34 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
                 x.PageConversationId == conversation.Id && !x.IsDeleted, ct) + (insertedEcho.HasValue ? 0 : 1);
             conversation.UpdatedAt = clock.GetUtcNow().UtcDateTime;
         }
+        if (isRecall)
+        {
+            message.Text = "Tin nhắn đã được thu hồi";
+            message.AttachmentsJson = null;
+            message.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+            if (conversation.LastMessageAt == message.SentAt)
+                conversation.Snippet = message.Text;
+        }
         if (!isNew && quoteId is not null)
             await db.PageMessages.Where(x => x.Id == message.Id && x.QuotedExternalMessageId == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.QuotedExternalMessageId, quoteId), ct);
         await db.SaveChangesAsync(ct);
 
-        if (isNew && !message.IsFromPage && !message.IsEcho)
+        if (isNew && countsAsNew && !message.IsFromPage && !message.IsEcho)
+        {
             await ApplyReopenAsync(conversation, dto.SentAt);
+            if (personalDeviceId.HasValue && firstCustomerMessage)
+                await AutoAssignNewConversationAsync(conversation, ct);
+        }
 
-        if (isNew && kind == ZaloConversationKind.Direct && !message.IsFromPage && !message.IsEcho)
+        if (isNew && countsAsNew && kind == ZaloConversationKind.Direct && !message.IsFromPage && !message.IsEcho)
         {
             var customerId = await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, channel.Id,
                 Limit(dto.SenderExternalId, 200)!, Limit(senderName, 300), null, ct);
             if (customerId != Guid.Empty)
                 await customerLink.SuggestPhonesFromMessageAsync(customerId, RemoveNul(dto.Text), message.Id, ct);
         }
-        else if (isNew && kind == ZaloConversationKind.GmfGroup && !message.IsFromPage && !message.IsEcho)
+        else if (isNew && countsAsNew && kind == ZaloConversationKind.GmfGroup && !message.IsFromPage && !message.IsEcho)
         {
             // A group id identifies the conversation, never a customer. Each human sender gets its own identity.
             var customerId = await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, channel.Id,
@@ -128,11 +184,16 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
                 dto.SentAt, ct);
         }
         await db.SaveChangesAsync(ct);
+        // Tin mình gửi từ Zalo là câu trả lời: kênh cá nhân không có lượt gửi OA để đối soát, nên đánh dấu ngay tại đây.
+        if (personalDeviceId.HasValue && isNew && countsAsNew && message.IsFromPage)
+            await ZaloOaConversationReplyState.ApplyAsync(db, conversation.Id, message.Text
+                ?? (safeAttachments is null ? "Tin nhắn" : "Tệp đính kèm"), dto.SentAt, clock.GetUtcNow().UtcDateTime, ct);
         await transaction.CommitAsync(ct);
         await transaction.DisposeAsync();
-        if (dto.IsFromOa && !string.IsNullOrWhiteSpace(dto.Text))
+        if (!personalDeviceId.HasValue && dto.IsFromOa && !string.IsNullOrWhiteSpace(dto.Text))
             await new EfZaloOaOutboundStore(db).SettleByEchoAsync(conversation.Id, messageId,
                 ZaloOaOutboundContentHash.Compute(conversation.Id, dto.Text), dto.SentAt, clock.GetUtcNow().UtcDateTime, ct);
+        return true;
     }
 
     private async Task<PageConversationResponse> RecordZaloOutboundAsync(SocialChannelModel channel,
@@ -258,7 +319,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     }
 
     private async Task<PageConversationModel> FindOrCreateZaloConversationAsync(Guid channelId,
-        ZaloConversationKind kind, string externalId, CancellationToken ct)
+        ZaloConversationKind kind, string externalId, CancellationToken ct, bool autoAssign = true)
     {
         var externalConversationId = Limit(kind == ZaloConversationKind.GmfGroup ? $"zalo-group:{externalId}" : $"zalo-direct:{externalId}", 300)!;
         var conversation = await db.PageConversations.FirstOrDefaultAsync(x => !x.IsDeleted
@@ -282,7 +343,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             """, ct);
         conversation = await db.PageConversations.SingleAsync(x => !x.IsDeleted
             && x.SocialChannelId == channelId && x.ExternalConversationId == externalConversationId, ct);
-        if (inserted == 1) await AutoAssignNewConversationAsync(conversation, ct);
+        if (inserted == 1 && autoAssign) await AutoAssignNewConversationAsync(conversation, ct);
         return conversation;
     }
 

@@ -1,4 +1,6 @@
 using System.Threading.RateLimiting;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Api;
@@ -10,6 +12,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Api;
 public static class ZaloPersonalPairingRateLimit
 {
     public const string PolicyName = "ZaloPersonalPair";
+    public const string MessagesPolicyName = "ZaloPersonalMessages";
     public const int PermitPerMinute = 10;
 
     public static void Configure(RateLimiterOptions options)
@@ -23,5 +26,17 @@ public static class ZaloPersonalPairingRateLimit
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));
+        options.AddPolicy(MessagesPolicyName, context => RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(context.Request.Headers.Authorization.ToString()),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 120,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
     }
+
+    private static string DevicePartition(string authorization)
+        => string.IsNullOrEmpty(authorization) ? "anonymous"
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(authorization)));
 }

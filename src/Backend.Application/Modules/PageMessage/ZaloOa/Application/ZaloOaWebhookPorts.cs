@@ -88,11 +88,15 @@ public sealed record ZaloOaIncomingMessage(
     DateTime SentAt,
     bool IsFromOa,
     bool IsEcho,
-    string? QuotedExternalMessageId = null);
+    string? QuotedExternalMessageId = null,
+    bool IsRecall = false,
+    string? ConversationName = null);
 
 public interface IZaloOaPageMessageIngestor
 {
     Task IngestAsync(ZaloOaIncomingMessage message, CancellationToken ct);
+    Task<bool> IngestPersonalAsync(ZaloOaIncomingMessage message, Guid deviceId, CancellationToken ct)
+        => throw new NotSupportedException("Personal Zalo ingestion is not configured.");
     Task RecordGroupMembersAsync(Guid socialChannelId, string groupId,
         IReadOnlyCollection<(string UserId, string? Name, string? Avatar)> members,
         DateTime observedAt, CancellationToken ct);

@@ -20,6 +20,36 @@ namespace Backend.Tests.ZaloPersonal;
 public sealed class ZaloPersonalStoreTests
 {
     [Fact]
+    public async Task ReplacingChatsKeepsSelectionTimeAndReAddGetsANewTime()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = new AppDbContext(database.Options);
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 11, 0, 0, 0, TimeSpan.Zero));
+        var store = new EfZaloPersonalStore(db, clock);
+        var code = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
+        Assert.NotNull(await store.PairAsync(code.Code, "uid-selected", "User", "Device", default));
+        var deviceId = await db.ZaloPersonalDevices.Select(x => x.Id).SingleAsync();
+
+        Assert.True(await store.ReplaceChatsAsync(deviceId, "uid-selected", [new("thread-1", false, "First")], default));
+        var initialSelectedAt = await db.ZaloPersonalSelectedChats.Select(x => x.SelectedAt).SingleAsync();
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.True(await store.ReplaceChatsAsync(deviceId, "uid-selected", [new("thread-1", false, "Renamed"), new("thread-2", true, "Group")], default));
+        var retained = await db.ZaloPersonalSelectedChats.SingleAsync(x => x.ThreadId == "thread-1");
+        var added = await db.ZaloPersonalSelectedChats.SingleAsync(x => x.ThreadId == "thread-2");
+        Assert.Equal(initialSelectedAt, retained.SelectedAt);
+        Assert.Equal("Renamed", retained.Name);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime, added.SelectedAt);
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.True(await store.ReplaceChatsAsync(deviceId, "uid-selected", [new("thread-2", true, "Group")], default));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.True(await store.ReplaceChatsAsync(deviceId, "uid-selected", [new("thread-1", false, "Back"), new("thread-2", true, "Group")], default));
+        var readded = await db.ZaloPersonalSelectedChats.SingleAsync(x => x.ThreadId == "thread-1");
+        Assert.Equal(clock.GetUtcNow().UtcDateTime, readded.SelectedAt);
+        Assert.NotEqual(initialSelectedAt, readded.SelectedAt);
+    }
+
+    [Fact]
     public async Task PairingCodeIsSingleUseAndOnlyHashesPersist()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
@@ -185,5 +215,12 @@ public sealed class ZaloPersonalStoreTests
         Assert.NotNull(selected);
         Assert.True(selected!.Select(x => x.ThreadId).SequenceEqual(["a1", "a2"])
             || selected.Select(x => x.ThreadId).SequenceEqual(["b1"]));
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset _now = now;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan amount) => _now += amount;
     }
 }

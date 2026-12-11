@@ -25,7 +25,7 @@ public sealed class ZaloReplyStateReader(AppDbContext db, IPageMessageReplyPolic
 
         var channelIds = zaloConversations.Select(x => x.SocialChannelId).Distinct().ToList();
         var channels = await db.SocialChannels.AsNoTracking()
-            .Where(x => channelIds.Contains(x.Id) && x.Platform == SocialPlatform.Zalo && x.ChannelType != SocialChannelType.ZaloPersonal)
+            .Where(x => channelIds.Contains(x.Id) && x.Platform == SocialPlatform.Zalo)
             .ToDictionaryAsync(x => x.Id, ct);
         var needsReconnect = await db.ZaloOaTokens.AsNoTracking()
             .Where(x => channelIds.Contains(x.SocialChannelId))
@@ -69,6 +69,8 @@ public sealed class ZaloReplyStateReader(AppDbContext db, IPageMessageReplyPolic
     private ZaloReplyView Build(SocialChannelModel channel, PageConversationModel conversation, bool connected,
         List<ZaloOaVerifiedInteractionModel> interactions, OpenAttempt? open, DateTime now)
     {
+        if (channel.ChannelType == SocialChannelType.ZaloPersonal)
+            return Blocked("ZaloPersonalReplyInZalo", null);
         if (mode.ModeFor(channel) != MessagingMode.Live)
             return Blocked("ZaloOaDisabled", null);
         if (!channel.IsActive || channel.IsDeleted || !connected)

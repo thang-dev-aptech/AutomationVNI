@@ -3,13 +3,16 @@ using System.Text;
 using Backend.Data;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Backend.Modules.PageMessage.ZaloOa.Application;
+using System.Text.Json;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 
-public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock) : IZaloPersonalStore
+public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
+    IZaloOaPageMessageIngestor? zaloIngestor = null) : IZaloPersonalStore
 {
     public async Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct)
     {
@@ -130,14 +133,87 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock) : I
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {identity.ChannelId} FOR UPDATE", ct);
         var current = await AuthenticateDeviceAsyncByUid(deviceId, zaloUserId, ct);
         if (current is null) return false;
-        await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == identity.ChannelId).ExecuteDeleteAsync(ct);
         var now = clock.GetUtcNow().UtcDateTime;
-        db.ZaloPersonalSelectedChats.AddRange(chats.Select(x => new ZaloPersonalSelectedChatModel { SocialChannelId = identity.ChannelId,
-            ThreadId = x.ThreadId, IsGroup = x.IsGroup, Name = x.Name, SelectedAt = now, SelectedByDeviceId = deviceId }));
+        var existing = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == identity.ChannelId).ToListAsync(ct);
+        var desired = chats.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
+        db.ZaloPersonalSelectedChats.RemoveRange(existing.Where(x => !desired.Contains((x.IsGroup, x.ThreadId))));
+        var oldKeys = existing.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
+        db.ZaloPersonalSelectedChats.AddRange(chats.Where(x => !oldKeys.Contains((x.IsGroup, x.ThreadId)))
+            .Select(x => new ZaloPersonalSelectedChatModel { SocialChannelId = identity.ChannelId,
+                ThreadId = x.ThreadId, IsGroup = x.IsGroup, Name = x.Name, SelectedAt = now, SelectedByDeviceId = deviceId }));
+        foreach (var chat in chats)
+        {
+            var row = existing.SingleOrDefault(x => x.IsGroup == chat.IsGroup && x.ThreadId == chat.ThreadId);
+            if (row is not null) { row.Name = chat.Name; row.SelectedByDeviceId = deviceId; }
+        }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return true;
     }
+
+    private const string UnreadableText = "Tin nhắn này chưa xem được trong CRM. Hãy mở Zalo để xem.";
+
+    public async Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid deviceId, string zaloUserId,
+        IReadOnlyList<ZaloPersonalIncomingMessage?> messages, CancellationToken ct)
+    {
+        var identity = await AuthenticateDeviceAsyncByUid(deviceId, zaloUserId, ct);
+        if (identity is null) return null;
+        if (zaloIngestor is null) throw new InvalidOperationException("Zalo message ingestion is unavailable.");
+        var results = new List<ZaloPersonalMessageResult>(messages.Count);
+        foreach (var item in messages)
+        {
+            if (!ValidIncoming(item)) { results.Add(new(item?.MessageId, "invalid")); continue; }
+            // Read selection for the exact channel and chat. The ingestion path owns persistence and deduplication.
+            var existing = item!.Type != "recall" && await db.PageMessages.AsNoTracking().AnyAsync(x => x.SocialChannelId == identity.ChannelId
+                && x.ExternalMessageId == item.MessageId && !x.IsDeleted, ct);
+            if (existing) { results.Add(new(item.MessageId, "duplicate")); continue; }
+            var attachments = item!.Attachments?.Where(x => x is not null
+                && (ValidHttpUrl(x.Url) || ValidHttpUrl(x.ThumbnailUrl) || !string.IsNullOrWhiteSpace(x.Title))).Select(x => new
+            {
+                type = x!.Kind, payload = new { url = ValidHttpUrl(x.Url) ? x.Url : null,
+                    thumbnail_url = ValidHttpUrl(x.ThumbnailUrl) ? x.ThumbnailUrl : null, title = x.Title }
+            }).ToArray();
+            // Giờ gửi ở tương lai sẽ ghim hội thoại lên đầu mãi, nên không cho vượt giờ máy chủ.
+            var now = clock.GetUtcNow().UtcDateTime;
+            var sentAt = DateTimeOffset.FromUnixTimeMilliseconds(item.SentAt).UtcDateTime;
+            if (sentAt > now) sentAt = now;
+            // Chủ tài khoản và người nhắn do máy chủ suy ra, không dựa hẳn vào extension.
+            var isSelf = item.IsSelf || item.SenderId == identity.ZaloUserId;
+            var senderId = isSelf ? identity.ZaloUserId : item.IsGroup ? item.SenderId! : item.ThreadId!;
+            var text = string.IsNullOrWhiteSpace(item.Text) ? null : item.Text;
+            if (text is null && attachments is not { Length: > 0 }) text = UnreadableText;
+            var ingested = await zaloIngestor.IngestPersonalAsync(new ZaloOaIncomingMessage(identity.ChannelId, identity.ZaloUserId,
+                item.IsGroup ? ZaloOaIncomingMessageKind.GmfGroup : ZaloOaIncomingMessageKind.Direct,
+                item.ThreadId!, senderId, item.SenderName, text,
+                attachments is { Length: > 0 } ? JsonSerializer.Serialize(attachments) : null,
+                item.MessageId!, sentAt, isSelf, false, item.QuotedMessageId, item.Type == "recall"), deviceId, ct);
+            results.Add(new(item.MessageId, ingested ? "accepted" : "not-selected"));
+            // Mỗi tin là một giao dịch riêng: không để dữ liệu đang theo dõi của tin này lọt sang tin sau.
+            db.ChangeTracker.Clear();
+        }
+        return results;
+    }
+
+    private static bool ValidIncoming(ZaloPersonalIncomingMessage? x)
+        => x is not null && x.Type is "message" or "recall"
+            && !string.IsNullOrWhiteSpace(x.MessageId) && x.MessageId.Length <= 500
+            && !string.IsNullOrWhiteSpace(x.ThreadId) && x.ThreadId.Length <= 200
+            && !string.IsNullOrWhiteSpace(x.SenderId) && x.SenderId.Length <= 200
+            && (x.SenderName?.Length ?? 0) <= 300 && (x.Text?.Length ?? 0) <= 512 * 1024
+            && (x.ContentKind?.Length ?? 0) <= 120 && (x.Attachments?.Count ?? 0) <= 100 && x.SentAt > 0
+            && x.SentAt <= 253402300799999
+            && HasNoNul(x.MessageId) && HasNoNul(x.ThreadId) && HasNoNul(x.SenderId)
+            && HasNoNul(x.SenderName) && HasNoNul(x.Text) && HasNoNul(x.ContentKind)
+            && (x.Attachments?.All(a => a is not null
+                && (a.Kind?.Length ?? 0) <= 120 && (a.Url?.Length ?? 0) <= 1000
+                && (a.ThumbnailUrl?.Length ?? 0) <= 1000 && (a.Title?.Length ?? 0) <= 500
+                && HasNoNul(a.Kind) && HasNoNul(a.Url) && HasNoNul(a.ThumbnailUrl) && HasNoNul(a.Title)) ?? true);
+
+    private static bool HasNoNul(string? value) => value?.Contains('\0') != true;
+
+    private static bool ValidHttpUrl(string? value)
+        => !string.IsNullOrEmpty(value) && value.Length <= 1000 && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https";
 
     private Task<ZaloPersonalDeviceIdentity?> AuthenticateDeviceAsyncByUid(Guid deviceId, string uid, CancellationToken ct)
         => (from d in db.ZaloPersonalDevices.AsNoTracking()

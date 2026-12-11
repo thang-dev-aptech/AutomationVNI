@@ -8,6 +8,7 @@ using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
 using Backend.Shared.Repositories;
@@ -266,6 +267,9 @@ internal sealed class EfCrmInboxQueries(
                     panel.Stats.ReplyWindowClosesAt = view.ReplyWindowClosesAt;
                 }
             }
+            if (channel.ChannelType == SocialChannelType.ZaloPersonal)
+                panel.ReplyPolicy = new Backend.Modules.PageMessage.Application.ReplyPolicyResponse
+                    { State = "Blocked", ReasonCode = "ZaloPersonalReplyInZalo" };
         }
 
         if (conversation.ConversationKind != ZaloConversationKind.GmfGroup)
@@ -477,6 +481,7 @@ internal sealed class EfCrmInboxQueries(
                 !m.IsDeleted
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
+                && (!db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal) || !m.IsRead)
                 && m.SentAt != null
                 && (x.LastReadAtUtc == null || (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.Platform == SocialPlatform.Zalo)
                     ? m.CreatedAt > x.LastReadAtUtc : m.SentAt > x.LastReadAtUtc))));
@@ -671,7 +676,7 @@ internal sealed class EfCrmInboxQueries(
             .ToList();
         var channelRows = await db.SocialChannels.AsNoTracking()
             .Where(x => channelIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.PageName, x.Platform, x.ExternalPageId })
+            .Select(x => new { x.Id, x.PageName, x.Platform, x.ExternalPageId, x.ChannelType })
             .ToListAsync(ct);
         var channels = channelRows.ToDictionary(x => x.Id, x => x.PageName);
         var platforms = channelRows.ToDictionary(x => x.Id, x => (SocialPlatform?)x.Platform);
@@ -699,25 +704,37 @@ internal sealed class EfCrmInboxQueries(
 
         var items = CrmInboxQueries.BuildListItems(
             pageKeys, messages, comments, channels, platforms, allTags, messageUnread, commentUnread, pendingScheduled);
-        var channelInfo = channelRows.ToDictionary(x => x.Id);
+        var channelInfo = channelRows.ToDictionary(x => x.Id,
+            x => (x.ChannelType, x.Platform, x.ExternalPageId, x.PageName));
         await ZaloOaSnippetFormatter.ApplyAsync(db, items.Where(x => x.Kind == CrmInboxItemKind.Message && messages.ContainsKey(x.Id))
             .Select(item =>
             {
                 var conversation = messages[item.Id];
                 var channel = channelInfo.GetValueOrDefault(conversation.SocialChannelId);
-                return new ZaloOaSnippetFormatter.Item(conversation, channel?.Platform, channel?.ExternalPageId,
-                    channel?.PageName, snippet => item.Snippet = snippet);
+                return new ZaloOaSnippetFormatter.Item(conversation, channel.Platform, channel.ExternalPageId,
+                    channel.PageName, snippet => item.Snippet = snippet);
             }), ct);
-        await ApplyZaloReplyStateAsync(items, messages, platforms, ct);
+        await ApplyZaloReplyStateAsync(items, messages, platforms, channelInfo, ct);
         return items;
     }
 
     private async Task ApplyZaloReplyStateAsync(List<CrmInboxListItemResponse> items,
-        Dictionary<Guid, PageConversationModel> messages, Dictionary<Guid, SocialPlatform?> platforms, CancellationToken ct)
+        Dictionary<Guid, PageConversationModel> messages, Dictionary<Guid, SocialPlatform?> platforms,
+        Dictionary<Guid, (SocialChannelType ChannelType, SocialPlatform Platform, string ExternalPageId, string PageName)> channels,
+        CancellationToken ct)
     {
         var zalo = items.Where(x => x.Kind == CrmInboxItemKind.Message && x.Platform == SocialPlatform.Zalo
             && messages.ContainsKey(x.Id)).ToList();
-        if (zaloReply is null || zalo.Count == 0) return;
+        if (zalo.Count == 0) return;
+        var personal = zalo.Where(x => channels.GetValueOrDefault(messages[x.Id].SocialChannelId).ChannelType == SocialChannelType.ZaloPersonal).ToList();
+        foreach (var item in personal)
+        {
+            item.CanReply = false;
+            item.ReplyPolicy = new Backend.Modules.PageMessage.Application.ReplyPolicyResponse
+                { State = "Blocked", ReasonCode = "ZaloPersonalReplyInZalo" };
+            item.ReplyWindowClosesAt = null;
+        }
+        if (zaloReply is null) return;
         var views = await zaloReply.ReadAsync(zalo.Select(x => messages[x.Id]).ToList(), ct);
         foreach (var item in zalo)
         {
@@ -725,6 +742,13 @@ internal sealed class EfCrmInboxQueries(
             item.ReplyPolicy = view.Policy;
             item.CanReply = view.CanReply;
             item.ReplyWindowClosesAt = view.ReplyWindowClosesAt;
+        }
+        foreach (var item in personal)
+        {
+            item.CanReply = false;
+            item.ReplyPolicy = new Backend.Modules.PageMessage.Application.ReplyPolicyResponse
+                { State = "Blocked", ReasonCode = "ZaloPersonalReplyInZalo" };
+            item.ReplyWindowClosesAt = null;
         }
     }
 
@@ -743,6 +767,7 @@ internal sealed class EfCrmInboxQueries(
                 Unread = db.PageMessages.Count(m =>
                     m.PageConversationId == c.Id
                     && !m.IsDeleted && !m.IsFromPage && m.SentAt != null
+                    && (!db.SocialChannels.Any(ch => ch.Id == c.SocialChannelId && ch.ChannelType == SocialChannelType.ZaloPersonal) || !m.IsRead)
                     && (c.LastReadAtUtc == null
                         || (db.SocialChannels.Any(ch => ch.Id == c.SocialChannelId && ch.Platform == SocialPlatform.Zalo)
                             ? m.CreatedAt > c.LastReadAtUtc

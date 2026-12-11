@@ -10,6 +10,11 @@ using Backend.Data;
 using Backend.Modules.PageMessage.ZaloPersonal.Api;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
+using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.Infrastructure;
+using Backend.Modules.PageMessage.ZaloOa.Application;
+using Backend.Shared.PageMessage;
+using Backend.Shared.SocialPublish;
 using Backend.Shared.Middleware;
 using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
@@ -44,6 +49,12 @@ public sealed class ZaloPersonalHttpLifecycleTests
                 services.AddScoped(_ => new AppDbContext(options));
                 services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                 services.AddSingleton<TimeProvider>(TimeProvider.System);
+                services.Configure<SocialPublishOptions>(_ => { });
+                services.AddScoped<IFacebookPageMessagingProvider>(_ => null!);
+                services.AddScoped<IConversationAssignmentPort, NoopAssignment>();
+                services.AddScoped<IConversationCustomerLinkPort, NoopCustomerLink>();
+                services.AddScoped<PageMessageIngestor>();
+                services.AddScoped<IZaloOaPageMessageIngestor>(sp => sp.GetRequiredService<PageMessageIngestor>());
                 services.AddScoped<IZaloPersonalStore, EfZaloPersonalStore>();
                 services.AddScoped<ZaloPersonalService>();
                 services.AddAuthentication("TestJwt")
@@ -124,6 +135,177 @@ public sealed class ZaloPersonalHttpLifecycleTests
         Assert.Contains("selected-1", selectedChats);
         Assert.DoesNotContain(tokenHash, selectedChats);
         Assert.DoesNotContain(codeHash, selectedChats);
+        var incoming = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new[] { new
+            {
+                type = "message", messageId = "incoming-mid-1", threadId = "selected-1", isGroup = false,
+                senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = "private body",
+                contentKind = "text", attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+            } }
+        });
+        Assert.Equal(HttpStatusCode.OK, incoming.StatusCode);
+        Assert.Contains("accepted", await incoming.Content.ReadAsStringAsync());
+        using (var db = new AppDbContext(options))
+        {
+            var saved = await db.PageMessages.AsNoTracking().SingleAsync(x => x.ExternalMessageId == "incoming-mid-1");
+            var conversation = await db.PageConversations.AsNoTracking().SingleAsync(x => x.Id == saved.PageConversationId);
+            Assert.Equal("private body", saved.Text);
+            Assert.Equal("Customer", conversation.ParticipantName);
+            Assert.Equal(1, conversation.UnreadCount);
+        }
+        using (var db = new AppDbContext(options))
+        {
+            var selectedAt = await db.ZaloPersonalSelectedChats.AsNoTracking().Select(x => x.SelectedAt).SingleAsync();
+            var historical = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+            {
+                zaloUserId = "pipeline-uid",
+                messages = new[] { new
+                {
+                    type = "message", messageId = "historical-mid", threadId = "selected-1", isGroup = false,
+                    senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                    sentAt = new DateTimeOffset(selectedAt.AddMinutes(-1), TimeSpan.Zero).ToUnixTimeMilliseconds(),
+                    text = "history", contentKind = "text", attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+                } }
+            });
+            Assert.Equal(HttpStatusCode.OK, historical.StatusCode);
+            var tardyNew = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+            {
+                zaloUserId = "pipeline-uid",
+                messages = new[] { new
+                {
+                    type = "message", messageId = "tardy-new-mid", threadId = "selected-1", isGroup = false,
+                    senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                    sentAt = new DateTimeOffset(selectedAt.AddMinutes(1), TimeSpan.Zero).ToUnixTimeMilliseconds(),
+                    text = "late arrival", contentKind = "text", attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+                } }
+            });
+            Assert.Equal(HttpStatusCode.OK, tardyNew.StatusCode);
+        }
+        using (var db = new AppDbContext(options))
+        {
+            var historical = await db.PageMessages.AsNoTracking().SingleAsync(x => x.ExternalMessageId == "historical-mid");
+            var conversation = await db.PageConversations.AsNoTracking().SingleAsync(x => x.Id == historical.PageConversationId);
+            Assert.True(historical.IsRead);
+            Assert.Equal(2, conversation.UnreadCount);
+        }
+        var selfMessage = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new[] { new
+            {
+                type = "message", messageId = "self-mid", threadId = "selected-1", isGroup = false,
+                senderId = "pipeline-uid", senderName = "Me", isSelf = true,
+                sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = "sent elsewhere", contentKind = "text",
+                attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+            } }
+        });
+        Assert.Equal(HttpStatusCode.OK, selfMessage.StatusCode);
+        var duplicate = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new[] { new
+            {
+                type = "message", messageId = "self-mid", threadId = "selected-1", isGroup = false,
+                senderId = "pipeline-uid", senderName = "Me", isSelf = true,
+                sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = "sent elsewhere", contentKind = "text",
+                attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+            } }
+        });
+        Assert.Contains("duplicate", await duplicate.Content.ReadAsStringAsync());
+        using (var db = new AppDbContext(options))
+        {
+            var self = await db.PageMessages.AsNoTracking().SingleAsync(x => x.ExternalMessageId == "self-mid");
+            var conversation = await db.PageConversations.AsNoTracking().SingleAsync(x => x.Id == self.PageConversationId);
+            Assert.True(self.IsFromPage);
+            Assert.Equal("selected-1", self.RecipientExternalId);
+            // Đã trả lời trên Zalo thì hội thoại là đã đọc, như khi trả lời trong CRM.
+            Assert.Equal(0, conversation.UnreadCount);
+            Assert.NotNull(conversation.LastPageMessageAt);
+        }
+        var recallBefore = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new[] { new
+            {
+                type = "recall", messageId = "recalled-before-mid", threadId = "selected-1", isGroup = false,
+                senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = (string?)null, contentKind = "text",
+                attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+            } }
+        });
+        Assert.Equal(HttpStatusCode.OK, recallBefore.StatusCode);
+        var lateOriginal = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new[] { new
+            {
+                type = "message", messageId = "recalled-before-mid", threadId = "selected-1", isGroup = false,
+                senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = "must stay hidden", contentKind = "text",
+                attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+            } }
+        });
+        Assert.Contains("duplicate", await lateOriginal.Content.ReadAsStringAsync());
+        var recallExisting = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new[] { new
+            {
+                type = "recall", messageId = "incoming-mid-1", threadId = "selected-1", isGroup = false,
+                senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = (string?)null, contentKind = "text",
+                attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+            } }
+        });
+        Assert.Equal(HttpStatusCode.OK, recallExisting.StatusCode);
+        using (var db = new AppDbContext(options))
+        {
+            Assert.Equal("Tin nhắn đã được thu hồi", (await db.PageMessages.AsNoTracking()
+                .SingleAsync(x => x.ExternalMessageId == "recalled-before-mid")).Text);
+            var recalled = await db.PageMessages.AsNoTracking().SingleAsync(x => x.ExternalMessageId == "incoming-mid-1");
+            Assert.Equal("Tin nhắn đã được thu hồi", recalled.Text);
+            Assert.Null(recalled.AttachmentsJson);
+        }
+        var mixedBatch = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new object[]
+            {
+                new { type = "invalid-kind", messageId = "bad-mid", threadId = "selected-1", isGroup = false,
+                    senderId = "customer-uid", senderName = "Customer", isSelf = false, sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    text = "bad", contentKind = "text", attachments = Array.Empty<object>(), quotedMessageId = (string?)null },
+                new { type = "message", messageId = "mixed-good-mid", threadId = "selected-1", isGroup = false,
+                    senderId = "customer-uid", senderName = "Customer", isSelf = false, sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    text = "good", contentKind = "text", attachments = Array.Empty<object>(), quotedMessageId = (string?)null }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, mixedBatch.StatusCode);
+        var mixedJson = await mixedBatch.Content.ReadAsStringAsync();
+        Assert.Contains("invalid", mixedJson);
+        Assert.Contains("accepted", mixedJson);
+
+        var notSelected = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "pipeline-uid",
+            messages = new[] { new
+            {
+                type = "message", messageId = "unselected-mid", threadId = "not-selected", isGroup = false,
+                senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = "discard", contentKind = "text",
+                attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+            } }
+        });
+        Assert.Equal(HttpStatusCode.OK, notSelected.StatusCode);
+        Assert.Contains("not-selected", await notSelected.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+        {
+            zaloUserId = "different-uid", messages = Array.Empty<object>()
+        })).StatusCode);
+        using (var db = new AppDbContext(options))
+            Assert.False(await db.PageMessages.AnyAsync(x => x.ExternalMessageId == "unselected-mid"));
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/zalo-personal/chats", new
         {
             zaloUserId = "pipeline-uid", chats = new[] { new { threadId = "", isGroup = false, name = "Empty id" } }
@@ -149,6 +331,44 @@ public sealed class ZaloPersonalHttpLifecycleTests
         Assert.Equal(HttpStatusCode.Forbidden, mismatch.StatusCode);
         using (var db = new AppDbContext(options))
             Assert.Null(await db.ZaloPersonalDevices.Select(x => x.LastSeenAt).SingleAsync());
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "admin-jwt");
+        var secondDeviceCode = await client.PostAsync("/api/zalo-personal/pairing-codes", null);
+        var secondCodeJson = JsonDocument.Parse(await secondDeviceCode.Content.ReadAsStringAsync());
+        using var secondPairRequest = new HttpRequestMessage(HttpMethod.Post, "/api/zalo-personal/pair")
+        {
+            Content = JsonContent.Create(new
+            {
+                code = secondCodeJson.RootElement.GetProperty("data").GetProperty("code").GetString(),
+                zaloUserId = "pipeline-uid", displayName = "Pipeline User", deviceName = "Second device"
+            })
+        };
+        secondPairRequest.Headers.Add("X-Test-Ip", "203.0.113.10");
+        var secondPair = await client.SendAsync(secondPairRequest);
+        var secondToken = JsonDocument.Parse(await secondPair.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("data").GetProperty("deviceToken").GetString()!;
+        using (var firstDeviceClient = host.GetTestClient())
+        using (var secondDeviceClient = host.GetTestClient())
+        {
+            firstDeviceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            secondDeviceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secondToken);
+            var simultaneous = new
+            {
+                zaloUserId = "pipeline-uid",
+                messages = new[] { new
+                {
+                    type = "message", messageId = "two-device-mid", threadId = "selected-1", isGroup = false,
+                    senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                    sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), text = "one row", contentKind = "text",
+                    attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+                } }
+            };
+            await Task.WhenAll(firstDeviceClient.PostAsJsonAsync("/api/zalo-personal/messages", simultaneous),
+                secondDeviceClient.PostAsJsonAsync("/api/zalo-personal/messages", simultaneous));
+        }
+        using (var db = new AppDbContext(options))
+            Assert.Equal(1, await db.PageMessages.CountAsync(x => x.ExternalMessageId == "two-device-mid"));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         var conversationId = Guid.NewGuid();
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/CrmInbox/sources")).StatusCode);
@@ -207,6 +427,9 @@ public sealed class ZaloPersonalHttpLifecycleTests
         Assert.DoesNotContain(token, serializedLogs);
         Assert.DoesNotContain(tokenHash, serializedLogs);
         Assert.DoesNotContain(codeHash, serializedLogs);
+        Assert.DoesNotContain("private body", serializedLogs);
+        Assert.DoesNotContain("pipeline-uid", serializedLogs);
+        Assert.DoesNotContain("incoming-mid-1", serializedLogs);
         Assert.All(logs, entry =>
         {
             Assert.DoesNotContain(code, entry.Endpoint ?? string.Empty);
@@ -222,7 +445,7 @@ public sealed class ZaloPersonalHttpLifecycleTests
     private static async Task<Guid> ReadDeviceIdAsync(DbContextOptions<AppDbContext> options)
     {
         await using var db = new AppDbContext(options);
-        return await db.ZaloPersonalDevices.Select(x => x.Id).SingleAsync();
+        return await db.ZaloPersonalDevices.OrderBy(x => x.CreatedAt).Select(x => x.Id).FirstAsync();
     }
 
     private sealed class TestJwtHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,
@@ -237,5 +460,20 @@ public sealed class ZaloPersonalHttpLifecycleTests
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
                 new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name)), Scheme.Name)));
         }
+    }
+
+    private sealed class NoopAssignment : IConversationAssignmentPort
+    {
+        public Task<bool> TryAssignNewConversationAsync(Guid conversationId, CancellationToken ct) => Task.FromResult(false);
+    }
+
+    private sealed class NoopCustomerLink : IConversationCustomerLinkPort
+    {
+        public Task<Guid> LinkParticipantAsync(Backend.Modules.SocialChannel.Enums.SocialPlatform platform,
+            Guid socialChannelId, string participantExternalId, string? participantName, string? avatarUrl,
+            CancellationToken ct) => Task.FromResult(Guid.Empty);
+
+        public Task SuggestPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId,
+            CancellationToken ct) => Task.CompletedTask;
     }
 }
