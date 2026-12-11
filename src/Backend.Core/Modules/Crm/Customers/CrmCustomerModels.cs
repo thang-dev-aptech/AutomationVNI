@@ -67,6 +67,7 @@ public class CrmCustomerPhoneSuggestionModel : BaseEntity
     public Guid? SourceMessageId { get; set; }
     public Guid? SourceCommentId { get; set; }
     public bool IsDismissed { get; set; }
+    public bool DeletedByStaff { get; set; }
 }
 
 public class CrmCustomerActionLogModel : BaseEntity

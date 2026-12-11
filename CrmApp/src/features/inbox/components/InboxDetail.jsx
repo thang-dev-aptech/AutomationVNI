@@ -194,7 +194,7 @@ const InboxDetailBody = ({
     const update = () => {
       clearInterval(timer)
       if (document.visibilityState === 'visible') {
-        timer = setInterval(() => { void refreshRef.current?.() }, 10000)
+        timer = setInterval(() => { void refreshRef.current?.({ background: true }) }, 10000)
       }
     }
     update()

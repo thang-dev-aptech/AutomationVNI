@@ -501,6 +501,64 @@ public sealed class ZaloOaTokenLifecycleTests(PostgresTestDatabase database) : I
     }
 
     [Fact]
+    public async Task CorruptAccessCiphertextRequiresReconnectAndManualSendFailsWithoutProviderCall()
+    {
+        var clock = new ManualClock(DateTimeOffset.Parse("2026-12-10T00:00:00Z"));
+        var id = await SeedTokenAsync(clock, "oa-corrupt-access");
+        await using var db = new AppDbContext(database.Options);
+        await db.ZaloOaTokens.Where(x => x.SocialChannelId == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.EncryptedAccessToken, "corrupt")
+                .SetProperty(x => x.AccessTokenExpiresAt, clock.GetUtcNow().UtcDateTime.AddHours(1)));
+        var store = new EfZaloOaStore(db, null!, clock);
+        var service = CreateService(store, NewProvider(new RotationHandler(), clock), new CorruptCipherProtector(), clock);
+
+        Assert.Null(await service.GetUsableAccessTokenAsync(id, default));
+        await service.MarkAccessTokenRejectedAsync(id, "ignored", default);
+        Assert.Equal("reconnect", (await store.GetStatusAsync(id, default))?.State);
+
+        var client = new CountingMessagingClient();
+        var result = await new ZaloOaMessagingGateway(service, client)
+            .SendManualAsync(id, "recipient", "hello", false, default);
+        Assert.Equal(ZaloOaSendDisposition.Failed, result.Disposition);
+        Assert.Equal("ReconnectRequired", result.Code);
+        Assert.Equal(0, client.Calls);
+    }
+
+    [Fact]
+    public async Task FormatExceptionFromRefreshProviderUsesTemporaryFailurePath()
+    {
+        var clock = new ManualClock(DateTimeOffset.Parse("2026-12-10T00:00:00Z"));
+        var id = await SeedTokenAsync(clock, "oa-format-response");
+        await using var db = new AppDbContext(database.Options);
+        var store = new EfZaloOaStore(db, null!, clock);
+        var provider = new FormatFailureProvider();
+        var service = CreateService(store, provider, new PrefixProtector(), clock);
+
+        Assert.Null(await service.GetUsableAccessTokenAsync(id, default));
+        var token = await db.ZaloOaTokens.SingleAsync(x => x.SocialChannelId == id);
+        Assert.False(token.NeedsReconnect);
+        Assert.NotNull(token.NextRefreshAttemptAt);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task FormatExceptionProtectingRotatedTokensKeepsRotationAvailableForPersistence()
+    {
+        var clock = new ManualClock(DateTimeOffset.Parse("2026-12-10T00:00:00Z"));
+        var id = await SeedTokenAsync(clock, "oa-format-protect");
+        await using var db = new AppDbContext(database.Options);
+        var store = new EfZaloOaStore(db, null!, clock);
+        var provider = new SuccessfulRefreshProvider(clock);
+        var service = CreateService(store, provider, new ThrowOnceFormatProtector(), clock, new ZaloOaRotationCache());
+
+        Assert.Equal("rotated-access", await service.GetUsableAccessTokenAsync(id, default));
+        var token = await db.ZaloOaTokens.SingleAsync(x => x.SocialChannelId == id);
+        Assert.False(token.NeedsReconnect);
+        Assert.Equal("protected:rotated-access", token.EncryptedAccessToken);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
     public async Task LostRefreshResponseWithholdsOldAccessAndRejectedOldRefreshRequiresReconnect()
     {
         var clock = new ManualClock(DateTimeOffset.Parse("2026-12-10T00:00:00Z"));
@@ -578,6 +636,56 @@ public sealed class ZaloOaTokenLifecycleTests(PostgresTestDatabase database) : I
         public string UnprotectToken(string value) => value.StartsWith("protected:", StringComparison.Ordinal) ? value[10..] : value;
         public string ProtectVerifier(string value) => ProtectToken(value);
         public string UnprotectVerifier(string value) => UnprotectToken(value);
+    }
+
+    private sealed class CorruptCipherProtector : IZaloOaSecretProtector
+    {
+        public string ProtectToken(string value) => value;
+        public string UnprotectToken(string value) => value == "corrupt" ? throw new CryptographicException() : value;
+        public string ProtectVerifier(string value) => value;
+        public string UnprotectVerifier(string value) => value;
+    }
+
+    private sealed class ThrowOnceFormatProtector : IZaloOaSecretProtector
+    {
+        private int _protectCalls;
+        public string ProtectToken(string value)
+        {
+            if (Interlocked.Increment(ref _protectCalls) == 1) throw new FormatException();
+            return "protected:" + value;
+        }
+        public string UnprotectToken(string value) => value.StartsWith("protected:", StringComparison.Ordinal) ? value[10..] : value;
+        public string ProtectVerifier(string value) => ProtectToken(value);
+        public string UnprotectVerifier(string value) => UnprotectToken(value);
+    }
+
+    private sealed class FormatFailureProvider : IZaloOaProvider
+    {
+        public int Calls { get; private set; }
+        public Task<ZaloOaExchangeResult> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ZaloOaIdentity?> GetOaAsync(string accessToken, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ZaloOaRefreshResult> RefreshAsync(string refreshToken, CancellationToken ct)
+        { Calls++; throw new FormatException("synthetic provider response format failure"); }
+    }
+
+    private sealed class SuccessfulRefreshProvider(ManualClock clock) : IZaloOaProvider
+    {
+        public int Calls { get; private set; }
+        public Task<ZaloOaExchangeResult> ExchangeCodeAsync(string code, string codeVerifier, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ZaloOaIdentity?> GetOaAsync(string accessToken, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ZaloOaRefreshResult> RefreshAsync(string refreshToken, CancellationToken ct)
+        { Calls++; return Task.FromResult(new ZaloOaRefreshResult(ZaloOaRefreshDisposition.Success,
+            new ZaloOaTokenPair("rotated-access", "rotated-refresh", clock.GetUtcNow().UtcDateTime.AddHours(20)))); }
+    }
+
+    private sealed class CountingMessagingClient : IZaloOaMessagingClient
+    {
+        public int Calls { get; private set; }
+        public Task<ZaloOaGroupPermission> CheckGroupAsync(string accessToken, string groupId, CancellationToken ct)
+        { Calls++; return Task.FromResult(new ZaloOaGroupPermission(true, "ok", "ok")); }
+        public Task<ZaloOaSendResult> SendAsync(string accessToken, string recipientId, string text, bool group,
+            CancellationToken ct, string? quoteMessageId = null)
+        { Calls++; return Task.FromResult(new ZaloOaSendResult(ZaloOaSendDisposition.Sent, "ok", "ok")); }
     }
 
     private sealed class CancelFirstSaveStore(IZaloOaStore inner) : IZaloOaStore

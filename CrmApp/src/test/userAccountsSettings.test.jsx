@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useAuthStore } from '../auth/authStore'
 import { usersApi } from '../features/settings/api/settingsApi'
 import SettingsFeature from '../features/settings/SettingsFeature'
@@ -170,6 +170,60 @@ describe('CRM user account settings', () => {
     writeText.mockRejectedValueOnce(new Error('denied'))
     fireEvent.click(screen.getByText('Sao chép'))
     expect(await screen.findByRole('status')).toHaveTextContent('Trình duyệt không cho phép sao chép mật khẩu.')
+    expect(screen.getByLabelText(/Mật khẩu ban đầu/)).toHaveValue('Initial123')
+  })
+
+  it('confirms before switching a dirty form and resets password visibility on the new form', async () => {
+    render(<SettingsFeature />)
+    fireEvent.click(screen.getByTestId('tab-accounts'))
+    await screen.findByText('an@example.test')
+    fireEvent.click(screen.getByText('Tạo tài khoản'))
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Bản nháp' } })
+    fireEvent.change(screen.getByLabelText(/Mật khẩu ban đầu/), { target: { value: 'Initial123' } })
+    fireEvent.click(screen.getByText('Sửa'))
+    const dialog = screen.getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })
+    fireEvent.click(within(dialog).getByText('Huỷ'))
+    expect(screen.getByLabelText('Họ tên')).toHaveValue('Bản nháp')
+    expect(screen.getByLabelText(/Mật khẩu ban đầu/)).toHaveValue('Initial123')
+    fireEvent.click(screen.getByText('Sửa'))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })).getByText('Bỏ thay đổi'))
+    expect(screen.getByLabelText('Họ tên')).toHaveValue('Nguyễn An')
+    fireEvent.click(screen.getByText('Tạo tài khoản'))
+    expect(screen.getByLabelText(/Mật khẩu ban đầu/)).toHaveValue('')
+    expect(screen.getByLabelText(/Mật khẩu ban đầu/)).toHaveAttribute('type', 'password')
+  })
+
+  it('returns focus to the opener after saving and unlocks before the list refresh ends', async () => {
+    render(<SettingsFeature />)
+    fireEvent.click(screen.getByTestId('tab-accounts'))
+    await screen.findByText('an@example.test')
+    usersApi.adminList.mockReturnValue(new Promise(() => {}))
+    fireEvent.click(screen.getByText('Sửa'))
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Tên mới' } })
+    fireEvent.click(screen.getByText('Lưu'))
+    await waitFor(() => expect(screen.getByText('Sửa').closest('button')).toHaveFocus())
+    expect(screen.queryByLabelText('Họ tên')).not.toBeInTheDocument()
+    expect(screen.getByText('Tạo tài khoản').closest('button')).toBeEnabled()
+  })
+
+  it('locks form controls while saving and keeps a failed form draft', async () => {
+    let rejectCreate
+    usersApi.create.mockReturnValueOnce(new Promise((_, reject) => { rejectCreate = reject }))
+    render(<SettingsFeature />)
+    fireEvent.click(screen.getByTestId('tab-accounts'))
+    await screen.findByText('an@example.test')
+    fireEvent.click(screen.getByText('Tạo tài khoản'))
+    fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Đang lưu' } })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'saving@example.test' } })
+    fireEvent.change(screen.getByLabelText(/Mật khẩu ban đầu/), { target: { value: 'Initial123' } })
+    fireEvent.click(screen.getByText('Lưu'))
+    expect(screen.getByLabelText('Họ tên')).toBeDisabled()
+    expect(screen.getByText('Huỷ').closest('button')).toBeDisabled()
+    expect(screen.getByText('Sửa').closest('button')).toBeDisabled()
+    await act(async () => { rejectCreate({ response: { data: { message: 'Lỗi lưu tài khoản.' } } }) })
+    expect(await screen.findByText('Lỗi lưu tài khoản.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Họ tên')).toHaveValue('Đang lưu')
+    expect(screen.getByLabelText('Email')).toHaveValue('saving@example.test')
     expect(screen.getByLabelText(/Mật khẩu ban đầu/)).toHaveValue('Initial123')
   })
 })

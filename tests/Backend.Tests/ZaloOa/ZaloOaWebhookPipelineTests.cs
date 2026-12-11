@@ -94,11 +94,14 @@ public sealed partial class ZaloOaWebhookPipelineTests : IAsyncLifetime
     }
 
     private static async Task Post(ServiceProvider sp, object evt, string ts)
+        => Assert.Equal(ZaloOaWebhookReceiveResult.Accepted, await Receive(sp, evt, ts));
+
+    private static async Task<ZaloOaWebhookReceiveResult> Receive(ServiceProvider sp, object evt, string ts)
     {
         var body = JsonSerializer.SerializeToUtf8Bytes(evt);
         var sig = Convert.ToHexString(SHA256.HashData([.. "app"u8, .. body, .. Encoding.UTF8.GetBytes(ts), .. "sec"u8]));
         await using var scope = sp.CreateAsyncScope();
-        Assert.Equal(ZaloOaWebhookReceiveResult.Accepted, await scope.ServiceProvider.GetRequiredService<IZaloOaWebhookReceiver>().ReceiveAsync(body, "mac=" + sig, default));
+        return await scope.ServiceProvider.GetRequiredService<IZaloOaWebhookReceiver>().ReceiveAsync(body, "mac=" + sig, default);
     }
     private static Task Text(ServiceProvider sp, string oa, string uid, string mid, DateTimeOffset at, string? text, object? att = null)
     { var ts = at.ToUnixTimeMilliseconds().ToString(); return Post(sp, new { app_id = "app", timestamp = ts, event_name = text is null ? "user_send_image" : "user_send_text", sender = new { id = uid }, recipient = new { id = oa }, message = text is null ? (object)new { msg_id = mid, attachments = att } : new { msg_id = mid, text } }, ts); }
@@ -140,6 +143,51 @@ public sealed partial class ZaloOaWebhookPipelineTests : IAsyncLifetime
         Assert.All(await v.PageConversations.ToListAsync(), c => { Assert.Equal(8, c.UnreadCount); Assert.Equal(8, c.MessageCount); Assert.StartsWith("tin 7", c.Snippet); });
         Assert.All(await v.ZaloOaWebhookEvents.ToListAsync(), e => Assert.Equal("", e.EncryptedPayload));
         Assert.Equal(0, await v.ZaloOaWebhookEvents.CountAsync(x => x.AttemptCount != 1));
+    }
+
+    [Fact]
+    public async Task AcceptedWebhookIsProcessedAfterDisconnectAndReconnectReusesConversation()
+    {
+        await using var sp = Build();
+        var channelId = await SeedAsync("oa-disconnect-after-accept");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-2);
+        await Text(sp, "oa-disconnect-after-accept", "user-before-disconnect", "before-disconnect", at, "đã nhận 0912345678");
+        await using (var db = new AppDbContext(_database.Options))
+            await db.SocialChannels.Where(x => x.Id == channelId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true).SetProperty(x => x.IsActive, false));
+
+        var worker = Worker(sp);
+        await worker.StartAsync(default);
+        Assert.True(await Until(async db =>
+            (await db.ZaloOaWebhookEvents.AllAsync(x => x.Status == ZaloOaWebhookStatus.Completed))
+            && (await db.PageMessages.AnyAsync(x => x.ExternalMessageId == "before-disconnect")), 10));
+        await worker.StopAsync(default);
+
+        await using (var db = new AppDbContext(_database.Options))
+            await db.SocialChannels.Where(x => x.Id == channelId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, false).SetProperty(x => x.IsActive, true));
+        await Text(sp, "oa-disconnect-after-accept", "user-before-disconnect", "after-reconnect", at.AddSeconds(1), "cùng hội thoại");
+        worker = Worker(sp);
+        await worker.StartAsync(default);
+        Assert.True(await Until(async db =>
+            (await db.ZaloOaWebhookEvents.AllAsync(x => x.Status == ZaloOaWebhookStatus.Completed))
+            && (await db.PageMessages.AnyAsync(x => x.ExternalMessageId == "after-reconnect")), 10));
+        await worker.StopAsync(default);
+
+        await using (var db = new AppDbContext(_database.Options))
+        {
+            Assert.Equal(1, await db.PageConversations.CountAsync(x => x.SocialChannelId == channelId));
+            Assert.Equal(2, await db.PageMessages.CountAsync(x => x.SocialChannelId == channelId));
+            Assert.Equal(1, await db.CrmCustomers.CountAsync());
+            Assert.Equal(1, await db.CrmCustomerPhoneSuggestions.CountAsync());
+            await db.SocialChannels.Where(x => x.Id == channelId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true).SetProperty(x => x.IsActive, false));
+        }
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
+        var rejected = await Receive(sp, new { app_id = "app", timestamp = ts, event_name = "user_send_text",
+            sender = new { id = "user-after-disconnect" }, recipient = new { id = "oa-disconnect-after-accept" },
+            message = new { msg_id = "rejected-after-disconnect", text = "no" } }, ts);
+        Assert.Equal(ZaloOaWebhookReceiveResult.InvalidPayload, rejected);
     }
 
     [Fact]

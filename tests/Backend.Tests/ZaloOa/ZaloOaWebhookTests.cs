@@ -528,6 +528,78 @@ public sealed class ZaloOaWebhookTests(PostgresTestDatabase database) : IClassFi
     }
 
     [Fact]
+    public async Task QueuedInboundMessage_IsPersistedAfterChannelWasSoftDeleted()
+    {
+        var channelId = await SeedChannelAsync("webhook-queued-disconnected-oa");
+        await using (var db = new AppDbContext(database.Options))
+        {
+            await db.SocialChannels.Where(x => x.Id == channelId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true).SetProperty(x => x.IsActive, false));
+        }
+
+        await using var ingestDb = new AppDbContext(database.Options);
+        var customer = new RecordingCustomerLink();
+        await NewIngestor(ingestDb, customer).IngestAsync(
+            new ZaloOaIncomingMessage(channelId, "webhook-queued-disconnected-oa", ZaloOaIncomingMessageKind.Direct,
+                "queued-user", "queued-user", "Queued user", "accepted before disconnect 0912345678", null,
+                "queued-before-disconnect", FixedNow.UtcDateTime, false, false), default);
+
+        Assert.Single(await ingestDb.PageMessages.Where(x => x.SocialChannelId == channelId).ToListAsync());
+        Assert.Single(await ingestDb.PageConversations.Where(x => x.SocialChannelId == channelId).ToListAsync());
+        Assert.True(await ingestDb.SocialChannels.Where(x => x.Id == channelId).Select(x => x.IsDeleted).SingleAsync());
+        Assert.Equal(1, customer.LinkCalls);
+        Assert.Equal(1, customer.PhoneSuggestionCalls);
+    }
+
+    [Theory]
+    [InlineData(ZaloOaIncomingMessageKind.Direct)]
+    [InlineData(ZaloOaIncomingMessageKind.GmfGroup)]
+    public async Task ConcurrentFirstMessages_CreateOneConversationAndKeepBothCounters(ZaloOaIncomingMessageKind kind)
+    {
+        var oaId = "webhook-concurrent-" + Guid.NewGuid().ToString("N");
+        var channelId = await SeedChannelAsync(oaId);
+        var assignments = new RecordingAssignment();
+        var ready = 0;
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task Ingest(string sender, string messageId)
+        {
+            await using var db = new AppDbContext(database.Options);
+            if (Interlocked.Increment(ref ready) == 2) start.TrySetResult();
+            await start.Task;
+            var dto = new ZaloOaIncomingMessage(channelId, oaId, kind, "same-participant", sender,
+                sender, "hello", null, messageId, FixedNow.UtcDateTime, false, false);
+            await new PageMessageIngestor(db, null!, assignments, new RecordingCustomerLink(),
+                Options.Create(new SocialPublishOptions()), NullLogger<PageMessageService>.Instance,
+                new TestClock(FixedNow)).IngestAsync(dto, default);
+        }
+
+        await Task.WhenAll(Ingest("sender-one", "concurrent-one"), Ingest("sender-two", "concurrent-two"));
+        await using var verify = new AppDbContext(database.Options);
+        var conversation = await verify.PageConversations.SingleAsync(x => x.SocialChannelId == channelId);
+        Assert.Equal(2, await verify.PageMessages.CountAsync(x => x.PageConversationId == conversation.Id));
+        Assert.Equal(2, conversation.MessageCount);
+        Assert.Equal(2, conversation.UnreadCount);
+        Assert.Equal(1, assignments.Calls);
+    }
+
+    [Fact]
+    public async Task FacebookConversationsMayShareParticipantExternalId()
+    {
+        var channelId = Guid.NewGuid();
+        await using var db = new AppDbContext(database.Options);
+        db.SocialChannels.Add(new SocialChannelModel
+        {
+            Id = channelId, Platform = SocialPlatform.Facebook, PageName = "Facebook",
+            ExternalPageId = "facebook-" + channelId, AccessToken = "", IsActive = true
+        });
+        db.PageConversations.AddRange(
+            new PageConversationModel { Id = Guid.NewGuid(), SocialChannelId = channelId, ExternalConversationId = "facebook-one", ParticipantExternalId = "shared-user" },
+            new PageConversationModel { Id = Guid.NewGuid(), SocialChannelId = channelId, ExternalConversationId = "facebook-two", ParticipantExternalId = "shared-user" });
+        await db.SaveChangesAsync();
+        Assert.Equal(2, await db.PageConversations.CountAsync(x => x.SocialChannelId == channelId));
+    }
+
+    [Fact]
     public async Task Ingestor_GroupMessagesShareOneGroupConversationAndLinkOnlyHumanSenders()
     {
         var channelId = await SeedChannelAsync("webhook-ingest-group-oa");
@@ -677,6 +749,17 @@ public sealed class ZaloOaWebhookTests(PostgresTestDatabase database) : IClassFi
     {
         public Task<bool> TryAssignNewConversationAsync(Guid conversationId, CancellationToken ct)
             => Task.FromResult(false);
+    }
+
+    private sealed class RecordingAssignment : IConversationAssignmentPort
+    {
+        private int calls;
+        public int Calls => Volatile.Read(ref calls);
+        public Task<bool> TryAssignNewConversationAsync(Guid conversationId, CancellationToken ct)
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(false);
+        }
     }
 
     private sealed class RecordingCustomerLink : IConversationCustomerLinkPort
@@ -976,14 +1059,16 @@ public sealed class ZaloOaWebhookCrmRegressionTests(PostgresTestDatabase databas
     }
 
     [Fact]
-    public async Task LateCustomerMessage_UpdatesLatestCustomerAtButDoesNotIncrementUnreadAfterRead()
+    public async Task LateCustomerMessage_UpdatesLatestCustomerAtAndCountsUnreadByReceivedTime()
     {
         await using var services = Build(realAssignment: false);
         var channel = await SeedAsync("crm-read-boundary");
         await Ingest(services, Message(channel, "crm-read-boundary", "read-user", "read-msg-1", "one", Now));
+        var readAt = DateTime.UtcNow.AddMilliseconds(-1);
         await using (var db = new AppDbContext(database.Options))
             await db.PageConversations.Where(x => x.SocialChannelId == channel)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastReadAtUtc, Now.AddMinutes(3)));
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastReadAtUtc, readAt)
+                    .SetProperty(x => x.UnreadCount, 0));
         await Ingest(services, Message(channel, "crm-read-boundary", "read-user", "read-msg-2", "two", Now.AddMinutes(1)));
         await using var verify = new AppDbContext(database.Options);
         var conversation = await verify.PageConversations.SingleAsync(x => x.SocialChannelId == channel);

@@ -51,7 +51,8 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
                 && m.SentAt != null
-                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc)));
+                && (x.LastReadAtUtc == null || (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.Platform == SocialPlatform.Zalo)
+                    ? m.CreatedAt > x.LastReadAtUtc : m.SentAt > x.LastReadAtUtc))));
         }
         if (request.OpenWindowOnly == true)
         {
@@ -117,7 +118,8 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
                 && m.SentAt != null
-                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc))),
+                && (x.LastReadAtUtc == null || (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.Platform == SocialPlatform.Zalo)
+                    ? m.CreatedAt > x.LastReadAtUtc : m.SentAt > x.LastReadAtUtc)))),
             ReplyWindowOpen = openQuery.Count()
         }).FirstOrDefaultAsync(ct) ?? new MessageInboxSummaryResponse();
     }
@@ -141,7 +143,8 @@ public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyState
         result.UnreadCount = messages.Count(m =>
             !m.IsFromPage
             && m.SentAt.HasValue
-            && (conversation.LastReadAtUtc is null || m.SentAt > conversation.LastReadAtUtc));
+            && (conversation.LastReadAtUtc is null || (channel?.Platform == SocialPlatform.Zalo
+                ? m.CreatedAt > conversation.LastReadAtUtc : m.SentAt > conversation.LastReadAtUtc)));
         result.Messages = messages.Select(PageConversationQueries.ToMessageResponse).ToList();
         var group = channel?.Platform == SocialPlatform.Zalo && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
         var members = group

@@ -183,9 +183,13 @@ public class CrmCustomerService(
         // Đọc và xác định chủ sở hữu ngay trong transaction; mọi lệnh chuyển đều kèm điều kiện chủ cũ.
         await using var tx = await mergeStore.BeginTransactionAsync(ct);
 
-        var kept = await store.FindActiveCustomerAsync(keptCustomerId, ct)
+        var firstId = keptCustomerId.CompareTo(sourceCustomerId) < 0 ? keptCustomerId : sourceCustomerId;
+        var secondId = firstId == keptCustomerId ? sourceCustomerId : keptCustomerId;
+        var first = await store.FindActiveCustomerForUpdateAsync(firstId, ct);
+        var second = await store.FindActiveCustomerForUpdateAsync(secondId, ct);
+        var kept = (keptCustomerId == firstId ? first : second)
                    ?? throw new KeyNotFoundException("Khách giữ lại không tồn tại");
-        var source = await store.FindActiveCustomerAsync(sourceCustomerId, ct)
+        var source = (sourceCustomerId == firstId ? first : second)
                      ?? throw new KeyNotFoundException("Khách nguồn không tồn tại");
 
         var links = await mergeStore.LoadSourceLinksAsync(sourceCustomerId, ct);
@@ -205,6 +209,23 @@ public class CrmCustomerService(
             PhoneSuggestionIds = links.PhoneSuggestionIds,
             OpportunityIds = links.OpportunityIds
         };
+
+        var staffDeletedPhones = await mergeStore.LoadStaffDeletedPhonesAsync(sourceCustomerId, ct);
+        foreach (var deleted in staffDeletedPhones)
+        {
+            if (kept.PhoneE164 == deleted.PhoneE164
+                || await mergeStore.HasOpenPhoneAsync(keptCustomerId, deleted.PhoneE164, ct)) continue;
+            var now = DateTime.UtcNow;
+            var copy = new CrmCustomerPhoneSuggestionModel
+            {
+                Id = Guid.NewGuid(), CrmCustomerId = keptCustomerId, PhoneE164 = deleted.PhoneE164,
+                RawMatched = deleted.RawMatched, IsDeleted = true, IsDismissed = true, DeletedByStaff = true,
+                CreatedAt = now, CreatedBy = userContext.GetCurrentUserName(), DeletedAt = now,
+                DeletedBy = userContext.GetCurrentUserName()
+            };
+            mergeStore.StageStaffDeletionCopy(copy);
+            snapshot.StaffDeletionCopyIds.Add(copy.Id);
+        }
 
         await mergeStore.MoveSourceLinksAsync(sourceCustomerId, keptCustomerId, links, ct);
 
@@ -277,6 +298,7 @@ public class CrmCustomerService(
 
     public async Task SplitAsync(Guid mergeRecordId, CancellationToken ct = default)
     {
+        await using var tx = await mergeStore.BeginTransactionAsync(ct);
         var record = await mergeStore.FindMergeRecordAsync(mergeRecordId, ct)
             ?? throw new KeyNotFoundException("Bản ghi gộp không tồn tại");
         if (record.IsUndone)
@@ -285,12 +307,18 @@ public class CrmCustomerService(
         var snapshot = JsonSerializer.Deserialize<MergeSnapshot>(record.SnapshotJson, JsonOpts)
                        ?? throw new InvalidOperationException("Snapshot gộp không hợp lệ");
 
-        await using var tx = await mergeStore.BeginTransactionAsync(ct);
+        var keptId = record.KeptCustomerId;
+        var sourceId = snapshot.SourceCustomerId;
+        var firstId = keptId.CompareTo(sourceId) < 0 ? keptId : sourceId;
+        var secondId = firstId == keptId ? sourceId : keptId;
+        await mergeStore.FindCustomerForUpdateIncludingDeletedAsync(firstId, ct);
+        await mergeStore.FindCustomerForUpdateIncludingDeletedAsync(secondId, ct);
+        await mergeStore.ReloadMergeRecordAsync(record, ct);
+        if (record.IsUndone)
+            throw new InvalidOperationException("Gộp này đã được tách lại");
 
         // Chỉ hoàn tác những gì vẫn thuộc khách giữ lại (hoặc còn ở khách nguồn). Dữ liệu đã sang khách thứ ba
         // (gộp chồng) thì tách sẽ làm lệch cây liên kết: từ chối toàn bộ, không ghi một phần.
-        var keptId = record.KeptCustomerId;
-        var sourceId = snapshot.SourceCustomerId;
         // Khách giữ lại đã bị gộp tiếp vào khách khác (lần gộp đó chưa tách) thì cũng là gộp chồng, kể cả khi
         // snapshot không có ID liên kết nào để phát hiện (khách nguồn chỉ có SĐT).
         var links = new CustomerMergeLinks(
@@ -329,6 +357,7 @@ public class CrmCustomerService(
             kept.PhoneE164 = snapshot.KeptPhoneBefore;
 
         await mergeStore.RestoreMergeLinksAsync(sourceId, links, ct);
+        await mergeStore.ClearStaffDeletionCopiesAsync(snapshot.StaffDeletionCopyIds, ct);
 
         record.IsUndone = true;
         record.UpdatedAt = DateTime.UtcNow;
@@ -392,7 +421,8 @@ public class CrmCustomerService(
         var phone = await store.FindOpenPhoneSuggestionAsync(customerId, phoneId, ct)
             ?? throw new KeyNotFoundException("Số điện thoại khác không tồn tại");
         phone.IsDeleted = true;
-        phone.IsDismissed = true; // Together these flags mark a staff deletion and prevent auto-saving it again.
+        phone.IsDismissed = true;
+        phone.DeletedByStaff = true;
         phone.DeletedAt = DateTime.UtcNow;
         phone.DeletedBy = userContext.GetCurrentUserName();
         phone.UpdatedAt = phone.DeletedAt;
@@ -495,5 +525,6 @@ public class CrmCustomerService(
         public List<Guid> PhoneSuggestionIds { get; set; } = [];
         /// <summary>Thiếu trong snapshot cũ (trước CRM-005) → rỗng: tách bản ghi cũ không đụng cơ hội.</summary>
         public List<Guid> OpportunityIds { get; set; } = [];
+        public List<Guid> StaffDeletionCopyIds { get; set; } = [];
     }
 }

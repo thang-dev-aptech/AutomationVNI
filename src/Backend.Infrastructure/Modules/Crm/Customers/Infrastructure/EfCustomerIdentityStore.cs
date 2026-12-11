@@ -55,9 +55,8 @@ public class EfCustomerIdentityStore(AppDbContext db) : ICustomerIdentityStore
             {
                 if (string.Equals(primary, phone, StringComparison.Ordinal)) continue;
 
-                // Staff deletion is both flags; merge sets IsDeleted only, promotion sets IsDismissed only.
                 var employeeDeleted = await db.CrmCustomerPhoneSuggestions.AsNoTracking().AnyAsync(x =>
-                    x.CrmCustomerId == customerId && x.PhoneE164 == phone && x.IsDeleted && x.IsDismissed, ct);
+                    x.CrmCustomerId == customerId && x.PhoneE164 == phone && x.DeletedByStaff, ct);
                 if (employeeDeleted) continue;
 
                 var existing = await db.CrmCustomerPhoneSuggestions.AsNoTracking()

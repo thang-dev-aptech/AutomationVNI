@@ -29,7 +29,7 @@ public sealed partial class ZaloOaManualReplyApiTests
         var channel = Guid.NewGuid(); var id = Guid.NewGuid(); var oa = "oa-" + channel; var recipient = "user-" + id;
         await using var db = new AppDbContext(database.Options);
         db.SocialChannels.Add(new SocialChannelModel { Id = channel, Platform = SocialPlatform.Zalo, PageName = "OA", ExternalPageId = oa, AccessToken = "", IsActive = true });
-        db.PageConversations.Add(new PageConversationModel { Id = id, SocialChannelId = channel, ExternalConversationId = "conv-" + id, ParticipantExternalId = recipient, ConversationKind = group ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct, CreatedAt = FixedNow - age, LastCustomerMessageAt = FixedNow - age });
+        db.PageConversations.Add(new PageConversationModel { Id = id, SocialChannelId = channel, ExternalConversationId = (group ? "zalo-group:" : "zalo-direct:") + recipient, ParticipantExternalId = recipient, ConversationKind = group ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct, CreatedAt = FixedNow - age, LastCustomerMessageAt = FixedNow - age });
         if (!group && evidence != "missing") db.ZaloOaVerifiedInteractions.Add(new ZaloOaVerifiedInteractionModel { Id = Guid.NewGuid(), OaExternalId = evidence == "otheroa" ? "other" : oa, UserExternalId = evidence == "otheruid" ? "other" : recipient, Kind = evidence == "follow" ? ZaloOaVerifiedInteractionKind.Follow : ZaloOaVerifiedInteractionKind.DirectMessage, ProviderOccurredAt = FixedNow - age, CreatedAt = FixedNow - age });
         await db.SaveChangesAsync(); return (id, recipient);
     }
@@ -40,9 +40,11 @@ public sealed partial class ZaloOaManualReplyApiTests
         return new ReplyHost(root.Path, database.ConnectionString, values, handler, true, services => { services.Replace(ServiceDescriptor.Singleton<TimeProvider>(new FixedClock())); extra?.Invoke(services); });
     }
 
-    private static async Task<(HttpStatusCode Status, string Body)> Send(HttpClient client, Guid id, Guid? requestId = null, bool confirm = false, CancellationToken ct = default, string text = "hello", Guid? uncertainAttemptId = null)
+    private static async Task<(HttpStatusCode Status, string Body)> Send(HttpClient client, Guid id, Guid? requestId = null, bool confirm = false, CancellationToken ct = default, string text = "hello", Guid? uncertainAttemptId = null, bool omitClientRequestId = false)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/PageMessage/{id}/send") { Content = JsonContent.Create(new { text, clientRequestId = requestId, confirmUncertain = confirm, uncertainAttemptId }) };
+        var payload = new Dictionary<string, object?> { ["text"] = text, ["confirmUncertain"] = confirm, ["uncertainAttemptId"] = uncertainAttemptId };
+        if (!omitClientRequestId) payload["clientRequestId"] = requestId ?? Guid.NewGuid();
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/PageMessage/{id}/send") { Content = JsonContent.Create(payload) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Test", "Admin");
         using var response = await client.SendAsync(request, ct); return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
@@ -60,6 +62,25 @@ public sealed partial class ZaloOaManualReplyApiTests
         var seed = await SeedReply(TimeSpan.FromSeconds(seconds), evidence); using var root = new TemporaryRoot();
         var handler = new ProviderHandler(seed.Recipient); await using var host = NewHost(root, handler); using var client = host.CreateClient();
         var result = await Send(client, seed.Id); Assert.Equal(status, (int)result.Status); Assert.Contains(code, result.Body); Assert.Equal(calls, handler.Posts);
+    }
+
+    [Fact]
+    public async Task ZaloReplyRequiresNonEmptyClientRequestIdBeforeCreatingAttemptOrSending()
+    {
+        var seed = await SeedReply(TimeSpan.FromHours(1)); using var root = new TemporaryRoot();
+        var handler = new ProviderHandler(seed.Recipient); await using var host = NewHost(root, handler); using var client = host.CreateClient();
+
+        foreach (var requestId in new Guid?[] { null, Guid.Empty })
+        {
+            var result = await Send(client, seed.Id, requestId, omitClientRequestId: requestId is null);
+            Assert.Equal(HttpStatusCode.BadRequest, result.Status);
+            Assert.Contains("ZALO_CLIENT_REQUEST_REQUIRED", result.Body);
+            Assert.Contains("Thiếu mã yêu cầu gửi tin, hãy tải lại trang rồi gửi lại.", result.Body);
+        }
+
+        Assert.Equal(0, handler.Posts);
+        await using var db = new AppDbContext(database.Options);
+        Assert.Empty(await db.ZaloOaOutboundAttempts.Where(x => x.PageConversationId == seed.Id).ToListAsync());
     }
 
     [Theory]

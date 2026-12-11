@@ -1,7 +1,7 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import InboxFeature from '../features/inbox/InboxFeature'
 import { inboxApi } from '../features/inbox/api/inboxApi'
 import { scheduledMessageApi } from '../features/inbox/api/scheduledMessageApi'
@@ -17,6 +17,8 @@ const deferred = () => { let resolve; let reject; const promise = new Promise((a
 const flush = async (fn) => act(async () => { fn?.(); for (let i = 0; i < 8; i++) await Promise.resolve() })
 const tick = async () => flush(() => vi.advanceTimersByTime(20000))
 const select = async (id) => flush(() => fireEvent.click(screen.getByTestId(`conv-item-${id}`)))
+const CurrentUrl = () => { const location = useLocation(); return <output data-testid="current-url">{location.pathname + location.search}</output> }
+const BackButton = () => { const navigate = useNavigate(); return <button type="button" onClick={() => navigate(-1)}>Back</button> }
 
 describe('Tự làm mới chi tiết hộp thư', () => {
   let visibility
@@ -112,5 +114,46 @@ describe('Tự làm mới chi tiết hộp thư', () => {
     unmount(); inboxApi.getMessage.mockClear(); await tick()
     await flush(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')) })
     expect(inboxApi.getMessage).not.toHaveBeenCalled()
+  })
+
+  it('removes a Zalo deep link when switching to Messenger and follows the new list selection', async () => {
+    inboxApi.getSources.mockResolvedValue([{ key: 'messenger', label: 'Messenger', platform: 1, unread: 0 }])
+    const lateZalo = deferred()
+    inboxApi.filter.mockImplementation(async (request) => request.source === 'messenger'
+      ? { items: [{ ...A, id: 'messenger-item', source: 'messenger', socialChannelId: 'm-channel' }], total: 1 }
+      : { items: [], total: 0 })
+    inboxApi.getMessage.mockImplementation((id) => id === 'zalo-link' ? lateZalo.promise : Promise.resolve(message(id, `chi tiết ${id}`)))
+    await flush(() => render(<MemoryRouter initialEntries={['/inbox?source=facebook', '/inbox?id=zalo-link&kind=message']} initialIndex={1}><BackButton /><CurrentUrl /><InboxFeature /></MemoryRouter>))
+    expect(inboxApi.getMessage).toHaveBeenCalledWith('zalo-link')
+    expect(screen.getByTestId('current-url')).toHaveTextContent('id=zalo-link')
+    await flush(() => fireEvent.click(screen.getByTestId('platform-rail-messenger')))
+    await flush(() => lateZalo.resolve(message('zalo-link', 'chi tiết zalo-link')))
+    expect(screen.getByTestId('conv-item-messenger-item')).toBeInTheDocument()
+    expect(screen.queryByTestId('conv-item-zalo-link')).not.toBeInTheDocument()
+    expect(screen.queryByText('chi tiết zalo-link')).not.toBeInTheDocument()
+    expect(screen.getByTestId('current-url')).not.toHaveTextContent('id=')
+    await flush(() => fireEvent.click(screen.getByText('Back')))
+    expect(screen.getByTestId('current-url')).toHaveTextContent('source=facebook')
+  })
+
+  it('keeps the open conversation when widening the source back to all', async () => {
+    const first = { ...A, id: 'first', source: 'facebook', socialChannelId: 'f-channel' }
+    const chosen = { ...A, id: 'chosen', source: 'messenger', socialChannelId: 'm-channel' }
+    inboxApi.getSources.mockResolvedValue([{ key: 'messenger', label: 'Messenger', platform: 1, unread: 0 }])
+    inboxApi.filter.mockImplementation(async (request) => request.source === 'messenger'
+      ? { items: [chosen], total: 1 } : { items: [first, chosen], total: 2 })
+    inboxApi.getMessage.mockImplementation((id) => Promise.resolve(message(id, `chi tiết ${id}`)))
+    await flush(() => render(<MemoryRouter initialEntries={['/inbox?source=messenger']}><InboxFeature /></MemoryRouter>))
+    expect(screen.getByText('chi tiết chosen')).toBeInTheDocument()
+    await flush(() => fireEvent.click(screen.getByTestId('platform-rail-all')))
+    expect(screen.getByTestId('conv-item-first')).toBeInTheDocument()
+    expect(screen.getByText('chi tiết chosen')).toBeInTheDocument()
+    expect(screen.queryByText('chi tiết first')).not.toBeInTheDocument()
+  })
+
+  it('opens the requested conversation from an initial deep link', async () => {
+    await flush(() => render(<MemoryRouter initialEntries={['/inbox?id=deep-link&kind=message']}><CurrentUrl /><InboxFeature /></MemoryRouter>))
+    expect(inboxApi.getMessage).toHaveBeenCalledWith('deep-link')
+    expect(screen.getAllByText('cũ deep-link').length).toBeGreaterThan(0)
   })
 })

@@ -220,6 +220,16 @@ public sealed class EfZaloOaStore(AppDbContext db, UserManager<ApplicationUser> 
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.AccessTokenExpiresAt, now)
                 .SetProperty(x => x.NextRefreshAttemptAt, (DateTime?)null), ct) == 1;
 
+    public async Task MarkNeedsReconnectAsync(Guid channelId, Guid tokenRowId, long version, Guid? ownerId, CancellationToken ct)
+    {
+        var query = db.ZaloOaTokens.Where(x => x.SocialChannelId == channelId && x.Id == tokenRowId
+            && x.Version == version && !x.NeedsReconnect);
+        query = ownerId.HasValue ? query.Where(x => x.RefreshOwnerId == ownerId) : query.Where(x => x.RefreshOwnerId == null);
+        await query.ExecuteUpdateAsync(s => s.SetProperty(x => x.NeedsReconnect, true)
+            .SetProperty(x => x.Version, version + 1).SetProperty(x => x.RefreshOwnerId, (Guid?)null)
+            .SetProperty(x => x.RefreshLeaseUntil, (DateTime?)null), ct);
+    }
+
     public async Task ClearRefreshLeaseAsync(Guid channelId, Guid tokenRowId, long version, Guid ownerId, CancellationToken ct)
         => await db.Set<ZaloOaTokenModel>().Where(x => x.SocialChannelId == channelId && x.Id == tokenRowId
                 && x.Version == version && x.RefreshOwnerId == ownerId)

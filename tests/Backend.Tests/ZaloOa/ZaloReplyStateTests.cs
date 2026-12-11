@@ -200,7 +200,7 @@ public sealed partial class ZaloOaManualReplyApiTests
         {
             Assert.Contains("ZALO_FEE_ACKNOWLEDGEMENT_REQUIRED", plain.Body);
             Assert.Equal(0, handler.Posts);
-            using var acknowledged = new HttpRequestMessage(HttpMethod.Post, $"/api/PageMessage/{seed.Id}/send") { Content = JsonContent.Create(new { text = "hello", acknowledgeFee = true }) };
+            using var acknowledged = new HttpRequestMessage(HttpMethod.Post, $"/api/PageMessage/{seed.Id}/send") { Content = JsonContent.Create(new { text = "hello", acknowledgeFee = true, clientRequestId = Guid.NewGuid() }) };
             acknowledged.Headers.Authorization = new AuthenticationHeaderValue("Test", "Admin");
             using var ok = await client.SendAsync(acknowledged);
             Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
@@ -215,7 +215,7 @@ public sealed partial class ZaloOaManualReplyApiTests
         var seed = await SeedState(TimeSpan.FromHours(1));
         using var root = new TemporaryRoot(); var handler = new ProviderHandler(seed.Recipient);
         await using var host = NewHost(root, handler); using var client = host.CreateClient();
-        using var send = new HttpRequestMessage(HttpMethod.Post, $"/api/PageMessage/{seed.Id}/send") { Content = JsonContent.Create(new { text = "hello" }) };
+        using var send = new HttpRequestMessage(HttpMethod.Post, $"/api/PageMessage/{seed.Id}/send") { Content = JsonContent.Create(new { text = "hello", clientRequestId = Guid.NewGuid() }) };
         send.Headers.Authorization = new AuthenticationHeaderValue("Test", "Admin");
         using var sent = await client.SendAsync(send);
         Assert.Equal(HttpStatusCode.OK, sent.StatusCode);

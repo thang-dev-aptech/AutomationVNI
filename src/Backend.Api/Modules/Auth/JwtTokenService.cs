@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Security.Cryptography;
 using Backend.Data;
 using Backend.Shared;
 using Microsoft.Extensions.Options;
@@ -24,6 +25,7 @@ public class JwtTokenService(IOptions<JwtSettings> jwtOptions)
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+        claims.Add(new Claim("session_version", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(user.SecurityStamp ?? string.Empty)))));
 
         claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
 

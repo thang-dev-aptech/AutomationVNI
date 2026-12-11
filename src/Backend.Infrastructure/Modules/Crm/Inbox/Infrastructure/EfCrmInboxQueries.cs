@@ -476,7 +476,8 @@ internal sealed class EfCrmInboxQueries(
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
                 && m.SentAt != null
-                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc)));
+                && (x.LastReadAtUtc == null || (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.Platform == SocialPlatform.Zalo)
+                    ? m.CreatedAt > x.LastReadAtUtc : m.SentAt > x.LastReadAtUtc))));
         }
         if (request.From.HasValue)
             query = query.Where(x => (x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.CreatedAt) >= request.From.Value);
@@ -733,14 +734,20 @@ internal sealed class EfCrmInboxQueries(
         var ids = conversations.Keys.ToList();
         var rows = await db.PageMessages.AsNoTracking()
             .Where(m => ids.Contains(m.PageConversationId) && !m.IsDeleted && !m.IsFromPage && m.SentAt != null)
-            .Select(m => new { m.PageConversationId, SentAt = m.SentAt!.Value })
+            .Select(m => new { m.PageConversationId, SentAt = m.SentAt!.Value, m.CreatedAt })
             .ToListAsync(ct);
+
+        var channelIds = conversations.Values.Select(v => v.SocialChannelId).Distinct().ToList();
+        var zaloIds = await db.SocialChannels.AsNoTracking().Where(c => c.Platform == SocialPlatform.Zalo
+                && channelIds.Contains(c.Id))
+            .Select(c => c.Id).ToListAsync(ct);
 
         var result = ids.ToDictionary(id => id, _ => 0);
         foreach (var row in rows)
         {
             if (!conversations.TryGetValue(row.PageConversationId, out var conv)) continue;
-            if (conv.LastReadAtUtc is null || row.SentAt > conv.LastReadAtUtc.Value)
+            if (conv.LastReadAtUtc is null || (zaloIds.Contains(conv.SocialChannelId)
+                    ? row.CreatedAt > conv.LastReadAtUtc.Value : row.SentAt > conv.LastReadAtUtc.Value))
                 result[row.PageConversationId]++;
         }
 

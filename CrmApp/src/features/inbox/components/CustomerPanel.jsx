@@ -84,7 +84,7 @@ export function CustomerPanel({
   const panelKeyRef = useRef(panelKey)
   const onCustomerLoadedRef = useRef(onCustomerLoaded)
   const currentReqRef = useRef(0)
-  const initialLoadKeyRef = useRef(null)
+  const pendingCustomerLoadsRef = useRef(new Map())
   useLayoutEffect(() => {
     panelKeyRef.current = panelKey
     onCustomerLoadedRef.current = onCustomerLoaded
@@ -120,64 +120,52 @@ export function CustomerPanel({
     }
   }, [item?.id, item?.kind])
 
-  // Ref to track current request id to prevent race conditions on item switch
-  const fetchCustomer = async () => {
-    if (!item?.id) return
+  const fetchCustomer = async (kind, id, { background = false } = {}) => {
+    const loadKey = `${kind}:${id}`
+    if (background && pendingCustomerLoadsRef.current.has(loadKey)) return
     const reqId = ++currentReqRef.current
-    setLoading(true)
-    setError(null)
-    setProfile(null)
-
+    pendingCustomerLoadsRef.current.set(loadKey, (pendingCustomerLoadsRef.current.get(loadKey) || 0) + 1)
+    if (!background) {
+      setLoading(true)
+      setError(null)
+      setProfile(null)
+    }
     try {
-      const data = await inboxApi.getCustomer(item.kind, item.id)
-      if (currentReqRef.current === reqId) {
-        setProfile(data)
-        setLoading(false)
-        onCustomerLoaded?.(data)
-      }
+      const data = await inboxApi.getCustomer(kind, id)
+      if (panelKeyRef.current !== loadKey || currentReqRef.current !== reqId) return
+      setProfile(data)
+      setError(null)
+      if (!background) setLoading(false)
+      onCustomerLoadedRef.current?.(data)
     } catch (err) {
-      if (currentReqRef.current === reqId) {
+      if (panelKeyRef.current !== loadKey || currentReqRef.current !== reqId) return
+      if (!background) {
         setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
         setLoading(false)
-        if (initialLoadKeyRef.current === loadKey) initialLoadKeyRef.current = null
       }
+    } finally {
+      const remaining = (pendingCustomerLoadsRef.current.get(loadKey) || 1) - 1
+      if (remaining) pendingCustomerLoadsRef.current.set(loadKey, remaining)
+      else pendingCustomerLoadsRef.current.delete(loadKey)
     }
+  }
+
+  const retryCustomer = () => {
+    if (!item?.id) return
+    void fetchCustomer(item.kind, item.id)
   }
 
   useEffect(() => {
     if (!item?.id) return undefined
-    let active = true
-    const reqId = ++currentReqRef.current
     const kind = item.kind
     const id = item.id
-    const loadKey = String(kind) + ':' + String(id)
-    initialLoadKeyRef.current = loadKey
-
-    async function run() {
-      setLoading(true)
-      setError(null)
-      try {
-        const data = await inboxApi.getCustomer(kind, id)
-        if (!active || currentReqRef.current !== reqId) return
-        setProfile(data)
-        setLoading(false)
-        if (initialLoadKeyRef.current === loadKey) initialLoadKeyRef.current = null
-        onCustomerLoadedRef.current?.(data)
-      } catch (err) {
-        if (!active || currentReqRef.current !== reqId) return
-        setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
-        setLoading(false)
-        if (initialLoadKeyRef.current === loadKey) initialLoadKeyRef.current = null
-      }
+    const requestRef = currentReqRef
+    async function loadInitial() {
+      await fetchCustomer(kind, id)
     }
-
-    async function start() {
-      await run()
-    }
-    void start()
-
+    void loadInitial()
     return () => {
-      active = false
+      requestRef.current++
     }
   }, [item?.id, item?.kind])
 
@@ -187,17 +175,8 @@ export function CustomerPanel({
     const kind = item.kind
     const id = item.id
     const refresh = async () => {
-      if (document.visibilityState === 'hidden' || initialLoadKeyRef.current === String(kind) + ':' + String(id)) return
-      const requestId = ++currentReqRef.current
-      try {
-        const data = await inboxApi.getCustomer(kind, id)
-        if (active && currentReqRef.current === requestId) {
-          setProfile(data)
-          onCustomerLoadedRef.current?.(data)
-        }
-      } catch {
-        // Keep the last successfully loaded profile during a background refresh failure.
-      }
+      if (!active || document.visibilityState === 'hidden') return
+      await fetchCustomer(kind, id, { background: true })
     }
     const timer = setInterval(refresh, 20000)
     window.addEventListener('focus', refresh)
@@ -324,7 +303,7 @@ export function CustomerPanel({
               type="button"
               className="crm-customer-retry-btn"
               data-testid="btn-retry-customer"
-              onClick={fetchCustomer}
+              onClick={retryCustomer}
             >
               Thử lại
             </button>

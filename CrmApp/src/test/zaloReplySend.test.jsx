@@ -321,6 +321,22 @@ describe('Tải chi tiết im lặng trong InboxFeature', () => {
     expect(screen.queryByText('Đang tải nội dung chi tiết...')).not.toBeInTheDocument()
     expect(screen.getByText('mới')).toBeInTheDocument()
   })
+  it('bộ hẹn nền bỏ qua khi cùng hội thoại đang có lượt tải chưa xong', async () => {
+    const normal = deferred()
+    vi.spyOn(inboxApi, 'addMessageNote').mockResolvedValue({})
+    const get = vi.spyOn(inboxApi, 'getMessage').mockResolvedValueOnce(withMessage('đầu')).mockReturnValueOnce(normal.promise).mockResolvedValue(withMessage('nền'))
+    render(<MemoryRouter><InboxFeature /></MemoryRouter>)
+    await screen.findByText('đầu')
+    let update
+    act(() => { update = captured.props.onAddNote('ghi chú', item) })
+    await screen.findByText('Đang tải nội dung chi tiết...')
+    await act(async () => { await captured.props.onRefreshDetail({ background: true }) })
+    expect(get).toHaveBeenCalledTimes(2)
+    await act(async () => { normal.resolve(withMessage('thường')); await update })
+    expect(screen.getByText('thường')).toBeInTheDocument()
+    await act(async () => { await captured.props.onRefreshDetail({ background: true }) })
+    expect(get).toHaveBeenCalledTimes(3)
+  })
   it.each([
     ['Blocked', policy({ state: 'Blocked', reasonCode: 'ReplyWindowClosed' })],
     ['Sending', policy({ deliveryState: 'Sending' })],

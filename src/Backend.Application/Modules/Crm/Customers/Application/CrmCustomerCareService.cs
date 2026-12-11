@@ -104,6 +104,7 @@ public class CrmCustomerCareService(
                 {
                     oldRow.IsDeleted = true;
                     oldRow.IsDismissed = true;
+                    oldRow.DeletedByStaff = true;
                     oldRow.DeletedAt = now;
                     oldRow.DeletedBy = actor;
                     oldRow.UpdatedAt = now;
@@ -115,6 +116,7 @@ public class CrmCustomerCareService(
                     {
                         Id = Guid.NewGuid(), CrmCustomerId = id, PhoneE164 = previousPhone,
                         IsDeleted = true, IsDismissed = true, DeletedAt = now, DeletedBy = actor,
+                        DeletedByStaff = true,
                         CreatedAt = now, CreatedBy = actor
                     });
                 }

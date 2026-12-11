@@ -31,6 +31,9 @@ public sealed class ZaloOaManualReplyService(
     public async Task<PageConversationResponse> ReplyAsync(PageConversationModel conversation, SocialChannelModel channel,
         SendPageMessageRequest request, CancellationToken requestCt)
     {
+        if (request.ClientRequestId is null || request.ClientRequestId == Guid.Empty)
+            throw Error("ClientRequestRequired", "Thiếu mã yêu cầu gửi tin, hãy tải lại trang rồi gửi lại.");
+
         ZaloOaOutboundAttemptModel? existing = null;
         if (request.ClientRequestId is { } requestId)
             existing = await outbound.FindRequestAsync(conversation.Id, requestId, requestCt);

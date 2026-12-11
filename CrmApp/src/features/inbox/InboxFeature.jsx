@@ -46,6 +46,7 @@ export const InboxFeature = () => {
   const loadListRef = useRef(null)
   const markItemReadRef = useRef(null)
   const searchParamsRef = useRef(searchParams)
+  const invalidatedDeepLinkIdRef = useRef(null)
 
   // State
   const [items, setItems] = useState([])
@@ -76,6 +77,7 @@ export const InboxFeature = () => {
 
   useLayoutEffect(() => {
     searchParamsRef.current = searchParams
+    if (!searchParams.get('id')) invalidatedDeepLinkIdRef.current = null
   })
 
   // Customer panel & responsive. Bố cục một cột không lấy trạng thái đã lưu từ desktop.
@@ -164,14 +166,23 @@ export const InboxFeature = () => {
   }
 
   const handleChangeFilters = (nextFilters) => {
-    if (nextFilters.source !== filters.source) {
+    const changesConversationScope = nextFilters.source !== filters.source || nextFilters.socialChannelId !== filters.socialChannelId
+    if (changesConversationScope) {
       const nextParams = new URLSearchParams(searchParams)
+      invalidatedDeepLinkIdRef.current = searchParamsRef.current?.get?.('id') || null
+      nextParams.delete('id')
       if (nextFilters.source) {
         nextParams.set('source', nextFilters.source)
       } else {
         nextParams.delete('source')
       }
+      searchParamsRef.current = nextParams
       setSearchParams(nextParams, { replace: true })
+      listGenRef.current++
+      // Chỉ bỏ hội thoại đang mở khi nó có thể nằm ngoài phạm vi mới; mở rộng về "Tất cả" thì giữ.
+      const leavesSource = Boolean(nextFilters.source) && nextFilters.source !== filters.source
+      const leavesChannel = Boolean(nextFilters.socialChannelId) && selectedItem?.socialChannelId !== nextFilters.socialChannelId
+      if (leavesSource || leavesChannel) setSelectedItem(null)
     }
     setFilters(nextFilters)
   }
@@ -352,7 +363,8 @@ export const InboxFeature = () => {
               }
               return it
             })
-            const targetId = paramsAtCall?.get?.('id')
+            const urlTargetId = paramsAtCall?.get?.('id')
+            const targetId = urlTargetId && urlTargetId !== invalidatedDeepLinkIdRef.current ? urlTargetId : null
             const targetKind = kindFromSearchParams(paramsAtCall) || (paramsAtCall?.get?.('kind') === 'comment' ? 2 : 1)
 
             // URL có kind thì phải khớp cả kind: tin nhắn và bình luận có thể trùng id.
@@ -912,7 +924,11 @@ export const InboxFeature = () => {
         isReadOnly={isReadOnly}
         onBack={handleBackToList}
         onSendReply={handleSendReply}
-        onRefreshDetail={() => loadDetail(selectedItem, { silent: true })}
+        onRefreshDetail={({ background = false } = {}) => (
+          background && pendingDetailsRef.current.has(conversationKey(selectedItem))
+            ? Promise.resolve(false)
+            : loadDetail(selectedItem, { silent: true })
+        )}
         onAddNote={handleAddNote}
         onChangeStatus={handleChangeStatus}
         onAssign={handleAssign}

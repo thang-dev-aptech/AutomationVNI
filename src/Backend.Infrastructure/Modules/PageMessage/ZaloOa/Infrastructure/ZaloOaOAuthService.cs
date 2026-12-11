@@ -111,7 +111,7 @@ public sealed class ZaloOaOAuthService(
             await RefreshOneAsync(initial, ct);
         }
         else if (initial.ExpiresAt > clock.GetUtcNow().UtcDateTime.AddMinutes(5))
-            return protector!.UnprotectToken(initial.EncryptedAccessToken);
+            return await UnprotectAccessOrReconnectAsync(initial, initial.RefreshOwnerId, ct);
         else await RefreshOneAsync(initial, ct);
         for (var attempt = 0; attempt < 20; attempt++)
         {
@@ -127,9 +127,9 @@ public sealed class ZaloOaOAuthService(
                 continue;
             }
             if (current.Version != initial.Version && current.ExpiresAt > clock.GetUtcNow().UtcDateTime)
-                return protector!.UnprotectToken(current.EncryptedAccessToken);
+                return await UnprotectAccessOrReconnectAsync(current, current.RefreshOwnerId, ct);
             if (current.RefreshOwnerId is null && current.NextRefreshAttemptAt is { } retry && retry > clock.GetUtcNow().UtcDateTime)
-                return current.ExpiresAt > clock.GetUtcNow().UtcDateTime ? protector!.UnprotectToken(current.EncryptedAccessToken) : null;
+                return current.ExpiresAt > clock.GetUtcNow().UtcDateTime ? await UnprotectAccessOrReconnectAsync(current, current.RefreshOwnerId, ct) : null;
         }
         return null;
     }
@@ -138,8 +138,27 @@ public sealed class ZaloOaOAuthService(
     {
         if (!IsAvailable) return;
         var token = await store.GetTokenAsync(channelId, ct);
-        if (token is null || token.NeedsReconnect || protector!.UnprotectToken(token.EncryptedAccessToken) != accessToken) return;
+        if (token is null || token.NeedsReconnect) return;
+        string plain;
+        try { plain = protector!.UnprotectToken(token.EncryptedAccessToken); }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            await store.MarkNeedsReconnectAsync(channelId, token.TokenRowId, token.Version,
+                token.RefreshOwnerId, ct);
+            return;
+        }
+        if (plain != accessToken) return;
         await store.MarkAccessTokenDueAsync(channelId, token.TokenRowId, token.Version, clock.GetUtcNow().UtcDateTime, ct);
+    }
+
+    private async Task<string?> UnprotectAccessOrReconnectAsync(ZaloOaTokenSnapshot token, Guid? ownerId, CancellationToken ct)
+    {
+        try { return protector!.UnprotectToken(token.EncryptedAccessToken); }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            await store.MarkNeedsReconnectAsync(token.SocialChannelId, token.TokenRowId, token.Version, ownerId, ct);
+            return null;
+        }
     }
 
     public async Task RefreshDueTokensAsync(CancellationToken ct)
@@ -176,12 +195,23 @@ public sealed class ZaloOaOAuthService(
         // This operation timeout is deliberately shorter than the DB lease; the caller can stop waiting.
         using var operation = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var operationToken = operation.Token;
+        var cachedPair = rotations?.Find(row, now);
+        string? refreshToken = null;
+        if (cachedPair is null)
+        {
+            try { refreshToken = protector!.UnprotectToken(row.EncryptedRefreshToken); }
+            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            {
+                rotations?.Remove(row.SocialChannelId);
+                await store.MarkReconnectAsync(row.SocialChannelId, row.TokenRowId, row.Version, owner, operationToken);
+                return;
+            }
+        }
         try
         {
-            var pair = rotations?.Find(row, now);
-            var result = pair is null
-                ? await provider!.RefreshAsync(protector!.UnprotectToken(row.EncryptedRefreshToken), operationToken)
-                : new ZaloOaRefreshResult(ZaloOaRefreshDisposition.Success, pair);
+            var result = cachedPair is null
+                ? await provider!.RefreshAsync(refreshToken!, operationToken)
+                : new ZaloOaRefreshResult(ZaloOaRefreshDisposition.Success, cachedPair);
             switch (result.Disposition)
             {
                 case ZaloOaRefreshDisposition.Success when result.Tokens is not null:

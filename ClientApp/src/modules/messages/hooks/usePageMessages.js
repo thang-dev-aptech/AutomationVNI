@@ -1,6 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { unwrapApiData } from '@/shared/utils/apiHelpers'
 import { pageMessageApi, pageMessageKeys } from '../services/pageMessageApi'
+
+export function createPageMessageRequestId() {
+  const crypto = globalThis.crypto
+  if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID()
+  if (typeof crypto?.getRandomValues !== 'function') throw new Error('Không thể tạo mã gửi tin')
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 
 export function usePageMessageList(params) {
   return useQuery({
@@ -48,8 +60,32 @@ export function useSubscribePageMessages() {
 
 export function useSendPageMessage() {
   const invalidate = useInvalidateMessages()
+  const requestRef = useRef(null)
   return useMutation({
-    mutationFn: async ({ id, text }) => unwrapApiData(await pageMessageApi.send(id, text)),
+    retry: 0,
+    mutationFn: async ({ id, text, platform }) => {
+      const isZalo = Number(platform) === 6 || platform === 'Zalo'
+      if (!isZalo) {
+        requestRef.current = null
+        return unwrapApiData(await pageMessageApi.send(id, text))
+      }
+      const previous = requestRef.current
+      const clientRequestId = previous?.retryable && previous.id === id && previous.text === text
+        ? previous.clientRequestId
+        : createPageMessageRequestId()
+      requestRef.current = { id, text, clientRequestId, retryable: false }
+      try {
+        const result = await pageMessageApi.send(id, text, clientRequestId)
+        requestRef.current = null
+        return unwrapApiData(result)
+      } catch (error) {
+        const status = error?.response?.status
+        requestRef.current = !error?.response || status === 408 || status >= 500
+          ? { id, text, clientRequestId, retryable: true }
+          : null
+        throw error
+      }
+    },
     onSuccess: invalidate,
   })
 }

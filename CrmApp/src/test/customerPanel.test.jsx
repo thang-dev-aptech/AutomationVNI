@@ -117,6 +117,30 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
     expect(inboxApi.getCustomer).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a retry authoritative when focus occurs, then allows another retry after an error', async () => {
+    let retryResolve
+    const retry = new Promise((resolve) => { retryResolve = resolve })
+    const getCustomer = vi.spyOn(inboxApi, 'getCustomer')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(retry)
+      .mockRejectedValueOnce(new Error('still offline'))
+      .mockResolvedValueOnce(mockCustomerDataLinked)
+    const view = render(<MemoryRouter><CustomerPanel item={{ id: 'retry-focus', kind: 1 }} tags={mockTags} /></MemoryRouter>)
+    expect(await screen.findByTestId('customer-panel-error')).toHaveTextContent('offline')
+    fireEvent.click(screen.getByTestId('btn-retry-customer'))
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(getCustomer).toHaveBeenCalledTimes(2)
+    await act(async () => { retryResolve(mockCustomerDataLinked) })
+    await waitFor(() => expect(screen.getByTestId('customer-display-name')).toHaveTextContent('Nguyễn Văn A (Hồ sơ)'))
+    expect(screen.queryByTestId('customer-panel-skeleton')).not.toBeInTheDocument()
+
+    view.rerender(<MemoryRouter><CustomerPanel item={{ id: 'retry-again', kind: 1 }} tags={mockTags} /></MemoryRouter>)
+    expect(await screen.findByTestId('customer-panel-error')).toHaveTextContent('still offline')
+    fireEvent.click(screen.getByTestId('btn-retry-customer'))
+    await waitFor(() => expect(getCustomer).toHaveBeenCalledTimes(4))
+    await waitFor(() => expect(screen.getByTestId('customer-display-name')).toHaveTextContent('Nguyễn Văn A (Hồ sơ)'))
+  })
+
   describe('AC e2810e98 (f) — Render 5 sections in order and collapsible', () => {
     it('renders all 5 sections in strict order: Thông tin khách, Kênh liên lạc, Thống kê tương tác, Ảnh/Video, Hoạt động', async () => {
       vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue(mockCustomerDataLinked)

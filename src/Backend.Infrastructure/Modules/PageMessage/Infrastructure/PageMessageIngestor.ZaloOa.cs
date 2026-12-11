@@ -16,13 +16,15 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == dto.SocialChannelId
-                && x.Platform == SocialPlatform.Zalo && !x.IsDeleted, ct)
+                && x.Platform == SocialPlatform.Zalo, ct)
             ?? throw new InvalidOperationException("Zalo channel no longer exists.");
 
         var kind = dto.Kind == ZaloOaIncomingMessageKind.GmfGroup
             ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct;
         var conversation = await FindOrCreateZaloConversationAsync(channel.Id, kind,
             Limit(dto.ConversationExternalId, 200)!, ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"PageConversations\" WHERE \"Id\" = {conversation.Id} FOR UPDATE", ct);
+        await db.Entry(conversation).ReloadAsync(ct);
         var senderName = dto.SenderName;
         if (kind == ZaloConversationKind.GmfGroup && string.IsNullOrWhiteSpace(senderName))
             senderName = await db.ZaloOaGroupMembers.AsNoTracking()
@@ -78,7 +80,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             {
                 if (!conversation.LastCustomerMessageAt.HasValue || dto.SentAt > conversation.LastCustomerMessageAt.Value)
                     conversation.LastCustomerMessageAt = dto.SentAt;
-                if (dto.SentAt > (conversation.LastReadAtUtc ?? DateTime.MinValue))
+                if (message.CreatedAt > (conversation.LastReadAtUtc ?? DateTime.MinValue))
                     conversation.UnreadCount++;
             }
             if (message.IsFromPage && (!conversation.LastPageMessageAt.HasValue || dto.SentAt > conversation.LastPageMessageAt.Value))
@@ -176,7 +178,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var channelExists = await db.SocialChannels.AnyAsync(x => x.Id == socialChannelId
-            && x.Platform == SocialPlatform.Zalo && !x.IsDeleted, ct);
+            && x.Platform == SocialPlatform.Zalo, ct);
         if (!channelExists) return;
         var conversation = await db.PageConversations.FirstOrDefaultAsync(x => !x.IsDeleted
             && x.SocialChannelId == socialChannelId && x.ConversationKind == ZaloConversationKind.GmfGroup
@@ -258,24 +260,29 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     private async Task<PageConversationModel> FindOrCreateZaloConversationAsync(Guid channelId,
         ZaloConversationKind kind, string externalId, CancellationToken ct)
     {
+        var externalConversationId = Limit(kind == ZaloConversationKind.GmfGroup ? $"zalo-group:{externalId}" : $"zalo-direct:{externalId}", 300)!;
         var conversation = await db.PageConversations.FirstOrDefaultAsync(x => !x.IsDeleted
-            && x.SocialChannelId == channelId && x.ConversationKind == kind
-            && x.ParticipantExternalId == externalId, ct);
+            && x.SocialChannelId == channelId && x.ExternalConversationId == externalConversationId, ct);
         if (conversation is not null) return conversation;
 
-        conversation = new PageConversationModel
+        var created = new PageConversationModel
         {
             Id = Guid.NewGuid(), SocialChannelId = channelId, ConversationKind = kind,
-            ExternalConversationId = Limit(kind == ZaloConversationKind.GmfGroup ? $"zalo-group:{externalId}" : $"zalo-direct:{externalId}", 300),
+            ExternalConversationId = externalConversationId,
             ParticipantExternalId = Limit(externalId, 200),
             ParticipantName = kind == ZaloConversationKind.Direct ? Limit(externalId, 300) : null,
             GroupName = kind == ZaloConversationKind.GmfGroup ? Limit(externalId, 300) : null,
             InboxStatus = MessageInboxStatus.New,
             CreatedAt = clock.GetUtcNow().UtcDateTime
         };
-        db.PageConversations.Add(conversation);
-        await db.SaveChangesAsync(ct);
-        await AutoAssignNewConversationAsync(conversation, ct);
+        var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PageConversations" ("Id", "SocialChannelId", "ConversationKind", "ExternalConversationId", "ParticipantExternalId", "ParticipantName", "GroupName", "UnreadCount", "MessageCount", "InboxStatus", "CreatedAt", "IsDeleted")
+            VALUES ({created.Id}, {created.SocialChannelId}, {(int)created.ConversationKind}, {created.ExternalConversationId}, {created.ParticipantExternalId}, {created.ParticipantName}, {created.GroupName}, 0, 0, {(int)created.InboxStatus}, {created.CreatedAt}, false)
+            ON CONFLICT ("SocialChannelId", "ExternalConversationId") WHERE "ExternalConversationId" LIKE 'zalo-%' AND "IsDeleted" = false DO NOTHING
+            """, ct);
+        conversation = await db.PageConversations.SingleAsync(x => !x.IsDeleted
+            && x.SocialChannelId == channelId && x.ExternalConversationId == externalConversationId, ct);
+        if (inserted == 1) await AutoAssignNewConversationAsync(conversation, ct);
         return conversation;
     }
 

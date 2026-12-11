@@ -31,7 +31,7 @@ public sealed partial class ZaloOaManualReplyApiTests
     private static async Task<(HttpStatusCode Status, string Body)> SendQuote(HttpClient client, Guid id, Guid? target, string text = "hello", Guid? requestId = null, bool confirm = false, Guid? uncertainId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/PageMessage/{id}/send") {
-            Content = JsonContent.Create(new { text, replyToMessageId = target, clientRequestId = requestId, confirmUncertain = confirm, uncertainAttemptId = uncertainId }) };
+            Content = JsonContent.Create(new { text, replyToMessageId = target, clientRequestId = requestId ?? Guid.NewGuid(), confirmUncertain = confirm, uncertainAttemptId = uncertainId }) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Test", "Admin");
         using var response = await client.SendAsync(request);
         return (response.StatusCode, await response.Content.ReadAsStringAsync());

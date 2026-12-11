@@ -16,6 +16,8 @@ public interface IZaloOaStore
     Task<ZaloOaTokenSnapshot?> GetTokenAsync(Guid channelId, CancellationToken ct);
     Task<bool> MarkAccessTokenDueAsync(Guid channelId, Guid tokenRowId, long version, DateTime now, CancellationToken ct)
         => Task.FromResult(false);
+    Task MarkNeedsReconnectAsync(Guid channelId, Guid tokenRowId, long version, Guid? ownerId, CancellationToken ct)
+        => Task.CompletedTask;
     Task<bool> TryAcquireRefreshAsync(Guid channelId, Guid tokenRowId, long version, Guid ownerId, DateTime now,
         DateTime leaseUntil, CancellationToken ct);
     Task<bool> SaveRefreshedAsync(Guid channelId, Guid tokenRowId, long version, Guid ownerId, string encryptedAccessToken,

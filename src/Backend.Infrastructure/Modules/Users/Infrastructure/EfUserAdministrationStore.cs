@@ -84,9 +84,12 @@ public sealed class EfUserAdministrationStore(
         var user = await userManager.Users.FirstOrDefaultAsync(x => x.Id == userId, ct);
         if (user is null) return new AccountWriteResult(AccountWriteStatus.NotFound);
         var roles = await userManager.GetRolesAsync(user);
+        var roleChanged = roles.Count != 1 || !string.Equals(roles[0], role, StringComparison.OrdinalIgnoreCase);
         user.FullName = fullName;
+        if (roleChanged) user.SecurityStamp = Guid.NewGuid().ToString();
         var update = await userManager.UpdateAsync(user);
         if (!update.Succeeded) return Result(update);
+        if (!roleChanged) return new AccountWriteResult(AccountWriteStatus.Success, await SnapshotAsync(user, ct));
         var remove = await userManager.RemoveFromRolesAsync(user, roles);
         if (!remove.Succeeded) return Result(remove);
         var add = await userManager.AddToRoleAsync(user, role);
@@ -99,8 +102,10 @@ public sealed class EfUserAdministrationStore(
     {
         var user = await userManager.Users.FirstOrDefaultAsync(x => x.Id == userId, ct);
         if (user is null) return new AccountWriteResult(AccountWriteStatus.NotFound);
+        var wasLocked = user.LockoutEnd.HasValue && user.LockoutEnd.Value > DateTimeOffset.UtcNow;
         user.LockoutEnabled = true;
         user.LockoutEnd = locked ? DateTimeOffset.MaxValue : null;
+        if (wasLocked != locked) user.SecurityStamp = Guid.NewGuid().ToString();
         var result = await userManager.UpdateAsync(user);
         return result.Succeeded
             ? new AccountWriteResult(AccountWriteStatus.Success, await SnapshotAsync(user, ct))

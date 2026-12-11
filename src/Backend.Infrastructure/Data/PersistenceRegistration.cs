@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.Users.Application;
 using Backend.Modules.Users.Infrastructure;
+using Backend.Application.Auth;
 
 namespace Backend.Data;
 
@@ -22,6 +23,7 @@ public static class PersistenceRegistration
                 npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory")));
         AppDbContext.AddScopedAlias(services);
         services.AddScoped<IUserAdministrationStore, EfUserAdministrationStore>();
+        services.AddScoped<IUserSessionStampReader, EfUserSessionStampReader>();
 
         services
             .AddIdentity<ApplicationUser, ApplicationRole>(options =>

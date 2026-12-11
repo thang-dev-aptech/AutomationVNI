@@ -1157,6 +1157,11 @@ namespace Backend.Migrations
                     b.Property<bool>("IsDismissed")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("DeletedByStaff")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("PhoneE164")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -3409,6 +3414,10 @@ namespace Backend.Migrations
                     b.HasIndex("SocialChannelId");
 
                     b.HasIndex("SocialChannelId", "ParticipantExternalId");
+                    b.HasIndex("SocialChannelId", "ExternalConversationId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PageConversations_ZaloUniqueExternalConversation")
+                        .HasFilter("\"ExternalConversationId\" LIKE 'zalo-%' AND \"IsDeleted\" = false");
 
                     b.ToTable("PageConversations", (string)null);
                 });

@@ -614,6 +614,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.SocialChannelId);
             e.HasIndex(x => x.ExternalConversationId);
             e.HasIndex(x => new { x.SocialChannelId, x.ParticipantExternalId });
+            e.HasIndex(x => new { x.SocialChannelId, x.ExternalConversationId })
+                .IsUnique().HasDatabaseName("IX_PageConversations_ZaloUniqueExternalConversation")
+                .HasFilter("\"ExternalConversationId\" LIKE 'zalo-%' AND \"IsDeleted\" = false");
             e.HasIndex(x => x.InboxStatus);
             e.HasIndex(x => x.LastMessageAt);
             e.HasIndex(x => x.LastReadAtUtc);
@@ -826,6 +829,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.PhoneE164).HasMaxLength(20);
             e.Property(x => x.RawMatched).HasMaxLength(40);
+            e.Property(x => x.DeletedByStaff).HasDefaultValue(false);
         });
 
         modelBuilder.Entity<CrmCustomerActionLogModel>(e =>
