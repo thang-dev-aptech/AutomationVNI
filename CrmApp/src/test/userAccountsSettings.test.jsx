@@ -226,4 +226,22 @@ describe('CRM user account settings', () => {
     expect(screen.getByLabelText('Email')).toHaveValue('saving@example.test')
     expect(screen.getByLabelText(/Mật khẩu ban đầu/)).toHaveValue('Initial123')
   })
+
+  it.each([[true, 'auto'], [false, 'smooth']])('prefers-reduced-motion=%s cuộn form bằng behavior %s', async (reduced, behavior) => {
+    const scroll = vi.fn()
+    const originalScroll = HTMLElement.prototype.scrollIntoView
+    const originalMedia = window.matchMedia
+    HTMLElement.prototype.scrollIntoView = scroll
+    window.matchMedia = vi.fn(() => ({ matches: reduced }))
+    try {
+      render(<SettingsFeature />)
+      fireEvent.click(screen.getByTestId('tab-accounts'))
+      await screen.findByText('an@example.test')
+      fireEvent.click(screen.getByText('Tạo tài khoản'))
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior, block: 'start' }))
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScroll
+      window.matchMedia = originalMedia
+    }
+  })
 })

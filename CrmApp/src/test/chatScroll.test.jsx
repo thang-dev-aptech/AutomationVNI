@@ -47,6 +47,19 @@ describe('chat scroll', () => {
     view.rerender(<Harness entries={[...first, message('2', 'hello', true), message('3', 'again', true)]} />)
     expect(node.scrollTo).toHaveBeenLastCalledWith({ top: 1000, behavior: 'smooth' })
   })
+  it('cancels the pending send scroll when the user jumps to a quoted message', () => {
+    const first = [message('1')]
+    const view = render(<Harness entries={first} />)
+    const node = view.getByTestId('scroll')
+    node.scrollTop = 0; fireEvent.scroll(node)
+    act(() => api.startSend('hello'))
+    act(() => api.stopFollowing())
+    node.scrollTo.mockClear()
+    view.rerender(<Harness entries={[...first, message('2', 'hello', true)]} />)
+    act(() => api.finishSend('success'))
+    expect(node.scrollTo).not.toHaveBeenCalled()
+    expect(node.scrollTop).toBe(0)
+  })
   it('clears failed or uncertain sends and respects reduced motion', () => {
     window.matchMedia = vi.fn(() => ({ matches: true }))
     const view = render(<Harness entries={[message('1')]} />)

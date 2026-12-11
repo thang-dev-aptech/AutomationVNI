@@ -17,6 +17,7 @@ import {
   useNarrowInbox,
 } from './inboxHelpers'
 import './InboxFeature.css'
+import { safeErrorCode } from '../../shared/utils/safeErrorLog'
 
 /**
  * Mốc hoạt động khách của item (ms, theo đồng hồ server); không có/không hợp lệ → 0. Dấu "đã đọc" chỉ so
@@ -115,6 +116,9 @@ export const InboxFeature = () => {
   const itemsRef = useRef([])
   // Tăng mỗi lần tải lại theo bộ lọc mới: response của bộ lọc cũ (loadMore/polling) bị bỏ.
   const listGenRef = useRef(0)
+  // Làm mới nền: số thứ tự lượt gọi và lượt mới nhất đã được nhận; phản hồi cũ về muộn không ghi đè số mới.
+  const backgroundSeqRef = useRef(0)
+  const backgroundAppliedRef = useRef(0)
 
   // Đồng bộ ref ngay lúc commit (layout effect): useEffect có thể chạy muộn sau khi DOM đã hiện
   // "30 / 75", khiến "Tải thêm" bấm ngay lúc đó thấy total cũ (0) và bị bỏ qua.
@@ -281,6 +285,7 @@ export const InboxFeature = () => {
         }
       }
       const myGen = listGenRef.current
+      const myBackgroundSeq = isBackground ? ++backgroundSeqRef.current : 0
       void loadChannelActivity(filters.source)
       try {
         const req = {
@@ -305,6 +310,11 @@ export const InboxFeature = () => {
 
         const data = await inboxApi.filter(req)
         if (myGen !== listGenRef.current) return
+        if (isBackground) {
+          // Lượt nền cũ về sau lượt nền mới hơn đã được nhận thì bỏ; lượt mới lỗi thì lượt cũ vẫn được nhận.
+          if (myBackgroundSeq < backgroundAppliedRef.current) return
+          backgroundAppliedRef.current = myBackgroundSeq
+        }
         const fetchedItems = data?.items || data?.Items || (Array.isArray(data) ? data : [])
         const rawTotal =
           data?.total ??
@@ -700,7 +710,7 @@ export const InboxFeature = () => {
         attempt.status = 'ok'
       },
       (err) => {
-        console.warn('inboxApi.markRead error:', err)
+        console.warn('inboxApi.markRead error:', safeErrorCode(err))
         rollbackReadAttempt(key, attempt)
       },
     )

@@ -32,6 +32,8 @@ export default function useChatScroll({ kind, detail, loading }) {
   const jumpToHistory = useCallback(() => {
     stopFollowing()
     state.current.ignoreScroll = true
+    // Người dùng chủ động nhảy tới tin cũ: lượt gửi đang chờ không còn quyền kéo xuống cuối.
+    state.current.pending = null
   }, [stopFollowing])
 
   const startSend = useCallback(() => {

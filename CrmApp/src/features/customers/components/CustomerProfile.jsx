@@ -363,7 +363,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <Badge variant={item.kind === 'note' ? 'warning' : 'primary'} size="sm">
-                        {item.kind === 'note' ? 'Ghi chú' : 'Tin nhắn'}
+                        {item.kind === 'note' ? 'Ghi chú' : item.kind === 'customer-change' ? 'Thay đổi' : 'Tin nhắn'}
                       </Badge>
                       {item.title && item.title !== item.kind && <strong style={{ fontSize: '14px' }}>{item.title}</strong>}
                     </div>

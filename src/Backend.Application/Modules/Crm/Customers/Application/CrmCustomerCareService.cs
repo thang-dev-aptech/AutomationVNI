@@ -351,7 +351,7 @@ public class CrmCustomerCareService(
             {
                 Kind = "customer-change",
                 At = log.CreatedAt,
-                Title = log.ActionType,
+                Title = CustomerChangeTimelineTitle(log.ActionType),
                 Body = log.PayloadJson,
                 RefId = log.Id,
                 Actor = log.ActorUserName
@@ -591,6 +591,18 @@ public class CrmCustomerCareService(
 
         return -1;
     }
+
+    /// <summary>Nhãn tiếng Việt cho thay đổi hồ sơ khách trên dòng thời gian.</summary>
+    internal static string CustomerChangeTimelineTitle(string actionType) => actionType switch
+    {
+        "Create" => "Tạo khách",
+        "Update" => "Cập nhật thông tin khách",
+        "Merge" => "Gộp khách",
+        "Split" => "Tách khách",
+        "ConfirmPhone" => "Xác nhận số điện thoại",
+        "SetPrimaryPhone" => "Đặt số chính",
+        _ => actionType
+    };
 
     /// <summary>Nhãn tiếng Việt cho thao tác bình luận trên dòng thời gian (không gồm MarkRead).</summary>
     internal static string CommentActionTimelineTitle(CommentActionType actionType) => actionType switch

@@ -505,6 +505,25 @@ internal sealed partial class PageMessageIngestor(
                 }
             }
         }
+        else if (!isNew && countUnread && !message.IsFromPage && !message.IsEcho)
+        {
+            // Webhook phát lại tin cũ: lần trước lưu số điện thoại có thể đã lỗi tạm thời. Chỉ trích lại số chưa từng
+            // có hàng nào; không đụng UnreadCount, không mở lại hội thoại.
+            try
+            {
+                var customerId = await LinkConversationCustomerAsync(channel, conversation, ct);
+                if (customerId != Guid.Empty)
+                    await customerLink.SuggestMissingPhonesFromMessageAsync(customerId, dto.Text, message.Id, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("CRM phone re-extraction failed for message {MessageId} ({ErrorType})", message.Id, ex.GetType().Name);
+            }
+        }
 
         return isNew;
     }

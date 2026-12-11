@@ -20,6 +20,7 @@ import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { canReplyTo, conversationKey } from './inboxDetailHelpers'
 import { isZaloConversation, isZaloGroup, zaloReplyNotice, createZaloRequestId } from './zaloReply'
 import useChatScroll from './useChatScroll'
+import { safeHttpUrl } from '../../../shared/utils/safeUrl'
 
 function useNarrowInbox() {
   const read = () =>
@@ -931,9 +932,9 @@ const InboxDetailBody = ({
                   Bài viết gốc:
                 </div>
                 <div style={{ fontSize: '13px', color: 'var(--crm-text)' }}>{thread.postMessage}</div>
-                {thread.postPermalinkUrl && (
+                {safeHttpUrl(thread.postPermalinkUrl) && (
                   <a
-                    href={thread.postPermalinkUrl}
+                    href={safeHttpUrl(thread.postPermalinkUrl)}
                     target="_blank"
                     rel="noreferrer"
                     style={{ fontSize: '12px', color: 'var(--crm-primary)', marginTop: '4px', display: 'inline-block' }}

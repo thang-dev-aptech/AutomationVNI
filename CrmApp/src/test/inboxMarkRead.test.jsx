@@ -374,7 +374,12 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       })
       const getMessageSpy = vi.spyOn(inboxApi, 'getMessage').mockResolvedValue(mockMessageDetail)
       // markRead rejects with network error
-      vi.spyOn(inboxApi, 'markRead').mockRejectedValue(new Error('Network disconnected'))
+      vi.spyOn(inboxApi, 'markRead').mockRejectedValue(
+        Object.assign(new Error('Request failed with status code 401'), {
+          response: { status: 401 },
+          config: { headers: { Authorization: 'Bearer secret-token' } },
+        }),
+      )
 
       render(
         <MemoryRouter>
@@ -394,10 +399,9 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
 
       // Error was logged silently to console.warn
       await waitFor(() => {
-        expect(warnSpy).toHaveBeenCalledWith(
-          'inboxApi.markRead error:',
-          expect.any(Error),
-        )
+        // Chỉ ghi mã HTTP: không in cả lỗi Axios (mang header Authorization).
+        expect(warnSpy).toHaveBeenCalledWith('inboxApi.markRead error:', 'HTTP 401')
+        expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('secret-token')
       })
 
       // Conversation detail is still loaded via inboxApi.getMessage and opened without blocking!

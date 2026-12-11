@@ -3,6 +3,7 @@ import { autoAssignApi, usersApi } from '../api/settingsApi'
 import Button from '../../../shared/components/Button'
 import Badge from '../../../shared/components/Badge'
 import Icon from '../../../shared/components/Icon'
+import { safeErrorCode } from '../../../shared/utils/safeErrorLog'
 
 export const AutoAssignSettings = ({ canManage = false, onDirtyChange }) => {
   const [loading, setLoading] = useState(() => Boolean(canManage))
@@ -40,7 +41,7 @@ export const AutoAssignSettings = ({ canManage = false, onDirtyChange }) => {
       }
     } catch (err) {
       if (process.env.NODE_ENV !== 'test') {
-        console.error('Failed to load auto-assign settings', err)
+        console.error('Failed to load auto-assign settings', safeErrorCode(err))
       }
       setError(err?.response?.data?.message || 'Không thể tải cấu hình tự chia hoặc danh sách người dùng')
     } finally {
@@ -106,7 +107,7 @@ export const AutoAssignSettings = ({ canManage = false, onDirtyChange }) => {
       setSuccessMessage('Đã lưu cấu hình tự chia thành công!')
       setTimeout(() => setSuccessMessage(null), 4000)
     } catch (err) {
-      console.error('Failed to update auto-assign settings', err)
+      console.error('Failed to update auto-assign settings', safeErrorCode(err))
       setError(err?.response?.data?.message || 'Lỗi khi lưu cấu hình tự chia')
     } finally {
       setSubmitting(false)

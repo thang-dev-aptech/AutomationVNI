@@ -119,6 +119,32 @@ public sealed class CrmMessagingAdaptersTests : IDisposable
     }
 
     [Fact]
+    public async Task Comment_RecoverMissingPhones_SavesOnlyNumbersWithNoRowAtAll()
+    {
+        using var scope = _provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var adapter = new CrmCommentAuthorLinkAdapter(scope.ServiceProvider.GetRequiredService<CrmCustomerService>());
+        var channel = Guid.NewGuid();
+        var comment = Guid.NewGuid();
+        // Lần đầu bị lỗi tạm thời: hồ sơ đã liên kết nhưng chưa có hàng số nào.
+        await adapter.LinkAuthorAsync(SocialPlatform.Facebook, channel, "replay-author", "Lan", "", comment, true, default);
+        var customerId = (await db.CrmCustomerIdentities.SingleAsync(x => x.ExternalId == "replay-author")).CrmCustomerId;
+
+        await adapter.RecoverMissingPhonesAsync(SocialPlatform.Facebook, channel, "replay-author", "Lan", "0912345678 / 0988776655", comment, default);
+        Assert.Equal(2, await db.CrmCustomerPhoneSuggestions.CountAsync(x => x.CrmCustomerId == customerId));
+        Assert.Equal("+84912345678", (await db.CrmCustomers.SingleAsync(x => x.Id == customerId)).PhoneE164);
+
+        // Nhân viên xoá số khác; phát lại lần nữa không đưa số quay lại.
+        var other = await db.CrmCustomerPhoneSuggestions.SingleAsync(x => x.CrmCustomerId == customerId && !x.IsDismissed);
+        other.IsDeleted = true;
+        other.DeletedByStaff = true;
+        await db.SaveChangesAsync();
+        await adapter.RecoverMissingPhonesAsync(SocialPlatform.Facebook, channel, "replay-author", "Lan", "0912345678 / 0988776655", comment, default);
+        Assert.Equal(2, await db.CrmCustomerPhoneSuggestions.CountAsync(x => x.CrmCustomerId == customerId));
+        Assert.True((await db.CrmCustomerPhoneSuggestions.SingleAsync(x => x.Id == other.Id)).IsDeleted);
+    }
+
+    [Fact]
     public async Task ConcurrentMessages_SaveSamePhoneOnceAndKeepDifferentPhones()
     {
         Guid customer;

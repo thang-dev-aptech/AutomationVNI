@@ -1,13 +1,10 @@
 import React, { useState } from 'react'
+import { safeHttpUrl } from '../utils/safeUrl'
 
 function AvatarImage({ url, name, size, className }) {
   const [failed, setFailed] = useState(false)
   const style = size == null ? undefined : { width: size, height: size, flex: `0 0 ${size}px` }
-  let safeUrl = null
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') safeUrl = url
-  } catch { /* Missing or invalid URLs use the initial. */ }
+  const safeUrl = safeHttpUrl(url)
   if (safeUrl && !failed) {
     return <img className={className} style={style} src={safeUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
   }

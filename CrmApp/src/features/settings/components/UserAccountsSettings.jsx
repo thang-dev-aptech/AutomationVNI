@@ -64,7 +64,8 @@ export default function UserAccountsSettings({ currentUser, onDirtyChange }) {
   }, [])
 
   const focusForm = () => setTimeout(() => {
-    formWrapRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    formWrapRef.current?.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
     firstFieldRef.current?.focus()
   }, 0)
   const closeForm = () => {

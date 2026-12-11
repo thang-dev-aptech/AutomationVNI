@@ -528,6 +528,33 @@ public sealed class ZaloOaWebhookTests(PostgresTestDatabase database) : IClassFi
     }
 
     [Fact]
+    public async Task Ingestor_AttachmentUrlKeysAcceptOnlyAbsoluteHttpUrlsUpTo1000Chars()
+    {
+        var channelId = await SeedChannelAsync("webhook-ingest-url-keys-oa");
+        await using var db = new AppDbContext(database.Options);
+        var ingestor = NewIngestor(db, new RecordingCustomerLink());
+        var tooLong = "https://cdn.test/" + new string('a', 1000);
+        var json = "[{\"type\":\"file\",\"payload\":{\"url\":\"//evil.test/a.jpg\",\"file_url\":\"//evil.test/f.pdf\","
+                   + "\"thumb_url\":\"//evil.test/t.jpg\",\"previewUrl\":\"/relative/p.jpg\",\"cover_url\":\"ftp://evil.test/c\","
+                   + "\"long_url\":\"" + tooLong + "\",\"ok_url\":\"https://cdn.test/ok.jpg\",\"goodUrl\":\"HTTP://cdn.test/g\","
+                   + "\"file_url_ok\":\"//kept-as-plain-text\"}}]";
+        var message = new ZaloOaIncomingMessage(channelId, "webhook-ingest-url-keys-oa",
+            ZaloOaIncomingMessageKind.Direct, "uid-url", "uid-url", "Người gửi", "tệp", json,
+            "url-keys-msg", FixedNow.UtcDateTime, IsFromOa: false, IsEcho: false);
+        await ingestor.IngestAsync(message, default);
+
+        var stored = await db.PageMessages.SingleAsync(x => x.SocialChannelId == channelId);
+        using var doc = System.Text.Json.JsonDocument.Parse(stored.AttachmentsJson!);
+        var payload = doc.RootElement[0].GetProperty("payload");
+        foreach (var removed in new[] { "url", "file_url", "thumb_url", "previewUrl", "cover_url", "long_url" })
+            Assert.False(payload.TryGetProperty(removed, out _), removed);
+        Assert.Equal("https://cdn.test/ok.jpg", payload.GetProperty("ok_url").GetString());
+        Assert.Equal("HTTP://cdn.test/g", payload.GetProperty("goodUrl").GetString());
+        // Khoá không kết thúc bằng _url/Url không bị coi là khoá URL.
+        Assert.Equal("//kept-as-plain-text", payload.GetProperty("file_url_ok").GetString());
+    }
+
+    [Fact]
     public async Task QueuedInboundMessage_IsPersistedAfterChannelWasSoftDeleted()
     {
         var channelId = await SeedChannelAsync("webhook-queued-disconnected-oa");

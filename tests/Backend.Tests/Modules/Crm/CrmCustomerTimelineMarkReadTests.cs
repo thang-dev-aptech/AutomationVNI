@@ -177,6 +177,31 @@ public sealed class CrmCustomerTimelineMarkReadTests : IAsyncLifetime
         Assert.Contains("Ẩn bình luận", json, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task E_Timeline_IncludesSetPrimaryPhone_WithVietnameseLabel()
+    {
+        var (customerId, _) = await SeedCustomerWithMarkReadNoiseAsync();
+        await using (var db = new AppDbContext(_options))
+        {
+            db.CrmCustomerActionLogs.Add(new CrmCustomerActionLogModel
+            {
+                Id = Guid.NewGuid(),
+                CrmCustomerId = customerId,
+                ActionType = "SetPrimaryPhone",
+                ActorUserName = "admin",
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using var scope = _host.Services.CreateAsyncScope();
+        var care = scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>();
+        var timeline = await care.GetTimelineAsync(customerId);
+
+        Assert.Contains(timeline, x => x.Kind == "customer-change" && x.Title == "Đặt số chính");
+        Assert.DoesNotContain(timeline, x => x.Title == "SetPrimaryPhone");
+    }
+
     private async Task<(Guid CustomerId, Guid ChannelId)> SeedCustomerWithMarkReadNoiseAsync()
     {
         var channelId = Guid.NewGuid();

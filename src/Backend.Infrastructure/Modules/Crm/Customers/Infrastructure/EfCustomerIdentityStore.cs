@@ -17,7 +17,7 @@ public class EfCustomerIdentityStore(AppDbContext db) : ICustomerIdentityStore
         db.CrmCustomers.AnyAsync(x => x.Id == id && !x.IsDeleted, ct);
 
     public async Task SaveDetectedPhonesAsync(Guid customerId, IReadOnlyList<(string E164, string RawMatched)> phones,
-        Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct)
+        Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct, bool onlyIfNoRow = false)
     {
         if (phones.Count == 0) return;
         var outerTransaction = db.Database.CurrentTransaction;
@@ -54,6 +54,10 @@ public class EfCustomerIdentityStore(AppDbContext db) : ICustomerIdentityStore
             foreach (var (phone, raw) in phones)
             {
                 if (string.Equals(primary, phone, StringComparison.Ordinal)) continue;
+
+                if (onlyIfNoRow && await db.CrmCustomerPhoneSuggestions.AsNoTracking().AnyAsync(x =>
+                        x.CrmCustomerId == customerId && x.PhoneE164 == phone, ct))
+                    continue;
 
                 var employeeDeleted = await db.CrmCustomerPhoneSuggestions.AsNoTracking().AnyAsync(x =>
                     x.CrmCustomerId == customerId && x.PhoneE164 == phone && x.DeletedByStaff, ct);

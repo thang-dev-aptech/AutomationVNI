@@ -3,6 +3,7 @@ import { tagApi } from '../api/settingsApi'
 import Button from '../../../shared/components/Button'
 import Icon from '../../../shared/components/Icon'
 import { whiteTextBackground } from '../../../shared/utils/color'
+import { safeErrorCode } from '../../../shared/utils/safeErrorLog'
 
 const PRESET_COLORS = [
   '#4F46E5', // Indigo
@@ -43,7 +44,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
       setTags(Array.isArray(data) ? data : [])
     } catch (err) {
       if (process.env.NODE_ENV !== 'test') {
-        console.error('Failed to load tags', err)
+        console.error('Failed to load tags', safeErrorCode(err))
       }
       setError(err?.response?.data?.message || 'Không thể tải danh sách tag')
     } finally {
@@ -82,7 +83,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
       setTimeout(() => setActionMessage(null), 3000)
     } catch (err) {
       if (process.env.NODE_ENV !== 'test') {
-        console.error('Failed to create tag', err)
+        console.error('Failed to create tag', safeErrorCode(err))
       }
       setError(err?.response?.data?.message || 'Lỗi khi tạo tag mới')
     } finally {
@@ -122,7 +123,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
       setTimeout(() => setActionMessage(null), 3000)
     } catch (err) {
       if (process.env.NODE_ENV !== 'test') {
-        console.error('Failed to update tag', err)
+        console.error('Failed to update tag', safeErrorCode(err))
       }
       setError(err?.response?.data?.message || 'Lỗi khi cập nhật tag')
     } finally {
@@ -143,7 +144,7 @@ export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
       setActionMessage(`Đã xóa thẻ "${tag.name}"`)
       setTimeout(() => setActionMessage(null), 3000)
     } catch (err) {
-      console.error('Failed to delete tag', err)
+      console.error('Failed to delete tag', safeErrorCode(err))
       setError(err?.response?.data?.message || 'Lỗi khi xóa tag')
     }
   }

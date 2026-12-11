@@ -4486,8 +4486,8 @@ namespace Backend.Migrations
                         .HasColumnType("character varying(40)");
 
                     b.Property<string>("ActorName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
 
                     b.Property<Guid?>("ActorUserId")
                         .HasColumnType("uuid");
@@ -4510,8 +4510,8 @@ namespace Backend.Migrations
 
                     b.Property<string>("TargetName")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
 
                     b.Property<Guid>("TargetUserId")
                         .HasColumnType("uuid");

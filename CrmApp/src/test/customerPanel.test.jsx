@@ -255,6 +255,30 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
     })
   })
 
+  describe('Ảnh đính kèm chỉ nhận URL http/https tuyệt đối', () => {
+    it('bỏ "//host/...", đường dẫn tương đối và javascript:, vẫn hiện ảnh https hợp lệ', async () => {
+      vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue({
+        ...mockCustomerDataLinked,
+        media: [
+          { url: '//evil.test/a.jpg', type: 'image', sentAt: '2026-10-07T10:00:00Z' },
+          { url: '/uploads/relative.jpg', type: 'image', sentAt: '2026-10-07T10:01:00Z' },
+          { url: 'javascript:alert(1)', type: 'image', sentAt: '2026-10-07T10:02:00Z' },
+          { url: 'https://cdn.example.com/media/ok.jpg', type: 'image', sentAt: '2026-10-07T10:03:00Z' },
+        ],
+      })
+
+      render(
+        <MemoryRouter>
+          <CustomerPanel item={{ id: 'conv-101', kind: 1 }} tags={mockTags} />
+        </MemoryRouter>,
+      )
+
+      const grid = await screen.findByTestId('customer-media-grid')
+      const sources = [...grid.querySelectorAll('img')].map((img) => img.getAttribute('src'))
+      expect(sources).toEqual(['https://cdn.example.com/media/ok.jpg'])
+    })
+  })
+
   describe('AC e2810e98 (g) — Missing email/phone shows "—" and linked=false shows "Chưa liên kết hồ sơ"', () => {
     it('shows "—" when phone and email are null on linked customer', async () => {
       const dataWithNullContact = {

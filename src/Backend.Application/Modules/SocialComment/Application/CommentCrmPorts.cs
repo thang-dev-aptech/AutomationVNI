@@ -14,4 +14,17 @@ public interface ICommentAuthorLinkPort
         Guid commentId,
         bool isNewComment,
         CancellationToken ct);
+
+    /// <summary>
+    /// Webhook phát lại bình luận cũ: chỉ lưu số chưa từng có hàng nào của khách. Mặc định không làm gì.
+    /// </summary>
+    Task RecoverMissingPhonesAsync(
+        SocialPlatform platform,
+        Guid socialChannelId,
+        string authorExternalId,
+        string? authorName,
+        string? commentText,
+        Guid commentId,
+        CancellationToken ct)
+        => Task.CompletedTask;
 }

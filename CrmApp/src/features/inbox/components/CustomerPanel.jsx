@@ -9,6 +9,7 @@ import './CustomerPanel.css'
 import Icon from '../../../shared/components/Icon'
 import Avatar from '../../../shared/components/Avatar'
 import { formatVnPhone } from '../../../shared/utils/phone'
+import { safeHttpUrl } from '../../../shared/utils/safeUrl'
 
 const MESSAGE_KIND = 1
 
@@ -227,7 +228,8 @@ export function CustomerPanel({
   const zaloBlocked = !policy || !['Allowed', 'CheckOnSend', 'DeliveryUncertain'].includes(policy.state)
   const zaloGroup = !zaloBlocked && (policy.state === 'CheckOnSend' || !stats.replyWindowClosesAt)
   const zaloWindowLabel = zaloBlocked ? (policy?.reasonCode === 'ReplyWindowClosed' ? 'Hết hạn' : 'Chưa gửi được') : zaloGroup ? 'Không giới hạn' : 'Còn hạn'
-  const mediaList = profile?.media || []
+  // Chỉ ảnh có URL http/https tuyệt đối mới được đưa vào src.
+  const mediaList = (profile?.media || []).filter((m) => safeHttpUrl(m?.url))
   const activitiesList = profile?.activities || []
 
   const displayName = linked
@@ -677,7 +679,7 @@ export function CustomerPanel({
       </div>
 
       {/* Lightbox Modal */}
-      {lightboxUrl && (
+      {safeHttpUrl(lightboxUrl) && (
         <div
           className="crm-customer-lightbox-backdrop"
           onClick={() => setLightboxUrl(null)}
@@ -689,7 +691,7 @@ export function CustomerPanel({
             className="crm-customer-lightbox-content"
             onClick={(e) => e.stopPropagation()}
           >
-            <img src={lightboxUrl} alt="Xem ảnh phóng to" />
+            <img src={safeHttpUrl(lightboxUrl)} alt="Xem ảnh phóng to" />
             <button
               type="button"
               className="crm-customer-lightbox-close"

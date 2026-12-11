@@ -24,6 +24,9 @@ public sealed class CrmConversationCustomerLinkAdapter(CrmCustomerService custom
 
     public Task SuggestPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId, CancellationToken ct)
         => _customers.SuggestPhonesFromMessageAsync(customerId, messageText, messageId, ct);
+
+    public Task SuggestMissingPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId, CancellationToken ct)
+        => _customers.SuggestMissingPhonesFromTextAsync(customerId, messageText, sourceMessageId: messageId, ct: ct);
 }
 
 public sealed class CrmCommentAuthorLinkAdapter(CrmCustomerService customers) : ICommentAuthorLinkPort
@@ -36,5 +39,12 @@ public sealed class CrmCommentAuthorLinkAdapter(CrmCustomerService customers) : 
             platform, socialChannelId, authorExternalId, authorName, CrmIdentitySource.Comment, avatarUrl: null, ct: ct);
         if (isNewComment)
             await _customers.SuggestPhonesFromTextAsync(customerId, commentText, sourceCommentId: commentId, ct: ct);
+    }
+
+    public async Task RecoverMissingPhonesAsync(SocialPlatform platform, Guid socialChannelId, string authorExternalId, string? authorName, string? commentText, Guid commentId, CancellationToken ct)
+    {
+        var customerId = await _customers.EnsureLinkedAsync(
+            platform, socialChannelId, authorExternalId, authorName, CrmIdentitySource.Comment, avatarUrl: null, ct: ct);
+        await _customers.SuggestMissingPhonesFromTextAsync(customerId, commentText, sourceCommentId: commentId, ct: ct);
     }
 }

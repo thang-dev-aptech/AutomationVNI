@@ -20,4 +20,10 @@ public interface IConversationCustomerLinkPort
         CancellationToken ct);
 
     Task SuggestPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId, CancellationToken ct);
+
+    /// <summary>
+    /// Webhook phát lại tin cũ: chỉ lưu số chưa từng có hàng nào của khách. Mặc định không làm gì.
+    /// </summary>
+    Task SuggestMissingPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId, CancellationToken ct)
+        => Task.CompletedTask;
 }

@@ -10,7 +10,7 @@ public interface ICustomerIdentityStore
     Task<bool> CustomerExistsAsync(Guid id, CancellationToken ct);
     /// <summary>Atomically stores new message/comment phones as primary or active other phones.</summary>
     Task SaveDetectedPhonesAsync(Guid customerId, IReadOnlyList<(string E164, string RawMatched)> phones,
-        Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct);
+        Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct, bool onlyIfNoRow = false);
     void AddCustomer(CrmCustomerModel customer);
     void AddIdentity(CrmCustomerIdentityModel identity);
     void AddSuggestion(CrmCustomerPhoneSuggestionModel suggestion);
@@ -95,5 +95,14 @@ public class CustomerIdentityLinking(ICustomerIdentityStore store)
     public async Task SuggestPhonesFromMessageAsync(Guid customerId, string? text, Guid messageId, CancellationToken ct)
     {
         await store.SaveDetectedPhonesAsync(customerId, VietnamesePhoneNormalizer.ExtractFromText(text), messageId, null, ct);
+    }
+
+    /// <summary>
+    /// Trích lại khi webhook phát lại tin/bình luận cũ: chỉ lưu số CHƯA từng có hàng nào của khách
+    /// (kể cả đã xoá, đã ẩn, nhân viên đã xoá hoặc đã thay), nên không làm số cũ quay lại.
+    /// </summary>
+    public async Task SuggestMissingPhonesFromTextAsync(Guid customerId, string? text, Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct)
+    {
+        await store.SaveDetectedPhonesAsync(customerId, VietnamesePhoneNormalizer.ExtractFromText(text), sourceMessageId, sourceCommentId, ct, onlyIfNoRow: true);
     }
 }

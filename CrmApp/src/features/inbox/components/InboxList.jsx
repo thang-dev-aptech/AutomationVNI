@@ -92,6 +92,17 @@ export const InboxList = ({
                 key={`${item.kind}:${item.id}`}
                 className={`crm-conv-item crm-conv-item--compact ${isActive ? 'active' : ''}`}
                 onClick={() => onSelectItem && onSelectItem(item)}
+                role="button"
+                tabIndex={0}
+                aria-current={isActive ? 'true' : undefined}
+                onKeyDown={(event) => {
+                  // Chỉ khi chính hàng được focus: phím trong phần tử con (nếu có) không mở hội thoại.
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault() // Space không cuộn danh sách/trang
+                    if (onSelectItem) onSelectItem(item)
+                  }
+                }}
                 data-testid={`conv-item-${item.id}`}
                 style={{ position: 'relative' }}
               >

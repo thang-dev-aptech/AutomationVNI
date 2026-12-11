@@ -71,7 +71,7 @@ internal sealed class EfCrmCustomerTimelineQueries(AppDbContext db) : ICrmCustom
         => db.CrmCustomerActionLogs.AsNoTracking()
             .Where(x => !x.IsDeleted && x.CrmCustomerId == customerId
                         && (x.ActionType == "Merge" || x.ActionType == "Split"
-                            || x.ActionType == "Update" || x.ActionType == "ConfirmPhone"
+                            || x.ActionType == "Update" || x.ActionType == "ConfirmPhone" || x.ActionType == "SetPrimaryPhone"
                             || x.ActionType == "Create"))
             .Select(x => new CustomerTimelineAction<string>(
                 x.Id, x.ActionType, x.ActorUserName, x.PayloadJson, x.CreatedAt))

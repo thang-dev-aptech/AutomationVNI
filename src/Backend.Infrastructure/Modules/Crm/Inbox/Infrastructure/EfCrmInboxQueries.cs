@@ -40,8 +40,10 @@ internal sealed class EfCrmInboxQueries(
         if (keys is not null)
         {
             // Giao dịch đọc ngắn để COUNT và trang khóa của cùng một request nhìn cùng một snapshot.
+            // REPEATABLE READ: READ COMMITTED cho mỗi câu lệnh một snapshot riêng nên Total và trang có thể lệch nhau
+            // khi có người đánh dấu đã đọc giữa hai câu. Đã có transaction bên ngoài thì giữ nguyên.
             await using var readTx = db.Database.CurrentTransaction is null
-                ? await db.Database.BeginTransactionAsync(ct)
+                ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct)
                 : null;
 
             total = await keys.CountAsync(ct);
@@ -732,25 +734,25 @@ internal sealed class EfCrmInboxQueries(
     {
         if (conversations.Count == 0) return new Dictionary<Guid, int>();
         var ids = conversations.Keys.ToList();
-        var rows = await db.PageMessages.AsNoTracking()
-            .Where(m => ids.Contains(m.PageConversationId) && !m.IsDeleted && !m.IsFromPage && m.SentAt != null)
-            .Select(m => new { m.PageConversationId, SentAt = m.SentAt!.Value, m.CreatedAt })
+        // Đếm trong SQL, một truy vấn cho cả trang. Luật chưa đọc mới: Zalo theo CreatedAt, nền tảng khác theo SentAt.
+        var counts = await db.PageConversations.AsNoTracking()
+            .Where(c => ids.Contains(c.Id))
+            .Select(c => new
+            {
+                c.Id,
+                Unread = db.PageMessages.Count(m =>
+                    m.PageConversationId == c.Id
+                    && !m.IsDeleted && !m.IsFromPage && m.SentAt != null
+                    && (c.LastReadAtUtc == null
+                        || (db.SocialChannels.Any(ch => ch.Id == c.SocialChannelId && ch.Platform == SocialPlatform.Zalo)
+                            ? m.CreatedAt > c.LastReadAtUtc
+                            : m.SentAt > c.LastReadAtUtc)))
+            })
             .ToListAsync(ct);
 
-        var channelIds = conversations.Values.Select(v => v.SocialChannelId).Distinct().ToList();
-        var zaloIds = await db.SocialChannels.AsNoTracking().Where(c => c.Platform == SocialPlatform.Zalo
-                && channelIds.Contains(c.Id))
-            .Select(c => c.Id).ToListAsync(ct);
-
         var result = ids.ToDictionary(id => id, _ => 0);
-        foreach (var row in rows)
-        {
-            if (!conversations.TryGetValue(row.PageConversationId, out var conv)) continue;
-            if (conv.LastReadAtUtc is null || (zaloIds.Contains(conv.SocialChannelId)
-                    ? row.CreatedAt > conv.LastReadAtUtc.Value : row.SentAt > conv.LastReadAtUtc.Value))
-                result[row.PageConversationId]++;
-        }
-
+        foreach (var row in counts)
+            result[row.Id] = row.Unread;
         return result;
     }
 

@@ -329,12 +329,11 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         {
             foreach (var pair in obj.ToArray())
             {
-                if (pair.Key is "url" or "thumbnail" or "href" or "link")
+                if (IsUrlKey(pair.Key))
                 {
                     var value = pair.Value is JsonValue scalar && scalar.TryGetValue<string>(out var text)
                         ? text : null;
-                    if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
-                        || value!.Length > 1000)
+                    if (!IsAbsoluteHttpUrl(value, 1000))
                         obj.Remove(pair.Key);
                 }
                 else if (pair.Value is JsonValue anyScalar && anyScalar.TryGetValue<string>(out var scalarText)
@@ -352,6 +351,18 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             }
         }
     }
+
+    private static bool IsUrlKey(string key)
+        => key is "url" or "thumbnail" or "href" or "link" or "file_url"
+           || key.EndsWith("_url", StringComparison.OrdinalIgnoreCase)
+           || key.EndsWith("Url", StringComparison.Ordinal);
+
+    /// <summary>Chỉ http/https tuyệt đối: "//host/..." (cùng giao thức), đường dẫn tương đối hay khoảng trắng đầu đều bị bỏ.</summary>
+    private static bool IsAbsoluteHttpUrl(string? value, int maxLength)
+        => !string.IsNullOrEmpty(value) && value.Length <= maxLength
+           && (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+               || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+           && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
 
     private static bool IsDangerousScheme(string value)
     {

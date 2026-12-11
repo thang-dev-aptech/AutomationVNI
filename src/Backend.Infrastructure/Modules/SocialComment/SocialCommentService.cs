@@ -335,7 +335,8 @@ public class SocialCommentService(
         SocialChannelModel channel,
         SocialPostModel socialPost,
         ProviderCommentDto dto,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool fromWebhook = false)
     {
         var entity = await db.SocialComments
             .FirstOrDefaultAsync(x => x.SocialChannelId == channel.Id
@@ -408,6 +409,10 @@ public class SocialCommentService(
             await authorLink.LinkAuthorAsync(
                 channel.Platform, channel.Id, dto.AuthorExternalId, dto.AuthorName,
                 dto.Message, entity.Id, isNew, ct);
+            if (fromWebhook && !isNew)
+                await authorLink.RecoverMissingPhonesAsync(
+                    channel.Platform, channel.Id, dto.AuthorExternalId, dto.AuthorName,
+                    dto.Message, entity.Id, ct);
         }
 
         return entity;
@@ -727,7 +732,7 @@ public class SocialCommentService(
                     };
                 }
 
-                await UpsertCommentAsync(channel, socialPost, commentDto, ct);
+                await UpsertCommentAsync(channel, socialPost, commentDto, ct, fromWebhook: true);
             }
         }
         else if (ev.Platform == SocialPlatform.Threads)
@@ -761,7 +766,7 @@ public class SocialCommentService(
                     rootPostId = replyId; // fallback: treat as top-level
 
                 var socialPost = await UpsertPostAsync(channel, new ProviderPostDto { ExternalPostId = rootPostId }, ct);
-                await UpsertCommentAsync(channel, socialPost, commentDto, ct);
+                await UpsertCommentAsync(channel, socialPost, commentDto, ct, fromWebhook: true);
                 break;
             }
         }

@@ -140,9 +140,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
         {
             e.ToTable("UserManagementAudits");
             e.HasKey(x => x.Id);
-            e.Property(x => x.ActorName).HasMaxLength(200);
+            e.Property(x => x.ActorName).HasMaxLength(320);
             e.Property(x => x.TargetEmail).HasMaxLength(320);
-            e.Property(x => x.TargetName).HasMaxLength(200);
+            e.Property(x => x.TargetName).HasMaxLength(320);
             e.Property(x => x.Action).HasMaxLength(40);
             e.Property(x => x.RolesBefore).HasMaxLength(200);
             e.Property(x => x.RolesAfter).HasMaxLength(200);

@@ -52,6 +52,17 @@ public class CrmCustomerService(
         await useCase.SuggestPhonesFromMessageAsync(customerId, text, messageId, ct);
     }
 
+    public async Task SuggestMissingPhonesFromTextAsync(
+        Guid customerId,
+        string? text,
+        Guid? sourceMessageId = null,
+        Guid? sourceCommentId = null,
+        CancellationToken ct = default)
+    {
+        var useCase = new CustomerIdentityLinking(identityStore);
+        await useCase.SuggestMissingPhonesFromTextAsync(customerId, text, sourceMessageId, sourceCommentId, ct);
+    }
+
     public async Task<CrmCustomerBackfillResult> BackfillAsync(CancellationToken ct = default)
     {
         var result = new CrmCustomerBackfillResult();
