@@ -1,0 +1,513 @@
+'use strict'
+importScripts('core.js')
+const C = globalThis.ZaloExtensionCore
+
+const MAX_QUEUE = 5000
+const MAX_AGE = 7 * 24 * 60 * 60 * 1000
+const MAX_REQUEST = 380 * 1024
+const MAX_BATCH = 50
+const MAX_CHATS = 500
+const MAX_DIRECTORY = 1500
+const UNNAMED_GROUP = 'Nhóm chưa rõ tên'
+
+// Chrome có thể tắt phần nền bất kỳ lúc nào: những gì phải sống sót nằm ở storage hoặc IndexedDB, đây chỉ là bản tạm.
+const tabs = new Map() // tabId -> uid của trang Zalo đang mở, hỏi lại từ các tab sau mỗi lần thức dậy
+let tabsChecked = null
+let retryTimer = null
+
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {})
+chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {})
+
+const load = () => chrome.storage.local.get(null)
+const save = values => chrome.storage.local.set(values)
+// Mọi thao tác đọc rồi ghi chạy lần lượt, để hai sự kiện cùng lúc không ghi đè kết quả của nhau.
+let lockChain = Promise.resolve()
+const locked = fn => {
+  const run = lockChain.then(fn)
+  lockChain = run.catch(() => {})
+  return run
+}
+const loadHidden = async () => new Set((await chrome.storage.session.get('hiddenChatIds')).hiddenChatIds || [])
+const bump = (stats = {}, counts) => {
+  const next = { ...stats }
+  for (const [key, count] of Object.entries(counts)) next[key] = (next[key] || 0) + count
+  return next
+}
+const countStats = counts => locked(async () => save({ stats: bump((await load()).stats, counts) }))
+
+// ── Hàng đợi ────────────────────────────────────────────────────────────────
+let dbPromise
+const openDb = () => dbPromise ??= new Promise((resolve, reject) => {
+  const request = indexedDB.open('zalo-crm-inbox', 1)
+  request.onupgradeneeded = () => {
+    for (const name of ['queue', 'seen']) request.result.createObjectStore(name, { keyPath: ['uid', 'messageId', 'type'] })
+  }
+  request.onsuccess = () => resolve(request.result)
+  request.onerror = () => { dbPromise = null; reject(request.error) }
+})
+const transact = async action => {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['queue', 'seen'], 'readwrite')
+    const out = {}
+    action(tx.objectStore('queue'), tx.objectStore('seen'), out)
+    tx.oncomplete = () => resolve(out)
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error || new Error('db-abort'))
+  })
+}
+const readStore = async (name, method) => {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(name).objectStore(name)[method]()
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+const keyOf = row => [row.uid, row.messageId, row.type]
+const queueRows = async () => (await readStore('queue', 'getAll')).sort((a, b) => a.sentAt - b.sentAt || a.createdAt - b.createdAt)
+const removeRows = rows => rows.length ? transact(queue => { for (const row of rows) queue.delete(keyOf(row)) }) : null
+const finishRows = rows => transact((queue, seen) => {
+  for (const row of rows) {
+    queue.delete(keyOf(row))
+    seen.put({ uid: row.uid, messageId: row.messageId, type: row.type, createdAt: Date.now() })
+  }
+})
+const addDropped = count => locked(async () => save({ dropped: ((await load()).dropped || 0) + count }))
+const prune = async () => {
+  const cutoff = Date.now() - MAX_AGE
+  const rows = await queueRows()
+  const fresh = rows.filter(row => row.createdAt >= cutoff)
+  const drop = [...rows.filter(row => row.createdAt < cutoff), ...fresh.slice(0, Math.max(0, fresh.length - MAX_QUEUE))]
+  if (drop.length) { await removeRows(drop); await addDropped(drop.length) }
+  const seen = (await readStore('seen', 'getAll')).sort((a, b) => a.createdAt - b.createdAt)
+  const old = seen.filter((row, index) => row.createdAt < cutoff || index < seen.length - MAX_QUEUE)
+  if (old.length) await transact((_queue, store) => { for (const row of old) store.delete(keyOf(row)) })
+}
+
+// ── Trạng thái ──────────────────────────────────────────────────────────────
+const isCrmOrigin = url => url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
+const safeOrigin = value => {
+  try {
+    const url = new URL(String(value).trim())
+    return url.hostname && !url.username && !url.password && isCrmOrigin(url) ? url.origin : null
+  } catch { return null }
+}
+const permissionFor = origin => ({ origins: [`${origin}/*`] })
+const releasePermission = origin => origin ? chrome.permissions.remove(permissionFor(origin)).catch(() => {}) : null
+
+const checkTabs = async () => {
+  const found = await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })
+  const live = new Map()
+  await Promise.all(found.map(async tab => {
+    try {
+      const answer = await chrome.tabs.sendMessage(tab.id, { type: 'probe' })
+      if (answer?.hookReady) live.set(tab.id, answer.uid || '')
+    } catch { /* tab mở trước khi cài tiện ích, hoặc đang tải */ }
+  }))
+  tabs.clear()
+  for (const [id, uid] of live) tabs.set(id, uid)
+}
+const ensureTabs = () => tabsChecked ??= checkTabs().catch(() => { tabsChecked = null })
+const statusOf = state => {
+  if (!state.deviceToken) return state.needsPair ? 'needs-pair' : 'not-paired'
+  if (state.blocked) return 'wrong-account'
+  const open = [...tabs.values()].filter(Boolean)
+  if (!open.includes(state.pairedUid)) return open.length ? 'wrong-account' : 'no-tab'
+  return state.netError ? 'offline' : 'connected'
+}
+const publicState = async () => {
+  await ensureTabs()
+  const [state, hidden, queueCount] = [await load(), await loadHidden(), await readStore('queue', 'count').catch(() => 0)]
+  const selected = state.selectedChats || []
+  const chosen = new Set(selected.map(C.chatKey))
+  const directory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId) && !chosen.has(C.chatKey(chat)))
+  return {
+    status: statusOf(state), connected: !!state.deviceToken,
+    // Trước khi ghép nối: tài khoản đang mở. Sau khi ghép nối: tài khoản đã ghép.
+    accountName: state.deviceToken ? state.pairedName : state.observed?.name || '', accountKnown: !!state.observed?.uid,
+    crmOrigin: state.crmOrigin || '', queueCount, lastSentAt: state.lastSentAt || null, dropped: state.dropped || 0,
+    netError: state.netError || '', selectionPending: !!state.selectionPending,
+    chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
+  }
+}
+let announceTimer = null
+const announce = () => {
+  announceTimer ??= setTimeout(async () => {
+    announceTimer = null
+    const state = await publicState().catch(() => null)
+    if (!state) return
+    const calm = ['connected', 'not-paired'].includes(state.status)
+    chrome.action.setBadgeText({ text: calm ? '' : '!' }).catch(() => {})
+    chrome.action.setBadgeBackgroundColor({ color: '#b3261e' }).catch(() => {})
+    chrome.runtime.sendMessage({ type: 'state-changed', state }).catch(() => {}) // không có trang nào đang mở
+  }, 100)
+}
+
+// ── Gọi CRM ─────────────────────────────────────────────────────────────────
+/** Không bao giờ ném lỗi; status 0 là không tới được CRM. Mã thiết bị chỉ nằm trong tiêu đề Authorization. */
+const callCrm = async (state, method, path, body) => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 20000)
+  try {
+    const headers = { Accept: 'application/json' }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (state.deviceToken) headers.Authorization = `Bearer ${state.deviceToken}`
+    const response = await fetch(`${state.crmOrigin}/api/zalo-personal/${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
+    })
+    const json = await response.json().catch(() => null)
+    const after = response.headers.get('Retry-After') || ''
+    const retryAfter = /^\d+$/.test(after) ? Number(after) * 1000 : Math.max(0, Date.parse(after) - Date.now()) || 0
+    return { status: response.status, data: json?.success ? json.data : null, retryAfter }
+  } catch { return { status: 0, data: null, retryAfter: 0 } } finally { clearTimeout(timer) }
+}
+const sameLink = (a, b) => a.deviceToken === b.deviceToken && a.crmOrigin === b.crmOrigin
+/** Cập nhật trạng thái kết nối theo phản hồi. Trả về false khi phải ngừng. Phản hồi của lần ghép nối cũ bị bỏ qua. */
+const acceptResponse = async (used, status) => {
+  const kind = C.classifyHttp(status)
+  const ok = await locked(async () => {
+    const state = await load()
+    if (!sameLink(state, used)) return false
+    if (kind === 'reauth') {
+      await save({ deviceToken: null, needsPair: true, selectedChats: [], selectionPending: false, blocked: false, netError: '' })
+      await transact((queue, seen) => { queue.clear(); seen.clear() })
+      await releasePermission(state.crmOrigin)
+      return false
+    }
+    if (kind === 'wrong-account') { await save({ blocked: true }); return false }
+    await save({ blocked: false, netError: kind === 'retry' ? (status ? String(status) : 'NETWORK') : '' })
+    return true
+  })
+  announce()
+  return ok
+}
+
+// ── Chọn chat ───────────────────────────────────────────────────────────────
+/** Đổi danh sách tại máy này, có hiệu lực ngay trước khi gọi mạng. Gọi trong `locked`. */
+const applySelection = async (chats, patch = {}) => {
+  const keys = new Set(chats.map(C.chatKey))
+  await save({ ...patch, selectedChats: chats, selectionPending: true, selectionRevision: ((await load()).selectionRevision || 0) + 1 })
+  await removeRows((await queueRows()).filter(row => !keys.has(C.chatKey(row))))
+}
+const pushSelection = async () => {
+  const state = await load()
+  if (!state.deviceToken || !state.selectionPending) return true
+  const chats = (state.selectedChats || []).map(({ threadId, isGroup, name }) => ({ threadId, isGroup, name }))
+  const { status } = await callCrm(state, 'PUT', 'chats', { zaloUserId: state.pairedUid, chats })
+  if (!await acceptResponse(state, status) || C.classifyHttp(status) !== 'success') return false
+  await locked(async () => {
+    const now = await load()
+    if (sameLink(now, state) && now.selectionRevision === state.selectionRevision) await save({ selectionPending: false })
+  })
+  return true
+}
+const toggleChat = async (threadId, isGroup, selected) => {
+  const changed = await locked(async () => {
+    const [state, hidden] = [await load(), await loadHidden()]
+    if (!state.deviceToken) return 'not-paired'
+    const key = C.chatKey({ threadId, isGroup })
+    const rest = (state.selectedChats || []).filter(chat => C.chatKey(chat) !== key)
+    if (!selected) { await applySelection(rest); return '' }
+    const chat = (state.chatDirectory || []).find(row => C.chatKey(row) === key)
+    if (!chat || hidden.has(threadId)) return 'chat-unavailable'
+    if (rest.length >= MAX_CHATS) return 'too-many-chats'
+    await applySelection([...rest, { threadId, isGroup, name: chat.name }])
+    return ''
+  })
+  announce()
+  if (changed) return { ok: false, code: changed }
+  const synced = await pushSelection()
+  announce()
+  return { ok: true, synced }
+}
+
+// ── Dữ liệu từ trang Zalo ───────────────────────────────────────────────────
+const learnNames = (state, rows) => {
+  const directory = new Map((state.chatDirectory || []).map(chat => [C.chatKey(chat), chat]))
+  let selected = state.selectedChats || []
+  let renamed = false
+  for (const row of rows) {
+    const key = C.chatKey(row)
+    if (row.weak && directory.has(key)) continue
+    directory.delete(key) // đưa chat vừa có tin xuống cuối, để khi quá dài thì bỏ chat lâu không dùng
+    directory.set(key, { threadId: row.threadId, isGroup: row.isGroup, name: row.name })
+    if (!row.weak && selected.some(chat => C.chatKey(chat) === key && chat.name !== row.name)) {
+      selected = selected.map(chat => C.chatKey(chat) === key ? { ...chat, name: row.name } : chat)
+      renamed = true
+    }
+  }
+  return { chatDirectory: [...directory.values()].slice(-MAX_DIRECTORY), ...(renamed ? { selectedChats: selected, selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1 } : {}) }
+}
+const onMessages = async (uid, data) => {
+  const messages = (Array.isArray(data.messages) ? data.messages : []).filter(m => m?.messageId && m.threadId && ['message', 'recall'].includes(m.type))
+  const added = await locked(async () => {
+    const [state, hidden] = [await load(), await loadHidden()]
+    const counts = {}
+    for (const m of messages) {
+      const key = [m.isGroup ? 'nhom' : 'ca-nhan', m.isSelf ? 'cua-minh' : 'cua-khach', data.source === 'socket' ? 'socket' : 'trang', ...(m.type === 'recall' ? ['thu-hoi'] : [])].join('_')
+      counts[key] = (counts[key] || 0) + 1
+    }
+    const patch = { stats: bump(state.stats, counts) }
+    if (state.deviceToken && uid !== state.pairedUid) { await save(patch); return 0 }
+    // Tên chat cá nhân lấy từ tin của người kia, không bao giờ lấy tên của chủ tài khoản.
+    const names = messages.filter(m => !hidden.has(m.threadId)).flatMap(m => m.isGroup
+      ? [{ threadId: m.threadId, isGroup: true, weak: true, name: `${UNNAMED_GROUP}${m.senderName ? ` (có ${m.senderName})` : ''}`.slice(0, 200) }]
+      : m.isSelf || !m.senderName?.trim() ? [] : [{ threadId: m.threadId, isGroup: false, name: m.senderName.trim().slice(0, 200) }])
+    await save({ ...patch, ...learnNames(state, names) })
+    if (!state.deviceToken) return 0
+    // Lọc trước khi ghi đĩa: tin của chat chưa chọn không để lại gì, kể cả mã tin.
+    const chosen = C.filterSelected(messages, new Set((state.selectedChats || []).map(C.chatKey)), hidden)
+    if (!chosen.length) return 0
+    const { count } = await transact((queue, seen, out) => {
+      out.count = 0
+      for (const message of chosen) {
+        const row = { ...message, uid, createdAt: Date.now(), attempts: 0, nextAttempt: 0 }
+        seen.get(keyOf(row)).onsuccess = event => {
+          if (event.target.result) return
+          queue.get(keyOf(row)).onsuccess = found => { if (!found.target.result) { queue.put(row); out.count++ } }
+        }
+      }
+    })
+    return count
+  })
+  if (added && await readStore('queue', 'count') > MAX_QUEUE) await prune()
+  if (added) sendSoon()
+}
+const onPageEvent = async (uid, data, tabId) => {
+  if (!data || typeof data !== 'object') return
+  const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
+  if (tabId !== undefined && uid) { await ensureTabs(); tabs.set(tabId, uid) }
+  if (data.kind === 'messages' && uid) await onMessages(uid, data)
+  if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
+  if (data.kind === 'decode-error') {
+    await countStats({ [`loi-giai-ma_${Number(data.command) || 0}_${text(data.error, 40).replace(/[^a-z0-9-]/gi, '') || 'loi'}`]: 1 })
+  }
+  if (data.kind === 'account' && uid) {
+    await locked(async () => {
+      const state = await load()
+      const name = text(data.name, 200).trim() || (state.observed?.uid === uid ? state.observed.name : '') || 'Tài khoản Zalo'
+      const other = state.observed && state.observed.uid !== uid
+      await save({
+        observed: { uid, name, fromLogin: !!data.fromLogin },
+        ...(state.deviceToken && state.pairedUid === uid && name !== 'Tài khoản Zalo' ? { pairedName: name } : {}),
+        // Chat của tài khoản này không được hiện cho tài khoản khác.
+        ...(other && !state.deviceToken ? { chatDirectory: [] } : {}),
+      })
+    })
+    drain()
+  }
+  if (data.kind === 'groups' && Array.isArray(data.groups)) {
+    const hidden = await loadHidden()
+    await locked(async () => {
+      const state = await load()
+      if (state.deviceToken && uid && uid !== state.pairedUid) return
+      await save(learnNames(state, data.groups.filter(g => text(g?.id, 200) && text(g?.name, 200) && !hidden.has(g.id))
+        .map(g => ({ threadId: g.id, isGroup: true, name: g.name }))))
+    })
+  }
+  if (data.kind === 'hidden' && Array.isArray(data.ids)) {
+    const ids = data.ids.filter(id => typeof id === 'string' && id).slice(0, 5000)
+    await locked(async () => {
+      await chrome.storage.session.set({ hiddenChatIds: ids })
+      const [state, hidden] = [await load(), new Set(ids)]
+      const selected = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
+      const chatDirectory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId))
+      if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory })
+      else await save({ chatDirectory })
+    })
+    await pushSelection()
+  }
+  announce()
+}
+
+// ── Gửi về CRM ──────────────────────────────────────────────────────────────
+const scheduleRetry = at => {
+  clearTimeout(retryTimer)
+  const wait = Math.max(500, at - Date.now())
+  retryTimer = setTimeout(drain, wait) // nhanh khi phần nền còn thức; báo thức bên dưới lo lúc nó đã ngủ
+  chrome.alarms.create('retry', { when: Date.now() + Math.max(30000, wait) }).catch(() => {})
+}
+const canSend = state => state.deviceToken && !state.blocked && [...tabs.values()].includes(state.pairedUid)
+const sendQueue = async () => {
+  await ensureTabs()
+  let limit = MAX_BATCH
+  for (;;) {
+    const state = await load()
+    if (!canSend(state)) return
+    if ((state.retryAt || 0) > Date.now()) return scheduleRetry(state.retryAt)
+    // Máy chủ chưa biết lựa chọn mới thì sẽ từ chối tin của chat vừa chọn: đồng bộ lựa chọn trước.
+    if (!await pushSelection()) return backOff(0)
+    const hidden = await loadHidden()
+    const rows = await queueRows()
+    const wanted = new Set(C.filterSelected(rows, new Set(((await load()).selectedChats || []).map(C.chatKey)), hidden).filter(row => row.uid === state.pairedUid))
+    await removeRows(rows.filter(row => !wanted.has(row)))
+    const due = [...wanted].filter(row => row.nextAttempt <= Date.now())
+    if (!due.length) {
+      if (wanted.size) scheduleRetry(Math.min(...[...wanted].map(row => row.nextAttempt)))
+      return
+    }
+    // CRM lỗi liên tiếp thì gửi từng tin, để một tin hỏng không chặn mãi các tin khác.
+    const isolate = (state.failures || 0) >= 3
+    const [batch] = C.makeBatches(due, isolate ? 1 : limit, MAX_REQUEST)
+    if (!batch) { await finishRows(due); await addDropped(due.length); continue } // một tin quá lớn so với giới hạn của CRM
+    const messages = batch.map(({ uid, createdAt, attempts, nextAttempt, ...message }) => message)
+    const { status, data, retryAfter } = await callCrm(state, 'POST', 'messages', { zaloUserId: state.pairedUid, messages })
+    if (!await acceptResponse(state, status)) return
+    const kind = C.classifyHttp(status)
+    if (kind === 'split') {
+      if (batch.length > 1) limit = Math.floor(batch.length / 2)
+      else { await finishRows(batch); await addDropped(1); limit = MAX_BATCH }
+      continue
+    }
+    if (kind === 'retry' || !Array.isArray(data)) {
+      if (isolate && status !== 0 && status !== 429) await postpone(batch, 60000) // nhường cho tin khác thử trước
+      return backOff(retryAfter)
+    }
+    const done = new Set(data.filter(x => ['accepted', 'duplicate', 'not-selected', 'invalid'].includes(x?.status)).map(x => x.messageId))
+    const invalid = data.filter(x => x?.status === 'invalid').length
+    await finishRows(batch.filter(row => done.has(row.messageId)))
+    await postpone(batch.filter(row => !done.has(row.messageId)), 5000)
+    await locked(async () => {
+      const now = await load()
+      await save({ failures: 0, retryAt: 0, lastSentAt: Date.now(), dropped: (now.dropped || 0) + invalid })
+    })
+    limit = Math.min(MAX_BATCH, limit * 2)
+    announce()
+  }
+}
+const postpone = (rows, least) => rows.length ? transact(queue => {
+  for (const row of rows) {
+    queue.get(keyOf(row)).onsuccess = event => { // đã bị bỏ chọn trong lúc chờ thì không ghi lại
+      if (event.target.result) queue.put({ ...row, attempts: row.attempts + 1, nextAttempt: Date.now() + Math.max(least, C.retryDelay(row.attempts)) })
+    }
+  }
+}) : null
+const backOff = async retryAfter => {
+  const retryAt = await locked(async () => {
+    const failures = ((await load()).failures || 0) + 1
+    const at = Date.now() + C.retryDelay(failures, retryAfter)
+    await save({ failures, retryAt: at })
+    return at
+  })
+  scheduleRetry(retryAt)
+}
+// Đợi một nhịp để gom các tin tới cùng lúc vào một lô.
+let soonTimer = null
+const sendSoon = () => { soonTimer ??= setTimeout(() => { soonTimer = null; drain() }, 400) }
+let sending = null
+let sendAgain = false
+const drain = () => {
+  if (sending) { sendAgain = true; return sending }
+  sending = sendQueue().catch(() => {}).finally(() => {
+    sending = null
+    announce()
+    if (sendAgain) { sendAgain = false; drain() }
+  })
+  return sending
+}
+
+// ── Ghép nối, nhịp sống ─────────────────────────────────────────────────────
+const pair = async ({ crmAddress, code }) => {
+  const origin = safeOrigin(crmAddress)
+  if (!origin) return { ok: false, code: 'bad-origin' }
+  const { observed, deviceToken } = await load()
+  if (deviceToken) return { ok: false, code: 'already-paired' }
+  if (!observed?.uid) return { ok: false, code: 'account-unknown' }
+  if (!await chrome.permissions.contains(permissionFor(origin))) return { ok: false, code: 'permission-denied' }
+  const { status, data } = await callCrm({ crmOrigin: origin }, 'POST', 'pair', {
+    code: String(code || '').trim(), zaloUserId: observed.uid, displayName: observed.name, deviceName: 'Tiện ích Zalo trên Chrome',
+  })
+  if (status < 200 || status >= 300 || !data?.deviceToken) {
+    await releasePermission(origin)
+    return { ok: false, code: status === 401 ? 'pair-invalid' : status === 429 ? 'pair-too-many' : status === 404 ? 'pair-disabled' : status ? 'pair-failed' : 'network' }
+  }
+  await locked(async () => {
+    await transact((queue, seen) => { queue.clear(); seen.clear() })
+    await save({
+      crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
+      netError: '', selectedChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0,
+    })
+  })
+  // Ghép lại máy cũ: lấy lại các chat đã chọn đang lưu ở CRM.
+  const state = await load()
+  const chats = await callCrm(state, 'GET', 'chats')
+  if (await acceptResponse(state, chats.status) && Array.isArray(chats.data) && chats.data.length) {
+    await locked(async () => {
+      const [now, hidden] = [await load(), await loadHidden()]
+      if (!sameLink(now, state) || now.selectionPending) return
+      const all = chats.data.map(chat => ({ threadId: String(chat.threadId), isGroup: !!chat.isGroup, name: String(chat.name || '') }))
+      const allowed = all.filter(chat => !hidden.has(chat.threadId))
+      if (allowed.length === all.length) await save({ selectedChats: all })
+      else await applySelection(allowed)
+    })
+  }
+  await pushSelection()
+  announce()
+  return { ok: true }
+}
+const disconnect = async () => {
+  await locked(async () => {
+    const { crmOrigin, observed, stats } = await load()
+    await transact((queue, seen) => { queue.clear(); seen.clear() })
+    await chrome.storage.local.clear()
+    await save({ observed, stats })
+    await releasePermission(crmOrigin)
+  })
+  announce()
+}
+const tick = async () => {
+  tabsChecked = null
+  await ensureTabs()
+  const state = await load()
+  if (state.deviceToken) {
+    // Chỉ báo còn sống khi đúng tài khoản đang mở và đã gắn được vào trang, để CRM báo mất kết nối cho đúng.
+    if ([...tabs.values()].includes(state.pairedUid)) {
+      const { status } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid })
+      if (await acceptResponse(state, status) && C.classifyHttp(status) === 'success') await drain()
+    }
+    await prune()
+  }
+  announce()
+}
+const technicalReport = async () => {
+  const state = await load()
+  await ensureTabs()
+  return {
+    phienBan: chrome.runtime.getManifest().version, trangThai: statusOf(state), daThayDangNhap: !!state.observed?.fromLogin, daThayTen: !!state.observed && state.observed.name !== 'Tài khoản Zalo',
+    soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: (await loadHidden()).size,
+    dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,
+    soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
+  }
+}
+
+const handleOwnPage = async message => {
+  switch (message?.type) {
+    case 'get-state': return publicState()
+    case 'pair': return pair(message)
+    case 'toggle-chat': return toggleChat(String(message.threadId), !!message.isGroup, !!message.selected)
+    case 'disconnect': await disconnect(); return { ok: true }
+    case 'technical-report': return technicalReport()
+    default: return undefined
+  }
+}
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  const ownPage = sender.url?.startsWith(chrome.runtime.getURL(''))
+  // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối, chọn chat và báo cáo chỉ nhận từ trang của tiện ích.
+  const work = message?.type === 'page-event' && sender.tab
+    ? onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id).then(() => ({ ok: true }))
+    : ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
+  work.then(reply, () => reply({ ok: false, code: 'unexpected' }))
+  return true
+})
+chrome.tabs.onRemoved.addListener(id => { if (tabs.delete(id)) announce() })
+chrome.action.onClicked.addListener(async () => {
+  // Mở thành tab: cửa sổ bật nhỏ bị đóng ngay khi Chrome hỏi quyền, làm hỏng bước ghép nối.
+  const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
+  if (open) await chrome.tabs.update(open.tabId, { active: true })
+  else await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') })
+})
+chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })
+chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'tick') tick().catch(() => {}); else drain() })
+announce()

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Zalo cá nhân → CRM (chỉ nhận)",
+  "version": "1.0.0",
+  "description": "Chuyển tin từ chat Zalo đã chọn sang CRM. Không gửi tin vào Zalo.",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://chat.zalo.me/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Zalo → CRM" },
+  "content_scripts": [
+    { "matches": ["https://chat.zalo.me/*"], "js": ["core.js", "hook.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": ["https://chat.zalo.me/*"], "js": ["bridge.js"], "run_at": "document_start" }
+  ],
+  "content_security_policy": { "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; connect-src https: http://localhost:* http://127.0.0.1:*" }
+}

@@ -1,0 +1,288 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes, webcrypto } from 'node:crypto'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import zlib from 'node:zlib'
+
+test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recall, 401 và sai UID', { timeout: 300000 }, async t => {
+  const key = randomBytes(32)
+  const secretMarker = 'SESSION-KEY-MUST-STAY-IN-PAGE'
+  const pinMarker = 'PIN-MUST-STAY-IN-PAGE'
+  const privateIds = ['peer-unselected', 'peer-hidden', 'group-unselected', 'friend-1']
+  let crmDown = false
+  const messageRequests = []
+  const apiBodies = []
+  const zaloRequests = []
+  const sockets = new Set()
+  let socketMessagesFromPage = 0
+  let nextStatus = 200
+  let failId = ''
+  let accepted = []
+  let portCount = 0
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const packet = (cmd, body, subCmd = 0) => Buffer.concat([Buffer.from([1, cmd & 255, (cmd >> 8) & 255, subCmd]), Buffer.from(JSON.stringify(body))])
+  const wsFrame = bytes => {
+    if (bytes.length < 126) return Buffer.concat([Buffer.from([0x82, bytes.length]), bytes])
+    if (bytes.length < 65536) return Buffer.concat([Buffer.from([0x82, 126, bytes.length >> 8, bytes.length & 255]), bytes])
+    throw new Error('fixture frame too large')
+  }
+  const seal = async object => {
+    const iv = randomBytes(16), aad = randomBytes(16)
+    const cryptoKey = await webcrypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt'])
+    const ciphertext = await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, cryptoKey, zlib.deflateSync(JSON.stringify(object)))
+    return { encrypt: 2, data: encodeURIComponent(Buffer.concat([iv, aad, Buffer.from(ciphertext)]).toString('base64')) }
+  }
+  const sendSocket = async (cmd, value) => {
+    const body = cmd === 1 ? value : await seal(value)
+    for (const socket of sockets) if (!socket.destroyed) socket.write(wsFrame(packet(cmd, body)))
+  }
+  const apiResponse = (res, status, data, errorCode = null) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' })
+    res.end(JSON.stringify({ success: status >= 200 && status < 300, data, message: '', errorCode }))
+  }
+  const crm = http.createServer((req, res) => {
+    if (crmDown) return req.socket.destroy()
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' }); return res.end() }
+    let raw = ''; req.on('data', chunk => { raw += chunk }); req.on('end', () => {
+      let body = null; try { if (raw) body = JSON.parse(raw) } catch {}
+      if (req.url === '/api/zalo-personal/pair' && req.method === 'POST') { apiBodies.push(body); return apiResponse(res, 200, { deviceToken: 'fake-device-token', channelId: 'channel-id' }) }
+      if (req.url === '/api/zalo-personal/chats' && req.method === 'GET') return apiResponse(res, 200, [])
+      if (req.url === '/api/zalo-personal/chats' && req.method === 'PUT') { apiBodies.push(body); return apiResponse(res, 200, { count: body?.chats?.length || 0 }) }
+      if (req.url === '/api/zalo-personal/heartbeat' && req.method === 'POST') { apiBodies.push(body); return apiResponse(res, 200, { active: true }) }
+      if (req.url === '/api/zalo-personal/messages' && req.method === 'POST') {
+        apiBodies.push(body); messageRequests.push(body)
+        if (failId && body?.messages?.some(m => m.messageId === failId)) return apiResponse(res, 500, null, 'TEST_500')
+        if (nextStatus !== 200) { const status = nextStatus; nextStatus = 200; return apiResponse(res, status, null, `TEST_${status}`) }
+        for (const message of body?.messages || []) accepted.push(message)
+        return apiResponse(res, 200, (body?.messages || []).map(m => ({ messageId: m.messageId, status: 'accepted' })))
+      }
+      return apiResponse(res, 404, null, 'NOT_FOUND')
+    })
+  })
+  const page = `<!doctype html><meta charset="utf-8"><title>Zalo giả</title><pre id="result"></pre><script>
+    window.wsCount=0; window.workerCount=0; window.postCount=0;
+    const ws = new WebSocket('ws://127.0.0.1:${0}/fixture'); window.ws=ws; ws.binaryType='arraybuffer'; ws.onmessage=()=>{window.wsCount++};
+    for (const path of ['/login', '/friends', '/me', '/groups', '/hidden']) fetch(path).then(r=>r.text()).then(t=>JSON.parse(t));
+    const w=new Worker('/fixture-worker.js'); w.onmessage=()=>window.workerCount++;
+    window.pushProfile=(uid,name)=>{JSON.parse(JSON.stringify({error_code:0,data:{uid,zpw_enk:'${secretMarker}'}}));JSON.parse(JSON.stringify({data:{profile:{userId:uid,displayName:name}}}))};
+    window.pushParsedMessage=(message)=>JSON.parse(JSON.stringify({msgs:[message]}));
+    window.pushMsgs=(cmd,msgs)=>fetch('/fixture-push',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({cmd,msgs})});
+    window.safeState=()=>({wsCount,workerCount,wsInstance:ws instanceof WebSocket,workerInstance:w instanceof Worker,postCount});
+  </script>`
+  const zalo = http.createServer((req, res) => {
+    if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(page.replace('127.0.0.1:0', `127.0.0.1:${zalo.address()?.port || 0}`)) }
+    const fixtures = {
+      '/login': { error_code: 0, data: { error_code: 0, data: { uid: 'my-work-uid', zpw_enk: secretMarker, zpw_ws: ['wss://x'] } } },
+      // Danh bạ cũng có uid và hồ sơ của người khác: không được nhận nhầm là tài khoản đang mở.
+      '/friends': { data: { uid: 'friend-1', profiles: { 'friend-1': { userId: 'friend-1', displayName: 'Bạn bè' } } } },
+      '/me': { error_code: 0, data: { profile: { userId: 'my-work-uid', displayName: 'Tài khoản công việc', phoneNumber: secretMarker } } },
+      '/groups': { data: { gridInfoMap: { 'group-unselected': { name: 'Nhóm chưa chọn', totalMember: 4 }, 'group-selected': { name: 'Nhóm được chọn', totalMember: 5 } } } },
+      '/hidden': { error_code: 0, data: { pin: pinMarker, threads: [{ is_group: 0, thread_id: 'peer-hidden' }] } },
+    }
+    if (fixtures[req.url]) { zaloRequests.push(req.url); res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(fixtures[req.url])) }
+    if (req.url === '/fixture-worker.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`setTimeout(()=>postMessage({data:{msgs:[{msgId:'worker-message',uidFrom:'peer-selected',idTo:'my-work-uid',dName:'Khách chọn',ts:'1765424000000',msgType:'webchat',content:'từ worker'}]}}),1000)`) }
+    if (req.url === '/fixture-push' && req.method === 'POST') {
+      let raw = ''; req.on('data', c => raw += c); req.on('end', async () => { const x = JSON.parse(raw); for (const m of x.msgs) await sendSocket(x.cmd, { data: { [x.field || 'msgs']: [m] } }); res.writeHead(204); res.end() }); return
+    }
+    zaloRequests.push(req.url); res.writeHead(404); res.end()
+  })
+  zalo.on('upgrade', async (req, socket) => {
+    socket.on('error', () => {}); socket.on('data', data => { if ((data[0] & 0x0f) < 8) socketMessagesFromPage++ }); sockets.add(socket); socket.on('close', () => sockets.delete(socket))
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    socket.write(wsFrame(packet(1, { key: key.toString('base64') }, 1)))
+    socket.write(wsFrame(packet(501, await seal({ data: { msgs: [
+      { msgId: 'before-selection', uidFrom: 'peer-selected', idTo: 'my-work-uid', dName: 'Khách chọn', ts: '1765424000000', msgType: 'webchat', content: 'chưa chọn' },
+      { msgId: 'unselected-before', uidFrom: 'peer-unselected', idTo: 'my-work-uid', dName: 'Khách không chọn', ts: '1765424000001', msgType: 'webchat', content: 'không chuyển' },
+      { msgId: 'hidden-before', uidFrom: 'peer-hidden', idTo: 'my-work-uid', dName: 'Chat ẩn', ts: '1765424000002', msgType: 'webchat', content: 'ẩn' },
+    ] } }))))
+  })
+  const listen = async server => new Promise(resolve => server.listen(0, '127.0.0.1', () => { portCount++; resolve(server.address().port) }))
+  let crmPort, zaloPort, root, extension, profile, manifestPath, manifest, binary
+  try {
+    crmPort = await listen(crm); zaloPort = await listen(zalo)
+    root = mkdtempSync(join(tmpdir(), 'zalo-extension-e2e-')); extension = join(root, 'extension'); profile = join(root, 'profile')
+    cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
+    manifestPath = join(extension, 'manifest.json')
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const fakeZalo = `http://127.0.0.1:${zaloPort}/*`
+    // The headless test grants this loopback-only test origin up front so Chrome's
+    // permission prompt cannot block; production still requests the exact origin in the popup.
+    manifest.host_permissions = [fakeZalo, 'http://127.0.0.1/*']
+    manifest.optional_host_permissions = [`http://127.0.0.1/*`]
+    manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
+  } catch (error) {
+    process.stderr.write(`${error?.stack || error}\n`)
+    crm.closeAllConnections?.(); zalo.closeAllConnections?.()
+    crm.close(); zalo.close()
+    for (const socket of sockets) socket.destroy()
+    if (root) rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+    throw error
+  }
+  let browser; let cdp; let call; let run; let zaloSession; let popupSession; let extId
+  const launch = async () => {
+    browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const debugUrl = await new Promise((resolve, reject) => {
+      let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 18000)
+      browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
+      browser.once('error', reject)
+    })
+    cdp = new WebSocket(debugUrl); await new Promise((resolve, reject) => { cdp.onopen = resolve; cdp.onerror = reject })
+    let nextId = 0; const pending = new Map()
+    cdp.onmessage = event => { const data = JSON.parse(event.data); if (pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id) } }
+    call = (method, params = {}, sessionId) => new Promise(resolve => { const id = ++nextId; pending.set(id, resolve); cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })) })
+    const target = async url => { const created = await call('Target.createTarget', { url }); const attached = await call('Target.attachToTarget', { targetId: created.result.targetId, flatten: true }); return attached.result.sessionId }
+    run = async (session, expression, userGesture = false) => {
+      const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, session)
+      if (result.error) throw new Error(result.error.message)
+      return result.result?.result?.value
+    }
+    extId = [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
+    zaloSession = await target(`http://127.0.0.1:${zaloPort}/`)
+    await delay(1500)
+    return target(`chrome-extension://${extId}/popup.html`)
+  }
+  const waitFor = async (fn, message, timeout = 12000) => {
+    const until = Date.now() + timeout
+    while (Date.now() < until) { if (await fn()) return; await delay(200) }
+    const notice = popupSession ? await run(popupSession, "document.querySelector('#notice')?.textContent").catch(() => '') : ''
+    assert.fail(`${message}${notice ? `; popup=${notice}` : ''}`)
+  }
+  const openPopup = async () => {
+    popupSession = await target(`chrome-extension://${extId}/popup.html`)
+    await delay(300)
+  }
+  const getPopupState = () => run(popupSession, "chrome.runtime.sendMessage({type:'get-state'}).then(x=>JSON.stringify({...x, selectedChats: x.chats.filter(c=>c.selected)}))")
+  const row = name => `[...document.querySelectorAll('#chat-list label')].find(x=>x.textContent.includes(${JSON.stringify(name)}))`
+  const toggle = (name, selected, threadId) => run(popupSession, `${row(name)}.querySelector('input').click()`, true)
+    .then(() => waitFor(async () => JSON.parse(await getPopupState()).selectedChats.some(c => c.threadId === threadId) === selected, `không đổi được lựa chọn của ${name}`))
+  const sleepWorker = async () => { await call('ServiceWorker.enable', {}, popupSession); await call('ServiceWorker.stopAllWorkers', {}, popupSession); await delay(300) }
+  const clickUi = (selector) => run(popupSession, `document.querySelector(${JSON.stringify(selector)}).click()`, true)
+  const closeBrowser = async () => {
+    try { cdp?.close() } catch {}
+    try { browser?.kill('SIGKILL') } catch {}
+    await delay(500)
+  }
+  try {
+    popupSession = await launch()
+    await waitFor(async () => (await run(popupSession, "document.querySelector('#account-name').textContent"))?.includes('Tài khoản công việc'), 'không nhận dạng được UID/tên từ hồ sơ giả')
+    assert.equal((await getPopupState()).includes(secretMarker), false)
+    await run(popupSession, `document.querySelector('#crm-address').value='http://127.0.0.1:${crmPort}'; document.querySelector('#pair-code').value='FAKE-PAIR-CODE'`)
+    await clickUi('#pair-button')
+    await waitFor(async () => (await run(popupSession, "document.querySelector('#status').textContent")) === 'Đã nối', 'ghép nối CRM giả không thành công')
+    assert.equal(apiBodies[0].zaloUserId, 'my-work-uid')
+    assert.equal(apiBodies[0].displayName, 'Tài khoản công việc')
+    assert.deepEqual(JSON.parse(await getPopupState()).selectedChats, [], 'mặc định không chọn chat')
+    for (const name of ['Khách chọn', 'Khách không chọn', 'Nhóm được chọn', 'Nhóm chưa chọn']) await waitFor(() => run(popupSession, `!!${row(name)}`), `danh sách thiếu ${name}`)
+    assert.equal(await run(popupSession, `!!${row('Chat ẩn')}`), false, 'chat ẩn không được hiện')
+    assert.equal(messageRequests.length, 0, 'chưa chọn chat thì không gửi tin nào')
+
+    const emit = async (cmd, messages, field = 'msgs') => {
+      const response = await fetch(`http://127.0.0.1:${zaloPort}/fixture-push`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, msgs: messages, field }) })
+      assert.ok(response.ok)
+    }
+    const msg = (id, threadId, extra = {}) => ({ msgId: id, uidFrom: threadId, idTo: 'my-work-uid', dName: threadId === 'peer-selected' ? 'Khách chọn' : 'Khách không chọn', ts: '1765424000100', msgType: 'webchat', content: `text-${id}`, ...extra })
+    const got = id => accepted.filter(m => m.messageId === id).length
+    const sent = id => messageRequests.some(r => r.messages?.some(m => m.messageId === id))
+
+    // CRM mất mạng lúc chọn chat: lựa chọn có hiệu lực ngay ở máy này và được báo cho CRM trước tin đầu tiên.
+    crmDown = true
+    await toggle('Khách chọn', true, 'peer-selected')
+    await emit(501, [msg('while-down', 'peer-selected')])
+    await waitFor(async () => { const x = JSON.parse(await getPopupState()); return x.status === 'offline' && x.queueCount === 1 && x.selectionPending }, 'mất mạng thì phải giữ tin và lựa chọn')
+    crmDown = false
+    await waitFor(() => got('while-down') === 1, 'có mạng lại mà tin không được gửi', 40000)
+    const order = apiBodies.findIndex(b => b.chats?.some(c => c.threadId === 'peer-selected'))
+    assert.ok(order >= 0 && order < apiBodies.findIndex(b => b.messages?.some(m => m.messageId === 'while-down')), 'phải báo lựa chọn trước khi gửi tin')
+
+    await toggle('Nhóm được chọn', true, 'group-selected')
+    await emit(521, [{ msgId: 'selected-group-message', uidFrom: 'member-1', idTo: 'group-selected', dName: 'Thành viên', ts: '1765424000100', msgType: 'webchat', content: 'tin nhóm' }], 'groupMsgs')
+    await waitFor(() => accepted.some(m => m.messageId === 'selected-group-message' && m.threadId === 'group-selected' && m.isGroup && m.senderId === 'member-1'), 'không nhận tin nhóm 521 đã chọn')
+    await toggle('Nhóm được chọn', false, 'group-selected')
+
+    const doubleSeen = msg('socket-and-page', 'peer-selected')
+    await run(zaloSession, `window.pushParsedMessage(${JSON.stringify(doubleSeen)})`)
+    await emit(501, [doubleSeen])
+    await waitFor(() => got('socket-and-page') === 1, 'tin không về')
+    await delay(700)
+    assert.equal(messageRequests.filter(r => r.messages?.some(m => m.messageId === 'socket-and-page')).length, 1, 'một tin thấy hai lần chỉ gửi một lần')
+
+    // Chrome cho phần nền ngủ: tin tới sau đó vẫn phải về, không cần tải lại trang Zalo.
+    await sleepWorker()
+    await emit(501, [msg('after-worker-sleep', 'peer-selected')])
+    await waitFor(() => got('after-worker-sleep') === 1, 'phần nền ngủ dậy thì mất tin')
+
+    // Nhiều gói cùng lúc không được làm mất tin hay số đếm.
+    const beforeBurst = messageRequests.length
+    const burst = Array.from({ length: 30 }, (_, i) => msg(`burst-${i}`, 'peer-selected', { ts: String(1765424001000 + i) }))
+    await Promise.all(burst.map(m => emit(501, [m])))
+    await waitFor(() => burst.every(m => got(m.msgId) === 1), 'mất tin khi tới dồn dập')
+    assert.ok(messageRequests.length - beforeBurst <= 5, 'tin tới cùng lúc phải được gom lô')
+
+    // Tin nhóm hiện trong mọi gói JSON; tin chưa chọn hoặc của chat ẩn không để lại gì.
+    failId = 'retry-after-restart'
+    await emit(501, [msg('retry-after-restart', 'peer-selected'), msg('unselected-after', 'peer-unselected'), msg('hidden-after', 'peer-hidden')])
+    await emit(521, [{ msgId: 'unselected-group', uidFrom: 'group-member', idTo: 'group-unselected', dName: 'Thành viên', ts: '1765424000101', msgType: 'webchat', content: 'không chuyển nhóm' }], 'groupMsgs')
+    await waitFor(() => sent('retry-after-restart'), 'không có POST message cho chat chọn')
+    await waitFor(async () => { const x = JSON.parse(await getPopupState()); return x.status === 'offline' && x.queueCount === 1 }, 'không giữ hàng đợi khi CRM trả 500')
+    await emit(501, [msg('behind-a-broken-one', 'peer-selected')])
+    await waitFor(() => got('behind-a-broken-one') === 1, 'một tin làm CRM lỗi mãi đã chặn các tin sau', 60000)
+    assert.equal(got('retry-after-restart'), 0)
+    for (const body of apiBodies) for (const secret of [secretMarker, pinMarker, ...privateIds]) assert.equal(JSON.stringify(body).includes(secret), false, `request rò rỉ ${secret}`)
+    const stored = await run(popupSession, "chrome.storage.local.get(null).then(x=>JSON.stringify(x))")
+    for (const secret of [secretMarker, pinMarker, 'peer-hidden', 'unselected-after']) assert.equal(stored.includes(secret), false, `máy này lưu ${secret}`)
+    assert.equal((await getPopupState()).includes('fake-device-token'), false, 'giao diện không nhận mã thiết bị')
+    assert.ok(zaloRequests.every(path => ['/login', '/friends', '/me', '/groups', '/hidden', '/favicon.ico'].includes(path)), `extension không tự gọi API Zalo: ${JSON.stringify(zaloRequests)}`)
+    const report = await run(popupSession, "chrome.runtime.sendMessage({type:'technical-report'}).then(x=>JSON.stringify(x))")
+    for (const value of ['my-work-uid', 'Khách', 'Nhóm được', 'retry-after-restart', 'peer-', '127.0.0.1']) assert.equal(report.includes(value), false, `báo cáo kỹ thuật chứa ${value}`)
+    assert.match(report, /"lenh_501":\d+/)
+    assert.match(report, /"daThayDangNhap":true/)
+    assert.deepEqual(Object.keys(JSON.parse(report).soDem).filter(k => k.startsWith('loi-giai-ma')), [])
+    const page1 = JSON.parse(await run(zaloSession, 'JSON.stringify(window.safeState())'))
+    assert.ok(page1.wsInstance && page1.workerInstance && page1.wsCount > 0, 'WebSocket/Worker của trang phải hoạt động như cũ')
+
+    await closeBrowser()
+    failId = ''
+    popupSession = await launch()
+    await waitFor(() => got('retry-after-restart') === 1, 'hàng đợi không phục hồi sau khi mở lại trình duyệt', 100000)
+    // Trang tiện ích vừa mở có thể chưa nạp xong.
+    await waitFor(async () => JSON.parse(await getPopupState() || '{}').selectedChats?.some(c => c.threadId === 'peer-selected'), 'lựa chọn phải còn sau khi mở lại')
+    await emit(510, [msg('old-510', 'peer-selected')])
+    await emit(501, [msg('own-message', 'peer-selected', { uidFrom: '0', idTo: 'peer-selected', dName: 'Tôi' }), msg('recall-event', 'peer-selected', { content: { deleteMsg: 1, globalMsgId: 1234567890123 } })])
+    await waitFor(() => got('old-510') === 1 && accepted.some(m => m.messageId === 'own-message' && m.isSelf && m.threadId === 'peer-selected') && accepted.some(m => m.messageId === '1234567890123' && m.type === 'recall'), 'thiếu 510, tin của mình hoặc thu hồi bằng mã gốc')
+    assert.equal(sent('unselected-group'), false)
+    assert.equal(await run(popupSession, `!!${row('Tôi')}`), false, 'không lấy tên của chủ tài khoản đặt cho chat')
+
+    await toggle('Khách chọn', false, 'peer-selected')
+    await emit(501, [msg('after-deselect', 'peer-selected')]); await delay(700)
+    assert.equal(sent('after-deselect'), false, 'bỏ chọn phải chặn tin kế tiếp')
+    await toggle('Khách chọn', true, 'peer-selected')
+
+    await run(zaloSession, "window.pushProfile('different-uid','Tài khoản khác')")
+    await waitFor(async () => JSON.parse(await getPopupState()).status === 'wrong-account', 'không nhận ra tài khoản đã đổi')
+    await emit(501, [msg('wrong-uid-message', 'peer-selected')]); await delay(700)
+    assert.equal(sent('wrong-uid-message'), false, 'sai tài khoản không gửi tin')
+    await run(zaloSession, "window.pushProfile('my-work-uid','Tài khoản công việc')")
+    await waitFor(async () => JSON.parse(await getPopupState()).status === 'connected', 'đúng tài khoản lại thì phải nối lại')
+
+    nextStatus = 401
+    await emit(501, [msg('unauthorized-message', 'peer-selected')])
+    await waitFor(async () => { const x = JSON.parse(await getPopupState()); return x.status === 'needs-pair' && x.queueCount === 0 && !x.connected }, '401 không xoá mã và hàng đợi')
+    assert.equal((await run(popupSession, "chrome.storage.local.get(null).then(x=>JSON.stringify(x))")).includes('fake-device-token'), false)
+    assert.equal(socketMessagesFromPage, 0, 'không gửi gói nào vào Zalo')
+    t.diagnostic(`Fake CRM received ${accepted.length} messages; extension POST requests ${messageRequests.length}`)
+  } finally {
+    await closeBrowser()
+    for (const socket of sockets) socket.destroy()
+    await new Promise(resolve => { crm.closeAllConnections?.(); crm.close(resolve) })
+    await new Promise(resolve => { zalo.closeAllConnections?.(); zalo.close(resolve) })
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})

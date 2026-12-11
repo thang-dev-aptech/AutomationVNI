@@ -1,0 +1,136 @@
+'use strict'
+const $ = id => document.getElementById(id)
+const STATUS = {
+  connected: ['Đã nối', ''],
+  'not-paired': ['Chưa nối', ''],
+  'no-tab': ['Chưa thấy tab Zalo', 'Hãy mở chat.zalo.me. Nếu tab đã mở sẵn thì tải lại tab đó. Tin chỉ về CRM khi tab Zalo đang mở.'],
+  'wrong-account': ['Sai tài khoản', 'Zalo đang mở không phải tài khoản đã ghép, hoặc CRM đã ngừng tài khoản này. Tin đang không được chuyển.'],
+  offline: ['Không tới được CRM', 'Tin đang được giữ trên máy này và sẽ tự gửi lại.'],
+  'needs-pair': ['Cần ghép lại', 'CRM đã thu hồi thiết bị này. Hãy xin Admin mã ghép nối mới.'],
+}
+const ERRORS = {
+  'bad-origin': 'Địa chỉ CRM phải bắt đầu bằng https://', 'permission-denied': 'Bạn chưa cho phép tiện ích kết nối tới địa chỉ CRM này.',
+  'account-unknown': 'Chưa nhận ra tài khoản Zalo. Hãy tải lại tab Zalo rồi thử lại.', 'pair-invalid': 'Mã ghép nối sai hoặc đã hết hạn. Hãy xin Admin mã mới.',
+  'pair-too-many': 'Thử quá nhiều lần. Hãy đợi vài phút.', 'pair-disabled': 'CRM chưa bật tính năng này, hoặc địa chỉ chưa đúng.', network: 'Không tới được CRM. Hãy kiểm tra địa chỉ và mạng.',
+  'chat-unavailable': 'Chat này không còn chọn được.', 'too-many-chats': 'Chỉ chọn được tối đa 500 chat.', 'already-paired': 'Tiện ích đã được ghép nối.',
+}
+const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
+const send = message => chrome.runtime.sendMessage(message)
+const notice = text => { $('notice').textContent = text }
+const setText = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value }
+const keyOf = chat => `${chat.isGroup ? 'group' : 'direct'}:${chat.threadId}`
+let state = null
+
+const chatRow = chat => {
+  const label = document.createElement('label')
+  label.className = 'chat-row'
+  label.dataset.key = keyOf(chat)
+  const input = document.createElement('input')
+  input.type = 'checkbox'
+  input.addEventListener('change', async () => {
+    const result = await send({ type: 'toggle-chat', threadId: chat.threadId, isGroup: chat.isGroup, selected: input.checked }).catch(() => null)
+    notice(!result?.ok ? explain(result?.code) : result.synced ? '' : 'Đã lưu trên máy này. Chưa báo được cho CRM, tiện ích sẽ tự thử lại.')
+    await refresh()
+  })
+  const title = document.createElement('span')
+  title.className = 'chat-label'
+  const name = document.createElement('span')
+  const kind = document.createElement('span')
+  kind.className = 'chat-type'
+  kind.textContent = chat.isGroup ? 'Nhóm' : 'Cá nhân'
+  title.append(name, kind)
+  label.append(input, title)
+  return label
+}
+// Giữ nguyên các dòng đang có, để tin mới về không làm mất vị trí cuộn hay ô đang được chọn bằng bàn phím.
+const renderChats = () => {
+  const query = $('chat-search').value.trim().toLocaleLowerCase('vi')
+  const chats = state.chats.filter(chat => chat.name.toLocaleLowerCase('vi').includes(query))
+    .sort((a, b) => Number(b.selected) - Number(a.selected) || a.name.localeCompare(b.name, 'vi'))
+  const box = $('chat-list')
+  const rows = new Map([...box.children].map(row => [row.dataset.key, row]))
+  const focused = document.activeElement?.closest?.('.chat-row')
+  const keep = new Set(chats.map(keyOf))
+  for (const [key, row] of rows) if (!keep.has(key)) { row.remove(); rows.delete(key) }
+  for (const chat of chats) {
+    const row = rows.get(keyOf(chat)) || box.appendChild(chatRow(chat))
+    row.querySelector('input').checked = chat.selected
+    const name = row.querySelector('.chat-label').firstChild
+    if (name.textContent !== chat.name) name.textContent = chat.name
+  }
+  const order = chats.map(chat => [...box.children].find(row => row.dataset.key === keyOf(chat)))
+  if (!focused && order.some((row, index) => box.children[index] !== row)) box.append(...order)
+  $('chat-empty').hidden = chats.length > 0
+  setText('chat-empty', query ? 'Không có chat nào khớp.' : 'Chưa có chat để chọn.')
+  const count = state.chats.filter(chat => chat.selected).length
+  setText('chat-summary', count ? `Đang đưa ${count} chat về CRM.` : 'Chưa chọn chat nào, nên chưa có tin nào về CRM.')
+}
+const render = next => {
+  state = next
+  const [label, hint] = STATUS[next.status] || ['Cần chú ý', '']
+  setText('status', label)
+  setText('account-name', next.accountName || 'Chưa nhận ra tài khoản')
+  setText('tab-hint', hint || (next.accountKnown ? '' : 'Mở hoặc tải lại tab chat.zalo.me để tiện ích nhận ra tài khoản.'))
+  if (!$('crm-address').value) $('crm-address').value = next.crmOrigin
+  setText('queue-count', String(next.queueCount))
+  setText('last-sent', next.lastSentAt ? new Date(next.lastSentAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : 'Chưa gửi')
+  setText('dropped', String(next.dropped))
+  $('pair-section').hidden = next.connected
+  $('chat-section').hidden = !next.connected
+  $('disconnect-button').hidden = !next.connected
+  if (next.connected) renderChats()
+}
+const refresh = async () => { try { render(await send({ type: 'get-state' })) } catch { notice('Không đọc được trạng thái tiện ích.') } }
+
+$('chat-search').addEventListener('input', () => { if (state) renderChats() })
+$('pair-form').addEventListener('submit', async event => {
+  event.preventDefault()
+  const crmAddress = $('crm-address').value.trim()
+  let origin
+  try {
+    const url = new URL(crmAddress)
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) origin = url.origin
+  } catch { /* báo bên dưới */ }
+  if (!origin) return notice(explain('bad-origin'))
+  if (!state?.accountKnown) return notice(explain('account-unknown'))
+  $('pair-button').disabled = true
+  try {
+    // Phải gọi ngay trong lúc bấm nút, Chrome mới cho hỏi quyền.
+    if (!await chrome.permissions.request({ origins: [`${origin}/*`] })) return notice(explain('permission-denied'))
+    notice('Đang ghép nối…')
+    const result = await send({ type: 'pair', crmAddress, code: $('pair-code').value })
+    if (!result?.ok) return notice(explain(result?.code))
+    $('pair-code').value = ''
+    notice('Đã ghép nối. Hãy chọn chat cần đưa về CRM.')
+  } catch { notice(explain()) } finally { $('pair-button').disabled = false; await refresh() }
+})
+// Ngắt kết nối xoá cả tin đang chờ: bấm lần hai mới làm.
+let confirming = null
+$('disconnect-button').addEventListener('click', async () => {
+  const button = $('disconnect-button')
+  if (!confirming) {
+    button.textContent = 'Bấm lần nữa để ngắt'
+    button.classList.add('danger-confirm')
+    notice(state?.queueCount ? `Ngắt kết nối sẽ xoá ${state.queueCount} tin đang chờ gửi.` : 'Ngắt kết nối sẽ dừng đưa tin về CRM.')
+    confirming = setTimeout(reset, 6000)
+    return
+  }
+  reset()
+  const result = await send({ type: 'disconnect' }).catch(() => null)
+  notice(result?.ok ? 'Đã ngắt kết nối và xoá tin đang chờ trên máy này.' : explain())
+  await refresh()
+})
+function reset() {
+  clearTimeout(confirming)
+  confirming = null
+  $('disconnect-button').textContent = 'Ngắt kết nối'
+  $('disconnect-button').classList.remove('danger-confirm')
+}
+$('report-button').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(await send({ type: 'technical-report' }), null, 2))
+    notice('Đã chép báo cáo kỹ thuật. Báo cáo không có nội dung tin, tên, ID hay địa chỉ CRM.')
+  } catch { notice('Không chép được báo cáo kỹ thuật.') }
+})
+chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') render(message.state) })
+refresh()

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zalo → CRM</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header><div><p class="eyebrow">CHỈ NHẬN TIN</p><h1>Zalo → CRM</h1></div><span id="status" class="status" role="status">Đang kiểm tra…</span></header>
+    <section class="account" aria-labelledby="account-heading">
+      <h2 id="account-heading">Tài khoản Zalo</h2>
+      <p id="account-name">Chưa nhận dạng tài khoản</p>
+      <p id="tab-hint" class="muted">Mở hoặc tải lại tab chat.zalo.me để nhận dạng tài khoản.</p>
+    </section>
+    <section id="pair-section" aria-labelledby="pair-heading" hidden>
+      <h2 id="pair-heading">Ghép nối CRM</h2>
+      <form id="pair-form">
+      <label for="crm-address">Địa chỉ CRM</label>
+      <input id="crm-address" type="url" required autocomplete="url" placeholder="https://crm.example.vn">
+      <label for="pair-code">Mã ghép nối</label>
+      <input id="pair-code" type="text" required autocomplete="off" spellcheck="false" maxlength="80">
+      <button id="pair-button" type="submit">Ghép nối</button>
+      </form>
+      <p class="muted">Admin tạo mã ghép nối trong CRM. Chrome sẽ hỏi quyền cho đúng địa chỉ này.</p>
+    </section>
+    <section aria-label="Thống kê hàng đợi" class="metrics">
+      <div><span>Tin đang chờ</span><strong id="queue-count">0</strong></div>
+      <div><span>Gửi gần nhất</span><strong id="last-sent">Chưa gửi</strong></div>
+      <div><span>Đã bỏ</span><strong id="dropped">0</strong></div>
+    </section>
+    <section id="chat-section" aria-labelledby="chats-heading" hidden>
+      <h2 id="chats-heading">Chat đưa về CRM</h2>
+      <p id="chat-summary" class="muted"></p>
+      <label for="chat-search">Tìm chat</label>
+      <input id="chat-search" type="search" autocomplete="off">
+      <p id="chat-empty" class="muted">Chưa có chat để chọn. Mở các chat cần nhận tin trong Zalo.</p>
+      <div id="chat-list" class="chat-list" role="group" aria-labelledby="chats-heading"></div>
+      <p class="muted">Chat cá nhân hiện ở đây sau khi có tin mới. Chat ẩn không hiện và không được chuyển.</p>
+    </section>
+    <section class="actions" aria-label="Tác vụ tiện ích">
+      <button id="report-button" class="subtle" type="button">Chép báo cáo kỹ thuật</button>
+      <button id="disconnect-button" class="danger" type="button" hidden>Ngắt kết nối</button>
+    </section>
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+    <footer>Không gửi tin vào Zalo. Không chuyển chat chưa chọn.</footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
