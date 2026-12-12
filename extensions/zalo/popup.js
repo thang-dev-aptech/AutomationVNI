@@ -97,7 +97,7 @@ $('pair-form').addEventListener('submit', async event => {
     const result = await send({ type: 'pair', crmAddress, code: $('pair-code').value })
     if (!result?.ok) return notice(explain(result?.code))
     $('pair-code').value = ''
-    notice('Đã ghép nối. Hãy chọn chat cần đưa về CRM.')
+    notice('Đã ghép nối. Mọi chat có tin, trừ chat ẩn, sẽ tự về CRM.')
   } catch { notice(explain()) } finally { $('pair-button').disabled = false; await refresh() }
 })
 // Ngắt kết nối xoá cả tin đang chờ: bấm lần hai mới làm.

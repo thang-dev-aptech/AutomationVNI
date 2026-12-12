@@ -100,28 +100,32 @@ test('bản ghi đi vào hàng đợi chỉ còn đúng các trường của h�
   for (const bad of [null, 'x', { ...good, messageId: { a: 1 } }, { ...good, type: 'other' }, { ...good, threadId: '' }]) assert.equal(core.pickMessage(bad), null)
 })
 
-test('includeChats: lấy mọi chat có tin, tên tạm là mã chat, quá giới hạn thì bỏ chat lâu không có tin nhất', () => {
+test('includeChats: lấy mọi chat có tin, tên tạm là mã chat, quá giới hạn thì bỏ chat có tin cũ nhất', () => {
   const U = 'Nhóm chưa rõ tên'
   const directory = [{ threadId: 'p1', isGroup: false, name: 'Khách A' }, { threadId: 'g1', isGroup: true, name: `${U} (có B)` }]
   const first = core.includeChats([], directory, [
-    { threadId: 'p1', isGroup: false }, { threadId: 'g1', isGroup: true }, { threadId: 'p2', isGroup: false }, { threadId: 'p1', isGroup: false },
+    { threadId: 'p1', isGroup: false, sentAt: 30 }, { threadId: 'g1', isGroup: true, sentAt: 10 }, { threadId: 'p2', isGroup: false, sentAt: 20 }, { threadId: 'p1', isGroup: false, sentAt: 5 },
   ], 3, U)
   assert.equal(first.changed, true)
   assert.deepEqual(first.chats, [
-    { threadId: 'g1', isGroup: true, name: 'g1' }, // tên tạm của nhóm không gửi lên CRM
-    { threadId: 'p2', isGroup: false, name: 'p2' },
-    { threadId: 'p1', isGroup: false, name: 'Khách A' },
+    { threadId: 'g1', isGroup: true, name: 'g1', lastAt: 10 }, // tên tạm của nhóm không gửi lên CRM
+    { threadId: 'p2', isGroup: false, name: 'p2', lastAt: 20 },
+    { threadId: 'p1', isGroup: false, name: 'Khách A', lastAt: 30 }, // tin lịch sử tới sau không làm lùi giờ
   ])
   // Chỉ đổi thứ tự: không cần báo CRM.
-  const again = core.includeChats(first.chats, directory, [{ threadId: 'g1', isGroup: true }], 3, U)
+  const again = core.includeChats(first.chats, directory, [{ threadId: 'g1', isGroup: true, sentAt: 40 }], 3, U)
   assert.equal(again.changed, false)
   assert.deepEqual(again.chats.map(c => c.threadId), ['p2', 'p1', 'g1'])
   // Có tên thật thì thay tên tạm.
-  const named = core.includeChats(again.chats, [{ threadId: 'p2', isGroup: false, name: 'Khách B' }], [{ threadId: 'p2', isGroup: false }], 3, U)
+  const named = core.includeChats(again.chats, [{ threadId: 'p2', isGroup: false, name: 'Khách B' }], [{ threadId: 'p2', isGroup: false, sentAt: 50 }], 3, U)
   assert.equal(named.changed, true)
   assert.equal(named.chats.at(-1).name, 'Khách B')
-  // Nhóm và chat cá nhân cùng mã là hai chat khác nhau; quá 3 chat thì bỏ chat lâu không có tin nhất (p1).
-  const full = core.includeChats(named.chats, [], [{ threadId: 'p2', isGroup: true }], 3, U)
+  // Nhóm và chat cá nhân cùng mã là hai chat khác nhau; quá 3 chat thì bỏ chat có tin cũ nhất (p1, lúc 30).
+  const full = core.includeChats(named.chats, [], [{ threadId: 'p2', isGroup: true, sentAt: 60 }], 3, U)
   assert.equal(full.changed, true)
   assert.deepEqual(full.chats.map(c => `${c.isGroup ? 'g' : 'p'}:${c.threadId}`), ['g:g1', 'p:p2', 'g:p2'])
+  // Tin lịch sử của chat mới (cũ hơn mọi chat) không đẩy chat đang có tin ra ngoài.
+  const old = core.includeChats(full.chats, [], [{ threadId: 'p9', isGroup: false, sentAt: 1 }], 3, U)
+  assert.equal(old.changed, false)
+  assert.deepEqual(old.chats.map(c => c.threadId), ['g1', 'p2', 'p2'])
 })

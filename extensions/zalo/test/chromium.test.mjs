@@ -22,6 +22,7 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
   let socketMessagesFromPage = 0
   let nextStatus = 200
   let failId = ''
+  let refuseOnce = ''
   let accepted = []
   let portCount = 0
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -58,8 +59,10 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
         apiBodies.push(body); messageRequests.push(body)
         if (failId && body?.messages?.some(m => m.messageId === failId)) return apiResponse(res, 500, null, 'TEST_500')
         if (nextStatus !== 200) { const status = nextStatus; nextStatus = 200; return apiResponse(res, status, null, `TEST_${status}`) }
-        for (const message of body?.messages || []) accepted.push(message)
-        return apiResponse(res, 200, (body?.messages || []).map(m => ({ messageId: m.messageId, status: 'accepted' })))
+        const refuse = id => { if (id !== refuseOnce) return false; refuseOnce = ''; return true }
+        const results = (body?.messages || []).map(m => ({ messageId: m.messageId, status: refuse(m.messageId) ? 'not-selected' : 'accepted' }))
+        for (const message of body?.messages || []) if (results.find(r => r.messageId === message.messageId).status === 'accepted') accepted.push(message)
+        return apiResponse(res, 200, results)
       }
       return apiResponse(res, 404, null, 'NOT_FOUND')
     })
@@ -232,6 +235,14 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
     holdPut = null; releasePut()
     await waitFor(() => got('first-of-a') === 1 && got('first-of-b') === 1, 'tin của chat mới không về')
     assert.ok(['peer-a', 'peer-b'].every(id => putBodies.at(-1).chats.some(c => c.threadId === id)), 'danh sách cuối cùng phải có cả hai chat mới')
+    assert.ok(apiBodies.findIndex(b => b.chats?.some(c => c.threadId === 'peer-b')) < apiBodies.findIndex(b => b.messages?.some(m => m.messageId === 'first-of-b')), 'tin của chat mới đi trước danh sách có chat đó')
+
+    // CRM trả not-selected (ví dụ máy khác cùng tài khoản vừa ghi đè danh sách): lưu lại danh sách rồi gửi lại, không bỏ tin.
+    const putsBeforeRefuse = putBodies.length
+    refuseOnce = 'refused-once'
+    await emit(501, [msg('refused-once', 'peer-selected')])
+    await waitFor(() => got('refused-once') === 1, 'tin bị CRM từ chối một lần thì phải được gửi lại', 40000)
+    assert.ok(putBodies.length > putsBeforeRefuse, 'phải lưu lại danh sách chat trước khi gửi lại')
 
     // Chrome cho phần nền ngủ: tin tới sau đó vẫn phải về, không cần tải lại trang Zalo.
     await sleepWorker()
@@ -280,10 +291,12 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
     const requestsBefore = messageRequests.length
     popupSession = await launch()
     await waitFor(async () => JSON.parse(await getPopupState() || '{}').status === 'waiting-hidden', 'chưa có danh sách chat ẩn thì phải chờ')
+    const queuedAtLaunch = JSON.parse(await getPopupState()).queueCount
     await emit(521, [groupMsg('hidden-while-closed', 'group-selected', { ts: '1765424002000' })], 'groupMsgs')
     await emit(501, [msg('while-waiting-hidden', 'peer-selected')])
     await delay(1500)
     assert.equal(messageRequests.length, requestsBefore, 'chưa biết chat nào ẩn thì không gửi tin nào')
+    assert.equal(JSON.parse(await getPopupState()).queueCount, queuedAtLaunch, 'chưa biết chat nào ẩn thì tin chỉ được giữ trong bộ nhớ, không vào hàng đợi trên đĩa')
     // Danh sách của một tài khoản khác ở tab khác không mở được chặn cho tài khoản đã ghép.
     const [waiting, release] = [holdHidden, releaseHidden]
     holdHidden = null; hiddenIds = ['of-another-account']; loginUid = 'another-account'

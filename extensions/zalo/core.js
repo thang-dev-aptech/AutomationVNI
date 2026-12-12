@@ -131,7 +131,7 @@
   const chatKey = chat => `${chat?.isGroup ? 'group' : 'direct'}:${String(chat?.threadId ?? '')}`
   const filterSelected = (rows, selected, hidden) => rows.filter(row => row?.threadId && !hidden.has(row.threadId) && selected.has(chatKey(row)))
   /**
-   * Lấy mọi chat: thêm chat vừa có tin vào cuối danh sách (chat có tin gần nhất nằm cuối), quá `max` thì bỏ chat lâu không có tin nhất.
+   * Lấy mọi chat: thêm chat vừa có tin vào danh sách, xếp theo giờ tin mới nhất (`lastAt`), quá `max` thì bỏ chat có tin cũ nhất.
    * Chưa biết tên thì tạm dùng mã chat: CRM coi tên trùng mã là chưa có tên và điền sau. Tên tạm của nhóm (bắt đầu bằng `unnamed`) không gửi lên.
    */
   const includeChats = (selected, directory, rows, max, unnamed) => {
@@ -140,13 +140,15 @@
     const byKey = new Map(old)
     for (const row of rows) {
       const key = chatKey(row)
-      const known = byKey.get(key)?.name
+      const current = byKey.get(key)
+      const known = current?.name
       const seen = names.get(key)
       const name = known && known !== row.threadId ? known : seen && !seen.startsWith(unnamed) ? seen : row.threadId
-      byKey.delete(key)
-      byKey.set(key, { threadId: row.threadId, isGroup: !!row.isGroup, name })
+      const lastAt = Math.max(Number(current?.lastAt) || 0, Number(row.sentAt) || 0)
+      byKey.set(key, { threadId: row.threadId, isGroup: !!row.isGroup, name, lastAt })
     }
-    const chats = [...byKey.values()].slice(-max)
+    // sort ổn định: chat cùng giờ giữ thứ tự cũ.
+    const chats = [...byKey.values()].sort((a, b) => (Number(a.lastAt) || 0) - (Number(b.lastAt) || 0)).slice(-max)
     const changed = chats.length !== old.size || chats.some(chat => old.get(chatKey(chat))?.name !== chat.name)
     return { chats, changed }
   }
