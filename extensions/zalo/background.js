@@ -284,7 +284,7 @@ const onMessages = async (uid, data, tabId) => {
     if (state.deviceToken && uid !== state.pairedUid) { await save(patch); return 0 }
     // Tên chat cá nhân lấy từ tin của người kia, không bao giờ lấy tên của chủ tài khoản.
     const names = messages.filter(m => !hidden.has(m.threadId)).flatMap(m => m.isGroup
-      ? [{ threadId: m.threadId, isGroup: true, weak: true, name: `${UNNAMED_GROUP}${m.senderName ? ` (có ${m.senderName})` : ''}`.slice(0, 200) }]
+      ? [{ threadId: m.threadId, isGroup: true, weak: true, name: `${UNNAMED_GROUP}${m.senderName && !m.isSelf ? ` (có ${m.senderName})` : ''}`.slice(0, 200) }]
       : m.isSelf || !m.senderName?.trim() ? [] : [{ threadId: m.threadId, isGroup: false, name: m.senderName.trim().slice(0, 200) }])
     const learned = learnNames(state, names)
     if (!state.deviceToken) { await save({ ...patch, ...learned }); return 0 }
@@ -348,10 +348,14 @@ const holdEvent = async (tabId, uid, data) => {
 }
 const takeHeld = async (tabId, uid) => {
   const { held = {} } = await chrome.storage.session.get('held')
-  const mine = held[tabId]?.uid === uid ? held[tabId].events : []
+  const lot = held[tabId]
+  if (!lot) return []
   delete held[tabId]
   await chrome.storage.session.set({ held })
-  return mine
+  if (lot.uid === uid) return lot.events
+  // Tab đã sang tài khoản khác: lô của tài khoản cũ không được phát lại, chỉ đếm.
+  await addLost(lot.events.reduce((sum, event) => sum + countOf(event), 0))
+  return []
 }
 /** Tab đóng trước khi báo danh sách chat ẩn: tin đang giữ bị bỏ (Zalo Web mở lại sẽ tải lại) và được đếm. */
 const dropHeld = async tabId => {
