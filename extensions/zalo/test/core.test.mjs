@@ -156,3 +156,16 @@ test('giới hạn tốc độ gọi Zalo', () => {
   const rec = core.recordCall({ calls: [T - 49 * 3600000, T - 47 * 3600000] }, T)
   assert.deepEqual(rec.calls, [T - 47 * 3600000, T])
 })
+
+test('mã hoá lệnh xin tin cũ giống zca-js', () => {
+  const a = core.encodeOldRequest(510, null, 'crm_1')
+  assert.deepEqual([...a.subarray(0, 4)], [1, 254, 1, 1])
+  assert.deepEqual(core.readFrame(a), { cmd: 510, subCmd: 1, body: { first: true, lastId: null, preIds: [], req_id: 'crm_1' } })
+  const b = core.readFrame(core.encodeOldRequest(511, '123', 'x'))
+  assert.equal(b.cmd, 511)
+  assert.equal(b.body.lastId, '123')
+  assert.equal(core.encodeOldRequest(501, null, 'x'), null)
+  assert.equal(core.encodeOldRequest(510, 'abc', 'x'), null)
+  assert.equal(core.encodeOldRequest(510, 123, 'x'), null)
+  assert.equal(core.encodeOldRequest(510, '1'.repeat(31), 'x'), null)
+})

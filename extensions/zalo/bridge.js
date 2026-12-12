@@ -6,6 +6,8 @@
   let uid = ''
   let waiting = [] // tới trước khi biết là tài khoản nào: chỉ giữ trong bộ nhớ
   let chain = Promise.resolve()
+  const pending = new Map() // id lệnh → hàm trả lời
+  let commandCount = 0
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
   const deliver = async data => {
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -22,6 +24,7 @@
     try { data = JSON.parse(String(event.detail || '')) } catch { return }
     if (!data || typeof data !== 'object') return
     if (data.kind === 'hook-ready') { hookReady = true; return }
+    if (data.kind === 'request-result') { pending.get(data.id)?.({ ok: data.ok === true, reason: String(data.reason || '').slice(0, 40) }); return } // kết quả lệnh: không chuyển cho phần nền như sự kiện thường
     if (['messages', 'groups', 'hidden'].includes(data.kind) && !uid) { waiting = [...waiting, data].slice(-MAX_WAITING); return }
     if (data.kind === 'account' && typeof data.uid === 'string' && data.uid) {
       if (uid && uid !== data.uid) waiting = []
@@ -34,6 +37,13 @@
   })
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type === 'probe') reply({ hookReady, uid })
+    if (message?.type === 'request-old') {
+      const id = `${Date.now()}_${++commandCount}`
+      const timer = setTimeout(() => { pending.delete(id); reply({ ok: false, reason: 'khong-co-hook' }) }, 5000)
+      pending.set(id, result => { clearTimeout(timer); pending.delete(id); reply(result) })
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'request-old', id, cmd: message.cmd, lastId: message.lastId ?? null }) }))
+      return true // trả lời bất đồng bộ
+    }
   })
   document.dispatchEvent(new Event('crm-zalo-bridge-ready'))
 })()

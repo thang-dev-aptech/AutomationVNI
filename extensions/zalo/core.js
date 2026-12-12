@@ -183,7 +183,17 @@
     return at
   }
   const recordCall = (log, now) => ({ calls: [...list(log?.calls).filter(n => Number.isFinite(n) && n >= now - 48 * HOUR_MS), now] })
-  const api = { PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
+  /** Gói xin tin cũ đúng định dạng sendWs của zca-js: version 1, cmd (little-endian), subCmd 1, rồi JSON. Chỉ cmd 510 (chat cá nhân) và 511 (nhóm). */
+  const encodeOldRequest = (cmd, lastId, reqId) => {
+    if (cmd !== 510 && cmd !== 511) return null
+    if (lastId !== null && !(typeof lastId === 'string' && /^\d{1,30}$/.test(lastId))) return null
+    const json = new TextEncoder().encode(JSON.stringify({ first: true, lastId, preIds: [], req_id: String(reqId) }))
+    const out = new Uint8Array(4 + json.length)
+    out.set([1, cmd & 255, cmd >> 8, 1])
+    out.set(json, 4)
+    return out
+  }
+  const api = { encodeOldRequest, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

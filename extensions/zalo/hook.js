@@ -1,4 +1,4 @@
-// Chạy trong trang Zalo Web. Chỉ nghe: không gửi gói, không gọi API, không sửa dữ liệu trang nhận được.
+// Chạy trong trang Zalo Web. Chỉ nghe, trừ một việc: khi phần nền yêu cầu thì gửi lệnh xin tin cũ (cmd 510/511). Không gửi tin, không gọi API, không sửa dữ liệu trang nhận được.
 (() => {
   'use strict'
   try {
@@ -9,7 +9,7 @@
     const stringify = JSON.stringify
     const quiet = fn => { try { fn() } catch { /* không được làm hỏng trang */ } }
     const emit = event => quiet(() => document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: stringify(event) })))
-    const emitMessages = (messages, source) => { if (messages.length) emit({ kind: 'messages', source, messages }) }
+    const emitMessages = (messages, source, command) => { if (messages.length) emit({ kind: 'messages', source, messages, ...(command ? { command } : {}) }) }
 
     // Mã tài khoản nằm ở thông tin đăng nhập, tên nằm ở hồ sơ: hai gói về riêng, không theo thứ tự cố định.
     let loginUid = ''
@@ -29,7 +29,10 @@
       emitAccount()
       if (groups.length) emit({ kind: 'groups', groups })
     })
+    // Chỉ báo true/false: nội dung khoá phiên không bao giờ rời khỏi trang.
+    let sessionKeySeen = false
     const readObject = value => {
+      if (!sessionKeySeen && [value, value?.data, value?.data?.data].some(v => v && typeof v === 'object' && typeof v.zpw_enk === 'string')) { sessionKeySeen = true; emit({ kind: 'session-key-seen', value: true }) }
       const found = core.readShape(value, ownUid())
       const before = stringify(account())
       if (found.loginUid) { if (loginUid && loginUid !== found.loginUid) profile = null; loginUid = found.loginUid }
@@ -42,17 +45,19 @@
 
     // Khoá chỉ nằm trong bộ nhớ của trang. Giữ đúng thứ tự: gói có khoá xử lý xong trước gói cần khoá.
     const keys = new WeakMap()
+    const NativeWebSocket = globalThis.WebSocket
+    let keySocket = null // socket mới nhất đã nhận khoá phiên (chỉ WebSocket của trang, không phải Worker)
     const chains = new WeakMap()
     const enqueue = (data, channel, source) => {
       const next = (chains.get(channel) || Promise.resolve()).then(async () => {
         const frame = core.readFrame(data instanceof Blob ? await data.arrayBuffer() : data)
         if (!frame) return
-        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); return }
+        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); quiet(() => { if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel }); return }
         if (!core.SOCKET_COMMANDS.has(frame.cmd) || typeof frame.body?.data !== 'string') return
         try {
           const messages = core.eventsFromSocket(frame.cmd, await core.decodeBody(frame.body, keys.get(channel)), ownUid())
           emit({ kind: 'packet', command: frame.cmd })
-          emitMessages(messages, 'socket')
+          emitMessages(messages, 'socket', frame.cmd)
         } catch (error) {
           emit({ kind: 'decode-error', command: frame.cmd, error: String(error?.message || error?.name || 'decode').slice(0, 40) })
         }
@@ -75,6 +80,26 @@
       if (core.toBytes(value) || value instanceof Blob) enqueue(value, worker, 'socket')
       else if (value && typeof value === 'object') emitMessages(readObject(value), 'page')
     })
+    // Lệnh xin tin cũ từ phần nền (qua cầu nối). Gửi trên đúng socket đã nhận khoá phiên; tự chặn nếu hai lần gửi cách nhau dưới 30 giây.
+    // __crmTestGapMs chỉ dùng cho test (rút khoảng cách chặn); trang thật không đặt biến này.
+    let lastSentAt = 0
+    let reqCount = 0
+    document.addEventListener('crm-zalo-command', event => quiet(() => {
+      let command
+      try { command = JSON.parse(String(event.detail || '')) } catch { return }
+      if (!command || command.kind !== 'request-old' || typeof command.id !== 'string' || command.id.length > 100) return
+      const result = reason => emit({ kind: 'request-result', id: command.id, ok: reason === 'da-gui', reason })
+      try {
+        const bytes = core.encodeOldRequest(command.cmd, command.lastId ?? null, `crm_${++reqCount}`)
+        if (!bytes) return result('sai-lenh')
+        if (!keySocket || keySocket.readyState !== 1) return result('khong-co-socket')
+        const gap = Number.isFinite(globalThis.__crmTestGapMs) ? globalThis.__crmTestGapMs : 30000
+        if (lastSentAt && Date.now() - lastSentAt < gap) return result('qua-som')
+        lastSentAt = Date.now()
+        keySocket.send(bytes)
+        result('da-gui')
+      } catch { result('khong-co-socket') }
+    }))
     // Trang tự giải mã phản hồi HTTP rồi gọi JSON.parse: đọc kết quả ở đó nên không cần tới khoá phiên.
     JSON.parse = new Proxy(JSON.parse, {
       apply(target, self, args) {
