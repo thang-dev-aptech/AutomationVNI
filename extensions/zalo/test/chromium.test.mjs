@@ -9,11 +9,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
 
-test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recall, 401 và sai UID', { timeout: 300000 }, async t => {
+test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/self/recall, 401 và sai UID', { timeout: 300000 }, async t => {
   const key = randomBytes(32)
   const secretMarker = 'SESSION-KEY-MUST-STAY-IN-PAGE'
   const pinMarker = 'PIN-MUST-STAY-IN-PAGE'
-  const privateIds = ['peer-unselected', 'peer-hidden', 'group-unselected', 'friend-1']
+  const privateIds = ['peer-hidden', 'friend-1']
   let crmDown = false
   const messageRequests = []
   const apiBodies = []
@@ -167,10 +167,8 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     await delay(300)
   }
   const getPopupState = () => run(popupSession, "chrome.runtime.sendMessage({type:'get-state'}).then(x=>JSON.stringify({...x, selectedChats: x.chats.filter(c=>c.selected)}))")
-  const row = name => `[...document.querySelectorAll('#chat-list label')].find(x=>x.textContent.includes(${JSON.stringify(name)}))`
-  const toggle = (name, selected, threadId) => run(popupSession, `${row(name)}.querySelector('input').click()`, true)
-    .then(() => waitFor(async () => JSON.parse(await getPopupState()).selectedChats.some(c => c.threadId === threadId) === selected, `không đổi được lựa chọn của ${name}`))
-  const sleepWorker = async () => { await call('ServiceWorker.enable', {}, popupSession); await call('ServiceWorker.stopAllWorkers', {}, popupSession); await delay(300) }
+  const row = name => `[...document.querySelectorAll('#chat-list li')].find(x=>x.textContent.includes(${JSON.stringify(name)}))`
+    const sleepWorker = async () => { await call('ServiceWorker.enable', {}, popupSession); await call('ServiceWorker.stopAllWorkers', {}, popupSession); await delay(300) }
   const clickUi = (selector) => run(popupSession, `document.querySelector(${JSON.stringify(selector)}).click()`, true)
   const closeBrowser = async () => {
     try { cdp?.close() } catch {}
@@ -186,33 +184,34 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     await waitFor(async () => (await run(popupSession, "document.querySelector('#status').textContent")) === 'Đã nối', 'ghép nối CRM giả không thành công')
     assert.equal(apiBodies[0].zaloUserId, 'my-work-uid')
     assert.equal(apiBodies[0].displayName, 'Tài khoản công việc')
-    assert.deepEqual(JSON.parse(await getPopupState()).selectedChats, [], 'mặc định không chọn chat')
-    for (const name of ['Khách chọn', 'Khách không chọn', 'Nhóm được chọn', 'Nhóm chưa chọn']) await waitFor(() => run(popupSession, `!!${row(name)}`), `danh sách thiếu ${name}`)
-    assert.equal(await run(popupSession, `!!${row('Chat ẩn')}`), false, 'chat ẩn không được hiện')
-    assert.equal(messageRequests.length, 0, 'chưa chọn chat thì không gửi tin nào')
+    assert.deepEqual(JSON.parse(await getPopupState()).selectedChats, [], 'tin tới trước khi ghép nối không vào danh sách')
+    assert.equal(messageRequests.length, 0, 'tin tới trước khi ghép nối không được gửi')
 
     const emit = async (cmd, messages, field = 'msgs') => {
       const response = await fetch(`http://127.0.0.1:${zaloPort}/fixture-push`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, msgs: messages, field }) })
       assert.ok(response.ok)
     }
-    const msg = (id, threadId, extra = {}) => ({ msgId: id, uidFrom: threadId, idTo: 'my-work-uid', dName: threadId === 'peer-selected' ? 'Khách chọn' : 'Khách không chọn', ts: '1765424000100', msgType: 'webchat', content: `text-${id}`, ...extra })
+    const names = { 'peer-selected': 'Khách chọn', 'peer-unselected': 'Khách không chọn', 'peer-hidden': 'Chat ẩn' }
+    const msg = (id, threadId, extra = {}) => ({ msgId: id, uidFrom: threadId, idTo: 'my-work-uid', dName: names[threadId] || `Khách ${threadId}`, ts: '1765424000100', msgType: 'webchat', content: `text-${id}`, ...extra })
+    const groupMsg = (id, groupId, extra = {}) => ({ msgId: id, uidFrom: 'member-1', idTo: groupId, dName: 'Thành viên', ts: '1765424000100', msgType: 'webchat', content: `group-${id}`, ...extra })
     const got = id => accepted.filter(m => m.messageId === id).length
     const sent = id => messageRequests.some(r => r.messages?.some(m => m.messageId === id))
+    const listed = async threadId => JSON.parse(await getPopupState()).selectedChats.some(c => c.threadId === threadId)
 
-    // CRM mất mạng lúc chọn chat: lựa chọn có hiệu lực ngay ở máy này và được báo cho CRM trước tin đầu tiên.
+    // CRM mất mạng khi chat đầu tiên có tin: chat tự vào danh sách ngay ở máy này và được báo cho CRM trước tin đầu tiên.
     crmDown = true
-    await toggle('Khách chọn', true, 'peer-selected')
     await emit(501, [msg('while-down', 'peer-selected')])
-    await waitFor(async () => { const x = JSON.parse(await getPopupState()); return x.status === 'offline' && x.queueCount === 1 && x.selectionPending }, 'mất mạng thì phải giữ tin và lựa chọn')
+    await waitFor(async () => { const x = JSON.parse(await getPopupState()); return x.status === 'offline' && x.queueCount === 1 && x.selectionPending }, 'mất mạng thì phải giữ tin và danh sách chat')
+    await waitFor(() => run(popupSession, `!!${row('Khách chọn')}`), 'chat vừa có tin phải hiện trong danh sách')
     crmDown = false
     await waitFor(() => got('while-down') === 1, 'có mạng lại mà tin không được gửi', 40000)
-    const order = apiBodies.findIndex(b => b.chats?.some(c => c.threadId === 'peer-selected'))
-    assert.ok(order >= 0 && order < apiBodies.findIndex(b => b.messages?.some(m => m.messageId === 'while-down')), 'phải báo lựa chọn trước khi gửi tin')
+    const order = apiBodies.findIndex(b => b.chats?.some(c => c.threadId === 'peer-selected' && c.name === 'Khách chọn'))
+    assert.ok(order >= 0 && order < apiBodies.findIndex(b => b.messages?.some(m => m.messageId === 'while-down')), 'phải báo danh sách chat trước khi gửi tin')
 
-    await toggle('Nhóm được chọn', true, 'group-selected')
-    await emit(521, [{ msgId: 'selected-group-message', uidFrom: 'member-1', idTo: 'group-selected', dName: 'Thành viên', ts: '1765424000100', msgType: 'webchat', content: 'tin nhóm' }], 'groupMsgs')
-    await waitFor(() => accepted.some(m => m.messageId === 'selected-group-message' && m.threadId === 'group-selected' && m.isGroup && m.senderId === 'member-1'), 'không nhận tin nhóm 521 đã chọn')
-    await toggle('Nhóm được chọn', false, 'group-selected')
+    // Tin nhóm: tên nhóm lấy từ danh sách nhóm của Zalo.
+    await emit(521, [groupMsg('selected-group-message', 'group-selected')], 'groupMsgs')
+    await waitFor(() => accepted.some(m => m.messageId === 'selected-group-message' && m.threadId === 'group-selected' && m.isGroup && m.senderId === 'member-1'), 'không nhận tin nhóm 521')
+    assert.ok(putBodies.at(-1).chats.some(c => c.threadId === 'group-selected' && c.isGroup && c.name === 'Nhóm được chọn'), 'tên nhóm phải lấy từ danh sách nhóm')
 
     const doubleSeen = msg('socket-and-page', 'peer-selected')
     await run(zaloSession, `window.pushParsedMessage(${JSON.stringify(doubleSeen)})`)
@@ -225,14 +224,14 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     let releasePut
     holdPut = new Promise(resolve => { releasePut = resolve })
     const putsBefore = putBodies.length
-    await toggle('Nhóm được chọn', true, 'group-selected')
+    await emit(501, [msg('first-of-a', 'peer-a')])
     await waitFor(() => putBodies.length === putsBefore + 1, 'không lưu danh sách chat')
-    await toggle('Nhóm được chọn', false, 'group-selected')
+    await emit(501, [msg('first-of-b', 'peer-b')])
     await delay(800)
     assert.equal(putBodies.length, putsBefore + 1, 'đã gửi danh sách mới khi danh sách cũ còn chờ')
     holdPut = null; releasePut()
-    await waitFor(() => putBodies.length === putsBefore + 2, 'không gửi danh sách mới sau khi danh sách cũ xong')
-    assert.equal(putBodies.at(-1).chats.some(c => c.threadId === 'group-selected'), false, 'danh sách cuối cùng phải là danh sách mới')
+    await waitFor(() => got('first-of-a') === 1 && got('first-of-b') === 1, 'tin của chat mới không về')
+    assert.ok(['peer-a', 'peer-b'].every(id => putBodies.at(-1).chats.some(c => c.threadId === id)), 'danh sách cuối cùng phải có cả hai chat mới')
 
     // Chrome cho phần nền ngủ: tin tới sau đó vẫn phải về, không cần tải lại trang Zalo.
     await sleepWorker()
@@ -246,18 +245,21 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     await waitFor(() => burst.every(m => got(m.msgId) === 1), 'mất tin khi tới dồn dập')
     assert.ok(messageRequests.length - beforeBurst <= 5, 'tin tới cùng lúc phải được gom lô')
 
-    // Tin nhóm hiện trong mọi gói JSON; tin chưa chọn hoặc của chat ẩn không để lại gì.
+    // Một tin làm CRM lỗi mãi không chặn tin khác; mọi chat đều về, trừ chat ẩn.
     failId = 'retry-after-restart'
-    await emit(501, [msg('retry-after-restart', 'peer-selected'), msg('unselected-after', 'peer-unselected'), msg('hidden-after', 'peer-hidden')])
-    await emit(521, [{ msgId: 'unselected-group', uidFrom: 'group-member', idTo: 'group-unselected', dName: 'Thành viên', ts: '1765424000101', msgType: 'webchat', content: 'không chuyển nhóm' }], 'groupMsgs')
-    await waitFor(() => sent('retry-after-restart'), 'không có POST message cho chat chọn')
+    await emit(501, [msg('retry-after-restart', 'peer-selected')])
+    await waitFor(() => sent('retry-after-restart'), 'không có POST message')
     await waitFor(async () => { const x = JSON.parse(await getPopupState()); return x.status === 'offline' && x.queueCount === 1 }, 'không giữ hàng đợi khi CRM trả 500')
-    await emit(501, [msg('behind-a-broken-one', 'peer-selected')])
-    await waitFor(() => got('behind-a-broken-one') === 1, 'một tin làm CRM lỗi mãi đã chặn các tin sau', 60000)
+    await emit(501, [msg('behind-a-broken-one', 'peer-selected'), msg('other-chat', 'peer-unselected'), msg('hidden-after', 'peer-hidden')])
+    await emit(521, [groupMsg('other-group', 'group-unselected')], 'groupMsgs')
+    await waitFor(() => got('behind-a-broken-one') === 1 && got('other-chat') === 1 && got('other-group') === 1, 'một tin làm CRM lỗi mãi đã chặn các tin sau, hoặc chat khác không về', 60000)
     assert.equal(got('retry-after-restart'), 0)
+    assert.equal(sent('hidden-after'), false, 'tin của chat ẩn đã bị gửi')
+    assert.equal(await listed('peer-hidden'), false, 'chat ẩn không được vào danh sách')
+    assert.equal(await run(popupSession, `!!${row('Chat ẩn')}`), false, 'chat ẩn không được hiện')
     for (const body of apiBodies) for (const secret of [secretMarker, pinMarker, ...privateIds]) assert.equal(JSON.stringify(body).includes(secret), false, `request rò rỉ ${secret}`)
     const stored = await run(popupSession, "chrome.storage.local.get(null).then(x=>JSON.stringify(x))")
-    for (const secret of [secretMarker, pinMarker, 'peer-hidden', 'unselected-after']) assert.equal(stored.includes(secret), false, `máy này lưu ${secret}`)
+    for (const secret of [secretMarker, pinMarker, 'peer-hidden', 'hidden-after']) assert.equal(stored.includes(secret), false, `máy này lưu ${secret}`)
     assert.equal((await getPopupState()).includes('fake-device-token'), false, 'giao diện không nhận mã thiết bị')
     assert.ok(zaloRequests.every(path => ['/login', '/friends', '/me', '/groups', '/hidden', '/favicon.ico'].includes(path)), `extension không tự gọi API Zalo: ${JSON.stringify(zaloRequests)}`)
     const report = await run(popupSession, "chrome.runtime.sendMessage({type:'technical-report'}).then(x=>JSON.stringify(x))")
@@ -268,8 +270,8 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     const page1 = JSON.parse(await run(zaloSession, 'JSON.stringify(window.safeState())'))
     assert.ok(page1.wsInstance && page1.workerInstance && page1.wsCount > 0, 'WebSocket/Worker của trang phải hoạt động như cũ')
 
-    // Chat đã chọn bị ẩn từ điện thoại lúc Chrome đóng: tin của nó về trước danh sách chat ẩn mới thì cũng không được gửi.
-    await toggle('Nhóm được chọn', true, 'group-selected')
+    // Chat bị ẩn từ điện thoại lúc Chrome đóng: tin của nó về trước danh sách chat ẩn mới thì cũng không được gửi.
+    assert.equal(await listed('group-selected'), true)
     await closeBrowser()
     failId = ''
     hiddenIds = ['peer-hidden', 'group-selected']
@@ -278,7 +280,7 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     const requestsBefore = messageRequests.length
     popupSession = await launch()
     await waitFor(async () => JSON.parse(await getPopupState() || '{}').status === 'waiting-hidden', 'chưa có danh sách chat ẩn thì phải chờ')
-    await emit(521, [{ msgId: 'hidden-while-closed', uidFrom: 'member-1', idTo: 'group-selected', dName: 'Thành viên', ts: '1765424002000', msgType: 'webchat', content: 'tin nhóm vừa ẩn' }], 'groupMsgs')
+    await emit(521, [groupMsg('hidden-while-closed', 'group-selected', { ts: '1765424002000' })], 'groupMsgs')
     await emit(501, [msg('while-waiting-hidden', 'peer-selected')])
     await delay(1500)
     assert.equal(messageRequests.length, requestsBefore, 'chưa biết chat nào ẩn thì không gửi tin nào')
@@ -293,20 +295,18 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     release(); await waiting
     await waitFor(() => got('while-waiting-hidden') === 1, 'có danh sách chat ẩn rồi thì tin đang chờ phải được gửi', 40000)
     assert.equal(sent('hidden-while-closed'), false, 'tin của chat vừa ẩn đã bị gửi')
-    assert.equal(JSON.parse(await getPopupState()).selectedChats.some(c => c.threadId === 'group-selected'), false, 'chat vừa ẩn phải tự bỏ chọn')
+    assert.equal(await listed('group-selected'), false, 'chat vừa ẩn phải tự ra khỏi danh sách')
+    assert.equal(putBodies.at(-1).chats.some(c => c.threadId === 'group-selected'), false, 'CRM phải biết chat vừa ẩn không còn trong danh sách')
     await waitFor(() => got('retry-after-restart') === 1, 'hàng đợi không phục hồi sau khi mở lại trình duyệt', 100000)
-    // Trang tiện ích vừa mở có thể chưa nạp xong.
-    await waitFor(async () => JSON.parse(await getPopupState() || '{}').selectedChats?.some(c => c.threadId === 'peer-selected'), 'lựa chọn phải còn sau khi mở lại')
+    await waitFor(async () => (JSON.parse(await getPopupState() || '{}').selectedChats || []).some(c => c.threadId === 'peer-selected'), 'danh sách chat phải còn sau khi mở lại')
     await emit(510, [msg('old-510', 'peer-selected')])
     await emit(501, [msg('own-message', 'peer-selected', { uidFrom: '0', idTo: 'peer-selected', dName: 'Tôi' }), msg('recall-event', 'peer-selected', { content: { deleteMsg: 1, globalMsgId: 1234567890123 } })])
     await waitFor(() => got('old-510') === 1 && accepted.some(m => m.messageId === 'own-message' && m.isSelf && m.threadId === 'peer-selected') && accepted.some(m => m.messageId === '1234567890123' && m.type === 'recall'), 'thiếu 510, tin của mình hoặc thu hồi bằng mã gốc')
-    assert.equal(sent('unselected-group'), false)
+    // Chat mới chỉ có tin của mình: tên tạm là mã chat, không lấy tên chủ tài khoản.
+    await emit(501, [msg('own-first', 'peer-new', { uidFrom: '0', idTo: 'peer-new', dName: 'Tôi' })])
+    await waitFor(() => got('own-first') === 1, 'tin đầu tiên do mình gửi trong chat mới không về')
+    assert.ok(putBodies.at(-1).chats.some(c => c.threadId === 'peer-new' && c.name === 'peer-new'), 'tên tạm phải là mã chat')
     assert.equal(await run(popupSession, `!!${row('Tôi')}`), false, 'không lấy tên của chủ tài khoản đặt cho chat')
-
-    await toggle('Khách chọn', false, 'peer-selected')
-    await emit(501, [msg('after-deselect', 'peer-selected')]); await delay(700)
-    assert.equal(sent('after-deselect'), false, 'bỏ chọn phải chặn tin kế tiếp')
-    await toggle('Khách chọn', true, 'peer-selected')
 
     await run(zaloSession, "window.pushProfile('different-uid','Tài khoản khác')")
     await waitFor(async () => JSON.parse(await getPopupState()).status === 'wrong-account', 'không nhận ra tài khoản đã đổi')

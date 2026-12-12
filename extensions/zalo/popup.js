@@ -13,7 +13,7 @@ const ERRORS = {
   'bad-origin': 'Địa chỉ CRM phải bắt đầu bằng https://', 'permission-denied': 'Bạn chưa cho phép tiện ích kết nối tới địa chỉ CRM này.',
   'account-unknown': 'Chưa nhận ra tài khoản Zalo. Hãy tải lại tab Zalo rồi thử lại.', 'pair-invalid': 'Mã ghép nối sai hoặc đã hết hạn. Hãy xin Admin mã mới.',
   'pair-too-many': 'Thử quá nhiều lần. Hãy đợi vài phút.', 'pair-disabled': 'CRM chưa bật tính năng này, hoặc địa chỉ chưa đúng.', network: 'Không tới được CRM. Hãy kiểm tra địa chỉ và mạng.',
-  'chat-unavailable': 'Chat này không còn chọn được.', 'too-many-chats': 'Chỉ chọn được tối đa 500 chat.', 'already-paired': 'Tiện ích đã được ghép nối.',
+  'already-paired': 'Tiện ích đã được ghép nối.',
 }
 const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
 const send = message => chrome.runtime.sendMessage(message)
@@ -22,17 +22,12 @@ const setText = (id, value) => { if ($(id).textContent !== value) $(id).textCont
 const keyOf = chat => `${chat.isGroup ? 'group' : 'direct'}:${chat.threadId}`
 let state = null
 
+// Chưa biết tên thì tên tạm là mã chat: không hiện mã ra giao diện.
+const nameOf = chat => chat.name && chat.name !== chat.threadId ? chat.name : chat.isGroup ? 'Nhóm chưa rõ tên' : 'Chat cá nhân chưa rõ tên'
 const chatRow = chat => {
-  const label = document.createElement('label')
-  label.className = 'chat-row'
-  label.dataset.key = keyOf(chat)
-  const input = document.createElement('input')
-  input.type = 'checkbox'
-  input.addEventListener('change', async () => {
-    const result = await send({ type: 'toggle-chat', threadId: chat.threadId, isGroup: chat.isGroup, selected: input.checked }).catch(() => null)
-    notice(!result?.ok ? explain(result?.code) : result.synced ? '' : 'Đã lưu trên máy này. Chưa báo được cho CRM, tiện ích sẽ tự thử lại.')
-    await refresh()
-  })
+  const row = document.createElement('li')
+  row.className = 'chat-row'
+  row.dataset.key = keyOf(chat)
   const title = document.createElement('span')
   title.className = 'chat-label'
   const name = document.createElement('span')
@@ -40,31 +35,31 @@ const chatRow = chat => {
   kind.className = 'chat-type'
   kind.textContent = chat.isGroup ? 'Nhóm' : 'Cá nhân'
   title.append(name, kind)
-  label.append(input, title)
-  return label
+  row.append(title)
+  return row
 }
-// Giữ nguyên các dòng đang có, để tin mới về không làm mất vị trí cuộn hay ô đang được chọn bằng bàn phím.
+// Giữ nguyên các dòng đang có, để tin mới về không làm mất vị trí cuộn.
 const renderChats = () => {
   const query = $('chat-search').value.trim().toLocaleLowerCase('vi')
-  const chats = state.chats.filter(chat => chat.name.toLocaleLowerCase('vi').includes(query))
-    .sort((a, b) => Number(b.selected) - Number(a.selected) || a.name.localeCompare(b.name, 'vi'))
+  const all = state.chats.filter(chat => chat.selected)
+  const chats = all.filter(chat => nameOf(chat).toLocaleLowerCase('vi').includes(query))
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'vi'))
   const box = $('chat-list')
   const rows = new Map([...box.children].map(row => [row.dataset.key, row]))
-  const focused = document.activeElement?.closest?.('.chat-row')
   const keep = new Set(chats.map(keyOf))
   for (const [key, row] of rows) if (!keep.has(key)) { row.remove(); rows.delete(key) }
   for (const chat of chats) {
     const row = rows.get(keyOf(chat)) || box.appendChild(chatRow(chat))
-    row.querySelector('input').checked = chat.selected
     const name = row.querySelector('.chat-label').firstChild
-    if (name.textContent !== chat.name) name.textContent = chat.name
+    if (name.textContent !== nameOf(chat)) name.textContent = nameOf(chat)
   }
   const order = chats.map(chat => [...box.children].find(row => row.dataset.key === keyOf(chat)))
-  if (!focused && order.some((row, index) => box.children[index] !== row)) box.append(...order)
+  if (order.some((row, index) => box.children[index] !== row)) box.append(...order)
   $('chat-empty').hidden = chats.length > 0
-  setText('chat-empty', query ? 'Không có chat nào khớp.' : 'Chưa có chat để chọn.')
-  const count = state.chats.filter(chat => chat.selected).length
-  setText('chat-summary', count ? `Đang đưa ${count} chat về CRM.` : 'Chưa chọn chat nào, nên chưa có tin nào về CRM.')
+  setText('chat-empty', query ? 'Không có chat nào khớp.' : 'Chưa có chat nào có tin. Tin mới sẽ tự về CRM.')
+  setText('chat-summary', all.length
+    ? `Đang đưa ${all.length} chat về CRM. Chat nào có tin sẽ tự được thêm, trừ chat ẩn.`
+    : 'Mọi chat có tin (trừ chat ẩn) sẽ tự được đưa về CRM.')
 }
 const render = next => {
   state = next

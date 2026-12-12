@@ -19,6 +19,12 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
     public Task<bool> IngestPersonalAsync(ZaloOaIncomingMessage dto, Guid deviceId, CancellationToken ct)
         => IngestCoreAsync(dto, deviceId, ct);
 
+    /// <summary>
+    /// Tiện ích tự thêm chat ngay khi thấy tin đầu tiên, rồi mới báo CRM, nên lúc chọn luôn đến sau tin đó một chút.
+    /// Tin trong khoảng này vẫn là tin mới; tin cũ hơn là lịch sử trang Zalo tải lại.
+    /// </summary>
+    internal static readonly TimeSpan PersonalNewMessageGrace = TimeSpan.FromMinutes(5);
+
     private async Task<bool> IngestCoreAsync(ZaloOaIncomingMessage dto, Guid? personalDeviceId, CancellationToken ct)
     {
         var isRecall = personalDeviceId.HasValue && dto.IsRecall;
@@ -48,8 +54,8 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
 
         var kind = dto.Kind == ZaloOaIncomingMessageKind.GmfGroup
             ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct;
-        // Kênh cá nhân: tin trước lúc chọn chat là lịch sử, chỉ để xem. Tự chia chờ tới tin mới đầu tiên của khách.
-        var countsAsNew = !personalDeviceId.HasValue || (!isRecall && dto.SentAt >= selectedAt);
+        // Kênh cá nhân: tin trước lúc chọn chat (trừ khoảng PersonalNewMessageGrace) là lịch sử, chỉ để xem. Tự chia chờ tới tin mới đầu tiên của khách.
+        var countsAsNew = !personalDeviceId.HasValue || (!isRecall && dto.SentAt >= selectedAt - PersonalNewMessageGrace);
         var conversation = await FindOrCreateZaloConversationAsync(channel.Id, kind,
             Limit(dto.ConversationExternalId, 200)!, ct, autoAssign: !personalDeviceId.HasValue);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"PageConversations\" WHERE \"Id\" = {conversation.Id} FOR UPDATE", ct);

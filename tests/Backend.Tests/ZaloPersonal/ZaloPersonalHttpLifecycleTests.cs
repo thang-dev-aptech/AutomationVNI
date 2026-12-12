@@ -166,7 +166,7 @@ public sealed class ZaloPersonalHttpLifecycleTests
                 {
                     type = "message", messageId = "historical-mid", threadId = "selected-1", isGroup = false,
                     senderId = "customer-uid", senderName = "Customer", isSelf = false,
-                    sentAt = new DateTimeOffset(selectedAt.AddMinutes(-1), TimeSpan.Zero).ToUnixTimeMilliseconds(),
+                    sentAt = new DateTimeOffset(selectedAt.AddMinutes(-6), TimeSpan.Zero).ToUnixTimeMilliseconds(),
                     text = "history", contentKind = "text", attachments = Array.Empty<object>(), quotedMessageId = (string?)null
                 } }
             });
@@ -183,13 +183,27 @@ public sealed class ZaloPersonalHttpLifecycleTests
                 } }
             });
             Assert.Equal(HttpStatusCode.OK, tardyNew.StatusCode);
+            // Tiện ích tự thêm chat khi thấy tin đầu tiên rồi mới báo CRM: tin ngay trước lúc chọn vẫn là tin mới.
+            var justBefore = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
+            {
+                zaloUserId = "pipeline-uid",
+                messages = new[] { new
+                {
+                    type = "message", messageId = "just-before-mid", threadId = "selected-1", isGroup = false,
+                    senderId = "customer-uid", senderName = "Customer", isSelf = false,
+                    sentAt = new DateTimeOffset(selectedAt.AddMinutes(-1), TimeSpan.Zero).ToUnixTimeMilliseconds(),
+                    text = "first live message", contentKind = "text", attachments = Array.Empty<object>(), quotedMessageId = (string?)null
+                } }
+            });
+            Assert.Equal(HttpStatusCode.OK, justBefore.StatusCode);
         }
         using (var db = new AppDbContext(options))
         {
             var historical = await db.PageMessages.AsNoTracking().SingleAsync(x => x.ExternalMessageId == "historical-mid");
             var conversation = await db.PageConversations.AsNoTracking().SingleAsync(x => x.Id == historical.PageConversationId);
             Assert.True(historical.IsRead);
-            Assert.Equal(2, conversation.UnreadCount);
+            Assert.False((await db.PageMessages.AsNoTracking().SingleAsync(x => x.ExternalMessageId == "just-before-mid")).IsRead);
+            Assert.Equal(3, conversation.UnreadCount);
         }
         var selfMessage = await client.PostAsJsonAsync("/api/zalo-personal/messages", new
         {

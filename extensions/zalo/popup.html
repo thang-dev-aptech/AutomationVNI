@@ -35,8 +35,8 @@
       <p id="chat-summary" class="muted"></p>
       <label for="chat-search">Tìm chat</label>
       <input id="chat-search" type="search" autocomplete="off">
-      <p id="chat-empty" class="muted">Chưa có chat để chọn. Mở các chat cần nhận tin trong Zalo.</p>
-      <div id="chat-list" class="chat-list" role="group" aria-labelledby="chats-heading"></div>
+      <p id="chat-empty" class="muted">Chưa có chat nào có tin. Tin mới sẽ tự về CRM.</p>
+      <ul id="chat-list" class="chat-list" aria-labelledby="chats-heading"></ul>
       <p class="muted">Chat cá nhân hiện ở đây sau khi có tin mới. Chat ẩn không hiện và không được chuyển.</p>
     </section>
     <section class="actions" aria-label="Tác vụ tiện ích">
@@ -44,7 +44,7 @@
       <button id="disconnect-button" class="danger" type="button" hidden>Ngắt kết nối</button>
     </section>
     <p id="notice" class="notice" role="status" aria-live="polite"></p>
-    <footer>Không gửi tin vào Zalo. Không chuyển chat chưa chọn.</footer>
+    <footer>Không gửi tin vào Zalo. Không chuyển chat ẩn.</footer>
   </main>
   <script src="popup.js"></script>
 </body>

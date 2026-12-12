@@ -79,7 +79,7 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
     if (paired) {
       showPairing(null)
       // Nêu tên tài khoản: Admin khác có thể vừa ghép một tài khoản khác bằng mã của họ.
-      setNotice(`Đã ghép nối thiết bị mới cho “${paired.displayName}”. Hãy chọn các chat cần đưa về CRM trong tiện ích.`)
+      setNotice(`Đã ghép nối thiết bị mới cho “${paired.displayName}”. Mọi chat có tin, trừ chat ẩn, sẽ tự về CRM.`)
     } else if (Date.now() + waiting.clockOffset >= new Date(waiting.expiresAt).getTime()) {
       showPairing(null)
       setNotice('Mã ghép nối đã hết hạn. Hãy tạo mã mới.')
@@ -148,7 +148,7 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
       <header className="crm-account-settings-header">
         <div>
           <h3>Zalo cá nhân</h3>
-          <p>Nhận tin từ tài khoản Zalo của trung tâm qua tiện ích Chrome. Chỉ những chat đã chọn mới được đưa về CRM.</p>
+          <p>Nhận tin từ tài khoản Zalo của trung tâm qua tiện ích Chrome. Mọi chat có tin sẽ tự được đưa về CRM, trừ chat ẩn trong Zalo.</p>
         </div>
         <div className="crm-account-actions">
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void refresh()}>Tải lại</Button>
@@ -214,7 +214,7 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
         >
           <p>{confirm.kind === 'device'
             ? 'Thiết bị này sẽ ngừng gửi tin về CRM ngay. Muốn dùng lại phải ghép nối bằng mã mới.'
-            : 'Mọi thiết bị của tài khoản sẽ ngừng gửi tin và danh sách chat đã chọn bị xoá. Tin đã nhận vẫn còn trong CRM.'}</p>
+            : 'Mọi thiết bị của tài khoản sẽ ngừng gửi tin và danh sách chat đang đưa về CRM bị xoá. Tin đã nhận vẫn còn trong CRM.'}</p>
         </ConfirmDialog>
       )}
     </section>

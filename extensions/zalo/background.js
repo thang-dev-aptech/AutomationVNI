@@ -208,7 +208,7 @@ const acceptResponse = async (used, status) => {
   return ok
 }
 
-// ── Chọn chat ───────────────────────────────────────────────────────────────
+// ── Danh sách chat đưa về CRM ───────────────────────────────────────────────────────────────
 /** Đổi danh sách tại máy này, có hiệu lực ngay trước khi gọi mạng. Gọi trong `locked`. */
 const applySelection = async (chats, patch = {}) => {
   const keys = new Set(chats.map(C.chatKey))
@@ -236,27 +236,6 @@ const pushSelection = () => {
   pushChain = run.catch(() => false)
   return run
 }
-const toggleChat = async (threadId, isGroup, selected) => {
-  const changed = await locked(async () => {
-    const state = await load()
-    const hidden = await loadHidden(state.pairedUid)
-    if (!state.deviceToken) return 'not-paired'
-    const key = C.chatKey({ threadId, isGroup })
-    const rest = (state.selectedChats || []).filter(chat => C.chatKey(chat) !== key)
-    if (!selected) { await applySelection(rest); return '' }
-    const chat = (state.chatDirectory || []).find(row => C.chatKey(row) === key)
-    if (!chat || hidden.has(threadId)) return 'chat-unavailable'
-    if (rest.length >= MAX_CHATS) return 'too-many-chats'
-    await applySelection([...rest, { threadId, isGroup, name: chat.name }])
-    return ''
-  })
-  announce()
-  if (changed) return { ok: false, code: changed }
-  const synced = await pushSelection()
-  announce()
-  return { ok: true, synced }
-}
-
 // ── Dữ liệu từ trang Zalo ───────────────────────────────────────────────────
 const learnNames = (state, rows) => {
   const directory = new Map((state.chatDirectory || []).map(chat => [C.chatKey(chat), chat]))
@@ -289,10 +268,14 @@ const onMessages = async (uid, data) => {
     const names = messages.filter(m => !hidden.has(m.threadId)).flatMap(m => m.isGroup
       ? [{ threadId: m.threadId, isGroup: true, weak: true, name: `${UNNAMED_GROUP}${m.senderName ? ` (có ${m.senderName})` : ''}`.slice(0, 200) }]
       : m.isSelf || !m.senderName?.trim() ? [] : [{ threadId: m.threadId, isGroup: false, name: m.senderName.trim().slice(0, 200) }])
-    await save({ ...patch, ...learnNames(state, names) })
-    if (!state.deviceToken) return 0
-    // Lọc trước khi ghi đĩa: tin của chat chưa chọn không để lại gì, kể cả mã tin.
-    const chosen = C.filterSelected(messages, new Set((state.selectedChats || []).map(C.chatKey)), hidden)
+    const learned = learnNames(state, names)
+    if (!state.deviceToken) { await save({ ...patch, ...learned }); return 0 }
+    // Lấy mọi chat: chat có tin (trừ chat ẩn) tự vào danh sách đưa về CRM.
+    const next = { ...state, ...learned }
+    const { chats, changed } = C.includeChats(next.selectedChats || [], next.chatDirectory || [], messages.filter(m => !hidden.has(m.threadId)), MAX_CHATS, UNNAMED_GROUP)
+    if (changed) await applySelection(chats, { ...patch, ...learned })
+    else await save({ ...patch, ...learned, selectedChats: chats })
+    const chosen = C.filterSelected(messages, new Set(chats.map(C.chatKey)), hidden)
     if (!chosen.length) return 0
     const { count } = await transact((queue, seen, out) => {
       out.count = 0
@@ -541,7 +524,6 @@ const handleOwnPage = async message => {
   switch (message?.type) {
     case 'get-state': return publicState()
     case 'pair': return pair(message)
-    case 'toggle-chat': return toggleChat(String(message.threadId), !!message.isGroup, !!message.selected)
     case 'disconnect': await disconnect(); return { ok: true }
     case 'technical-report': return technicalReport()
     default: return undefined
@@ -549,7 +531,7 @@ const handleOwnPage = async message => {
 }
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const ownPage = sender.url?.startsWith(chrome.runtime.getURL(''))
-  // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối, chọn chat và báo cáo chỉ nhận từ trang của tiện ích.
+  // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối và báo cáo chỉ nhận từ trang của tiện ích.
   const work = message?.type === 'page-event' && sender.tab
     ? onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id).then(() => ({ ok: true }))
     : ownPage ? handleOwnPage(message) : Promise.resolve(undefined)

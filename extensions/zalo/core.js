@@ -130,6 +130,26 @@
   }
   const chatKey = chat => `${chat?.isGroup ? 'group' : 'direct'}:${String(chat?.threadId ?? '')}`
   const filterSelected = (rows, selected, hidden) => rows.filter(row => row?.threadId && !hidden.has(row.threadId) && selected.has(chatKey(row)))
+  /**
+   * Lấy mọi chat: thêm chat vừa có tin vào cuối danh sách (chat có tin gần nhất nằm cuối), quá `max` thì bỏ chat lâu không có tin nhất.
+   * Chưa biết tên thì tạm dùng mã chat: CRM coi tên trùng mã là chưa có tên và điền sau. Tên tạm của nhóm (bắt đầu bằng `unnamed`) không gửi lên.
+   */
+  const includeChats = (selected, directory, rows, max, unnamed) => {
+    const names = new Map(directory.map(chat => [chatKey(chat), chat.name]))
+    const old = new Map(selected.map(chat => [chatKey(chat), chat]))
+    const byKey = new Map(old)
+    for (const row of rows) {
+      const key = chatKey(row)
+      const known = byKey.get(key)?.name
+      const seen = names.get(key)
+      const name = known && known !== row.threadId ? known : seen && !seen.startsWith(unnamed) ? seen : row.threadId
+      byKey.delete(key)
+      byKey.set(key, { threadId: row.threadId, isGroup: !!row.isGroup, name })
+    }
+    const chats = [...byKey.values()].slice(-max)
+    const changed = chats.length !== old.size || chats.some(chat => old.get(chatKey(chat))?.name !== chat.name)
+    return { chats, changed }
+  }
   const utf8Size = value => new TextEncoder().encode(JSON.stringify(value)).byteLength
   const makeBatches = (rows, maxCount = 50, maxBytes = 400 * 1024) => {
     const sorted = [...rows].sort((a, b) => a.sentAt - b.sentAt || a.messageId.localeCompare(b.messageId))
@@ -146,7 +166,7 @@
   // Mã 4xx lạ (ví dụ 404 khi máy chủ tắt tính năng) là lỗi phía máy chủ: giữ tin lại, không bỏ.
   const classifyHttp = status => status >= 200 && status < 300 ? 'success' : status === 401 ? 'reauth' : status === 403 ? 'wrong-account' : status === 400 || status === 413 ? 'split' : 'retry'
   const retryDelay = (attempt, retryAfter = 0) => Math.min(300000, Math.max(Math.max(1000, Number(retryAfter) || 0), 1000 * (2 ** Math.min(8, Math.max(0, attempt)))))
-  const api = { SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
+  const api = { SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()
