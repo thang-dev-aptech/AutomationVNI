@@ -436,9 +436,9 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
     let heldLost = 0
     await locked(async () => {
       const { hiddenIds = {}, hiddenTabs = {} } = await chrome.storage.session.get(['hiddenIds', 'hiddenTabs'])
-      // Còn tab khác cùng tài khoản đang mở (đã báo, hoặc đang chờ sau một lần báo dở): không biết danh sách nào mới hơn
-      // nên coi mọi chat trong cả hai là ẩn.
-      const alsoReported = [...tabs].some(([id, owner]) => id !== tabId && (hiddenTabs[id] === uid || owner === uid))
+      // Còn tab Zalo khác có thể của tài khoản này (cùng UID, đã báo cho UID này, hoặc đang tải lại nên chưa rõ UID):
+      // không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn. Chỉ khi đây là tab duy nhất mới thay hẳn.
+      const alsoReported = [...tabs].some(([id, owner]) => id !== tabId && (hiddenTabs[id] === uid || owner === uid || !owner))
       const ids = alsoReported ? [...new Set([...received, ...(hiddenIds[uid] || [])])] : received
       // Một lần ghi: danh sách chat ẩn mới và tab về trạng thái chờ. Phần nền dừng ở đâu sau đó thì tin của tab này
       // vẫn bị giữ, còn chỗ dọn dở được `sweepHidden` làm lại khi phần nền thức dậy.
