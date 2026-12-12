@@ -215,7 +215,7 @@ const applySelection = async (chats, patch = {}) => {
   await save({ ...patch, selectedChats: chats, selectionPending: true, selectionRevision: ((await load()).selectionRevision || 0) + 1 })
   await removeRows((await queueRows()).filter(row => !keys.has(C.chatKey(row))))
 }
-const pushSelection = async () => {
+const pushSelectionOnce = async () => {
   // Đọc cùng một lượt khoá với lúc danh sách chat ẩn được cập nhật: tên chat cũng là dữ liệu, không được gửi tên chat vừa ẩn.
   const [state, ready, hidden] = await locked(async () => { const now = await load(); return [now, await hiddenKnown(now), await loadHidden(now.pairedUid)] })
   if (!state.deviceToken || !state.selectionPending) return true
@@ -228,6 +228,13 @@ const pushSelection = async () => {
     if (sameLink(now, state) && now.selectionRevision === state.selectionRevision) await save({ selectionPending: false })
   })
   return true
+}
+// Mỗi lần chỉ một lượt lưu danh sách chat: CRM thay cả danh sách, nên lượt cũ về sau sẽ chọn lại chat vừa bỏ.
+let pushChain = Promise.resolve(true)
+const pushSelection = () => {
+  const run = pushChain.then(pushSelectionOnce, pushSelectionOnce)
+  pushChain = run.catch(() => false)
+  return run
 }
 const toggleChat = async (threadId, isGroup, selected) => {
   const changed = await locked(async () => {
@@ -392,6 +399,14 @@ const sendQueue = async () => {
     const isolate = (state.failures || 0) >= 3
     const [batch] = C.makeBatches(due, isolate ? 1 : limit, MAX_REQUEST)
     if (!batch) { await finishRows(due); await addDropped(due.length); continue } // một tin quá lớn so với giới hạn của CRM
+    // Xét lại ngay trước khi gửi: chat có thể vừa bị bỏ chọn hoặc vừa thành chat ẩn trong lúc chuẩn bị lô.
+    const stillAllowed = await locked(async () => {
+      const now = await load()
+      if (!sameLink(now, state) || !await hiddenKnown(now)) return null
+      return C.filterSelected(batch, new Set((now.selectedChats || []).map(C.chatKey)), await loadHidden(now.pairedUid)).length === batch.length
+    })
+    if (stillAllowed === null) return
+    if (!stillAllowed) continue
     const messages = batch.map(C.pickMessage)
     const { status, data, retryAfter } = await callCrm(state, 'POST', 'messages', { zaloUserId: state.pairedUid, messages })
     if (!await acceptResponse(state, status)) return

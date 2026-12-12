@@ -52,7 +52,7 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
       let body = null; try { if (raw) body = JSON.parse(raw) } catch {}
       if (req.url === '/api/zalo-personal/pair' && req.method === 'POST') { apiBodies.push(body); return apiResponse(res, 200, { deviceToken: 'fake-device-token', channelId: 'channel-id' }) }
       if (req.url === '/api/zalo-personal/chats' && req.method === 'GET') return apiResponse(res, 200, [])
-      if (req.url === '/api/zalo-personal/chats' && req.method === 'PUT') { apiBodies.push(body); return apiResponse(res, 200, { count: body?.chats?.length || 0 }) }
+      if (req.url === '/api/zalo-personal/chats' && req.method === 'PUT') { apiBodies.push(body); putBodies.push(body); if (holdPut) return holdPut.then(() => apiResponse(res, 200, { count: body?.chats?.length || 0 })); return apiResponse(res, 200, { count: body?.chats?.length || 0 }) }
       if (req.url === '/api/zalo-personal/heartbeat' && req.method === 'POST') { apiBodies.push(body); return apiResponse(res, 200, { active: true }) }
       if (req.url === '/api/zalo-personal/messages' && req.method === 'POST') {
         apiBodies.push(body); messageRequests.push(body)
@@ -75,6 +75,8 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     window.safeState=()=>({wsCount,workerCount,wsInstance:ws instanceof WebSocket,workerInstance:w instanceof Worker,postCount});
   </script>`
   let hiddenIds = ['peer-hidden']
+  let holdPut = null
+  const putBodies = []
   let loginUid = 'my-work-uid'
   let holdHidden = null // đặt một promise để giả Zalo trả danh sách chat ẩn chậm
   const zalo = http.createServer(async (req, res) => {
@@ -218,6 +220,19 @@ test('Chromium giả: chỉ chat đã chọn, hàng đợi bền, 510/self/recal
     await waitFor(() => got('socket-and-page') === 1, 'tin không về')
     await delay(700)
     assert.equal(messageRequests.filter(r => r.messages?.some(m => m.messageId === 'socket-and-page')).length, 1, 'một tin thấy hai lần chỉ gửi một lần')
+
+    // Lưu danh sách chat lần trước còn chờ CRM thì lần sau phải đợi, để CRM không nhận hai danh sách sai thứ tự.
+    let releasePut
+    holdPut = new Promise(resolve => { releasePut = resolve })
+    const putsBefore = putBodies.length
+    await toggle('Nhóm được chọn', true, 'group-selected')
+    await waitFor(() => putBodies.length === putsBefore + 1, 'không lưu danh sách chat')
+    await toggle('Nhóm được chọn', false, 'group-selected')
+    await delay(800)
+    assert.equal(putBodies.length, putsBefore + 1, 'đã gửi danh sách mới khi danh sách cũ còn chờ')
+    holdPut = null; releasePut()
+    await waitFor(() => putBodies.length === putsBefore + 2, 'không gửi danh sách mới sau khi danh sách cũ xong')
+    assert.equal(putBodies.at(-1).chats.some(c => c.threadId === 'group-selected'), false, 'danh sách cuối cùng phải là danh sách mới')
 
     // Chrome cho phần nền ngủ: tin tới sau đó vẫn phải về, không cần tải lại trang Zalo.
     await sleepWorker()

@@ -24,7 +24,7 @@ describe('cài đặt Zalo cá nhân', () => {
   beforeEach(() => {
     localStorage.clear()
     accounts = [account([device('d1', { lastSeenAt: '2026-12-11T09:59:00Z' }), device('d2', { lastSeenAt: '2026-12-11T09:57:30Z' }),
-      device('d3'), device('d4', { revokedAt: '2026-12-10T02:00:00Z' })])]
+      device('d3'), device('d5', { createdAt: '2026-12-11T09:59:30Z' }), device('d4', { revokedAt: '2026-12-10T02:00:00Z' })])]
     calls = []
     crmApi.defaults.adapter = (config) => {
       calls.push(`${config.method} ${config.url}`)
@@ -63,7 +63,10 @@ describe('cài đặt Zalo cá nhân', () => {
     expect(screen.getByTestId('zalo-device-d1')).toHaveTextContent('Đang kết nối')
     expect(screen.getByTestId('zalo-device-d2')).toHaveTextContent('Mất kết nối')
     expect(screen.getByTestId('zalo-device-d2')).toHaveTextContent('16:57')
-    expect(screen.getByTestId('zalo-device-d3')).toHaveTextContent('Chưa có tín hiệu')
+    expect(screen.getByTestId('zalo-device-d3')).toHaveTextContent('Chưa kết nối')
+    expect(screen.getByTestId('zalo-device-d3')).toHaveTextContent('chưa nhận tín hiệu nào')
+    expect(screen.getByTestId('zalo-device-d5')).toHaveTextContent('Chưa có tín hiệu')
+    expect(screen.getByTestId('zalo-device-d5')).not.toHaveTextContent('Chưa kết nối')
     expect(screen.getByText('Thiết bị đã thu hồi (1)')).toBeInTheDocument()
     expect(within(screen.getByTestId('zalo-device-d4')).queryByRole('button')).toBeNull()
   })

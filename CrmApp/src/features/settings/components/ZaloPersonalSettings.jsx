@@ -13,17 +13,20 @@ const deviceIds = (accounts) => accounts.flatMap((account) => account.devices.ma
 
 function DeviceRow({ device, now, busy, onRevoke }) {
   const online = device.lastSeenAt && now - new Date(device.lastSeenAt).getTime() <= OFFLINE_AFTER_MS
+  // Ghép xong mà quá 2 phút vẫn chưa có tín hiệu nào cũng là chưa kết nối được.
+  const neverConnected = !device.lastSeenAt && now - new Date(device.createdAt).getTime() > OFFLINE_AFTER_MS
   return (
     <li className="crm-account-row" data-testid={`zalo-device-${device.id}`}>
       <div className="crm-account-person">
         <strong>{device.name}</strong>
         {device.revokedAt ? <small>Thu hồi lúc {formatVietnamDateTime(device.revokedAt)}</small>
-          : !device.lastSeenAt ? <small>Chưa có tín hiệu</small>
+          : !device.lastSeenAt ? <small>{neverConnected ? `Ghép lúc ${formatVietnamDateTime(device.createdAt)}, chưa nhận tín hiệu nào` : 'Chưa có tín hiệu'}</small>
           : <small>{online ? 'Tín hiệu gần nhất' : 'Nhận lần cuối'}: {formatVietnamDateTime(device.lastSeenAt)}</small>}
       </div>
       {!device.revokedAt && (
         <div className="crm-account-actions">
           {device.lastSeenAt && <Badge variant={online ? 'success' : 'danger'}>{online ? 'Đang kết nối' : 'Mất kết nối'}</Badge>}
+          {neverConnected && <Badge variant="danger">Chưa kết nối</Badge>}
           <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={`Thu hồi ${device.name}`} onClick={onRevoke}>Thu hồi</Button>
         </div>
       )}
