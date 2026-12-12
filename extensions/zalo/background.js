@@ -239,7 +239,9 @@ const pushSelectionOnce = async () => {
     const settled = await locked(async () => {
       const now = await load()
       if (!sameLink(now, state)) return true
-      const serverChats = chats.map(C.chatKey)
+      // Chat vừa ẩn trong lúc lưu: không ghi lại mã của nó.
+      const hiddenNow = await loadHidden(now.pairedUid)
+      const serverChats = chats.filter(chat => !hiddenNow.has(chat.threadId)).map(C.chatKey)
       if (now.selectionRevision === state.selectionRevision) { await save({ serverChats, selectionPending: false }); return true }
       await save({ serverChats })
       return false
@@ -420,15 +422,18 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
       // Có tab khác cùng tài khoản đã báo: không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn.
       const alsoReported = [...tabs.keys()].some(id => id !== tabId && hiddenTabs[id] === uid)
       const ids = alsoReported ? [...new Set([...received, ...(hiddenIds[uid] || [])])] : received
+      // Dọn dữ liệu trên đĩa trước mọi lần ghi khác, để một lần ghi lỗi không bỏ lại tên hay mã chat vừa ẩn.
+      const [state, hidden] = [await load(), new Set(ids)]
+      if (!(state.deviceToken && uid !== state.pairedUid)) { // danh sách của tài khoản khác thì không đụng dữ liệu
+        const selected = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
+        const chatDirectory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId))
+        const serverChats = (state.serverChats || []).filter(key => !hidden.has(key.slice(key.indexOf(':') + 1)))
+        if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory, serverChats })
+        else await save({ chatDirectory, serverChats })
+      }
       await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids } })
       await setHiddenTab(tabId, uid)
-      ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid))
-      const [state, hidden] = [await load(), new Set(ids)]
-      if (state.deviceToken && uid !== state.pairedUid) return // danh sách của tài khoản khác
-      const selected = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
-      const chatDirectory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId))
-      if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory })
-      else await save({ chatDirectory })
+      ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid).catch(() => ({ events: [], lost: 0 })))
     })
     if (heldLost) await locked(() => addLost(heldLost))
     for (const event of held) await onPageEvent(uid, event, tabId, true)
