@@ -270,9 +270,10 @@ const learnNames = (state, rows) => {
   }
   return { chatDirectory: [...directory.values()].slice(-MAX_DIRECTORY), ...(renamed ? { selectedChats: selected, selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1 } : {}) }
 }
-const onMessages = async (uid, data) => {
+const onMessages = async (uid, data, tabId) => {
   const messages = (Array.isArray(data.messages) ? data.messages : []).map(C.pickMessage).filter(Boolean)
   const added = await locked(async () => {
+    if (!await gate(tabId, uid, data)) return 0
     const [state, hidden] = [await load(), await loadHidden(uid)]
     const counts = {}
     for (const m of messages) {
@@ -325,13 +326,15 @@ const MAX_HELD = 300
 const MAX_HELD_CHARS = 3 * 1024 * 1024
 const hiddenReady = async (tabId, uid) => ((await chrome.storage.session.get('hiddenTabs')).hiddenTabs || {})[tabId] === uid
 const countOf = event => Array.isArray(event?.messages) ? event.messages.length : 0
+const addLost = async count => { if (count > 0) await save({ dropped: ((await load()).dropped || 0) + count }) }
 const holdEvent = async (tabId, uid, data) => {
   const { held = {} } = await chrome.storage.session.get('held')
-  const mine = held[tabId]?.uid === uid ? held[tabId].events : []
-  const events = [...mine, data]
+  const previous = held[tabId]
+  // Tab đổi tài khoản: lô của tài khoản cũ không bao giờ được phát lại.
+  let lost = previous && previous.uid !== uid ? previous.events.reduce((sum, event) => sum + countOf(event), 0) : 0
+  const events = [...(previous?.uid === uid ? previous.events : []), data]
   const others = Object.entries(held).filter(([id]) => id !== String(tabId)).reduce((sum, [, x]) => sum + JSON.stringify(x).length, 0)
   let size = events.reduce((sum, event) => sum + JSON.stringify(event).length, 0)
-  let lost = 0
   // Bỏ sự kiện cũ nhất khi quá số lượng hoặc dung lượng; số tin bị bỏ được đếm.
   while (events.length && (events.length > MAX_HELD || others + size > MAX_HELD_CHARS)) {
     const old = events.shift()
@@ -339,12 +342,9 @@ const holdEvent = async (tabId, uid, data) => {
     lost += countOf(old)
   }
   held[tabId] = { uid, events }
-  try { await chrome.storage.session.set({ held }) } catch {
-    lost += events.reduce((sum, event) => sum + countOf(event), 0)
-    delete held[tabId]
-    await chrome.storage.session.set({ held }).catch(() => {})
-  }
-  if (lost) await save({ dropped: ((await load()).dropped || 0) + lost })
+  // Ghi lỗi thì bộ đệm cũ vẫn nguyên: chỉ sự kiện mới bị mất.
+  try { await chrome.storage.session.set({ held }) } catch { lost = countOf(data) }
+  await addLost(lost)
 }
 const takeHeld = async (tabId, uid) => {
   const { held = {} } = await chrome.storage.session.get('held')
@@ -353,19 +353,32 @@ const takeHeld = async (tabId, uid) => {
   await chrome.storage.session.set({ held })
   return mine
 }
+/** Tab đóng trước khi báo danh sách chat ẩn: tin đang giữ bị bỏ (Zalo Web mở lại sẽ tải lại) và được đếm. */
 const dropHeld = async tabId => {
   const { held = {} } = await chrome.storage.session.get('held')
-  if (held[tabId]) { delete held[tabId]; await chrome.storage.session.set({ held }) }
+  if (!held[tabId]) return
+  const lost = held[tabId].events.reduce((sum, event) => sum + countOf(event), 0)
+  delete held[tabId]
+  await chrome.storage.session.set({ held })
+  await addLost(lost)
 }
-/** `replay`: sự kiện giữ lại được phát lại sau khi tab đã báo danh sách chat ẩn; tab có thể đã đóng nên không ghi lại tab. */
+/**
+ * Gọi trong `locked`, ngay trước khi ghi gì từ sự kiện của tab: tab chưa báo danh sách chat ẩn mới (vừa mở hoặc vừa tải lại)
+ * thì giữ sự kiện trong bộ nhớ phiên; tab đã đóng thì bỏ và đếm. Trả về true khi được xử lý tiếp.
+ */
+const gate = async (tabId, uid, data) => {
+  if (tabId === undefined || await hiddenReady(tabId, uid)) return true
+  if (tabs.has(tabId)) await holdEvent(tabId, uid, data)
+  else await addLost(countOf(data))
+  return false
+}
+/** `replay`: sự kiện giữ lại được phát lại; tab có thể đã đóng nên không ghi lại tab. `gate` vẫn xét lại từng sự kiện. */
 const onPageEvent = async (uid, data, tabId, replay = false) => {
   if (!data || typeof data !== 'object') return
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   if (tabId !== undefined && uid && !replay) { await ensureTabs(); tabs.set(tabId, uid) }
   if (data.kind === 'page-start' && tabId !== undefined) { await ensureTabs(); tabs.set(tabId, ''); await locked(() => setHiddenTab(tabId, '')) }
-  if (!replay && (data.kind === 'messages' || data.kind === 'groups') && uid && tabId !== undefined
-    && await locked(async () => !await hiddenReady(tabId, uid) && (await holdEvent(tabId, uid, data), true))) return announce()
-  if (data.kind === 'messages' && uid) await onMessages(uid, data)
+  if (data.kind === 'messages' && uid) await onMessages(uid, data, tabId)
   if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
   if (data.kind === 'decode-error') {
     await countStats({ [`loi-giai-ma_${Number(data.command) || 0}_${text(data.error, 40).replace(/[^a-z0-9-]/gi, '') || 'loi'}`]: 1 })
@@ -386,8 +399,9 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
   }
   if (data.kind === 'groups' && Array.isArray(data.groups)) {
     await locked(async () => {
+      if (!uid || !await gate(tabId, uid, data)) return
       const [state, hidden] = [await load(), await loadHidden(uid)]
-      if (state.deviceToken && uid && uid !== state.pairedUid) return
+      if (state.deviceToken && uid !== state.pairedUid) return
       await save(learnNames(state, data.groups.filter(g => text(g?.id, 200) && text(g?.name, 200) && !hidden.has(g.id))
         .map(g => ({ threadId: g.id, isGroup: true, name: g.name }))))
     })
