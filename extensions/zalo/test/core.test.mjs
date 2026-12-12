@@ -170,3 +170,12 @@ test('mã hoá lệnh xin tin cũ giống zca-js', () => {
   assert.equal(core.encodeOldRequest(510, 123, 'x'), null)
   assert.equal(core.encodeOldRequest(510, '1'.repeat(31), 'x'), null)
 })
+
+test('chỉ nhận lý do và mã lỗi hợp lệ từ trang', () => {
+  for (const reason of ['da-gui', 'khong-co-socket', 'qua-som', 'sai-lenh', 'khong-co-hook']) assert.equal(core.probeReason(reason), reason)
+  for (const reason of ['loi-gi-do', '', undefined, null, 5, { x: 1 }, 'SECRET-KEY']) assert.equal(core.probeReason(reason), 'khac')
+  assert.equal(core.errorCodeOf({ error_code: 0, data: 'x' }, { error_code: -69 }), -69)
+  assert.equal(core.errorCodeOf({}, { error_code: 0, data: { error_code: 12 } }), 12)
+  assert.equal(core.errorCodeOf({}, { data: { msgs: [] } }), 0)
+  for (const bad of ['-69', 1.5, NaN, Infinity, null, {}, 2 ** 60]) assert.equal(core.errorCodeOf({ error_code: bad }), 0)
+})

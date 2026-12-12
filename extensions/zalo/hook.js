@@ -55,8 +55,10 @@
         if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); quiet(() => { if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel }); return }
         if (!core.SOCKET_COMMANDS.has(frame.cmd) || typeof frame.body?.data !== 'string') return
         try {
-          const messages = core.eventsFromSocket(frame.cmd, await core.decodeBody(frame.body, keys.get(channel)), ownUid())
-          emit({ kind: 'packet', command: frame.cmd })
+          const payload = await core.decodeBody(frame.body, keys.get(channel))
+          const messages = core.eventsFromSocket(frame.cmd, payload, ownUid())
+          const errorCode = core.errorCodeOf(frame.body, payload) // chỉ số nguyên: phần nền dừng lượt thử khi Zalo báo lỗi
+          emit({ kind: 'packet', command: frame.cmd, ...(errorCode ? { errorCode } : {}) })
           emitMessages(messages, 'socket', frame.cmd)
         } catch (error) {
           emit({ kind: 'decode-error', command: frame.cmd, error: String(error?.message || error?.name || 'decode').slice(0, 40) })
@@ -80,9 +82,8 @@
       if (core.toBytes(value) || value instanceof Blob) enqueue(value, worker, 'socket')
       else if (value && typeof value === 'object') emitMessages(readObject(value), 'page')
     })
-    // Lệnh xin tin cũ từ phần nền (qua cầu nối). Gửi trên đúng socket đã nhận khoá phiên; tự chặn nếu hai lần gửi cách nhau dưới 30 giây.
-    // __crmTestGapMs chỉ dùng cho test (rút khoảng cách chặn); trang thật không đặt biến này.
-    let lastSentAt = 0
+    // Lệnh xin tin cũ từ phần nền (qua cầu nối). Gửi trên đúng socket đã nhận khoá phiên; tự chặn (cố định 30000 ms) nếu hai lần gửi trên cùng một socket cách nhau dưới 30 giây.
+    const lastSentAt = new WeakMap() // theo từng socket
     let reqCount = 0
     document.addEventListener('crm-zalo-command', event => quiet(() => {
       let command
@@ -93,9 +94,8 @@
         const bytes = core.encodeOldRequest(command.cmd, command.lastId ?? null, `crm_${++reqCount}`)
         if (!bytes) return result('sai-lenh')
         if (!keySocket || keySocket.readyState !== 1) return result('khong-co-socket')
-        const gap = Number.isFinite(globalThis.__crmTestGapMs) ? globalThis.__crmTestGapMs : 30000
-        if (lastSentAt && Date.now() - lastSentAt < gap) return result('qua-som')
-        lastSentAt = Date.now()
+        if (Date.now() - (lastSentAt.get(keySocket) || 0) < 30000) return result('qua-som')
+        lastSentAt.set(keySocket, Date.now())
         keySocket.send(bytes)
         result('da-gui')
       } catch { result('khong-co-socket') }

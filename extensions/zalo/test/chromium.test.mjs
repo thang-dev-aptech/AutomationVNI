@@ -21,7 +21,7 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
   const sockets = new Set()
   let socketMessagesFromPage = 0
   const clientFrames = [] // khung nhị phân trang gửi lên máy chủ Zalo giả: { cmd, body, at }
-  let answerProbe = true
+  let answerMode = 'ok' // 'ok' | 'silent' | 'error' (Zalo trả error_code -69)
   let nextStatus = 200
   let failId = ''
   let refuseOnce = ''
@@ -113,8 +113,8 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
       const cmd = payload[1] | payload[2] << 8
       const frame = { cmd, body: JSON.parse(payload.subarray(4).toString()), at: Date.now() }
       clientFrames.push(frame)
-      if (!answerProbe || ![510, 511].includes(cmd) || socket.destroyed) return
-      const reply = cmd === 510
+      if (answerMode === 'silent' || ![510, 511].includes(cmd) || socket.destroyed) return
+      const reply = answerMode === 'error' ? { error_code: -69, data: null } : cmd === 510
         ? { data: { msgs: [{ msgId: 'old-probe-510', uidFrom: 'peer-b', idTo: 'my-work-uid', dName: 'Khách B', ts: '1765424000200', msgType: 'webchat', content: 'text-old-probe-510' }] } }
         : { data: { groupMsgs: [{ msgId: 'old-probe-511', uidFrom: 'member-1', idTo: 'group-b', dName: 'Thành viên', ts: '1765424000201', msgType: 'webchat', content: 'group-old-probe-511' }],
           msgs: [{ msgId: 'old-probe-hidden', uidFrom: 'peer-hidden', idTo: 'my-work-uid', dName: 'Chat ẩn', ts: '1765424000202', msgType: 'webchat', content: 'text-old-probe-hidden' }] } }
@@ -340,18 +340,27 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
     const swInfo = (await call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
     assert.ok(swInfo, 'không thấy service worker của tiện ích')
     const swSession = (await call('Target.attachToTarget', { targetId: swInfo.targetId, flatten: true })).result.sessionId
-    await run(swSession, 'globalThis.__testPaceScale = 0.01') // chỉ test: rút 30 giây, 60 giây xuống 1%
-    for (const info of (await call('Target.getTargets')).result.targetInfos.filter(x => x.type === 'page' && x.url.startsWith(`http://127.0.0.1:${zaloPort}/`))) {
-      const session = (await call('Target.attachToTarget', { targetId: info.targetId, flatten: true })).result.sessionId
-      await run(session, 'window.__crmTestGapMs = 100') // chỉ test: khoảng chặn 30 giây của hook
-    }
+    await run(swSession, 'globalThis.__testPaceScale = 0.01') // chỉ test: rút độ ngẫu nhiên và 60 giây chờ trả lời xuống 1%; khoảng cách 30 giây giữa hai lệnh vẫn thật
+    const storeGet = async key => JSON.parse(await run(popupSession, `chrome.storage.local.get(${JSON.stringify(key)}).then(x=>JSON.stringify(x[${JSON.stringify(key)}]??null))`))
     const probeStart = () => run(popupSession, "Promise.all([chrome.runtime.sendMessage({type:'history-probe'}),chrome.runtime.sendMessage({type:'history-probe'})]).then(x=>JSON.stringify(x))")
+    const probeStartOne = async () => JSON.parse(await run(popupSession, "chrome.runtime.sendMessage({type:'history-probe'}).then(x=>JSON.stringify(x))"))
+    // Mỗi lượt sau lượt đầu: mở socket mới trong mọi tab Zalo (hook chặn 30 giây theo từng socket) và xoá nhật ký gọi, để khỏi chờ 30 giây thật.
+    const freshRun = async mode => {
+      for (const info of (await call('Target.getTargets')).result.targetInfos.filter(x => x.type === 'page' && x.url.startsWith(`http://127.0.0.1:${zaloPort}/`))) {
+        const session = (await call('Target.attachToTarget', { targetId: info.targetId, flatten: true })).result.sessionId
+        await run(session, `window.extraWs = new WebSocket('ws://127.0.0.1:${zaloPort}/fixture2'); window.extraWs.binaryType = 'arraybuffer'; new Promise(r => window.extraWs.addEventListener('open', r))`)
+      }
+      await delay(800) // khoá phiên của socket mới tới hook
+      await run(popupSession, "chrome.storage.local.set({probe:{status:'idle',step:0,results:{},reason:''},callLog:{calls:[]}}).then(()=>1)")
+      answerMode = mode; clientFrames.length = 0
+    }
+    // Lượt 1: trả lời đủ. Hai lệnh cách nhau đủ 30 giây thật.
     const first = JSON.parse(await probeStart())
     assert.deepEqual(first, [{ ok: true }, { ok: false, reason: 'dang-chay' }], 'bấm hai lần liền chỉ được một lượt thử')
-    await waitFor(async () => JSON.parse(await run(popupSession, "chrome.storage.local.get('probe').then(x=>JSON.stringify(x.probe))")).status === 'done', 'lượt thử không xong', 20000)
+    await waitFor(async () => (await storeGet('probe')).status === 'done', 'lượt thử không xong', 100000)
     assert.deepEqual(clientFrames.map(f => f.cmd), [510, 511], 'server phải nhận đúng 510 rồi 511')
     for (const frame of clientFrames) { assert.equal(frame.body.first, true); assert.equal(frame.body.lastId, null); assert.deepEqual(frame.body.preIds, []); assert.match(frame.body.req_id, /^crm_/) }
-    assert.ok(clientFrames[1].at - clientFrames[0].at >= 30000 * 0.01, 'hai lệnh phải cách nhau đủ khoảng giới hạn')
+    assert.ok(clientFrames[1].at - clientFrames[0].at >= 30000, 'hai lệnh phải cách nhau ít nhất 30 giây')
     await waitFor(() => got('old-probe-510') === 1 && got('old-probe-511') === 1, 'tin cũ của lượt thử không về CRM')
     assert.equal(got('old-probe-hidden'), 0, 'tin của chat ẩn trong gói tin cũ vẫn phải bị lọc')
     const probeReport = await run(popupSession, "chrome.runtime.sendMessage({type:'technical-report'}).then(x=>JSON.stringify(x))")
@@ -362,14 +371,34 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
     assert.equal(parsedReport.thayKhoaPhien, true)
     for (const secret of [key.toString('base64'), secretMarker, pinMarker, 'peer-', 'my-work-uid']) assert.equal(probeReport.includes(secret), false, `báo cáo lượt thử chứa ${secret}`)
     assert.equal((await run(popupSession, "chrome.storage.local.get(null).then(x=>JSON.stringify(x))")).includes(key.toString('base64')), false, 'khoá phiên không được lưu')
+    // Zalo báo lỗi cho 510: dừng ngay, không gửi 511.
+    await freshRun('error')
+    assert.deepEqual(await probeStartOne(), { ok: true })
+    await waitFor(async () => (await storeGet('probe')).status === 'paused', 'lượt thử không dừng khi Zalo báo lỗi', 20000)
+    assert.equal((await storeGet('probe')).reason, 'loi-zalo--69')
+    await delay(1500)
+    assert.deepEqual(clientFrames.map(f => f.cmd), [510], 'Zalo báo lỗi thì chỉ được một khung')
     // Không trả lời: dừng hẳn, không gọi bước kế tiếp.
-    answerProbe = false; clientFrames.length = 0
-    await run(popupSession, "chrome.storage.local.set({probe:{status:'idle',step:0,results:{},reason:''}}).then(()=>1)")
-    assert.deepEqual(JSON.parse(await run(popupSession, "chrome.runtime.sendMessage({type:'history-probe'}).then(x=>JSON.stringify(x))")), { ok: true })
-    await waitFor(async () => JSON.parse(await run(popupSession, "chrome.storage.local.get('probe').then(x=>JSON.stringify(x.probe))")).status === 'paused', 'lượt thử không dừng khi server im lặng', 20000)
-    assert.equal(JSON.parse(await run(popupSession, "chrome.storage.local.get('probe').then(x=>JSON.stringify(x.probe))")).reason, 'khong-tra-loi')
+    await freshRun('silent')
+    assert.deepEqual(await probeStartOne(), { ok: true })
+    await waitFor(async () => (await storeGet('probe')).status === 'paused', 'lượt thử không dừng khi server im lặng', 20000)
+    assert.equal((await storeGet('probe')).reason, 'khong-tra-loi')
     await delay(1500)
     assert.deepEqual(clientFrames.map(f => f.cmd), [510], 'khi không có trả lời chỉ được gửi một khung')
+    // Tab đã gửi lệnh bị đóng trong lúc chờ trả lời: dừng, không chuyển sang tab khác.
+    await freshRun('silent')
+    await run(swSession, 'globalThis.__testPaceScale = 1')
+    assert.deepEqual(await probeStartOne(), { ok: true })
+    await waitFor(async () => (await storeGet('probeRun'))?.phase === 'listen', 'lượt thử chưa gửi lệnh', 20000)
+    const probeTab = (await storeGet('probeRun')).tabId
+    await run(popupSession, `chrome.tabs.remove(${probeTab}).then(()=>1)`)
+    await waitFor(async () => (await storeGet('probe')).status === 'paused', 'đóng tab mà lượt thử không dừng', 20000)
+    assert.equal((await storeGet('probe')).reason, 'tab-dong')
+    assert.deepEqual(clientFrames.map(f => f.cmd), [510])
+    await run(swSession, 'globalThis.__testPaceScale = 0.01')
+    // Mở lại một tab Zalo cho phần còn lại của bài test.
+    zaloSession = (await call('Target.attachToTarget', { targetId: await openZaloTab(), flatten: true })).result.sessionId
+    await waitFor(async () => JSON.parse(await getPopupState()).status === 'connected', 'tab Zalo mở lại không nối được', 30000)
     // Chat mới chỉ có tin của mình: tên tạm là mã chat, không lấy tên chủ tài khoản.
     await emit(501, [msg('own-first', 'peer-new', { uidFrom: '0', idTo: 'peer-new', dName: 'Tôi' })])
     await waitFor(() => got('own-first') === 1, 'tin đầu tiên do mình gửi trong chat mới không về')
@@ -387,7 +416,7 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
     await emit(501, [msg('unauthorized-message', 'peer-selected')])
     await waitFor(async () => { const x = JSON.parse(await getPopupState()); return x.status === 'needs-pair' && x.queueCount === 0 && !x.connected }, '401 không xoá mã và hàng đợi')
     assert.equal((await run(popupSession, "chrome.storage.local.get(null).then(x=>JSON.stringify(x))")).includes('fake-device-token'), false)
-    assert.equal(socketMessagesFromPage, 3, 'chỉ có đúng 3 khung xin tin cũ của lượt thử, không gói nào khác vào Zalo')
+    assert.equal(socketMessagesFromPage, 5, 'chỉ có đúng 5 khung xin tin cũ của các lượt thử (2 + 1 + 1 + 1), không gói nào khác vào Zalo')
     t.diagnostic(`Fake CRM received ${accepted.length} messages; extension POST requests ${messageRequests.length}`)
   } finally {
     await closeBrowser()

@@ -194,7 +194,17 @@
     out.set(json, 4)
     return out
   }
-  const api = { encodeOldRequest, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
+  // Chỉ những hằng số này được lưu hoặc vào báo cáo: mọi chuỗi khác từ trang đều thành 'khac'.
+  const PROBE_REASONS = new Set(['da-gui', 'khong-co-socket', 'qua-som', 'sai-lenh', 'khong-co-hook'])
+  const probeReason = value => PROBE_REASONS.has(value) ? value : 'khac'
+  /** Mã lỗi khác 0 của Zalo (chỉ là số nguyên), tìm ở tầng ngoài và trong `data` của từng nguồn; không có thì 0. */
+  const errorCodeOf = (...sources) => {
+    for (const source of sources) for (const value of [source?.error_code, source?.data?.error_code]) {
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value !== 0) return value
+    }
+    return 0
+  }
+  const api = { probeReason, errorCodeOf, encodeOldRequest, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()
