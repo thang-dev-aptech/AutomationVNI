@@ -18,11 +18,14 @@ export const PLATFORM_LABELS = {
   tiktok: 'TikTok',
   threads: 'Threads',
   zalo: 'Zalo OA',
+  // Thanh lọc và dãy kênh chưa biết kênh là OA hay cá nhân nên dùng biểu tượng Zalo chung.
+  'zalo-any': 'Zalo',
   'zalo-personal': 'Zalo cá nhân',
   generic: 'Mạng xã hội',
 }
 
 /** Giá trị SocialPlatform → key logo; giá trị lạ → 'generic'. */
 export function platformKeyFromEnum(platform) {
-  return PLATFORM_KEYS[Number(platform)] || 'generic'
+  const key = PLATFORM_KEYS[Number(platform)] || 'generic'
+  return key === 'zalo' ? 'zalo-any' : key
 }

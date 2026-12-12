@@ -71,10 +71,10 @@ describe('InboxChannelBubbles', () => {
     expect(screen.queryByRole('button', { name: /Cuộn kênh/ })).not.toBeInTheDocument()
   })
 
-  it('trang Zalo OA mang chữ OA, không phải biểu tượng chung', () => {
+  it('kênh Zalo dùng biểu tượng Zalo chung vì chưa biết là OA hay tài khoản cá nhân', () => {
     render(<InboxChannelBubbles channels={[{ socialChannelId: 'oa', name: 'VNI', platform: 6, unreadConversations: 2 }]} onSelectChannel={vi.fn()} />)
-    const button = screen.getByRole('button', { name: 'VNI, Zalo OA, 2 chưa đọc' })
-    expect(within(button).getByTestId('platform-logo-zalo')).toHaveTextContent('OA')
+    const button = screen.getByRole('button', { name: 'VNI, Zalo, 2 chưa đọc' })
+    expect(within(button).getByTestId('platform-logo-zalo-any')).toHaveTextContent('Z')
   })
 
   it('đứng ngay sau thanh nguồn, bấm chọn kênh và bấm lại bỏ lọc', async () => {
