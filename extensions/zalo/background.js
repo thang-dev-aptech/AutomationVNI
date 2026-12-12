@@ -321,15 +321,30 @@ const onMessages = async (uid, data) => {
  * khi danh sách về mới xử lý. Gọi trong `locked`.
  */
 const MAX_HELD = 300
+// Bộ nhớ phiên của Chrome có hạn mức theo dung lượng: giữ tối đa chừng này ký tự cho mọi tab cộng lại.
+const MAX_HELD_CHARS = 3 * 1024 * 1024
 const hiddenReady = async (tabId, uid) => ((await chrome.storage.session.get('hiddenTabs')).hiddenTabs || {})[tabId] === uid
+const countOf = event => Array.isArray(event?.messages) ? event.messages.length : 0
 const holdEvent = async (tabId, uid, data) => {
   const { held = {} } = await chrome.storage.session.get('held')
-  const mine = (held[tabId]?.uid === uid ? held[tabId].events : [])
+  const mine = held[tabId]?.uid === uid ? held[tabId].events : []
   const events = [...mine, data]
-  const extra = events.length - MAX_HELD
-  held[tabId] = { uid, events: events.slice(Math.max(0, extra)) }
-  await chrome.storage.session.set({ held })
-  if (extra > 0) await save({ dropped: ((await load()).dropped || 0) + (Array.isArray(events[0]?.messages) ? events[0].messages.length : 0) })
+  const others = Object.entries(held).filter(([id]) => id !== String(tabId)).reduce((sum, [, x]) => sum + JSON.stringify(x).length, 0)
+  let size = events.reduce((sum, event) => sum + JSON.stringify(event).length, 0)
+  let lost = 0
+  // Bỏ sự kiện cũ nhất khi quá số lượng hoặc dung lượng; số tin bị bỏ được đếm.
+  while (events.length && (events.length > MAX_HELD || others + size > MAX_HELD_CHARS)) {
+    const old = events.shift()
+    size -= JSON.stringify(old).length
+    lost += countOf(old)
+  }
+  held[tabId] = { uid, events }
+  try { await chrome.storage.session.set({ held }) } catch {
+    lost += events.reduce((sum, event) => sum + countOf(event), 0)
+    delete held[tabId]
+    await chrome.storage.session.set({ held }).catch(() => {})
+  }
+  if (lost) await save({ dropped: ((await load()).dropped || 0) + lost })
 }
 const takeHeld = async (tabId, uid) => {
   const { held = {} } = await chrome.storage.session.get('held')
@@ -342,12 +357,13 @@ const dropHeld = async tabId => {
   const { held = {} } = await chrome.storage.session.get('held')
   if (held[tabId]) { delete held[tabId]; await chrome.storage.session.set({ held }) }
 }
-const onPageEvent = async (uid, data, tabId) => {
+/** `replay`: sự kiện giữ lại được phát lại sau khi tab đã báo danh sách chat ẩn; tab có thể đã đóng nên không ghi lại tab. */
+const onPageEvent = async (uid, data, tabId, replay = false) => {
   if (!data || typeof data !== 'object') return
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
-  if (tabId !== undefined && uid) { await ensureTabs(); tabs.set(tabId, uid) }
+  if (tabId !== undefined && uid && !replay) { await ensureTabs(); tabs.set(tabId, uid) }
   if (data.kind === 'page-start' && tabId !== undefined) { await ensureTabs(); tabs.set(tabId, ''); await locked(() => setHiddenTab(tabId, '')) }
-  if ((data.kind === 'messages' || data.kind === 'groups') && uid && tabId !== undefined
+  if (!replay && (data.kind === 'messages' || data.kind === 'groups') && uid && tabId !== undefined
     && await locked(async () => !await hiddenReady(tabId, uid) && (await holdEvent(tabId, uid, data), true))) return announce()
   if (data.kind === 'messages' && uid) await onMessages(uid, data)
   if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
@@ -394,7 +410,7 @@ const onPageEvent = async (uid, data, tabId) => {
       if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory })
       else await save({ chatDirectory })
     })
-    for (const event of held) await onPageEvent(uid, event, tabId)
+    for (const event of held) await onPageEvent(uid, event, tabId, true)
     await pushSelection()
     drain()
   }
@@ -533,11 +549,13 @@ const pair = async ({ crmAddress, code }) => {
   })
   // Ghép lại máy cũ: lấy lại danh sách chat đang lưu ở CRM, nhưng chỉ khi đã có danh sách chat ẩn mới; nếu chưa thì danh sách tự dựng lại theo tin tới.
   const state = await load()
+  const revisionBefore = state.selectionRevision || 0
   const chats = await callCrm(state, 'GET', 'chats')
   if (await acceptResponse(state, chats.status) && Array.isArray(chats.data) && chats.data.length) {
     await locked(async () => {
       const [now, hidden] = [await load(), await loadHidden(state.pairedUid)]
-      if (!sameLink(now, state) || now.selectionPending || !await hiddenKnown(now)) return
+      // Danh sách đã đổi ở máy này (đã có tin) trong lúc chờ thì bỏ phản hồi cũ.
+      if (!sameLink(now, state) || now.selectionPending || (now.selectionRevision || 0) !== revisionBefore || !await hiddenKnown(now)) return
       const all = chats.data.map(chat => ({ threadId: String(chat.threadId), isGroup: !!chat.isGroup, name: String(chat.name || '') }))
       const allowed = all.filter(chat => !hidden.has(chat.threadId))
       if (allowed.length === all.length) await save({ selectedChats: all, serverChats: all.map(C.chatKey) })
