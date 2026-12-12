@@ -46,13 +46,15 @@
     // Khoá chỉ nằm trong bộ nhớ của trang. Giữ đúng thứ tự: gói có khoá xử lý xong trước gói cần khoá.
     const keys = new WeakMap()
     const NativeWebSocket = globalThis.WebSocket
+    const socketSeq = new WeakMap() // số thứ tự tăng dần, gán lúc socket nhận khoá phiên
+    let seqCount = 0
     let keySocket = null // socket mới nhất đã nhận khoá phiên (chỉ WebSocket của trang, không phải Worker)
     const chains = new WeakMap()
     const enqueue = (data, channel, source) => {
       const next = (chains.get(channel) || Promise.resolve()).then(async () => {
         const frame = core.readFrame(data instanceof Blob ? await data.arrayBuffer() : data)
         if (!frame) return
-        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); quiet(() => { if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel }); return }
+        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); socketSeq.set(channel, ++seqCount); quiet(() => { if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel }); return }
         if (!core.SOCKET_COMMANDS.has(frame.cmd) || typeof frame.body?.data !== 'string') return
         try {
           const payload = await core.decodeBody(frame.body, keys.get(channel))
@@ -89,11 +91,13 @@
       let command
       try { command = JSON.parse(String(event.detail || '')) } catch { return }
       if (!command || command.kind !== 'request-old' || typeof command.id !== 'string' || command.id.length > 100) return
-      const result = reason => emit({ kind: 'request-result', id: command.id, ok: reason === 'da-gui', reason })
+      const result = reason => emit({ kind: 'request-result', id: command.id, ok: reason === 'da-gui', reason, socketSeq: socketSeq.get(keySocket) || 0 })
       try {
         const bytes = core.encodeOldRequest(command.cmd, command.lastId ?? null, `crm_${++reqCount}`)
         if (!bytes) return result('sai-lenh')
         if (!keySocket || keySocket.readyState !== 1) return result('khong-co-socket')
+        // Lệnh thứ hai phải đi trên đúng socket đã gửi lệnh thứ nhất (trang có thể đã nối lại).
+        if (command.expectSocketSeq !== undefined && command.expectSocketSeq !== socketSeq.get(keySocket)) return result('khac-socket')
         if (Date.now() - (lastSentAt.get(keySocket) || 0) < 30000) return result('qua-som')
         lastSentAt.set(keySocket, Date.now())
         keySocket.send(bytes)

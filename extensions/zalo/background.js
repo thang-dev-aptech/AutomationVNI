@@ -671,7 +671,7 @@ const runProbe = () => locked(async () => {
     const step = probe.step + 1
     if (step >= PROBE_COMMANDS.length) { clearTimeout(probeTimer); await save({ probe: { ...probe, step, status: 'done' }, probeRun: null }); announce(); return }
     const dueAt = C.nextCallAt(state.callLog, now, Math.random(), scaledPace())
-    await save({ probe: { ...probe, step }, probeRun: { phase: 'wait', dueAt, tabId: probeRun.tabId } })
+    await save({ probe: { ...probe, step }, probeRun: { phase: 'wait', dueAt, tabId: probeRun.tabId, docId: probeRun.docId, socketSeq: probeRun.socketSeq } })
     return scheduleProbe(dueAt)
   }
   // Gọi một lần: kiểm lại giới hạn, ghi nhật ký và trạng thái 'sending' TRƯỚC khi gửi, rồi mới gửi tới tab.
@@ -685,13 +685,23 @@ const runProbe = () => locked(async () => {
   else if (tabs.get(tabId) !== state.pairedUid) return stopProbe(probe, 'tab-dong')
   if (tabId === undefined) return stopProbe(probe, 'khong-co-tab')
   const cmd = PROBE_COMMANDS[probe.step]
-  await save({ callLog: C.recordCall(state.callLog, now), probeRun: { phase: 'sending', cmd, tabId, sentAt: now, dueAt: now } })
+  await save({ callLog: C.recordCall(state.callLog, now), probeRun: { phase: 'sending', cmd, tabId, sentAt: now, dueAt: now, docId: probeRun.docId, socketSeq: probeRun.socketSeq } })
   let reason = 'khong-co-hook'
-  try { reason = C.probeReason((await chrome.tabs.sendMessage(tabId, { type: 'request-old', cmd, lastId: null }))?.reason) } catch { /* tab đóng hoặc chưa có cầu nối */ }
+  let docId = probeRun.docId
+  let socketSeq = probeRun.socketSeq
+  // Lệnh đầu ghi lại trang và socket; lệnh thứ hai buộc phải đúng trang và đúng socket đó (kiểm ngay trong trang, nên không có khoảng hở do khoá).
+  const expect = docId === undefined ? {} : { expectDocId: docId, expectSocketSeq: socketSeq }
+  try {
+    const answer = await chrome.tabs.sendMessage(tabId, { type: 'request-old', cmd, lastId: null, ...expect })
+    reason = C.probeReason(answer?.reason)
+    if (docId === undefined && reason === 'da-gui') {
+      if (typeof answer.docId === 'string' && /^[0-9a-f-]{36}$/.test(answer.docId) && Number.isSafeInteger(answer.socketSeq) && answer.socketSeq > 0) { docId = answer.docId; socketSeq = answer.socketSeq } else reason = 'khac'
+    }
+  } catch { /* tab đóng hoặc chưa có cầu nối */ }
   const results = { ...probe.results, [cmd]: { gui: reason, goiTraVe: 0, soTin: 0 } }
   if (reason !== 'da-gui') return stopProbe({ ...probe, results }, reason)
   const dueAt = Date.now() + REPLY_WAIT_MS * paceScale()
-  await save({ probe: { ...probe, results }, probeRun: { phase: 'listen', cmd, tabId, dueAt } })
+  await save({ probe: { ...probe, results }, probeRun: { phase: 'listen', cmd, tabId, dueAt, docId, socketSeq } })
   scheduleProbe(dueAt)
 }).catch(() => {})
 const startProbe = () => locked(async () => {

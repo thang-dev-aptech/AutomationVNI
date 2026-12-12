@@ -195,7 +195,7 @@
     return out
   }
   // Chỉ những hằng số này được lưu hoặc vào báo cáo: mọi chuỗi khác từ trang đều thành 'khac'.
-  const PROBE_REASONS = new Set(['da-gui', 'khong-co-socket', 'qua-som', 'sai-lenh', 'khong-co-hook'])
+  const PROBE_REASONS = new Set(['da-gui', 'khong-co-socket', 'qua-som', 'sai-lenh', 'khong-co-hook', 'khac-trang', 'khac-socket'])
   const probeReason = value => PROBE_REASONS.has(value) ? value : 'khac'
   /** Mã lỗi khác 0 của Zalo (chỉ là số nguyên), tìm ở tầng ngoài và trong `data` của từng nguồn; không có thì 0. */
   const errorCodeOf = (...sources) => {
