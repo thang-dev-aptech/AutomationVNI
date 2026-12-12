@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Zalo cá nhân → CRM (chỉ nhận)",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "Chuyển tin từ mọi chat Zalo (trừ chat ẩn) sang CRM. Không gửi tin vào Zalo.",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["https://chat.zalo.me/*"],

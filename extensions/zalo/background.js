@@ -379,6 +379,23 @@ const gate = async (tabId, uid, data) => {
   else await addLost(countOf(data))
   return false
 }
+/** Gọi trong `locked`: xoá tên, mã và tin của chat ẩn khỏi danh bạ, danh sách chat, danh sách CRM đã xác nhận và hàng đợi. */
+const dropHiddenLocal = async (state, hidden) => {
+  const selected = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
+  const chatDirectory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId))
+  const serverChats = (state.serverChats || []).filter(key => !hidden.has(key.slice(key.indexOf(':') + 1)))
+  if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory, serverChats })
+  else if (chatDirectory.length !== (state.chatDirectory || []).length || serverChats.length !== (state.serverChats || []).length) await save({ chatDirectory, serverChats })
+  const rows = (await queueRows()).filter(row => hidden.has(row.threadId))
+  if (rows.length) await removeRows(rows)
+}
+const sweepHidden = () => locked(async () => {
+  const state = await load()
+  const uid = ownerUid(state)
+  if (!uid) return
+  const hidden = await loadHidden(uid)
+  if (hidden.size) await dropHiddenLocal(state, hidden)
+}).catch(() => {})
 /** `replay`: sự kiện giữ lại được phát lại; tab có thể đã đóng nên không ghi lại tab. `gate` vẫn xét lại từng sự kiện. */
 const onPageEvent = async (uid, data, tabId, replay = false) => {
   if (!data || typeof data !== 'object') return
@@ -422,16 +439,11 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
       // Có tab khác cùng tài khoản đã báo: không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn.
       const alsoReported = [...tabs.keys()].some(id => id !== tabId && hiddenTabs[id] === uid)
       const ids = alsoReported ? [...new Set([...received, ...(hiddenIds[uid] || [])])] : received
-      // Dọn dữ liệu trên đĩa trước mọi lần ghi khác, để một lần ghi lỗi không bỏ lại tên hay mã chat vừa ẩn.
-      const [state, hidden] = [await load(), new Set(ids)]
-      if (!(state.deviceToken && uid !== state.pairedUid)) { // danh sách của tài khoản khác thì không đụng dữ liệu
-        const selected = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
-        const chatDirectory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId))
-        const serverChats = (state.serverChats || []).filter(key => !hidden.has(key.slice(key.indexOf(':') + 1)))
-        if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory, serverChats })
-        else await save({ chatDirectory, serverChats })
-      }
-      await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids } })
+      // Một lần ghi: danh sách chat ẩn mới và tab về trạng thái chờ. Phần nền dừng ở đâu sau đó thì tin của tab này
+      // vẫn bị giữ, còn chỗ dọn dở được `sweepHidden` làm lại khi phần nền thức dậy.
+      await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: { ...hiddenTabs, [tabId]: '' } })
+      const state = await load()
+      if (!(state.deviceToken && uid !== state.pairedUid)) await dropHiddenLocal(state, new Set(ids)) // danh sách của tài khoản khác thì không đụng dữ liệu
       await setHiddenTab(tabId, uid)
       ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid).catch(() => ({ events: [], lost: 0 })))
     })
@@ -603,6 +615,7 @@ const disconnect = async () => {
   announce()
 }
 const tick = async () => {
+  await sweepHidden()
   tabsChecked = null
   await ensureTabs()
   const state = await load()
@@ -655,6 +668,7 @@ chrome.action.onClicked.addListener(async () => {
   if (open) await chrome.tabs.update(open.tabId, { active: true })
   else await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') })
 })
+sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'tick') tick().catch(() => {}); else drain() })
 announce()
