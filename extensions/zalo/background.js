@@ -231,7 +231,9 @@ const pushSelectionOnce = async () => {
     const [state, ready, hidden] = await locked(async () => { const now = await load(); return [now, await hiddenKnown(now), await loadHidden(now.pairedUid)] })
     if (!state.deviceToken || !state.selectionPending) return true
     if (!ready || !canSend(state)) return false
-    const chats = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId)).map(({ threadId, isGroup, name }) => ({ threadId, isGroup, name }))
+    // Tên tạm của nhóm (bản cũ có thể đã lưu kèm tên người nhắn, kể cả chủ tài khoản) không gửi lên: dùng mã chat.
+    const chats = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
+      .map(({ threadId, isGroup, name }) => ({ threadId, isGroup, name: !name || name.startsWith(UNNAMED_GROUP) ? threadId : name }))
     const { status } = await callCrm(state, 'PUT', 'chats', { zaloUserId: state.pairedUid, chats })
     if (!await acceptResponse(state, status) || C.classifyHttp(status) !== 'success') return false
     const settled = await locked(async () => {
@@ -349,13 +351,12 @@ const holdEvent = async (tabId, uid, data) => {
 const takeHeld = async (tabId, uid) => {
   const { held = {} } = await chrome.storage.session.get('held')
   const lot = held[tabId]
-  if (!lot) return []
+  if (!lot) return { events: [], lost: 0 }
   delete held[tabId]
   await chrome.storage.session.set({ held })
-  if (lot.uid === uid) return lot.events
-  // Tab đã sang tài khoản khác: lô của tài khoản cũ không được phát lại, chỉ đếm.
-  await addLost(lot.events.reduce((sum, event) => sum + countOf(event), 0))
-  return []
+  if (lot.uid === uid) return { events: lot.events, lost: 0 }
+  // Tab đã sang tài khoản khác: lô của tài khoản cũ không được phát lại, chỉ đếm (sau khi dọn chat ẩn xong).
+  return { events: [], lost: lot.events.reduce((sum, event) => sum + countOf(event), 0) }
 }
 /** Tab đóng trước khi báo danh sách chat ẩn: tin đang giữ bị bỏ (Zalo Web mở lại sẽ tải lại) và được đếm. */
 const dropHeld = async tabId => {
@@ -413,6 +414,7 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
   if (data.kind === 'hidden' && uid && tabId !== undefined && Array.isArray(data.ids)) {
     const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, 5000)
     let held = []
+    let heldLost = 0
     await locked(async () => {
       const { hiddenIds = {}, hiddenTabs = {} } = await chrome.storage.session.get(['hiddenIds', 'hiddenTabs'])
       // Có tab khác cùng tài khoản đã báo: không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn.
@@ -420,7 +422,7 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
       const ids = alsoReported ? [...new Set([...received, ...(hiddenIds[uid] || [])])] : received
       await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids } })
       await setHiddenTab(tabId, uid)
-      held = await takeHeld(tabId, uid)
+      ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid))
       const [state, hidden] = [await load(), new Set(ids)]
       if (state.deviceToken && uid !== state.pairedUid) return // danh sách của tài khoản khác
       const selected = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
@@ -428,6 +430,7 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
       if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory })
       else await save({ chatDirectory })
     })
+    if (heldLost) await locked(() => addLost(heldLost))
     for (const event of held) await onPageEvent(uid, event, tabId, true)
     await pushSelection()
     drain()
