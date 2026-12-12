@@ -34,3 +34,11 @@ Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo gi�
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm chỉ có tên sau khi Zalo tải thông tin nhóm.
 - Gửi tin vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
+
+## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
+
+- Mở hai tab Zalo Web cùng một tài khoản, một tab đang tải lại đúng lúc tiện ích quét tab, còn tab kia báo danh sách chat ẩn cũ hơn: chat vừa ẩn có thể bị coi là không ẩn ở tab kia. Nên chỉ mở một tab Zalo Web cho mỗi tài khoản.
+- Hai máy cùng ghép một tài khoản Zalo có thể ghi đè danh sách chat của nhau trên CRM; tin bị CRM từ chối được thử lại 5 lần rồi bỏ (có đếm). Mỗi tài khoản chỉ nên ghép trên một máy.
+- Lỗi ghi bộ nhớ của Chrome (hết hạn mức) hoặc phần nền bị dừng giữa chừng có thể để dữ liệu chat ẩn nằm tạm trên máy tới lần dọn kế tiếp (mỗi phút); không gửi lên CRM.
+- Heartbeat vẫn gửi khi CRM báo sai tài khoản, để thiết bị tự nối lại; heartbeat chỉ mang mã tài khoản Zalo.
+
