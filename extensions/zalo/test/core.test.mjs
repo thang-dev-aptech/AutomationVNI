@@ -129,3 +129,30 @@ test('includeChats: lấy mọi chat có tin, tên tạm là mã chat, quá gi�
   assert.equal(old.changed, false)
   assert.deepEqual(old.chats.map(c => c.threadId), ['g1', 'p2', 'p2'])
 })
+
+test('giới hạn tốc độ gọi Zalo', () => {
+  const T = Date.UTC(2026, 11, 12, 1, 0)
+  assert.deepEqual(core.PACE, { MIN_GAP_MS: 30000, JITTER_MS: 30000, HOUR_CAP: 60, DAY_CAP: 200 })
+  assert.equal(core.nextCallAt({ calls: [] }, T, 0), T)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0), T + 30000)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0.5), T + 45000)
+  // Mô phỏng 100 lần gọi liên tiếp.
+  let log = { calls: [] }; let t = T; const times = []
+  for (let i = 0; i < 100; i++) { t = core.nextCallAt(log, t, Math.random()); log = core.recordCall(log, t); times.push(t) }
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 30000)
+  for (let i = 0; i < times.length; i++) assert.ok(times.filter(x => x >= times[i] && x < times[i] + 3600000).length <= 60)
+  const perDay = {}; for (const x of times) perDay[core.vnDay(x)] = (perDay[core.vnDay(x)] || 0) + 1
+  assert.ok(Object.values(perDay).every(n => n <= 200))
+  // Đủ 60 lời gọi trong một giờ: chờ tới khi lời gọi thứ 60 từ cuối ra khỏi cửa sổ.
+  const hour = { calls: Array.from({ length: 60 }, (_, i) => T + i * 1000) }
+  assert.equal(core.nextCallAt(hour, T + 61000, 0), T + 3600000)
+  // Đủ 200 lời gọi trong ngày VN: chờ tới 0:00 giờ VN hôm sau.
+  const base = Date.UTC(2026, 11, 12, 3, 0)
+  const day = { calls: Array.from({ length: 200 }, (_, i) => base + i * 60000) }
+  assert.equal(core.nextCallAt(day, Date.UTC(2026, 11, 12, 15, 0), 0), Date.UTC(2026, 11, 12, 17, 0))
+  assert.equal(core.vnDay(Date.UTC(2026, 11, 12, 17, 0)), '2026-12-13')
+  assert.equal(core.vnDay(Date.UTC(2026, 11, 12, 16, 59)), '2026-12-12')
+  // recordCall bỏ mốc cũ hơn 48 giờ.
+  const rec = core.recordCall({ calls: [T - 49 * 3600000, T - 47 * 3600000] }, T)
+  assert.deepEqual(rec.calls, [T - 47 * 3600000, T])
+})
