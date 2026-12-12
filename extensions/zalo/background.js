@@ -151,6 +151,7 @@ const publicState = async () => {
     // Trước khi ghép nối: tài khoản đang mở. Sau khi ghép nối: tài khoản đã ghép.
     accountName: state.deviceToken ? state.pairedName : state.observed?.name || '', accountKnown: !!state.observed?.uid,
     crmOrigin: state.crmOrigin || '', queueCount, lastSentAt: state.lastSentAt || null, dropped: state.dropped || 0,
+    probe: { status: state.probe?.status || 'idle', reason: state.probe?.reason || '' },
     netError: state.netError || '', selectionPending: !!state.selectionPending,
     chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
   }
@@ -403,7 +404,9 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
   if (tabId !== undefined && uid && !replay) { await ensureTabs(); tabs.set(tabId, uid) }
   if (data.kind === 'page-start' && tabId !== undefined) { await ensureTabs(); tabs.set(tabId, ''); await locked(() => setHiddenTab(tabId, '')) }
   if (data.kind === 'messages' && uid) await onMessages(uid, data, tabId)
-  if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
+  if (data.kind === 'packet') { await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 }); await countProbe(data.command) }
+  if (data.kind === 'messages' && data.source === 'socket' && Array.isArray(data.messages)) await countProbe(data.command, data.messages.length)
+  if (data.kind === 'session-key-seen' && data.value === true) await chrome.storage.session.set({ thayKhoaPhien: true }) // chỉ true/false, không bao giờ là nội dung khoá
   if (data.kind === 'decode-error') {
     await countStats({ [`loi-giai-ma_${Number(data.command) || 0}_${text(data.error, 40).replace(/[^a-z0-9-]/gi, '') || 'loi'}`]: 1 })
   }
@@ -607,10 +610,10 @@ const pair = async ({ crmAddress, code }) => {
 }
 const disconnect = async () => {
   await locked(async () => {
-    const { crmOrigin, observed, stats } = await load()
+    const { crmOrigin, observed, stats, callLog } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     await chrome.storage.local.clear()
-    await save({ observed, stats })
+    await save({ observed, stats, callLog }) // nhật ký gọi Zalo được giữ để giới hạn tốc độ không bị xoá theo
     await releasePermission(crmOrigin)
   })
   announce()
@@ -630,6 +633,76 @@ const tick = async () => {
   }
   announce()
 }
+// ── Thử xin tin cũ (510 rồi 511) ───────────────────────────────────────────
+// Nhật ký gọi (callLog) và trạng thái nằm ở storage.local: phần nền ngủ giữa chừng vẫn không gọi sớm hơn giới hạn.
+// __testPaceScale chỉ dùng cho test: nhân khoảng cách giữa hai lần gọi và thời gian chờ trả lời (mặc định 1).
+const paceScale = () => Number(globalThis.__testPaceScale) > 0 ? Number(globalThis.__testPaceScale) : 1
+const scaledPace = () => ({ ...C.PACE, MIN_GAP_MS: C.PACE.MIN_GAP_MS * paceScale(), JITTER_MS: C.PACE.JITTER_MS * paceScale() })
+const REPLY_WAIT_MS = 60000
+const PROBE_COMMANDS = [510, 511]
+const IDLE_PROBE = { status: 'idle', step: 0, results: {}, reason: '' }
+let probeTimer = null
+// Chờ ngắn thì dùng hẹn giờ thường; chờ dài thì dùng alarm để sống sót khi phần nền ngủ.
+const scheduleProbe = dueAt => {
+  clearTimeout(probeTimer)
+  const wait = Math.max(0, dueAt - Date.now())
+  if (wait > 30000 * paceScale()) chrome.alarms.create('history', { when: dueAt }).catch(() => {})
+  else probeTimer = setTimeout(() => runProbe().catch(() => {}), wait)
+}
+const pauseProbe = (probe, reason) => ({ ...probe, status: 'paused', reason })
+const runProbe = () => locked(async () => {
+  const state = await load()
+  const { probe, probeRun } = state
+  if (probe?.status !== 'running' || !probeRun) return
+  const now = Date.now()
+  if (now < probeRun.dueAt) return scheduleProbe(probeRun.dueAt)
+  const stop = async reason => { await save({ probe: pauseProbe(probe, reason), probeRun: null }); announce() }
+  if (probeRun.phase === 'listen') {
+    if (probe.results[probeRun.cmd]?.goiTraVe > 0) {
+      const step = probe.step + 1
+      if (step >= PROBE_COMMANDS.length) { await save({ probe: { ...probe, step, status: 'done' }, probeRun: null }); announce(); return }
+      const dueAt = C.nextCallAt(state.callLog, now, Math.random(), scaledPace())
+      await save({ probe: { ...probe, step }, probeRun: { phase: 'wait', dueAt } })
+      return scheduleProbe(dueAt)
+    }
+    return stop('khong-tra-loi')
+  }
+  // Gọi một lần: kiểm lại giới hạn, ghi nhật ký TRƯỚC khi gửi, rồi mới gửi tới tab.
+  const again = C.nextCallAt(state.callLog, now, 0, scaledPace())
+  if (again > now) { await save({ probeRun: { ...probeRun, dueAt: again } }); return scheduleProbe(again) }
+  await ensureTabs()
+  const tabId = canSend(state) ? [...tabs].find(([, uid]) => uid === state.pairedUid)?.[0] : undefined
+  if (tabId === undefined) return stop('khong-co-tab')
+  const cmd = PROBE_COMMANDS[probe.step]
+  await save({ callLog: C.recordCall(state.callLog, now) })
+  let reason = 'khong-co-hook'
+  try { const answer = await chrome.tabs.sendMessage(tabId, { type: 'request-old', cmd, lastId: null }); reason = String(answer?.reason || reason).slice(0, 40) } catch { /* tab đóng hoặc chưa có cầu nối */ }
+  const results = { ...probe.results, [cmd]: { gui: reason, goiTraVe: 0, soTin: 0 } }
+  if (reason !== 'da-gui') { await save({ probe: pauseProbe({ ...probe, results }, reason), probeRun: null }); announce(); return }
+  const dueAt = Date.now() + REPLY_WAIT_MS * paceScale()
+  await save({ probe: { ...probe, results }, probeRun: { phase: 'listen', cmd, dueAt } })
+  scheduleProbe(dueAt)
+}).catch(() => {})
+const startProbe = () => locked(async () => {
+  const state = await load()
+  if (state.probe?.status === 'running') return { ok: false, reason: 'dang-chay' }
+  if (!state.deviceToken) return { ok: false, reason: 'chua-ghep' }
+  await ensureTabs()
+  if (!canSend(state)) return { ok: false, reason: 'khong-co-tab' }
+  const dueAt = C.nextCallAt(state.callLog, Date.now(), Math.random(), scaledPace())
+  await save({ probe: { status: 'running', step: 0, results: {}, reason: '' }, probeRun: { phase: 'wait', dueAt } })
+  scheduleProbe(dueAt)
+  announce()
+  return { ok: true }
+})
+// Đếm gói và tin trả về của lệnh đang thử, chỉ trong thời gian chờ trả lời.
+const countProbe = (command, tinCount) => locked(async () => {
+  const { probe, probeRun } = await load()
+  if (probe?.status !== 'running' || probeRun?.phase !== 'listen' || Number(command) !== probeRun.cmd) return
+  const old = probe.results[probeRun.cmd] || { gui: 'da-gui', goiTraVe: 0, soTin: 0 }
+  const next = tinCount === undefined ? { ...old, goiTraVe: old.goiTraVe + 1 } : { ...old, soTin: old.soTin + tinCount }
+  await save({ probe: { ...probe, results: { ...probe.results, [probeRun.cmd]: next } } })
+})
 const technicalReport = async () => {
   const state = await load()
   await ensureTabs()
@@ -637,6 +710,7 @@ const technicalReport = async () => {
     phienBan: chrome.runtime.getManifest().version, trangThai: statusOf(state, await hiddenKnown(state)), daThayDangNhap: !!state.observed?.fromLogin, daThayTen: !!state.observed && state.observed.name !== 'Tài khoản Zalo',
     soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: (await loadHidden(ownerUid(state))).size,
     dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,
+    thuTinCu: state.probe || IDLE_PROBE, thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
     soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
   }
 }
@@ -647,6 +721,7 @@ const handleOwnPage = async message => {
     case 'pair': return pair(message)
     case 'disconnect': await disconnect(); return { ok: true }
     case 'technical-report': return technicalReport()
+    case 'history-probe': return startProbe()
     default: return undefined
   }
 }
@@ -669,7 +744,12 @@ chrome.action.onClicked.addListener(async () => {
   if (open) await chrome.tabs.update(open.tabId, { active: true })
   else await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') })
 })
+runProbe() // phần nền vừa thức dậy: lượt thử đang dở (nếu có) hẹn giờ lại
 sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })
-chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'tick') tick().catch(() => {}); else drain() })
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === 'history') runProbe()
+  else if (alarm.name === 'tick') { tick().catch(() => {}); runProbe() } // tick cũng đánh thức lượt thử nếu hẹn giờ bị mất lúc phần nền ngủ
+  else drain()
+})
 announce()

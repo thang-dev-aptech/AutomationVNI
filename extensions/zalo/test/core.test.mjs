@@ -136,6 +136,7 @@ test('giới hạn tốc độ gọi Zalo', () => {
   assert.equal(core.nextCallAt({ calls: [] }, T, 0), T)
   assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0), T + 30000)
   assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0.5), T + 45000)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0.5, { ...core.PACE, MIN_GAP_MS: 300, JITTER_MS: 300 }), T + 450)
   // Mô phỏng 100 lần gọi liên tiếp.
   let log = { calls: [] }; let t = T; const times = []
   for (let i = 0; i < 100; i++) { t = core.nextCallAt(log, t, Math.random()); log = core.recordCall(log, t); times.push(t) }

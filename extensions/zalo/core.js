@@ -172,10 +172,11 @@
   const PACE = { MIN_GAP_MS: 30000, JITTER_MS: 30000, HOUR_CAP: 60, DAY_CAP: 200 }
   const VN_OFFSET = 7 * 3600000, HOUR_MS = 3600000, DAY_MS = 86400000
   const vnDay = ms => new Date(ms + VN_OFFSET).toISOString().slice(0, 10)
-  const nextCallAt = (log, now, rand) => {
+  // `pace` chỉ để test rút ngắn thời gian chờ; mặc định là PACE.
+  const nextCallAt = (log, now, rand, pace = PACE) => {
     const calls = list(log?.calls).filter(n => Number.isFinite(n))
     let at = now
-    if (calls.length) at = Math.max(at, calls[calls.length - 1] + PACE.MIN_GAP_MS + Math.floor(rand * PACE.JITTER_MS))
+    if (calls.length) at = Math.max(at, calls[calls.length - 1] + pace.MIN_GAP_MS + Math.floor(rand * pace.JITTER_MS))
     const recent = calls.filter(n => n > now - HOUR_MS)
     if (recent.length >= PACE.HOUR_CAP) at = Math.max(at, recent[recent.length - PACE.HOUR_CAP] + HOUR_MS)
     const today = vnDay(now)

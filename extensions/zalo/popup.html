@@ -8,7 +8,7 @@
 </head>
 <body>
   <main>
-    <header><div><p class="eyebrow">CHỈ NHẬN TIN</p><h1>Zalo → CRM</h1></div><span id="status" class="status" role="status">Đang kiểm tra…</span></header>
+    <header><div><p class="eyebrow">KHÔNG GỬI TIN</p><h1>Zalo → CRM</h1></div><span id="status" class="status" role="status">Đang kiểm tra…</span></header>
     <section class="account" aria-labelledby="account-heading">
       <h2 id="account-heading">Tài khoản Zalo</h2>
       <p id="account-name">Chưa nhận dạng tài khoản</p>
@@ -40,9 +40,11 @@
       <p class="muted">Chat cá nhân hiện ở đây sau khi có tin mới. Chat ẩn không hiện và không được chuyển.</p>
     </section>
     <section class="actions" aria-label="Tác vụ tiện ích">
+      <button id="history-probe-button" type="button" hidden>Thử lấy tin cũ (2 lần gọi)</button>
       <button id="report-button" class="subtle" type="button">Chép báo cáo kỹ thuật</button>
       <button id="disconnect-button" class="danger" type="button" hidden>Ngắt kết nối</button>
     </section>
+    <p id="probe-status" class="muted" role="status" aria-live="polite"></p>
     <p id="notice" class="notice" role="status" aria-live="polite"></p>
     <footer>Không gửi tin vào Zalo. Không chuyển chat ẩn.</footer>
   </main>

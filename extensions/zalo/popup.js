@@ -15,6 +15,12 @@ const ERRORS = {
   'pair-too-many': 'Thử quá nhiều lần. Hãy đợi vài phút.', 'pair-disabled': 'CRM chưa bật tính năng này, hoặc địa chỉ chưa đúng.', network: 'Không tới được CRM. Hãy kiểm tra địa chỉ và mạng.',
   'already-paired': 'Tiện ích đã được ghép nối.',
 }
+const PROBE_REASONS = {
+  'dang-chay': 'Đang có một lượt thử chạy.', 'chua-ghep': 'Hãy ghép nối với CRM trước.', 'khong-co-tab': 'Hãy mở tab Zalo của đúng tài khoản đã ghép.',
+  'khong-tra-loi': 'Zalo không trả lời', 'khong-co-socket': 'trang Zalo chưa sẵn sàng (hãy tải lại tab Zalo)', 'khong-co-hook': 'chưa gắn được vào tab Zalo (hãy tải lại tab Zalo)',
+  'qua-som': 'gửi quá sớm', 'sai-lenh': 'lệnh không hợp lệ',
+}
+const probeText = probe => probe?.status === 'running' ? 'Đang thử…' : probe?.status === 'done' ? 'Xong' : probe?.status === 'paused' ? `Đã dừng: ${PROBE_REASONS[probe.reason] || probe.reason}` : ''
 const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
 const send = message => chrome.runtime.sendMessage(message)
 const notice = text => { $('notice').textContent = text }
@@ -74,6 +80,9 @@ const render = next => {
   $('pair-section').hidden = next.connected
   $('chat-section').hidden = !next.connected
   $('disconnect-button').hidden = !next.connected
+  $('history-probe-button').hidden = !next.connected
+  $('history-probe-button').disabled = next.probe?.status === 'running'
+  setText('probe-status', probeText(next.probe))
   if (next.connected) renderChats()
 }
 const refresh = async () => { try { render(await send({ type: 'get-state' })) } catch { notice('Không đọc được trạng thái tiện ích.') } }
@@ -122,6 +131,12 @@ function reset() {
   $('disconnect-button').textContent = 'Ngắt kết nối'
   $('disconnect-button').classList.remove('danger-confirm')
 }
+$('history-probe-button').addEventListener('click', async () => {
+  $('history-probe-button').disabled = true // chặn bấm đúp; phần nền cũng tự từ chối lượt thứ hai
+  const result = await send({ type: 'history-probe' }).catch(() => null)
+  notice(result?.ok ? 'Đã bắt đầu thử. Mất khoảng 2 phút: giữ tab Zalo mở, xong thì chép báo cáo kỹ thuật.' : (PROBE_REASONS[result?.reason] || explain()))
+  await refresh()
+})
 $('report-button').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(JSON.stringify(await send({ type: 'technical-report' }), null, 2))

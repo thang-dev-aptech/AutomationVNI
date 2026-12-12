@@ -26,11 +26,15 @@ node --test extensions/zalo/test/*.test.mjs
 
 Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo giả và CRM giả trên loopback. Không đăng nhập Zalo hay CRM thật.
 
+## Thử xin tin cũ (từ bản 1.2.0)
+
+Từ bản 1.2.0, tiện ích có thể gửi lệnh "xin tin cũ" cho Zalo, tối đa 2 lời gọi mỗi phút, 60 mỗi giờ và 200 mỗi ngày (ngày tính theo giờ Việt Nam). Hiện chỉ có nút "Thử lấy tin cũ (2 lần gọi)" trong popup: gửi đúng một lệnh cho chat cá nhân (510) rồi một lệnh cho nhóm (511), cách nhau ít nhất 30 giây, và ghi kết quả vào báo cáo kỹ thuật (`thuTinCu`). Khoá phiên của Zalo không rời khỏi trang; báo cáo chỉ ghi đã thấy khoá hay chưa (`thayKhoaPhien`). Tiện ích không bao giờ gửi tin cho khách.
+
 ## Chưa hỗ trợ
 
 - Chat mã hóa đầu cuối mà trang không giải mã được.
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
-- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên); tiện ích không tự gọi API Zalo để tải thêm.
+- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Bản 1.2.0 mới chỉ thử xin tin cũ, chưa đưa tin cũ đó về CRM theo kế hoạch riêng (xem mục dưới).
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm chỉ có tên sau khi Zalo tải thông tin nhóm.
 - Gửi tin vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
