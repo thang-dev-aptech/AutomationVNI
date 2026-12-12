@@ -20,7 +20,19 @@ const PROBE_REASONS = {
   'khong-tra-loi': 'Zalo không trả lời', 'khong-co-socket': 'trang Zalo chưa sẵn sàng (hãy tải lại tab Zalo)', 'khong-co-hook': 'chưa gắn được vào tab Zalo (hãy tải lại tab Zalo)',
   'qua-som': 'gửi quá sớm', 'sai-lenh': 'lệnh không hợp lệ',
 }
-const probeText = probe => probe?.status === 'running' ? 'Đang thử…' : probe?.status === 'done' ? 'Xong' : probe?.status === 'paused' ? `Đã dừng: ${PROBE_REASONS[probe.reason] || probe.reason}` : ''
+// Lý do dừng: giải thích bằng tiếng Việt, kèm mã gốc trong ngoặc để chủ dự án còn báo lại.
+const STOP_REASONS = {
+  'khong-co-socket': 'Không tìm thấy kết nối Zalo trong trang (có thể Zalo chạy kết nối trong worker)', 'khong-tra-loi': 'Zalo không trả lời trong 60 giây',
+  'tab-dong': 'Tab Zalo bị đóng hoặc tải lại giữa chừng', 'khong-ro-ket-qua': 'Tiện ích bị Chrome tạm dừng giữa lúc gửi, không rõ kết quả',
+  'khac-trang': 'Trang Zalo đã tải lại', 'khac-socket': 'Zalo đã kết nối lại', 'qua-som': 'Gọi quá sớm, đã chặn',
+  'khong-co-hook': 'Tiện ích chưa gắn được vào trang, hãy tải lại tab Zalo', 'khong-co-tab': 'Không thấy tab Zalo của đúng tài khoản đã ghép',
+}
+const stopText = reason => {
+  const code = String(reason || '')
+  const loi = /^loi-zalo-(-?\d+)$/.exec(code)
+  return `${loi ? `Zalo báo lỗi ${loi[1]}` : STOP_REASONS[code] || 'Lỗi khác'} (${code})`
+}
+const probeText = probe => probe?.status === 'running' ? 'Đang thử…' : probe?.status === 'done' ? 'Xong' : probe?.status === 'paused' ? `Đã dừng: ${stopText(probe.reason)}` : ''
 const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
 const send = message => chrome.runtime.sendMessage(message)
 const notice = text => { $('notice').textContent = text }

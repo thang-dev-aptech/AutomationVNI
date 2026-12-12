@@ -405,6 +405,10 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
     assert.deepEqual(await probeStartOne(), { ok: true })
     await waitFor(async () => (await storeGet('probeRun'))?.phase === 'listen', 'lượt thử chưa gửi lệnh', 20000)
     const probeTab = (await storeGet('probeRun')).tabId
+    // Trang đã tải lại (mã tài liệu khác): cầu nối từ chối ngay, không gửi khung nào.
+    const staleDoc = JSON.parse(await run(swSession, `chrome.tabs.sendMessage(${probeTab}, { type: 'request-old', cmd: 511, lastId: null, expectDocId: '00000000-0000-4000-8000-000000000000' }).then(x => JSON.stringify({ ok: x.ok, reason: x.reason }))`))
+    assert.deepEqual(staleDoc, { ok: false, reason: 'khac-trang' })
+    assert.deepEqual(clientFrames.map(f => f.cmd), [510], 'khac-trang thì không gửi khung mới')
     await run(popupSession, `chrome.tabs.remove(${probeTab}).then(()=>1)`)
     await waitFor(async () => (await storeGet('probe')).status === 'paused', 'đóng tab mà lượt thử không dừng', 20000)
     assert.equal((await storeGet('probe')).reason, 'tab-dong')
