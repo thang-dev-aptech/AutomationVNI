@@ -1,8 +1,8 @@
 // Cầu nối giữa trang Zalo và tiện ích. Giữ mã tài khoản của tab này suốt đời trang, vì phần nền có thể bị Chrome cho ngủ bất kỳ lúc nào.
 (() => {
   'use strict'
-  const core = globalThis.ZaloExtensionCore
-  if (!core) return
+  // Không dùng core.js ở đây: Chrome không nạp lại cùng một tệp cho thế giới ISOLATED khi mục MAIN cùng giai đoạn đã nạp nó (đo bằng test Chromium),
+  // nên cầu nối chỉ kiểm dạng của lý do; danh sách đóng do phần nền kiểm bằng core (C.preReason/C.afterReason/C.classifyFire).
   const MAX_WAITING = 2000
   const MAX_RESULT_MESSAGES = 50 // chỉ áp cho kết quả lịch sử; sự kiện thụ động giữ giới hạn của 1.3.0
   let hookReady = false
@@ -32,7 +32,8 @@
   const OWNED = ['messages', 'groups', 'hidden']
   const clean = data => {
     const phase = data.phase === 'sau-phat' ? 'sau-phat' : 'truoc-phat'
-    const reason = phase === 'sau-phat' ? core.afterReason(data.reason) : data.reason === 'san-sang' ? 'san-sang' : core.preReason(data.reason)
+    const shaped = typeof data.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(data.reason) ? data.reason : null
+    const reason = shaped ?? (phase === 'sau-phat' ? 'khong-ro' : 'sai-lenh')
     const ok = data.ok === true && (phase === 'sau-phat' ? reason === 'da-gui' : reason === 'san-sang')
     const out = { ok, phase, reason, docId, count: Number.isSafeInteger(data.count) && data.count >= 0 ? Math.min(data.count, 50) : 0 }
     if (Number.isSafeInteger(data.errorCode) && data.errorCode !== 0) out.errorCode = data.errorCode

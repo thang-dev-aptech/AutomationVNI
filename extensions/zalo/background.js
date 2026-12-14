@@ -615,6 +615,7 @@ const sendQueue = async () => {
     })
     limit = Math.min(MAX_BATCH, limit * 2)
     announce()
+    activeSoon() // dòng lịch sử vừa gửi xong thì nhóm kế được phép mở lượt (không đợi nhịp một phút)
   }
 }
 // Lấy dòng hiện hành trong DB và chỉ đổi attempts, nextAttempt: lane đã được nâng thành thụ động trong lúc chờ POST không bị trả về 'history'.

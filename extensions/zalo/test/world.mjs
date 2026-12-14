@@ -1,0 +1,282 @@
+// Dụng cụ dùng chung cho test Chromium 1.4.0: CRM giả (sổ lời gọi chủ động theo hợp đồng backend thật), Zalo giả (đăng nhập, danh sách ẩn,
+// getrecentv2/getoldv2/getmg-v2 mã hoá AES) và trình duyệt thật nạp tiện ích. Không gọi Zalo hay CRM thật: mọi địa chỉ là 127.0.0.1.
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { spawn } from 'node:child_process'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+export const SECRETS = { sessionKey: randomBytes(32), imei: 'IMEI-SECRET-MARKER-98765' }
+const KEY_TEXT = SECRETS.sessionKey.toString('base64')
+export const secretMarkers = () => [KEY_TEXT, SECRETS.imei]
+
+const seal = (key, object) => { const c = createCipheriv('aes-256-cbc', key, Buffer.alloc(16)); return Buffer.concat([c.update(typeof object === 'string' ? object : JSON.stringify(object), 'utf8'), c.final()]).toString('base64') }
+const open = (key, text) => { const d = createDecipheriv('aes-256-cbc', key, Buffer.alloc(16)); return Buffer.concat([d.update(text, 'base64'), d.final()]).toString('utf8') }
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' }
+
+/** CRM giả. Mô hình đủ để kiểm hành vi của tiện ích; các ràng buộc sâu (giờ, ngày, khoá hàng, migration) do test backend phủ. */
+const createCrm = () => {
+  const crm = {
+    channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [],
+    down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, ttlMs: 10000, requireHandoffs: true,
+    server: null, port: 0,
+  }
+  const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
+  crm.channel = channelOf
+  const send = (res, status, data, errorCode = null) => { res.writeHead(status, { 'content-type': 'application/json', ...CORS }); res.end(JSON.stringify({ success: status >= 200 && status < 300, data, message: '', errorCode })) }
+  const setHalt = (ch, reason) => { if (ch.haltReason) return; ch.haltReason = reason; ch.haltSeq += 1 }
+  crm.setHalt = (uid, reason) => setHalt(channelOf(uid), reason)
+  crm.revoke = token => { const info = crm.tokens.get(token); if (info) { const dev = channelOf(info.uid).devices.get(token); dev.revoked = true; if (!dev.handoff) { setHalt(channelOf(info.uid), 'chua-ban-giao'); channelOf(info.uid).quietUntil = Date.now() + 65 * 60000 } } }
+  const expireOpen = ch => { const open = ch.calls.find(c => !c.outcome); if (open && Date.now() > open.grantedAt + 10000 + 5000 + 30000 + 30000) { open.outcome = 'expired'; setHalt(ch, 'khong-ro-ket-qua') } }
+  crm.server = http.createServer((req, res) => {
+    if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end() }
+    if (crm.down) return req.socket.destroy()
+    let raw = ''; req.on('data', c => { raw += c }); req.on('end', async () => {
+      let body = null; try { if (raw) body = JSON.parse(raw) } catch {}
+      const path = req.url.replace(/^\/api\/zalo-personal\//, '')
+      const token = (req.headers.authorization || '').replace('Bearer ', '')
+      crm.log.push({ method: req.method, path, body, at: Date.now() })
+      if (path === 'pair' && req.method === 'POST') {
+        const t = `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
+        const ch = channelOf(body.zaloUserId)
+        crm.tokens.set(t, { uid: body.zaloUserId }); ch.devices.set(t, { revoked: false, handoff: null, createdAt: Date.now() })
+        return send(res, 200, { deviceToken: t, channelId: `channel-${body.zaloUserId}` })
+      }
+      const info = crm.tokens.get(token)
+      const dev = info && channelOf(info.uid).devices.get(token)
+      if (!info || dev.revoked) return send(res, 401, null, 'UNAUTHORIZED')
+      const ch = channelOf(info.uid)
+      if (path === 'heartbeat') return send(res, 200, { active: true })
+      if (path === 'chats' && req.method === 'GET') return send(res, 200, ch.chats)
+      if (path === 'chats' && req.method === 'PUT') { ch.chats = body.chats; return send(res, 200, { count: body.chats.length }) }
+      if (path === 'messages' && req.method === 'POST') {
+        crm.messages.push(body)
+        if (crm.failMessages) return send(res, crm.failMessages, null, 'TEST_FAIL')
+        const results = body.messages.map(m => {
+          const selected = ch.chats.some(c => c.threadId === m.threadId)
+          if (!selected) return { messageId: m.messageId, status: 'not-selected', type: m.type }
+          const key = `${info.uid}|${m.messageId}|${m.type}`
+          const dup = crm.accepted.some(a => a.key === key)
+          if (!dup) crm.accepted.push({ key, uid: info.uid, ...m })
+          return { messageId: m.messageId, status: dup ? 'duplicate' : 'accepted', type: m.type }
+        })
+        return send(res, 200, results)
+      }
+      if (path === 'active-calls/state') return send(res, 200, { channelId: `channel-${info.uid}`, deviceId: token, haltReason: ch.haltReason, haltSeq: ch.haltSeq, haltEffectiveAt: null, handoffDone: !!dev.handoff, quietUntil: ch.quietUntil || null })
+      if (path === 'active-calls/handoff' && req.method === 'POST') {
+        crm.handoffBodies.push({ uid: info.uid, token, body })
+        if (!dev.handoff) {
+          dev.handoff = { hadLegacy: !!body.hadLegacy, haltReason: body.haltReason || null }
+          if (body.haltReason) setHalt(ch, body.haltReason)
+          if (body.hadLegacy) ch.quietUntil = Math.max(ch.quietUntil, Date.now() + 65 * 60000)
+        }
+        return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
+      }
+      if (path === 'active-calls' && req.method === 'POST') {
+        if (crm.holdReserve) await crm.holdReserve
+        if (crm.forceReserve) return send(res, crm.forceReserve.status, crm.forceReserve.data, crm.forceReserve.errorCode || null)
+        expireOpen(ch)
+        if (crm.requireHandoffs && [...ch.devices.values()].some(d => !d.revoked && !d.handoff)) return send(res, 409, { reason: 'cho-ban-giao', retryAfterMs: 300000 }, 'ACTIVE_CALL_CHO_BAN_GIAO')
+        if (Date.now() < ch.quietUntil) return send(res, 409, { reason: 'cho-ban-giao', retryAfterMs: ch.quietUntil - Date.now() }, 'ACTIVE_CALL_CHO_BAN_GIAO')
+        if (ch.haltReason) return send(res, 409, { reason: 'dung-an-toan', haltReason: ch.haltReason, haltSeq: ch.haltSeq }, 'ACTIVE_CALL_DUNG_AN_TOAN')
+        if (ch.calls.some(c => !c.outcome)) return send(res, 409, { reason: 'dang-co-luot', retryAfterMs: 5000 }, 'ACTIVE_CALL_DANG_CO_LUOT')
+        if (ch.calls.some(c => c.nonce === body.nonce)) return send(res, 409, { reason: 'da-dung' }, 'ACTIVE_CALL_DA_DUNG')
+        const call = { nonce: body.nonce, kind: body.kind, token, grantedAt: Date.now(), outcome: null }
+        ch.calls.push(call); crm.grants.push({ uid: info.uid, ...call })
+        return send(res, 200, { ttlMs: crm.ttlMs })
+      }
+      if (path === 'active-calls/result' && req.method === 'POST') {
+        if (crm.forceResult) return send(res, crm.forceResult.status, crm.forceResult.data, crm.forceResult.errorCode || null)
+        const call = ch.calls.find(c => c.nonce === body.nonce && c.token === token)
+        if (!call) return send(res, 404, null, 'NOT_FOUND')
+        if (call.outcome && call.outcome !== body.outcome) return send(res, 409, { reason: 'da-co-ket-qua' }, 'ACTIVE_CALL_DA_CO_KET_QUA')
+        if (!call.outcome) {
+          call.outcome = body.outcome; crm.results.push({ uid: info.uid, nonce: body.nonce, outcome: body.outcome, errorCode: body.errorCode ?? null })
+          if (body.outcome === 'zalo-error') setHalt(ch, `loi-zalo-${body.errorCode}`)
+          if (body.outcome === 'unknown') setHalt(ch, 'khong-ro-ket-qua')
+        }
+        if (crm.dropResultResponse) return req.socket.destroy()
+        return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
+      }
+      if (path === 'active-calls/halt/clear' && req.method === 'POST') {
+        crm.clears.push(body)
+        if (!ch.haltReason) return send(res, 409, { reason: 'khong-dung' }, 'ACTIVE_CALL_KHONG_DUNG')
+        if (body.haltSeq !== ch.haltSeq) return send(res, 409, { reason: 'dung-moi', haltReason: ch.haltReason, haltSeq: ch.haltSeq }, 'ACTIVE_CALL_DUNG_MOI')
+        ch.haltReason = null
+        return send(res, 200, { cleared: true })
+      }
+      send(res, 404, null, 'NOT_FOUND')
+    })
+  })
+  return crm
+}
+
+const pageHtml = port => `<!doctype html><meta charset="utf-8"><title>Zalo giả</title><script>
+  window.boot = async () => {
+    for (const path of ['/api/login/getLoginInfo?imei=${SECRETS.imei}&zpw_ver=645&zpw_type=30', '/me', '/groups', '/hidden']) {
+      try { const t = await (await fetch(path)).text(); JSON.parse(t) } catch {}
+    }
+  }
+  window.boot()
+  window.pushProfile = (uid, name) => { JSON.parse(JSON.stringify({ error_code: 0, data: { uid, zpw_enk: '${KEY_TEXT}' } })); JSON.parse(JSON.stringify({ data: { profile: { userId: uid, displayName: name } } })) }
+  window.pushGroupMsgs = (list) => JSON.parse(JSON.stringify({ groupMsgs: list }))
+  window.pushHidden = (ids) => JSON.parse(JSON.stringify({ data: { pin: 'x', threads: ids.map(thread_id => ({ is_group: 1, thread_id })) } }))
+</script>`
+
+/** Zalo giả: đăng nhập, hồ sơ, tên nhóm, danh sách ẩn, getrecentv2/getoldv2 và getmg-v2. Mọi yêu cầu tới API chủ động được ghi lại kèm thời điểm nhận thực tế. */
+const createZalo = () => {
+  const zalo = {
+    uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
+    groups: {}, // id -> mảng tin, mới tới cũ
+    requests: [], names: {}, // names: id -> tên thật của getmg-v2
+    cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, l3String: false, hasMoreFlags: null, pageOverride: null,
+    secondPath: [], server: null, port: 0,
+  }
+  const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
+  zalo.server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x')
+    const origin = `http://127.0.0.1:${zalo.port}`
+    if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
+    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin] } } } })
+    if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name } } })
+    if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
+    if (url.pathname === '/hidden') return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } })
+    if (url.pathname === '/api/cm/getrecentv2' || url.pathname === '/api/cm/getoldv2') {
+      const params = JSON.parse(open(SECRETS.sessionKey, url.searchParams.get('params')))
+      const entry = { kind: 'cloud', path: url.pathname, at: Date.now(), params, search: url.search, nretry: url.searchParams.get('nretry'), cookie: !!req.headers.cookie }
+      zalo.requests.push(entry)
+      if (zalo.cloudDelay) await delay(zalo.cloudDelay)
+      if (zalo.cloudMode === 'redirect') { res.writeHead(307, { location: '/api/other/path' }); return res.end() }
+      if (zalo.cloudMode === 'outer-error') return json(res, { error_code: -69, error_message: 'x', data: null })
+      if (zalo.cloudMode === 'garbage') return json(res, { error_code: 0, data: 'bm90LWFlcy1kYXRh' })
+      const reply = inner => json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, { error_code: 0, data: zalo.l3String ? JSON.stringify(inner) : inner }) })
+      if (zalo.cloudMode === 'inner-error') return reply({ error: -69 })
+      const all = zalo.groups[params.groupId] || []
+      const cursor = params.globalMsgId === '0' ? null : params.globalMsgId
+      const rest = cursor ? all.filter(m => BigInt(m.msgId) < BigInt(cursor)) : all
+      let page = rest.slice(0, 50)
+      if (zalo.cloudMode === 'bad-record') page = page.map((m, i) => i === 0 ? { ...m, msgId: undefined } : m)
+      if (zalo.pageOverride) return reply(zalo.pageOverride)
+      const hasMore = rest.length > page.length ? 1 : 0
+      return reply({ error: 0, groupMsgs: page, lastMsgId: page.length ? String(page[page.length - 1].msgId) : '0', hasMore, isOld: hasMore, isFiltered: 0 })
+    }
+    if (url.pathname === '/api/other/path') { zalo.requests.push({ kind: 'redirect-target', path: url.pathname, at: Date.now() }); return json(res, { error_code: 0 }) }
+    if (url.pathname === '/api/group/getmg-v2' && req.method === 'POST') {
+      let raw = ''; req.on('data', c => { raw += c }); req.on('end', () => {
+        const ids = Object.keys(JSON.parse(JSON.parse(open(SECRETS.sessionKey, new URLSearchParams(raw).get('params'))).gridVerMap))
+        zalo.requests.push({ kind: 'names', path: url.pathname, at: Date.now(), ids, search: url.search })
+        if (zalo.namesMode === 'redirect') { res.writeHead(307, { location: '/api/other/path' }); return res.end() }
+        if (zalo.namesMode === 'error') return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: -69, data: null }) })
+        json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { gridInfoMap: Object.fromEntries(ids.map(id => [id, { name: zalo.names[id] || `Tên ${id}`, totalMember: 3 }])) } }) })
+      })
+      return
+    }
+    res.writeHead(404); res.end()
+  })
+  zalo.cloud = () => zalo.requests.filter(r => r.kind === 'cloud')
+  zalo.active = () => zalo.requests.filter(r => r.kind === 'cloud' || r.kind === 'names')
+  return zalo
+}
+
+/** Tin nhóm của Zalo giả: `count` tin, mã giảm dần (mới tới cũ), 17 chữ số và khác nhau giữa các nhóm (CRM bỏ trùng theo mã tin của cả kênh). */
+export const makeGroupHistory = (groupId, count, offset = 0n) => Array.from({ length: count }, (_, i) => ({
+  msgId: String(BigInt(groupId) * 10n ** 13n + offset + BigInt(count - i)), uidFrom: 'member-1', idTo: groupId, dName: 'Thành viên', ts: String(Date.now() - i * 60000), msgType: 'webchat', content: `lich-su-${groupId}-${i}`,
+}))
+
+const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
+
+/** Dựng thế giới: hai máy chủ giả + một Chromium (headless) đã nạp bản chép của tiện ích với địa chỉ Zalo thay bằng loopback (chỉ trên bản chép). */
+export const createWorld = async (options = {}) => {
+  const crm = createCrm(); const zalo = createZalo()
+  crm.port = await listen(crm.server); zalo.port = await listen(zalo.server)
+  const root = mkdtempSync(join(tmpdir(), 'zalo-extension-e2e-'))
+  const extension = join(root, 'extension'); const profile = join(root, 'profile')
+  cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
+  // Chỉ test, trên bản chép: groupHostOk chấp nhận loopback http. Bản thật không đổi (core.test.mjs kiểm riêng).
+  const corePath = join(extension, 'core.js'); const coreText = readFileSync(corePath, 'utf8')
+  const relaxed = coreText.replace(/^ {2}const groupHostOk = .*$/m, "  const groupHostOk = url => url.protocol === 'http:' && url.hostname === '127.0.0.1'")
+  assert.notEqual(relaxed, coreText, 'không thay được dòng groupHostOk')
+  if (options.relax !== false) writeFileSync(corePath, relaxed)
+  const manifestPath = join(extension, 'manifest.json'); const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const fakeZalo = `http://127.0.0.1:${zalo.port}/*`
+  manifest.host_permissions = [fakeZalo, 'http://127.0.0.1/*']; manifest.optional_host_permissions = ['http://127.0.0.1/*']
+  manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
+  const w = { crm, zalo, root, extension, profile, binary, options }
+  const extId = [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
+  w.extId = extId
+  w.launch = async () => {
+    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const debugUrl = await new Promise((resolve, reject) => {
+      let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 20000)
+      w.browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
+      w.browser.once('error', reject)
+    })
+    w.cdp = new WebSocket(debugUrl); await new Promise((resolve, reject) => { w.cdp.onopen = resolve; w.cdp.onerror = reject })
+    let nextId = 0; const pending = new Map()
+    w.cdp.onmessage = event => { const data = JSON.parse(event.data); if (pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id) } }
+    w.call = (method, params = {}, sessionId) => new Promise(resolve => { const id = ++nextId; pending.set(id, resolve); w.cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })) })
+    w.attach = async targetId => (await w.call('Target.attachToTarget', { targetId, flatten: true })).result.sessionId
+    w.target = async url => { const created = await w.call('Target.createTarget', { url }); return w.attach(created.result.targetId) }
+    w.run = async (session, expression, userGesture = false) => {
+      const result = await w.call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, session)
+      if (result.error) throw new Error(result.error.message)
+      if (result.result?.exceptionDetails) throw new Error(`${expression.slice(0, 80)} -> ${result.result.exceptionDetails.exception?.description || result.result.exceptionDetails.text}`)
+      return result.result?.result?.value
+    }
+    w.zaloTab = await w.target(`http://127.0.0.1:${zalo.port}/`)
+    await delay(1500)
+    w.popup = await w.target(`chrome-extension://${extId}/popup.html`)
+    await delay(300)
+    await w.state() // đánh thức phần nền
+    const info = (await w.call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
+    assert.ok(info, 'không thấy service worker của tiện ích')
+    w.sw = await w.attach(info.targetId)
+    await w.run(w.sw, `globalThis.__testPaceScale = ${options.paceScale ?? 0.01}`) // chỉ rút độ ngẫu nhiên; khoảng cách tối thiểu 30 giây luôn thật
+  }
+  w.close = async () => {
+    try { w.cdp?.close() } catch {}
+    try { w.browser?.kill('SIGKILL') } catch {}
+    await delay(500)
+    await new Promise(resolve => { crm.server.closeAllConnections?.(); crm.server.close(resolve) })
+    await new Promise(resolve => { zalo.server.closeAllConnections?.(); zalo.server.close(resolve) })
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+  w.relaunch = async () => { try { w.cdp?.close() } catch {}; try { w.browser?.kill('SIGKILL') } catch {}; await delay(800); await w.launch() }
+  w.waitFor = async (fn, message, timeout = 15000) => {
+    const until = Date.now() + timeout
+    while (Date.now() < until) { if (await fn()) return; await delay(200) }
+    let extra = ''
+    try { extra = ` | activeRun=${JSON.stringify(await w.store('activeRun'))} halt=${JSON.stringify(await w.store('activeHalt'))} history=${JSON.stringify(await w.store('history'))}` } catch {}
+    assert.fail(`${message}${extra}`)
+  }
+  w.state = async () => JSON.parse(await w.run(w.popup, "chrome.runtime.sendMessage({type:'get-state'}).then(x=>JSON.stringify(x))"))
+  w.report = async () => JSON.parse(await w.run(w.popup, "chrome.runtime.sendMessage({type:'technical-report'}).then(x=>JSON.stringify(x))"))
+  w.store = async key => JSON.parse(await w.run(w.popup, `chrome.storage.local.get(${JSON.stringify(key)}).then(x=>JSON.stringify(x[${JSON.stringify(key)}]??null))`))
+  w.setStore = values => w.run(w.popup, `chrome.storage.local.set(${JSON.stringify(values)}).then(()=>1)`)
+  w.allStorage = () => w.run(w.popup, 'chrome.storage.local.get(null).then(x=>JSON.stringify(x))')
+  w.allSession = () => w.run(w.popup, 'chrome.storage.session.get(null).then(x=>JSON.stringify(x))')
+  w.idb = async name => JSON.parse(await w.run(w.popup, `new Promise((res,rej)=>{const r=indexedDB.open('zalo-crm-inbox');r.onerror=()=>rej(r.error);r.onsuccess=()=>{const q=r.result.transaction('${name}').objectStore('${name}').getAll();q.onsuccess=()=>res(JSON.stringify(q.result))}})`))
+  w.idbPut = (name, rows) => w.run(w.popup, `new Promise((res,rej)=>{const r=indexedDB.open('zalo-crm-inbox');r.onerror=()=>rej(r.error);r.onsuccess=()=>{const tx=r.result.transaction('${name}','readwrite');const s=tx.objectStore('${name}');for(const row of ${JSON.stringify(rows)})s.put(row);tx.oncomplete=()=>res(1)}})`)
+  w.sendMessage = message => run(w, message)
+  w.pair = async (uidName = 'Tài khoản công việc') => {
+    await w.waitFor(async () => (await w.run(w.popup, "document.querySelector('#account-name').textContent"))?.includes(uidName), `không nhận ra tài khoản (popup=${await w.run(w.popup, "document.querySelector('#account-name').textContent")}; trang=${await w.run(w.zaloTab, 'JSON.stringify(performance.getEntriesByType("resource").map(e=>e.name))')})`)
+    await w.run(w.popup, `document.querySelector('#crm-address').value='http://127.0.0.1:${crm.port}'; document.querySelector('#pair-code').value='CODE'`)
+    await w.run(w.popup, "document.querySelector('#pair-button').click()", true)
+    await w.waitFor(async () => (await w.state()).connected, 'ghép nối không thành công', 20000)
+  }
+  /** Mỗi nhóm có một tin thụ động (JSON.parse của trang) để vào danh sách chọn; CRM đã nhận PUT chats thì nhóm "sendable". */
+  w.touchGroups = ids => w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify(ids.map(id => ({ msgId: `p-${id}-${Date.now()}`, uidFrom: 'member-1', idTo: id, dName: 'Thành viên', ts: String(Date.now()), msgType: 'webchat', content: 'x' })))}); 1`)
+  w.alarmTicks = async (n = 5) => { for (let i = 0; i < n; i++) { await w.run(w.sw, 'runActive().then(()=>1)'); await delay(500) } }
+  w.openZaloTab = async () => (await w.call('Target.createTarget', { url: `http://127.0.0.1:${zalo.port}/` })).result.targetId
+  w.closeTab = targetId => w.call('Target.closeTarget', { targetId })
+  w.startHistory = () => w.setStore({ history: { uid: zalo.uid, status: 'running', reason: '', eligibleAt: 0 } })
+  return w
+}
+const run = (w, message) => w.run(w.popup, `chrome.runtime.sendMessage(${JSON.stringify(message)}).then(x=>JSON.stringify(x))`).then(JSON.parse)
+export { run as sendOwn }
