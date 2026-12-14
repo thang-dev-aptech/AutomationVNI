@@ -60,19 +60,24 @@ const countStats = counts => locked(async () => save({ stats: bump((await load()
 // ── Hàng đợi ────────────────────────────────────────────────────────────────
 let dbPromise
 const openDb = () => dbPromise ??= new Promise((resolve, reject) => {
-  const request = indexedDB.open('zalo-crm-inbox', 1)
+  const request = indexedDB.open('zalo-crm-inbox', 2)
   request.onupgradeneeded = () => {
-    for (const name of ['queue', 'seen']) request.result.createObjectStore(name, { keyPath: ['uid', 'messageId', 'type'] })
+    const db = request.result
+    for (const name of ['queue', 'seen']) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: ['uid', 'messageId', 'type'] })
+    // Bốn store lịch sử không bao giờ bị xoá khi 401, ngắt kênh hay ghép nối: trần 100 tin đúng cho một lần cài.
+    for (const [name, keyPath] of [['historyGroups', ['uid', 'groupId']], ['historyCount', ['uid', 'groupId']], ['historyIds', ['uid', 'messageId']], ['historyDone', ['uid', 'nonce']]]) {
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath })
+    }
   }
   request.onsuccess = () => resolve(request.result)
   request.onerror = () => { dbPromise = null; reject(request.error) }
 })
-const transact = async action => {
+const transact = async (action, stores = ['queue', 'seen']) => {
   const db = await openDb()
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['queue', 'seen'], 'readwrite')
+    const tx = db.transaction(stores, 'readwrite')
     const out = {}
-    action(tx.objectStore('queue'), tx.objectStore('seen'), out)
+    action(tx.objectStore('queue'), tx.objectStore('seen'), out, tx)
     tx.oncomplete = () => resolve(out)
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error || new Error('db-abort'))
@@ -98,10 +103,16 @@ const finishRows = rows => transact((queue, seen) => {
 const addDropped = count => locked(async () => save({ dropped: ((await load()).dropped || 0) + count }))
 const prune = async () => {
   const cutoff = Date.now() - MAX_AGE
-  const rows = await queueRows()
-  const fresh = rows.filter(row => row.createdAt >= cutoff)
-  const drop = [...rows.filter(row => row.createdAt < cutoff), ...fresh.slice(0, Math.max(0, fresh.length - MAX_QUEUE))]
-  if (drop.length) { await removeRows(drop); await addDropped(drop.length) }
+  // Chọn và xoá trong cùng một transaction, đọc `lane` ngay trong đó: dòng vừa được nâng thành thụ động không bị coi là dòng lịch sử.
+  const { dropped } = await transact((queue, _seen, out) => {
+    out.dropped = 0
+    queue.getAll().onsuccess = event => {
+      const drop = C.pruneRows(event.target.result, cutoff, MAX_QUEUE)
+      for (const row of drop) queue.delete(keyOf(row))
+      out.dropped = drop.length
+    }
+  })
+  if (dropped) await addDropped(dropped)
   const seen = (await readStore('seen', 'getAll')).sort((a, b) => a.createdAt - b.createdAt)
   const old = seen.filter((row, index) => row.createdAt < cutoff || index < seen.length - MAX_QUEUE)
   if (old.length) await transact((_queue, store) => { for (const row of old) store.delete(keyOf(row)) })
@@ -139,6 +150,19 @@ const statusOf = (state, knowsHidden) => {
   if (!knowsHidden) return 'waiting-hidden'
   return state.netError ? 'offline' : 'connected'
 }
+const haltPublic = async state => {
+  const link = await linkOf(state)
+  return link && state.activeHalt?.link === link ? { link, reason: C.historyReason(state.activeHalt.reason), haltSeq: Number.isSafeInteger(state.activeHalt.haltSeq) ? state.activeHalt.haltSeq : null } : null
+}
+const historyPublic = async state => {
+  const uid = state.pairedUid
+  const meta = uid && state.deviceToken ? await historyMeta(uid).catch(() => ({ groups: {}, counts: {} })) : { groups: {}, counts: {} }
+  const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden: await loadHidden(uid), groups: meta.groups, counts: meta.counts }) : { needed: 0, finished: 0 }
+  return {
+    status: state.history?.status || 'idle', reason: C.historyReason(state.history?.reason || ''), groupsTotal: picked.needed + picked.finished, groupsDone: picked.finished,
+    messages: Object.values(meta.counts).reduce((sum, n) => sum + n, 0), cancelling: !!state.activeRun?.cancelled,
+  }
+}
 const publicState = async () => {
   await ensureTabs()
   const state = await load()
@@ -151,7 +175,7 @@ const publicState = async () => {
     // Trước khi ghép nối: tài khoản đang mở. Sau khi ghép nối: tài khoản đã ghép.
     accountName: state.deviceToken ? state.pairedName : state.observed?.name || '', accountKnown: !!state.observed?.uid,
     crmOrigin: state.crmOrigin || '', queueCount, lastSentAt: state.lastSentAt || null, dropped: state.dropped || 0,
-    probe: { status: state.probe?.status || 'idle', reason: state.probe?.reason || '' },
+    history: await historyPublic(state), halt: await haltPublic(state), waitHandoff: !!state.waitHandoff,
     groupNames: { status: state.groupNames?.status || 'idle', reason: state.groupNames?.reason || '' },
     netError: state.netError || '', selectionPending: !!state.selectionPending,
     chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
@@ -172,9 +196,9 @@ const announce = () => {
 
 // ── Gọi CRM ─────────────────────────────────────────────────────────────────
 /** Không bao giờ ném lỗi; status 0 là không tới được CRM. Mã thiết bị chỉ nằm trong tiêu đề Authorization. */
-const callCrm = async (state, method, path, body) => {
+const callCrm = async (state, method, path, body, timeoutMs = 20000) => {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 20000)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const headers = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -186,8 +210,8 @@ const callCrm = async (state, method, path, body) => {
     const json = await response.json().catch(() => null)
     const after = response.headers.get('Retry-After') || ''
     const retryAfter = /^\d+$/.test(after) ? Number(after) * 1000 : Math.max(0, Date.parse(after) - Date.now()) || 0
-    return { status: response.status, data: json?.success ? json.data : null, retryAfter }
-  } catch { return { status: 0, data: null, retryAfter: 0 } } finally { clearTimeout(timer) }
+    return { status: response.status, data: json?.success ? json.data : null, raw: json?.data ?? null, retryAfter }
+  } catch { return { status: 0, data: null, raw: null, retryAfter: 0 } } finally { clearTimeout(timer) }
 }
 const sameLink = (a, b) => a.deviceToken === b.deviceToken && a.crmOrigin === b.crmOrigin
 /** Cập nhật trạng thái kết nối theo phản hồi. Trả về false khi phải ngừng. Phản hồi của lần ghép nối cũ bị bỏ qua. */
@@ -197,7 +221,8 @@ const acceptResponse = async (used, status) => {
     const state = await load()
     if (!sameLink(state, used)) return false
     if (kind === 'reauth') {
-      await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '' })
+      // C4b: 401 giữ ô activeRun ở pha sending (đợi kết quả fire), các pha khác thì giải phóng. pendingReports và bốn store lịch sử được giữ.
+      await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, ...(state.activeRun && state.activeRun.phase !== 'sending' ? { activeRun: null } : {}) })
       await transact((queue, seen) => { queue.clear(); seen.clear() })
       await releasePermission(state.crmOrigin)
       return false
@@ -281,6 +306,8 @@ const onMessages = async (uid, data, tabId) => {
   const added = await locked(async () => {
     if (!await gate(tabId, uid, data)) return 0
     const [state, hidden] = [await load(), await loadHidden(uid)]
+    // Đang chờ khôi phục lựa chọn sau khi ghép: không học chat, không PUT chats, không ghi queue. Chỉ giữ tin trong bộ đệm.
+    if (state.pairRestore && state.deviceToken && tabId !== undefined) { await holdEvent(tabId, uid, data); return 0 }
     const counts = {}
     for (const m of messages) {
       const key = [m.isGroup ? 'nhom' : 'ca-nhan', m.isSelf ? 'cua-minh' : 'cua-khach', data.source === 'socket' ? 'socket' : 'trang', ...(m.type === 'recall' ? ['thu-hoi'] : [])].join('_')
@@ -314,7 +341,11 @@ const onMessages = async (uid, data, tabId) => {
         const row = { ...message, uid, createdAt: Date.now(), attempts: 0, nextAttempt: 0 }
         seen.get(keyOf(row)).onsuccess = event => {
           if (event.target.result) return
-          queue.get(keyOf(row)).onsuccess = found => { if (!found.target.result) { queue.put(row); out.count++ } }
+          queue.get(keyOf(row)).onsuccess = found => {
+            const existing = found.target.result
+            if (!existing) { queue.put(row); out.count++ }
+            else if (existing.lane === 'history') { const { lane: _lane, ...passive } = existing; queue.put(passive) } // tin vừa tới qua socket: không bị prune() xoá như dòng lịch sử
+          }
         }
       }
     })
@@ -322,7 +353,7 @@ const onMessages = async (uid, data, tabId) => {
   })
   if (added && await readStore('queue', 'count') > MAX_QUEUE) await prune()
   if (added) sendSoon()
-  if (messages.some(m => m.isGroup)) nameSoon()
+  if (messages.some(m => m.isGroup)) activeSoon()
 }
 /**
  * Tin và danh sách nhóm tới khi tab chưa báo danh sách chat ẩn mới: chỉ giữ trong bộ nhớ phiên (không ghi đĩa),
@@ -332,6 +363,19 @@ const MAX_HELD = 300
 // Bộ nhớ phiên của Chrome có hạn mức theo dung lượng: giữ tối đa chừng này ký tự cho mọi tab cộng lại.
 const MAX_HELD_CHARS = 3 * 1024 * 1024
 const hiddenReady = async (tabId, uid) => ((await chrome.storage.session.get('hiddenTabs')).hiddenTabs || {})[tabId] === uid
+// Tài liệu hiện hành của từng tab (storage.session): chỉ tiến theo docOrigin, tài liệu cũ tới muộn không đưa lại.
+const loadTabDocs = async () => (await chrome.storage.session.get('tabDocs')).tabDocs || {}
+const isCurrentDoc = async (tabId, data) => typeof data?.docId === 'string' && (await loadTabDocs())[tabId]?.docId === data.docId
+/** Gọi trong `locked`. Tài liệu mới của tab thì trạng thái "đã biết danh sách ẩn" của tab bị xoá cho tới khi tài liệu mới gửi hidden. */
+const noteDoc = async (tabId, data) => {
+  const docs = await loadTabDocs()
+  const { doc, changed } = C.nextTabDoc(docs[tabId], { docId: data?.docId, docOrigin: data?.docOrigin })
+  if (!changed) return
+  docs[tabId] = doc
+  const { hiddenTabs = {} } = await chrome.storage.session.get('hiddenTabs')
+  hiddenTabs[tabId] = ''
+  await chrome.storage.session.set({ tabDocs: docs, hiddenTabs })
+}
 const countOf = event => Array.isArray(event?.messages) ? event.messages.length : 0
 const addLost = async count => { if (count > 0) await save({ dropped: ((await load()).dropped || 0) + count }) }
 const holdEvent = async (tabId, uid, data) => {
@@ -377,6 +421,7 @@ const dropHeld = async tabId => {
  * thì giữ sự kiện trong bộ nhớ phiên; tab đã đóng thì bỏ và đếm. Trả về true khi được xử lý tiếp.
  */
 const gate = async (tabId, uid, data) => {
+  if (tabId !== undefined && !await isCurrentDoc(tabId, data)) { await addLost(countOf(data)); return false } // tài liệu cũ tới muộn
   if (tabId === undefined || await hiddenReady(tabId, uid)) return true
   if (tabs.has(tabId)) await holdEvent(tabId, uid, data)
   else await addLost(countOf(data))
@@ -407,12 +452,15 @@ const sweepHidden = () => locked(async () => {
 const onPageEvent = async (uid, data, tabId, replay = false) => {
   if (!data || typeof data !== 'object') return
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
+  if (tabId !== undefined && !replay) {
+    // Mỗi sự kiện mang docId và docOrigin của tài liệu gửi nó. Tài liệu cũ tới muộn thì bỏ; tài liệu mới hơn thì thay và tab về trạng thái chưa biết danh sách ẩn.
+    await locked(() => noteDoc(tabId, data))
+    if (!await isCurrentDoc(tabId, data)) return
+  }
   if (tabId !== undefined && uid && !replay) { await ensureTabs(); tabs.set(tabId, uid) }
   if (data.kind === 'page-start' && tabId !== undefined) { await ensureTabs(); tabs.set(tabId, ''); await locked(() => setHiddenTab(tabId, '')) }
   if (data.kind === 'messages' && uid) await onMessages(uid, data, tabId)
-  if (data.kind === 'packet') { await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 }); await countProbe(data.command, tabId, { errorCode: data.errorCode }) }
-  if (data.kind === 'messages' && data.source === 'socket' && Array.isArray(data.messages)) await countProbe(data.command, tabId, { tinCount: data.messages.length })
-  if (tabId !== undefined && !replay && (data.kind === 'page-start' || (data.kind === 'account' && uid))) await dropProbeTab(tabId, data.kind === 'account' ? uid : undefined)
+  if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
   if (data.kind === 'session-key-seen' && data.value === true) await chrome.storage.session.set({ thayKhoaPhien: true }) // chỉ true/false, không bao giờ là nội dung khoá
   if (data.kind === 'decode-error') {
     await countStats({ [`loi-giai-ma_${Number(data.command) || 0}_${text(data.error, 40).replace(/[^a-z0-9-]/gi, '') || 'loi'}`]: 1 })
@@ -444,11 +492,16 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
     })
     if (renamed) drain() // tên thật vừa thay tên tạm: CRM cần nhận lại danh sách chat
   }
-  if (data.kind === 'hidden' && uid && tabId !== undefined && Array.isArray(data.ids)) {
+  // Chỉ nhận danh sách ẩn của tài liệu hiện hành và đúng UID đang ghép (chưa ghép thì UID đang quan sát); thiếu ownerUid thì bỏ.
+  if (data.kind === 'hidden' && uid && tabId !== undefined && Array.isArray(data.ids) && data.ownerUid === uid) {
     const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, 5000)
     let held = []
     let heldLost = 0
+    let accepted = false
     await locked(async () => {
+      const pre = await load()
+      if (uid !== ownerUid(pre) || !await isCurrentDoc(tabId, data)) return
+      accepted = true
       const { hiddenIds = {}, hiddenTabs = {} } = await chrome.storage.session.get(['hiddenIds', 'hiddenTabs'])
       // Còn tab Zalo khác có thể của tài khoản này (cùng UID, đã báo cho UID này, hoặc đang tải lại nên chưa rõ UID):
       // không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn. Chỉ khi đây là tab duy nhất mới thay hẳn.
@@ -460,13 +513,17 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
       const state = await load()
       if (!(state.deviceToken && uid !== state.pairedUid)) await dropHiddenLocal(state, new Set(ids)) // danh sách của tài khoản khác thì không đụng dữ liệu
       await setHiddenTab(tabId, uid)
+      // Khôi phục lựa chọn đã chờ danh sách ẩn: áp trong cùng lần giữ khoá, trước khi giải phóng tin đang giữ.
+      await applyPairRestore(new Set(ids))
       ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid).catch(() => ({ events: [], lost: 0 })))
     })
-    if (heldLost) await locked(() => addLost(heldLost))
-    for (const event of held) await onPageEvent(uid, event, tabId, true)
-    await pushSelection()
-    drain()
-    nameSoon()
+    if (accepted) {
+      if (heldLost) await locked(() => addLost(heldLost))
+      for (const event of held) await onPageEvent(uid, event, tabId, true)
+      await pushSelection()
+      drain()
+      activeSoon()
+    }
   }
   announce()
 }
@@ -496,15 +553,20 @@ const sendQueue = async () => {
       await removeRows(rows.filter(row => !kept.has(row)))
       // Chỉ gửi tin của chat CRM đã xác nhận trong danh sách; chat còn lại đợi lượt lưu danh sách sau.
       const ready = sendableKeys(now)
-      const sendable = new Set([...kept].filter(row => ready.has(C.chatKey(row))))
-      if (sendable.size < kept.size && !now.selectionPending) await markPending()
-      return { sendable, waiting: sendable.size < kept.size }
+      // Tin thu hồi chờ tin gốc còn trong queue (cùng UID, không lọc theo nextAttempt): dòng bị giữ, loại khỏi mọi bước sau.
+      const held = C.heldRecalls([...kept])
+      const sendable = new Set([...kept].filter(row => ready.has(C.chatKey(row)) && !held.has(row)))
+      if (sendable.size + held.size < kept.size && !now.selectionPending) await markPending()
+      const originals = new Set([...held].map(row => row.messageId))
+      const holdUntil = [...kept].filter(row => row.type !== 'recall' && originals.has(row.messageId)).map(row => row.nextAttempt)
+      return { sendable, waiting: sendable.size + held.size < kept.size, held: held.size, holdUntil }
     })
     if (!wanted) return
     if (wanted.waiting && !wanted.sendable.size) return scheduleRetry(Date.now() + 2000)
     const due = [...wanted.sendable].filter(row => row.nextAttempt <= Date.now())
     if (!due.length) {
-      if (wanted.sendable.size) scheduleRetry(Math.min(...[...wanted.sendable].map(row => row.nextAttempt)))
+      const times = [...[...wanted.sendable].map(row => row.nextAttempt), ...(wanted.held ? wanted.holdUntil : [])]
+      if (times.length) scheduleRetry(Math.min(...times))
       return
     }
     // CRM lỗi liên tiếp thì gửi từng tin, để một tin hỏng không chặn mãi các tin khác.
@@ -532,14 +594,21 @@ const sendQueue = async () => {
       if (isolate && status !== 0 && status !== 429) await postpone(batch, 60000) // nhường cho tin khác thử trước
       return backOff(retryAfter)
     }
+    // Kết quả ghép theo cặp (messageId, type) và phải khớp số lượng; không khớp thì cả lô là lỗi tạm.
+    const results = C.matchSendResults(batch, data)
+    if (!results) {
+      if (isolate && status !== 0 && status !== 429) await postpone(batch, 60000)
+      return backOff(retryAfter)
+    }
+    const rowKey = row => `${row.messageId}|${row.type}`
     // CRM không có chat trong danh sách (ví dụ máy khác cùng tài khoản vừa lưu danh sách của nó): lưu lại danh sách rồi thử lại vài lần.
-    const refused = new Set(data.filter(x => x?.status === 'not-selected').map(x => x.messageId))
-    const giveUp = batch.filter(row => refused.has(row.messageId) && row.attempts >= 4)
-    const done = new Set([...data.filter(x => ['accepted', 'duplicate', 'invalid'].includes(x?.status)).map(x => x.messageId), ...giveUp.map(row => row.messageId)])
-    if (refused.size > giveUp.length) await locked(markPending)
-    const invalid = data.filter(x => x?.status === 'invalid').length + giveUp.length
-    await finishRows(batch.filter(row => done.has(row.messageId)))
-    await postpone(batch.filter(row => !done.has(row.messageId)), 5000)
+    const refused = batch.filter(row => results.get(rowKey(row)) === 'not-selected')
+    const giveUp = refused.filter(row => row.attempts >= 4)
+    const done = new Set([...batch.filter(row => ['accepted', 'duplicate', 'invalid'].includes(results.get(rowKey(row)))).map(rowKey), ...giveUp.map(rowKey)])
+    if (refused.length > giveUp.length) await locked(markPending)
+    const invalid = batch.filter(row => results.get(rowKey(row)) === 'invalid').length + giveUp.length
+    await finishRows(batch.filter(row => done.has(rowKey(row))))
+    await postpone(batch.filter(row => !done.has(rowKey(row))), 5000)
     await locked(async () => {
       const now = await load()
       await save({ failures: 0, retryAt: 0, lastSentAt: Date.now(), dropped: (now.dropped || 0) + invalid })
@@ -548,10 +617,12 @@ const sendQueue = async () => {
     announce()
   }
 }
+// Lấy dòng hiện hành trong DB và chỉ đổi attempts, nextAttempt: lane đã được nâng thành thụ động trong lúc chờ POST không bị trả về 'history'.
 const postpone = (rows, least) => rows.length ? transact(queue => {
   for (const row of rows) {
     queue.get(keyOf(row)).onsuccess = event => { // đã bị bỏ chọn trong lúc chờ thì không ghi lại
-      if (event.target.result) queue.put({ ...row, attempts: row.attempts + 1, nextAttempt: Date.now() + Math.max(least, C.retryDelay(row.attempts)) })
+      const current = event.target.result
+      if (current) queue.put({ ...current, attempts: (current.attempts || 0) + 1, nextAttempt: Date.now() + Math.max(least, C.retryDelay(current.attempts || 0)) })
     }
   }
 }) : null
@@ -594,14 +665,22 @@ const pair = async ({ crmAddress, code }) => {
     await releasePermission(origin)
     return { ok: false, code: status === 401 ? 'pair-invalid' : status === 429 ? 'pair-too-many' : status === 404 ? 'pair-disabled' : status ? 'pair-failed' : 'network' }
   }
+  const link = await makeLink(origin, observed.uid, data.deviceToken)
   await locked(async () => {
     await transact((queue, seen) => { queue.clear(); seen.clear() })
+    const old = await load()
+    // Bằng chứng 1.3 chỉ dùng cho liên kết ghép đầu tiên trên cùng UID với tài khoản cũ.
+    const legacy = old.legacyPending?.uid === observed.uid ? old.legacyPending : null
     await save({
       crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
-      netError: '', selectedChats: [], serverChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0,
+      netError: '', selectedChats: [], serverChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0, pairRestore: null,
+      handoffs: { [link]: { hadLegacy: !!legacy?.hadLegacy, haltReason: legacy?.haltReason ?? null, done: false } },
+      activeHalt: legacy?.haltReason ? { link, reason: legacy.haltReason, haltSeq: null } : null,
+      ...(legacy ? { legacyPending: null } : {}),
+      history: old.history?.uid === observed.uid ? old.history : { ...IDLE_HISTORY, uid: observed.uid, eligibleAt: Date.now() + 120000 },
     })
   })
-  // Ghép lại máy cũ: lấy lại danh sách chat đang lưu ở CRM, nhưng chỉ khi đã có danh sách chat ẩn mới; nếu chưa thì danh sách tự dựng lại theo tin tới.
+  // Ghép lại máy cũ: lấy lại danh sách chat đang lưu ở CRM. Chưa biết danh sách chat ẩn thì giữ kết quả ở pairRestore, không bỏ.
   const state = await load()
   const revisionBefore = state.selectionRevision || 0
   const chats = await callCrm(state, 'GET', 'chats')
@@ -609,25 +688,56 @@ const pair = async ({ crmAddress, code }) => {
     await locked(async () => {
       const [now, hidden] = [await load(), await loadHidden(state.pairedUid)]
       // Danh sách đã đổi ở máy này (đã có tin) trong lúc chờ thì bỏ phản hồi cũ.
-      if (!sameLink(now, state) || now.selectionPending || (now.selectionRevision || 0) !== revisionBefore || !await hiddenKnown(now)) return
+      if (!sameLink(now, state) || now.selectionPending || (now.selectionRevision || 0) !== revisionBefore) return
       const all = chats.data.map(chat => ({ threadId: String(chat.threadId), isGroup: !!chat.isGroup, name: String(chat.name || '') }))
-      const allowed = all.filter(chat => !hidden.has(chat.threadId))
-      if (allowed.length === all.length) await save({ selectedChats: all, serverChats: all.map(C.chatKey) })
-      else await applySelection(allowed)
+      if (!await hiddenKnown(now)) { await save({ pairRestore: { link, revision: revisionBefore, chats: all } }); return }
+      await applyChatsRestore(now, all, hidden)
     })
   }
   await pushSelection()
-  nameSoon()
+  await learnActiveState()
+  replayTabs()
+  activeSoon()
   announce()
   return { ok: true }
 }
+const applyChatsRestore = async (now, all, hidden) => {
+  const allowed = all.filter(chat => !hidden.has(chat.threadId))
+  if (allowed.length === all.length) await save({ selectedChats: all, serverChats: all.map(C.chatKey) })
+  else await applySelection(allowed)
+}
+/** Gọi trong `locked`, khi danh sách ẩn hợp lệ vừa về: áp lựa chọn đã chờ (không PUT chats, giữ SelectedAt phía CRM). */
+const applyPairRestore = async hidden => {
+  const state = await load()
+  const restore = state.pairRestore
+  if (!restore) return
+  const same = state.deviceToken && restore.link === await linkOf(state) && !state.selectionPending && (state.selectionRevision || 0) === restore.revision
+  await save({ pairRestore: null })
+  if (same) await applyChatsRestore(state, restore.chats, hidden)
+}
+/** Gửi lệnh `replay` tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden. */
+const replayTabs = async () => {
+  try {
+    for (const tab of await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
+  } catch { /* không có tab */ }
+}
 const disconnect = async () => {
+  // Nút "Ngắt" chỉ xoá cục bộ: thử gửi bàn giao của liên kết hiện tại một lần (5 giây) trước khi xoá, thành công hay thất bại đều ngắt tiếp.
+  try {
+    const state = await load()
+    const link = state.deviceToken ? await linkOf(state) : null
+    if (link && state.handoffs?.[link] && !state.handoffs[link].done) {
+      const entry = state.handoffs[link]
+      await callCrm(state, 'POST', 'active-calls/handoff', { hadLegacy: !!entry.hadLegacy, ...(entry.haltReason ? { haltReason: entry.haltReason } : {}) }, 5000)
+    }
+  } catch { /* vẫn ngắt */ }
   await locked(async () => {
-    const { crmOrigin } = await load()
+    const { crmOrigin, activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
-    // Xoá từng khoá trừ observed, stats và callLog: nhật ký gọi Zalo không bao giờ có lúc trống, nên giới hạn tốc độ không bị lách.
-    const keep = new Set(['observed', 'stats', 'callLog'])
+    // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
+    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
+    if (activeRun && activeRun.phase !== 'sending') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
     await releasePermission(crmOrigin)
   })
   announce()
@@ -647,201 +757,497 @@ const tick = async () => {
   }
   announce()
 }
-// ── Thử xin tin cũ (510 rồi 511) ───────────────────────────────────────────
-// Nhật ký gọi (callLog) và trạng thái nằm ở storage.local: phần nền ngủ giữa chừng vẫn không gọi sớm hơn giới hạn.
-// __testPaceScale chỉ dùng cho test (chỉ phần nền đọc được, trang không chạm tới): nhân độ ngẫu nhiên và thời gian chờ trả lời (mặc định 1).
-// Khoảng cách tối thiểu luôn thật: cộng thêm 500 ms dư để độ trễ gửi không làm hook (chặn cố định 30000 ms) từ chối.
+// ── Lời gọi chủ động: lịch sử theo nhóm và tên nhóm ─────────────────────────────
+// Mọi lời gọi cần giấy phép của CRM (POST active-calls) và đi qua MỘT ô activeRun trong storage.local. Mọi bước đọc rồi ghi nằm trong locked().
+// __testPaceScale chỉ dùng cho test (chỉ phần nền đọc được): nhân độ ngẫu nhiên của khoảng cách giữa hai lần gọi (mặc định 1). Khoảng cách tối thiểu luôn thật.
 const paceScale = () => Number(globalThis.__testPaceScale) > 0 ? Number(globalThis.__testPaceScale) : 1
 const scaledPace = () => ({ ...C.PACE, MIN_GAP_MS: C.PACE.MIN_GAP_MS + 500, JITTER_MS: C.PACE.JITTER_MS * paceScale() })
-const REPLY_WAIT_MS = 60000
-const PROBE_COMMANDS = [510, 511]
-const IDLE_PROBE = { status: 'idle', step: 0, results: {}, reason: '' }
-let probeTimer = null
-// Chờ ngắn thì dùng hẹn giờ thường; chờ dài thì dùng alarm để sống sót khi phần nền ngủ.
-const scheduleProbe = dueAt => {
-  clearTimeout(probeTimer)
-  const wait = Math.max(0, dueAt - Date.now())
-  if (wait > 30000) chrome.alarms.create('history', { when: dueAt }).catch(() => {})
-  else probeTimer = setTimeout(() => runProbe().catch(() => {}), wait)
-}
-// Dừng hẳn: không tự gọi lại.
-const stopProbe = async (probe, reason) => {
-  clearTimeout(probeTimer)
-  await save({ probe: { ...probe, status: 'paused', reason }, probeRun: null })
-  announce()
-}
-const runProbe = () => locked(async () => {
-  const state = await load()
-  const { probe, probeRun } = state
-  if (probe?.status !== 'running' || !probeRun) return
-  const now = Date.now()
-  // Phần nền chết giữa lúc gửi: không biết lệnh đã đi hay chưa, tuyệt đối không gửi lại.
-  if (probeRun.phase === 'sending') return stopProbe(probe, 'khong-ro-ket-qua')
-  if (now < probeRun.dueAt) return scheduleProbe(probeRun.dueAt)
-  if (probeRun.phase === 'listen') {
-    if (!(probe.results[probeRun.cmd]?.goiTraVe > 0)) return stopProbe(probe, 'khong-tra-loi')
-    const step = probe.step + 1
-    if (step >= PROBE_COMMANDS.length) { clearTimeout(probeTimer); await save({ probe: { ...probe, step, status: 'done' }, probeRun: null }); announce(); return }
-    const dueAt = C.nextCallAt(state.callLog, now, Math.random(), scaledPace())
-    await save({ probe: { ...probe, step }, probeRun: { phase: 'wait', dueAt, tabId: probeRun.tabId, docId: probeRun.docId, socketSeq: probeRun.socketSeq } })
-    return scheduleProbe(dueAt)
+const IDLE_HISTORY = { uid: '', status: 'idle', reason: '', eligibleAt: 0 }
+const IDLE_NAMES = { status: 'idle', reason: '', asks: 0, names: 0 }
+const MIGRATED = '1.4.0'
+let liveRunId = null // chỉ trong bộ nhớ: ô activeRun có runId khác là của lần chạy trước đã chết
+let activeBusy = false
+let activeTimer = null
+let activeSoonTimer = null
+
+const fingerprints = new Map()
+const tokenFingerprint = async token => {
+  if (!fingerprints.has(token)) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))
+    fingerprints.set(token, [...digest.slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join(''))
   }
-  // Gọi một lần: kiểm lại giới hạn, ghi nhật ký và trạng thái 'sending' TRƯỚC khi gửi, rồi mới gửi tới tab.
-  const again = C.nextCallAt(state.callLog, now, 0, scaledPace())
-  if (again > now) { await save({ probeRun: { ...probeRun, dueAt: again } }); return scheduleProbe(again) }
-  await ensureTabs()
-  if (!canSend(state)) return stopProbe(probe, 'khong-co-tab')
-  // Cả hai lệnh đi trên cùng một tab: tab đó đóng, tải lại hay đổi tài khoản thì dừng, không chuyển sang tab khác.
-  let tabId = probeRun.tabId
-  if (tabId === undefined) tabId = [...tabs].find(([, uid]) => uid === state.pairedUid)?.[0]
-  else if (tabs.get(tabId) !== state.pairedUid) return stopProbe(probe, 'tab-dong')
-  if (tabId === undefined) return stopProbe(probe, 'khong-co-tab')
-  const cmd = PROBE_COMMANDS[probe.step]
-  await save({ callLog: C.recordCall(state.callLog, now), probeRun: { phase: 'sending', cmd, tabId, sentAt: now, dueAt: now, docId: probeRun.docId, socketSeq: probeRun.socketSeq } })
-  let reason = 'khong-co-hook'
-  let docId = probeRun.docId
-  let socketSeq = probeRun.socketSeq
-  // Lệnh đầu ghi lại trang và socket; lệnh thứ hai buộc phải đúng trang và đúng socket đó (kiểm ngay trong trang, nên không có khoảng hở do khoá).
-  const expect = docId === undefined ? {} : { expectDocId: docId, expectSocketSeq: socketSeq }
-  try {
-    const answer = await chrome.tabs.sendMessage(tabId, { type: 'request-old', cmd, lastId: null, ...expect })
-    reason = C.probeReason(answer?.reason)
-    if (docId === undefined && reason === 'da-gui') {
-      if (typeof answer.docId === 'string' && /^[0-9a-f-]{36}$/.test(answer.docId) && Number.isSafeInteger(answer.socketSeq) && answer.socketSeq > 0) { docId = answer.docId; socketSeq = answer.socketSeq } else reason = 'khac'
+  return fingerprints.get(token)
+}
+const makeLink = async (origin, uid, token) => `${origin}|${uid}|${await tokenFingerprint(token)}`
+const linkOf = async state => state.deviceToken ? makeLink(state.crmOrigin, state.pairedUid, state.deviceToken) : null
+const tokenFor = (state, link) => state.deviceToken && link ? state : null
+
+const scheduleActive = at => {
+  clearTimeout(activeTimer)
+  const wait = Math.max(0, at - Date.now())
+  if (wait > 30000) chrome.alarms.create('active', { when: at }).catch(() => {})
+  else activeTimer = setTimeout(() => runActive().catch(() => {}), wait)
+}
+const activeSoon = () => { activeSoonTimer ??= setTimeout(() => { activeSoonTimer = null; runActive().catch(() => {}) }, 3000 * paceScale()) }
+const sendTab = async (tabId, message) => { try { return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }) } catch { return null } }
+const zaloTabs = () => chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })
+const pageResult = answer => answer && typeof answer === 'object' ? answer : null
+const nameCandidates = (state, hidden, max = C.NAME_BATCH) => C.pickNameIds(state.chatDirectory, state.selectedChats, hidden, state.groupAskedAt, Date.now(), UNNAMED_GROUP, max)
+
+// IndexedDB: đọc tiến độ lịch sử của một UID.
+const readAll = async (name, uid) => (await readStore(name, 'getAll')).filter(row => row.uid === uid)
+const historyMeta = async uid => {
+  const [groups, counts] = [await readAll('historyGroups', uid), await readAll('historyCount', uid)]
+  return { groups: Object.fromEntries(groups.map(g => [g.groupId, g])), counts: Object.fromEntries(counts.map(c => [c.groupId, c.count])) }
+}
+const sendableGroupChats = state => { const keys = sendableKeys(state); return (state.selectedChats || []).filter(chat => chat.isGroup && keys.has(C.chatKey(chat))) }
+const pickGroup = async (state, uid, hidden) => {
+  const meta = await historyMeta(uid)
+  return { ...C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts }), meta }
+}
+const putGroupDone = (uid, groupId, reason, extra = {}) => new Promise((resolve, reject) => {
+  openDb().then(db => {
+    const tx = db.transaction(['historyGroups'], 'readwrite')
+    const store = tx.objectStore('historyGroups')
+    store.get([uid, groupId]).onsuccess = event => store.put({ calls: 0, cursor: null, isOld: 0, ...(event.target.result || {}), uid, groupId, done: true, doneReason: reason, ...extra })
+    tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error || new Error('db-abort'))
+  }, reject)
+})
+const incrementCalls = (uid, groupId, cursor, isOld) => new Promise((resolve, reject) => {
+  openDb().then(db => {
+    const tx = db.transaction(['historyGroups'], 'readwrite')
+    const store = tx.objectStore('historyGroups')
+    store.get([uid, groupId]).onsuccess = event => { const old = event.target.result || { uid, groupId, calls: 0, cursor: null, isOld: 0, done: false, doneReason: '' }; store.put({ ...old, calls: (old.calls || 0) + 1, cursor: old.cursor ?? cursor ?? null, isOld: old.isOld ?? isOld ?? 0 }) }
+    tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error || new Error('db-abort'))
+  }, reject)
+})
+const hasHistoryDone = async (uid, nonce) => new Promise((resolve, reject) => openDb().then(db => { const r = db.transaction('historyDone').objectStore('historyDone').get([uid, nonce]); r.onsuccess = () => resolve(!!r.result); r.onerror = () => reject(r.error) }, reject))
+
+/** C5. Một transaction phủ queue, seen và bốn store lịch sử. Trả { abort, plan } hoặc { already }. */
+const recordHistoryPage = (run, page, messages, hidden, write) => new Promise((resolve, reject) => {
+  const { uid, groupId, crmThreadId, nonce } = run
+  const rows = messages.map(C.pickMessage).filter(Boolean)
+  openDb().then(db => {
+    const tx = db.transaction(['queue', 'seen', 'historyGroups', 'historyCount', 'historyIds', 'historyDone'], 'readwrite')
+    const st = Object.fromEntries(['queue', 'seen', 'historyGroups', 'historyCount', 'historyIds', 'historyDone'].map(name => [name, tx.objectStore(name)]))
+    const found = { queueKeys: new Set(), seenKeys: new Set(), historyIds: new Set() }
+    let group, count = 0, queueSize = 0, already = false, pendingReads = 0
+    let outcome = null
+    const read = (request, fn) => { pendingReads++; request.onsuccess = () => { fn(request.result); if (--pendingReads === 0) decide() } }
+    const decide = () => {
+      if (already) { outcome = { already: true }; return }
+      const plan = C.planHistoryPage({ messages: rows, groupId, crmThreadId, hidden, page, write, existing: { ...found, historyCount: count, calls: group?.calls || 0, queueSize } })
+      if (plan.abort) { outcome = { abort: true, plan }; tx.abort(); return }
+      const now = Date.now()
+      for (const row of plan.puts) st.queue.put({ ...row, uid, createdAt: now, attempts: 0, nextAttempt: 0 })
+      for (const messageId of plan.historyIdsAdd) st.historyIds.put({ uid, messageId, groupId })
+      st.historyCount.put({ uid, groupId, count: plan.countAfter })
+      st.historyGroups.put({ calls: 0, ...(group || {}), uid, groupId, cursor: plan.group.cursor, isOld: plan.group.isOld, done: plan.group.done, doneReason: plan.group.doneReason })
+      st.historyDone.put({ uid, nonce, at: now })
+      outcome = { plan }
     }
-  } catch { /* tab đóng hoặc chưa có cầu nối */ }
-  const results = { ...probe.results, [cmd]: { gui: reason, goiTraVe: 0, soTin: 0 } }
-  if (reason !== 'da-gui') return stopProbe({ ...probe, results }, reason)
-  const dueAt = Date.now() + REPLY_WAIT_MS * paceScale()
-  await save({ probe: { ...probe, results }, probeRun: { phase: 'listen', cmd, tabId, dueAt, docId, socketSeq } })
-  scheduleProbe(dueAt)
-}).catch(() => {})
-const startProbe = () => locked(async () => {
+    read(st.historyDone.get([uid, nonce]), value => { already = !!value })
+    read(st.historyGroups.get([uid, groupId]), value => { group = value })
+    read(st.historyCount.get([uid, groupId]), value => { count = value?.count || 0 })
+    read(st.queue.count(), value => { queueSize = value })
+    for (const row of rows) {
+      const key = [uid, row.messageId, row.type]
+      const tag = `${row.messageId}|${row.type}`
+      read(st.queue.get(key), value => { if (value) found.queueKeys.add(tag) })
+      read(st.seen.get(key), value => { if (value) found.seenKeys.add(tag) })
+      read(st.historyIds.get([uid, row.messageId]), value => { if (value) found.historyIds.add(row.messageId) })
+    }
+    tx.oncomplete = () => resolve(outcome)
+    tx.onabort = async () => {
+      if (!outcome?.abort) return reject(tx.error || new Error('db-abort'))
+      // Hàng đợi đầy: nhóm kết thúc, trang không vào queue. Transaction riêng chỉ ghi historyDone và nhóm.
+      try {
+        await putGroupDone(uid, groupId, 'hang-doi-day', { cursor: outcome.plan.group.cursor, isOld: outcome.plan.group.isOld })
+        await new Promise((ok, bad) => { const t = db.transaction(['historyDone'], 'readwrite'); t.objectStore('historyDone').put({ uid, nonce, at: Date.now() }); t.oncomplete = ok; t.onerror = () => bad(t.error) })
+        resolve(outcome)
+      } catch (error) { reject(error) }
+    }
+    tx.onerror = () => {}
+  }, reject)
+})
+
+// ── C7. Di trú từ 1.3 ─────────────────────────────────────────────────────────
+const migrate = () => locked(async () => {
   const state = await load()
-  if (state.probe?.status === 'running') return { ok: false, reason: 'dang-chay' }
-  if (!state.deviceToken) return { ok: false, reason: 'chua-ghep' }
+  if (state.migratedTo === MIGRATED) return
+  const evidence = C.legacyEvidence(state)
+  const patch = { migratedTo: MIGRATED }
+  const uid = state.pairedUid || state.observed?.uid || ''
+  if (state.deviceToken) {
+    const link = await linkOf(state)
+    patch.handoffs = { ...(state.handoffs || {}), [link]: { hadLegacy: evidence.hadLegacy, haltReason: evidence.haltReason, done: false } }
+    if (evidence.haltReason && !state.activeHalt) patch.activeHalt = { link, reason: evidence.haltReason, haltSeq: null }
+  } else if (evidence.hadLegacy) patch.legacyPending = { uid, hadLegacy: true, haltReason: evidence.haltReason }
+  await chrome.storage.local.remove(['probe', 'probeRun', 'nameRun'])
+  await save({ ...patch, groupNames: { ...IDLE_NAMES }, history: { ...IDLE_HISTORY, uid, eligibleAt: Date.now() + 120000 } })
+})
+
+// ── Báo cáo chờ, bàn giao, trạng thái dừng ────────────────────────────────────
+const setHaltFrom = async (link, data) => {
+  const reason = typeof data?.haltReason === 'string' && /^[a-z0-9-]{1,40}$/.test(data.haltReason) ? data.haltReason : null
+  const seq = Number.isSafeInteger(data?.haltSeq) && data.haltSeq >= 0 ? data.haltSeq : null
+  await locked(async () => {
+    const state = await load()
+    if (!state.deviceToken || await linkOf(state) !== link) return
+    if (reason && (!state.activeHalt || state.activeHalt.link !== link || (seq !== null && state.activeHalt.haltSeq !== seq))) await save({ activeHalt: { link, reason, haltSeq: seq } })
+    else if (!reason && state.activeHalt?.link === link && seq !== null && state.activeHalt.haltSeq !== null && seq !== state.activeHalt.haltSeq) { /* CRM không còn dừng: để người dùng gỡ hoặc `state` quyết định */ }
+  })
+}
+/** Lấy `handoffDone` và dừng hiện hành của kênh qua GET state (sau ghép, hoặc khi phản hồi trước bị mất). */
+const learnActiveState = async () => {
+  const state = await load()
+  const link = await linkOf(state)
+  if (!link) return
+  const { status, data } = await callCrm(state, 'GET', 'active-calls/state')
+  if (!await acceptResponse(state, status) || !data) return
+  await locked(async () => {
+    const now = await load()
+    if (await linkOf(now) !== link) return
+    const patch = {}
+    if (data.handoffDone === true && now.handoffs?.[link]) patch.handoffs = { ...now.handoffs, [link]: { ...now.handoffs[link], done: true } }
+    if (typeof data.haltReason === 'string' && data.haltReason) patch.activeHalt = { link, reason: data.haltReason.slice(0, 40), haltSeq: Number.isSafeInteger(data.haltSeq) ? data.haltSeq : null }
+    if (Object.keys(patch).length) await save(patch)
+  })
+  await setHaltFrom(link, data)
+}
+/** C3.0: gửi lại handoff và báo cáo chờ của liên kết hiện tại. Trả true khi không còn gì chờ. */
+const flushPending = async () => {
+  let state = await load()
+  const link = await linkOf(state)
+  if (!link) return true
+  const entry = state.handoffs?.[link]
+  if (entry && !entry.done) {
+    const { status, data } = await callCrm(state, 'POST', 'active-calls/handoff', { hadLegacy: !!entry.hadLegacy, ...(entry.haltReason ? { haltReason: entry.haltReason } : {}) })
+    if (!await acceptResponse(state, status)) return false
+    if (status !== 200) return false
+    await locked(async () => {
+      const now = await load()
+      if (await linkOf(now) === link && now.handoffs?.[link]) await save({ handoffs: { ...now.handoffs, [link]: { ...now.handoffs[link], done: true } } })
+    })
+    await setHaltFrom(link, data)
+  }
+  state = await load()
+  const mine = (state.pendingReports || []).filter(r => r.link === link)
+  if ((state.pendingReports || []).length !== mine.length) await locked(async () => { const now = await load(); await save({ pendingReports: (now.pendingReports || []).filter(r => r.link === link) }) })
+  for (const report of mine) {
+    const fresh = await load()
+    if (await linkOf(fresh) !== link) return true
+    const { status, data, raw } = await callCrm(fresh, 'POST', 'active-calls/result', { nonce: report.nonce, outcome: report.outcome, ...(Number.isSafeInteger(report.errorCode) ? { errorCode: report.errorCode } : {}) })
+    if (!await acceptResponse(fresh, status)) return false
+    const reason = raw?.reason
+    if (status === 200 || status === 404 || (status === 409 && reason === 'da-co-ket-qua')) {
+      await locked(async () => { const now = await load(); await save({ pendingReports: (now.pendingReports || []).filter(r => !(r.link === link && r.nonce === report.nonce)) }) })
+      await setHaltFrom(link, status === 404 ? null : (data || raw))
+    } else return false
+  }
+  return ((await load()).pendingReports || []).length === 0 && !((await load()).handoffs?.[link] && !(await load()).handoffs[link].done)
+}
+
+// ── C4b. Thức dậy: ô activeRun của lần chạy đã chết ───────────────────────────
+const wakeRun = () => locked(async () => {
+  const state = await load()
+  const run = state.activeRun
+  if (!run || run.runId === liveRunId) return
+  const link = await linkOf(state)
+  const same = !!link && link === run.link
+  if (run.phase === 'preparing') return save({ activeRun: null })
+  if (run.phase === 'reserving') return save({ activeRun: null, ...(same ? { pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: 'not-sent' }] } : {}) })
+  if (!same) return save({ activeRun: null })
+  if (run.task === 'group-history' && await hasHistoryDone(run.uid, run.nonce)) return save({ activeRun: null, pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: 'done' }] })
+  await save({ activeRun: null, activeHalt: { link, reason: 'khong-ro-ket-qua', haltSeq: null }, pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: 'unknown' }] })
+})
+
+// ── C3. Một lượt chủ động ─────────────────────────────────────────────────────
+const stillOwn = (state, run, phase) => state.activeRun?.runId === run.runId && state.activeRun.nonce === run.nonce && state.activeRun.phase === phase
+/** Q1: được phát tiếp không? Gọi trong locked. `before` là số lượt (calls) trước khi tăng. */
+const q1 = async (state, run, phase) => {
+  if (!stillOwn(state, run, phase) || state.activeRun.cancelled) return false
+  if (!state.deviceToken || await linkOf(state) !== run.link || state.pairedUid !== run.uid || state.blocked) return false
+  if (state.activeHalt?.link === run.link) return false
+  const found = await zaloTabs()
+  const docs = await loadTabDocs()
+  if (found.length !== 1 || found[0].id !== run.tabId || docs[run.tabId]?.docId !== run.docId) return false
+  const hidden = await loadHidden(run.uid)
+  if (run.task === 'group-history') {
+    if (state.history?.status !== 'running') return false
+    const meta = await historyMeta(run.uid)
+    const g = meta.groups[run.groupId]
+    const chosen = sendableGroupChats(state).find(chat => String(chat.threadId) === run.crmThreadId)
+    return !!chosen && !C.isHiddenGroup(hidden, run.groupId) && !g?.done && (meta.counts[run.groupId] || 0) < C.HISTORY_CAP && (g?.calls || 0) < C.HISTORY_MAX_CALLS
+  }
+  return run.ids.every(id => !hidden.has(id) && !C.isHiddenGroup(hidden, id))
+}
+const pushReport = (state, run, outcome, errorCode) => [...(state.pendingReports || []), { link: run.link, nonce: run.nonce, outcome, ...(Number.isSafeInteger(errorCode) ? { errorCode } : {}) }]
+/** Quyết định mở lượt. Trả { run } hoặc { at } (chờ tới) hoặc null. Gọi trong locked. */
+const openRun = async () => {
+  const state = await load()
+  const now = Date.now()
+  if (!state.deviceToken || state.blocked || state.migratedTo !== MIGRATED || state.activeRun) return null
+  const link = await linkOf(state)
+  if (state.activeHalt && state.activeHalt.link !== link) await save({ activeHalt: null })
+  else if (state.activeHalt) return null
+  const entry = state.handoffs?.[link]
+  if (entry && !entry.done) return null
+  if ((state.pendingReports || []).length) return null
+  const gapAt = Math.max(state.nextActiveAt || 0, C.nextCallAt(state.callLog, now, 0, scaledPace()))
+  if (gapAt > now) return { at: gapAt }
   await ensureTabs()
-  if (!canSend(state)) return { ok: false, reason: 'khong-co-tab' }
-  const dueAt = C.nextCallAt(state.callLog, Date.now(), Math.random(), scaledPace())
-  await save({ probe: { status: 'running', step: 0, results: {}, reason: '' }, probeRun: { phase: 'wait', dueAt } })
-  scheduleProbe(dueAt)
+  const found = await zaloTabs()
+  if (found.length !== 1 || tabs.get(found[0].id) !== state.pairedUid || !await hiddenKnown(state)) return null
+  const tabId = found[0].id
+  const docId = (await loadTabDocs())[tabId]?.docId
+  if (!docId) return null
+  const hidden = await loadHidden(state.pairedUid)
+  const base = { runId: crypto.randomUUID(), phase: 'preparing', cancelled: false, nonce: crypto.randomUUID(), link, uid: state.pairedUid, tabId, docId, startedAt: now }
+  const ids = state.groupNames?.status === 'paused' ? [] : nameCandidates(state, hidden)
+  let run = null
+  if (ids.length) run = { ...base, task: 'group-names', ids }
+  else if (state.history?.status === 'running' && state.history.uid === state.pairedUid) {
+    const queue = await queueRows()
+    if (queue.some(row => row.lane === 'history') || queue.length > C.QUEUE_ROOM) return null
+    const picked = await pickGroup(state, state.pairedUid, hidden)
+    for (const groupId of picked.duplicates) await putGroupDone(state.pairedUid, groupId, 'trung-ma')
+    if (picked.duplicates.length) return { at: now + 1000 }
+    if (!picked.next) {
+      if (picked.needed === 0 && picked.finished > 0 && !state.selectionPending) await save({ history: { ...state.history, status: 'done', reason: 'het-nhom' } })
+      return null
+    }
+    const g = picked.meta.groups[picked.next.groupId]
+    run = { ...base, task: 'group-history', groupId: picked.next.groupId, crmThreadId: picked.next.crmThreadId, cursor: g?.cursor ?? null, isOld: g?.isOld ?? 0 }
+  }
+  if (!run) return null
+  liveRunId = run.runId
+  await save({ activeRun: run })
+  return { run }
+}
+const releaseRun = async (patch = {}) => save({ activeRun: null, ...patch })
+const softDelay = (state, ms) => ({ nextActiveAt: Math.max(state.nextActiveAt || 0, Date.now() + ms) })
+/** Xử lý lý do trước phát: lịch sử paused (trừ qua-som/dang-chay), tên nhóm như 1.3. */
+const preSendPatch = (state, run, verdict, reason) => {
+  if (run.task === 'group-history') return verdict.pause ? { history: { ...state.history, status: 'paused', reason: verdict.pause } } : softDelay(state, verdict.delayMs || 60000)
+  const waiting = ['khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'dang-chay', 'qua-som'].includes(reason)
+  return { ...softDelay(state, 60000), groupNames: { ...IDLE_NAMES, ...state.groupNames, status: waiting ? 'waiting' : 'paused', reason: C.nameReason(reason) } }
+}
+const driveRun = async run => {
+  const common = { type: 'prepare', task: run.task, nonce: run.nonce, uid: run.uid }
+  const answer = pageResult(await sendTab(run.tabId, run.task === 'group-history' ? { ...common, groupId: run.groupId, cursor: run.cursor, isOld: run.isOld } : { ...common, ids: run.ids }))
+  const reason = answer && answer.phase === 'truoc-phat' ? answer.reason : 'chua-co-hook'
+  const next = await locked(async () => {
+    const state = await load()
+    if (!stillOwn(state, run, 'preparing') || await linkOf(state) !== run.link) return 'stale' // không sửa gì
+    if (answer?.ok !== true || reason !== 'san-sang') {
+      const verdict = C.classifyFire({ phase: 'truoc-phat', reason: C.preReason(reason) })
+      await releaseRun(preSendPatch(state, run, verdict, C.preReason(reason)))
+      return 'stop'
+    }
+    if (!await q1(state, run, 'preparing')) { await releaseRun(); return 'stop' }
+    await save({ activeRun: { ...state.activeRun, phase: 'reserving' } })
+    return 'reserve'
+  })
+  if (next !== 'reserve') return
+  // Giữ chỗ ngoài khoá; phản hồi xử lý trong khoá theo bảng C4.
+  const state0 = await load()
+  const reply = await callCrm(state0, 'POST', 'active-calls', { kind: run.task, nonce: run.nonce })
+  const body = reply.status === 200 ? reply.data : reply.raw
+  const fire = await locked(async () => {
+    const state = await load()
+    if (!stillOwn(state, run, 'reserving') || await linkOf(state) !== run.link) {
+      // Không khớp: nếu CRM đã cấp (200), nonce này chắc chắn chưa được giao fire: báo not-sent cho đúng link đã chụp.
+      if (reply.status === 200 && validReserve(body) && state.deviceToken && await linkOf(state) === run.link) await save({ pendingReports: pushReport(state, run, 'not-sent') })
+      return null
+    }
+    const decision = C.reserveDecision(reply.status, body, { cancelled: state.activeRun.cancelled, q1: reply.status === 200 ? await q1(state, run, 'reserving') : false })
+    if (decision.kind === 'reauth') { await acceptResponse(state0, 401); return null }
+    if (decision.kind === 'not-sent') { await releaseRun({ pendingReports: pushReport(state, run, 'not-sent') }); return null }
+    if (decision.kind === 'release') {
+      const patch = softDelay(state, decision.delayMs || 0)
+      if (decision.waitHandoff) patch.nextActiveAt = Date.now() + decision.delayMs
+      if (decision.pause) patch.history = { ...state.history, status: 'paused', reason: decision.pause }
+      if (decision.halt) patch.activeHalt = { link: run.link, reason: decision.halt.reason, haltSeq: decision.halt.haltSeq }
+      if (reply.status === 200) patch.pendingReports = pushReport(state, run, 'not-sent') // 200 sai dạng: nonce đã được cấp, fire chưa bao giờ gửi
+      if (decision.waitHandoff) patch.waitHandoff = true
+      await releaseRun(patch)
+      return null
+    }
+    // Đạt: ghi calls, nhật ký, nextActiveAt trước khi gửi (C3.4).
+    const at = Date.now()
+    if (run.task === 'group-history') await incrementCalls(run.uid, run.groupId, run.cursor, run.isOld)
+    const log = C.recordCall(state.callLog, at)
+    const patch = { callLog: log, nextActiveAt: C.nextCallAt(log, at, Math.random(), scaledPace()), activeRun: { ...state.activeRun, phase: 'sending', ttlMs: decision.ttlMs }, waitHandoff: false }
+    if (run.task === 'group-names') {
+      patch.groupAskedAt = { ...C.pruneAsked(state.groupAskedAt, at, C.MAX_ASKED - run.ids.length), ...Object.fromEntries(run.ids.map(id => [id, at])) }
+      patch.groupNames = { ...IDLE_NAMES, ...state.groupNames, status: 'running', reason: '' }
+    }
+    await save(patch)
+    // Xác nhận tab lần cuối, ngay trước khi gửi fire.
+    const tabsNow = await zaloTabs()
+    const docs = await loadTabDocs()
+    if (tabsNow.length !== 1 || tabsNow[0].id !== run.tabId || docs[run.tabId]?.docId !== run.docId) {
+      const cur = await load()
+      await releaseRun({ pendingReports: pushReport(cur, run, 'not-sent'), ...(run.task === 'group-names' ? { groupNames: { ...IDLE_NAMES, ...cur.groupNames, status: 'idle' } } : {}) })
+      return null
+    }
+    return decision.ttlMs
+  })
+  announce()
+  if (!fire) { flushPending().catch(() => {}); return }
+  const result = pageResult(await sendTab(run.tabId, { type: 'fire', nonce: run.nonce, ttlMs: fire, expectDocId: run.docId }))
+  await finalizeRun(run, result)
+}
+const validReserve = body => C.validTtl(body?.ttlMs)
+/** Q2, Q3 và bảng C3.5. */
+const finalizeRun = async (run, answer) => {
+  const verdict = C.classifyFire(answer)
+  await locked(async () => {
+    const state = await load()
+    if (!stillOwn(state, run, 'sending')) return // Q2: không thuộc lượt đang chờ
+    const link = await linkOf(state)
+    if (!link || link !== run.link) { await releaseRun(); return } // liên kết đã đổi: không ghi gì, CRM cũ tự expired
+    const patch = { pendingReports: pushReport(state, run, verdict.outcome, verdict.errorCode) }
+    if (verdict.halt) patch.activeHalt = { link, reason: verdict.halt, haltSeq: null }
+    if (run.task === 'group-history') {
+      if (verdict.outcome === 'done') {
+        const hidden = await loadHidden(run.uid)
+        const chosen = sendableGroupChats(state).some(chat => String(chat.threadId) === run.crmThreadId)
+        const writeOk = state.pairedUid === run.uid && chosen && !C.isHiddenGroup(hidden, run.groupId) && !await hasHistoryDone(run.uid, run.nonce)
+        const page = { next: typeof answer.next === 'string' ? answer.next : null, hasMore: answer.hasMore === 1 ? 1 : 0, isOld: answer.isOld === 1 ? 1 : 0, count: Number.isSafeInteger(answer.count) ? answer.count : 0 }
+        const messages = (Array.isArray(answer.messages) ? answer.messages : []).slice(0, C.HISTORY_PAGE)
+        const out = await recordHistoryPage(run, page, messages, hidden, writeOk)
+        const h = { ...(state.history || IDLE_HISTORY) }
+        if (out && !out.already) {
+          h.tinVuotMuc = (h.tinVuotMuc || 0) + (out.plan.overCap || 0)
+          if (out.abort) h.tinBoDoDay = (h.tinBoDoDay || 0) + (out.plan.group.boTrang || 0)
+          if (!writeOk || out.abort) h.tinBoQua = (h.tinBoQua || 0) + (messages.length)
+        }
+        patch.history = h
+      } else if (verdict.pause) patch.history = { ...state.history, status: 'paused', reason: verdict.pause }
+      else if (verdict.outcome === 'not-sent') Object.assign(patch, softDelay(state, verdict.delayMs))
+    } else {
+      const base = { ...IDLE_NAMES, ...state.groupNames }
+      if (verdict.outcome === 'done') patch.groupNames = { ...base, status: 'idle', reason: '', asks: base.asks + 1, names: base.names + (Number.isSafeInteger(answer.count) ? Math.min(answer.count, C.NAME_BATCH) : 0) }
+      else if (verdict.outcome === 'not-sent') patch.groupNames = { ...base, status: 'waiting', reason: C.nameReason(answer?.reason) }
+      else patch.groupNames = { ...base, status: 'paused', reason: verdict.outcome === 'zalo-error' ? C.nameReason(`loi-zalo-${verdict.errorCode}`) : 'khong-ro-ket-qua' }
+    }
+    await releaseRun(patch)
+  })
+  announce()
+  await flushPending().catch(() => {})
+  activeSoon()
+}
+
+const autoStart = () => locked(async () => {
+  const state = await load()
+  const link = await linkOf(state)
+  if (!link || state.migratedTo !== MIGRATED || state.history?.status !== 'idle' || state.activeHalt?.link === link || !state.handoffs?.[link]?.done) return
+  if (Date.now() >= (state.history.eligibleAt || 0)) await save({ history: { ...state.history, uid: state.pairedUid, status: 'running', reason: '' } })
+})
+const activeStep = async () => {
+  await migrate()
+  await wakeRun()
+  await autoStart()
+  if (!await flushPending()) return false
+  const plan = await locked(openRun)
+  if (!plan) return false
+  if (plan.at) { scheduleActive(plan.at); return false }
+  await driveRun(plan.run)
+  const state = await load()
+  if (state.nextActiveAt) scheduleActive(state.nextActiveAt)
+  return false
+}
+const runActive = async () => {
+  if (activeBusy) return
+  activeBusy = true
+  try { await activeStep() } catch { /* nhịp sau thử lại */ } finally { activeBusy = false; announce() }
+}
+
+// ── Lệnh của popup ────────────────────────────────────────────────────────────
+const historyPause = () => locked(async () => {
+  const state = await load()
+  const patch = { history: { ...(state.history || IDLE_HISTORY), status: 'paused', reason: 'nguoi-dung' } }
+  if (state.activeRun && ['preparing', 'reserving'].includes(state.activeRun.phase)) patch.activeRun = { ...state.activeRun, cancelled: true }
+  await save(patch)
   announce()
   return { ok: true }
 })
-// Chỉ đếm gói và tin của đúng tab đã gửi lệnh, đúng lệnh đang thử, trong thời gian chờ trả lời. Zalo báo lỗi thì dừng.
-const countProbe = (command, tabId, { tinCount, errorCode } = {}) => locked(async () => {
-  const { probe, probeRun } = await load()
-  if (probe?.status !== 'running' || probeRun?.phase !== 'listen' || tabId !== probeRun.tabId || Number(command) !== probeRun.cmd) return
-  const old = probe.results[probeRun.cmd] || { gui: 'da-gui', goiTraVe: 0, soTin: 0 }
-  const next = tinCount === undefined ? { ...old, goiTraVe: old.goiTraVe + 1 } : { ...old, soTin: old.soTin + tinCount }
-  const results = { ...probe.results, [probeRun.cmd]: next }
-  if (Number.isSafeInteger(errorCode) && errorCode !== 0) return stopProbe({ ...probe, results }, `loi-zalo-${errorCode}`)
-  await save({ probe: { ...probe, results } })
-})
-// Tab đã gửi lệnh đóng, tải lại hoặc báo tài khoản khác với tài khoản đã ghép: dừng lượt thử.
-const dropProbeTab = (tabId, keepUid) => locked(async () => {
-  const { probe, probeRun, pairedUid } = await load()
-  if (probe?.status === 'running' && probeRun?.tabId === tabId && !(keepUid && keepUid === pairedUid)) await stopProbe(probe, 'tab-dong')
-})
-// ── Hỏi tên nhóm (getmg-v2) ────────────────────────────────────────────────
-// Dùng chung callLog và giới hạn tốc độ với lượt thử xin tin cũ: tổng số lần gọi Zalo không vượt giới hạn, mỗi lúc chỉ một lần gọi.
-// Ghi nhật ký và nameRun 'sending' TRƯỚC khi gửi. Phần nền chết giữa lúc gửi thì không rõ kết quả: không gửi lại (các mã đã được ghi là đã hỏi).
-const IDLE_NAMES = { status: 'idle', reason: '', asks: 0, names: 0 }
-let nameTimer = null
-let nameBusy = false
-let nameSoonTimer = null
-const scheduleNames = dueAt => {
-  clearTimeout(nameTimer)
-  const wait = Math.max(0, dueAt - Date.now())
-  if (wait > 30000) chrome.alarms.create('names', { when: dueAt }).catch(() => {})
-  else nameTimer = setTimeout(() => runNames().catch(() => {}), wait)
-}
-// Gom các nhóm mới tới cùng lúc vào một lần hỏi.
-const nameSoon = () => { nameSoonTimer ??= setTimeout(() => { nameSoonTimer = null; runNames().catch(() => {}) }, 3000 * paceScale()) }
-const nameCandidates = (state, hidden, max = C.NAME_BATCH) => C.pickNameIds(state.chatDirectory, state.selectedChats, hidden, state.groupAskedAt, Date.now(), UNNAMED_GROUP, max)
-const askTab = async (tabId, message) => {
-  try { return await chrome.tabs.sendMessage(tabId, { type: 'request-group-names', ...message }) } catch { return null }
-}
-const runNames = async () => {
-  if (nameBusy) return
-  nameBusy = true
-  let asked = false
-  try { asked = await namePass() } catch { /* lần sau tự thử lại */ } finally { nameBusy = false }
-  if (asked) setTimeout(() => runNames().catch(() => {}), 0) // còn nhóm chưa hỏi thì hẹn giờ cho lần sau
-}
-/** Một lượt: trả về true nếu vừa gọi Zalo. */
-const namePass = async () => {
-  let state = await load()
-  // Lượt trước dừng giữa chừng lúc gửi: không rõ lệnh đã đi hay chưa, tuyệt đối không gửi lại. Các mã đó đã được ghi là đã hỏi; dừng tới khi người dùng bấm thử lại.
-  if (state.nameRun?.phase === 'sending') {
-    await locked(async () => { const cur = await load(); await save({ nameRun: null, groupNames: { ...IDLE_NAMES, ...cur.groupNames, status: 'paused', reason: 'khong-ro-ket-qua' } }) })
-    announce()
-    state = await load()
-  }
-  const names = { ...IDLE_NAMES, ...state.groupNames }
-  if (!state.deviceToken || state.blocked || names.status === 'paused' || state.probe?.status === 'running') return false
-  await ensureTabs()
-  if (!canSend(state) || !await hiddenKnown(state)) return false
-  const ids = await locked(async () => { const now = await load(); return nameCandidates(now, await loadHidden(now.pairedUid)) })
-  if (!ids.length) return false
-  let now = Date.now()
-  if (now < (state.nameDueAt || 0)) { scheduleNames(state.nameDueAt); return false }
-  const at = C.nextCallAt(state.callLog, now, state.nameDueAt ? 0 : Math.random(), scaledPace())
-  if (at > now) { await locked(() => save({ nameDueAt: at })); scheduleNames(at); return false }
-  const tabId = [...tabs].find(([, uid]) => uid === state.pairedUid)?.[0]
-  if (tabId === undefined) return false
-  // Kiểm tra trước (không gọi mạng, không tính vào giới hạn): trang đã có khoá, địa chỉ và phiên bản chưa. Chưa thì chờ lượt sau, không dừng.
-  const ready = await askTab(tabId, { ids, dryRun: true })
-  if (!ready?.ok) {
-    const reason = C.nameReason(ready?.reason || 'khong-co-hook')
-    if (names.status !== 'waiting' || names.reason !== reason) { await locked(() => save({ groupNames: { ...names, status: 'waiting', reason } })); announce() }
-    return false
-  }
-  // Xét lại mọi điều kiện rồi ghi nhật ký và 'sending' trong cùng một lượt khoá, ngay trước khi gửi.
-  const send = await locked(async () => {
-    const cur = await load()
-    now = Date.now()
-    if (!sameLink(cur, state) || cur.groupNames?.status === 'paused' || cur.probe?.status === 'running' || !canSend(cur) || tabs.get(tabId) !== cur.pairedUid || !await hiddenKnown(cur)) return null
-    if (C.nextCallAt(cur.callLog, now, 0, scaledPace()) > now) return null
-    const wanted = new Set(nameCandidates(cur, await loadHidden(cur.pairedUid)))
-    const chosen = ids.filter(id => wanted.has(id))
-    if (!chosen.length) return null
-    await save({
-      callLog: C.recordCall(cur.callLog, now), nameDueAt: 0, nameRun: { phase: 'sending', ids: chosen, sentAt: now },
-      groupAskedAt: { ...C.pruneAsked(cur.groupAskedAt, now, C.MAX_ASKED - chosen.length), ...Object.fromEntries(chosen.map(id => [id, now])) },
-      groupNames: { ...names, status: 'running', reason: '' },
-    })
-    return chosen
-  })
-  if (!send) return false
+const historyResume = () => locked(async () => {
+  const state = await load()
+  const link = await linkOf(state)
+  if (!link) return { ok: false, reason: 'chua-ghep' }
+  if (state.activeHalt?.link === link) return { ok: false, reason: 'dang-dung' }
+  if (state.history?.status === 'paused') await save({ history: { ...state.history, status: 'running', reason: '' } })
   announce()
-  const answer = await askTab(tabId, { ids: send })
-  const reason = answer ? C.nameReason(answer.reason) : 'khong-co-hook'
-  const count = reason === 'da-gui' && Number.isSafeInteger(answer.count) ? Math.max(0, Math.min(answer.count, C.NAME_BATCH)) : 0
-  await locked(async () => {
-    const cur = await load()
-    const base = { ...IDLE_NAMES, ...cur.groupNames, asks: (cur.groupNames?.asks || 0) + 1, names: (cur.groupNames?.names || 0) + count }
-    await save({ nameRun: null, groupNames: reason === 'da-gui' ? { ...base, status: 'idle', reason: '' } : { ...base, status: 'paused', reason } })
+  activeSoon()
+  return { ok: true }
+})
+const haltClear = async ({ link, haltSeq }) => {
+  const step1 = await locked(async () => {
+    const state = await load()
+    const cur = await linkOf(state)
+    if (!state.activeHalt || state.activeHalt.link !== link || cur !== link || state.activeHalt.haltSeq !== haltSeq || !Number.isSafeInteger(haltSeq)) return null
+    return state
+  })
+  if (!step1) { announce(); return { ok: false, reason: 'dung-moi' } }
+  const { status, raw } = await callCrm(step1, 'POST', 'active-calls/halt/clear', { haltSeq })
+  if (!await acceptResponse(step1, status)) return { ok: false, reason: 'ket-noi' }
+  const out = await locked(async () => {
+    const state = await load()
+    if (await linkOf(state) !== link || state.activeHalt?.link !== link || state.activeHalt.haltSeq !== haltSeq) return { ok: false, reason: 'dung-moi' }
+    if (status === 200) { await save({ activeHalt: null }); return { ok: true } }
+    if (status === 409 && raw?.reason === 'dung-moi') { await save({ activeHalt: { link, reason: String(raw.haltReason || 'khong-ro-ket-qua').slice(0, 40), haltSeq: Number.isSafeInteger(raw.haltSeq) ? raw.haltSeq : null } }); return { ok: false, reason: 'dung-moi' } }
+    if (status === 409 && raw?.reason === 'khong-dung') { await save({ activeHalt: null }); return { ok: true } }
+    return { ok: false, reason: raw?.reason || 'loi' }
   })
   announce()
-  return reason === 'da-gui'
+  if (out.ok) activeSoon()
+  return out
 }
 // Người dùng bấm "Thử lấy tên nhóm": bỏ trạng thái dừng và danh sách đã hỏi, rồi hỏi tiếp theo đúng giới hạn tốc độ.
 const retryNames = () => locked(async () => {
   const state = await load()
   if (!state.deviceToken) return { ok: false, reason: 'chua-ghep' }
-  if (nameBusy) return { ok: false, reason: 'dang-chay' }
-  await save({ groupNames: { ...IDLE_NAMES, ...state.groupNames, status: 'idle', reason: '' }, groupAskedAt: {}, nameDueAt: 0, nameRun: null })
+  if (state.activeHalt) return { ok: false, reason: 'dang-dung' }
+  if (state.activeRun) return { ok: false, reason: 'dang-chay' }
+  await save({ groupNames: { ...IDLE_NAMES, ...state.groupNames, status: 'idle', reason: '' }, groupAskedAt: {} })
   announce()
-  nameSoon()
+  activeSoon()
   return { ok: true }
 })
-// Chỉ số đếm: không có mã nhóm hay tên nào.
+// ── Báo kỹ thuật: chỉ số đếm, không có mã nhóm hay tên nào ──────────────────────
 const nameReport = async state => ({
   status: state.groupNames?.status || 'idle', reason: state.groupNames?.reason || '',
   soNhomChuaTen: nameCandidates({ ...state, groupAskedAt: {} }, await loadHidden(ownerUid(state)), Infinity).length,
   soLanHoi: state.groupNames?.asks || 0, soTenNhanDuoc: state.groupNames?.names || 0,
 })
+const historyReport = async state => {
+  const uid = state.pairedUid || ''
+  const link = await linkOf(state)
+  const meta = uid ? await historyMeta(uid) : { groups: {}, counts: {} }
+  const hidden = await loadHidden(ownerUid(state))
+  const picked = uid ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts }) : { needed: 0, finished: 0 }
+  const halt = link && state.activeHalt?.link === link ? state.activeHalt.reason : ''
+  const history = state.history || IDLE_HISTORY
+  await ensureTabs()
+  const readiness = await askReadiness()
+  return C.lichSuReport({
+    trangThai: history.status, lyDo: halt || history.reason || '', dungChung: !!halt,
+    soNhomCan: picked.needed + picked.finished, soNhomXong: picked.finished,
+    soLuot: Object.values(meta.groups).reduce((sum, g) => sum + (g.calls || 0), 0), tinDaNhan: Object.values(meta.counts).reduce((sum, n) => sum + n, 0),
+    tinVuotMuc: history.tinVuotMuc || 0, tinBoDoDay: history.tinBoDoDay || 0, baoCaoCho: (state.pendingReports || []).length, ...readiness,
+  })
+}
+/** Hai cờ coImei và coDiaChiLichSu, lấy qua dry run của hook (không gọi mạng). */
+const askReadiness = async () => {
+  const state = await load()
+  const tab = [...tabs].find(([, uid]) => uid === state.pairedUid)?.[0]
+  if (tab === undefined) return {}
+  const answer = await sendTab(tab, { type: 'request-group-names', dryRun: true })
+  return { coImei: answer?.coImei === true, coDiaChiLichSu: answer?.coDiaChiLichSu === true }
+}
 const technicalReport = async () => {
   const state = await load()
   await ensureTabs()
@@ -849,7 +1255,7 @@ const technicalReport = async () => {
     phienBan: chrome.runtime.getManifest().version, trangThai: statusOf(state, await hiddenKnown(state)), daThayDangNhap: !!state.observed?.fromLogin, daThayTen: !!state.observed && state.observed.name !== 'Tài khoản Zalo',
     soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: (await loadHidden(ownerUid(state))).size,
     dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,
-    thuTinCu: state.probe || IDLE_PROBE, tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
+    lichSu: await historyReport(state), tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
     soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
   }
 }
@@ -860,8 +1266,10 @@ const handleOwnPage = async message => {
     case 'pair': return pair(message)
     case 'disconnect': await disconnect(); return { ok: true }
     case 'technical-report': return technicalReport()
-    case 'history-probe': return startProbe()
     case 'group-names-retry': return retryNames()
+    case 'history-pause': return historyPause()
+    case 'history-resume': return historyResume()
+    case 'halt-clear': return haltClear(message)
     default: return undefined
   }
 }
@@ -875,8 +1283,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true
 })
 chrome.tabs.onRemoved.addListener(id => {
-  locked(async () => { await setHiddenTab(id); await dropHeld(id) }).catch(() => {})
-  dropProbeTab(id).catch(() => {})
+  locked(async () => {
+    await setHiddenTab(id); await dropHeld(id)
+    const docs = await loadTabDocs(); delete docs[id]; await chrome.storage.session.set({ tabDocs: docs })
+  }).catch(() => {})
   if (tabs.delete(id)) { announce(); drain() } // tab vừa đóng có thể là tab đang phải đợi
 })
 chrome.action.onClicked.addListener(async () => {
@@ -885,14 +1295,13 @@ chrome.action.onClicked.addListener(async () => {
   if (open) await chrome.tabs.update(open.tabId, { active: true })
   else await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') })
 })
-runNames() // phần nền vừa thức dậy: lượt hỏi tên nhóm đang dở (nếu có) được coi là không rõ kết quả, không gửi lại
-runProbe() // phần nền vừa thức dậy: lượt thử đang dở (nếu có) hẹn giờ lại
+runActive() // phần nền vừa thức dậy: di trú, rồi ô activeRun của lần chạy trước (nếu có) theo bảng C4b
 sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở
+load().then(state => { if (state.deviceToken) replayTabs() }).catch(() => {})
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === 'history') runProbe()
-  else if (alarm.name === 'names') runNames()
-  else if (alarm.name === 'tick') { tick().catch(() => {}); runProbe(); runNames() } // tick cũng đánh thức lượt thử nếu hẹn giờ bị mất lúc phần nền ngủ
+  if (alarm.name === 'active') runActive()
+  else if (alarm.name === 'tick') { tick().catch(() => {}); runActive() } // tick cũng đánh thức lượt chủ động nếu hẹn giờ bị mất lúc phần nền ngủ
   else drain()
 })
 announce()
