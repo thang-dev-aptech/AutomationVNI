@@ -1,6 +1,6 @@
 # Kế hoạch: tiện ích Zalo lấy lịch sử đợt 2: hỏi từng nhóm, tối đa 100 tin mỗi nhóm
 
-Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 8.** Bảng đối chiếu với các review r1–r7 nằm ở cuối.
+Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 9.** Bảng đối chiếu với các review r1–r8 nằm ở cuối.
 
 ## Quyết định của chủ dự án
 
@@ -139,6 +139,10 @@ Không có endpoint đặt dừng riêng. Dừng chỉ được đặt bởi `re
 
 **Đặt dừng:** `HaltReason = reason`, `HaltSeq += 1`, `HaltAt = now`. Từ lúc đó, bước 2 của `POST active-calls` chặn mọi giấy phép mới. Lượt đang mở (nếu có) theo I2.
 
+**Dữ liệu có sẵn lúc migration.** Thiết bị đã bị thu hồi **trước** khi backend mới chạy không đi qua quy tắc "thu hồi thiết bị chưa bàn giao" bên dưới, nhưng có thể đã chạy 1.3. Vì vậy migration, trong chính nó:
+- với mỗi kênh có ít nhất một thiết bị đã có `RevokedAt` lúc migration chạy: tạo dòng state với `HaltReason = 'chua-ban-giao'`, `HaltSeq = 1`, `HaltAt = now()`, và `LegacyQuietUntil` theo cùng công thức như `hadLegacy = true` (A, mục 3), tính bằng `now()` của PostgreSQL lúc migration chạy và giờ `Asia/Ho_Chi_Minh`;
+- các kênh khác: không tạo gì (thiết bị chưa thu hồi sẽ tự bàn giao).
+
 **Sửa store hiện có:**
 - `RevokeDeviceAsync`: mở transaction, khoá hàng kênh của thiết bị, rồi cập nhật.
 - **Thu hồi thiết bị chưa bàn giao.** Ở **mọi** đường thu hồi thiết bị (`RevokeDeviceAsync`, `DisconnectAsync`, và `PairAsync` nếu nó thu hồi thiết bị cũ), trong cùng transaction đã khoá kênh: với mỗi thiết bị bị thu hồi mà chưa có dòng `ZaloPersonalHandoffs`:
@@ -216,7 +220,7 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
   - **L3:** `data` của L2 là object, **hoặc** chuỗi JSON. Nội dung `{ error, groupMsgs, lastMsgId, hasMore, isOld, isFiltered, ... }`.
   - Mỗi lớp được kiểm mã lỗi trước khi đọc lớp kế.
   - `lastMsgId` được đọc bằng `C.rawStringField` trên **văn bản** của L3: nếu L3 là chuỗi thì là chính chuỗi đó, nếu là object thì là văn bản L2 với đường dẫn `['data', 'lastMsgId']`.
-- **Kết quả sau phát** (`phase: 'sau-phat'`), đọc bằng `C.readCloudPage(key, responseText, groupId)`:
+- **Kết quả sau phát** (`phase: 'sau-phat'`), đọc bằng `C.readCloudPage(key, responseText, groupId, uid)`, với `uid` là UID đã chụp ở `prepare` (không phải `ownUid()` lúc phản hồi về):
   - HTTP không ok, lỗi mạng hoặc timeout → `loi-mang`.
   - `error_code` của L1 hoặc L2 khác 0, hoặc `error` của L3 khác 0 → `loi-zalo`, kèm mã đó.
   - Giải mã hoặc parse hỏng ở bất kỳ lớp nào → `loi-giai-ma`.
@@ -231,7 +235,7 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
       - `msgType` là chuỗi;
     - hoặc số sự kiện sau `eventsFromPayload` khác số bản ghi. Không được để bản ghi bị bỏ im lặng hay bị gán `Date.now()`.
   - Đạt → `da-gui`, trả về:
-    - `messages`: tin đã chuẩn hoá bằng `eventsFromPayload({ groupMsgs }, ownUid())`;
+    - `messages`: tin đã chuẩn hoá bằng `eventsFromPayload({ groupMsgs }, uid)` với `uid` đã chụp ở `prepare`. Kết quả gắn cùng `uid` đó làm chủ;
     - `next`: `lastMsgId` **chỉ khi** trong văn bản JSON gốc nó là **chuỗi** khớp `^\d{1,30}$`, ngược lại là `null`. Dùng `C.rawStringField(text, 'lastMsgId')`, một bộ quét token JSON nhỏ, không dùng regex trên toàn văn bản;
     - các cờ `hasMore`, `isOld`, `isFiltered`, mỗi cờ là `0` hoặc `1`;
     - `count`.
@@ -243,7 +247,7 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
 - Chuyển lệnh và kết quả: `{ ok, reason, phase, errorCode, count, messages, next, hasMore, isOld, isFiltered }`.
 - **Chủ của sự kiện (`ownerUid`) do hook gắn, theo thời điểm dữ liệu vào trang**, không theo thời điểm phát:
   - frame socket: chụp `ownUid()` lúc frame vào `enqueue`, truyền giá trị đó cho `eventsFromSocket` và gắn vào sự kiện, kể cả khi giải mã xong sau một lần `await`;
-  - `JSON.parse`/Worker: chụp `ownUid()` **sau** khi `readObject` đã cập nhật UID từ chính object đó (B1);
+  - `JSON.parse`/Worker: **cùng một UID** quyết định cả `ownerUid` lẫn `senderId`/`isSelf`. Sửa `C.readShape(value, fallbackUid)`: nếu chính object có `loginUid`, dùng nó làm UID chuẩn hoá mọi tin trong object; nếu không thì dùng `fallbackUid` (= `ownUid()` trước khi áp object). `readShape` trả kèm `uid` đã dùng; `readObject` gắn đúng UID đó làm `ownerUid` của sự kiện `messages`;
   - kết quả `prepare`/`fire`: dùng `uid` của lệnh `prepare`. Hook đọc tên nhóm từ phản hồi getmg-v2 bằng `uid` đó, không qua `readObject`;
   - `groups` tích luỹ trong hook được xoá khi `loginUid` đổi, như `hidden`.
 - **Cầu nối:**
@@ -255,6 +259,7 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
   - `tabDocs[tabId] = { docId, docOrigin }` (`storage.session`), chỉ được thay khi `docOrigin` mới **lớn hơn** giá trị đang giữ. Một `hook-ready` của tài liệu cũ tới muộn không thể đưa `tabDocs` quay lại;
   - khi `tabDocs[tabId]` đổi sang tài liệu mới, trạng thái "đã biết danh sách ẩn" của tab đó bị xoá cho tới khi tài liệu mới gửi `hidden`;
   - `hidden` chỉ được nhận, và tab chỉ được đánh dấu đã biết danh sách ẩn, khi `docId === tabDocs[tabId].docId` **và** `ownerUid === pairedUid`;
+  - **Phát lại sau khi ghép:** khi `pair()` thành công (và khi phần nền khởi động mà đã ghép), phần nền gửi lệnh `replay` tới tài liệu chính của mọi tab Zalo (`frameId: 0`). Cầu nối chuyển lệnh cho hook, hook chạy `announce()` (phát lại `account` rồi `hidden` đang giữ, kèm `ownerUid`). Các sự kiện phát lại đi qua đúng các kiểm `docId`/`ownerUid` ở trên. Nhờ vậy danh sách ẩn đã có trước lúc ghép không bị mất, kể cả khi Zalo không tự phát lại;
   - `messages`, `groups` có UID đã gắn khác `pairedUid` → bỏ, như quy tắc lọc theo UID hiện có.
 - **Giới hạn kích thước:** `messages` tối đa 50 **chỉ** áp cho kết quả `fire` của lịch sử. Sự kiện thụ động giữ giới hạn của 1.3.0. `reason` theo enum.
 - `hookReady` sai → `chua-co-hook` với `truoc-phat`, và không phát lệnh.
@@ -272,7 +277,12 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
     - Mục của liên kết lúc di trú được ghi **ngay** trong C7, trước mọi lời gọi mạng, với bằng chứng 1.3.
     - Mỗi liên kết mới ghép sau đó có mục riêng `{ hadLegacy: false }`, ghi ngay khi ghép.
     - Một mục **chỉ** được gửi bằng đúng token của `link` đó. Không bao giờ gửi bằng token khác, nên bằng chứng không thể sang kênh hay thiết bị khác.
-    - Khi liên kết đổi (ngắt kênh, 401, ghép lại), mục của liên kết cũ bị bỏ. Token cũ không còn dùng được, nghĩa là thiết bị cũ đã bị thu hồi; nếu nó chưa bàn giao, CRM đã đặt dừng và `LegacyQuietUntil` theo quy tắc "thu hồi thiết bị chưa bàn giao" (A). Bằng chứng do vậy không mất.
+    - **Nút "Ngắt" trong popup chỉ xoá dữ liệu cục bộ** (`disconnect()` hiện có không gọi CRM), nên thiết bị cũ vẫn chưa bị thu hồi ở CRM. Trước khi xoá, nếu mục bàn giao của liên kết hiện tại chưa `done`, phần nền thử gửi nó **một lần** (timeout 5 giây); thành công hay thất bại đều ngắt tiếp.
+    - Khi liên kết đổi (ngắt, 401, ghép lại), mục của liên kết cũ bị bỏ. Bằng chứng không mất, vì:
+      - thiết bị cũ chưa bàn giao và chưa bị thu hồi → kênh đó nhận `cho-ban-giao` (0 giấy phép) cho tới khi admin thu hồi thiết bị cũ trong CRM;
+      - khi admin thu hồi → quy tắc "thu hồi thiết bị chưa bàn giao" (A) đặt dừng `chua-ban-giao` và `LegacyQuietUntil`;
+      - 401 nghĩa là thiết bị đã bị thu hồi ở CRM → quy tắc đó đã chạy.
+    - Popup hiện "Chờ các máy khác cập nhật — nếu máy cũ không còn dùng, hãy thu hồi nó trong CRM" khi nhận `cho-ban-giao`.
     - Sau mỗi lần ghép, phần nền gọi `GET active-calls/state` để biết `handoffDone` của thiết bị mới và dừng hiện hành của kênh.
   - `activeHalt`: `{ link, reason, haltSeq | null } | null`. Nếu `haltSeq` là null, gọi `GET active-calls/state` để lấy.
     - `activeHalt.link` khác liên kết hiện tại → coi như không có, và xoá khi gặp. Sau khi ghép, phần nền gọi `state` để lấy dừng của kênh mới.
@@ -406,7 +416,7 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
    - bỏ tin không thuộc `groupId`;
    - bỏ bản trùng `(messageId, type)`.
 2. Duyệt **theo thứ tự trong phản hồi**, tức từ mới tới cũ như Zalo trả:
-   - tin thu hồi → nhận như đường thường, không tính vào trần;
+   - tin thu hồi → **không** tính vào trần `historyCount`, nhưng vẫn là dòng mới từ trang cloud: `put` với `lane: 'history'` và tính vào phép kiểm 2.000 (bước 3). Nếu cùng khoá đã có dòng thụ động trong `queue` thì giữ dòng đó và lane của nó;
    - tin thường đã có trong `historyIds` → bỏ qua;
    - `historyCount >= 100` → đếm `overCap`;
    - còn lại → `put` vào `queue` với `lane: 'history'` (nếu chưa có trong `queue` hoặc `seen`), ghi `historyIds`, tăng `historyCount`.
@@ -566,6 +576,9 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
   - Đảo thứ tự cả `hook-ready` lẫn `hidden` giữa hai tài liệu cùng tab, cùng UID → `tabDocs` giữ tài liệu mới, tab chỉ sẵn sàng sau `hidden` của tài liệu mới, 0 tin X trong POST.
   - Trì hoãn giải mã một frame của A và phản hồi tên nhóm của A tới sau khi trang đổi sang B → body POST `messages` và PUT `chats` của B không có dữ liệu của A; outcome của nonce tên nhóm vẫn được chốt.
   - Một lô thụ động 51 tin tới trước `account` đầu tiên, sau đó UID và danh sách ẩn hợp lệ → đủ 51 mã tới đúng CRM.
+  - Toàn bộ `account`/`hidden` tới **trước** `pair`, giữ nguyên tài liệu, Zalo giả không phát thêm `hidden` → sau khi ghép, tin thường tới CRM, tin của nhóm ẩn không có trong POST.
+  - Phản hồi lịch sử của A tới sau khi trang chuyển sang B (tiện ích vẫn ghép A) → tin lưu ở CRM A có `senderId`/`isSelf` theo UID A (tin của thành viên B không thành tin tự gửi).
+  - Một object vừa đổi UID A→B và chứa tin nhóm có `uidFrom = "0"` và tin có `uidFrom = A` → ở CRM B, `senderId`/`isSelf` theo UID B.
   - Giữ `fire` giữa phần nền và hook, mở tab Zalo thứ hai (chưa trả `probe`), chờ tới khi hook tab đầu đã nhận `hello` (test đợi một sự kiện kiểm tra, không đợi theo thời gian), rồi giao `fire` khi còn hạn → `nhieu-tab`, 0 lần HTTP cho cả hai API.
   - Ca cố ý trì hoãn `hello` tới sau `fire`: test ghi lại rằng có 1 lần HTTP, đúng giới hạn đã nêu ở "Rủi ro đã biết". Ca này để xác nhận mô tả giới hạn, không phải lỗi.
   - Tải lại tab cùng UID: sự kiện `hidden` rỗng của tài liệu cũ được giao muộn, sau danh sách mới có X → danh sách mới còn nguyên, không có tin X nào trong body POST `messages`.
@@ -582,6 +595,7 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
   - Tin gốc và tin thu hồi cùng `messageId`, CRM trả `accepted` cho tin gốc và `not-selected` cho tin thu hồi → dòng thu hồi vẫn chờ. Sau khi thử lại, nội dung cuối ở CRM là bản đã thu hồi.
   - Tin gốc còn 60 giây mới tới giờ thử lại, tin thu hồi tới hạn ngay → nhịp đầu 0 POST, cả hai dòng còn trong queue, số bỏ không đổi. Sau đó hai lần gửi theo thứ tự gốc rồi thu hồi, và nội dung cuối ở CRM là bản đã thu hồi.
   - Tin M tới qua lịch sử trước, rồi qua socket. Ép `prune()` loại ít nhất một dòng lịch sử → M tới CRM đúng một lần.
+  - Trang gồm 50 tin thu hồi → 50 dòng `lane: 'history'`; 0 lượt cho nhóm kế khi còn các dòng đó. Lặp ca 1.950 + 50 + 3.050 với 50 dòng thu hồi này → đủ 5.000 mã thụ động tới CRM sau khi mở lại.
   - Tin M (lịch sử) đang nằm trong một POST chưa trả lời; socket giao M; CRM trả `not-selected`; `postpone()` chạy xong; rồi ép `prune()` → M vẫn là dòng thụ động và tới CRM đúng một lần.
   - Trang có bản ghi thiếu `msgId` hoặc `ts` → `sai-du-lieu`, dừng an toàn.
   - Trang đầu rỗng hợp lệ (`groupMsgs: []`, `hasMore: 0`) rồi chạy thêm ≥ 5 nhịp alarm → đúng 1 HTTP, 1 outcome `done`, nhóm `done` với `het-tin`, có `historyDone[nonce]`.
@@ -597,9 +611,12 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
     - báo cáo;
     - body của các request tới CRM.
 - **AC9b. Bàn giao và đổi kênh.** Dùng đúng storage 1.3 (không có `channelId`).
-  - Máy có lỗi 1.3 của kênh A, ngắt kênh trước phản hồi mạng đầu tiên, ghép UID B, rồi ghép lại A:
-    - kênh B: không có dừng `di-tru-*`, `LegacyQuietUntil` không đổi, thiết bị B có dòng bàn giao `hadLegacy = false`;
-    - kênh A: có dừng (`chua-ban-giao`, do thiết bị cũ bị thu hồi khi ngắt) và `LegacyQuietUntil`; thiết bị A mới có dòng bàn giao riêng.
+  - Máy có lỗi 1.3 của kênh A; CRM giả làm mọi request mạng thất bại; bấm **đúng handler "Ngắt" của popup**; ghép UID B; rồi ghép lại A:
+    - thiết bị A cũ ở CRM vẫn `RevokedAt = null`, không có dòng bàn giao;
+    - kênh B: không có dừng `di-tru-*`, `LegacyQuietUntil` không đổi, thiết bị B có dòng bàn giao `hadLegacy = false`, không nhận bằng chứng của A;
+    - kênh A (sau khi ghép lại): `cho-ban-giao`, 0 giấy phép, 0 HTTP Zalo;
+    - admin thu hồi thiết bị A cũ bằng endpoint thật → A có dừng `chua-ban-giao` và `LegacyQuietUntil`; sau khi gỡ dừng, vẫn 0 giấy phép trước `LegacyQuietUntil`.
+  - Cùng ca nhưng mạng tốt: lần gửi bàn giao trước khi ngắt thành công → A có dừng `di-tru-*` đúng lý do.
   - A đã bàn giao thành công, rồi ghép lại A với `DeviceId` mới → thiết bị mới tự bàn giao, kênh không kẹt ở `cho-ban-giao`, và cấp được giấy phép khi mọi thiết bị chưa thu hồi đã bàn giao.
   - Kiểm từng dòng `ZaloPersonalHandoffs` ở CRM.
 - **AC9a. Bàn giao hai máy.** B thức trước A.
@@ -613,6 +630,7 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
   Mỗi trường hợp → `activeHalt`, `handoff` mang `haltReason` tới CRM giả, `hadLegacy = true`, không tự chạy.
 - **AC10. Backend (Testcontainers).**
   - Migration chạy được.
+  - **Dữ liệu cũ:** tạo kênh, một thiết bị và thu hồi nó bằng **schema cũ** (trước migration mới), rồi chạy migration, ghép thiết bị B mới, B bàn giao `hadLegacy = false` → kênh có dừng `chua-ban-giao`, `LegacyQuietUntil` theo giờ migration, 0 giấy phép trước mốc đó.
   - Hai request đồng thời từ cùng thiết bị chính → đúng 1 lần 200.
   - Chỉ thiết bị mới nhất được cấp.
   - Khoảng cách 30/120 giây, tính từ `NotAfter + SLACK`.
@@ -702,15 +720,15 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 | r3 | #7 | Kiểm dung lượng sau nhận, trong chính transaction (C5.3). AC7. |
 | r3 | #8 | Chỉ hỏi nhóm trong `sendableKeys`, không học chat mới, bỏ tin khác nhóm (C2, C5). |
 | r3 | #9 | Không đổi `makeBatches` hay thứ tự hàng đợi. Lịch sử tối đa 50 dòng mỗi lần và chỉ xin khi hết dòng lịch sử, nên tin mới chờ tối đa một lô. |
-| r3 | #10 | Di trú gửi dừng lên CRM; import `callLog` 1.3 vào sổ; kiểm `nextCallAt` trước lượt đầu (C7, AC9). |
+| r3 | #10 | Di trú gửi dừng lên CRM qua bàn giao; CRM chờ `LegacyQuietUntil` (thay cho import `callLog`, xem r5 #10); kiểm `nextCallAt` trước lượt đầu (C7, AC9). |
 | r3 | #11 | Đếm bảo thủ trên `[GrantedAt, NotAfter + SLACK]`, không cấp vắt qua nửa đêm, hạn phát kiểm bằng hai đồng hồ (A, B2, AC5). |
 | r3 | #12 | Bảng C4. `cancelled` giữ ô tới khi phản hồi về. `halt/clear` gắn `haltSeq`. Outcome ≤ 16 ký tự. |
 | r3 | #13 | Chỉ phát khi đúng một tab. `hidden` của hook gắn với UID. Kiểm ngay trước `fetch` (I4, B1, B2, AC6). |
 | r4 | #1 | `prepare`/`fire`: mốc đơn điệu và mốc tường đặt trong trang trước khi xin giấy phép; `fire` kiểm đồng bộ rồi gọi `fetch`; lệnh thiếu nonce bị từ chối (B2, AC5a). |
 | r4 | #2 | Công thức giờ đếm `NotAfter + SLACK >= now - 1 giờ`, tính `retryAfterMs` theo cùng công thức (A, AC10). |
-| r4 | #3 | Bàn giao toàn kênh (`cho-ban-giao`). `callLog.calls` gửi theo lô có thể gửi lại. Lý do dừng gửi kèm lô bàn giao (A, C7, AC9a). |
+| r4 | #3 | Bàn giao toàn kênh (`cho-ban-giao`). Lý do dừng gửi kèm bàn giao. (Gửi `callLog` theo lô đã thay bằng `LegacyQuietUntil`, r5 #10.) (A, C7, AC9a). |
 | r4 | #4 | Popup gửi `haltSeq` đang hiển thị, phần nền so lại hai lần trong khoá, có `GET state` (C8, AC4). |
-| r4 | #5 | Tách điều kiện mở lượt khỏi điều kiện tiếp tục. Kiểm `runId`/`nonce`/pha/`link`/`uid` ở mọi bước. `orphaned` khi 401. Mục chờ gắn `link` (C3, C4). |
+| r4 | #5 | Tách điều kiện mở lượt khỏi Q1–Q3. Kiểm `runId`/`nonce`/pha/`link`/`uid` ở mọi bước. 401 theo bảng C4b. Mục chờ gắn `link` (C3, C4, C4b). |
 | r4 | #6 | Đếm mọi tab Zalo bằng `tabs.query`, kiểm lại sau mỗi lần chờ. UID chụp lúc nhận sự kiện. Hook xoá chuẩn bị khi đổi UID (B1, B3, C3, AC6). |
 | r4 | #7 | Mã nhóm chuẩn. Ba lớp phản hồi. Kiểm từng bản ghi trước chuẩn hoá. Số sự kiện phải bằng số bản ghi (B2, AC6, AC7). |
 | r4 | #8 | `prune()` loại dòng lịch sử trước dòng thụ động (C5, AC7). |
@@ -728,7 +746,7 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 | r6 | #1 | Thêm lần `tabs.query` cuối sau khi ghi `sending`, sát lúc gửi `fire`. Mô tả lại khoảng hở thật (tới hạn phát còn lại) cho chủ dự án duyệt. Tách AC6 (C3.4.3, Rủi ro, AC6). |
 | r6 | #2 | `postpone()` cập nhật từ dòng hiện hành, chỉ đổi `attempts`/`nextAttempt` (C6a, AC7). |
 | r6 | #3 | Gắn `docId` và `sourceUid` lúc cầu nối nhận, giữ qua mọi lần thử lại. Chỉ nhận `hidden` của tài liệu hiện hành (B3, AC6). |
-| r6 | #4 | Bàn giao gắn với `channelId`/`uid`, giữ qua ngắt kênh, không gửi sang kênh khác. CRM coi thiết bị bị thu hồi khi chưa bàn giao là có lỗi 1.3 (A, C1, C7, AC9b). |
+| r6 | #4 | Bàn giao theo từng token (xem r7 #3, r8 #1), không gửi sang kênh khác. CRM coi thiết bị bị thu hồi khi chưa bàn giao là có lỗi 1.3 (A, C1, C7, AC9b). |
 | r6 | #5 | Tiến độ luôn chốt cho trang hợp lệ, kể cả trang rỗng; Q3 chỉ quyết định ghi tin (C3, AC7). |
 | r6 | #6 | `redirect: 'error'` cho cả hai API; lỗi sau khi bắt đầu `fetch` → `unknown` (B2, AC7). |
 | r7 | #1 | Mọi callback (`prepare`, giữ chỗ) kiểm `runId`/`nonce`/pha/liên kết trước khi sửa gì. Nêu rõ vì sao `not-sent` của 200 không khớp là đúng (C3.2, C4, AC6). |
@@ -737,3 +755,8 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 | r7 | #4 | Hook gắn chủ theo lúc dữ liệu vào trang (frame, `readObject`, `prepare`); xoá `groups` khi đổi UID (B3, AC6). |
 | r7 | #5 | Sự kiện chưa có chủ vẫn vào `waiting` như 1.3.0; giới hạn 50 chỉ cho kết quả lịch sử (B3, AC6). |
 | r7 | #6 | `tabDocs` chỉ tiến theo `performance.timeOrigin`; đổi tài liệu thì xoá trạng thái đã biết danh sách ẩn (B3, AC6). |
+| r8 | #1 | Nút "Ngắt" chỉ xoá cục bộ; thử gửi bàn giao một lần trước khi ngắt; kênh chờ `cho-ban-giao` tới khi admin thu hồi thiết bị cũ. AC9b dùng đúng handler popup và thu hồi thật (C1, AC9b). |
+| r8 | #2 | Migration đặt dừng `chua-ban-giao` và `LegacyQuietUntil` cho kênh có thiết bị đã thu hồi từ trước (A, AC10). |
+| r8 | #3 | `readShape` dùng `loginUid` của chính object để chuẩn hoá tin; lịch sử chuẩn hoá bằng UID chụp ở `prepare` (B2, B3, AC6). |
+| r8 | #4 | Lệnh `replay` sau khi ghép để hook phát lại `account` và `hidden` (B3, AC6). |
+| r8 | #5 | Tin thu hồi từ trang cloud cũng mang `lane: 'history'` và tính vào phép kiểm 2.000 (C5, AC7). |
