@@ -147,6 +147,54 @@ public sealed class ZaloPersonalReceiveTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Results_CarryTheIncomingType_InIncomingOrder()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"));
+        await using var scope = _sp.CreateAsyncScope();
+        var results = (await scope.ServiceProvider.GetRequiredService<ZaloPersonalService>().ReceiveMessagesAsync(device.Id, device.Uid,
+        [
+            Msg("t1", "lan", "lan", "Lan", "gốc"),
+            Msg("t1", "lan", "lan", "Lan", null, type: "recall"),
+            Msg("t1", "lan", "lan", "Lan", "gốc"),
+            Msg("t2", "other", "x", "X", "chat không chọn"),
+            new ZaloPersonalIncomingMessage("message", "", "lan", false, "lan", "Lan", false, 1, "sai", "text", null, null)
+        ], default))!;
+        Assert.Equal([("t1", "accepted", "message"), ("t1", "accepted", "recall"), ("t1", "duplicate", "message"),
+            ("t2", "not-selected", "message"), ("", "invalid", "message")],
+            results.Select(x => (x.MessageId!, x.Status, x.Type!)).ToArray());
+    }
+
+    [Fact]
+    public async Task HistoryBoundary_FiveMinutesBeforeSelection_IsNewButEarlierIsHistory_DuplicatesAndRecallsKeepContent()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"));
+        // Mốc chọn tròn mili giây để so đúng biên SelectedAt - 5 phút.
+        var selectedAt = DateTime.UtcNow.AddHours(-1);
+        selectedAt = new DateTime(selectedAt.Year, selectedAt.Month, selectedAt.Day, selectedAt.Hour, selectedAt.Minute, selectedAt.Second, DateTimeKind.Utc);
+        await using (var db = new AppDbContext(_database.Options))
+            await db.ZaloPersonalSelectedChats.ExecuteUpdateAsync(s => s.SetProperty(x => x.SelectedAt, selectedAt));
+        long Ms(DateTime value) => new DateTimeOffset(value, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        ZaloPersonalIncomingMessage At(string id, long sentAt, string type = "message", string? text = "nội dung")
+            => new(type, id, "lan", false, "lan", "Lan", false, sentAt, text, "text", null, null);
+
+        Assert.Equal(["accepted", "accepted", "accepted", "duplicate", "accepted"], await SendAsync(device,
+            At("on-boundary", Ms(selectedAt.AddMinutes(-5))),
+            At("one-ms-before", Ms(selectedAt.AddMinutes(-5)) - 1),
+            At("after-selection", Ms(selectedAt.AddSeconds(30))),
+            At("on-boundary", Ms(selectedAt.AddMinutes(-5))),
+            At("one-ms-before", Ms(selectedAt.AddMinutes(-5)) - 1, type: "recall", text: null)));
+
+        var messages = await ReadAsync(db => db.PageMessages.AsNoTracking().ToDictionaryAsync(x => x.ExternalMessageId));
+        Assert.False(messages["on-boundary"].IsRead);
+        Assert.True(messages["one-ms-before"].IsRead);
+        Assert.False(messages["after-selection"].IsRead);
+        Assert.Equal(3, messages.Count);
+        Assert.Equal("nội dung", messages["on-boundary"].Text);
+        Assert.Equal("Tin nhắn đã được thu hồi", messages["one-ms-before"].Text);
+        Assert.Equal(2, (await ReadAsync(db => db.PageConversations.SingleAsync())).UnreadCount);
+    }
+
+    [Fact]
     public async Task FirstNewCustomerMessageAfterHistory_IsAutoAssignedOnce()
     {
         var staff = new ApplicationUser { Id = Guid.NewGuid(), UserName = "nv1", Email = "nv1@test.local", FullName = "Nhân viên 1" };
