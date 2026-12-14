@@ -30,6 +30,8 @@ Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo gi�
 
 Từ bản 1.2.0, tiện ích có thể gửi lệnh "xin tin cũ" cho Zalo, tối đa 2 lời gọi mỗi phút, 60 mỗi giờ và 200 mỗi ngày (ngày tính theo giờ Việt Nam). Hiện chỉ có nút "Thử lấy tin cũ (2 lần gọi)" trong popup: gửi đúng một lệnh cho chat cá nhân (510) rồi một lệnh cho nhóm (511), cách nhau ít nhất 30 giây, và ghi kết quả vào báo cáo kỹ thuật (`thuTinCu`). Khoá phiên của Zalo không rời khỏi trang; báo cáo chỉ ghi đã thấy khoá hay chưa (`thayKhoaPhien`). Tiện ích không bao giờ gửi tin cho khách.
 
+Bản 1.2.4: sửa lỗi sau khi phần nền ngủ, báo cáo kỹ thuật có thể báo 0 tab Zalo và lượt thử dừng với `khong-co-tab` (cầu nối nạp trước hook nên không nhận ra hook).
+
 ## Chưa hỗ trợ
 
 - Chat mã hóa đầu cuối mà trang không giải mã được.

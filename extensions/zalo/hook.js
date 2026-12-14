@@ -22,13 +22,15 @@
     }
     const emitAccount = () => { const value = account(); if (value) emit(value) }
     const ownUid = () => loginUid || profile?.uid || ''
-    // Cầu nối nạp sau hook: phát lại những gì đã biết.
-    document.addEventListener('crm-zalo-bridge-ready', () => {
+    // Báo hook đã chạy và phát lại những gì đã biết. Gọi hai lần: ngay khi hook khởi động (cầu nối có thể đã nạp trước) và khi cầu nối báo sẵn sàng (cầu nối có thể nạp sau). Thứ tự nạp giữa hai thế giới không được đảm bảo.
+    const announce = () => {
       emit({ kind: 'hook-ready' })
       if (hidden) emit({ kind: 'hidden', ids: hidden })
       emitAccount()
       if (groups.length) emit({ kind: 'groups', groups })
-    })
+    }
+    document.addEventListener('crm-zalo-bridge-ready', announce)
+    announce()
     // Chỉ báo true/false: nội dung khoá phiên không bao giờ rời khỏi trang.
     let sessionKeySeen = false
     const readObject = value => {

@@ -24,7 +24,8 @@
     let data
     try { data = JSON.parse(String(event.detail || '')) } catch { return }
     if (!data || typeof data !== 'object') return
-    if (data.kind === 'hook-ready') { hookReady = true; return }
+    hookReady = true // mọi sự kiện đúng dạng từ hook đều chứng tỏ hook đang chạy, kể cả khi hook-ready tới trước lúc cầu nối nghe
+    if (data.kind === 'hook-ready') return
     if (data.kind === 'request-result') { pending.get(data.id)?.({ ok: data.ok === true, reason: String(data.reason || '').slice(0, 40), docId, socketSeq: Number.isSafeInteger(data.socketSeq) ? data.socketSeq : 0 }); return } // kết quả lệnh: không chuyển cho phần nền như sự kiện thường
     if (['messages', 'groups', 'hidden'].includes(data.kind) && !uid) { waiting = [...waiting, data].slice(-MAX_WAITING); return }
     if (data.kind === 'account' && typeof data.uid === 'string' && data.uid) {

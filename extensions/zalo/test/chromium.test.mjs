@@ -444,3 +444,61 @@ test('Chromium giả: lấy mọi chat trừ chat ẩn, hàng đợi bền, 510/
     rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })
+
+// Phần nền ngủ thì danh sách tab được dựng lại bằng cách hỏi cầu nối. Nếu cầu nối chạy trước hook (thứ tự nạp giữa hai thế giới không được đảm bảo) thì tab vẫn phải được nhận ra.
+test('Chromium giả: hook nạp sau cầu nối, phần nền ngủ dậy vẫn thấy tab Zalo', { timeout: 120000 }, async () => {
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const server = http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>zalo</title>') })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const root = mkdtempSync(join(tmpdir(), 'zalo-extension-order-'))
+  const extension = join(root, 'extension')
+  cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
+  const manifestPath = join(extension, 'manifest.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const fakeZalo = `http://127.0.0.1:${port}/*`
+  manifest.host_permissions = [fakeZalo]
+  manifest.optional_host_permissions = []
+  manifest.content_scripts.forEach(script => { script.matches = [fakeZalo]; if (script.world === 'MAIN') script.run_at = 'document_end' }) // hook nạp sau cầu nối
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
+  const browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'profile')}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let cdp
+  try {
+    const debugUrl = await new Promise((resolve, reject) => {
+      let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 18000)
+      browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
+      browser.once('error', reject)
+    })
+    cdp = new WebSocket(debugUrl); await new Promise((resolve, reject) => { cdp.onopen = resolve; cdp.onerror = reject })
+    let nextId = 0; const pending = new Map()
+    cdp.onmessage = event => { const data = JSON.parse(event.data); if (pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id) } }
+    const call = (method, params = {}, sessionId) => new Promise(resolve => { const id = ++nextId; pending.set(id, resolve); cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })) })
+    const target = async url => { const created = await call('Target.createTarget', { url }); return (await call('Target.attachToTarget', { targetId: created.result.targetId, flatten: true })).result.sessionId }
+    const run = async (session, expression) => {
+      const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, session)
+      if (result.error) throw new Error(result.error.message)
+      return result.result?.result?.value
+    }
+    const extId = [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
+    const zaloSession = await target(`http://127.0.0.1:${port}/`)
+    await delay(1500)
+    await run(zaloSession, "JSON.parse(JSON.stringify({error_code:0,data:{uid:'u1',zpw_enk:'k'}})); 1") // hook nghe JSON.parse: trang báo tài khoản
+    await delay(1000)
+    const popupSession = await target(`chrome-extension://${extId}/popup.html`)
+    await delay(800)
+    const tabCount = async () => JSON.parse(await run(popupSession, "chrome.runtime.sendMessage({type:'technical-report'}).then(JSON.stringify)")).soTabZalo
+    assert.ok(await tabCount() >= 1, 'trước khi phần nền ngủ phải thấy tab Zalo')
+    const worker = (await call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
+    assert.ok(worker, 'không thấy service worker của tiện ích')
+    await call('Target.closeTarget', { targetId: worker.targetId })
+    await delay(3000)
+    assert.ok(await tabCount() >= 1, 'phần nền ngủ dậy phải vẫn thấy tab Zalo')
+  } finally {
+    try { cdp?.close() } catch {}
+    try { browser.kill('SIGKILL') } catch {}
+    await delay(500)
+    await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve) })
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
