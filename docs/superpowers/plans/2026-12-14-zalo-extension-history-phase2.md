@@ -330,7 +330,7 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
   - lịch sử: nhóm vẫn thoả C2 **với `calls` trước khi tăng**; tên nhóm: mọi id vẫn không ẩn;
   - với lịch sử: `history.status === 'running'`.
   - **Không** bao gồm điều kiện `activeRun` là null của bước 1.
-  - Ở lần kiểm sau 200, bước C3.4.1 (tăng `calls`) và C3.4.2 chạy trong **cùng** lần giữ khoá với Q1, rồi `fire` được gửi ngay sau khi nhả khoá, không có lần chờ nào khác.
+  - Ở lần kiểm sau 200, bước C3.4.1 (tăng `calls`) và C3.4.2 chạy trong **cùng** lần giữ khoá với Q1, rồi chỉ còn lần xác nhận tab C3.4.3 trước khi gửi `fire`, không có lần chờ nào khác.
 - **Q2. Kết quả có thuộc lượt đang chờ không?** Kiểm khi kết quả `fire` về: `activeRun.runId === runId`, `nonce` khớp, pha là `sending`.
   - Sai → bỏ kết quả, không làm gì nữa.
   - Đúng → chốt outcome đúng một lần theo bảng C3.5, **bất kể** nhóm còn đủ điều kiện hay không. Ví dụ: nhóm vừa bị ẩn sau khi phát mà Zalo trả `-69` → vẫn `zalo-error` và dừng.
