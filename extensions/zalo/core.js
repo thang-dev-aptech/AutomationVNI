@@ -252,7 +252,8 @@
   const groupNamesBody = async (keyText, ids) => {
     if (!Array.isArray(ids) || !ids.length || ids.length > NAME_BATCH || !ids.every(validGroupId)) throw new Error('bad-ids')
     const grid = Object.fromEntries(ids.map(id => [id, 0]))
-    return new URLSearchParams({ params: await aesEncode(keyText, JSON.stringify({ gridVerMap: JSON.stringify(grid) })) }).toString()
+    // Trả về đối tượng URLSearchParams: fetch tự đặt application/x-www-form-urlencoded như zca-js.
+    return new URLSearchParams({ params: await aesEncode(keyText, JSON.stringify({ gridVerMap: JSON.stringify(grid) })) })
   }
   /** Giải mã phản hồi getmg-v2. Trả về { errorCode } hoặc { payload } (đối tượng đã giải mã). Ném lỗi nếu không giải mã được. */
   const readGroupNames = async (keyText, response) => {
@@ -270,7 +271,7 @@
     return { data: { gridInfoMap: Object.fromEntries(Object.entries(found || {}).filter(([id]) => wanted.has(id))) } }
   }
   // Lý do chỉ là hằng số hoặc loi-zalo-<số nguyên>: chuỗi lạ từ trang thành 'khac'.
-  const NAME_REASONS = new Set(['da-gui', 'san-sang', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'loi-mang', 'loi-giai-ma', 'sai-du-lieu', 'dang-chay', 'khong-co-hook', 'khac'])
+  const NAME_REASONS = new Set(['da-gui', 'san-sang', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'loi-mang', 'loi-giai-ma', 'sai-du-lieu', 'dang-chay', 'khong-co-hook', 'khong-ro-ket-qua', 'khac'])
   const nameReason = value => NAME_REASONS.has(value) || /^loi-zalo--?\d{1,9}$/.test(String(value)) ? String(value) : 'khac'
   const UNNAMED_PREFIX_DEFAULT = 'Nhóm chưa rõ tên'
   /**

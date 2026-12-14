@@ -18,6 +18,9 @@ Trang tự hỏi tên giống `getGroupInfo` của zca-js:
 - Phần nền: ứng viên là nhóm trong danh bạ hoặc danh sách chat chưa có tên thật (trống, trùng mã, hoặc bắt đầu bằng "Nhóm chưa rõ tên"), không ẩn, chưa hỏi trong 24 giờ (`groupAskedAt`, bỏ mục quá hạn, tối đa 2000). Dùng chung `callLog` và `nextCallAt` với 510/511.
 - Tự chạy khi đã ghép nối, không bị chặn, có tab đúng tài khoản và đã biết danh sách chat ẩn. Kiểm tra trước chưa sẵn sàng (chưa có khoá, địa chỉ hay phiên bản) thì chờ lượt sau với trạng thái `waiting`, không tính vào giới hạn vì chưa gọi gì.
 - Mọi lý do khác `da-gui` sau khi đã gửi thì dừng: `groupNames: { status: 'paused', reason }`, không tự gọi nữa tới khi bấm "Thử lấy tên nhóm" (`group-names-retry`, chỉ từ trang của tiện ích), nút này xoá trạng thái dừng và danh sách đã hỏi.
+- Phần nền thức dậy thấy `nameRun` ở pha `sending` (không rõ kết quả): giống lượt thử xin tin cũ, dừng với lý do `khong-ro-ket-qua`, giữ các mã đã ghi là đã hỏi, không gửi lại, và chờ người dùng bấm "Thử lấy tên nhóm".
+- Bấm "Thử lấy tên nhóm" (`group-names-retry`) và ngắt kết nối đều xoá `groupAskedAt`; cả hai do người dùng chủ động, và giới hạn tốc độ theo `callLog` vẫn áp dụng (`callLog` không bị xoá khi ngắt kết nối).
+- Yêu cầu gửi dạng `application/x-www-form-urlencoded` như zca-js (thân là đối tượng `URLSearchParams`); test máy chủ giả kiểm tra tiêu đề này.
 - Báo cáo kỹ thuật: `tenNhom: { status, reason, soNhomChuaTen, soLanHoi, soTenNhanDuoc }`, chỉ số đếm.
 
 ## Bất biến
@@ -33,6 +36,6 @@ Trang tự hỏi tên giống `getGroupInfo` của zca-js:
 
 - AC1 (`test/core.test.mjs`): mã hoá và giải mã AES-CBC khớp Node `aes-256-cbc` IV 0; nội dung form; đọc phản hồi; kiểm tra địa chỉ và phiên bản; chọn ứng viên (chưa tên, không ẩn, chưa hỏi 24 giờ, tối đa 20); dùng chung nhật ký gọi với lượt thử.
 - AC2 (`test/chromium.test.mjs`, test thứ ba): nhóm chưa tên có tin thì đúng một POST; máy chủ giả giải mã `params`, thấy `gridVerMap` chỉ có mã nhóm không ẩn; popup hiện tên thật; CRM nhận tên thật qua PUT chats; mã nhóm ẩn không có trong yêu cầu nào. Test chỉ sửa bản chép của `core.js` để cho phép địa chỉ loopback thay cho https và `*.zalo.me`.
-- AC3: máy chủ giả trả `error_code: -1` thì `groupNames` dừng với `loi-zalo--1`, không gọi thêm; bấm thử lại thì chạy tiếp. Nhóm mới tới ngay sau một lần gọi thì chưa được hỏi (giới hạn tốc độ dùng chung). Phần nền dậy giữa lúc gửi thì không gửi lại và không dừng.
+- AC3: máy chủ giả trả `error_code: -1` thì `groupNames` dừng với `loi-zalo--1`, không gọi thêm; bấm thử lại thì chạy tiếp. Nhóm mới tới ngay sau một lần gọi thì chưa được hỏi (giới hạn tốc độ dùng chung). Phần nền dậy giữa lúc gửi thì không gửi lại và dừng với `khong-ro-ket-qua`.
 - AC4: báo cáo kỹ thuật có `tenNhom` đúng số đếm và không chứa khoá, mã nhóm, tên nhóm, `zpw_enk`; khoá không có trong bộ nhớ.
 - AC5: mọi test cũ vẫn qua.

@@ -546,7 +546,7 @@ test('Chromium giả: hỏi tên nhóm một lần, tên thật tới CRM, lỗi
     if (url.pathname === '/api/group/getmg-v2' && req.method === 'POST') {
       let raw = ''; req.on('data', c => { raw += c }); req.on('end', () => {
         const ids = Object.keys(JSON.parse(JSON.parse(open(new URLSearchParams(raw).get('params'))).gridVerMap))
-        posts.push({ ids, search: url.search, method: req.method, raw })
+        posts.push({ ids, search: url.search, method: req.method, raw, contentType: String(req.headers['content-type'] || '') })
         if (mode === 'error') return json({ error_code: -1, data: null })
         json({ error_code: 0, data: seal({ error_code: 0, data: { gridInfoMap: Object.fromEntries(ids.map(id => [id, { name: realNames[id], totalMember: 3 }])) } }) })
       })
@@ -624,6 +624,7 @@ test('Chromium giả: hỏi tên nhóm một lần, tên thật tới CRM, lỗi
     await waitFor(() => puts.some(body => body?.chats?.some(c => c.threadId === 'g1unnamed' && c.name === realNames.g1unnamed)), 'CRM không nhận tên thật của nhóm')
     assert.equal(posts.length, 1)
     assert.deepEqual(posts[0].ids, ['g1unnamed'])
+    assert.match(posts[0].contentType, /^application\/x-www-form-urlencoded/, 'phải gửi dạng form như zca-js')
     assert.equal(posts[0].search, '?zpw_ver=645&zpw_type=30', 'phiên bản lấy từ địa chỉ trang tự gọi')
     assert.equal(puts.some(body => body?.chats?.some(c => c.threadId === 'g1unnamed' && c.name.startsWith('Nhóm chưa rõ tên'))), false, 'không gửi tên tạm lên CRM')
     for (const text of [JSON.stringify(posts), JSON.stringify(crmBodies)]) assert.equal(text.includes('hidden1'), false, 'mã nhóm ẩn lọt vào yêu cầu')
@@ -665,13 +666,14 @@ test('Chromium giả: hỏi tên nhóm một lần, tên thật tới CRM, lỗi
     const last = JSON.parse(await report()).tenNhom
     assert.deepEqual({ ...last }, { status: 'idle', reason: '', soNhomChuaTen: 0, soLanHoi: 3, soTenNhanDuoc: 3 })
     for (const body of [...posts.map(p => p.raw), ...crmBodies.map(b => JSON.stringify(b))]) assert.equal(body.includes('hidden1'), false)
-    // Phần nền dậy lúc đang ở 'sending' (không rõ kết quả): không gửi lại, mã đó coi như đã hỏi, lượt sau chạy bình thường.
+    // Phần nền dậy lúc đang ở 'sending' (không rõ kết quả): không gửi lại, mã đó coi như đã hỏi, dừng tới khi bấm thử lại.
     await run(popup, `chrome.storage.local.set({callLog:{calls:[]},nameDueAt:0,nameRun:{phase:'sending',ids:['g9unnamed'],sentAt:Date.now()},groupAskedAt:{g9unnamed:Date.now()}}).then(()=>1)`)
     await run(zaloSession, "window.pushGroups(['g9unnamed']); 1")
     await waitFor(async () => (await store('nameRun')) === null, 'nameRun dở dang không được dọn')
     await delay(2000)
     assert.equal(posts.length, 3, 'không rõ kết quả thì không gửi lại')
-    assert.notEqual((await store('groupNames')).status, 'paused', 'không rõ kết quả thì tiếp tục bình thường, không dừng')
+    assert.deepEqual([(await store('groupNames')).status, (await store('groupNames')).reason], ['paused', 'khong-ro-ket-qua'], 'không rõ kết quả thì dừng, chờ người dùng bấm thử lại')
+    assert.ok('g9unnamed' in (await store('groupAskedAt')), 'mã đã hỏi vẫn được giữ')
     t.diagnostic(`getmg-v2 POST: ${posts.length}`)
   } finally {
     try { cdp?.close() } catch {}

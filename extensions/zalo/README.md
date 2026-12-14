@@ -39,7 +39,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 - Khoá phiên (`zpw_enk`) chỉ nằm trong trang; phần nền chỉ gửi mã nhóm sang trang và nhận về tên cùng kết quả `{ok, reason, count}`.
 - `zpw_ver` và `zpw_type` lấy từ địa chỉ trang tự gọi (Performance API, chỉ đọc); chưa thấy thì không đoán, chờ lượt sau (`khong-ro-phien-ban`).
 - Lỗi nào khác (mạng, Zalo báo lỗi, giải mã, dữ liệu sai) thì dừng hẳn và không tự gọi nữa, popup ghi lý do. Bấm "Thử lấy tên nhóm" để chạy lại; nút này cũng cho phép hỏi lại các nhóm đã hỏi.
-- Phần nền bị Chrome tạm dừng giữa lúc gửi: không rõ kết quả, không gửi lại; nhóm đó nghỉ 24 giờ.
+- Phần nền bị Chrome tạm dừng giữa lúc gửi: không rõ kết quả, không gửi lại và dừng (`khong-ro-ket-qua`) tới khi bấm "Thử lấy tên nhóm".
 - Báo cáo kỹ thuật có `tenNhom` (chỉ số đếm: trạng thái, lý do, số nhóm chưa tên, số lần hỏi, số tên nhận được).
 
 ## Chưa hỗ trợ

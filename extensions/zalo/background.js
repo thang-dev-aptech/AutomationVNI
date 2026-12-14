@@ -772,8 +772,12 @@ const runNames = async () => {
 /** Một lượt: trả về true nếu vừa gọi Zalo. */
 const namePass = async () => {
   let state = await load()
-  // Lượt trước dừng giữa chừng lúc gửi: không rõ lệnh đã đi hay chưa, tuyệt đối không gửi lại. Các mã đó đã được ghi là đã hỏi.
-  if (state.nameRun?.phase === 'sending') { await locked(() => save({ nameRun: null })); state = await load() }
+  // Lượt trước dừng giữa chừng lúc gửi: không rõ lệnh đã đi hay chưa, tuyệt đối không gửi lại. Các mã đó đã được ghi là đã hỏi; dừng tới khi người dùng bấm thử lại.
+  if (state.nameRun?.phase === 'sending') {
+    await locked(async () => { const cur = await load(); await save({ nameRun: null, groupNames: { ...IDLE_NAMES, ...cur.groupNames, status: 'paused', reason: 'khong-ro-ket-qua' } }) })
+    announce()
+    state = await load()
+  }
   const names = { ...IDLE_NAMES, ...state.groupNames }
   if (!state.deviceToken || state.blocked || names.status === 'paused' || state.probe?.status === 'running') return false
   await ensureTabs()
