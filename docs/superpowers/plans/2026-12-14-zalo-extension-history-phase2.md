@@ -1,544 +1,493 @@
-# Kế hoạch: tiện ích Zalo lấy lịch sử đợt 2 (trần 100 tin lịch sử mỗi chat)
+# Kế hoạch: tiện ích Zalo lấy lịch sử đợt 2: hỏi từng nhóm, tối đa 100 tin mỗi nhóm
 
-Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 3**, viết lại theo hai review:
-- ZALO-141226-REVIEW-2a3a806-history-phase2-plan-r1;
-- ZALO-141226-REVIEW-df2b670-history-phase2-plan-r2.
+Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 4.** Bảng đối chiếu với các review r1, r2, r3 nằm ở cuối.
 
-Bảng đối chiếu từng finding nằm ở cuối.
+## Quyết định của chủ dự án
 
-**Quyết định của chủ dự án (2026-12-14), sau review r2, là "an toàn tối đa":**
-- giữ sổ lời gọi trên CRM, để chặn cả trường hợp hai máy dùng chung một tài khoản;
-- trần cứng 100 tin;
-- chấp nhận thay đổi lớn hơn ở cả CRM lẫn tiện ích.
+- **100 tin mỗi chat.**
+- **"An toàn tối đa"**, chọn sau review r2:
+  - sổ lời gọi và trạng thái dừng an toàn nằm ở CRM;
+  - trần cứng;
+  - chấp nhận thay đổi lớn.
+- **"Đổi sang hỏi từng nhóm"**, chọn sau review r3:
+  - lấy lịch sử nhóm bằng API HTTP mà Zalo Web dùng cho từng nhóm, tức `getrecentv2`/`getoldv2` của dịch vụ `group_cloud_message`, như `getCloudMessage` của zca-js (bản ngày 2026-11-27, được nhúng);
+  - mỗi lần hỏi đúng một nhóm, tối đa 50 tin;
+  - câu trả lời gắn đúng với câu hỏi, có sẵn con trỏ `lastMsgId` và cờ `hasMore`.
+  - **Chat cá nhân giữ số tin đã có**: 510 của bản 1.3.0 đã lấy 116 tin. Zalo không có API tương tự cho chat cá nhân.
+  - Tiện ích **không còn chủ động gửi 510/511**. Nút "Thử lấy tin cũ" và lệnh `request-old` bị bỏ.
 
-Thiết kế gốc đã được duyệt: `docs/superpowers/specs/2026-12-12-zalo-extension-history-fetch-design.md`. Kế hoạch này làm **bước 1** của thiết kế đó, với các thay đổi sau:
+Lý do đổi hướng: 510/511 trả tin trộn mọi chat, không có mã tương quan và không có dấu kết thúc. Ba vòng review cho thấy việc tự tiến con trỏ trên 510/511 không chứng minh được là an toàn.
 
-- `TARGET_PER_CHAT` = **100**, là **trần cứng cho mỗi chat trong một lần cài tiện ích** (C5).
-  - Bộ đếm nằm trong IndexedDB của tiện ích. Cài lại tiện ích hoặc đổi máy thì bộ đếm bắt đầu lại từ 0, nên mỗi lần cài lại thêm tối đa 100 tin mới cho mỗi chat. CRM vẫn bỏ tin trùng theo mã.
-  - Cài lại là thao tác thủ công, hiếm. Quyết định này được ghi rõ trong README.
-- **Bỏ bước 2** (`getrecentv2`).
-- **Lùi điều khiển từ xa trên CRM** (nút pause/resume, dòng tiến độ) sang đợt sau. Đợt này điều khiển trong popup.
-- **Thêm sổ lời gọi chủ động ở CRM** (mục A). Sổ này giữ cấp phép, kết quả từng lời gọi và trạng thái dừng an toàn theo kênh.
-
-Lấy tên cho chat cá nhân chưa có tên **không** thuộc kế hoạch này.
-
-## Kết quả thử thật làm nền (bản 1.3.0, 2026-12-14)
-
-- 510 trả 3 gói, 116 tin. 511 trả 14 gói, 667 tin, tất cả trong cửa sổ nghe 60 giây.
-- Hỏi tên nhóm: 2 lần, nhận 15 tên. CRM demo có 717 tin trong 23 hội thoại.
+Thiết kế gốc: `docs/superpowers/specs/2026-12-12-zalo-extension-history-fetch-design.md`. Kế hoạch này thay **bước 1** (phân trang 510/511) bằng **bước 2** (lấy lịch sử theo nhóm qua HTTP) của thiết kế đó, với trần 100 tin. Điều khiển từ xa trên CRM lùi sang đợt sau.
 
 ## Giữ nguyên (invariant)
 
-- **I1. Một nguồn cấp phép cho mọi lời gọi chủ động** (510, 511 và getmg-v2 do tiện ích phát).
-  - Mỗi lời gọi cần một **giấy phép** do CRM cấp:
-    - mỗi giấy phép có `nonce` do tiện ích tạo;
-    - chỉ dùng một lần;
-    - có hạn phát 10 giây, và hook kiểm tra hạn ngay trước khi phát.
-  - CRM quyết định thiết bị chính, khoảng cách, 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam) cho toàn kênh.
-  - Mỗi lúc chỉ có một lượt đang mở trên toàn kênh. Mỗi máy chỉ có một ô `activeRun` dùng chung cho lịch sử và tên nhóm.
-  - Hook từ chối phát nếu lần phát chủ động trước, của bất kỳ loại nào, mới cách dưới 30 giây.
-- **I2. Đã có thể phát mà kết quả không rõ, hoặc Zalo báo lỗi, thì dừng an toàn cho cả hai tác vụ, trên mọi máy của kênh.**
-  - Trạng thái dừng nằm ở CRM (`HaltReason`), có bản sao ở `activeHalt` trong tiện ích.
-  - Chỉ người dùng bấm "Tiếp tục" trong popup mới gỡ được.
-  - Không có gì tự thử lại.
-- **I3. Khoá phiên và cookie không rời trang Zalo.** Hook và cầu nối chỉ phát:
-  - số đếm;
-  - mã lỗi kiểu số nguyên;
-  - mã tin dạng chuỗi số;
-  - mã thread của chat **không ẩn**;
-  - tin đã chuẩn hoá như hiện nay.
+- **I1. Mọi lời gọi chủ động cần giấy phép CRM** (mục A). Có hai loại lời gọi chủ động: `group-history` (getrecentv2/getoldv2) và `group-names` (getmg-v2).
+  - Giấy phép có `nonce` do tiện ích tạo, chỉ dùng một lần, và có hạn phát.
+  - Hạn phát được hook kiểm ngay trước `fetch` bằng **cả** đồng hồ đơn điệu lẫn đồng hồ tường.
+  - CRM quyết định thiết bị chính, khoảng cách, 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Các mốc này được tính bảo thủ trên toàn khoảng có thể phát.
+  - Mỗi lúc chỉ có một lượt mở trên toàn kênh, và chỉ một ô `activeRun` trên máy.
+  - Hook không phát hai lời gọi chủ động cách nhau dưới 30 giây.
+- **I2. Đã có thể phát mà không rõ kết quả, hoặc Zalo báo lỗi, thì dừng an toàn mọi lời gọi chủ động trên toàn kênh.**
+  - Trạng thái dừng nằm ở CRM (`HaltReason`, `HaltSeq`), có bản sao `activeHalt` trong tiện ích.
+  - Chỉ nút "Tiếp tục" trong popup gỡ được, và chỉ gỡ đúng lần dừng mà người dùng đã thấy.
+- **I3. Khoá phiên, cookie và `imei` không rời trang Zalo.**
+  - Hook chỉ trả về: số đếm, mã lỗi kiểu số nguyên, con trỏ dạng chuỗi số, cờ, và tin đã chuẩn hoá của đúng nhóm được hỏi.
 - **I4. Chat ẩn.**
-  - Nội dung, mã chat và mã tin của chat ẩn không lên CRM, không vào báo cáo, và không bao giờ làm `lastId`.
-  - Mã chat ẩn cũng không nằm trong danh sách hỏi tên.
-  - Chưa biết danh sách ẩn thì không phát gì.
+  - Không hỏi lịch sử hay tên của nhóm ẩn. Tin của chat ẩn không lên CRM.
+  - Chưa biết danh sách ẩn thì không phát.
+  - Chỉ phát khi có **đúng một** tab Zalo của UID đó, để danh sách ẩn mà hook kiểm ngay trước phát là danh sách duy nhất.
 - **I5. Đường ghi và chưa đọc giữ nguyên.**
-  - Tin lịch sử đi đúng hàng đợi và `POST messages` hiện có. CRM bỏ tin trùng theo `(SocialChannelId, ExternalMessageId)`.
-  - Quy tắc chưa đọc **không đổi**: một tin được tính là mới khi `SentAt >= SelectedAt - 5 phút` và không phải tin thu hồi (`PageMessageIngestor.ZaloOa.cs:58`).
-  - Hệ quả có chủ ý: tin lịch sử gửi sau lúc chọn chat (hoặc trong 5 phút trước đó) mà CRM chưa có sẽ được tính là mới, vì nhân viên chưa thấy. Tin cũ hơn mốc đó không tạo chưa đọc.
-  - Tin thu hồi vẫn cập nhật tin như hiện nay.
+  - Tin đi hàng đợi và `POST messages` hiện có. CRM bỏ tin trùng theo `(SocialChannelId, ExternalMessageId)`.
+  - Quy tắc chưa đọc không đổi: tin được tính là mới khi `SentAt >= SelectedAt - 5 phút` và không phải tin thu hồi (`PageMessageIngestor.ZaloOa.cs:58`). Tin lịch sử gửi sau mốc đó mà CRM chưa có sẽ được tính là mới, đúng ý.
 - **I6. Tin mới không bị chặn, không bị mất.**
-  - Trần chỉ áp cho tin trong **cửa sổ sạch của lượt mình xin** (C3).
-  - Mọi gói 510/511 khác, và mọi lệnh khác, đi đường thụ động như bản 1.3.0.
-  - Tin lịch sử không bao giờ được nhận vào khi việc đó có thể khiến `prune()` xoá tin khác.
-- **I7. Phạm vi đe doạ đã chốt:** trang Zalo không tấn công tiện ích. Zalo Web có thể chạy song song, tự xin 510/511, và kế hoạch xử lý điều đó.
+  - Đường thụ động (socket, `JSON.parse`, Worker) giữ nguyên như 1.3.0, kể cả khi Zalo Web tự gọi getrecentv2 lúc người dùng mở nhóm.
+  - Lịch sử chỉ nhận vào hàng đợi khi tổng số dòng sau khi nhận ≤ 2.000. Nhờ vậy `prune()` (ngưỡng 5.000) không bao giờ vì lịch sử mà xoá tin khác.
+  - Không xin nhóm kế khi hàng đợi còn dòng lịch sử.
+- **I7. Phạm vi đe doạ đã chốt:** trang Zalo không tấn công tiện ích.
 - **I8. Phân quyền.**
-  - Endpoint mới dùng scheme thiết bị `ZaloPersonalDevice`. Kênh được suy từ thiết bị.
-  - Trong transaction, sau khi khoá hàng kênh, phải xác thực lại thiết bị bằng `AuthenticateDeviceAsyncByUid`, cùng mẫu với `ReplaceChatsAsync`.
-  - Thu hồi thiết bị, ngắt kênh và ghép nối đều lấy cùng khoá hàng kênh, nên tuần tự với việc cấp phép.
+  - Endpoint mới dùng scheme thiết bị. Kênh được suy từ thiết bị.
+  - Trong transaction, sau khi khoá hàng kênh, phải xác thực lại bằng `AuthenticateDeviceAsyncByUid`, như `ReplaceChatsAsync`.
+  - Thu hồi, ngắt kênh và ghép nối lấy cùng khoá hàng kênh.
 
 ## Thiết kế
 
 ### A. CRM backend: sổ lời gọi chủ động
 
-**Bảng mới** (một migration mới, không sửa migration cũ):
+**Bảng** (một migration mới):
 
-- `ZaloPersonalActiveCallStates`: một dòng cho mỗi kênh.
-  - `SocialChannelId` là PK, đồng thời FK tới kênh (cascade).
-  - `HaltReason varchar(40) null`, `HaltAt timestamptz null`, `UpdatedAt`.
+- `ZaloPersonalActiveCallStates`: một dòng mỗi kênh.
+  - `SocialChannelId` là PK, đồng thời FK (cascade).
+  - `HaltReason varchar(40) null`, `HaltSeq int not null default 0`, `HaltAt`, `UpdatedAt`.
 - `ZaloPersonalActiveCalls`:
-  - `Id uuid` PK;
-  - `SocialChannelId` (FK, cascade), `DeviceId` (FK, cascade);
-  - `Nonce uuid`;
-  - `Kind varchar(16)`, nhận `old-510`, `old-511` hoặc `group-names`;
+  - `Id`, `SocialChannelId` (FK, cascade), `DeviceId` (FK, cascade), `Nonce uuid`;
+  - `Kind varchar(16)`, nhận `group-history`, `group-names` hoặc `legacy`;
   - `GrantedAt`, `NotAfter`;
-  - `Outcome varchar(16) null`, `ErrorCode int null`, `ResultAt null`.
-  - Ràng buộc unique `(SocialChannelId, Nonce)`; index `(SocialChannelId, GrantedAt)`.
+  - `Outcome varchar(16) null`, nhận `not-sent`, `done`, `zalo-error`, `unknown`, `expired`, `user-cleared` hoặc `legacy`;
+  - `ErrorCode int null`, `ResultAt`.
+  - Unique `(SocialChannelId, Nonce)`; index `(SocialChannelId, GrantedAt)`.
+- `ZaloPersonalLegacyImports`: `DeviceId` là PK, kèm `ImportedAt`.
 
 **Hằng số:**
 - `TTL` = 10 giây;
-- `LISTEN` = 60 giây;
+- `SLACK` = 5 giây, để phủ thời gian truyền lệnh tới trang;
+- `REPLY` = 30 giây (bằng timeout của hook cộng cầu nối);
 - `MARGIN` = 30 giây;
-- khoảng cách 30 giây nếu cùng thiết bị, 120 giây nếu khác thiết bị;
-- 60 lời gọi mỗi giờ, 200 mỗi ngày (UTC+7).
+- khoảng cách 30 giây nếu cùng thiết bị, 120 giây nếu khác thiết bị.
 
-**Khung chung của cả ba endpoint (scheme thiết bị):**
+Lời gọi `X` được coi là **có thể phát** trong khoảng `[X.GrantedAt, X.NotAfter + SLACK]`.
+
+**Khung chung:**
 1. Mở transaction.
-2. `SELECT "Id" FROM "SocialChannels" WHERE "Id" = {channelId} FOR UPDATE`.
-3. `AuthenticateDeviceAsyncByUid(deviceId, uid)`. Trả null thì trả 401.
-4. Tạo dòng `ZaloPersonalActiveCallStates` nếu chưa có.
+2. `SELECT … FOR UPDATE` hàng kênh.
+3. `AuthenticateDeviceAsyncByUid`. Trả null thì 401.
+4. Tạo dòng state nếu chưa có.
 
-Thời gian lấy từ `clock` (TimeProvider) của store.
+Thời gian lấy từ `clock`. Envelope: 200 `{ success: true, data }`; 409 `{ success: false, data: { reason, retryAfterMs?, haltReason?, haltSeq? } }`, với `retryAfterMs` là số nguyên ms tương đối.
 
-**Hợp đồng JSON:** dùng cùng envelope `{ success, data }` mà controller đang dùng.
-- Từ chối: HTTP 409 với `{ success: false, data: { reason, retryAfterMs?, haltReason? } }`.
-- `retryAfterMs` là số nguyên ms tương đối, để tránh lệch đồng hồ.
-- Nếu helper hiện có không trả được `data` khi thất bại, thì dựng object trực tiếp.
+1. **`POST active-calls`**, body `{ kind: 'group-history'|'group-names', nonce: uuid }`. Kiểm tra theo thứ tự:
+   1. Không phải thiết bị chưa thu hồi mới nhất (theo `CreatedAt` rồi `Id`) → `khong-phai-may-chinh`.
+   2. `HaltReason` khác null → `dung-an-toan`, kèm `haltReason` và `haltSeq`.
+   3. Gọi `L` là lời gọi gần nhất có `Kind != 'legacy'` và `Outcome` null:
+      - `now < L.NotAfter + SLACK + REPLY + MARGIN` → `dang-co-luot`;
+      - nếu không → `L.Outcome = 'expired'`, rồi **đặt dừng** `khong-ro-ket-qua` (xem dưới) và trả `dung-an-toan`.
+   4. Gọi `P` là lời gọi gần nhất. Cần `now >= P.NotAfter + SLACK + 30 giây` nếu cùng thiết bị, hoặc `+ 120 giây` nếu khác. Không đạt → `qua-som`.
+   5. **Giờ**, bảo thủ: đếm các lời gọi có `NotAfter + SLACK > now + TTL - 1 giờ`. Nếu ≥ 60 → `het-han-gio`.
+   6. **Ngày:**
+      - nếu `now + TTL + SLACK` vượt 0 giờ Việt Nam kế tiếp → `qua-som` tới 0 giờ + 1 giây;
+      - đếm các lời gọi có `NotAfter + SLACK >= 0 giờ Việt Nam hôm nay`. Nếu ≥ 200 → `het-han-ngay`.
+   7. `nonce` đã có → `da-dung`.
+   8. Ghi dòng mới, dọn các dòng cũ hơn 48 giờ, trả 200 `{ ttlMs: 10000 }`.
+2. **`POST active-calls/result`**, body `{ nonce, outcome: 'not-sent'|'done'|'zalo-error'|'unknown', errorCode? }`.
+   - Lời gọi phải thuộc đúng thiết bị và kênh. Không thấy → 404.
+   - Cùng `outcome` gửi lại → 200. Khác `outcome` đã ghi (kể cả `expired`) → 409 `da-co-ket-qua`.
+   - `zalo-error` → đặt dừng `loi-zalo-<errorCode>`. `unknown` → đặt dừng `khong-ro-ket-qua`.
+3. **`POST active-calls/halt`**, body `{ reason }`, với `reason` thuộc enum di trú (C7).
+   - Đặt dừng khi `HaltReason` đang null. Nếu đã có thì giữ nguyên.
+   - Trả `{ haltSeq }`.
+4. **`POST active-calls/halt/clear`**, body `{ haltSeq }`. Chỉ thiết bị chính được gọi.
+   - `haltSeq` khác hiện tại → 409 `dung-moi`, kèm `haltReason` và `haltSeq`.
+   - Có lượt mở còn trong `NotAfter + SLACK + REPLY + MARGIN` → 409 `dang-co-luot`.
+   - Nếu không: lượt mở đã hết hạn được ghi `user-cleared`, `HaltReason = null`, trả 200.
+5. **`POST active-calls/legacy`**, body `{ times: [epochMs] }`, tối đa 250 phần tử. Đây là `callLog` của bản 1.3.
+   - Thiết bị đã import (theo `ZaloPersonalLegacyImports`) → 200, không làm gì.
+   - Nếu chưa:
+     - ghi các mốc trong 25 giờ qua và không ở tương lai thành dòng `Kind = 'legacy'`, `Outcome = 'legacy'`, `GrantedAt = NotAfter = mốc`;
+     - ghi `ZaloPersonalLegacyImports`;
+     - trả 200.
+   - Các dòng này được tính vào giờ, ngày và khoảng cách.
 
-1. **`POST active-calls`**, body `{ kind, nonce }`, với `nonce` là uuid. Sai dạng thì trả 400. Sau khung chung, kiểm tra theo thứ tự:
-   1. Thiết bị phải là thiết bị chưa thu hồi **mới nhất** của kênh, theo `CreatedAt` rồi `Id`. Không phải → `khong-phai-may-chinh`.
-   2. `HaltReason` khác null → `dung-an-toan`, kèm `haltReason`.
-   3. Gọi `L` là lời gọi gần nhất của kênh. Nếu `L.Outcome` là null:
-      - `now < L.NotAfter + LISTEN + MARGIN` → `dang-co-luot`, kèm `retryAfterMs`;
-      - nếu không → đặt `HaltReason = 'khong-ro-ket-qua'`, `L.Outcome = 'het-han-bao'`, rồi trả `dung-an-toan`.
-   4. Khoảng cách: `now >= L.NotAfter + 30 giây` nếu cùng thiết bị, `+ 120 giây` nếu khác. Không đạt → `qua-som`.
-   5. Số lời gọi của kênh trong 1 giờ qua ≥ 60 → `het-han-gio`. Từ 0 giờ Việt Nam hôm nay ≥ 200 → `het-han-ngay`.
-   6. Cùng `nonce` đã có → `da-dung`.
-   7. Nếu qua hết: ghi dòng mới (`GrantedAt = now`, `NotAfter = now + TTL`), xoá dòng của kênh cũ hơn 48 giờ, rồi trả 200 `{ success: true, data: { ttlMs: 10000 } }`.
-2. **`POST active-calls/result`**, body `{ nonce, outcome, errorCode? }`, với `outcome` thuộc `not-sent`, `done`, `zalo-error`, `unknown`.
-   - Lời gọi phải thuộc đúng thiết bị và kênh. Không thấy → 404, tiện ích coi như đã xong.
-   - Cùng `outcome` gửi lại → 200 (idempotent). Khác `outcome` đã ghi → 409 `da-co-ket-qua`.
-   - `zalo-error` → `HaltReason = 'loi-zalo-<errorCode>'`. `unknown` → `HaltReason = 'khong-ro-ket-qua'`.
-3. **`POST active-calls/halt/clear`**, khi người dùng bấm "Tiếp tục".
-   - Chỉ thiết bị chính được gọi.
-   - Nếu `L.Outcome` là null mà vẫn trong `NotAfter + LISTEN + MARGIN` → 409 `dang-co-luot`.
-   - Nếu không: lời gọi mở đã hết hạn được ghi `Outcome = 'nguoi-dung-xac-nhan'`, rồi `HaltReason = null` và trả 200.
+**Đặt dừng:** `HaltReason = reason`, `HaltSeq += 1`, `HaltAt = now`.
 
 **Sửa store hiện có:**
-- `RevokeDeviceAsync`: mở transaction, khoá hàng kênh của thiết bị, rồi mới cập nhật.
-- `PairAsync`: khi kênh đã tồn tại, khoá hàng kênh trước khi thêm thiết bị.
-- `DisconnectAsync`: đã khoá, giữ nguyên.
-- Dòng sổ và `HaltReason` **không** bị xoá khi ngắt kênh, nên ghép lại cùng UID (dùng lại đúng kênh) vẫn thấy trạng thái dừng và hạn mức.
+- `RevokeDeviceAsync`: mở transaction, khoá hàng kênh của thiết bị, rồi cập nhật.
+- `PairAsync`: với kênh đã có, khoá hàng kênh **trước khi** đọc hoặc kích hoạt lại (reload kênh sau khoá).
+- Ngắt kênh **không** xoá sổ hay state, nên ghép lại cùng UID (dùng lại đúng kênh) vẫn thấy dừng và hạn mức.
 
 ### B. Hook và cầu nối
 
-**B1. Gắn nhãn tại nguồn.** Với mỗi frame có `cmd` 510 hoặc 511, hook đọc tất cả những điều sau **trước** guard `body.data` hiện có:
+**B1. Dữ liệu cần trong trang.** Chỉ nằm trong bộ nhớ trang, không bao giờ được phát ra.
 
-- `receivedAt`: lấy lúc sự kiện `message` tới, truyền vào `enqueue`;
-- `via`: `'ws'` hoặc `'worker'`;
-- `socketSeq` của kênh nhận;
-- `frameSeq`: bộ đếm riêng của hook cho frame 510/511, tăng dần;
-- `uid = ownUid()` tại lúc nhận;
-- `errorCode`: dùng `core.errorCodeOf(frame.body, null)`, nên frame lỗi không có `data` dạng chuỗi vẫn ra sự kiện.
+- `groupKey` (zpw_enk) và `groupMap` đã có.
+- Thêm:
+  - `cloudBase = C.cloudBase(groupMap)`: lấy `group_cloud_message[0]`, cùng quy tắc `groupHostOk` (https, zalo.me hoặc *.zalo.me);
+  - `imei`: đọc tham số `imei` của URL `getLoginInfo` trong `performance.getEntriesByType('resource')`, giống cách `versionOf` đang làm.
+- Báo kỹ thuật chỉ có hai cờ `coImei` và `coDiaChiLichSu`, lấy qua dry run.
+- **Danh sách ẩn gắn với UID:** khi `loginUid` đổi, hook đặt `hidden = null` cho tới khi nhận danh sách mới.
 
-Sự kiện phát ra là `{ kind: 'old-page', uid, frameSeq, receivedAt, command, subCmd, via, socketSeq, own, info, messages }`:
+**B2. Lệnh `request-group-history`:** `{ id, nonce, uid, groupId, cursor, isOld, ttlRemainingMs, wallNotAfter, dryRun }`.
 
-- `own`: `nonce` của lượt hook đang mở nếu frame thuộc lượt (B3), ngược lại là null.
-- `info` = `C.oldPageInfo(cmd, payload, hiddenIds)`, gồm:
-  - `shape`: `ok`, `thieu-mang`, `loi-zalo` hoặc `loi-giai-ma`;
-  - `errorCode`, `total`, `visible`, `badIds`;
-  - `threads`: tối đa 500 phần tử `[isGroup, threadId, minId]`, chỉ cho thread **không ẩn** theo danh sách của hook.
-- Quy tắc tính `info`:
-  - Mảng là `data.msgs` cho 510 và `data.groupMsgs` cho 511, cùng hàm truy cập với `eventsFromSocket`.
-  - Mã là `msgId` gốc, phải là **chuỗi** khớp `^\d{1,30}$`. Kiểu number hoặc chuỗi dài hơn 30 chữ số tính vào `badIds`.
-  - So sánh bằng BigInt, nhưng giữ nguyên dạng chuỗi.
-  - Khi `hidden === null`: `threads = []`, `hiddenKnown: false`.
-- Bỏ hai sự kiện `packet` và `messages` riêng lẻ cho 510/511. Các lệnh khác giữ nguyên.
-
-**B2. Bản sao qua `JSON.parse`.**
-
-- Một object mà trang parse có dạng 510/511 nếu `C.isOldPayload` thấy mảng `msgs` hoặc `groupMsgs` ở gốc hoặc ở `.data`.
-- Với object như vậy, hook làm ba bước:
-  1. chờ mọi chuỗi giải mã socket đang dở (`await Promise.all` các promise trong `chains`);
-  2. bỏ những bản ghi có `msgId` nằm trong tập `recentOldIds`. Đây là tập ID đã thấy trong frame 510/511 của socket, giữ 10 phút, tối đa 20.000 mục;
-  3. phát phần còn lại theo đường `page` như cũ.
-- Lý do đúng thứ tự: hook gắn listener lúc khởi tạo socket, trước `onmessage` của trang, nên frame đã vào chuỗi trước khi trang kịp parse.
-- Nhờ vậy dữ liệu của frame đã nhận diện chỉ có một đường nhập, còn tin thụ động độc lập vẫn đi qua.
-
-**B3. Lượt của hook và kiểm tra trước phát.**
-
-- Lệnh `request-old` mang: `{ id, cmd, lastId, nonce, notAfter, uid, expectSocketSeq, cursorThread }`.
-- Hook từ chối theo **danh sách đóng các lý do trước phát** dưới đây. Mỗi lý do được kiểm ngay trước `keySocket.send` và trả về khi chưa gọi `send`:
-  - `sai-lenh`;
-  - `het-han` (`Date.now() > notAfter`);
-  - `da-dung` (nonce đã dùng);
+- **Hạn phát:**
+  - lúc nhận lệnh, hook đặt `monoDeadline = performance.now() + ttlRemainingMs`;
+  - hết hạn khi `performance.now() > monoDeadline` **hoặc** `Date.now() > wallNotAfter`.
+- **Danh sách đóng các lý do trước phát** (trả `phase: 'truoc-phat'`). Mỗi lý do được kiểm **hai lần**: lúc nhận lệnh, và sau khi mã hoá xong, ngay trước `fetch`.
+  - `sai-lenh`:
+    - `groupId` không khớp `validGroupId`;
+    - `cursor` không phải `null` và cũng không phải chuỗi khớp `^\d{1,30}$`;
+    - `isOld` không thuộc `0` hoặc `1`.
+  - `het-han`;
+  - `da-dung`;
   - `khac-tai-khoan` (`uid !== ownUid()`);
-  - `khong-co-socket`;
-  - `khac-socket`;
-  - `chua-biet-chat-an` (`hidden === null`);
-  - `chat-an` (`cursorThread` nằm trong `hidden`);
+  - `chua-biet-chat-an`;
+  - `chat-an` (`groupId` nằm trong `hidden`);
   - `qua-som` (`lastActiveAt` chung, dưới 30 giây);
-  - `trang-dang-xin` (trang tự gửi cùng `cmd` trong 120 giây qua);
-  - `chua-yen` (có frame cùng `cmd` từ bất kỳ kênh nào trong 60 giây qua);
-  - `dang-nghe` (lượt trước của hook chưa đóng).
-- Gửi được thì:
-  - ghi `lastActiveAt`;
-  - đánh dấu nonce đã dùng;
-  - mở lượt `{ nonce, cmd, socket, sentAt, contested: false, frames: [] }`;
-  - trả `da-gui`.
-- **Một frame thuộc lượt** khi thoả cả năm điều kiện:
-  - `via === 'ws'`;
-  - đúng socket;
-  - `command === cmd`;
-  - `subCmd === 1`;
-  - `sentAt <= receivedAt <= sentAt + 60 giây`, và lượt chưa bị `contested`.
-- **Nhận biết trang tự xin.**
-  - Hook bọc `NativeWebSocket.prototype.send` và đọc 4 byte đầu: `cmd` là uint16 LE ở byte 1–2, `subCmd` ở byte 3. Blob thì đọc bất đồng bộ.
-  - Cờ đồng bộ đánh dấu lần gửi của chính hook.
-  - Trang gửi 510/511 thì:
-    - ghi `lastPageRequestAt[cmd]`;
-    - phát `{ kind: 'page-old-request', command }`;
-    - nếu đang có lượt cùng `cmd` thì đặt `contested = true`.
-- **Đóng lượt** lúc `sentAt + 60 giây`. Hook phát `{ kind: 'old-window', nonce, frameSeqs, contested, errorCodes }`, với tối đa 200 phần tử mỗi mảng. Sau đó các frame tới đều có `own = null`.
-- **`request-group-names`** mang thêm `nonce`, `notAfter`, `uid`.
-  - Lý do trước phát:
-    - các lý do hiện có;
-    - `het-han`, `da-dung`, `khac-tai-khoan`;
-    - `chua-biet-chat-an`;
-    - `chat-an` (một id nằm trong `hidden`);
-    - `qua-som`.
-  - Các lý do này được kiểm **lại** sau `await groupNamesBody(...)`, ngay trước `fetch`.
-  - Ghi `lastActiveAt` ngay trước `fetch`.
-  - Sau khi `fetch` đã bắt đầu, mọi kết quả khác `da-gui` là kết quả sau phát: `loi-mang`, `loi-giai-ma`, `sai-du-lieu`, `loi-zalo-*`.
-- **Kết quả trả về** gồm `{ ok, reason, phase: 'truoc-phat'|'sau-phat', socketSeq, count }`. Phần nền chỉ tin `truoc-phat` khi `reason` thuộc danh sách đóng.
+  - `khong-co-khoa`, `khong-co-dia-chi`, `khong-co-imei`, `khong-ro-phien-ban`;
+  - `dang-chay` (một lời gọi khác của hook đang chạy);
+  - `san-sang`: dry run, không phát.
+- **Phát.**
+  - Ghi `lastActiveAt`, đánh dấu nonce đã dùng.
+  - `GET ${cloudBase}/api/cm/${isOld ? 'getoldv2' : 'getrecentv2'}?zpw_ver&zpw_type&params=<AES>&nretry=0`, gọi bằng `nativeFetch`, `credentials: 'include'`, timeout 15 giây.
+  - `params` = `{ groupId, globalMsgId: cursor ?? '0', count: 50, msgIds: [], imei, src: cursor ? 3 : 1 }`, theo đúng zca-js.
+- **Kết quả sau phát** (`phase: 'sau-phat'`), đọc bằng `C.readCloudPage(key, responseText)`:
+  - HTTP không ok, lỗi mạng hoặc timeout → `loi-mang`.
+  - `error_code` ngoài khác 0 → `loi-zalo`, kèm `errorCode`.
+  - Giải mã hoặc parse hỏng → `loi-giai-ma`.
+  - Payload có `error` khác 0 → `loi-zalo`, kèm `errorCode = error`.
+  - Kiểm cấu trúc, sai thì `sai-du-lieu`:
+    - payload không có mảng `groupMsgs`;
+    - hoặc có hơn 50 phần tử;
+    - hoặc có bản ghi mà nhóm (`idTo`) khác `groupId`.
+  - Đạt → `da-gui`, trả về:
+    - `messages`: tin đã chuẩn hoá bằng `eventsFromPayload({ groupMsgs }, ownUid())`;
+    - `next`: `lastMsgId` **chỉ khi** trong văn bản JSON gốc nó là **chuỗi** khớp `^\d{1,30}$`, ngược lại là `null`. Dùng `C.rawStringField(text, 'lastMsgId')`, một bộ quét token JSON nhỏ, không dùng regex trên toàn văn bản;
+    - các cờ `hasMore`, `isOld`, `isFiltered`, mỗi cờ là `0` hoặc `1`;
+    - `count`.
+  - Response của hook dùng `nativeParse`, không đi qua proxy `JSON.parse`, nên không sinh bản sao thụ động.
+- **`request-group-names`** dùng cùng khung: `nonce`, hạn phát hai đồng hồ, kiểm hai lần, cùng danh sách `truoc-phat` (thay `chat-an` bằng "một id nằm trong `hidden`"), và cùng cách phân loại `sau-phat`.
 
-**B4. Cầu nối.**
+**B3. Cầu nối.**
 
-- Mỗi sự kiện được chuyển kèm `uid` và `docId` **chụp lúc nhận** (không đọc lại lúc giao).
-- `hookReady` sai → trả `chua-co-hook` với `phase: 'truoc-phat'`, và **không** phát lệnh.
-- Đã phát lệnh mà hết 5 giây (hoặc 20 giây với tên nhóm) không có kết quả → trả `khong-ro` với `phase: 'sau-phat'`.
-- `expectDocId` sai → `khac-trang`, `truoc-phat`.
-- Giữ nguyên cơ chế giao lại 4 lần. Phần nền tự khử trùng theo `(docId, frameSeq)`.
+- Chuyển lệnh và kết quả: `{ ok, reason, phase, errorCode, count, messages, next, hasMore, isOld, isFiltered }`.
+  - Giới hạn: `messages` tối đa 50; `reason` theo enum.
+- `hookReady` sai → `chua-co-hook` với `truoc-phat`, và không phát lệnh.
+- Đã phát lệnh mà quá 20 giây không có kết quả → `khong-ro` với `sau-phat`.
+- **Bỏ** lệnh `request-old` ở cả hook, cầu nối và phần nền.
 
 ### C. Phần nền
 
 **C1. Trạng thái.**
 
 - `storage.local`:
-  - `activeRun`: `{ runId, epoch, task: 'history'|'names', phase: 'reserving'|'sending'|'listen', nonce, notAfter, cmd, tabId, docId, socketSeq, sentAt, cursorAtSend }`. Đây là **một ô dùng chung**, thay cho `probeRun` và `nameRun`.
-  - `pendingReport`: danh sách `{ nonce, outcome, errorCode }` chưa gửi được lên CRM.
-  - `activeHalt`: `{ reason, at } | null`.
+  - `activeRun`: `{ runId, task, phase: 'reserving'|'sending', cancelled, nonce, groupId, t0Wall, t0Mono, ttlMs }`. Đây là **một ô dùng chung**, thay cho `probeRun` và `nameRun`.
+  - `pendingReports`: danh sách `{ nonce, outcome, errorCode }`.
+  - `pendingHalt`: lý do di trú chưa báo được.
+  - `activeHalt`: `{ reason, haltSeq } | null`.
   - `nextActiveAt`.
-  - `history`: `{ uid, epoch, status: 'idle'|'running'|'paused'|'done', reason, pauseRequested, eligibleAt, kinds: { 511: Kind, 510: Kind } }`, với `Kind = { cursor, cursorThread, cursorIsGroup, attempts, pages, zeroStreak, done, doneReason }`.
+  - `history`: `{ uid, status: 'idle'|'running'|'paused'|'done', reason, eligibleAt }`.
   - `migratedTo`.
-- IndexedDB: tăng version DB và thêm bốn store:
-  - `historyStage`, khoá `[uid, nonce, docId, frameSeq]`: tin và `info` của frame thuộc lượt;
-  - `historyCount`, khoá `[uid, chatKey]`;
+- IndexedDB (tăng version):
+  - `historyGroups`, khoá `[uid, groupId]`: `{ calls, cursor, isOld, done, doneReason }`;
+  - `historyCount`, khoá `[uid, groupId]`;
   - `historyIds`, khoá `[uid, messageId]`;
-  - `historyWindow`, khoá `[uid, nonce]`: kết quả đã chốt của một cửa sổ.
-- Biến module `liveRunId` chỉ nằm trong bộ nhớ.
+  - `historyDone`, khoá `[uid, nonce]`.
+  - **Bốn store này không bị xoá** khi 401, ngắt kênh, ghép nối hay nâng cấp. Chúng chỉ mất khi gỡ cài đặt tiện ích. Nhờ vậy trần 100 đúng cho **một lần cài**, kể cả khi ghép lại.
+  - Hai store `queue` và `seen` vẫn được xoá như hiện nay.
+- `liveRunId` chỉ nằm trong bộ nhớ.
 
-**C2. Một lượt chủ động.** Dùng chung cho lịch sử và tên nhóm. Mọi bước đọc rồi ghi đều nằm trong `locked()`.
+**C2. Chọn nhóm kế.**
+
+- Nhóm phải thoả đủ các điều kiện sau:
+  - nằm trong `sendableKeys(state)` (đã chọn và CRM đã xác nhận);
+  - không ẩn theo tập đã hợp nhất của UID;
+  - `historyGroups` chưa `done`;
+  - `historyCount < 100`;
+  - `calls < 2`.
+- Thứ tự theo `threadId` tăng dần.
+- Lịch sử **không** gọi `includeChats` và không học thêm chat, nên mọi tin nhận về thuộc nhóm đã được chọn.
+
+**C3. Một lượt chủ động** (`group-history` hoặc `group-names`). Mọi bước đọc rồi ghi đều nằm trong `locked()`.
 
 0. **Trước mọi việc:**
-   - chạy di trú (C7);
-   - gửi lại `pendingReport` (idempotent; lỗi thì để lần sau).
-   - Còn `pendingReport` thì không giữ chỗ mới.
+   - di trú (C7);
+   - gửi lại `pendingHalt` và `pendingReports` (idempotent; 404 hoặc `da-co-ket-qua` thì bỏ khỏi danh sách).
+   - Còn mục chờ thì không giữ chỗ mới.
 1. **Điều kiện chung:**
    - `activeRun` là null;
    - `activeHalt` là null;
-   - `now >= nextActiveAt`;
-   - đã ghép nối, có tab đúng `uid`, và `hiddenKnown`.
+   - `now >= max(nextActiveAt, C.nextCallAt(callLog, now, 0, pace))`;
+   - đã ghép nối;
+   - có **đúng một** tab Zalo của UID, và `hiddenKnown`.
    **Điều kiện riêng của lịch sử:**
-   - `history.status === 'running'`, không có `pauseRequested`;
-   - loại đang chạy có `attempts < 20`. Đủ 20 thì `done` với `het-luot`, kể cả ngay sau khi resume;
-   - `cursorThread` không nằm trong tập ẩn đã hợp nhất của `uid` (so bằng `threadId`). Có thì `paused` với `con-tro-chat-an`;
-   - IndexedDB `queue` không còn dòng `lane: 'history'`.
-   Đủ điều kiện thì tạo `runId` và `nonce`, ghi `activeRun` ở pha `reserving` kèm `epoch = history.epoch`, rồi gán `liveRunId = runId`.
-2. **Giữ chỗ** bằng `POST active-calls`, ngoài khoá. Gọi qua hàm riêng `reserveCall()`, hàm này đọc cả status lẫn `json.data` khi `success` là false. `t0 = Date.now()` được lấy trước khi gửi.
-3. **Xử lý phản hồi, trong khoá.** Trước hết, nếu `activeRun?.runId !== runId`, hoặc `epoch` khác, hoặc `!sameLink` → bỏ phản hồi.
-   - **200** với `ttlMs` hợp lệ (1.000–10.000):
-     - kiểm **lại** toàn bộ bước 1, trừ điều kiện `activeRun` là null;
-     - hỏng → `activeRun = null`, thêm `{ nonce, 'not-sent' }` vào `pendingReport`;
-     - đạt → trong **một lần ghi**: `callLog += now`, `nextActiveAt = max(now + MIN_GAP + jitter (lấy một lần), C.nextCallAt(logMoi, now, 0, pace))`, `attempts += 1` (lịch sử), `cursorAtSend`, `phase: 'sending'`, `notAfter = t0 + ttlMs`.
-   - **409:**
-     - `qua-som`, `dang-co-luot`, `het-han-gio`, `het-han-ngay` → `nextActiveAt = now + retryAfterMs`, `activeRun = null`;
-     - `khong-phai-may-chinh` → lịch sử `paused` với `may-khac-dang-chay`; tên nhóm bỏ lượt này;
-     - `dung-an-toan` → `activeHalt = { reason: haltReason }`;
-     - `da-dung` → `activeRun = null`.
-   - **401** → nhánh 401 hiện có.
-   - **Lỗi mạng, 5xx, hoặc dữ liệu sai dạng** → `nextActiveAt = now + 60 giây`, `activeRun = null`. Chưa phát nên an toàn.
-4. **Gửi lệnh** tới tab (`chrome.tabs.sendMessage`) với `nonce`, `notAfter`, `uid`, `expectDocId`, `expectSocketSeq` và `cursorThread`.
-5. **Kết quả gửi.**
-   - `da-gui`:
-     - lịch sử → `phase: 'listen'`, kèm `sentAt` và `socketSeq`;
-     - tên nhóm → xử lý như 1.3.0, rồi báo `done`, hoặc `zalo-error` với `loi-zalo-*`.
-   - `truoc-phat` với lý do thuộc danh sách đóng → `activeRun = null`, báo `not-sent`. Lịch sử `paused` với lý do đó; tên nhóm theo cách xử lý hiện có.
-   - Mọi trường hợp khác → `activeHalt = { reason: 'khong-ro-ket-qua' }`, báo `unknown`. Gồm: `sau-phat`, `khong-ro`, `sendMessage` bị reject, ngoại lệ, và cả `loi-mang` của tên nhóm.
-6. **Tạm dừng từ popup:**
-   - pha `reserving` → `history.epoch += 1` và `paused`, nên phản hồi 200 cũ sẽ bị bỏ ở bước 3;
-   - pha `sending` hoặc `listen` → `pauseRequested`, được chốt ở C3.
+   - `history.status === 'running'`;
+   - có nhóm kế (C2), nếu không còn nhóm nào thì `done`;
+   - `queue` không còn dòng `lane: 'history'`.
+   Đủ điều kiện thì ghi `activeRun` ở pha `reserving` và đặt `liveRunId`.
+2. **Giữ chỗ.** `t0Wall = Date.now()` và `t0Mono = performance.now()` được lấy trước khi gửi. Gọi `reserveCall()`, ngoài khoá; hàm này đọc status và `json.data` cả khi `success` là false.
+3. **Phản hồi.** Xử lý trong khoá, theo bảng C4.
+4. **Đạt (200 hợp lệ và kiểm lại bước 1 đạt):**
+   1. Transaction IndexedDB: `historyGroups.calls += 1`.
+   2. Ghi `storage.local`: `callLog += now`, `nextActiveAt` (jitter lấy một lần), `phase: 'sending'`.
+   3. Gửi lệnh với `ttlRemainingMs = ttlMs - (performance.now() - t0Mono) - 1000` và `wallNotAfter = t0Wall + ttlMs`. Nếu `ttlRemainingMs <= 0` thì không gửi, xử lý như `het-han`.
+5. **Kết quả, cùng một bảng cho cả hai tác vụ:**
 
-**C3. Đóng cửa sổ lịch sử.**
+| Kết quả | Báo CRM | Xử lý |
+|---|---|---|
+| `truoc-phat` với lý do thuộc danh sách đóng | `not-sent` | Lịch sử `paused` với lý do đó, trừ `qua-som`/`dang-chay`, hai lý do này chỉ đặt `nextActiveAt = now + 60 giây`. Tên nhóm như 1.3.0. |
+| `sau-phat` + `da-gui` | `done` | Lịch sử: nhận tin (C5). Tên nhóm: như 1.3.0. |
+| `sau-phat` + `loi-zalo` | `zalo-error` (kèm mã) | `activeHalt` với `loi-zalo-<mã>`. |
+| Mọi trường hợp khác: `sau-phat` khác ở trên, `khong-ro`, `sendMessage` reject, ngoại lệ, kết quả sai dạng | `unknown` | `activeHalt` với `khong-ro-ket-qua`. |
 
-- Frame `old-page` có `own === activeRun.nonce` và `uid` đúng: được ghi vào `historyStage` bằng `put` (idempotent theo `frameSeq`). Tin của frame đó **chưa** vào hàng đợi.
-- Frame 510/511 khác (`own` null): tin đi thụ động ngay, như 1.3.0.
-  - Nếu lịch sử đang `running`, đếm `foreignFrames`. Ở pha `wait`, tạm dừng với `goi-ngoai-luot`.
-  - Sự kiện `page-old-request` cũng vậy, đếm `pageRequests`.
-- Cửa sổ được đóng khi đã nhận `old-window` của đúng nonce **và** `historyStage` có đủ mọi `frameSeq` mà nó liệt kê. Xử lý theo thứ tự:
-  1. Có `errorCodes` → `activeHalt` với `loi-zalo-<mã>`, báo `zalo-error`. Tin đã stage được nhận **theo trần**. Cursor không đổi.
-  2. `contested` → tin đã stage đi **thụ động, không trần**. Lịch sử `paused` với `goi-ngoai-luot`. Cursor không đổi. Báo `done`.
-  3. Không có frame nào → `activeHalt` với `khong-tra-loi`, báo `unknown`.
-  4. Có frame `thieu-mang` hoặc `loi-giai-ma`, hoặc `badIds > 0`, hoặc `hiddenKnown: false`, hoặc có bản ghi mã `>= cursor` khi cursor khác null → tin nhận theo trần, `paused` với `sai-cau-truc`, cursor không đổi, báo `done`.
-  5. Trường hợp thường → nhận tin theo trần (C5), rồi tính cursor:
-     - Từ `threads` của các frame, bỏ thread nằm trong tập ẩn đã hợp nhất, chọn `minId` nhỏ nhất (BigInt).
-     - `total` bằng 0 → `done` với `het-tin`.
-     - Có bản ghi mà không còn thread hợp lệ → `done` với `khong-con-tro`.
-     - `minId >= cursor` → `done` với `khong-cu-hon`.
-     - Còn lại → `cursor`, `cursorThread` và `cursorIsGroup` mới, `pages += 1`.
-     - `zeroStreak` (**theo từng loại**) tăng nếu lượt này không nhận thêm tin nào dưới trần, ngược lại đặt về 0. Đạt 3 → `done` với `da-du`. `attempts >= 20` → `done` với `het-luot`.
-     - Báo `done`.
-- **Ghi kết quả.** Bước nhận tin, `historyWindow[nonce]` và việc xoá stage nằm trong **một transaction IndexedDB**. Sau đó mới ghi `storage.local` (cursor, trạng thái, `activeRun = null`, `pauseRequested` thành `paused`).
-  - Nếu phần nền chết giữa hai bước, lần thức sau thấy `historyWindow[nonce]` thì chỉ hoàn tất phần `storage.local` từ đó, không nhận lại tin.
-- Quá `sentAt + 60 giây + 90 giây` mà chưa đóng được cửa sổ (thiếu `old-window` hoặc thiếu frame) → nhận theo trần phần đã stage, `activeHalt` với `khong-ro-ket-qua`, báo `unknown`.
-- Socket đổi, trang tải lại, hoặc `uid` đổi trong lúc `listen` → cũng là `khong-ro-ket-qua`.
+   Trong **một lần ghi** `storage.local`: `activeRun = null`, đẩy báo cáo vào `pendingReports`, và `activeHalt` nếu có. Sau đó mới gửi báo cáo.
+   - `activeHalt.haltSeq` được lấy từ phản hồi của `result`, hoặc từ 409 `dung-an-toan` kế tiếp.
 
-**C4. Phần nền thức dậy** (`activeRun.runId !== liveRunId`).
+**C4. Phản hồi giữ chỗ.** Mọi nhánh đều kiểm trước: `activeRun?.runId === runId` và `sameLink`. Không khớp thì bỏ phản hồi, và nếu là 200 thì đẩy `not-sent` của nonce vào `pendingReports`.
 
-| Pha | Xử lý |
-|---|---|
-| `reserving` | `activeRun = null`, báo `not-sent` theo nonce (404 coi như xong), `nextActiveAt = now + 60 giây`. |
-| `sending` | `activeHalt` với `khong-ro-ket-qua`, báo `unknown`. `attempts` đã tính. Cursor không đổi. |
-| `listen` | Đặt `liveRunId = runId` và nghe tiếp. Việc đóng cửa sổ dựa vào `old-window` và số `frameSeq` (C3), nên frame mất sẽ bị phát hiện. |
+| Phản hồi | `cancelled` | Xử lý |
+|---|---|---|
+| 200, `ttlMs` từ 1.000 tới 10.000 | sai, và kiểm lại bước 1 đạt | Sang C3.4. |
+| 200 | đúng, hoặc kiểm lại bước 1 hỏng | `activeRun = null`, đẩy `not-sent`. |
+| 409 `qua-som`, `dang-co-luot`, `het-han-gio`, `het-han-ngay` | bất kỳ | `activeRun = null`, `nextActiveAt = now + retryAfterMs`. |
+| 409 `khong-phai-may-chinh` | bất kỳ | `activeRun = null`. Lịch sử `paused` với `may-khac-dang-chay`. |
+| 409 `dung-an-toan` | bất kỳ | `activeRun = null`, `activeHalt = { reason: haltReason, haltSeq }`. |
+| 409 `da-dung`, lỗi mạng, 5xx, dữ liệu sai dạng | bất kỳ | `activeRun = null`, `nextActiveAt = now + 60 giây`. |
+| 401 | bất kỳ | `activeRun = null`, rồi nhánh 401. |
 
-**C5. Nhận tin theo trần.** Một transaction IndexedDB phủ `queue`, `seen`, `historyStage`, `historyCount`, `historyIds`, `historyWindow`.
+- **"Tạm dừng" ở pha `reserving`:** đặt `cancelled = true` và lịch sử `paused`. Ô `activeRun` chỉ được giải phóng bởi phản hồi của chính nó, hoặc bởi bước thức dậy. Vì vậy "Tiếp tục" chỉ tạo lượt mới sau khi ô trống.
+- **Pha `sending`:** không huỷ. Việc tạm dừng chỉ có hiệu lực sau khi có kết quả.
 
-1. Lấy tin đã stage của nonce. Bỏ chat ẩn theo tập đã hợp nhất. Bỏ bản trùng `(messageId, type)`.
-2. Nếu `queue` đang có hơn 2.000 dòng → không nhận gì, xoá stage, lịch sử `paused` với `hang-doi-day`, cursor không đổi. Cách này tránh để `prune()` (ngưỡng 5.000) xoá tin khác.
-3. Tin thu hồi được `put` vào hàng đợi như đường thường, không tính vào trần.
-4. Tin thường được sắp **theo `messageId` giảm dần** (BigInt), tức tin mới nhất trước. Với từng tin:
-   - đã có trong `historyIds` → bỏ qua;
+**C5. Nhận tin lịch sử.** Một transaction IndexedDB phủ `queue`, `seen`, `historyGroups`, `historyCount`, `historyIds`, `historyDone`.
+
+1. Lọc tin:
+   - bỏ chat ẩn;
+   - bỏ tin không thuộc `groupId`;
+   - bỏ bản trùng `(messageId, type)`.
+2. Duyệt **theo thứ tự trong phản hồi**, tức từ mới tới cũ như Zalo trả:
+   - tin thu hồi → nhận như đường thường, không tính vào trần;
+   - tin thường đã có trong `historyIds` → bỏ qua;
    - `historyCount >= 100` → đếm `overCap`;
    - còn lại → `put` vào `queue` với `lane: 'history'` (nếu chưa có trong `queue` hoặc `seen`), ghi `historyIds`, tăng `historyCount`.
-5. `historyCount` tối đa 3.000 khoá cho mỗi `uid`. Chat mới khi đã đủ khoá được coi là đã đủ tin.
+3. **Kiểm dung lượng trong chính transaction:** nếu `số dòng queue hiện có + số dòng thực sự thêm > 2.000` thì `abort` transaction. Kết quả: lịch sử `paused` với `hang-doi-day`, không có gì được ghi, và `calls` của nhóm đã tăng (bảo thủ).
+4. Cập nhật `historyGroups`:
+   - `done` (kèm lý do) khi:
+     - `historyCount >= 100` (`du-100`);
+     - `calls >= 2` (`het-luot`);
+     - `hasMore !== 1` (`het-tin`);
+     - `count === 0` (`het-tin`);
+     - `next === null` (`khong-con-tro`).
+   - Nếu không: `cursor = next`, `isOld`.
+5. Ghi `historyDone[nonce]`.
 
-**C6. Hàng đợi.**
+Sau transaction mới ghi `storage.local`. Nếu chết giữa hai bước, lúc thức (pha `sending`) mà thấy `historyDone[nonce]` thì hoàn tất như `done`, không dừng.
 
-- `queueRows()` và `prune()` **giữ nguyên**.
-- Chỉ đổi thứ tự trong `C.makeBatches()`: dòng không phải `lane: 'history'` trước, rồi tới thứ tự `sentAt` như cũ.
-  - Ngoại lệ: các dòng cùng `messageId` luôn dùng lane của dòng lịch sử nếu có, và giữ thứ tự cũ giữa chúng. Nhờ vậy tin thu hồi không bao giờ đi trước tin gốc khác loại.
-- `lane` không đi lên CRM, vì `pickMessage` đã bỏ trường này.
+**C6. Phần nền thức dậy** (`activeRun.runId !== liveRunId`):
+- `reserving` → `activeRun = null`, đẩy `not-sent`.
+- `sending` → có `historyDone[nonce]` thì hoàn tất như `done`; nếu không thì `activeHalt` với `khong-ro-ket-qua`, đẩy `unknown`.
 
-**C7. Di trú, chạy trước mọi runner** (một lần, ghi `migratedTo: '1.4.0'` trong cùng lần ghi):
+**C7. Di trú, chạy trước mọi runner.** Lặp lại cho tới khi xong; ghi `migratedTo: '1.4.0'` cuối cùng.
 
-- `probeRun.phase` là `sending` hoặc `listen` → `activeHalt` với `khong-ro-ket-qua`.
-- `probe.status === 'paused'` với lý do `loi-zalo-*`, `khong-ro-ket-qua` hoặc `khong-tra-loi` → `activeHalt` với lý do đó.
-- `nameRun.phase === 'sending'`, hoặc `groupNames.status === 'paused'` với lý do `loi-zalo-*`, `khong-ro-ket-qua` hoặc `loi-mang` → `activeHalt`.
-- Xoá `probe`, `probeRun`, `nameRun`. `history = idle`, `eligibleAt = now + 2 phút`.
-- Ở bản 1.3.0, các lời gọi chưa được ghi vào sổ CRM. Bản 1.4.0 dựa vào `callLog` cục bộ (vẫn giữ) và vào sổ CRM từ nay về sau.
+1. **Bằng chứng 1.3:**
+   - `probeRun` khác null;
+   - `probe.status === 'paused'` với lý do **không** thuộc nhóm trước phát của 1.3 (`khong-co-tab`, `khac-trang`, `qua-som`, `khong-co-socket`, `khac-socket`, `sai-lenh`);
+   - `nameRun.phase === 'sending'`;
+   - `groupNames.status === 'paused'` với lý do **không** thuộc `khong-co-khoa`, `khong-co-dia-chi`, `khong-ro-phien-ban`, `dang-chay`.
+   Có một trong các dấu hiệu trên → `activeHalt` với `di-tru-<lý do>`, và `pendingHalt` để gửi `POST active-calls/halt`.
+2. `POST active-calls/legacy` với `callLog`. Phải thành công mới qua bước 3.
+3. Xoá `probe`, `probeRun`, `nameRun`. Đặt `history = idle`, `eligibleAt = now + 2 phút`.
+
+Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callLog)`.
 
 **C8. Bắt đầu, tạm dừng, tiếp tục.**
 
 - **Tự bắt đầu** khi:
-  - đã ghép nối và có tab đúng tài khoản;
+  - `migratedTo === '1.4.0'`;
+  - đã ghép nối;
   - `history.status === 'idle'`;
   - không có `activeHalt`;
   - `now >= eligibleAt`.
-- `eligibleAt` = lúc ghép nối hoặc lúc cài/nâng cấp + 2 phút.
-- **"Tiếp tục"** (một nút):
-  1. Gọi `halt/clear` nếu có `activeHalt`. Thất bại (409 `dang-co-luot` hoặc lỗi mạng) thì báo trong popup và giữ nguyên dừng.
-  2. Xoá `activeHalt`.
-  3. Nếu lịch sử đang `paused`: `epoch += 1`, `running`, xoá `pauseRequested`.
-- Không có nút "Lấy lại lịch sử" ở đợt này.
-- **Hỏi tên nhóm** đi qua C2. Nút "Thử lấy tên nhóm" bị tắt khi có `activeHalt`.
-- **401** theo nhánh hiện có. Thêm: xoá `history` và `activeRun`, giữ `activeHalt`. Dữ liệu IndexedDB lịch sử được xoá cùng `queue`/`seen` như hiện nay.
-- **Tài khoản đổi:** `history.uid` khác UID ghép nối mới thì đặt lại `history`. Bộ đếm IndexedDB theo `uid` nên không lẫn.
+- **"Tiếp tục":**
+  1. Nếu có `activeHalt`: gọi `halt/clear` với `haltSeq` đã lưu.
+     - Nhận 409 `dung-moi` → cập nhật `activeHalt` theo lần dừng mới, rồi báo trong popup.
+     - Lỗi khác → báo trong popup, giữ dừng.
+  2. Xoá `activeHalt`. Lịch sử `paused` thì chuyển sang `running`.
+- **401:**
+  - theo nhánh hiện có;
+  - thêm: `activeRun = null`, giữ `activeHalt` và `pendingReports`;
+  - **không** xoá bốn store lịch sử.
+- **Tên nhóm** đi qua C3. Nút "Thử lấy tên nhóm" bị tắt khi có `activeHalt`.
 
 **C9. Báo kỹ thuật và popup.**
 
 - `thuTinCu` được thay bằng `lichSu`, với **đúng** các khoá sau:
   - `trangThai`, `lyDo`, `dungChung`;
-  - `nhom` và `caNhan`, mỗi khoá là `{ soLuot, soTrang, xong, lyDoXong }`;
-  - `soChatCoTin`, `soChatDu100`, `tinDaNhan`, `tinVuotMuc`, `goiNgoaiLuot`, `trangTuXin`, `baoCaoCho`.
+  - `soNhomCan`, `soNhomXong`, `soLuot`, `tinDaNhan`, `tinVuotMuc`;
+  - `baoCaoCho`, `coImei`, `coDiaChiLichSu`.
 - Giá trị chỉ là số, bool, hoặc chuỗi thuộc enum.
-- Popup có một dòng tiến độ, lý do bằng tiếng Việt, và các nút "Tạm dừng" / "Tiếp tục".
-- Giữ handler message `type: 'probe'`, vì nó dùng để dò tab. Bỏ nút và handler `history-probe`.
-- Lệnh popup mới chỉ nhận qua `handleOwnPage`.
+- Popup: dòng tiến độ ("Lịch sử nhóm: 9/16 nhóm xong · 812 tin"), lý do bằng tiếng Việt, và nút "Tạm dừng"/"Tiếp tục". Bỏ nút "Thử lấy tin cũ".
+- Giữ handler message `probe` để dò tab. Lệnh popup mới chỉ nhận qua `handleOwnPage`.
 - Phiên bản 1.4.0. README ghi:
   - hành vi;
-  - trần theo lần cài;
-  - **bước triển khai:** cập nhật tiện ích trên **mọi** máy đã ghép và tải lại mọi tab Zalo **trước** khi để 1.4.0 tự chạy, vì 1.3.0 không dùng sổ lời gọi.
+  - trần 100 theo lần cài;
+  - chat cá nhân không lấy thêm;
+  - **bước triển khai:** cập nhật mọi máy đã ghép lên 1.4.0 và tải lại mọi tab Zalo trước khi để tự chạy;
+  - chỉ mở **một** tab Zalo trong lúc lấy lịch sử.
 
 ## Acceptance criteria
 
 - **AC1. Core (unit test).**
-  - `oldPageInfo` với các fixture:
-    - mã dạng chuỗi lớn hơn 2^53;
-    - 31 chữ số;
-    - mã kiểu number;
-    - bản ghi thu hồi;
-    - thiếu mảng;
-    - frame lỗi không có `data` (vẫn có `errorCode`);
-    - mảng rỗng;
-    - chỉ toàn chat ẩn;
-    - `hidden === null`.
-  - `isOldPayload`.
-  - Bảng quyết định của C3, mỗi nhánh một case.
-  - Sắp xếp và nhận theo trần.
-  - `makeBatches` với lane và với cặp cùng `messageId`.
-  - `nextActiveAt` giữ được phần ngẫu nhiên.
-  - Enum lý do và danh sách đóng các lý do trước phát.
+  - `rawStringField`:
+    - `lastMsgId` dạng chuỗi;
+    - dạng số 17 chữ số (phải trả null);
+    - chuỗi không phải số;
+    - khoá trùng tên lồng trong object con;
+    - JSON có escape.
+  - `readCloudPage` đi từ văn bản mã hoá thật (dùng `aesEncode` của core):
+    - `error_code` ngoài;
+    - `error` trong payload;
+    - giải mã hỏng;
+    - thiếu `groupMsgs`;
+    - 51 phần tử;
+    - bản ghi khác nhóm;
+    - trang hợp lệ.
+  - `cloudBase` (host hợp lệ và không hợp lệ).
+  - Bảng quyết định C3.5 và C4.
+  - Hàm nhận tin của C5, gồm trần, trùng, thu hồi và dung lượng.
+  - Chọn nhóm kế.
+  - Danh sách đóng các lý do trước phát.
 - **AC2. Chromium, luồng chính.**
-  - Zalo giả trả 3 trang 511 rồi một trang rỗng, và 2 trang 510 rồi một trang không cũ hơn.
-  - `lastId` lần lượt là `null`, rồi `minId`.
-  - Đo thời điểm phát **thực tế** ở server WebSocket giả và server HTTP getmg giả:
-    - cách nhau ≥ 30 giây theo đồng hồ test;
-    - có một nhóm chưa tên đang chờ, và hai loại lời gọi không bao giờ chồng nhau.
-  - CRM giả: mỗi lần phát đi sau đúng một lần cấp phép, và mỗi lần cấp phép có đúng một kết quả.
-  - Kết thúc ở `done`.
-- **AC3. Trần.**
-  - Một cửa sổ có 150 tin của nhóm A (thứ tự frame bị đảo) và 2 tin của B → CRM nhận đúng **tập** 100 mã lớn nhất của A và 2 tin của B.
-  - Cùng 150 mã xuất hiện cả qua `JSON.parse` của trang → vẫn đúng tập đó.
-  - Tin 501 của A trong lúc chạy vẫn lên CRM, và nằm ở lô trước tin lịch sử khi có hơn 50 dòng chờ.
-  - Tin thu hồi một tin của A vẫn lên CRM.
-  - Ba lượt liền không có tin mới → `done` với `da-du`, đúng 3 lần phát thêm.
-  - Chết ngay sau transaction IndexedDB → không nhận lại tin, cursor được chốt đúng.
-- **AC4. Dừng an toàn.** Mỗi tình huống sau phải dẫn tới **0** lần phát WebSocket và **0** lần phát HTTP qua ≥ 5 nhịp alarm, trong thời gian dài hơn 2 lần khoảng cách tối thiểu, khi có nhóm chưa tên đang chờ:
-  - 511 trả `-69`;
-  - tên nhóm `loi-mang` sau khi `fetch`;
-  - cầu nối trả `khong-ro` sau khi hook đã phát (giả lập mất ACK);
-  - socket đổi trong lúc `listen`;
-  - đổi UID trong lúc `listen`.
-  Bấm "Tiếp tục" → `halt/clear` → chạy tiếp từ cursor.
-- **AC5. Phần nền chết và tạm dừng.**
-  - Chết ở `reserving` → không phát, báo `not-sent`.
-  - Chết ngay sau khi phát → `activeHalt`, không gửi lại.
-  - Chết ở `listen` sau khi đã có frame → đóng cửa sổ đúng.
-  - Giết phần nền **sau khi ghi lượt 20** rồi "Tiếp tục" → 0 lần phát, `done` với `het-luot`.
-  - Tạm dừng rồi tiếp tục trong lúc giữ chỗ còn chờ, sau đó trả 200 cũ → 0 lần phát từ giấy phép đó.
-- **AC6. Gói lạ.**
-  - Mỗi tình huống sau đều dẫn tới cursor không đổi, tin của gói lên CRM (không trần), và 0 lần phát thêm cho tới khi bấm "Tiếp tục":
-    - trang tự gửi 511 trong cửa sổ;
-    - frame 511 từ Worker;
-    - frame sau cửa sổ;
-    - gói của lượt N đến trong cửa sổ N+1 với mã `>= cursor`, dùng một chat đã đủ 100.
-  - Trang tự gửi 511 trong 120 giây trước khi phát → `trang-dang-xin`, không phát.
-  - Có frame 511 trong 60 giây trước khi phát → `chua-yen`.
-- **AC7. Chat ẩn.**
-  - Có fixture trong đó bản ghi ẩn có mã nhỏ nhất: mã đó không bao giờ là `lastId`.
-  - Hai tab báo danh sách ẩn khác nhau → dùng tập hợp nhất.
-  - Chat bị ẩn giữa lúc cấp phép và lúc phát, kể cả trong lúc mã hoá getmg-v2 → `chat-an`, không phát.
-  - `hidden === null` → 0 lần cấp phép.
-- **AC8. Hàng đợi.**
-  - Có hơn 50 dòng chờ → mã của tin mới thật sự tới CRM ở lô đầu.
-  - `queue` hơn 2.000 dòng lúc đóng cửa sổ → `hang-doi-day`, không có dòng nào bị `prune()`.
-  - CRM treo → không cấp phép trang kế.
-- **AC9. Riêng tư.**
-  - `lichSu` khớp **chính xác** danh sách khoá ở C9.
-  - Secret-marker không có trong:
-    - sự kiện của cầu nối;
-    - dump `storage.local` và IndexedDB stage;
+  - Zalo giả có 3 nhóm:
+    - A có 120 tin (2 trang, `hasMore` = 1 rồi 1);
+    - B có 30 tin (`hasMore` = 0);
+    - C bị ẩn.
+  - Kết quả mong đợi:
+    - A được gọi đúng 2 lần, lần 2 dùng `globalMsgId` bằng `lastMsgId` lần 1 và đúng URL theo `isOld`;
+    - B được gọi 1 lần;
+    - C được gọi 0 lần;
+    - CRM nhận đúng 100 mã của A và 30 mã của B.
+  - Thời điểm phát thực tế, đo ở server HTTP giả, cách nhau ≥ 30 giây theo đồng hồ test.
+  - Có nhóm chưa tên đang chờ, và hai loại lời gọi không chồng nhau.
+  - Mỗi lần phát đi sau đúng một giấy phép, và mỗi giấy phép có đúng một kết quả.
+- **AC3. Trần qua ghép lại.** A đã đủ 100 → 401, rồi ghép lại cùng UID → Zalo giả đưa 50 mã mới của A → 0 lần gọi cho A, CRM nhận thêm 0 tin.
+- **AC4. Dừng an toàn.** Mỗi tình huống sau dẫn tới `activeHalt`, `HaltReason` đúng ở CRM giả, và **0** lần phát HTTP qua ≥ 5 nhịp alarm khi còn cả nhóm chờ lịch sử lẫn nhóm chờ tên:
+  - `error_code -69` ngoài;
+  - `error` trong payload;
+  - giải mã hỏng sau phát;
+  - getmg-v2 trả `-69`;
+  - cầu nối `khong-ro` sau khi hook đã phát;
+  - phần nền chết ở `sending`.
+  "Tiếp tục" với `haltSeq` đúng → chạy tiếp. `haltSeq` cũ sau một lỗi mới → `dung-moi`, không phát.
+- **AC5. Giữ chỗ và tạm dừng.**
+  - Tạm dừng ở `reserving`, rồi trả 200 → 0 lần phát, có `not-sent`. Sau đó "Tiếp tục" chạy được lượt kế.
+  - Chết ở `reserving` → 0 lần phát.
+  - 200 tới sau khi `ttlRemainingMs <= 0` → 0 lần phát.
+  - Hook nhận lệnh khi `Date.now()` đã quá `wallNotAfter`, hoặc đồng hồ đơn điệu đã quá hạn → `het-han`, 0 lần phát.
+- **AC6. Chat ẩn và nhiều tab.**
+  - Hai tab Zalo cùng UID → 0 lần giữ chỗ.
+  - Nhóm bị ẩn **trong lúc hook đang mã hoá** (cùng tab) → `chat-an`, 0 lần phát.
+  - UID của trang đổi → `hidden` của hook về null → `chua-biet-chat-an`.
+- **AC7. Hàng đợi.**
+  - `queue` có 1.990 dòng → nhận trang 50 tin bị `abort`, `hang-doi-day`, mọi dòng cũ còn nguyên.
+  - Không xin nhóm kế khi còn dòng lịch sử.
+- **AC8. Riêng tư.**
+  - `lichSu` khớp **chính xác** danh sách khoá.
+  - Secret-marker trong khoá phiên và `imei` không có trong:
+    - sự kiện và kết quả của cầu nối;
+    - `storage.local`;
+    - IndexedDB;
     - báo cáo;
-    - body của các request tới `active-calls`.
+    - body của các request tới CRM.
+- **AC9. Di trú.** Storage giả lập 1.3.0, với ba trường hợp:
+  - `probeRun.phase = 'listen'`;
+  - `probe` dừng vì `khong-co-hook`;
+  - `groupNames` dừng vì `loi-mang`.
+  Mỗi trường hợp → `activeHalt`, `POST halt` tới CRM giả, `legacy` được import, không tự chạy. Ngoài ra, `callLog` có 200 mốc trong ngày → không giữ chỗ trước hạn.
 - **AC10. Backend (Testcontainers).**
   - Migration chạy được.
-  - Hai request đồng thời **từ cùng thiết bị chính** → đúng 1 lần 200.
-  - Hai thiết bị: chỉ thiết bị mới nhất được cấp.
-  - Khoảng cách 30 giây và 120 giây.
-  - Lời gọi thứ 61 trong giờ.
-  - Mốc 200/ngày trước và sau 0 giờ Việt Nam.
-  - Lượt mở chưa có kết quả:
-    - trong hạn → `dang-co-luot`;
-    - quá hạn → `dung-an-toan` với `khong-ro-ket-qua`.
-  - `result` idempotent; `zalo-error` đặt `HaltReason`.
-  - `halt/clear`, và trường hợp bị từ chối khi lượt đang mở.
-  - Thu hồi thiết bị **đồng thời** với cấp phép (hai transaction, thu hồi commit trước) → không cấp.
-  - Ngắt kênh rồi ghép lại cùng UID → `HaltReason` vẫn còn.
-  - `kind`/`nonce` sai → 400. Không xác thực → 401. `nonce` trùng → `da-dung`.
+  - Hai request đồng thời từ cùng thiết bị chính → đúng 1 lần 200.
+  - Chỉ thiết bị mới nhất được cấp.
+  - Khoảng cách 30/120 giây, tính từ `NotAfter + SLACK`.
+  - Lời gọi thứ 61 theo cách đếm bảo thủ.
+  - Không cấp giấy phép vắt qua 0 giờ Việt Nam.
+  - Mốc 200/ngày.
+  - Lượt mở: trong hạn → `dang-co-luot`; quá hạn → `expired`, kèm dừng `khong-ro-ket-qua`.
+  - `result` idempotent; `zalo-error` đặt dừng và tăng `HaltSeq`.
+  - `halt/clear`:
+    - đúng `haltSeq`;
+    - sai `haltSeq` → `dung-moi`;
+    - lượt mở hết hạn → `user-cleared`, trên PostgreSQL thật.
+  - `halt` khi đã có dừng thì giữ nguyên.
+  - `legacy`: chỉ import một lần, bỏ mốc ngoài 25 giờ, và các mốc được tính vào hạn mức.
+  - Thu hồi đồng thời với cấp phép → không cấp.
+  - Ngắt rồi ghép lại cùng UID → dừng vẫn còn.
+  - Body sai → 400. Không xác thực → 401. `nonce` trùng → `da-dung`.
   - Dọn dòng cũ hơn 48 giờ.
-- **AC11. Ingestor (test backend thật), ghi lại I5.** Với các tin:
-  - một tin trước `SelectedAt - 5 phút`;
+- **AC11. Ingestor (backend thật).** Gồm các tin:
+  - một tin đúng mốc `SelectedAt - 5 phút`;
+  - một tin trước mốc đó;
   - một tin sau `SelectedAt`;
   - một tin trùng;
   - một tin thu hồi.
-  Số chưa đọc và nội dung lưu cuối cùng đúng như quy tắc hiện có.
-- **AC12. Nâng cấp.** Storage giả lập bản 1.3.0, với ba trường hợp:
-  - `probeRun.phase = 'sending'`;
-  - `probe` dừng vì `loi-zalo--69`;
-  - `groupNames` dừng vì `khong-ro-ket-qua`.
-  Mỗi trường hợp → `activeHalt`, khoá cũ bị xoá, không tự chạy.
-- **AC13. Từ chối qua `reserveCall()` thật** (CRM giả trả envelope 409):
-  - `khong-phai-may-chinh` → không phát;
-  - `qua-som` kèm `retryAfterMs` → không phát trước hạn;
-  - `dung-an-toan` → `activeHalt`;
-  - dữ liệu sai dạng → không phát.
-- **AC14.** Toàn bộ test cũ vẫn pass: core, Chromium, backend, CrmApp vitest, lint và build.
+  Kiểm số chưa đọc và nội dung lưu cuối cùng.
+- **AC12. `reserveCall()` thật** với envelope 409 của mọi lý do. Dữ liệu sai dạng → không phát.
+- **AC13.** Toàn bộ test cũ vẫn pass: core, Chromium, backend, CrmApp vitest, lint và build. Test cũ của lượt thử 510/511 được bỏ hoặc thay cho phù hợp.
 
 ## Các bước (mỗi bước một commit, viết test trước)
 
-1. **Backend:** sổ lời gọi, ba endpoint, khoá trong `RevokeDeviceAsync`/`PairAsync`, test AC10 và AC11. Lệnh:
+1. **Backend:** sổ lời gọi, năm endpoint, khoá trong `RevokeDeviceAsync`/`PairAsync`. Test AC10 và AC11. Lệnh:
    - `dotnet build AutomationVNI.slnx`;
    - `dotnet test tests/Backend.Tests/Backend.Tests.csproj --filter ZaloPersonal`;
    - rồi chạy cả bộ.
-2. **Core:** `oldPageInfo`, `isOldPayload`, bảng quyết định C3, nhận tin theo trần, `makeBatches`, `nextActiveAt`, các enum (AC1). Lệnh: `node --test extensions/zalo/test/core.test.mjs`.
-3. **Hook và cầu nối** (B1–B4).
-4. **Phần nền:**
+2. **Core:** `cloudBase`, `rawStringField`, `readCloudPage`, các bảng quyết định, hàm nhận tin, chọn nhóm, enum (AC1). Bỏ `encodeOldRequest`/`probeReason` nếu không còn dùng. Lệnh: `node --test extensions/zalo/test/core.test.mjs`.
+3. **Hook và cầu nối** (B1–B3), gồm bỏ `request-old`.
+4. **Phần nền** (C1–C8):
    - ô `activeRun` dùng chung, và chuyển tên nhóm sang dùng nó;
-   - `reserveCall()`, `pendingReport`;
-   - các store IndexedDB, đóng cửa sổ, di trú (C1–C8).
-5. **Popup và báo kỹ thuật** (C9), README.
-6. **Chromium** (AC2–AC9, AC12, AC13).
+   - `reserveCall()`, các danh sách chờ;
+   - các store IndexedDB, di trú.
+5. **Popup, báo kỹ thuật** (C9), README.
+6. **Chromium** (AC2–AC9, AC12).
    - Zalo giả cần:
-     - phát frame từ Worker và gói muộn;
-     - mô phỏng trang tự gửi;
-     - nối lại socket;
-     - bản sao qua `JSON.parse`;
+     - getrecentv2/getoldv2 có mã hoá AES như getmg giả hiện có;
+     - nhiều nhóm;
+     - lỗi ngoài và lỗi trong payload;
      - ghi thời điểm nhận thực tế.
-   - CRM giả cần ba endpoint `active-calls` với envelope thật.
+   - CRM giả cần năm endpoint với envelope thật.
    - Lệnh: `~/.local/share/automationvni-review/ext.sh <worktree>`.
-7. **Gate đầy đủ** bằng `~/.local/share/automationvni-review/gate.sh`. Cập nhật spec, ghi rõ các thay đổi so với thiết kế gốc. Version 1.4.0.
+7. **Gate đầy đủ** bằng `~/.local/share/automationvni-review/gate.sh`. Cập nhật spec (đổi hướng sang bước 2, trần 100). Version 1.4.0.
 
 ## Rủi ro đã biết
 
-- **Không có mã tương quan.**
-  - zca-js chỉ đọc frame `510/511 subCmd 1`, không đối chiếu `req_id`, và không có dấu kết thúc loạt gói.
-  - Cách phân biệt của kế hoạch:
-    - socket và thời gian;
-    - 60 giây im lặng trước khi phát (`chua-yen`);
-    - 120 giây không có yêu cầu của trang (`trang-dang-xin`);
-    - phát hiện trang tự gửi trong lúc nghe;
-    - mã `>= cursor`.
-  - **Phần còn sót:** một gói của lượt cũ đến sau hơn 60 giây im lặng trên cùng socket, mà mọi mã của nó đều nhỏ hơn cursor. Gói đó sẽ bị tính vào lượt mới.
-    - Không gây khoảng trống tin: cursor là giá trị nhỏ nhất trên hợp của hai lượt.
-    - Không vượt hạn mức: mọi lần phát vẫn qua giấy phép CRM.
-    - Hậu quả xấu nhất là bỏ lỡ một tín hiệu "không trả lời", nên phát thêm tối đa một trang trong giới hạn 20 lượt.
-- **Ngữ nghĩa `lastId` chưa kiểm chứng.** Điều kiện `khong-cu-hon`, giới hạn 20 lượt, và việc CRM bỏ tin trùng chặn được vòng lặp.
-- **Chưa biết Zalo Web có tự xin 510/511 thường xuyên không.** Nếu có, bộ chạy sẽ hay dừng. Số đếm `trangTuXin` cho biết điều này ở lần thử thật đầu.
-- **Máy 1.3.0 không dùng sổ lời gọi.** README ghi rõ bước cập nhật mọi máy và tải lại tab trước khi bật. Hiện chỉ có một máy demo.
-- **Chi phí.** Tối đa 40 lời gọi lịch sử, khoảng 60–90 phút. Một lượt chiếm khoảng 60 giây nghe, 60 giây im lặng bắt buộc, và khoảng cách cấp phép, nhưng các khoảng này trùng nhau một phần.
-- **CRM không tới được** → không có lời gọi chủ động nào. Đây là hướng an toàn. Tin thụ động vẫn được xếp hàng như cũ.
+- **API cloud chưa chạy thử với tài khoản thật.** Hình dạng request và response lấy từ zca-js (2026-11-27).
+  - Nếu Zalo đổi API: hook trả `sai-du-lieu` hoặc `loi-zalo`, dẫn tới dừng an toàn, không lặp.
+  - Lần thử thật đầu nên xem `coImei`, `coDiaChiLichSu` và lý do dừng.
+- **Ý nghĩa của `-69` ở API cloud.** zca-js ghi `-69` là "hết tin để tải". Kế hoạch vẫn coi mọi mã khác 0 là lỗi để dừng an toàn, và chỉ gọi lần 2 khi `hasMore === 1`.
+- **Chat cá nhân không có thêm lịch sử** ngoài phần 510 đã lấy ở 1.3.0.
+- **Máy 1.3.0 không dùng sổ lời gọi.** Đã có bước triển khai trong README; hiện chỉ có một máy demo.
+- **Trần tính theo lần cài.** Gỡ cài đặt rồi cài lại thì có thể lấy thêm tối đa 100 tin mới mỗi nhóm.
+- **Chi phí.** Tối đa 2 lời gọi mỗi nhóm; với 16 nhóm là khoảng 32 lời gọi, mất khoảng 30–50 phút.
 
 ## Đối chiếu finding
 
 | Review | # | Cách xử lý |
 |---|---|---|
-| r1 | 1 | Giấy phép CRM theo kênh. Chỉ thiết bị chính được cấp. Khác thiết bị phải cách 120 giây. Áp dụng cho cả getmg-v2 (A, AC10). |
-| r1 | 2 | Hook xác định lượt tại nguồn, kiểm `chua-yen` và `trang-dang-xin`, phát hiện trang tự gửi, gói lạ thì dừng (B3, C3, AC6). |
-| r1 | 3 | `oldPageInfo` tính trên mảng gốc, mã là chuỗi, so bằng BigInt, phân biệt các dạng lỗi (B1, AC1). |
-| r1 | 4 | `attempts` ghi cùng `sending`. Trần được kiểm ở bước 1 và bước 3 (C2, AC5). |
-| r1 | 5 | `activeHalt` có ở CRM và cục bộ, một ô `activeRun`, hook chặn theo thời điểm phát thật (I2, B3, C2, AC4). |
-| r1 | 6 | Lùi điều khiển từ xa. `epoch` vô hiệu hoá lượt cũ (C2.6). |
-| r1 | 7 | Di trú C7, bảng thức dậy C4, trạng thái dừng giữ ở CRM qua lần ghép lại (A). |
-| r1 | 8 | Trần cứng theo lần cài, tự đếm trong IndexedDB (C5). |
-| r1 | 9–11 | Không còn đếm phía CRM hay endpoint admin. Endpoint mới xác thực lại trong khoá (I8). |
-| r1 | 12–13 | Giữ message `probe`. AC chi tiết hơn. |
-| r2 | 1 | Hook đóng lượt bằng `old-window`, kiểm `chua-yen`/`trang-dang-xin`, trần áp **lúc đóng** cửa sổ nên gói tranh chấp đi thụ động không trần. Phần còn sót và hậu quả ghi ở mục rủi ro. AC6. |
-| r2 | 2 | Nhãn `uid`, `docId`, `frameSeq` và `receivedAt` gắn tại nguồn. Khử trùng theo `frameSeq`. Thiếu frame thì `khong-ro-ket-qua`. Bản sao `JSON.parse` chỉ có một đường nhập. `errorCode` được đọc trước guard (B1, B2, B4, C3). |
-| r2 | 3 | Giấy phép có nonce dùng một lần và hạn phát kiểm trong hook. Lượt mở và trạng thái dừng lưu ở CRM. `halt/clear` (A, B3). |
-| r2 | 4 | Danh sách đóng các lý do trước phát, mọi kết quả khác thì `activeHalt`, di trú lý do dừng của 1.3 (B3, C2.5, C7, AC4, AC12). |
-| r2 | 5 | Kiểm `attempts` ở bước 1 và 3, `runId`/`epoch`/`sameLink` cho mọi callback, pause ở từng pha (C2, AC5). |
-| r2 | 6 | So bằng `threadId` với tập hợp nhất, hook kiểm lại ngay trước `send`/`fetch` (kể cả sau khi mã hoá), lệnh gắn với `uid`/`docId`/`socketSeq` (B3, C2, AC7). |
-| r2 | 7 | Bộ đếm, ID và hàng đợi cùng một transaction IndexedDB. Trần theo lần cài. Chọn 100 mã lớn nhất. `historyWindow` chống nhận lại (C5, AC3). |
-| r2 | 8 | Giữ nguyên `queueRows`/`prune`, ưu tiên ở `makeBatches`, giữ nhóm cùng `messageId`, ngưỡng 2.000 (C6, AC8). |
-| r2 | 9 | Khoá kênh rồi xác thực lại. Thu hồi và ghép nối lấy cùng khoá. Envelope 409 rõ ràng, có parser riêng `reserveCall()` (A, AC10, AC13). |
-| r2 | 10 | I5 viết lại theo quy tắc thật và hệ quả có chủ ý. AC11 test backend thật. |
-| r2 | không chặn | `zeroStreak` theo từng loại; `nextCallAt` gọi đủ tham số. |
+| r1–r3 | Mọi finding về phân trang 510/511: r1 #2, #3, #10 (phần con trỏ); r2 #1, #2; r3 #2–#5, #14 | Đổi sang API HTTP theo nhóm. Câu trả lời gắn với câu hỏi, con trỏ là `lastMsgId` dạng chuỗi gốc, có `hasMore`. Không còn chủ động gửi 510/511. |
+| r1 | #1, #4, #5, #7 | Sổ CRM và giấy phép (A). `calls` ghi trước khi gửi (C3.4). Dừng chung (I2). Di trú (C7). |
+| r2 | #3, #4, #5, #9 | Giấy phép dùng một lần, hai đồng hồ; danh sách đóng `truoc-phat`; `cancelled` và `runId`; khoá kênh rồi xác thực lại. |
+| r2 | #6, #7, #8, #10 | Hook kiểm ẩn hai lần, chỉ một tab; nhận tin trong một transaction; không đổi thứ tự hàng đợi; I5 viết đúng quy tắc thật. |
+| r3 | #1 | Một bảng kết quả cho cả hai tác vụ. Đọc lỗi ngoài và lỗi trong payload. Báo cáo chờ và dừng ghi cùng một lần (C3.5). AC4. |
+| r3 | #6 | Bốn store lịch sử không bị xoá khi 401 hay ghép lại. AC3. |
+| r3 | #7 | Kiểm dung lượng sau nhận, trong chính transaction (C5.3). AC7. |
+| r3 | #8 | Chỉ hỏi nhóm trong `sendableKeys`, không học chat mới, bỏ tin khác nhóm (C2, C5). |
+| r3 | #9 | Không đổi `makeBatches` hay thứ tự hàng đợi. Lịch sử tối đa 50 dòng mỗi lần và chỉ xin khi hết dòng lịch sử, nên tin mới chờ tối đa một lô. |
+| r3 | #10 | Di trú gửi dừng lên CRM; import `callLog` 1.3 vào sổ; kiểm `nextCallAt` trước lượt đầu (C7, AC9). |
+| r3 | #11 | Đếm bảo thủ trên `[GrantedAt, NotAfter + SLACK]`, không cấp vắt qua nửa đêm, hạn phát kiểm bằng hai đồng hồ (A, B2, AC5). |
+| r3 | #12 | Bảng C4. `cancelled` giữ ô tới khi phản hồi về. `halt/clear` gắn `haltSeq`. Outcome ≤ 16 ký tự. |
+| r3 | #13 | Chỉ phát khi đúng một tab. `hidden` của hook gắn với UID. Kiểm ngay trước `fetch` (I4, B1, B2, AC6). |
