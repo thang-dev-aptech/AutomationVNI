@@ -1,58 +1,103 @@
 // Cầu nối giữa trang Zalo và tiện ích. Giữ mã tài khoản của tab này suốt đời trang, vì phần nền có thể bị Chrome cho ngủ bất kỳ lúc nào.
 (() => {
   'use strict'
+  const core = globalThis.ZaloExtensionCore
+  if (!core) return
   const MAX_WAITING = 2000
+  const MAX_RESULT_MESSAGES = 50 // chỉ áp cho kết quả lịch sử; sự kiện thụ động giữ giới hạn của 1.3.0
   let hookReady = false
-  const docId = crypto.randomUUID() // mỗi lần trang tải có một mã riêng: lệnh thứ hai chỉ đi tiếp nếu vẫn đúng tài liệu này
+  const docId = crypto.randomUUID() // mỗi lần trang tải có một mã riêng
+  const docOrigin = performance.timeOrigin // tài liệu tải sau có timeOrigin lớn hơn: phần nền chỉ cho tài liệu hiện hành đi tiếp
   let uid = ''
   let waiting = [] // tới trước khi biết là tài khoản nào: chỉ giữ trong bộ nhớ
   let chain = Promise.resolve()
   const pending = new Map() // id lệnh → hàm trả lời
   let commandCount = 0
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
-  const deliver = async data => {
+  // `uid` của lần gửi được chốt lúc đưa vào hàng đợi: thử lại không đọc lại UID hiện tại.
+  const deliver = async (data, sendUid) => {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        if ((await chrome.runtime.sendMessage({ type: 'page-event', uid, data }))?.ok) return
+        if ((await chrome.runtime.sendMessage({ type: 'page-event', uid: sendUid, data }))?.ok) return
       } catch { if (!chrome.runtime?.id) return } // tiện ích vừa được cập nhật: tab cần tải lại
       await pause(500 * 2 ** attempt)
     }
   }
-  const forward = data => { chain = chain.then(() => deliver(data)) }
+  const forward = data => {
+    const sendUid = typeof data.ownerUid === 'string' && data.ownerUid ? data.ownerUid : data.kind === 'account' ? data.uid : uid
+    const stamped = { ...data, docId, docOrigin }
+    chain = chain.then(() => deliver(stamped, sendUid))
+  }
   forward({ kind: 'page-start' }) // trước mọi dữ liệu của trang này
+  const OWNED = ['messages', 'groups', 'hidden']
+  const clean = data => {
+    const phase = data.phase === 'sau-phat' ? 'sau-phat' : 'truoc-phat'
+    const reason = phase === 'sau-phat' ? core.afterReason(data.reason) : data.reason === 'san-sang' ? 'san-sang' : core.preReason(data.reason)
+    const ok = data.ok === true && (phase === 'sau-phat' ? reason === 'da-gui' : reason === 'san-sang')
+    const out = { ok, phase, reason, docId, count: Number.isSafeInteger(data.count) && data.count >= 0 ? Math.min(data.count, 50) : 0 }
+    if (Number.isSafeInteger(data.errorCode) && data.errorCode !== 0) out.errorCode = data.errorCode
+    if (ok && phase === 'sau-phat' && Array.isArray(data.messages)) {
+      out.messages = data.messages.slice(0, MAX_RESULT_MESSAGES).filter(m => m && typeof m === 'object')
+      out.next = typeof data.next === 'string' && /^\d{1,30}$/.test(data.next) ? data.next : null
+      for (const flag of ['hasMore', 'isOld', 'isFiltered']) out[flag] = data[flag] === 1 ? 1 : 0
+    }
+    if (typeof data.coImei === 'boolean') out.coImei = data.coImei
+    if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu
+    return out
+  }
   document.addEventListener('crm-zalo-event', event => {
     let data
     try { data = JSON.parse(String(event.detail || '')) } catch { return }
     if (!data || typeof data !== 'object') return
     hookReady = true // mọi sự kiện đúng dạng từ hook đều chứng tỏ hook đang chạy, kể cả khi hook-ready tới trước lúc cầu nối nghe
     if (data.kind === 'hook-ready') return
-    if (data.kind === 'request-result') { pending.get(data.id)?.({ ok: data.ok === true, reason: String(data.reason || '').slice(0, 40), docId, socketSeq: Number.isSafeInteger(data.socketSeq) ? data.socketSeq : 0, count: Number.isSafeInteger(data.count) && data.count >= 0 ? Math.min(data.count, 20) : 0 }); return } // kết quả lệnh: không chuyển cho phần nền như sự kiện thường
-    if (['messages', 'groups', 'hidden'].includes(data.kind) && !uid) { waiting = [...waiting, data].slice(-MAX_WAITING); return }
+    if (data.kind === 'request-result') { pending.get(data.id)?.(clean(data)); return } // kết quả lệnh: không chuyển cho phần nền như sự kiện thường
+    if (OWNED.includes(data.kind)) {
+      if (typeof data.ownerUid === 'string' && data.ownerUid) { forward(data); return } // chủ do hook gắn: giữ nguyên qua mọi lần thử lại
+      if (!uid) { waiting = [...waiting, data].slice(-MAX_WAITING); return } // chưa có chủ: đợi UID đầu tiên cầu nối biết
+      forward({ ...data, ownerUid: uid })
+      return
+    }
     if (data.kind === 'account' && typeof data.uid === 'string' && data.uid) {
       if (uid && uid !== data.uid) waiting = []
       uid = data.uid
       forward(data)
-      for (const held of waiting.splice(0)) forward(held)
+      for (const held of waiting.splice(0)) forward({ ...held, ownerUid: uid })
       return
     }
     forward(data)
   })
+  /** Gửi lệnh vào trang và đợi kết quả. `onTimeout` là câu trả lời khi hết giờ. */
+  const command = (reply, body, ms, onTimeout) => {
+    const id = `${Date.now()}_${++commandCount}`
+    const timer = setTimeout(() => { pending.delete(id); reply(onTimeout) }, ms)
+    pending.set(id, result => { clearTimeout(timer); pending.delete(id); reply(result) })
+    document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ ...body, id }) }))
+  }
+  const before = (reason, extra = {}) => ({ ok: false, phase: 'truoc-phat', reason, docId, count: 0, ...extra })
+  const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
-    if (message?.type === 'probe') reply({ hookReady, uid })
-    if (message?.type === 'request-old') {
-      if (message.expectDocId !== undefined && message.expectDocId !== docId) { reply({ ok: false, reason: 'khac-trang', docId, socketSeq: 0 }); return }
-      const id = `${Date.now()}_${++commandCount}`
-      const timer = setTimeout(() => { pending.delete(id); reply({ ok: false, reason: 'khong-co-hook' }) }, 5000)
-      pending.set(id, result => { clearTimeout(timer); pending.delete(id); reply(result) })
-      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'request-old', id, cmd: message.cmd, lastId: message.lastId ?? null, ...(Number.isSafeInteger(message.expectSocketSeq) ? { expectSocketSeq: message.expectSocketSeq } : {}) }) }))
-      return true // trả lời bất đồng bộ
+    if (message?.type === 'probe') { reply({ hookReady, uid, docId, docOrigin }); return }
+    if (message?.type === 'replay') { if (hookReady) document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `replay_${++commandCount}` }) })); reply({ ok: hookReady }); return }
+    if (message?.type === 'prepare') {
+      if (!hookReady) { reply(before('chua-co-hook')); return }
+      const ids = Array.isArray(message.ids) ? message.ids.slice(0, 21).map(id => text(id, 201)) : []
+      const body = {
+        kind: 'prepare', task: text(message.task, 20), nonce: text(message.nonce, 40), uid: text(message.uid, 200), groupId: text(message.groupId, 40), ids,
+        cursor: message.cursor === null || message.cursor === undefined ? null : text(message.cursor, 40), isOld: message.isOld,
+      }
+      command(reply, body, 5000, before('chua-co-hook')) // prepare không bao giờ phát ra mạng
+      return true
     }
-    if (message?.type === 'request-group-names') {
-      const id = `${Date.now()}_${++commandCount}`
-      const timer = setTimeout(() => { pending.delete(id); reply({ ok: false, reason: 'khong-co-hook' }) }, message.dryRun === true ? 5000 : 20000) // gọi mạng chờ tối đa 20 giây
-      pending.set(id, result => { clearTimeout(timer); pending.delete(id); reply(result) })
-      const ids = Array.isArray(message.ids) ? message.ids.slice(0, 21) : []
-      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'request-group-names', id, ids, dryRun: message.dryRun === true }) }))
+    if (message?.type === 'fire') {
+      if (!hookReady || (message.expectDocId !== undefined && message.expectDocId !== docId)) { reply(before(hookReady ? 'khac-ban-chuan-bi' : 'chua-co-hook')); return }
+      command(reply, { kind: 'fire', nonce: text(message.nonce, 40), ttlMs: message.ttlMs }, 20000, { ok: false, phase: 'sau-phat', reason: 'khong-ro', docId, count: 0 })
+      return true
+    }
+    if (message?.type === 'request-group-names') { // kiểu 1.3 (không có giấy phép): chỉ còn dry run để đọc cờ sẵn sàng
+      if (message.dryRun !== true) { reply(before('sai-lenh')); return }
+      if (!hookReady) { reply(before('chua-co-hook')); return }
+      command(reply, { kind: 'request-group-names', dryRun: true }, 5000, before('chua-co-hook'))
       return true
     }
   })

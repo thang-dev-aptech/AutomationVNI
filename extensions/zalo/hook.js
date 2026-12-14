@@ -1,4 +1,4 @@
-// Chạy trong trang Zalo Web. Chỉ nghe, trừ hai việc khi phần nền yêu cầu: gửi lệnh xin tin cũ (cmd 510/511) và hỏi tên nhóm (một lần POST getmg-v2, như getGroupInfo của zca-js). Không gửi tin, không sửa dữ liệu trang nhận được.
+// Chạy trong trang Zalo Web. Chỉ nghe, trừ hai loại lời gọi chủ động khi phần nền yêu cầu và đã có giấy phép của CRM: lịch sử một nhóm (getrecentv2/getoldv2, như getCloudMessage của zca-js) và tên nhóm (getmg-v2). Mỗi lời gọi đi hai bước prepare rồi fire. Không gửi tin, không sửa dữ liệu trang nhận được, không bao giờ phát ra khoá phiên, cookie hay imei.
 (() => {
   'use strict'
   try {
@@ -7,72 +7,90 @@
     if (!core || globalThis.__crmZaloReadHook) return
     Object.defineProperty(globalThis, '__crmZaloReadHook', { value: true })
     const stringify = JSON.stringify
-    // Bản gốc, lưu trước khi trang kịp bọc: hỏi tên nhóm dùng fetch gốc và không đi qua lớp đọc JSON.parse bên dưới.
+    // Bản gốc, lưu trước khi trang kịp bọc: lời gọi chủ động dùng fetch gốc và không đi qua lớp đọc JSON.parse bên dưới.
     const nativeFetch = globalThis.fetch
     const nativeParse = JSON.parse
     const quiet = fn => { try { fn() } catch { /* không được làm hỏng trang */ } }
     const emit = event => quiet(() => document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: stringify(event) })))
-    const emitMessages = (messages, source, command) => { if (messages.length) emit({ kind: 'messages', source, messages, ...(command ? { command } : {}) }) }
+    const emitMessages = (messages, source, command, ownerUid) => { if (messages.length) emit({ kind: 'messages', source, messages, ...(command ? { command } : {}), ...(ownerUid ? { ownerUid } : {}) }) }
 
     // Mã tài khoản nằm ở thông tin đăng nhập, tên nằm ở hồ sơ: hai gói về riêng, không theo thứ tự cố định.
     let loginUid = ''
     let profile = null
     let groups = []
-    let hidden = null
+    // Danh sách ẩn gắn với UID chủ (core.reduceHidden). Chưa biết chủ thì giữ ở pending, không phát.
+    let hs = { uid: '', hidden: null, hiddenOwner: null, pending: null }
     const account = () => {
       const uid = loginUid || profile?.uid || ''
       return uid ? { kind: 'account', uid, name: profile?.uid === uid ? profile.name : '', fromLogin: !!loginUid } : null
     }
     const emitAccount = () => { const value = account(); if (value) emit(value) }
     const ownUid = () => loginUid || profile?.uid || ''
-    // Báo hook đã chạy và phát lại những gì đã biết. Gọi hai lần: ngay khi hook khởi động (cầu nối có thể đã nạp trước) và khi cầu nối báo sẵn sàng (cầu nối có thể nạp sau). Thứ tự nạp giữa hai thế giới không được đảm bảo.
+    const emitHidden = () => { if (hs.hidden && hs.hiddenOwner && hs.hiddenOwner === ownUid()) emit({ kind: 'hidden', ownerUid: hs.hiddenOwner, ids: hs.hidden }) }
+    // Báo hook đã chạy và phát lại những gì đã biết: account trước, hidden sau. Gọi khi hook khởi động, khi cầu nối báo sẵn sàng và khi phần nền yêu cầu `replay`.
     const announce = () => {
       emit({ kind: 'hook-ready' })
-      if (hidden) emit({ kind: 'hidden', ids: hidden })
       emitAccount()
-      if (groups.length) emit({ kind: 'groups', groups })
+      emitHidden()
+      if (groups.length) emit({ kind: 'groups', ownerUid: ownUid(), groups })
     }
     document.addEventListener('crm-zalo-bridge-ready', announce)
+
+    // ── Nhiều tab: các tài liệu Zalo báo cho nhau, để lời gọi chủ động chỉ chạy khi chỉ có một tài liệu ──
+    const hookDoc = crypto.randomUUID()
+    let otherDocAt = null
+    quiet(() => {
+      const channel = new BroadcastChannel('crm-zalo-hook-v1')
+      channel.onmessage = event => { const data = event.data; if (data && typeof data.hello === 'string' && data.hello !== hookDoc) otherDocAt = performance.now() }
+      const hello = () => quiet(() => channel.postMessage({ hello: hookDoc }))
+      hello()
+      setInterval(hello, 5000)
+    })
     announce()
+
     // Chỉ báo true/false: nội dung khoá phiên không bao giờ rời khỏi trang.
     let sessionKeySeen = false
-    // Khoá và địa chỉ dịch vụ nhóm lấy từ thông tin đăng nhập; chỉ nằm trong bộ nhớ trang, không bao giờ được phát ra.
+    // Khoá và địa chỉ dịch vụ lấy từ thông tin đăng nhập; chỉ nằm trong bộ nhớ trang, không bao giờ được phát ra.
     let groupKey = ''
     let groupMap = null
+    let prepared = null // bản chuẩn bị duy nhất của tài liệu này
     const readObject = value => {
       for (const layer of [value, value?.data, value?.data?.data]) {
         if (layer && typeof layer === 'object' && typeof layer.zpw_enk === 'string') { groupKey = layer.zpw_enk; groupMap = layer.zpw_service_map_v3 || layer.zpw_service_map || null }
       }
       if (!sessionKeySeen && [value, value?.data, value?.data?.data].some(v => v && typeof v === 'object' && typeof v.zpw_enk === 'string')) { sessionKeySeen = true; emit({ kind: 'session-key-seen', value: true }) }
-      const found = core.readShape(value, ownUid())
       const before = stringify(account())
+      const uidBefore = ownUid()
+      const found = core.readShape(value, uidBefore)
+      // Cập nhật UID trước, rồi mới đọc danh sách ẩn của chính object này.
       if (found.loginUid) { if (loginUid && loginUid !== found.loginUid) profile = null; loginUid = found.loginUid }
       if (found.profile) profile = found.profile
-      if (found.hidden) { hidden = found.hidden; emit({ kind: 'hidden', ids: hidden }) }
-      if (stringify(account()) !== before) emitAccount()
-      if (found.groups?.length) { groups = [...groups, ...found.groups].slice(-1000); emit({ kind: 'groups', groups: found.groups }) }
-      return found.messages || []
+      const reduced = core.reduceHidden(hs, { uid: ownUid(), hidden: found.hidden || null })
+      hs = reduced.state
+      if (reduced.resetGroups) { groups = []; prepared = null }
+      const accountChanged = stringify(account()) !== before
+      if (accountChanged) emitAccount()
+      if (reduced.emitHidden) emitHidden()
+      if (found.groups?.length) { groups = [...groups, ...found.groups].slice(-1000); emit({ kind: 'groups', ownerUid: ownUid(), groups: found.groups }) }
+      return { messages: found.messages || [], uid: found.uid }
     }
 
     // Khoá chỉ nằm trong bộ nhớ của trang. Giữ đúng thứ tự: gói có khoá xử lý xong trước gói cần khoá.
     const keys = new WeakMap()
-    const NativeWebSocket = globalThis.WebSocket
-    const socketSeq = new WeakMap() // số thứ tự tăng dần, gán lúc socket nhận khoá phiên
-    let seqCount = 0
-    let keySocket = null // socket mới nhất đã nhận khoá phiên (chỉ WebSocket của trang, không phải Worker)
     const chains = new WeakMap()
     const enqueue = (data, channel, source) => {
+      const owner = ownUid() // chủ của dữ liệu là UID lúc frame vào trang, không phải lúc giải mã xong
       const next = (chains.get(channel) || Promise.resolve()).then(async () => {
         const frame = core.readFrame(data instanceof Blob ? await data.arrayBuffer() : data)
         if (!frame) return
-        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); socketSeq.set(channel, ++seqCount); quiet(() => { if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel }); return }
+        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); return }
         if (!core.SOCKET_COMMANDS.has(frame.cmd) || typeof frame.body?.data !== 'string') return
         try {
           const payload = await core.decodeBody(frame.body, keys.get(channel))
-          const messages = core.eventsFromSocket(frame.cmd, payload, ownUid())
-          const errorCode = core.errorCodeOf(frame.body, payload) // chỉ số nguyên: phần nền dừng lượt thử khi Zalo báo lỗi
+          const messages = core.eventsFromSocket(frame.cmd, payload, owner)
+          const errorCode = core.errorCodeOf(frame.body, payload) // chỉ số nguyên
           emit({ kind: 'packet', command: frame.cmd, ...(errorCode ? { errorCode } : {}) })
-          emitMessages(messages, 'socket', frame.cmd)
+          emitMessages(messages, source, frame.cmd, owner)
         } catch (error) {
           emit({ kind: 'decode-error', command: frame.cmd, error: String(error?.message || error?.name || 'decode').slice(0, 40) })
         }
@@ -93,69 +111,131 @@
     wrap('WebSocket', (data, socket) => enqueue(data, socket, 'socket'))
     wrap('Worker', (value, worker) => {
       if (core.toBytes(value) || value instanceof Blob) enqueue(value, worker, 'socket')
-      else if (value && typeof value === 'object') emitMessages(readObject(value), 'page')
+      else if (value && typeof value === 'object') { const read = readObject(value); emitMessages(read.messages, 'page', undefined, read.uid) }
     })
-    // Hỏi tên nhóm: một lần POST tới dịch vụ nhóm của Zalo (địa chỉ đã kiểm tra), giải mã rồi đưa tên qua đường đọc dữ liệu thường. Chỉ trả { ok, reason, count }.
-    let askingNames = false
-    const versionOf = () => core.pickVersion(performance.getEntriesByType('resource').map(entry => entry.name))
-    const askGroupNames = async (ids, dryRun) => {
-      if (!core.keyBytes(groupKey)) return { reason: 'khong-co-khoa' }
-      const base = core.groupBase(groupMap)
-      if (!base) return { reason: 'khong-co-dia-chi' }
-      const version = versionOf()
-      if (!version) return { reason: 'khong-ro-phien-ban' }
-      if (!Array.isArray(ids) || !ids.length || ids.length > core.NAME_BATCH || !ids.every(core.validGroupId)) return { reason: 'sai-du-lieu' }
-      if (dryRun) return { reason: 'san-sang' }
-      if (askingNames) return { reason: 'dang-chay' }
-      askingNames = true
+
+    // ── Lời gọi chủ động: prepare rồi fire ──────────────────────────────────────
+    const resourceUrls = () => performance.getEntriesByType('resource').map(entry => entry.name)
+    const versionOf = () => core.pickVersion(resourceUrls())
+    const imeiOf = () => core.pickImei(resourceUrls()) // chỉ nằm trong bộ nhớ trang
+    const used = new Set() // nonce đã phát (giữ gần nhất)
+    let lastActiveAt = -Infinity
+    let busy = false
+    const markUsed = nonce => { used.add(nonce); if (used.size > 200) used.delete(used.values().next().value) }
+    const readiness = task => ({
+      hasKey: !!core.keyBytes(groupKey),
+      hasBase: task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
+      hasImei: !!imeiOf(),
+      hasVersion: !!versionOf(),
+    })
+    // Dựng dữ liệu cho core.preSendReason từ lệnh và trạng thái trang hiện tại.
+    const contextFor = (mode, task, command, record) => ({
+      mode, task, nonce: command.nonce, uid: record?.uid ?? command.uid, ownUid: ownUid(), hidden: hs.hidden ? new Set(hs.hidden) : null, hiddenOwner: hs.hiddenOwner,
+      ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor === undefined ? null : command.cursor, isOld: command.isOld,
+      usedNonces: used, preparedNonce: record?.nonce, ttlMs: command.ttlMs,
+      monoAge: record ? performance.now() - record.prepMono : NaN, wallAge: record ? Date.now() - record.prepWall : NaN,
+      otherDocAge: otherDocAt === null ? null : performance.now() - otherDocAt,
+      sinceLastActive: performance.now() - lastActiveAt, busy, ...readiness(task),
+    })
+    const refuse = (id, reason) => emit({ kind: 'request-result', id, ok: false, phase: 'truoc-phat', reason: core.preReason(reason) })
+    const prepare = async (command, id) => {
+      const task = command.task
+      const stub = { nonce: command.nonce, uid: command.uid, groupId: command.groupId, ids: command.ids, cursor: command.cursor, isOld: command.isOld }
+      if (typeof command.uid !== 'string' || (task !== 'group-history' && task !== 'group-names')) return refuse(id, 'sai-lenh')
+      const prepMono = performance.now()
+      const prepWall = Date.now()
+      const reason = core.preSendReason(contextFor('prepare', task, stub, null))
+      if (reason) return refuse(id, reason)
+      let url, init
       try {
-        const body = await core.groupNamesBody(groupKey, ids)
-        let response
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 15000)
-        try {
-          const reply = await nativeFetch.call(globalThis, `${base}/api/group/getmg-v2?zpw_ver=${version.ver}&zpw_type=${version.type}`, { method: 'POST', body, credentials: 'include', signal: controller.signal })
-          if (!reply.ok) return { reason: 'loi-mang' }
-          response = nativeParse(await reply.text())
-        } catch { return { reason: 'loi-mang' } } finally { clearTimeout(timer) }
-        let decoded
-        try { decoded = await core.readGroupNames(groupKey, response) } catch { return { reason: 'loi-giai-ma' } }
-        if (decoded.errorCode) return { reason: `loi-zalo-${decoded.errorCode}` }
-        if (!decoded.payload) return { reason: 'sai-du-lieu' }
-        const found = core.namesFor(decoded.payload, ids)
-        readObject(found) // tên đi theo sự kiện 'groups' như mọi nguồn khác
-        return { reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length }
-      } catch { return { reason: 'loi-giai-ma' } } finally { askingNames = false }
+        const version = versionOf()
+        if (task === 'group-history') {
+          const encrypted = await core.aesEncode(groupKey, stringify(core.cloudParams({ groupId: command.groupId, cursor: command.cursor ?? null, imei: imeiOf() })))
+          url = core.cloudUrl(core.cloudBase(groupMap), command.isOld, version, encrypted)
+          init = { method: 'GET' }
+        } else {
+          const body = await core.groupNamesBody(groupKey, command.ids)
+          url = `${core.groupBase(groupMap)}/api/group/getmg-v2?zpw_ver=${version.ver}&zpw_type=${version.type}`
+          init = { method: 'POST', body }
+        }
+      } catch { return refuse(id, 'sai-lenh') }
+      prepared = { nonce: command.nonce, task, uid: command.uid, groupId: command.groupId, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor ?? null, isOld: command.isOld, url, init, prepMono, prepWall }
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
     }
-    // Lệnh xin tin cũ từ phần nền (qua cầu nối). Gửi trên đúng socket đã nhận khoá phiên; tự chặn (cố định 30000 ms) nếu hai lần gửi trên cùng một socket cách nhau dưới 30 giây.
-    const lastSentAt = new WeakMap() // theo từng socket
-    let reqCount = 0
+    const result = (id, fields) => emit({ kind: 'request-result', id, phase: 'sau-phat', ...fields })
+    // Sau khi fetch đã bắt đầu: mọi lỗi đều là loi-mang / loi-giai-ma / loi-zalo, không bao giờ phát lại.
+    const finish = async (record, id, request, controller) => {
+      try {
+        let text
+        try {
+          const reply = await request
+          if (!reply.ok) return result(id, { ok: false, reason: 'loi-mang' })
+          text = await reply.text()
+        } catch { return result(id, { ok: false, reason: 'loi-mang' }) }
+        if (record.task === 'group-history') {
+          const page = await core.readCloudPage(groupKey, text, record.groupId, record.uid)
+          if (page.reason !== 'da-gui') return result(id, { ok: false, reason: page.reason, ...(page.errorCode ? { errorCode: page.errorCode } : {}) })
+          return result(id, { ok: true, reason: 'da-gui', count: page.count, messages: page.messages, next: page.next, hasMore: page.hasMore, isOld: page.isOld, isFiltered: page.isFiltered })
+        }
+        let response
+        try { response = nativeParse(text) } catch { return result(id, { ok: false, reason: 'loi-giai-ma' }) }
+        let decoded
+        try { decoded = await core.readGroupNames(groupKey, response) } catch { return result(id, { ok: false, reason: 'loi-giai-ma' }) }
+        if (decoded.errorCode) return result(id, { ok: false, reason: 'loi-zalo', errorCode: decoded.errorCode })
+        if (!decoded.payload) return result(id, { ok: false, reason: 'sai-du-lieu' })
+        const found = core.namesFor(decoded.payload, record.ids)
+        // Tên đi theo sự kiện 'groups' của UID đã chụp ở prepare, không qua readObject.
+        const named = core.readShape(found, record.uid).groups || []
+        if (named.length && record.uid === ownUid()) groups = [...groups, ...named].slice(-1000)
+        if (named.length) emit({ kind: 'groups', ownerUid: record.uid, groups: named })
+        return result(id, { ok: true, reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length })
+      } catch { result(id, { ok: false, reason: 'loi-giai-ma' }) } finally { busy = false; controller.abort() }
+    }
+    // Kiểm lại và gọi fetch trong cùng một lượt chạy đồng bộ: không có await giữa lúc kiểm và lúc gọi.
+    const fire = (command, id) => {
+      const record = prepared
+      if (!record || command.nonce !== record.nonce) return refuse(id, core.validNonce(command.nonce) ? 'khac-ban-chuan-bi' : 'sai-lenh')
+      prepared = null // dùng một lần
+      const reason = core.preSendReason(contextFor('fire', record.task, { ...command, groupId: record.groupId, ids: record.ids, cursor: record.cursor, isOld: record.isOld, uid: record.uid }, record))
+      if (reason) return refuse(id, reason)
+      busy = true
+      lastActiveAt = performance.now()
+      markUsed(record.nonce)
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 15000)
+      let request
+      try {
+        request = nativeFetch.call(globalThis, record.url, { ...record.init, credentials: 'include', redirect: 'error', cache: 'no-store', signal: controller.signal })
+      } catch { request = Promise.reject(new Error('fetch')) }
+      finish(record, id, request, controller).finally(() => clearTimeout(timer))
+    }
+    const dryRun = id => {
+      const names = readiness('group-names')
+      const history = readiness('group-history')
+      const reason = !names.hasKey ? 'khong-co-khoa' : !names.hasBase ? 'khong-co-dia-chi' : !names.hasVersion ? 'khong-ro-phien-ban' : 'san-sang'
+      emit({ kind: 'request-result', id, ok: reason === 'san-sang', phase: 'truoc-phat', reason, coImei: history.hasImei, coDiaChiLichSu: history.hasBase })
+    }
     document.addEventListener('crm-zalo-command', event => quiet(() => {
       let command
       try { command = JSON.parse(String(event.detail || '')) } catch { return }
-      if (command && command.kind === 'request-group-names' && typeof command.id === 'string' && command.id.length <= 100) {
-        askGroupNames(command.ids, command.dryRun === true).then(answer => emit({ kind: 'request-result', id: command.id, ok: answer.reason === 'da-gui' || answer.reason === 'san-sang', reason: answer.reason, count: answer.count || 0 }))
-        return
+      if (!command || typeof command.id !== 'string' || command.id.length > 100) return
+      const id = command.id
+      switch (command.kind) {
+        case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
+        case 'fire': fire(command, id); return
+        case 'replay': announce(); return
+        case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run
+          if (command.dryRun === true) dryRun(id)
+          else refuse(id, 'sai-lenh')
+          return
+        default: return
       }
-      if (!command || command.kind !== 'request-old' || typeof command.id !== 'string' || command.id.length > 100) return
-      const result = reason => emit({ kind: 'request-result', id: command.id, ok: reason === 'da-gui', reason, socketSeq: socketSeq.get(keySocket) || 0 })
-      try {
-        const bytes = core.encodeOldRequest(command.cmd, command.lastId ?? null, `crm_${++reqCount}`)
-        if (!bytes) return result('sai-lenh')
-        if (!keySocket || keySocket.readyState !== 1) return result('khong-co-socket')
-        // Lệnh thứ hai phải đi trên đúng socket đã gửi lệnh thứ nhất (trang có thể đã nối lại).
-        if (command.expectSocketSeq !== undefined && command.expectSocketSeq !== socketSeq.get(keySocket)) return result('khac-socket')
-        if (Date.now() - (lastSentAt.get(keySocket) || 0) < 30000) return result('qua-som')
-        lastSentAt.set(keySocket, Date.now())
-        keySocket.send(bytes)
-        result('da-gui')
-      } catch { result('khong-co-socket') }
     }))
     // Trang tự giải mã phản hồi HTTP rồi gọi JSON.parse: đọc kết quả ở đó nên không cần tới khoá phiên.
     JSON.parse = new Proxy(JSON.parse, {
       apply(target, self, args) {
         const result = Reflect.apply(target, self, args)
-        if (result && typeof result === 'object') quiet(() => emitMessages(readObject(result), 'page'))
+        if (result && typeof result === 'object') quiet(() => { const read = readObject(result); emitMessages(read.messages, 'page', undefined, read.uid) })
         return result
       },
     })

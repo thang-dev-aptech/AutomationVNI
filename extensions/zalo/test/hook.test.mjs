@@ -1,0 +1,196 @@
+// Chạy hook.js trong một vm với trang giả: kiểm prepare/fire, hạn phát, nhiều tab, chat ẩn, redirect, mã lỗi.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import vm from 'node:vm'
+import { readFileSync } from 'node:fs'
+
+const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+const KEY = Buffer.from('0123456789abcdef0123456789abcdef').toString('base64')
+const NONCE = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const pause = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms))
+
+const makePage = ({ fetchImpl } = {}) => {
+  const fake = { mono: 100000, wall: 1_800_000_000_000 }
+  const doc = new EventTarget()
+  doc.dispatchEvent = doc.dispatchEvent.bind(doc)
+  const events = []
+  doc.addEventListener('crm-zalo-event', e => events.push(JSON.parse(e.detail)))
+  const fetches = []
+  const FakeDate = class extends Date { static now() { return fake.wall } }
+  const sandbox = {
+    document: doc, CustomEvent, Event, EventTarget, BroadcastChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
+    setTimeout, clearTimeout, setInterval: () => 0, AbortController, atob, btoa, ArrayBuffer, Date: FakeDate, console,
+    performance: { now: () => fake.mono, timeOrigin: 1, getEntriesByType: () => [
+      { name: 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=IMEI-1234&zpw_ver=645&zpw_type=30' },
+    ] },
+    fetch: (url, init) => { fetches.push({ url, init }); return fetchImpl ? fetchImpl(url, init) : Promise.reject(new Error('no fetch')) },
+  }
+  sandbox.globalThis = sandbox
+  vm.createContext(sandbox)
+  vm.runInContext(read('core.js'), sandbox)
+  const core = vm.runInContext('globalThis.ZaloExtensionCore', sandbox)
+  vm.runInContext(read('hook.js'), sandbox)
+  let n = 0
+  const command = body => { const id = `c${++n}`; doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id, ...body }) })); return id }
+  const result = async id => { for (let i = 0; i < 200; i++) { const hit = events.find(e => e.kind === 'request-result' && e.id === id); if (hit) return hit; await pause(2) } throw new Error('no result') }
+  const run = async body => result(command(body))
+  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'] } } }))})`, sandbox)
+  const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
+  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox }
+}
+const prep = (nonce, extra = {}) => ({ kind: 'prepare', task: 'group-history', nonce, uid: 'me', groupId: '123', cursor: null, isOld: 0, ...extra })
+const cloud = async (core, groupMsgs, { outer = 0 } = {}) => {
+  const l2 = JSON.stringify({ error_code: 0, data: { error: 0, groupMsgs, lastMsgId: '7316203948576204123', hasMore: 1 } })
+  return new Response(JSON.stringify({ error_code: outer, data: await core.aesEncode(KEY, l2) }))
+}
+const rec = (id, now) => ({ msgId: String(id), ts: String(now - 1000), uidFrom: '555', idTo: '123', msgType: 'webchat', content: 'xin chào', dName: 'An' })
+
+test('hook: prepare rồi fire phát đúng một lời gọi GET getrecentv2, redirect error, không lộ khoá/imei trong sự kiện', async () => {
+  let core
+  const page = makePage({ fetchImpl: () => cloud(core, [rec(1, 1_800_000_000_000), rec(2, 1_800_000_000_000)]) })
+  core = page.core
+  page.login('me'); page.hide(['999'])
+  const prepared = await page.run(prep(NONCE(1)))
+  assert.deepEqual([prepared.ok, prepared.phase, prepared.reason], [true, 'truoc-phat', 'san-sang'])
+  assert.equal(page.fetches.length, 0, 'prepare không gọi mạng')
+  const fired = await page.run({ kind: 'fire', nonce: NONCE(1), ttlMs: 10000 })
+  assert.equal(fired.reason, 'da-gui'); assert.equal(fired.phase, 'sau-phat')
+  assert.equal(fired.count, 2); assert.equal(fired.messages.length, 2); assert.equal(fired.next, '7316203948576204123'); assert.equal(fired.hasMore, 1)
+  assert.equal(page.fetches.length, 1)
+  const { url, init } = page.fetches[0]
+  assert.match(url, /^https:\/\/g\.zalo\.me\/api\/cm\/getrecentv2\?/)
+  assert.equal(init.redirect, 'error'); assert.equal(init.credentials, 'include'); assert.equal(init.method, 'GET')
+  const blob = JSON.stringify(page.events)
+  assert.ok(!blob.includes(KEY) && !blob.includes('IMEI-1234'), 'khoá phiên và imei không rời trang')
+  // dùng một lần: fire lần hai không có bản chuẩn bị
+  assert.equal((await page.run({ kind: 'fire', nonce: NONCE(1), ttlMs: 10000 })).reason, 'khac-ban-chuan-bi')
+  assert.equal(page.fetches.length, 1)
+})
+
+test('hook: getoldv2 khi isOld = 1 và con trỏ vào tham số', async () => {
+  let core
+  const page = makePage({ fetchImpl: () => cloud(core, []) })
+  core = page.core
+  page.login('me'); page.hide([])
+  const prepared = await page.run(prep(NONCE(2), { cursor: '555', isOld: 1 }))
+  assert.equal(prepared.reason, 'san-sang')
+  const fired = await page.run({ kind: 'fire', nonce: NONCE(2), ttlMs: 10000 })
+  assert.equal(fired.reason, 'da-gui')
+  assert.match(page.fetches[0].url, /getoldv2/)
+})
+
+test('hook: từ chối trước phát, 0 lần fetch', async () => {
+  const page = makePage({ fetchImpl: () => Promise.reject(new Error('x')) })
+  const expect = async (body, reason) => { const r = await page.run(body); assert.deepEqual([r.ok, r.phase, r.reason], [false, 'truoc-phat', reason], JSON.stringify(body)) }
+  await expect(prep(NONCE(3)), 'khac-tai-khoan') // chưa biết UID
+  page.login('me')
+  await expect(prep(NONCE(3)), 'chua-biet-chat-an')
+  page.hide(['g123'])
+  await expect(prep(NONCE(3)), 'chat-an')
+  page.hide([]) // danh sách mới của cùng UID
+  await expect(prep(NONCE(3), { groupId: 'g123' }), 'sai-lenh')
+  await expect(prep(NONCE(3), { cursor: 'abc' }), 'sai-lenh')
+  await expect(prep(NONCE(3), { isOld: 2 }), 'sai-lenh')
+  await expect(prep(NONCE(3), { uid: 'other' }), 'khac-tai-khoan')
+  await expect({ kind: 'request-group-names', ids: ['1'] }, 'sai-lenh') // lệnh tên nhóm kiểu 1.3: không nonce
+  await expect({ kind: 'fire', nonce: NONCE(3), ttlMs: 10000 }, 'khac-ban-chuan-bi')
+  await expect({ kind: 'fire', ttlMs: 10000 }, 'sai-lenh')
+  assert.equal(page.fetches.length, 0)
+})
+
+test('hook: hạn phát đo trong trang bằng hai đồng hồ; ttl ngoài khoảng bị từ chối', async () => {
+  const page = makePage({ fetchImpl: () => Promise.reject(new Error('x')) })
+  page.login('me'); page.hide([])
+  await page.run(prep(NONCE(4)))
+  page.fake.mono += 9001
+  assert.equal((await page.run({ kind: 'fire', nonce: NONCE(4), ttlMs: 10000 })).reason, 'het-han')
+  await page.run(prep(NONCE(5)))
+  page.fake.wall -= 5000 // đồng hồ tường chỉnh lùi
+  assert.equal((await page.run({ kind: 'fire', nonce: NONCE(5), ttlMs: 10000 })).reason, 'het-han')
+  page.fake.wall += 5000
+  page.fake.mono += 31000
+  await page.run(prep(NONCE(6)))
+  assert.equal((await page.run({ kind: 'fire', nonce: NONCE(6), ttlMs: 20000 })).reason, 'sai-lenh')
+  await page.run(prep(NONCE(7)))
+  page.fake.wall += 9500 // máy ngủ: đồng hồ tường vượt hạn
+  assert.equal((await page.run({ kind: 'fire', nonce: NONCE(7), ttlMs: 10000 })).reason, 'het-han')
+  assert.equal(page.fetches.length, 0)
+})
+
+test('hook: tài liệu thứ hai hiện diện thì nhiều-tab, cả lúc prepare lẫn lúc fire', async () => {
+  const page = makePage({ fetchImpl: () => Promise.reject(new Error('x')) })
+  page.login('me'); page.hide([])
+  await page.run(prep(NONCE(8)))
+  const other = new BroadcastChannel('crm-zalo-hook-v1')
+  other.postMessage({ hello: 'tai-lieu-khac' })
+  await pause(30)
+  const fired = await page.run({ kind: 'fire', nonce: NONCE(8), ttlMs: 10000 })
+  assert.deepEqual([fired.phase, fired.reason], ['truoc-phat', 'nhieu-tab'])
+  assert.equal((await page.run(prep(NONCE(9)))).reason, 'nhieu-tab')
+  assert.equal(page.fetches.length, 0)
+  other.close()
+})
+
+test('hook: lỗi sau phát đều có mã rõ, không phát lại', async () => {
+  let core
+  const cases = [
+    [() => cloud(core, [], { outer: -69 }), 'loi-zalo', -69],
+    [() => Promise.reject(new Error('net')), 'loi-mang'],
+    [() => Promise.resolve(new Response('x', { status: 500 })), 'loi-mang'],
+    [() => Promise.resolve(new Response('không phải json')), 'loi-giai-ma'],
+    [() => Promise.resolve(new Response(JSON.stringify({ error_code: 0, data: 'AAAA' }))), 'loi-giai-ma'],
+    [() => cloud(core, [{ msgId: 'x' }]), 'sai-du-lieu'],
+  ]
+  for (const [impl, reason, errorCode] of cases) {
+    const page = makePage({ fetchImpl: impl })
+    core = page.core
+    page.login('me'); page.hide([])
+    await page.run(prep(NONCE(10)))
+    const fired = await page.run({ kind: 'fire', nonce: NONCE(10), ttlMs: 10000 })
+    assert.deepEqual([fired.phase, fired.reason, fired.errorCode], ['sau-phat', reason, errorCode])
+    assert.equal(page.fetches.length, 1)
+  }
+})
+
+test('hook: hai lời gọi liền nhau bị chặn qua-som theo thời điểm phát thực tế', async () => {
+  let core
+  const page = makePage({ fetchImpl: () => cloud(core, []) })
+  core = page.core
+  page.login('me'); page.hide([])
+  await page.run(prep(NONCE(11)))
+  assert.equal((await page.run({ kind: 'fire', nonce: NONCE(11), ttlMs: 10000 })).reason, 'da-gui')
+  page.fake.mono += 29000
+  assert.equal((await page.run(prep(NONCE(12)))).reason, 'qua-som')
+  page.fake.mono += 2000
+  assert.equal((await page.run(prep(NONCE(12)))).reason, 'san-sang')
+})
+
+test('hook: tên nhóm đi qua prepare/fire, tên gắn UID đã chụp', async () => {
+  let core
+  const names = async () => new Response(JSON.stringify({ error_code: 0, data: await core.aesEncode(KEY, JSON.stringify({ error_code: 0, data: { gridInfoMap: { 123: { name: 'Nhóm A' }, 999: { name: 'Lạ' } } } })) }))
+  const page = makePage({ fetchImpl: names })
+  core = page.core
+  page.login('me'); page.hide([])
+  assert.equal((await page.run({ kind: 'prepare', task: 'group-names', nonce: NONCE(13), uid: 'me', ids: ['123'] })).reason, 'san-sang')
+  const fired = await page.run({ kind: 'fire', nonce: NONCE(13), ttlMs: 10000 })
+  assert.deepEqual([fired.reason, fired.count], ['da-gui', 1])
+  assert.equal(page.fetches[0].init.method, 'POST'); assert.equal(page.fetches[0].init.redirect, 'error')
+  const groups = page.events.filter(e => e.kind === 'groups' && e.groups?.[0]?.name === 'Nhóm A')
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0].ownerUid, 'me')
+  assert.ok(!JSON.stringify(page.events).includes('Lạ'), 'chỉ nhóm đã hỏi')
+})
+
+test('hook: danh sách ẩn gắn UID chủ, account phát trước hidden, không phát khi chưa biết chủ', async () => {
+  const page = makePage()
+  page.hide(['X']) // chưa biết UID
+  assert.equal(page.events.filter(e => e.kind === 'hidden').length, 0)
+  page.login('A')
+  const kinds = page.events.map(e => e.kind).filter(k => k === 'account' || k === 'hidden')
+  assert.deepEqual(kinds.slice(-2), ['account', 'hidden'])
+  assert.equal(page.events.findLast(e => e.kind === 'hidden').ownerUid, 'A')
+  page.login('B') // đổi chủ: danh sách của A bị huỷ
+  const before = page.events.length
+  page.doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id: 'r', kind: 'replay' }) }))
+  assert.equal(page.events.slice(before).filter(e => e.kind === 'hidden').length, 0)
+})

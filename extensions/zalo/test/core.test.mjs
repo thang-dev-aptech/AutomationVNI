@@ -583,3 +583,11 @@ test('readShape: UID của chính object quyết định chuẩn hoá tin, nếu
   assert.deepEqual(plain.messages.map(m => [m.senderId, m.isSelf]), [['A', true], ['A', true]])
   assert.equal(core.readShape({ data: payload }).uid, '')
 })
+
+test('pickImei: chỉ lấy ở địa chỉ getLoginInfo của zalo.me, không đoán', () => {
+  const urls = ['https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=OLD-1234', 'https://other.zalo.me/x?imei=NOPE-1234', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=NEW-5678']
+  assert.equal(core.pickImei(urls), 'NEW-5678')
+  assert.equal(core.pickImei(urls.slice(0, 2)), 'OLD-1234')
+  assert.equal(core.pickImei(['https://evil.com/api/login/getLoginInfo?imei=ABCD1234', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=bad%20value']), '')
+  assert.equal(core.pickImei([]), '')
+})
