@@ -1,6 +1,6 @@
 # Kế hoạch: tiện ích Zalo lấy lịch sử đợt 2: hỏi từng nhóm, tối đa 100 tin mỗi nhóm
 
-Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 7.** Bảng đối chiếu với các review r1–r6 nằm ở cuối.
+Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 8.** Bảng đối chiếu với các review r1–r7 nằm ở cuối.
 
 ## Quyết định của chủ dự án
 
@@ -33,7 +33,8 @@ Thiết kế gốc: `docs/superpowers/specs/2026-12-12-zalo-extension-history-fe
   - **Điểm có hiệu lực.** Dừng chặn mọi giấy phép **mới** ngay khi CRM ghi nó.
     - Một giấy phép đã cấp trước lúc đó vẫn có thể phát trong hạn của nó (`NotAfter + SLACK`, tối đa 15 giây sau lúc cấp), và kết quả của nó vẫn được ghi.
     - `haltEffectiveAt = max(HaltAt, NotAfter + SLACK của lượt đang mở nếu có)`. Sau mốc này không còn lời gọi chủ động nào có thể phát.
-    - Trường hợp này chỉ xảy ra khi dừng đến từ bàn giao của một máy khác (A, mục 3). Dừng do `result` hoặc `expired` luôn xảy ra khi kênh không còn lượt mở, vì mỗi kênh chỉ có một lượt mở.
+    - Trường hợp này xảy ra khi dừng đến từ bàn giao của một máy khác (A, mục 3), hoặc từ quy tắc "thu hồi thiết bị chưa bàn giao" (A). Dừng do `result` hoặc `expired` luôn xảy ra khi kênh không còn lượt mở, vì mỗi kênh chỉ có một lượt mở.
+  - **Thu hồi thiết bị không thu hồi giấy phép đã cấp.** Nếu giao dịch cấp commit trước giao dịch thu hồi, giấy phép đó vẫn có thể phát trong hạn. Thiết bị đã bị thu hồi không gửi được `result` (401), nên lượt đó sẽ `expired` và đặt dừng `khong-ro-ket-qua`: đúng hướng an toàn.
   - Chỉ nút "Tiếp tục" trong popup gỡ được, và chỉ gỡ đúng lần dừng (`link` + `haltSeq`) mà người dùng đã thấy.
 - **I3. Khoá phiên, cookie và `imei` không rời trang Zalo.**
   - Hook chỉ trả về: số đếm, mã lỗi kiểu số nguyên, con trỏ dạng chuỗi số, cờ, và tin đã chuẩn hoá của đúng nhóm được hỏi.
@@ -131,7 +132,7 @@ Thời gian lấy từ `clock`. Envelope: 200 `{ success: true, data }`; 409 `{ 
    - `haltSeq` khác hiện tại → 409 `dung-moi`, kèm `haltReason` và `haltSeq`.
    - Có lượt mở còn trong `NotAfter + SLACK + REPLY + MARGIN` → 409 `dang-co-luot`.
    - Nếu không: lượt mở đã hết hạn được ghi `user-cleared`, `HaltReason = null`, trả 200.
-5. **`GET active-calls/state`** trả `{ haltReason, haltSeq, haltEffectiveAt, handoffDone, quietUntil }`, để phần nền biết lần dừng hiện hành khi phản hồi trước bị mất. `handoffDone` là việc **thiết bị này** đã bàn giao.
+5. **`GET active-calls/state`** trả `{ channelId, deviceId, haltReason, haltSeq, haltEffectiveAt, handoffDone, quietUntil }`, để phần nền biết lần dừng hiện hành khi phản hồi trước bị mất. `handoffDone` là việc **thiết bị này** đã bàn giao.
 
 Không có endpoint đặt dừng riêng. Dừng chỉ được đặt bởi `result` (`zalo-error`, `unknown`), bởi `expired` ở bước 3, và bởi `handoff`.
 
@@ -239,15 +240,22 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
 **B3. Cầu nối.**
 
 - Chuyển lệnh và kết quả: `{ ok, reason, phase, errorCode, count, messages, next, hasMore, isOld, isFiltered }`.
-- **Mọi sự kiện được gắn nguồn đúng một lần, lúc cầu nối nhận**, và giữ nguyên qua mọi lần thử lại `deliver()`:
-  - `docId` của cầu nối;
-  - `sourceUid`: với `hidden` là `ownerUid` do hook gắn; với `messages`, `groups` và các sự kiện khác là `ownerUid` do hook gắn nếu có (hook gắn `ownUid()` lúc phát), nếu không thì biến `uid` của cầu nối **tại lúc nhận**.
-  - Sửa `deliver()` (`bridge.js`): không đọc lại `uid` khi gửi hay khi thử lại, mà dùng giá trị đã gắn.
+- **Chủ của sự kiện (`ownerUid`) do hook gắn, theo thời điểm dữ liệu vào trang**, không theo thời điểm phát:
+  - frame socket: chụp `ownUid()` lúc frame vào `enqueue`, truyền giá trị đó cho `eventsFromSocket` và gắn vào sự kiện, kể cả khi giải mã xong sau một lần `await`;
+  - `JSON.parse`/Worker: chụp `ownUid()` **sau** khi `readObject` đã cập nhật UID từ chính object đó (B1);
+  - kết quả `prepare`/`fire`: dùng `uid` của lệnh `prepare`. Hook đọc tên nhóm từ phản hồi getmg-v2 bằng `uid` đó, không qua `readObject`;
+  - `groups` tích luỹ trong hook được xoá khi `loginUid` đổi, như `hidden`.
+- **Cầu nối:**
+  - sự kiện có `ownerUid` → giữ nguyên giá trị đó qua mọi lần thử lại `deliver()`;
+  - sự kiện **chưa** có `ownerUid` (hook chưa biết UID, ví dụ ngay khi trang vừa tải) → đưa vào `waiting` như 1.3.0, và được gắn UID đầu tiên mà cầu nối biết, đúng như 1.3.0 đang làm. Sau khi gắn thì giữ nguyên;
+  - sửa `deliver()` (`bridge.js`): không đọc lại `uid` khi gửi hay khi thử lại, mà dùng giá trị đã gắn;
+  - mỗi sự kiện kèm `docId` và `docOrigin = performance.timeOrigin` của tài liệu (tài liệu tải sau có `timeOrigin` lớn hơn).
 - **Phần nền, trong khoá:**
-  - giữ `tabDocs[tabId] = docId` của `hook-ready` mới nhất (bộ nhớ phiên `storage.session`);
-  - `hidden` chỉ được nhận, và tab chỉ được đánh dấu đã biết danh sách ẩn, khi `docId === tabDocs[tabId]` **và** `sourceUid === pairedUid`. Sự kiện của tài liệu cũ (cùng tab, cùng UID, tới muộn) bị bỏ;
-  - `messages`, `groups` có `sourceUid !== pairedUid` → bỏ, như quy tắc lọc theo UID hiện có. Dòng queue và PUT `chats` dùng `sourceUid` đã gắn.
-  - Giới hạn: `messages` tối đa 50; `reason` theo enum.
+  - `tabDocs[tabId] = { docId, docOrigin }` (`storage.session`), chỉ được thay khi `docOrigin` mới **lớn hơn** giá trị đang giữ. Một `hook-ready` của tài liệu cũ tới muộn không thể đưa `tabDocs` quay lại;
+  - khi `tabDocs[tabId]` đổi sang tài liệu mới, trạng thái "đã biết danh sách ẩn" của tab đó bị xoá cho tới khi tài liệu mới gửi `hidden`;
+  - `hidden` chỉ được nhận, và tab chỉ được đánh dấu đã biết danh sách ẩn, khi `docId === tabDocs[tabId].docId` **và** `ownerUid === pairedUid`;
+  - `messages`, `groups` có UID đã gắn khác `pairedUid` → bỏ, như quy tắc lọc theo UID hiện có.
+- **Giới hạn kích thước:** `messages` tối đa 50 **chỉ** áp cho kết quả `fire` của lịch sử. Sự kiện thụ động giữ giới hạn của 1.3.0. `reason` theo enum.
 - `hookReady` sai → `chua-co-hook` với `truoc-phat`, và không phát lệnh.
 - Đã phát lệnh `fire` mà quá 20 giây không có kết quả → `khong-ro` với `sau-phat`. Lệnh `prepare` hết giờ → `chua-co-hook`, `truoc-phat`, vì `prepare` không bao giờ phát.
 - **Bỏ** lệnh `request-old` ở cả hook, cầu nối và phần nền.
@@ -257,12 +265,14 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
 **C1. Trạng thái.**
 
 - `storage.local`:
-  - `activeRun`: `{ runId, task, phase: 'preparing'|'reserving'|'sending', cancelled, nonce, link, uid, tabId, docId, groupId, crmThreadId | ids, startedAt }`. Đây là **một ô dùng chung**, thay cho `probeRun` và `nameRun`. `link` là `channelId` cộng dấu vân tay `deviceToken` (SHA-256, 8 byte đầu) chụp lúc mở lượt.
+  - `activeRun`: `{ runId, task, phase: 'preparing'|'reserving'|'sending', cancelled, nonce, link, uid, tabId, docId, groupId, crmThreadId | ids, startedAt }`. Đây là **một ô dùng chung**, thay cho `probeRun` và `nameRun`. `link` = `crmOrigin` + `pairedUid` + dấu vân tay `deviceToken` (SHA-256, 8 byte đầu), chụp lúc mở lượt. Mọi giá trị này đều có sẵn trong storage của 1.3, không cần `channelId`.
   - `pendingReports`: danh sách `{ link, nonce, outcome, errorCode }`. Chỉ gửi khi `link` khớp liên kết hiện tại. Liên kết đã đổi (401, ghép lại) thì bỏ mục đó; khi đó CRM sẽ tự `expired` và dừng kênh cũ, đúng hướng an toàn.
-  - `handoff`: `{ channelId, uid, hadLegacy, haltReason, done }`, là bàn giao của **liên kết lúc di trú**. `hadLegacy` và `haltReason` được tính một lần ở C7 rồi giữ nguyên.
-    - Được **giữ** qua `disconnect()` và 401, như `activeRun`.
-    - Chỉ được gửi bằng một liên kết có cùng `channelId` và `uid`. Liên kết hiện tại khác kênh → không gửi bản ghi này, và liên kết đó có bàn giao riêng `{ hadLegacy: false }` (thiết bị đã qua di trú). Bản ghi cũ chờ tới khi ghép lại đúng kênh đó; nếu thiết bị cũ bị thu hồi trước, CRM tự xử lý theo quy tắc "thu hồi thiết bị chưa bàn giao" (A).
-    - Lưu thành map theo `channelId`, để mỗi kênh có tối đa một bàn giao chờ.
+  - `handoffs`: map theo `link`, mỗi mục `{ hadLegacy, haltReason, done }`. **Bàn giao là việc của từng thiết bị (từng token).**
+    - Mục của liên kết lúc di trú được ghi **ngay** trong C7, trước mọi lời gọi mạng, với bằng chứng 1.3.
+    - Mỗi liên kết mới ghép sau đó có mục riêng `{ hadLegacy: false }`, ghi ngay khi ghép.
+    - Một mục **chỉ** được gửi bằng đúng token của `link` đó. Không bao giờ gửi bằng token khác, nên bằng chứng không thể sang kênh hay thiết bị khác.
+    - Khi liên kết đổi (ngắt kênh, 401, ghép lại), mục của liên kết cũ bị bỏ. Token cũ không còn dùng được, nghĩa là thiết bị cũ đã bị thu hồi; nếu nó chưa bàn giao, CRM đã đặt dừng và `LegacyQuietUntil` theo quy tắc "thu hồi thiết bị chưa bàn giao" (A). Bằng chứng do vậy không mất.
+    - Sau mỗi lần ghép, phần nền gọi `GET active-calls/state` để biết `handoffDone` của thiết bị mới và dừng hiện hành của kênh.
   - `activeHalt`: `{ link, reason, haltSeq | null } | null`. Nếu `haltSeq` là null, gọi `GET active-calls/state` để lấy.
     - `activeHalt.link` khác liên kết hiện tại → coi như không có, và xoá khi gặp. Sau khi ghép, phần nền gọi `state` để lấy dừng của kênh mới.
   - `nextActiveAt`.
@@ -311,6 +321,7 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
    - `queue` không còn dòng `lane: 'history'`.
    Đủ điều kiện ("điều kiện mở lượt") thì ghi `activeRun` ở pha `preparing`, chụp `link`, `uid`, `tabId`, `docId`, nhóm, rồi đặt `liveRunId`.
 2. **Chuẩn bị.** Gửi `prepare` tới tab.
+   - **Mọi callback của `prepare` kiểm chủ trước:** `activeRun.runId === runId`, `nonce` khớp, pha là `preparing`, liên kết chưa đổi. Sai → bỏ callback, **không** sửa `activeRun`, lịch sử hay báo cáo.
    - Kết quả khác `san-sang` → `activeRun = null`. Lịch sử `paused` với lý do đó, trừ `qua-som`/`dang-chay`, hai lý do này chỉ đặt `nextActiveAt` thêm 60 giây.
    - `san-sang` → kiểm **Q1** (dưới đây) rồi chuyển sang `reserving`.
 3. **Giữ chỗ.** Gọi `reserveCall()` ngoài khoá; hàm này đọc status và `json.data` cả khi `success` là false. Phản hồi được xử lý trong khoá theo bảng C4.
@@ -355,7 +366,9 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
    Trong **một lần ghi** `storage.local`: `activeRun = null`, đẩy báo cáo (kèm `link` đã chụp) vào `pendingReports`, và `activeHalt` (kèm `link`) nếu có và liên kết chưa đổi. Sau đó mới gửi báo cáo.
    - `haltSeq` lấy từ phản hồi `result`, vốn luôn kèm trạng thái hiện hành. Nếu phản hồi mất thì lấy qua `GET active-calls/state`.
 
-**C4. Phản hồi giữ chỗ.** Mọi nhánh đều kiểm trước: `activeRun?.runId === runId` và `sameLink`. Không khớp thì bỏ phản hồi, và nếu là 200 thì đẩy `not-sent` của nonce vào `pendingReports`.
+**C4. Phản hồi giữ chỗ.** Mọi nhánh đều kiểm trước: `activeRun?.runId === runId`, `nonce` khớp, pha là `reserving`, và liên kết chưa đổi. Không khớp thì không sửa `activeRun`, lịch sử hay `activeHalt`.
+- Nếu là 200 không khớp: đẩy `not-sent` của **chính nonce đó**, kèm `link` mà `reserveCall()` đã chụp, và chỉ khi `link` đó bằng liên kết hiện tại (nếu không thì bỏ; CRM tự `expired`).
+- **Vì sao `not-sent` là đúng:** `fire` của nonce N chỉ có thể được gửi từ chính handler 200 của N, sau Q1 và C3.4.3, trong cùng chuỗi xử lý. Mỗi nonce chỉ có một handler 200. Handler đó đã thấy không khớp và dừng, nên N chắc chắn chưa được giao `fire`.
 
 | Phản hồi | `cancelled` | Xử lý |
 |---|---|---|
@@ -437,7 +450,8 @@ Sau transaction mới ghi `storage.local`. Nếu chết giữa hai bước, lúc
    - `groupNames.status === 'paused'` với lý do **không** thuộc `khong-co-khoa`, `khong-co-dia-chi`, `khong-ro-phien-ban`, `dang-chay`.
    Có một trong các dấu hiệu trên → `activeHalt` (kèm `link`) với `di-tru-<lý do>`, và `handoff.haltReason` giữ lý do đó.
 2. `handoff.hadLegacy = true` nếu storage có bất kỳ dấu vết 1.3 nào (`probe`, `probeRun`, `nameRun`, `groupNames`, hoặc `callLog.calls` khác rỗng); ngược lại `false`.
-3. **Bàn giao:** `POST active-calls/handoff { hadLegacy, haltReason }` bằng liên kết lúc di trú. Thành công → `done = true`. Lỗi → thử lại ở nhịp sau (C3.0). Liên kết đổi trước khi xong → theo quy tắc của `handoff` ở C1, không bao giờ gửi bằng chứng của kênh này lên kênh khác.
+3. **Bàn giao:** `POST active-calls/handoff { hadLegacy, haltReason }` bằng đúng token của mục. Thành công → `done = true`. Lỗi → thử lại ở nhịp sau (C3.0). Liên kết đổi trước khi xong → theo quy tắc `handoffs` ở C1.
+   - Chưa ghép lúc di trú → không có mục nào cần gửi; bằng chứng 1.3 chỉ dùng cho `activeHalt` cục bộ và `hadLegacy` của liên kết ghép đầu tiên **trên cùng UID** với `pairedUid` cũ.
 4. Xoá `probe`, `probeRun`, `nameRun`. Đặt `history = idle`, `eligibleAt = now + 2 phút`.
 5. CRM chỉ cấp giấy phép khi **mọi** thiết bị chưa thu hồi của kênh đã bàn giao, và đã qua `LegacyQuietUntil` (A, bước 0). Trước lúc đó, mọi lượt đều nhận `cho-ban-giao`, nên có 0 giấy phép và 0 lời gọi Zalo.
 
@@ -547,6 +561,10 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
   - Hai tab Zalo (kể cả tab chưa trả `probe`) → 0 lần giữ chỗ. Đếm bằng `chrome.tabs.query` trên mẫu URL Zalo, không chỉ các tab đã có hook.
   - Mở tab thứ hai trong lúc giữ chỗ → Q1 hỏng → `not-sent`, 0 lần phát.
   - Mở tab Zalo thứ hai ngay sau Q1, trước khi C3.4.3 chạy → `not-sent`, 0 lần HTTP.
+  - Giữ phản hồi từ chối của `prepare` của lượt A qua ngắt kênh và ghép lại; giao nó khi lượt B đang `sending`; B trả `-69` → ô của B còn tới lúc chốt, CRM ghi `zalo-error` cho B, cả hai tác vụ dừng.
+  - Đảo thứ tự cả `hook-ready` lẫn `hidden` giữa hai tài liệu cùng tab, cùng UID → `tabDocs` giữ tài liệu mới, tab chỉ sẵn sàng sau `hidden` của tài liệu mới, 0 tin X trong POST.
+  - Trì hoãn giải mã một frame của A và phản hồi tên nhóm của A tới sau khi trang đổi sang B → body POST `messages` và PUT `chats` của B không có dữ liệu của A; outcome của nonce tên nhóm vẫn được chốt.
+  - Một lô thụ động 51 tin tới trước `account` đầu tiên, sau đó UID và danh sách ẩn hợp lệ → đủ 51 mã tới đúng CRM.
   - Giữ `fire` giữa phần nền và hook, mở tab Zalo thứ hai (chưa trả `probe`), chờ tới khi hook tab đầu đã nhận `hello` (test đợi một sự kiện kiểm tra, không đợi theo thời gian), rồi giao `fire` khi còn hạn → `nhieu-tab`, 0 lần HTTP cho cả hai API.
   - Ca cố ý trì hoãn `hello` tới sau `fire`: test ghi lại rằng có 1 lần HTTP, đúng giới hạn đã nêu ở "Rủi ro đã biết". Ca này để xác nhận mô tả giới hạn, không phải lỗi.
   - Tải lại tab cùng UID: sự kiện `hidden` rỗng của tài liệu cũ được giao muộn, sau danh sách mới có X → danh sách mới còn nguyên, không có tin X nào trong body POST `messages`.
@@ -577,10 +595,12 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
     - IndexedDB;
     - báo cáo;
     - body của các request tới CRM.
-- **AC9b. Bàn giao và đổi kênh.** Máy có lỗi 1.3 của kênh A, mất phản hồi `handoff`, ngắt kênh, ghép UID B, rồi ghép lại A.
-  - Kênh B: không có dừng `di-tru-*`, `LegacyQuietUntil` không đổi.
-  - Kênh A: sau khi ghép lại, nhận đúng `haltReason` của 1.3.
-  - Thêm ca: thiết bị cũ của A bị admin thu hồi trước khi gửi được → A có dừng `chua-ban-giao` và `LegacyQuietUntil` được đặt.
+- **AC9b. Bàn giao và đổi kênh.** Dùng đúng storage 1.3 (không có `channelId`).
+  - Máy có lỗi 1.3 của kênh A, ngắt kênh trước phản hồi mạng đầu tiên, ghép UID B, rồi ghép lại A:
+    - kênh B: không có dừng `di-tru-*`, `LegacyQuietUntil` không đổi, thiết bị B có dòng bàn giao `hadLegacy = false`;
+    - kênh A: có dừng (`chua-ban-giao`, do thiết bị cũ bị thu hồi khi ngắt) và `LegacyQuietUntil`; thiết bị A mới có dòng bàn giao riêng.
+  - A đã bàn giao thành công, rồi ghép lại A với `DeviceId` mới → thiết bị mới tự bàn giao, kênh không kẹt ở `cho-ban-giao`, và cấp được giấy phép khi mọi thiết bị chưa thu hồi đã bàn giao.
+  - Kiểm từng dòng `ZaloPersonalHandoffs` ở CRM.
 - **AC9a. Bàn giao hai máy.** B thức trước A.
   - Trước khi A bàn giao xong: 0 giấy phép, 0 lần gọi HTTP Zalo.
   - A có lỗi 1.3 → kênh dừng.
@@ -611,7 +631,9 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
     - sai `haltSeq` → `dung-moi`;
     - lượt mở hết hạn → `user-cleared`, trên PostgreSQL thật.
   - `handoff` có `haltReason` khi đã có dừng thì giữ nguyên lần dừng cũ.
-  - Thu hồi đồng thời với cấp phép → không cấp.
+  - Thu hồi và cấp phép đồng thời, hai thứ tự commit: thu hồi thắng khoá → 0 giấy phép; cấp thắng khoá → đúng 1 giấy phép, thiết bị bị thu hồi nhận 401 ở `result`, lượt đó `expired` và kênh dừng `khong-ro-ket-qua` ở lần cấp kế.
+  - Thu hồi thiết bị chưa bàn giao khi đang có lượt mở của thiết bị khác → dừng `chua-ban-giao`, `haltEffectiveAt = NotAfter + SLACK`, lượt kế bị `dung-an-toan`.
+  - `state` trả `channelId` và `deviceId`.
   - Ngắt rồi ghép lại cùng UID → dừng vẫn còn.
   - Body sai → 400. Không xác thực → 401. `nonce` trùng → `da-dung`.
   - Dọn dòng cũ hơn 48 giờ.
@@ -708,3 +730,9 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 | r6 | #4 | Bàn giao gắn với `channelId`/`uid`, giữ qua ngắt kênh, không gửi sang kênh khác. CRM coi thiết bị bị thu hồi khi chưa bàn giao là có lỗi 1.3 (A, C1, C7, AC9b). |
 | r6 | #5 | Tiến độ luôn chốt cho trang hợp lệ, kể cả trang rỗng; Q3 chỉ quyết định ghi tin (C3, AC7). |
 | r6 | #6 | `redirect: 'error'` cho cả hai API; lỗi sau khi bắt đầu `fetch` → `unknown` (B2, AC7). |
+| r7 | #1 | Mọi callback (`prepare`, giữ chỗ) kiểm `runId`/`nonce`/pha/liên kết trước khi sửa gì. Nêu rõ vì sao `not-sent` của 200 không khớp là đúng (C3.2, C4, AC6). |
+| r7 | #2 | Thu hồi không thu hồi giấy phép đã cấp; AC10 tách hai thứ tự commit; dừng do thu hồi thiết bị chưa bàn giao dùng cùng `haltEffectiveAt` (I2, AC10). |
+| r7 | #3 | `link` không cần `channelId`. Bàn giao theo từng token, ghi ngay lúc di trú, chỉ gửi bằng đúng token; mất token thì quy tắc thu hồi ở CRM giữ bằng chứng (C1, C7, AC9b). |
+| r7 | #4 | Hook gắn chủ theo lúc dữ liệu vào trang (frame, `readObject`, `prepare`); xoá `groups` khi đổi UID (B3, AC6). |
+| r7 | #5 | Sự kiện chưa có chủ vẫn vào `waiting` như 1.3.0; giới hạn 50 chỉ cho kết quả lịch sử (B3, AC6). |
+| r7 | #6 | `tabDocs` chỉ tiến theo `performance.timeOrigin`; đổi tài liệu thì xoá trạng thái đã biết danh sách ẩn (B3, AC6). |
