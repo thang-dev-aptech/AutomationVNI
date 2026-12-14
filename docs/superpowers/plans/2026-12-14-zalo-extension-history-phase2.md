@@ -1,6 +1,6 @@
 # Kế hoạch: tiện ích Zalo lấy lịch sử đợt 2: hỏi từng nhóm, tối đa 100 tin mỗi nhóm
 
-Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 9.** Bảng đối chiếu với các review r1–r8 nằm ở cuối.
+Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiện ích 1.3.0). **Bản 10.** Bảng đối chiếu với các review r1–r9 nằm ở cuối.
 
 ## Quyết định của chủ dự án
 
@@ -163,7 +163,9 @@ Không có endpoint đặt dừng riêng. Dừng chỉ được đặt bởi `re
 - Báo kỹ thuật chỉ có hai cờ `coImei` và `coDiaChiLichSu`, lấy qua dry run.
 - **Danh sách ẩn gắn với UID chủ, do hook gắn.**
   - Hook giữ `hidden` cùng `hiddenOwner`. Trong `readObject`, UID được cập nhật **trước** (dòng `found.loginUid` hiện có), rồi mới đọc `found.hidden`; `hiddenOwner = ownUid()` tại lúc đó.
-  - `ownUid()` rỗng → giữ danh sách trong hook nhưng **không phát**. Phát khi UID đã biết.
+  - `ownUid()` rỗng → giữ danh sách ở `pendingHidden` (chưa có chủ), **không phát**.
+  - **Lần xác định chủ đầu tiên** của tài liệu (UID từ rỗng thành A): nếu có `pendingHidden` mà chưa có `hidden` mới hơn, gắn nó đúng một lần: `hidden = pendingHidden`, `hiddenOwner = A`, xoá `pendingHidden`; rồi phát `account` trước, `hidden` sau.
+  - **Đổi chủ** (UID từ A khác rỗng sang B): huỷ `hidden`, `hiddenOwner` và `pendingHidden`.
   - Khi `loginUid` đổi: `hidden = null`, `hiddenOwner = null`, xoá bản chuẩn bị. Nếu cùng object có cả UID mới lẫn `hidden`, danh sách đó thuộc UID mới.
   - Sự kiện là `{ kind: 'hidden', ownerUid, ids }`. `announce()` phát `account` **trước** `hidden`, và chỉ phát `hidden` khi `hiddenOwner === ownUid()`.
   - Phần nền chỉ áp `hidden` khi `ownerUid` bằng `pairedUid` hiện tại. Thiếu `ownerUid` → bỏ. Danh sách ẩn của UID khác không bao giờ thay danh sách của UID đang ghép.
@@ -260,6 +262,10 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
   - khi `tabDocs[tabId]` đổi sang tài liệu mới, trạng thái "đã biết danh sách ẩn" của tab đó bị xoá cho tới khi tài liệu mới gửi `hidden`;
   - `hidden` chỉ được nhận, và tab chỉ được đánh dấu đã biết danh sách ẩn, khi `docId === tabDocs[tabId].docId` **và** `ownerUid === pairedUid`;
   - **Phát lại sau khi ghép:** khi `pair()` thành công (và khi phần nền khởi động mà đã ghép), phần nền gửi lệnh `replay` tới tài liệu chính của mọi tab Zalo (`frameId: 0`). Cầu nối chuyển lệnh cho hook, hook chạy `announce()` (phát lại `account` rồi `hidden` đang giữ, kèm `ownerUid`). Các sự kiện phát lại đi qua đúng các kiểm `docId`/`ownerUid` ở trên. Nhờ vậy danh sách ẩn đã có trước lúc ghép không bị mất, kể cả khi Zalo không tự phát lại;
+  - **Khôi phục lựa chọn khi ghép phải chờ danh sách ẩn.** Sửa `pair()` (`background.js`, nhánh `GET chats` hiện bỏ kết quả khi chưa biết danh sách ẩn): kết quả `GET chats` được giữ ở `pairRestore = { link, chats }` (storage.local) thay vì bị bỏ. Khi `pairRestore` còn đó:
+    - `onMessages()` chỉ đưa tin vào bộ đệm `held` hiện có; không gọi `includeChats`, không `PUT chats`, không ghi queue;
+    - khi phần nền nhận `hidden` hợp lệ của tài liệu hiện hành và `pairedUid` (theo các kiểm ở trên), trong **cùng** lần giữ khoá: áp `pairRestore.chats` đã lọc chat ẩn làm `selectedChats` (giữ nguyên `SelectedAt` phía CRM vì không PUT), xoá `pairRestore`, rồi mới giải phóng `held` theo đường thường;
+    - `pairRestore.link` khác liên kết hiện tại → bỏ.
   - `messages`, `groups` có UID đã gắn khác `pairedUid` → bỏ, như quy tắc lọc theo UID hiện có.
 - **Giới hạn kích thước:** `messages` tối đa 50 **chỉ** áp cho kết quả `fire` của lịch sử. Sự kiện thụ động giữ giới hạn của 1.3.0. `reason` theo enum.
 - `hookReady` sai → `chua-co-hook` với `truoc-phat`, và không phát lệnh.
@@ -329,7 +335,8 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
    **Điều kiện riêng của lịch sử:**
    - `history.status === 'running'`;
    - có nhóm kế (C2), nếu không còn nhóm nào thì `done`;
-   - `queue` không còn dòng `lane: 'history'`.
+   - `queue` không còn dòng `lane: 'history'`;
+   - **còn chỗ:** số dòng `queue` hiện có `<= 1.950`, để trang 50 tin vừa vặn trong ngưỡng 2.000. Không đạt → không mở lượt, thử lại ở nhịp sau.
    Đủ điều kiện ("điều kiện mở lượt") thì ghi `activeRun` ở pha `preparing`, chụp `link`, `uid`, `tabId`, `docId`, nhóm, rồi đặt `liveRunId`.
 2. **Chuẩn bị.** Gửi `prepare` tới tab.
    - **Mọi callback của `prepare` kiểm chủ trước:** `activeRun.runId === runId`, `nonce` khớp, pha là `preparing`, liên kết chưa đổi. Sai → bỏ callback, **không** sửa `activeRun`, lịch sử hay báo cáo.
@@ -421,7 +428,12 @@ Chi tiết params của lịch sử: `{ groupId, cursor, isOld }`.
    - `historyCount >= 100` → đếm `overCap`;
    - còn lại → `put` vào `queue` với `lane: 'history'` (nếu chưa có trong `queue` hoặc `seen`), ghi `historyIds`, tăng `historyCount`.
    - Mọi tin được ghi với `threadId = activeRun.crmThreadId` (mã chính xác của lựa chọn CRM), sau khi đã xác minh `idTo` chuẩn hoá bằng `groupId`. Nhờ vậy CRM tìm đúng hội thoại cũ và `SelectedAt` không đổi.
-3. **Kiểm dung lượng trong chính transaction:** nếu `số dòng queue hiện có + số dòng thực sự thêm > 2.000` thì `abort` transaction. Kết quả: lịch sử `paused` với `hang-doi-day`, không có gì được ghi, và `calls` của nhóm đã tăng (bảo thủ).
+3. **Kiểm dung lượng trong chính transaction:** nếu `số dòng queue hiện có + số dòng thực sự thêm > 2.000` thì `abort` transaction. Ca này chỉ xảy ra khi tin thụ động tới thêm trong lúc HTTP đang chờ (vì C3.1 đã đòi `<= 1.950`). **Kết cục duy nhất:**
+   - sau `abort`, một transaction riêng ghi `historyDone[nonce]` và `historyGroups[uid, groupId] = { done: true, doneReason: 'hang-doi-day', boTrang: count }`. Nhóm đó **kết thúc**, không hỏi lại trang này; các tin của trang không vào queue;
+   - outcome báo CRM là `done` (Zalo đã trả lời hợp lệ);
+   - lịch sử vẫn `running` và chuyển sang nhóm kế khi queue có chỗ;
+   - worker chết trước khi ghi xong transaction riêng → nhánh thức dậy ở `sending` không thấy `historyDone[nonce]` → `unknown` như hiện có;
+   - số tin bị bỏ được cộng vào khoá báo kỹ thuật `tinBoDoDay`.
    - **Sửa `prune()`:** quy tắc hết tuổi (`cutoff`) giữ nguyên. Khi vượt `MAX_QUEUE`, loại dòng `lane: 'history'` (cũ nhất trước) **trước**, rồi mới tới dòng thụ động như hiện nay.
      - Việc chọn và xoá diễn ra trong **cùng một** transaction `readwrite`, đọc `lane` của dòng ngay trong transaction đó, không dùng ảnh chụp đọc trước.
    - **Sửa `onMessages()` (đường thụ động):** trong transaction hiện có (`background.js:311–320`), khi tìm thấy dòng cùng khoá trong `queue` mà dòng đó có `lane: 'history'`, `put` lại dòng với `lane` bỏ đi (thành dòng thụ động). Nhờ vậy một tin vừa tới qua socket không bị `prune()` xoá như dòng lịch sử.
@@ -496,7 +508,7 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 
 - `thuTinCu` được thay bằng `lichSu`, với **đúng** các khoá sau:
   - `trangThai`, `lyDo`, `dungChung`;
-  - `soNhomCan`, `soNhomXong`, `soLuot`, `tinDaNhan`, `tinVuotMuc`;
+  - `soNhomCan`, `soNhomXong`, `soLuot`, `tinDaNhan`, `tinVuotMuc`, `tinBoDoDay`;
   - `baoCaoCho`, `coImei`, `coDiaChiLichSu`.
 - Giá trị chỉ là số, bool, hoặc chuỗi thuộc enum.
 - Popup: dòng tiến độ ("Lịch sử nhóm: 9/16 nhóm xong · 812 tin"), lý do bằng tiếng Việt, và nút "Tạm dừng"/"Tiếp tục". Bỏ nút "Thử lấy tin cũ".
@@ -577,6 +589,8 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
   - Trì hoãn giải mã một frame của A và phản hồi tên nhóm của A tới sau khi trang đổi sang B → body POST `messages` và PUT `chats` của B không có dữ liệu của A; outcome của nonce tên nhóm vẫn được chốt.
   - Một lô thụ động 51 tin tới trước `account` đầu tiên, sau đó UID và danh sách ẩn hợp lệ → đủ 51 mã tới đúng CRM.
   - Toàn bộ `account`/`hidden` tới **trước** `pair`, giữ nguyên tài liệu, Zalo giả không phát thêm `hidden` → sau khi ghép, tin thường tới CRM, tin của nhóm ẩn không có trong POST.
+  - Thứ tự `hidden(X)` → UID A → ghép A, không có lần `hidden` thứ hai → tin thường tới CRM, X không có trong POST, bộ đệm `held` được giải phóng.
+  - CRM có sẵn G và H (`SelectedAt` đã biết). Giữ sự kiện `hidden` của `replay`; trả `GET chats` trước; giao một tin G; rồi thả `hidden` → G tới CRM, H vẫn được chọn, `SelectedAt` của cả hai không đổi, không có `PUT chats` nào chỉ chứa G.
   - Phản hồi lịch sử của A tới sau khi trang chuyển sang B (tiện ích vẫn ghép A) → tin lưu ở CRM A có `senderId`/`isSelf` theo UID A (tin của thành viên B không thành tin tự gửi).
   - Một object vừa đổi UID A→B và chứa tin nhóm có `uidFrom = "0"` và tin có `uidFrom = A` → ở CRM B, `senderId`/`isSelf` theo UID B.
   - Giữ `fire` giữa phần nền và hook, mở tab Zalo thứ hai (chưa trả `probe`), chờ tới khi hook tab đầu đã nhận `hello` (test đợi một sự kiện kiểm tra, không đợi theo thời gian), rồi giao `fire` khi còn hạn → `nhieu-tab`, 0 lần HTTP cho cả hai API.
@@ -590,7 +604,8 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
   - CRM đã có hội thoại `g123`, cloud trả `idTo = "123"` → tin vào đúng hội thoại `g123`, `SelectedAt` giữ nguyên, ngân sách tăng một lần. Hai lựa chọn `g123` và `123` cùng lúc → `trung-ma`, 0 lời gọi.
   - Đếm HTTP thật cho cả lịch sử lẫn tên nhóm.
 - **AC7. Hàng đợi.**
-  - `queue` có 1.990 dòng → nhận trang 50 tin bị `abort`, `hang-doi-day`, mọi dòng cũ còn nguyên.
+  - `queue` có 1.951 dòng → không mở lượt, 0 HTTP.
+  - `queue` có 1.950 dòng lúc mở lượt; trong lúc HTTP chờ, 60 tin thụ động tới; trang trả 50 tin có `next` → `abort`, mọi dòng cũ còn nguyên; `historyDone[nonce]` có; nhóm `done` với `hang-doi-day`; outcome `done`; `tinBoDoDay = 50`. Sau đó giải phóng queue, chạy thêm ≥ 5 nhịp → 0 HTTP cho nhóm đó, cursor không đổi, 0 tin của trang đó vào queue.
   - Chuỗi 1.950 dòng thụ động, rồi 50 dòng lịch sử, rồi 3.050 dòng thụ động khi CRM treo. Mở lại CRM → đủ 5.000 mã thụ động tới CRM.
   - Tin gốc và tin thu hồi cùng `messageId`, CRM trả `accepted` cho tin gốc và `not-selected` cho tin thu hồi → dòng thu hồi vẫn chờ. Sau khi thử lại, nội dung cuối ở CRM là bản đã thu hồi.
   - Tin gốc còn 60 giây mới tới giờ thử lại, tin thu hồi tới hạn ngay → nhịp đầu 0 POST, cả hai dòng còn trong queue, số bỏ không đổi. Sau đó hai lần gửi theo thứ tự gốc rồi thu hồi, và nội dung cuối ở CRM là bản đã thu hồi.
@@ -760,3 +775,6 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 | r8 | #3 | `readShape` dùng `loginUid` của chính object để chuẩn hoá tin; lịch sử chuẩn hoá bằng UID chụp ở `prepare` (B2, B3, AC6). |
 | r8 | #4 | Lệnh `replay` sau khi ghép để hook phát lại `account` và `hidden` (B3, AC6). |
 | r8 | #5 | Tin thu hồi từ trang cloud cũng mang `lane: 'history'` và tính vào phép kiểm 2.000 (C5, AC7). |
+| r9 | #1 | Hook giữ `pendingHidden` khi chưa biết UID, gắn đúng một lần với UID đầu tiên; đổi chủ thì huỷ (B1, AC6). |
+| r9 | #2 | `pairRestore` giữ kết quả `GET chats` tới khi áp được danh sách ẩn; trong lúc đó không `PUT chats`, tin nằm ở `held` (B3, AC6). |
+| r9 | #3 | Mở lượt khi queue `<= 1.950`; nếu vẫn `abort` thì một kết cục duy nhất: nhóm `done` với `hang-doi-day`, ghi `historyDone`, báo `done`, đếm `tinBoDoDay` (C3, C5, C9, AC7). |
