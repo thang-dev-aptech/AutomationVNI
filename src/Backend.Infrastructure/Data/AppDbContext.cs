@@ -136,6 +136,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalDeviceModel> ZaloPersonalDevices => Set<ZaloPersonalDeviceModel>();
     public DbSet<ZaloPersonalPairingCodeModel> ZaloPersonalPairingCodes => Set<ZaloPersonalPairingCodeModel>();
     public DbSet<ZaloPersonalSelectedChatModel> ZaloPersonalSelectedChats => Set<ZaloPersonalSelectedChatModel>();
+    public DbSet<ZaloPersonalActiveCallStateModel> ZaloPersonalActiveCallStates => Set<ZaloPersonalActiveCallStateModel>();
+    public DbSet<ZaloPersonalActiveCallModel> ZaloPersonalActiveCalls => Set<ZaloPersonalActiveCallModel>();
+    public DbSet<ZaloPersonalHandoffModel> ZaloPersonalHandoffs => Set<ZaloPersonalHandoffModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -178,6 +181,31 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ThreadId).HasMaxLength(300).IsRequired();
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
             e.HasIndex(x => new { x.SocialChannelId, x.IsGroup, x.ThreadId }).IsUnique();
+        });
+        modelBuilder.Entity<ZaloPersonalActiveCallStateModel>(e =>
+        {
+            e.ToTable("ZaloPersonalActiveCallStates");
+            e.HasKey(x => x.SocialChannelId);
+            e.Property(x => x.HaltReason).HasMaxLength(40);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalActiveCallModel>(e =>
+        {
+            e.ToTable("ZaloPersonalActiveCalls");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Kind).HasMaxLength(16).IsRequired();
+            e.Property(x => x.Outcome).HasMaxLength(16);
+            e.HasIndex(x => new { x.SocialChannelId, x.Nonce }).IsUnique();
+            e.HasIndex(x => new { x.SocialChannelId, x.GrantedAt });
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalHandoffModel>(e =>
+        {
+            e.ToTable("ZaloPersonalHandoffs");
+            e.HasKey(x => x.DeviceId);
+            e.Property(x => x.HaltReason).HasMaxLength(40);
+            e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(ViLower), [typeof(string)])!)

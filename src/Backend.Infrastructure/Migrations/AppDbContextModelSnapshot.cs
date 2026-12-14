@@ -3232,6 +3232,80 @@ namespace Backend.Migrations
                     b.ToTable("ZaloOaWebhookEvents", (string)null);
                 });
 
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalActiveCallModel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("ErrorCode")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("GrantedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("Nonce")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("NotAfter")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime?>("ResultAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("SocialChannelId", "GrantedAt");
+
+                    b.HasIndex("SocialChannelId", "Nonce")
+                        .IsUnique();
+
+                    b.ToTable("ZaloPersonalActiveCalls", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalActiveCallStateModel", b =>
+                {
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("HaltAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("HaltReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("HaltSeq")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("LegacyQuietUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("SocialChannelId");
+
+                    b.ToTable("ZaloPersonalActiveCallStates", (string)null);
+                });
+
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalDeviceModel", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3271,6 +3345,26 @@ namespace Backend.Migrations
                     b.HasIndex("SocialChannelId", "RevokedAt");
 
                     b.ToTable("ZaloPersonalDevices", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalHandoffModel", b =>
+                {
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("HadLegacy")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("HaltReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.HasKey("DeviceId");
+
+                    b.ToTable("ZaloPersonalHandoffs", (string)null);
                 });
 
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalPairingCodeModel", b =>
@@ -4727,6 +4821,39 @@ namespace Backend.Migrations
                     b.HasKey("UserId", "LoginProvider", "Name");
 
                     b.ToTable("AspNetUserTokens", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalActiveCallModel", b =>
+                {
+                    b.HasOne("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalDeviceModel", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
+                        .WithMany()
+                        .HasForeignKey("SocialChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalActiveCallStateModel", b =>
+                {
+                    b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
+                        .WithMany()
+                        .HasForeignKey("SocialChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalHandoffModel", b =>
+                {
+                    b.HasOne("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalDeviceModel", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>

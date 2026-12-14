@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 
-public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
+public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
     IZaloOaPageMessageIngestor? zaloIngestor = null) : IZaloPersonalStore
 {
     public async Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct)
@@ -36,8 +36,22 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
     }
 
     public async Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct)
-        => await db.ZaloPersonalDevices.Where(x => x.Id == deviceId && x.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, clock.GetUtcNow().UtcDateTime), ct) == 1;
+    {
+        var device = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.Id == deviceId && x.RevokedAt == null)
+            .Select(x => new { x.SocialChannelId }).SingleOrDefaultAsync(ct);
+        if (device is null) return false;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Cùng khoá hàng kênh với cấp giấy phép: thu hồi và cấp phép không chạy chen nhau.
+        if (device.SocialChannelId is { } channelId)
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var revoked = await db.ZaloPersonalDevices.Where(x => x.Id == deviceId && x.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+        if (revoked != 1) return false;
+        if (device.SocialChannelId is { } channel) await HaltForUnhandedRevocationAsync(channel, [deviceId], now, ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
 
     public async Task<bool> DisconnectAsync(Guid channelId, CancellationToken ct)
     {
@@ -47,8 +61,11 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
         var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == channelId && x.ChannelType == SocialChannelType.ZaloPersonal, ct);
         if (channel is null) return false;
         var now = clock.GetUtcNow().UtcDateTime;
+        var active = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
+            .Select(x => x.Id).ToListAsync(ct);
         await db.ZaloPersonalDevices.Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+        await HaltForUnhandedRevocationAsync(channelId, active, now, ct);
         // Ghép lại phải chọn chat từ đầu, không tự chuyển tiếp các chat đã chọn trước khi ngắt.
         await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         channel.IsActive = false;
@@ -83,6 +100,9 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
         }
         else
         {
+            // Khoá hàng kênh trước khi đọc lại và kích hoạt lại, cùng thứ tự khoá với thu hồi và cấp giấy phép.
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channel.Id} FOR UPDATE", ct);
+            await db.Entry(channel).ReloadAsync(ct);
             channel.PageName = displayName;
             channel.IsActive = true;
             channel.IsDeleted = false;
@@ -166,13 +186,13 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
             .Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct)).Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
         foreach (var item in messages)
         {
-            if (!ValidIncoming(item)) { results.Add(new(item?.MessageId, "invalid")); continue; }
+            if (!ValidIncoming(item)) { results.Add(new(item?.MessageId, "invalid", item?.Type)); continue; }
             // Chat đã bỏ chọn thì không trả lời gì thêm, kể cả việc tin đó đã có trong CRM hay chưa.
-            if (!selected.Contains((item!.IsGroup, item.ThreadId!))) { results.Add(new(item.MessageId, "not-selected")); continue; }
+            if (!selected.Contains((item!.IsGroup, item.ThreadId!))) { results.Add(new(item.MessageId, "not-selected", item.Type)); continue; }
             // Read selection for the exact channel and chat. The ingestion path owns persistence and deduplication.
             var existing = item!.Type != "recall" && await db.PageMessages.AsNoTracking().AnyAsync(x => x.SocialChannelId == identity.ChannelId
                 && x.ExternalMessageId == item.MessageId && !x.IsDeleted, ct);
-            if (existing) { results.Add(new(item.MessageId, "duplicate")); continue; }
+            if (existing) { results.Add(new(item.MessageId, "duplicate", item.Type)); continue; }
             var attachments = item!.Attachments?.Where(x => x is not null
                 && (ValidHttpUrl(x.Url) || ValidHttpUrl(x.ThumbnailUrl) || !string.IsNullOrWhiteSpace(x.Title))).Select(x => new
             {
@@ -193,7 +213,7 @@ public sealed class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
                 item.ThreadId!, senderId, item.SenderName, text,
                 attachments is { Length: > 0 } ? JsonSerializer.Serialize(attachments) : null,
                 item.MessageId!, sentAt, isSelf, false, item.QuotedMessageId, item.Type == "recall"), deviceId, ct);
-            results.Add(new(item.MessageId, ingested ? "accepted" : "not-selected"));
+            results.Add(new(item.MessageId, ingested ? "accepted" : "not-selected", item.Type));
             // Mỗi tin là một giao dịch riêng: không để dữ liệu đang theo dõi của tin này lọt sang tin sau.
             db.ChangeTracker.Clear();
         }

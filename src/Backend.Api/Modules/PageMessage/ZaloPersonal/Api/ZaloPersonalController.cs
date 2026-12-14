@@ -104,10 +104,88 @@ public sealed class ZaloPersonalController(ZaloPersonalService service) : Contro
         return result is null ? Forbid() : Ok(ApiResponse.Ok(result));
     }
 
+    [HttpPost("active-calls")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> GrantActiveCall([FromBody] ActiveCallGrantRequest request, CancellationToken ct)
+    {
+        if (request.Kind is not ("group-history" or "group-names") || request.Nonce is not { } nonce || nonce == Guid.Empty)
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Yêu cầu giấy phép không hợp lệ."));
+        var reply = await service.GrantActiveCallAsync(DeviceId(), Uid(), request.Kind, nonce, ct);
+        return ActiveCallResponse(reply, r => new { ttlMs = r.TtlMs });
+    }
+
+    [HttpPost("active-calls/result")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> ReportActiveCallResult([FromBody] ActiveCallResultRequest request, CancellationToken ct)
+    {
+        if (request.Nonce is not { } nonce || nonce == Guid.Empty
+            || request.Outcome is not ("not-sent" or "done" or "zalo-error" or "unknown"))
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Kết quả lời gọi không hợp lệ."));
+        var reply = await service.ReportActiveCallResultAsync(DeviceId(), Uid(), nonce, request.Outcome, request.ErrorCode, ct);
+        return ActiveCallResponse(reply, HaltData);
+    }
+
+    [HttpPost("active-calls/handoff")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> Handoff([FromBody] ActiveCallHandoffRequest request, CancellationToken ct)
+    {
+        if (request.HadLegacy is not { } hadLegacy
+            || (request.HaltReason is not null && !ZaloPersonalHaltReasons.IsValidMigrationReason(request.HaltReason)))
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Dữ liệu bàn giao không hợp lệ."));
+        var reply = await service.HandoffAsync(DeviceId(), Uid(), hadLegacy, request.HaltReason, ct);
+        return ActiveCallResponse(reply, HaltData);
+    }
+
+    [HttpPost("active-calls/halt/clear")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> ClearHalt([FromBody] ActiveCallClearRequest request, CancellationToken ct)
+    {
+        if (request.HaltSeq is not { } haltSeq || haltSeq < 0)
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "haltSeq không hợp lệ."));
+        var reply = await service.ClearHaltAsync(DeviceId(), Uid(), haltSeq, ct);
+        return ActiveCallResponse(reply, HaltData);
+    }
+
+    [HttpGet("active-calls/state")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    public async Task<IActionResult> ActiveCallState(CancellationToken ct)
+    {
+        var state = await service.GetActiveCallStateAsync(DeviceId(), Uid(), ct);
+        return state is null ? DeviceRevoked() : Ok(ApiResponse.Ok(state));
+    }
+
+    private Guid DeviceId() => Guid.Parse(User.FindFirstValue("device_id")!);
+    private string Uid() => User.FindFirstValue("zalo_user_id")!;
+    private static object HaltData(ZaloPersonalActiveCallReply r) => new { haltReason = r.HaltReason, haltSeq = r.HaltSeq };
+    private IActionResult DeviceRevoked() => Unauthorized(ApiResponse.Fail("DEVICE_REVOKED", "Thiết bị không còn quyền gọi chủ động."));
+
+    /// <summary>200 { success: true, data }; 409 { success: false, data: { reason, retryAfterMs?, haltReason?, haltSeq? } }.</summary>
+    private IActionResult ActiveCallResponse(ZaloPersonalActiveCallReply reply, Func<ZaloPersonalActiveCallReply, object> okData)
+        => reply.Status switch
+        {
+            ZaloPersonalActiveCallStatus.Ok => Ok(ApiResponse.Ok(okData(reply))),
+            ZaloPersonalActiveCallStatus.NotFound => NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy lời gọi.")),
+            ZaloPersonalActiveCallStatus.Conflict => Conflict(new ApiResponse<object>
+            {
+                Success = false, ErrorCode = "ACTIVE_CALL_" + reply.Reason!.ToUpperInvariant().Replace('-', '_'),
+                Message = reply.Reason,
+                Data = new { reason = reply.Reason, retryAfterMs = reply.RetryAfterMs, haltReason = reply.HaltReason, haltSeq = reply.HaltSeq }
+            }),
+            _ => DeviceRevoked()
+        };
+
     private static bool Valid(string? value, int max) => !string.IsNullOrWhiteSpace(value)
         && value.Length <= max && !value.Contains('\0');
 }
 
+public sealed record ActiveCallGrantRequest(string? Kind, Guid? Nonce);
+public sealed record ActiveCallResultRequest(Guid? Nonce, string? Outcome, int? ErrorCode);
+public sealed record ActiveCallHandoffRequest(bool? HadLegacy, string? HaltReason);
+public sealed record ActiveCallClearRequest(int? HaltSeq);
 public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName);
 public sealed record HeartbeatRequest(string? ZaloUserId);
 public sealed record ReplaceChatsRequest(string? ZaloUserId, IReadOnlyList<ZaloPersonalChat>? Chats);
