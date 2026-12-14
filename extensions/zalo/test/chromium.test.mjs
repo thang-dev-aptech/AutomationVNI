@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { spawn } from 'node:child_process'
-import { createHash, randomBytes, webcrypto } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, webcrypto } from 'node:crypto'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -499,6 +499,186 @@ test('Chromium giả: hook nạp sau cầu nối, phần nền ngủ dậy vẫn
     try { browser.kill('SIGKILL') } catch {}
     await delay(500)
     await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve) })
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+// Hỏi tên nhóm: trang Zalo giả có khoá phiên hợp lệ, dịch vụ nhóm giả giải mã yêu cầu như Zalo thật và trả tên đã mã hoá.
+test('Chromium giả: hỏi tên nhóm một lần, tên thật tới CRM, lỗi thì dừng, bấm thử lại thì chạy tiếp', { timeout: 240000 }, async t => {
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const key = randomBytes(32)
+  const keyText = key.toString('base64')
+  const realNames = { g1unnamed: 'Tên thật một', g2unnamed: 'Tên thật hai', g3unnamed: 'Tên thật ba' }
+  let mode = 'ok'
+  const posts = [] // yêu cầu getmg-v2 giả máy chủ nhận: { ids, search, method }
+  const crmBodies = []
+  const puts = []
+  const crm = http.createServer((req, res) => {
+    const send = (status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' }); res.end(JSON.stringify({ success: status < 300, data, message: '', errorCode: null })) }
+    if (req.method === 'OPTIONS') return send(204, null)
+    let raw = ''; req.on('data', c => { raw += c }); req.on('end', () => {
+      let body = null; try { if (raw) body = JSON.parse(raw) } catch {}
+      crmBodies.push(body)
+      if (req.url.endsWith('/pair')) return send(200, { deviceToken: 'fake-device-token', channelId: 'c' })
+      if (req.url.endsWith('/chats') && req.method === 'GET') return send(200, [])
+      if (req.url.endsWith('/chats') && req.method === 'PUT') { puts.push(body); return send(200, { count: body?.chats?.length || 0 }) }
+      if (req.url.endsWith('/heartbeat')) return send(200, { active: true })
+      if (req.url.endsWith('/messages')) return send(200, (body?.messages || []).map(m => ({ messageId: m.messageId, status: 'accepted' })))
+      send(404, null)
+    })
+  })
+  const seal = object => { const c = createCipheriv('aes-256-cbc', key, Buffer.alloc(16)); return Buffer.concat([c.update(JSON.stringify(object), 'utf8'), c.final()]).toString('base64') }
+  const open = text => { const d = createDecipheriv('aes-256-cbc', key, Buffer.alloc(16)); return Buffer.concat([d.update(text, 'base64'), d.final()]).toString('utf8') }
+  const zalo = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x')
+    const port = zalo.address().port
+    const json = value => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
+    if (url.pathname === '/') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      return res.end(`<!doctype html><meta charset="utf-8"><title>Zalo giả</title><script>
+        for (const path of ['/login?zpw_ver=645&zpw_type=30', '/me', '/hidden']) fetch(path).then(r => r.text()).then(x => JSON.parse(x))
+        window.pushGroups = ids => JSON.parse(JSON.stringify({ groupMsgs: ids.map(id => ({ msgId: 'm-' + id, uidFrom: 'member1', idTo: id, dName: 'Thành viên', ts: '1765424000100', msgType: 'webchat', content: 'x' })) }))
+      </script>`)
+    }
+    if (url.pathname === '/login') return json({ error_code: 0, data: { error_code: 0, data: { uid: 'acuid', zpw_enk: keyText, zpw_service_map_v3: { group: [`http://127.0.0.1:${port}`] } } } })
+    if (url.pathname === '/me') return json({ error_code: 0, data: { profile: { userId: 'acuid', displayName: 'Tài khoản AC' } } })
+    if (url.pathname === '/hidden') return json({ error_code: 0, data: { pin: 'p', threads: [{ is_group: 1, thread_id: 'hidden1' }] } })
+    if (url.pathname === '/api/group/getmg-v2' && req.method === 'POST') {
+      let raw = ''; req.on('data', c => { raw += c }); req.on('end', () => {
+        const ids = Object.keys(JSON.parse(JSON.parse(open(new URLSearchParams(raw).get('params'))).gridVerMap))
+        posts.push({ ids, search: url.search, method: req.method, raw })
+        if (mode === 'error') return json({ error_code: -1, data: null })
+        json({ error_code: 0, data: seal({ error_code: 0, data: { gridInfoMap: Object.fromEntries(ids.map(id => [id, { name: realNames[id], totalMember: 3 }])) } }) })
+      })
+      return
+    }
+    res.writeHead(404); res.end()
+  })
+  const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
+  const [crmPort, zaloPort] = [await listen(crm), await listen(zalo)]
+  const root = mkdtempSync(join(tmpdir(), 'zalo-extension-names-'))
+  const extension = join(root, 'extension')
+  cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
+  // Chỉ test, trên bản chép: cho phép địa chỉ loopback thay cho https và *.zalo.me. Bản thật của tiện ích không đổi.
+  const corePath = join(extension, 'core.js')
+  const coreText = readFileSync(corePath, 'utf8')
+  const relaxed = coreText.replace(/^ {2}const groupHostOk = .*$/m, "  const groupHostOk = url => url.protocol === 'http:' && url.hostname === '127.0.0.1'")
+  assert.notEqual(relaxed, coreText, 'không thay được dòng groupHostOk')
+  writeFileSync(corePath, relaxed)
+  const manifestPath = join(extension, 'manifest.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const fakeZalo = `http://127.0.0.1:${zaloPort}/*`
+  manifest.host_permissions = [fakeZalo, 'http://127.0.0.1/*']
+  manifest.optional_host_permissions = ['http://127.0.0.1/*']
+  manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
+  const browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'profile')}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let cdp
+  try {
+    const debugUrl = await new Promise((resolve, reject) => {
+      let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 18000)
+      browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
+      browser.once('error', reject)
+    })
+    cdp = new WebSocket(debugUrl); await new Promise((resolve, reject) => { cdp.onopen = resolve; cdp.onerror = reject })
+    let nextId = 0; const pending = new Map()
+    cdp.onmessage = event => { const data = JSON.parse(event.data); if (pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id) } }
+    const call = (method, params = {}, sessionId) => new Promise(resolve => { const id = ++nextId; pending.set(id, resolve); cdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })) })
+    const target = async url => { const created = await call('Target.createTarget', { url }); return (await call('Target.attachToTarget', { targetId: created.result.targetId, flatten: true })).result.sessionId }
+    const run = async (session, expression, userGesture = false) => {
+      const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture }, session)
+      if (result.error) throw new Error(result.error.message)
+      return result.result?.result?.value
+    }
+    const waitFor = async (fn, message, timeout = 15000) => {
+      const until = Date.now() + timeout
+      while (Date.now() < until) { if (await fn()) return; await delay(200) }
+      assert.fail(message)
+    }
+    const extId = [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
+    const zaloSession = await target(`http://127.0.0.1:${zaloPort}/`)
+    await delay(1500)
+    const popup = await target(`chrome-extension://${extId}/popup.html`)
+    await delay(500)
+    const state = async () => JSON.parse(await run(popup, "chrome.runtime.sendMessage({type:'get-state'}).then(x=>JSON.stringify(x))"))
+    const store = async name => JSON.parse(await run(popup, `chrome.storage.local.get(${JSON.stringify(name)}).then(x=>JSON.stringify(x[${JSON.stringify(name)}]??null))`))
+    const report = async () => run(popup, "chrome.runtime.sendMessage({type:'technical-report'}).then(x=>JSON.stringify(x))")
+    const nameOf = async id => (await state()).chats.find(c => c.threadId === id)?.name
+    await state() // đánh thức phần nền
+    const worker = (await call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
+    assert.ok(worker, 'không thấy service worker')
+    const sw = (await call('Target.attachToTarget', { targetId: worker.targetId, flatten: true })).result.sessionId
+    await run(sw, 'globalThis.__testPaceScale = 0.01') // chỉ test: rút độ ngẫu nhiên và thời gian gom nhóm; khoảng cách 30 giây giữa hai lần gọi vẫn thật
+    const clearPace = () => run(popup, "chrome.storage.local.set({callLog:{calls:[]},nameDueAt:0}).then(()=>1)")
+
+    await waitFor(async () => (await run(popup, "document.querySelector('#account-name').textContent"))?.includes('Tài khoản AC'), 'không nhận ra tài khoản')
+    await run(popup, `document.querySelector('#crm-address').value='http://127.0.0.1:${crmPort}'; document.querySelector('#pair-code').value='CODE'`)
+    await run(popup, "document.querySelector('#pair-button').click()", true)
+    await waitFor(async () => (await state()).status === 'connected', 'ghép nối không thành công')
+
+    // AC2: nhóm chưa tên (và một nhóm ẩn) có tin: đúng một POST, chỉ mã nhóm không ẩn.
+    await run(zaloSession, "window.pushGroups(['g1unnamed', 'hidden1']); 1")
+    await waitFor(() => posts.length >= 1, 'tiện ích không hỏi tên nhóm')
+    await waitFor(async () => (await nameOf('g1unnamed')) === realNames.g1unnamed, 'popup không hiện tên thật')
+    await waitFor(() => puts.some(body => body?.chats?.some(c => c.threadId === 'g1unnamed' && c.name === realNames.g1unnamed)), 'CRM không nhận tên thật của nhóm')
+    assert.equal(posts.length, 1)
+    assert.deepEqual(posts[0].ids, ['g1unnamed'])
+    assert.equal(posts[0].search, '?zpw_ver=645&zpw_type=30', 'phiên bản lấy từ địa chỉ trang tự gọi')
+    assert.equal(puts.some(body => body?.chats?.some(c => c.threadId === 'g1unnamed' && c.name.startsWith('Nhóm chưa rõ tên'))), false, 'không gửi tên tạm lên CRM')
+    for (const text of [JSON.stringify(posts), JSON.stringify(crmBodies)]) assert.equal(text.includes('hidden1'), false, 'mã nhóm ẩn lọt vào yêu cầu')
+    await waitFor(async () => (await store('groupNames'))?.status === 'idle', 'trạng thái sau lần hỏi đầu')
+    // AC4: báo cáo chỉ có số đếm.
+    const first = await report()
+    assert.deepEqual({ ...JSON.parse(first).tenNhom }, { status: 'idle', reason: '', soNhomChuaTen: 0, soLanHoi: 1, soTenNhanDuoc: 1 })
+    for (const secret of [keyText, 'g1unnamed', 'hidden1', 'Tên thật', 'acuid', 'zpw_enk', '127.0.0.1']) assert.equal(first.includes(secret), false, `báo cáo chứa ${secret}`)
+    assert.equal((await run(popup, "chrome.storage.local.get(null).then(x=>JSON.stringify(x))")).includes(keyText), false, 'khoá phiên không được lưu')
+    assert.equal(await run(popup, `chrome.storage.session.get(null).then(x=>JSON.stringify(x)).then(s=>s.includes(${JSON.stringify(keyText)}))`), false, 'khoá phiên không được lưu ở bộ nhớ phiên')
+
+    // Giới hạn tốc độ dùng chung: nhóm mới tới ngay sau lần hỏi vừa rồi thì chưa được hỏi.
+    mode = 'error'
+    await run(zaloSession, "window.pushGroups(['g2unnamed']); 1")
+    await delay(3000)
+    assert.equal(posts.length, 1, 'phải chờ đủ khoảng cách 30 giây giữa hai lần gọi Zalo')
+    // AC3: Zalo báo lỗi -1 thì dừng, không gọi thêm.
+    await clearPace()
+    await run(sw, 'runNames().then(()=>1)')
+    await waitFor(async () => (await store('groupNames'))?.status === 'paused', 'Zalo báo lỗi mà không dừng', 20000)
+    assert.equal((await store('groupNames')).reason, 'loi-zalo--1')
+    assert.equal(posts.length, 2)
+    await waitFor(async () => /đã dừng.*loi-zalo--1/.test(await run(popup, "document.querySelector('#group-names-status').textContent")), 'popup không báo đã dừng')
+    await run(zaloSession, "window.pushGroups(['g3unnamed']); 1")
+    await clearPace()
+    await delay(3000)
+    await run(sw, 'runNames().then(()=>1)')
+    await delay(1000)
+    assert.equal(posts.length, 2, 'đã dừng thì không tự gọi nữa')
+    assert.equal((await state()).groupNames.status, 'paused')
+    // Bấm thử lại: bỏ dừng, hỏi lại hai nhóm chưa có tên.
+    mode = 'ok'
+    await clearPace()
+    await run(popup, "document.querySelector('#group-names-button').click()", true)
+    await waitFor(() => posts.length === 3, 'bấm thử lại mà không hỏi', 20000)
+    assert.deepEqual([...posts[2].ids].sort(), ['g2unnamed', 'g3unnamed'])
+    await waitFor(async () => (await nameOf('g2unnamed')) === realNames.g2unnamed && (await nameOf('g3unnamed')) === realNames.g3unnamed, 'tên nhóm sau khi thử lại')
+    assert.equal((await store('groupNames')).status, 'idle')
+    const last = JSON.parse(await report()).tenNhom
+    assert.deepEqual({ ...last }, { status: 'idle', reason: '', soNhomChuaTen: 0, soLanHoi: 3, soTenNhanDuoc: 3 })
+    for (const body of [...posts.map(p => p.raw), ...crmBodies.map(b => JSON.stringify(b))]) assert.equal(body.includes('hidden1'), false)
+    // Phần nền dậy lúc đang ở 'sending' (không rõ kết quả): không gửi lại, mã đó coi như đã hỏi, lượt sau chạy bình thường.
+    await run(popup, `chrome.storage.local.set({callLog:{calls:[]},nameDueAt:0,nameRun:{phase:'sending',ids:['g9unnamed'],sentAt:Date.now()},groupAskedAt:{g9unnamed:Date.now()}}).then(()=>1)`)
+    await run(zaloSession, "window.pushGroups(['g9unnamed']); 1")
+    await waitFor(async () => (await store('nameRun')) === null, 'nameRun dở dang không được dọn')
+    await delay(2000)
+    assert.equal(posts.length, 3, 'không rõ kết quả thì không gửi lại')
+    assert.notEqual((await store('groupNames')).status, 'paused', 'không rõ kết quả thì tiếp tục bình thường, không dừng')
+    t.diagnostic(`getmg-v2 POST: ${posts.length}`)
+  } finally {
+    try { cdp?.close() } catch {}
+    try { browser.kill('SIGKILL') } catch {}
+    await delay(500)
+    await new Promise(resolve => { crm.closeAllConnections?.(); crm.close(resolve) })
+    await new Promise(resolve => { zalo.closeAllConnections?.(); zalo.close(resolve) })
     rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

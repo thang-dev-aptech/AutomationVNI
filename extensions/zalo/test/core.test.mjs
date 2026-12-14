@@ -179,3 +179,91 @@ test('chỉ nhận lý do và mã lỗi hợp lệ từ trang', () => {
   assert.equal(core.errorCodeOf({}, { data: { msgs: [] } }), 0)
   for (const bad of ['-69', 1.5, NaN, Infinity, null, {}, 2 ** 60]) assert.equal(core.errorCodeOf({ error_code: bad }), 0)
 })
+
+// ── Hỏi tên nhóm (getmg-v2) ────────────────────────────────────────────────
+const { createCipheriv, createDecipheriv } = await import('node:crypto')
+const nameKey = Buffer.from('0123456789abcdef0123456789abcdef')
+const nameKeyText = nameKey.toString('base64')
+
+test('AES-CBC mã hoá và giải mã khớp zca-js (khoá base64, IV 0, PKCS7)', async () => {
+  const text = JSON.stringify({ gridVerMap: JSON.stringify({ 123: 0 }) })
+  const cipher = createCipheriv('aes-256-cbc', nameKey, Buffer.alloc(16))
+  const expected = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]).toString('base64')
+  assert.equal(await core.aesEncode(nameKeyText, text), expected)
+  assert.equal(await core.aesDecode(nameKeyText, expected), text)
+  assert.equal(await core.aesDecode(nameKeyText, encodeURIComponent(expected)), text, 'phản hồi có thể bị mã hoá %')
+  const decipher = createDecipheriv('aes-256-cbc', nameKey, Buffer.alloc(16))
+  assert.equal(Buffer.concat([decipher.update(await core.aesEncode(nameKeyText, 'tiếng Việt'), 'base64'), decipher.final()]).toString('utf8'), 'tiếng Việt')
+  await assert.rejects(core.aesEncode('SESSION-KEY-NOT-BASE64', 'x'))
+  await assert.rejects(core.aesEncode(Buffer.alloc(10).toString('base64'), 'x'), 'độ dài khoá lạ')
+  assert.equal(core.keyBytes('SESSION-KEY-NOT-BASE64'), null)
+})
+
+test('nội dung hỏi tên nhóm: đúng dạng form, chỉ mã hợp lệ, tối đa 20', async () => {
+  const body = await core.groupNamesBody(nameKeyText, ['111', 'abc'])
+  const params = new URLSearchParams(body)
+  assert.deepEqual([...params.keys()], ['params'])
+  const plain = JSON.parse(await core.aesDecode(nameKeyText, params.get('params')))
+  assert.deepEqual(Object.keys(plain), ['gridVerMap'])
+  assert.deepEqual(JSON.parse(plain.gridVerMap), { 111: 0, abc: 0 })
+  for (const bad of [[], ['a-b'], ['a'.repeat(201)], [1], Array.from({ length: 21 }, (_, i) => `g${i}`), 'abc']) await assert.rejects(core.groupNamesBody(nameKeyText, bad))
+})
+
+test('đọc phản hồi getmg-v2: giải mã, mã lỗi, dữ liệu sai', async () => {
+  const seal = object => ({ error_code: 0, data: encodeURIComponent(createCipher(JSON.stringify(object))) })
+  const createCipher = text => { const c = createCipheriv('aes-256-cbc', nameKey, Buffer.alloc(16)); return Buffer.concat([c.update(text, 'utf8'), c.final()]).toString('base64') }
+  const ok = await core.readGroupNames(nameKeyText, seal({ error_code: 0, data: { gridInfoMap: { g1: { name: 'Nhóm Một' }, other: { name: 'Lạ' } } } }))
+  assert.deepEqual(core.namesFor(ok.payload, ['g1']), { data: { gridInfoMap: { g1: { name: 'Nhóm Một' } } } })
+  assert.deepEqual(core.readShape(core.namesFor(ok.payload, ['g1'])).groups, [{ id: 'g1', name: 'Nhóm Một' }])
+  assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: -1, data: null }), { errorCode: -1 })
+  assert.deepEqual(await core.readGroupNames(nameKeyText, seal({ error_code: 114, data: null })), { errorCode: 114 })
+  assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: 0, data: { a: 1 } }), { bad: true })
+  await assert.rejects(core.readGroupNames(nameKeyText, { error_code: 0, data: 'AAAA' }))
+  assert.deepEqual(core.namesFor({ data: { data: { gridInfoMap: { g1: { name: 'Hai lớp' } } } } }, ['g1']).data.gridInfoMap, { g1: { name: 'Hai lớp' } })
+})
+
+test('địa chỉ dịch vụ nhóm và phiên bản gọi: chỉ zalo.me qua https, không đoán', () => {
+  assert.equal(core.groupBase({ group: ['https://group-wpa.chat.zalo.me/x/y'] }), 'https://group-wpa.chat.zalo.me')
+  assert.equal(core.groupBase({ group: ['https://zalo.me'] }), 'https://zalo.me')
+  for (const bad of ['http://group.chat.zalo.me', 'https://evilzalo.me', 'https://zalo.me.evil.com', 'https://user:pw@a.zalo.me', 'không phải địa chỉ', undefined]) assert.equal(core.groupBase({ group: [bad] }), '')
+  assert.equal(core.groupBase(null), '')
+  const urls = ['https://a.zalo.me/x?zpw_ver=600&zpw_type=30', 'https://a.zalo.me/y?zpw_ver=645&zpw_type=30', 'https://evil.com/z?zpw_ver=1&zpw_type=2', 'https://a.zalo.me/only?zpw_ver=9']
+  assert.deepEqual(core.pickVersion(urls), { ver: '645', type: '30' }, 'lấy địa chỉ gần nhất có đủ cả hai và đúng máy chủ Zalo')
+  assert.equal(core.pickVersion(['https://a.zalo.me/x?zpw_ver=abc&zpw_type=30', 'https://evil.com/?zpw_ver=1&zpw_type=2']), null)
+  assert.equal(core.pickVersion([]), null)
+})
+
+test('chọn nhóm cần hỏi tên: chưa tên, không ẩn, chưa hỏi trong 24 giờ, tối đa 20', () => {
+  const now = Date.UTC(2026, 11, 14)
+  const unnamed = 'Nhóm chưa rõ tên'
+  const directory = [
+    { threadId: 'gNamed', isGroup: true, name: 'Có tên' }, { threadId: 'gTemp', isGroup: true, name: `${unnamed} (có An)` }, { threadId: 'gSame', isGroup: true, name: 'gSame' },
+    { threadId: 'gHidden', isGroup: true, name: unnamed }, { threadId: 'gAsked', isGroup: true, name: unnamed }, { threadId: 'gOld', isGroup: true, name: unnamed },
+    { threadId: 'direct1', isGroup: false, name: 'direct1' }, { threadId: 'g-bad', isGroup: true, name: unnamed },
+  ]
+  const selected = [{ threadId: 'gNamed', isGroup: true, name: 'gNamed', lastAt: 5 }, { threadId: 'gSel', isGroup: true, name: '', lastAt: 9 }]
+  const asked = { gAsked: now - 3600000, gOld: now - 25 * 3600000 }
+  const ids = core.pickNameIds(directory, selected, new Set(['gHidden']), asked, now)
+  assert.deepEqual([...ids].sort(), ['gOld', 'gSame', 'gSel', 'gTemp'], 'gNamed có tên thật ở danh bạ nên bỏ, gAsked vừa hỏi, gHidden ẩn, gOld hỏi quá 24 giờ thì hỏi lại')
+  assert.equal(ids[0], 'gSel', 'chat mới có tin nhất trước')
+  const many = Array.from({ length: 30 }, (_, i) => ({ threadId: `g${i}`, isGroup: true, name: unnamed }))
+  assert.equal(core.pickNameIds(many, [], new Set(), {}, now).length, 20)
+  assert.equal(core.pickNameIds(many, [], new Set(), {}, now, unnamed, Infinity).length, 30)
+  const pruned = core.pruneAsked({ a: now - 25 * 3600000, b: now - 1000, c: now - 2000, d: now - 3000 }, now, 2)
+  assert.deepEqual(Object.keys(pruned).sort(), ['b', 'c'])
+})
+
+test('lý do hỏi tên nhóm chỉ là hằng số hoặc loi-zalo-<số>', () => {
+  for (const ok of ['da-gui', 'khong-co-khoa', 'loi-zalo--1', 'loi-zalo-114', 'san-sang']) assert.equal(core.nameReason(ok), ok)
+  for (const bad of ['loi-zalo-abc', 'tên nhóm Bí Mật', '', undefined, 'loi-zalo-1234567890123']) assert.equal(core.nameReason(bad), 'khac')
+})
+
+test('hỏi tên nhóm dùng chung nhật ký gọi với lượt thử tin cũ', () => {
+  const now = 1_000_000_000_000
+  const log = core.recordCall({ calls: [] }, now)
+  assert.ok(core.nextCallAt(log, now + 1000, 0) >= now + core.PACE.MIN_GAP_MS, 'lần gọi tên nhóm ngay sau một lệnh 510/511 phải chờ đủ khoảng cách')
+  const both = core.recordCall(log, now + core.PACE.MIN_GAP_MS)
+  assert.deepEqual(both.calls, [now, now + core.PACE.MIN_GAP_MS])
+  const hour = { calls: Array.from({ length: core.PACE.HOUR_CAP }, (_, i) => now + i * 31000) }
+  assert.ok(core.nextCallAt(hour, now + 59 * 31000, 0) >= now + 3600000, 'đủ 60 lần trong một giờ (cả hai loại gọi) thì phải chờ')
+})

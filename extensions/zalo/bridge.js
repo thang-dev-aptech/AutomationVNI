@@ -26,7 +26,7 @@
     if (!data || typeof data !== 'object') return
     hookReady = true // mọi sự kiện đúng dạng từ hook đều chứng tỏ hook đang chạy, kể cả khi hook-ready tới trước lúc cầu nối nghe
     if (data.kind === 'hook-ready') return
-    if (data.kind === 'request-result') { pending.get(data.id)?.({ ok: data.ok === true, reason: String(data.reason || '').slice(0, 40), docId, socketSeq: Number.isSafeInteger(data.socketSeq) ? data.socketSeq : 0 }); return } // kết quả lệnh: không chuyển cho phần nền như sự kiện thường
+    if (data.kind === 'request-result') { pending.get(data.id)?.({ ok: data.ok === true, reason: String(data.reason || '').slice(0, 40), docId, socketSeq: Number.isSafeInteger(data.socketSeq) ? data.socketSeq : 0, count: Number.isSafeInteger(data.count) && data.count >= 0 ? Math.min(data.count, 20) : 0 }); return } // kết quả lệnh: không chuyển cho phần nền như sự kiện thường
     if (['messages', 'groups', 'hidden'].includes(data.kind) && !uid) { waiting = [...waiting, data].slice(-MAX_WAITING); return }
     if (data.kind === 'account' && typeof data.uid === 'string' && data.uid) {
       if (uid && uid !== data.uid) waiting = []
@@ -46,6 +46,14 @@
       pending.set(id, result => { clearTimeout(timer); pending.delete(id); reply(result) })
       document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'request-old', id, cmd: message.cmd, lastId: message.lastId ?? null, ...(Number.isSafeInteger(message.expectSocketSeq) ? { expectSocketSeq: message.expectSocketSeq } : {}) }) }))
       return true // trả lời bất đồng bộ
+    }
+    if (message?.type === 'request-group-names') {
+      const id = `${Date.now()}_${++commandCount}`
+      const timer = setTimeout(() => { pending.delete(id); reply({ ok: false, reason: 'khong-co-hook' }) }, message.dryRun === true ? 5000 : 20000) // gọi mạng chờ tối đa 20 giây
+      pending.set(id, result => { clearTimeout(timer); pending.delete(id); reply(result) })
+      const ids = Array.isArray(message.ids) ? message.ids.slice(0, 21) : []
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'request-group-names', id, ids, dryRun: message.dryRun === true }) }))
+      return true
     }
   })
   document.dispatchEvent(new Event('crm-zalo-bridge-ready'))

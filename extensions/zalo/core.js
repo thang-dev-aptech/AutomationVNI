@@ -204,7 +204,95 @@
     }
     return 0
   }
-  const api = { probeReason, errorCodeOf, encodeOldRequest, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
+  // ── Hỏi tên nhóm (getmg-v2, giống getGroupInfo của zca-js) ─────────────────────
+  const NAME_BATCH = 20
+  const ASKED_TTL_MS = 24 * HOUR_MS
+  const MAX_ASKED = 2000
+  const validGroupId = id => typeof id === 'string' && id.length >= 1 && id.length <= 200 && /^[A-Za-z0-9]+$/.test(id)
+  // Chỉ nhận địa chỉ Zalo: https và zalo.me hoặc *.zalo.me. Dòng dưới được test Chromium thay bằng loopback (chỉ test, trên bản chép).
+  const groupHostOk = url => url.protocol === 'https:' && (url.hostname === 'zalo.me' || url.hostname.endsWith('.zalo.me'))
+  /** Địa chỉ gốc (origin) của dịch vụ nhóm, hoặc '' nếu không hợp lệ. Đường dẫn cố định do tiện ích tự thêm. */
+  const groupBase = map => {
+    try {
+      const url = new URL(String(map?.group?.[0]))
+      return groupHostOk(url) && !url.username && !url.password ? url.origin : ''
+    } catch { return '' }
+  }
+  /** zpw_ver và zpw_type mà chính trang đang dùng: lấy ở địa chỉ gần nhất có đủ cả hai. Không đoán. */
+  const pickVersion = urls => {
+    for (const raw of [...list(urls)].reverse()) {
+      try {
+        const url = new URL(String(raw))
+        const [ver, type] = [url.searchParams.get('zpw_ver'), url.searchParams.get('zpw_type')]
+        if (groupHostOk(url) && /^\d{1,6}$/.test(ver || '') && /^\d{1,6}$/.test(type || '')) return { ver, type }
+      } catch { /* bỏ qua */ }
+    }
+    return null
+  }
+  const keyBytes = keyText => {
+    if (typeof keyText !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(keyText)) return null
+    try { const bytes = fromBase64(keyText); return [16, 24, 32].includes(bytes.length) ? bytes : null } catch { return null }
+  }
+  const zeroIv = () => new Uint8Array(16)
+  const toBase64 = bytes => btoa(String.fromCharCode(...bytes))
+  /** AES-CBC, IV 16 byte 0, PKCS7, khoá là base64 của zpw_enk: giống encodeAES của zca-js. Trả về base64 của bản mã. */
+  const aesEncode = async (keyText, text) => {
+    const bytes = keyBytes(keyText)
+    if (!bytes) throw new Error('bad-key')
+    const key = await crypto.subtle.importKey('raw', bytes, 'AES-CBC', false, ['encrypt'])
+    return toBase64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv: zeroIv() }, key, new TextEncoder().encode(text))))
+  }
+  const aesDecode = async (keyText, data) => {
+    const bytes = keyBytes(keyText)
+    if (!bytes) throw new Error('bad-key')
+    const key = await crypto.subtle.importKey('raw', bytes, 'AES-CBC', false, ['decrypt'])
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: zeroIv() }, key, fromBase64(decodeURIComponent(String(data)))))
+  }
+  /** Nội dung form: params=<mã hoá { gridVerMap: JSON({ [id]: 0 }) }>. Chỉ nhận mã nhóm hợp lệ, tối đa NAME_BATCH. */
+  const groupNamesBody = async (keyText, ids) => {
+    if (!Array.isArray(ids) || !ids.length || ids.length > NAME_BATCH || !ids.every(validGroupId)) throw new Error('bad-ids')
+    const grid = Object.fromEntries(ids.map(id => [id, 0]))
+    return new URLSearchParams({ params: await aesEncode(keyText, JSON.stringify({ gridVerMap: JSON.stringify(grid) })) }).toString()
+  }
+  /** Giải mã phản hồi getmg-v2. Trả về { errorCode } hoặc { payload } (đối tượng đã giải mã). Ném lỗi nếu không giải mã được. */
+  const readGroupNames = async (keyText, response) => {
+    const outer = errorCodeOf(response)
+    if (outer) return { errorCode: outer }
+    if (typeof response?.data !== 'string') return { bad: true }
+    const payload = parseBig(await aesDecode(keyText, response.data))
+    const inner = errorCodeOf(payload)
+    return inner ? { errorCode: inner } : { payload }
+  }
+  /** Chỉ giữ tên của đúng các nhóm đã hỏi, để trang không nhận về nhóm lạ. */
+  const namesFor = (payload, ids) => {
+    const wanted = new Set(ids)
+    const found = layersOf(payload).map(layer => layer.gridInfoMap).find(map => map && typeof map === 'object')
+    return { data: { gridInfoMap: Object.fromEntries(Object.entries(found || {}).filter(([id]) => wanted.has(id))) } }
+  }
+  // Lý do chỉ là hằng số hoặc loi-zalo-<số nguyên>: chuỗi lạ từ trang thành 'khac'.
+  const NAME_REASONS = new Set(['da-gui', 'san-sang', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'loi-mang', 'loi-giai-ma', 'sai-du-lieu', 'dang-chay', 'khong-co-hook', 'khac'])
+  const nameReason = value => NAME_REASONS.has(value) || /^loi-zalo--?\d{1,9}$/.test(String(value)) ? String(value) : 'khac'
+  const UNNAMED_PREFIX_DEFAULT = 'Nhóm chưa rõ tên'
+  /**
+   * Nhóm cần hỏi tên: chưa có tên thật (trống, trùng mã, hoặc tên tạm), không ẩn, chưa hỏi trong 24 giờ qua. Mới có tin nhất trước, tối đa NAME_BATCH.
+   * `directory` xếp từ cũ đến mới; `selected` có lastAt.
+   */
+  const pickNameIds = (directory, selected, hidden, asked, now, unnamed = UNNAMED_PREFIX_DEFAULT, max = NAME_BATCH) => {
+    const named = new Set()
+    const order = []
+    const seen = chat => {
+      if (!chat?.isGroup || !chat.threadId) return
+      if (chat.name && chat.name !== chat.threadId && !String(chat.name).startsWith(unnamed)) named.add(chat.threadId)
+      order.push(chat.threadId)
+    }
+    ;[...list(selected)].sort((a, b) => (Number(b?.lastAt) || 0) - (Number(a?.lastAt) || 0)).forEach(seen)
+    ;[...list(directory)].reverse().forEach(seen)
+    return [...new Set(order)].filter(id => validGroupId(id) && !named.has(id) && !hidden.has(id) && !(now - (Number(asked?.[id]) || 0) < ASKED_TTL_MS)).slice(0, max)
+  }
+  /** Bỏ mục hỏi quá 24 giờ, giữ tối đa MAX_ASKED mục mới nhất. */
+  const pruneAsked = (asked, now, max = MAX_ASKED) => Object.fromEntries(Object.entries(asked || {})
+    .filter(([id, at]) => Number.isFinite(at) && now - at < ASKED_TTL_MS).sort((a, b) => a[1] - b[1]).slice(-max))
+  const api = { NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, probeReason, errorCodeOf, encodeOldRequest, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

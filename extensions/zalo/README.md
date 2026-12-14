@@ -32,12 +32,22 @@ Từ bản 1.2.0, tiện ích có thể gửi lệnh "xin tin cũ" cho Zalo, t�
 
 Bản 1.2.4: sửa lỗi sau khi phần nền ngủ, báo cáo kỹ thuật có thể báo 0 tab Zalo và lượt thử dừng với `khong-co-tab` (cầu nối nạp trước hook nên không nhận ra hook).
 
+## Lấy tên nhóm (từ bản 1.3.0)
+
+Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ nhớ của trang, nên tiện ích ít khi thấy tên và hiện "Nhóm chưa rõ tên". Từ bản 1.3.0, khi có nhóm chưa tên, tiện ích nhờ chính trang Zalo hỏi tên giống `getGroupInfo` của zca-js: một lần POST `getmg-v2` tới dịch vụ nhóm của Zalo (chỉ chấp nhận https và `zalo.me` hoặc `*.zalo.me`), tối đa 20 nhóm mỗi lần, dùng cookie của trang. Đây là thêm một loại lời gọi Zalo: dùng chung nhật ký với 510/511 nên cùng giới hạn (cách nhau ít nhất 30 giây, 60 mỗi giờ, 200 mỗi ngày), mỗi lúc chỉ một lần gọi, không chạy khi đang thử xin tin cũ. Mã nhóm ẩn không bao giờ được gửi. Mỗi nhóm hỏi một lần rồi nghỉ 24 giờ.
+
+- Khoá phiên (`zpw_enk`) chỉ nằm trong trang; phần nền chỉ gửi mã nhóm sang trang và nhận về tên cùng kết quả `{ok, reason, count}`.
+- `zpw_ver` và `zpw_type` lấy từ địa chỉ trang tự gọi (Performance API, chỉ đọc); chưa thấy thì không đoán, chờ lượt sau (`khong-ro-phien-ban`).
+- Lỗi nào khác (mạng, Zalo báo lỗi, giải mã, dữ liệu sai) thì dừng hẳn và không tự gọi nữa, popup ghi lý do. Bấm "Thử lấy tên nhóm" để chạy lại; nút này cũng cho phép hỏi lại các nhóm đã hỏi.
+- Phần nền bị Chrome tạm dừng giữa lúc gửi: không rõ kết quả, không gửi lại; nhóm đó nghỉ 24 giờ.
+- Báo cáo kỹ thuật có `tenNhom` (chỉ số đếm: trạng thái, lý do, số nhóm chưa tên, số lần hỏi, số tên nhận được).
+
 ## Chưa hỗ trợ
 
 - Chat mã hóa đầu cuối mà trang không giải mã được.
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
 - Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Bản 1.2.0 mới chỉ thử xin tin cũ, chưa đưa tin cũ đó về CRM theo kế hoạch riêng (xem mục dưới).
-- Chat cá nhân chỉ có tên khi người kia nhắn; nhóm chỉ có tên sau khi Zalo tải thông tin nhóm.
+- Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
 - Gửi tin vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
 

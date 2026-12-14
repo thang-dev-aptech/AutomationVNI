@@ -33,6 +33,18 @@ const stopText = reason => {
   return `${loi ? `Zalo báo lỗi ${loi[1]}` : STOP_REASONS[code] || 'Lỗi khác'} (${code})`
 }
 const probeText = probe => probe?.status === 'running' ? 'Đang thử…' : probe?.status === 'done' ? 'Xong' : probe?.status === 'paused' ? `Đã dừng: ${stopText(probe.reason)}` : ''
+// Hỏi tên nhóm: lý do chờ hoặc dừng, kèm mã gốc trong ngoặc.
+const NAME_REASONS = {
+  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ nhóm của Zalo',
+  'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo',
+  'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng', 'dang-chay': 'Trang đang bận', 'khong-co-hook': 'Tiện ích chưa gắn được vào trang Zalo (hãy tải lại tab Zalo)',
+}
+const nameText = names => {
+  const code = String(names?.reason || '')
+  const loi = /^loi-zalo-(-?\d+)$/.exec(code)
+  const why = `${loi ? `Zalo báo lỗi ${loi[1]}` : NAME_REASONS[code] || 'Lỗi khác'} (${code})`
+  return names?.status === 'running' ? 'Tên nhóm: đang lấy…' : names?.status === 'paused' ? `Tên nhóm: đã dừng: ${why}` : names?.status === 'waiting' ? `Tên nhóm: chưa lấy được, sẽ thử lại: ${why}` : ''
+}
 const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
 const send = message => chrome.runtime.sendMessage(message)
 const notice = text => { $('notice').textContent = text }
@@ -95,6 +107,8 @@ const render = next => {
   $('history-probe-button').hidden = !next.connected
   $('history-probe-button').disabled = next.probe?.status === 'running'
   setText('probe-status', probeText(next.probe))
+  $('group-names-button').hidden = !next.connected
+  setText('group-names-status', nameText(next.groupNames))
   if (next.connected) renderChats()
 }
 const refresh = async () => { try { render(await send({ type: 'get-state' })) } catch { notice('Không đọc được trạng thái tiện ích.') } }
@@ -147,6 +161,13 @@ $('history-probe-button').addEventListener('click', async () => {
   $('history-probe-button').disabled = true // chặn bấm đúp; phần nền cũng tự từ chối lượt thứ hai
   const result = await send({ type: 'history-probe' }).catch(() => null)
   notice(result?.ok ? 'Đã bắt đầu thử. Mất khoảng 2 phút: giữ tab Zalo mở, xong thì chép báo cáo kỹ thuật.' : (PROBE_REASONS[result?.reason] || explain()))
+  await refresh()
+})
+$('group-names-button').addEventListener('click', async () => {
+  $('group-names-button').disabled = true // chặn bấm đúp
+  const result = await send({ type: 'group-names-retry' }).catch(() => null)
+  notice(result?.ok ? 'Sẽ lấy tên nhóm theo đúng giới hạn tốc độ gọi Zalo (cách nhau ít nhất 30 giây).' : result?.reason === 'dang-chay' ? 'Đang lấy tên nhóm, hãy đợi.' : explain())
+  $('group-names-button').disabled = false
   await refresh()
 })
 $('report-button').addEventListener('click', async () => {

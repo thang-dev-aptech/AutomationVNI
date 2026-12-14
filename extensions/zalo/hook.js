@@ -1,4 +1,4 @@
-// Chạy trong trang Zalo Web. Chỉ nghe, trừ một việc: khi phần nền yêu cầu thì gửi lệnh xin tin cũ (cmd 510/511). Không gửi tin, không gọi API, không sửa dữ liệu trang nhận được.
+// Chạy trong trang Zalo Web. Chỉ nghe, trừ hai việc khi phần nền yêu cầu: gửi lệnh xin tin cũ (cmd 510/511) và hỏi tên nhóm (một lần POST getmg-v2, như getGroupInfo của zca-js). Không gửi tin, không sửa dữ liệu trang nhận được.
 (() => {
   'use strict'
   try {
@@ -7,6 +7,9 @@
     if (!core || globalThis.__crmZaloReadHook) return
     Object.defineProperty(globalThis, '__crmZaloReadHook', { value: true })
     const stringify = JSON.stringify
+    // Bản gốc, lưu trước khi trang kịp bọc: hỏi tên nhóm dùng fetch gốc và không đi qua lớp đọc JSON.parse bên dưới.
+    const nativeFetch = globalThis.fetch
+    const nativeParse = JSON.parse
     const quiet = fn => { try { fn() } catch { /* không được làm hỏng trang */ } }
     const emit = event => quiet(() => document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: stringify(event) })))
     const emitMessages = (messages, source, command) => { if (messages.length) emit({ kind: 'messages', source, messages, ...(command ? { command } : {}) }) }
@@ -33,7 +36,13 @@
     announce()
     // Chỉ báo true/false: nội dung khoá phiên không bao giờ rời khỏi trang.
     let sessionKeySeen = false
+    // Khoá và địa chỉ dịch vụ nhóm lấy từ thông tin đăng nhập; chỉ nằm trong bộ nhớ trang, không bao giờ được phát ra.
+    let groupKey = ''
+    let groupMap = null
     const readObject = value => {
+      for (const layer of [value, value?.data, value?.data?.data]) {
+        if (layer && typeof layer === 'object' && typeof layer.zpw_enk === 'string') { groupKey = layer.zpw_enk; groupMap = layer.zpw_service_map_v3 || layer.zpw_service_map || null }
+      }
       if (!sessionKeySeen && [value, value?.data, value?.data?.data].some(v => v && typeof v === 'object' && typeof v.zpw_enk === 'string')) { sessionKeySeen = true; emit({ kind: 'session-key-seen', value: true }) }
       const found = core.readShape(value, ownUid())
       const before = stringify(account())
@@ -86,12 +95,48 @@
       if (core.toBytes(value) || value instanceof Blob) enqueue(value, worker, 'socket')
       else if (value && typeof value === 'object') emitMessages(readObject(value), 'page')
     })
+    // Hỏi tên nhóm: một lần POST tới dịch vụ nhóm của Zalo (địa chỉ đã kiểm tra), giải mã rồi đưa tên qua đường đọc dữ liệu thường. Chỉ trả { ok, reason, count }.
+    let askingNames = false
+    const versionOf = () => core.pickVersion(performance.getEntriesByType('resource').map(entry => entry.name))
+    const askGroupNames = async (ids, dryRun) => {
+      if (!core.keyBytes(groupKey)) return { reason: 'khong-co-khoa' }
+      const base = core.groupBase(groupMap)
+      if (!base) return { reason: 'khong-co-dia-chi' }
+      const version = versionOf()
+      if (!version) return { reason: 'khong-ro-phien-ban' }
+      if (!Array.isArray(ids) || !ids.length || ids.length > core.NAME_BATCH || !ids.every(core.validGroupId)) return { reason: 'sai-du-lieu' }
+      if (dryRun) return { reason: 'san-sang' }
+      if (askingNames) return { reason: 'dang-chay' }
+      askingNames = true
+      try {
+        const body = await core.groupNamesBody(groupKey, ids)
+        let response
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 15000)
+        try {
+          const reply = await nativeFetch.call(globalThis, `${base}/api/group/getmg-v2?zpw_ver=${version.ver}&zpw_type=${version.type}`, { method: 'POST', body, credentials: 'include', signal: controller.signal })
+          if (!reply.ok) return { reason: 'loi-mang' }
+          response = nativeParse(await reply.text())
+        } catch { return { reason: 'loi-mang' } } finally { clearTimeout(timer) }
+        let decoded
+        try { decoded = await core.readGroupNames(groupKey, response) } catch { return { reason: 'loi-giai-ma' } }
+        if (decoded.errorCode) return { reason: `loi-zalo-${decoded.errorCode}` }
+        if (!decoded.payload) return { reason: 'sai-du-lieu' }
+        const found = core.namesFor(decoded.payload, ids)
+        readObject(found) // tên đi theo sự kiện 'groups' như mọi nguồn khác
+        return { reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length }
+      } catch { return { reason: 'loi-giai-ma' } } finally { askingNames = false }
+    }
     // Lệnh xin tin cũ từ phần nền (qua cầu nối). Gửi trên đúng socket đã nhận khoá phiên; tự chặn (cố định 30000 ms) nếu hai lần gửi trên cùng một socket cách nhau dưới 30 giây.
     const lastSentAt = new WeakMap() // theo từng socket
     let reqCount = 0
     document.addEventListener('crm-zalo-command', event => quiet(() => {
       let command
       try { command = JSON.parse(String(event.detail || '')) } catch { return }
+      if (command && command.kind === 'request-group-names' && typeof command.id === 'string' && command.id.length <= 100) {
+        askGroupNames(command.ids, command.dryRun === true).then(answer => emit({ kind: 'request-result', id: command.id, ok: answer.reason === 'da-gui' || answer.reason === 'san-sang', reason: answer.reason, count: answer.count || 0 }))
+        return
+      }
       if (!command || command.kind !== 'request-old' || typeof command.id !== 'string' || command.id.length > 100) return
       const result = reason => emit({ kind: 'request-result', id: command.id, ok: reason === 'da-gui', reason, socketSeq: socketSeq.get(keySocket) || 0 })
       try {
