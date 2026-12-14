@@ -9,6 +9,7 @@ Ngày 2026-12-14. Nhánh `codex/zalo-extension`, nền là commit 3e5d232 (tiệ
   - sổ lời gọi và trạng thái dừng an toàn nằm ở CRM;
   - trần cứng;
   - chấp nhận thay đổi lớn.
+- **Chấp nhận khoảng hở "một tab"** (2026-12-14, sau review r7): Zalo do người mở, không phải bot, nên việc mở tab thứ hai đúng trong khoảng hở gần như không xảy ra. Xem "Rủi ro đã biết".
 - **"Đổi sang hỏi từng nhóm"**, chọn sau review r3:
   - lấy lịch sử nhóm bằng API HTTP mà Zalo Web dùng cho từng nhóm, tức `getrecentv2`/`getoldv2` của dịch vụ `group_cloud_message`, như `getCloudMessage` của zca-js (bản ngày 2026-11-27, được nhúng);
   - mỗi lần hỏi đúng một nhóm, tối đa 50 tin;
@@ -678,7 +679,7 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 - **Ý nghĩa của `-69` ở API cloud.** zca-js ghi `-69` là "hết tin để tải". Kế hoạch vẫn coi mọi mã khác 0 là lỗi để dừng an toàn, và chỉ gọi lần 2 khi `hasMore === 1`.
 - **Chat cá nhân không có thêm lịch sử** ngoài phần 510 đã lấy ở 1.3.0.
 - **Máy 1.3.0 không dùng sổ lời gọi.** CRM không cấp giấy phép cho tới khi mọi thiết bị của kênh đã bàn giao, và đã qua `LegacyQuietUntil` (tối đa khoảng 25 giờ sau lần bàn giao 1.3 cuối, một lần duy nhất). Máy không còn dùng thì admin thu hồi trong CRM. README ghi: trước khi thu hồi một máy 1.3, đóng tab Zalo hoặc cập nhật tiện ích trên máy đó, vì CRM không dừng được runner 1.3 đang chạy ở máy đã bị thu hồi.
-- **Giới hạn còn lại của "một tab" (cần chủ dự án xác nhận).**
+- **Giới hạn còn lại của "một tab" (chủ dự án đã chấp nhận ngày 2026-12-14).**
   - Có hai lớp kiểm: `tabs.query` lần cuối ở phần nền (C3.4.3), và `BroadcastChannel` trong hook ngay trước `fetch`.
   - Khoảng hở: từ lần `tabs.query` cuối tới `fetch`. Trong khoảng này, một tab thứ hai mới mở chỉ bị phát hiện nếu `hello` của nó đã được hook tab đầu xử lý. Không có bảo đảm thời gian cho việc đó.
   - Cận trên của khoảng hở là hạn phát còn lại của giấy phép: tối đa 9 giây tính từ `prepare` (B2), với điều kiện đồng hồ đã nêu. Thường chỉ là thời gian giao một tin nhắn giữa phần nền và trang.
@@ -718,7 +719,7 @@ Giữ `callLog` cục bộ; điều kiện C3.1 vẫn kiểm `C.nextCallAt(callL
 | r5 | #2 | `activeHalt` gắn `link`; popup gửi `link` + `haltSeq`; `halt/clear` đòi đang dừng; "Tiếp tục" thường không gọi CRM (C1, C8, AC4). |
 | r5 | #3 | Tách Q1 (phát), Q2 (thuộc lượt), Q3 (ghi tin). Q1 dùng `calls` trước khi tăng; Q2 chốt outcome kể cả khi nhóm vừa bị ẩn (C3, AC2b). |
 | r5 | #4 | Bảng C4b duy nhất cho 401, ngắt kênh, kết quả `fire`, thức dậy. `activeRun` và `pendingReports` được giữ qua `disconnect()`. Bỏ `orphaned` (C1, C4b, AC5). |
-| r5 | #5 | Hook kiểm nhiều tab đồng bộ trước `fetch` bằng `BroadcastChannel`; giới hạn mili giây còn lại ghi rõ để chủ dự án xác nhận (I4, B1, AC6, Rủi ro). |
+| r5 | #5 | Hook kiểm nhiều tab đồng bộ trước `fetch` bằng `BroadcastChannel`; khoảng hở còn lại ghi rõ, chủ dự án đã chấp nhận (I4, B1, AC6, Rủi ro). |
 | r5 | #6 | Hook gắn `ownerUid` cho `hidden`; `account` phát trước `hidden`; phần nền chỉ áp cho đúng UID (B1, B3, AC6). |
 | r5 | #7 | Mỗi lựa chọn có `crmThreadId` và `groupId` chuẩn; tin ghi theo `crmThreadId`; trùng mã → `trung-ma` (C2, C5, AC6). |
 | r5 | #8 | Giữ tin thu hồi trước khi tạo `due`, xét trên toàn queue; dòng bị giữ không vào `finishRows` (C6a, AC7). |
