@@ -112,11 +112,15 @@
   // Trang bọc dữ liệu 0 tới 2 lớp: { error_code, data: { error_code, data } }.
   const layersOf = root => [root, root?.data, root?.data?.data].filter(v => v && typeof v === 'object')
   /** Nhận dạng một đối tượng trang vừa đọc, chỉ theo tên trường. Chỉ chép đúng ID và tên, không chép trường khác. */
-  const readShape = (root, ownUid = '') => {
+  const readShape = (root, fallbackUid = '') => {
     const found = {}
-    for (const data of layersOf(root)) {
+    const layers = layersOf(root)
+    // UID chuẩn hoá tin: chính object có thông tin đăng nhập thì dùng UID đó, nếu không thì UID đang biết trước khi áp object (fallbackUid).
+    for (const data of layers) if (!found.loginUid && typeof data.zpw_enk === 'string' && idText(data.uid)) found.loginUid = idText(data.uid).slice(0, 200)
+    const uid = found.loginUid || fallbackUid || ''
+    found.uid = uid
+    for (const data of layers) {
       // Thông tin đăng nhập cũng chứa khoá phiên (zpw_enk): chỉ dùng để nhận ra đối tượng, không bao giờ chép.
-      if (!found.loginUid && typeof data.zpw_enk === 'string' && idText(data.uid)) found.loginUid = idText(data.uid).slice(0, 200)
       const me = data.profile
       if (!found.profile && me && typeof me === 'object' && idText(me.userId)) found.profile = { uid: idText(me.userId).slice(0, 200), name: clip(me.displayName || me.zaloName, 200).trim() }
       if (!found.groups && data.gridInfoMap && typeof data.gridInfoMap === 'object') {
@@ -124,7 +128,7 @@
       }
       // Danh sách chat ẩn đi kèm mã PIN: chỉ lấy ID để loại các chat đó.
       if (!found.hidden && Array.isArray(data.threads) && 'pin' in data) found.hidden = data.threads.map(t => idText(t?.thread_id)).filter(Boolean)
-      if (!found.messages?.length) found.messages = eventsFromPayload(data, ownUid)
+      if (!found.messages?.length) found.messages = eventsFromPayload(data, uid)
     }
     return found
   }
@@ -184,19 +188,6 @@
     return at
   }
   const recordCall = (log, now) => ({ calls: [...list(log?.calls).filter(n => Number.isFinite(n) && n >= now - 48 * HOUR_MS), now] })
-  /** Gói xin tin cũ đúng định dạng sendWs của zca-js: version 1, cmd (little-endian), subCmd 1, rồi JSON. Chỉ cmd 510 (chat cá nhân) và 511 (nhóm). */
-  const encodeOldRequest = (cmd, lastId, reqId) => {
-    if (cmd !== 510 && cmd !== 511) return null
-    if (lastId !== null && !(typeof lastId === 'string' && /^\d{1,30}$/.test(lastId))) return null
-    const json = new TextEncoder().encode(JSON.stringify({ first: true, lastId, preIds: [], req_id: String(reqId) }))
-    const out = new Uint8Array(4 + json.length)
-    out.set([1, cmd & 255, cmd >> 8, 1])
-    out.set(json, 4)
-    return out
-  }
-  // Chỉ những hằng số này được lưu hoặc vào báo cáo: mọi chuỗi khác từ trang đều thành 'khac'.
-  const PROBE_REASONS = new Set(['da-gui', 'khong-co-socket', 'qua-som', 'sai-lenh', 'khong-co-hook', 'khac-trang', 'khac-socket'])
-  const probeReason = value => PROBE_REASONS.has(value) ? value : 'khac'
   /** Mã lỗi khác 0 của Zalo (chỉ là số nguyên), tìm ở tầng ngoài và trong `data` của từng nguồn; không có thì 0. */
   const errorCodeOf = (...sources) => {
     for (const source of sources) for (const value of [source?.error_code, source?.data?.error_code]) {
@@ -272,7 +263,7 @@
   }
   // Lý do chỉ là hằng số hoặc loi-zalo-<số nguyên>: chuỗi lạ từ trang thành 'khac'.
   const NAME_REASONS = new Set(['da-gui', 'san-sang', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'loi-mang', 'loi-giai-ma', 'sai-du-lieu', 'dang-chay', 'khong-co-hook', 'khong-ro-ket-qua', 'khac'])
-  const nameReason = value => NAME_REASONS.has(value) || /^loi-zalo--?\d{1,9}$/.test(String(value)) ? String(value) : 'khac'
+  const nameReason = value => NAME_REASONS.has(value) || PRE_SEND.has(value) || AFTER_SEND.has(value) || /^loi-zalo--?\d{1,9}$/.test(String(value)) ? String(value) : 'khac'
   const UNNAMED_PREFIX_DEFAULT = 'Nhóm chưa rõ tên'
   /**
    * Nhóm cần hỏi tên: chưa có tên thật (trống, trùng mã, hoặc tên tạm), không ẩn, chưa hỏi trong 24 giờ qua. Mới có tin nhất trước, tối đa NAME_BATCH.
@@ -293,7 +284,410 @@
   /** Bỏ mục hỏi quá 24 giờ, giữ tối đa MAX_ASKED mục mới nhất. */
   const pruneAsked = (asked, now, max = MAX_ASKED) => Object.fromEntries(Object.entries(asked || {})
     .filter(([id, at]) => Number.isFinite(at) && now - at < ASKED_TTL_MS).sort((a, b) => a[1] - b[1]).slice(-max))
-  const api = { NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, probeReason, errorCodeOf, encodeOldRequest, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
+  // ── Lịch sử theo nhóm (getrecentv2 / getoldv2 của group_cloud_message, như getCloudMessage của zca-js) ──
+  const HISTORY_CAP = 100
+  const HISTORY_PAGE = 50
+  const HISTORY_MAX_CALLS = 2
+  const QUEUE_ROOM = 1950 // dòng queue tối đa lúc mở lượt: trang 50 tin vừa vặn ngưỡng 2.000
+  const QUEUE_HISTORY_MAX = 2000
+  const TTL_MIN = 1000, TTL_MAX = 10000
+  const MIN_TS = Date.UTC(2010, 0, 1)
+  /** Mã nhóm chuẩn: chuỗi chữ số 1-30 ký tự; dạng g<chữ số> bỏ đúng một chữ g. Sai dạng thì ''. */
+  const canonicalGroupId = value => {
+    if (typeof value !== 'string') return ''
+    const match = /^g?(\d{1,30})$/.exec(value)
+    return match ? match[1] : ''
+  }
+  /** Nhóm bị ẩn nếu tập ẩn chứa mã chuẩn hoặc g + mã chuẩn (mã `value` có thể ở dạng nào cũng được). */
+  const isHiddenGroup = (hidden, value) => {
+    const id = canonicalGroupId(value)
+    return !!id && !!hidden && (hidden.has(id) || hidden.has(`g${id}`))
+  }
+  /** Địa chỉ gốc của dịch vụ group_cloud_message, cùng quy tắc với groupBase. */
+  const cloudBase = map => {
+    try {
+      const url = new URL(String(map?.group_cloud_message?.[0]))
+      return groupHostOk(url) && !url.username && !url.password ? url.origin : ''
+    } catch { return '' }
+  }
+  /**
+   * Đọc một trường chuỗi số ở dạng GỐC trong văn bản JSON (không qua JSON.parse, nên số 17 chữ số không bị làm tròn).
+   * `path` là tên khoá hoặc mảng tên khoá. Chỉ trả giá trị khi nó là chuỗi JSON khớp ^\d{1,30}$; số, chuỗi khác, khoá trùng hoặc JSON hỏng đều là null.
+   */
+  const scanJson = text => {
+    const src = String(text)
+    let i = 0
+    const space = () => { while (i < src.length && ' \t\n\r'.includes(src[i])) i++ }
+    const stringToken = () => {
+      const start = i++
+      while (i < src.length && src[i] !== '"') { if (src[i] === '\\') i++; i++ }
+      if (i >= src.length) throw new Error('json')
+      i++
+      return nativeParse(src.slice(start, i))
+    }
+    const value = depth => {
+      if (depth > 64) throw new Error('json')
+      space()
+      const ch = src[i]
+      if (ch === '"') return { t: 'str', v: stringToken() }
+      if (ch === '{') {
+        i++; const entries = []; space()
+        if (src[i] === '}') { i++; return { t: 'obj', e: entries } }
+        for (;;) {
+          space(); if (src[i] !== '"') throw new Error('json')
+          const key = stringToken(); space()
+          if (src[i++] !== ':') throw new Error('json')
+          entries.push([key, value(depth + 1)]); space()
+          if (src[i] === ',') { i++; continue }
+          if (src[i++] === '}') return { t: 'obj', e: entries }
+          throw new Error('json')
+        }
+      }
+      if (ch === '[') {
+        i++; space()
+        if (src[i] === ']') { i++; return { t: 'arr' } }
+        for (;;) {
+          value(depth + 1); space()
+          if (src[i] === ',') { i++; continue }
+          if (src[i++] === ']') return { t: 'arr' }
+          throw new Error('json')
+        }
+      }
+      const literal = /^(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(src.slice(i, i + 400))
+      if (!literal) throw new Error('json')
+      i += literal[0].length
+      return { t: 'lit' }
+    }
+    const root = value(0)
+    space()
+    if (i !== src.length) throw new Error('json')
+    return root
+  }
+  const rawStringField = (text, path) => {
+    try {
+      let node = scanJson(text)
+      for (const key of Array.isArray(path) ? path : [path]) {
+        if (node.t !== 'obj') return null
+        const hits = node.e.filter(([name]) => name === key)
+        if (hits.length !== 1) return null
+        node = hits[0][1]
+      }
+      return node.t === 'str' && /^\d{1,30}$/.test(node.v) ? node.v : null
+    } catch { return null }
+  }
+  const recordOk = (rec, now) => {
+    if (!rec || typeof rec !== 'object') return false
+    if (typeof rec.msgId !== 'string' || !/^\d{1,30}$/.test(rec.msgId)) return false
+    const ts = rec.ts
+    const n = typeof ts === 'number' ? (Number.isSafeInteger(ts) ? ts : NaN) : typeof ts === 'string' && /^\d{1,16}$/.test(ts) ? Number(ts) : NaN
+    if (!(n >= MIN_TS && n <= now + DAY_MS)) return false
+    return typeof rec.uidFrom === 'string' && typeof rec.msgType === 'string'
+  }
+  const flag = v => v === 1 || v === true ? 1 : 0
+  const intCode = v => typeof v === 'number' && Number.isSafeInteger(v) ? v : null
+  /**
+   * Tham số của getrecentv2/getoldv2 (theo getCloudMessage của zca-js). `imei` chỉ nằm trong bộ nhớ trang.
+   */
+  const cloudParams = ({ groupId, cursor, imei }) => ({ groupId, globalMsgId: cursor ?? '0', count: HISTORY_PAGE, msgIds: [], imei, src: cursor ? 3 : 1 })
+  const cloudUrl = (base, isOld, version, encrypted) => {
+    const url = new URL(`${base}/api/cm/${isOld === 1 ? 'getoldv2' : 'getrecentv2'}`)
+    url.searchParams.set('zpw_ver', version.ver)
+    url.searchParams.set('zpw_type', version.type)
+    url.searchParams.set('params', encrypted)
+    url.searchParams.set('nretry', '0')
+    return url.href
+  }
+  /**
+   * Đọc phản hồi cloud, ba lớp (L1 văn bản HTTP, L2 sau AES, L3 nội dung). Mỗi lớp kiểm mã lỗi trước khi đọc lớp kế.
+   * Trả { reason: 'da-gui', messages, next, hasMore, isOld, isFiltered, count } hoặc { reason: 'loi-zalo', errorCode } | 'loi-giai-ma' | 'sai-du-lieu'.
+   */
+  const readCloudPage = async (keyText, responseText, groupId, uid, now = Date.now()) => {
+    let outer
+    try { outer = nativeParse(String(responseText)) } catch { return { reason: 'loi-giai-ma' } }
+    if (!outer || typeof outer !== 'object') return { reason: 'sai-du-lieu' }
+    const lerr = layer => {
+      const code = layer.error_code
+      if (code === 0) return null
+      const n = intCode(code)
+      return n === null ? { reason: 'sai-du-lieu' } : { reason: 'loi-zalo', errorCode: n }
+    }
+    let fail = lerr(outer); if (fail) return fail
+    if (typeof outer.data !== 'string') return { reason: 'sai-du-lieu' }
+    let l2text, l2
+    try { l2text = await aesDecode(keyText, outer.data); l2 = parseBig(l2text) } catch { return { reason: 'loi-giai-ma' } }
+    if (!l2 || typeof l2 !== 'object') return { reason: 'sai-du-lieu' }
+    fail = lerr(l2); if (fail) return fail
+    let l3, rawNext
+    if (typeof l2.data === 'string') {
+      try { l3 = parseBig(l2.data) } catch { return { reason: 'loi-giai-ma' } }
+      rawNext = rawStringField(l2.data, 'lastMsgId')
+    } else if (l2.data && typeof l2.data === 'object' && !Array.isArray(l2.data)) {
+      l3 = l2.data
+      rawNext = rawStringField(l2text, ['data', 'lastMsgId'])
+    } else return { reason: 'sai-du-lieu' }
+    if (!l3 || typeof l3 !== 'object' || Array.isArray(l3)) return { reason: 'sai-du-lieu' }
+    if (l3.error !== undefined && l3.error !== 0) {
+      const n = intCode(l3.error)
+      return n === null ? { reason: 'sai-du-lieu' } : { reason: 'loi-zalo', errorCode: n }
+    }
+    const records = l3.groupMsgs
+    if (!Array.isArray(records) || records.length > HISTORY_PAGE) return { reason: 'sai-du-lieu' }
+    for (const rec of records) {
+      if (!recordOk(rec, now)) return { reason: 'sai-du-lieu' }
+      if (canonicalGroupId(idText(rec.idTo)) !== groupId) return { reason: 'sai-du-lieu' }
+    }
+    const messages = eventsFromPayload({ groupMsgs: records }, uid)
+    if (messages.length !== records.length) return { reason: 'sai-du-lieu' }
+    return { reason: 'da-gui', messages, next: rawNext, hasMore: flag(l3.hasMore), isOld: flag(l3.isOld), isFiltered: flag(l3.isFiltered), count: records.length }
+  }
+
+  // ── Kiểm trước phát (hook), danh sách đóng ──────────────────────────────────
+  const PRE_SEND_REASONS = ['sai-lenh', 'het-han', 'da-dung', 'khac-tai-khoan', 'chua-biet-chat-an', 'nhieu-tab', 'chat-an', 'qua-som', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-co-imei', 'khong-ro-phien-ban', 'dang-chay', 'khac-ban-chuan-bi', 'chua-co-hook']
+  const PRE_SEND = new Set(PRE_SEND_REASONS)
+  const AFTER_SEND_REASONS = ['da-gui', 'loi-mang', 'loi-zalo', 'loi-giai-ma', 'sai-du-lieu', 'khong-ro']
+  const AFTER_SEND = new Set(AFTER_SEND_REASONS)
+  const preReason = value => PRE_SEND.has(value) ? value : 'sai-lenh'
+  const afterReason = value => AFTER_SEND.has(value) ? value : 'khong-ro'
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  const validNonce = nonce => typeof nonce === 'string' && UUID.test(nonce)
+  const validTtl = ttl => Number.isSafeInteger(ttl) && ttl >= TTL_MIN && ttl <= TTL_MAX
+  const validCursor = cursor => cursor === null || (typeof cursor === 'string' && /^\d{1,30}$/.test(cursor))
+  const OTHER_DOC_MS = 20000
+  /**
+   * Kiểm toàn bộ danh sách trước phát. Trả về lý do từ chối (một trong PRE_SEND_REASONS) hoặc null.
+   * `c`: { mode: 'prepare'|'fire', task, uid, ownUid, hidden (Set|null), hiddenOwner, ids (nhóm cần hỏi), cursor, isOld,
+   *        usedNonces (Set), nonce, preparedNonce, ttlMs, monoAge, wallAge, otherDocAge (ms, null nếu chưa thấy), sinceLastActive (ms, Infinity nếu chưa),
+   *        hasKey, hasBase, hasImei, hasVersion, busy }
+   */
+  const preSendReason = c => {
+    if (!validNonce(c.nonce)) return 'sai-lenh'
+    const ids = Array.isArray(c.ids) ? c.ids : []
+    if (c.task === 'group-history') {
+      if (ids.length !== 1 || !canonicalGroupId(ids[0]) || ids[0] !== canonicalGroupId(ids[0]) || !validCursor(c.cursor) || (c.isOld !== 0 && c.isOld !== 1)) return 'sai-lenh'
+    } else if (c.task === 'group-names') {
+      if (!ids.length || ids.length > NAME_BATCH || !ids.every(validGroupId)) return 'sai-lenh'
+    } else return 'sai-lenh'
+    if (c.mode === 'fire') {
+      if (c.nonce !== c.preparedNonce) return 'khac-ban-chuan-bi'
+      if (!validTtl(c.ttlMs)) return 'sai-lenh'
+      const limit = c.ttlMs - 1000
+      if (!(c.monoAge >= 0 && c.monoAge <= limit) || !(c.wallAge >= 0 && c.wallAge <= limit)) return 'het-han'
+    }
+    if (c.usedNonces?.has(c.nonce) && c.mode !== 'fire') return 'da-dung'
+    if (!c.uid || c.uid !== c.ownUid) return 'khac-tai-khoan'
+    if (!c.hidden || c.hiddenOwner !== c.ownUid) return 'chua-biet-chat-an'
+    if (c.otherDocAge !== null && c.otherDocAge !== undefined && c.otherDocAge <= OTHER_DOC_MS) return 'nhieu-tab'
+    if (c.task === 'group-history' ? isHiddenGroup(c.hidden, ids[0]) : ids.some(id => isHiddenGroup(c.hidden, id) || c.hidden.has(id))) return 'chat-an'
+    if (!(c.sinceLastActive >= 30000)) return 'qua-som'
+    if (!c.hasKey) return 'khong-co-khoa'
+    if (!c.hasBase) return 'khong-co-dia-chi'
+    if (c.task === 'group-history' && !c.hasImei) return 'khong-co-imei'
+    if (!c.hasVersion) return 'khong-ro-phien-ban'
+    if (c.busy) return 'dang-chay'
+    return null
+  }
+
+  // ── Bảng quyết định C3.5 (kết quả fire) và C4 (phản hồi giữ chỗ) ─────────────
+  const SOFT_PAUSE = new Set(['qua-som', 'dang-chay'])
+  /**
+   * Kết quả `fire` của hook → báo CRM và xử lý. `answer` là kết quả từ cầu nối (có thể sai dạng).
+   * { outcome: 'not-sent'|'done'|'zalo-error'|'unknown', errorCode?, halt: null|'loi-zalo-<mã>'|'khong-ro-ket-qua', pause: lý do|null, delayMs }
+   */
+  const classifyFire = answer => {
+    const unknown = { outcome: 'unknown', halt: 'khong-ro-ket-qua', pause: null, delayMs: 0 }
+    if (!answer || typeof answer !== 'object') return unknown
+    const { phase, reason } = answer
+    if (phase === 'truoc-phat' && PRE_SEND.has(reason)) return { outcome: 'not-sent', halt: null, pause: SOFT_PAUSE.has(reason) ? null : reason, delayMs: SOFT_PAUSE.has(reason) ? 60000 : 0 }
+    if (phase === 'sau-phat' && reason === 'da-gui') return { outcome: 'done', halt: null, pause: null, delayMs: 0 }
+    if (phase === 'sau-phat' && reason === 'loi-zalo') {
+      const code = intCode(answer.errorCode)
+      if (code !== null && code !== 0) return { outcome: 'zalo-error', errorCode: code, halt: `loi-zalo-${code}`, pause: null, delayMs: 0 }
+    }
+    return unknown
+  }
+  const HALT_RE = /^[a-z0-9-]{1,40}$/
+  const retryMs = value => Number.isFinite(value) && value >= 0 ? Math.min(Math.max(Math.trunc(value), 1000), 26 * HOUR_MS) : 60000
+  /**
+   * Phản hồi `POST active-calls` → việc cần làm. `ctx`: { cancelled, q1 } (q1: Q1 đạt sau lần chờ này).
+   * kind: 'proceed' | 'not-sent' (giấy phép đã cấp nhưng không dùng) | 'release' (không có giấy phép) | 'reauth'
+   */
+  const reserveDecision = (status, data, ctx = {}) => {
+    const body = data && typeof data === 'object' ? data : null
+    if (status === 200) {
+      if (body && validTtl(body.ttlMs)) return ctx.cancelled || !ctx.q1 ? { kind: 'not-sent', delayMs: 0 } : { kind: 'proceed', ttlMs: body.ttlMs }
+      return { kind: 'release', delayMs: 60000 }
+    }
+    if (status === 401) return { kind: 'reauth' }
+    if (status === 409 && body) {
+      switch (body.reason) {
+        case 'cho-ban-giao': return { kind: 'release', delayMs: 5 * 60000, waitHandoff: true }
+        case 'qua-som': case 'dang-co-luot': case 'het-han-gio': case 'het-han-ngay': return { kind: 'release', delayMs: retryMs(body.retryAfterMs) }
+        case 'khong-phai-may-chinh': return { kind: 'release', delayMs: 0, pause: 'may-khac-dang-chay' }
+        case 'dung-an-toan': return { kind: 'release', delayMs: 0, halt: { reason: typeof body.haltReason === 'string' && HALT_RE.test(body.haltReason) ? body.haltReason : 'khong-ro-ket-qua', haltSeq: Number.isSafeInteger(body.haltSeq) && body.haltSeq >= 0 ? body.haltSeq : null } }
+        default: return { kind: 'release', delayMs: 60000 }
+      }
+    }
+    return { kind: 'release', delayMs: 60000 }
+  }
+
+  // ── Chọn nhóm kế (C2) ────────────────────────────────────────────────────────
+  /**
+   * `chats`: các lựa chọn nhóm đã được CRM xác nhận ({ threadId, isGroup }). `groups`: { [groupId]: { calls, done } }, `counts`: { [groupId]: số tin }.
+   * Trả { next: { crmThreadId, groupId } | null, duplicates: [groupId], needed, finished }.
+   */
+  const pickHistoryGroup = ({ chats, hidden, groups = {}, counts = {}, cap = HISTORY_CAP, maxCalls = HISTORY_MAX_CALLS }) => {
+    const byId = new Map()
+    const dup = new Set()
+    for (const chat of list(chats)) {
+      if (!chat?.isGroup) continue
+      const groupId = canonicalGroupId(String(chat.threadId ?? ''))
+      if (!groupId) continue
+      if (byId.has(groupId)) dup.add(groupId)
+      else byId.set(groupId, String(chat.threadId))
+    }
+    const ordered = [...byId.keys()].sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+    let next = null, needed = 0, finished = 0
+    for (const groupId of ordered) {
+      const g = groups[groupId]
+      const done = !!g?.done || dup.has(groupId) || (counts[groupId] || 0) >= cap || (g?.calls || 0) >= maxCalls
+      if (done) { finished++; continue }
+      if (isHiddenGroup(hidden, groupId)) continue
+      needed++
+      next ??= { crmThreadId: byId.get(groupId), groupId }
+    }
+    return { next, duplicates: [...dup].filter(id => !groups[id]?.done), needed, finished }
+  }
+
+  // ── Nhận tin lịch sử (C5), hàm thuần dùng trong transaction IndexedDB ───────
+  /**
+   * Kế hoạch ghi một trang. `existing`: { queueKeys: Set 'messageId|type' đã có trong queue, queueLanes: Map key→lane, seenKeys: Set, historyIds: Set messageId, historyCount, calls (sau khi tăng), queueSize }.
+   * `write` sai (Q3) thì chỉ chốt tiến độ. Trả { puts, countAfter, overCap, abort, group: { done, doneReason, cursor, isOld, boTrang? }, historyIdsAdd }.
+   */
+  const planHistoryPage = ({ messages, groupId, crmThreadId, hidden, page, existing, write = true, cap = HISTORY_CAP, maxCalls = HISTORY_MAX_CALLS, maxQueue = QUEUE_HISTORY_MAX }) => {
+    const puts = []
+    const idsAdd = []
+    let count = existing.historyCount || 0
+    let overCap = 0
+    const taken = new Set()
+    const idsSeen = new Set(existing.historyIds || [])
+    if (write) {
+      for (const m of list(messages)) {
+        if (!m || canonicalGroupId(m.threadId) !== groupId || isHiddenGroup(hidden, m.threadId) || hidden?.has(m.threadId)) continue
+        const key = `${m.messageId}|${m.type}`
+        if (taken.has(key)) continue
+        taken.add(key)
+        const inQueue = existing.queueKeys?.has(key)
+        const inSeen = existing.seenKeys?.has(key)
+        const row = { ...m, threadId: crmThreadId, lane: 'history' }
+        if (m.type === 'recall') { if (!inQueue && !inSeen) puts.push(row); continue }
+        if (idsSeen.has(m.messageId)) continue
+        if (count >= cap) { overCap++; continue }
+        idsSeen.add(m.messageId); idsAdd.push(m.messageId); count++
+        if (!inQueue && !inSeen) puts.push(row)
+      }
+    }
+    const group = { done: false, doneReason: '', cursor: page.next ?? null, isOld: page.isOld === 1 ? 1 : 0 }
+    const finish = reason => { group.done = true; group.doneReason = reason }
+    if (write && (existing.queueSize || 0) + puts.length > maxQueue) {
+      finish('hang-doi-day')
+      group.boTrang = page.count || 0
+      return { puts: [], countAfter: existing.historyCount || 0, overCap: 0, abort: true, group, historyIdsAdd: [] }
+    }
+    if (count >= cap) finish('du-100')
+    else if ((existing.calls || 0) >= maxCalls) finish('het-luot')
+    else if (page.hasMore !== 1) finish('het-tin')
+    else if (page.count === 0) finish('het-tin')
+    else if (page.next === null || page.next === undefined) finish('khong-con-tro')
+    return { puts, countAfter: count, overCap, abort: false, group, historyIdsAdd: idsAdd }
+  }
+
+  // ── Tin thu hồi chờ tin gốc, ghép kết quả gửi tin (C6a), thứ tự loại khi đầy (prune) ──
+  /** Dòng thu hồi có tin gốc (cùng uid + messageId, không phải thu hồi) còn trong queue: bị giữ lại. */
+  const heldRecalls = rows => {
+    const originals = new Set(list(rows).filter(r => r.type !== 'recall').map(r => `${r.uid}|${r.messageId}`))
+    return new Set(list(rows).filter(r => r.type === 'recall' && originals.has(`${r.uid}|${r.messageId}`)))
+  }
+  /** Kết quả gửi tin phải khớp số lượng và từng cặp (messageId, type); không khớp thì cả lô là lỗi tạm. Trả Map 'messageId|type' → status hoặc null. */
+  const matchSendResults = (batch, results) => {
+    if (!Array.isArray(results) || results.length !== batch.length) return null
+    const out = new Map()
+    for (const r of results) {
+      if (!r || typeof r.messageId !== 'string' || typeof r.type !== 'string') return null
+      out.set(`${r.messageId}|${r.type}`, r.status)
+    }
+    if (out.size !== batch.length) return null
+    for (const row of batch) if (!out.has(`${row.messageId}|${row.type}`)) return null
+    return out
+  }
+  /** Dòng cần xoá khỏi queue: hết tuổi, rồi quá `max` thì dòng lịch sử cũ nhất trước, sau đó dòng thụ động cũ nhất. Đọc `lane` đúng lúc gọi. */
+  const pruneRows = (rows, cutoff, max) => {
+    const fresh = list(rows).filter(r => r.createdAt >= cutoff).sort((a, b) => a.createdAt - b.createdAt)
+    const stale = list(rows).filter(r => r.createdAt < cutoff)
+    let excess = Math.max(0, fresh.length - max)
+    const drop = [...stale]
+    for (const r of fresh.filter(r => r.lane === 'history')) { if (excess <= 0) break; drop.push(r); excess-- }
+    for (const r of fresh.filter(r => r.lane !== 'history')) { if (excess <= 0) break; drop.push(r); excess-- }
+    return drop
+  }
+
+  // ── Danh sách ẩn gắn với UID chủ (hook) và tài liệu hiện hành của tab (nền) ──
+  /**
+   * Máy trạng thái danh sách ẩn. `s`: { uid, hidden, hiddenOwner, pending }. `input`: { uid: UID sau khi áp object ('' nếu chưa biết), hidden: mảng|null }.
+   * Trả { state, resetGroups, emitHidden }.
+   */
+  const reduceHidden = (s, input) => {
+    let { uid, hidden, hiddenOwner, pending } = s
+    const nextUid = input.uid || uid
+    const changed = !!uid && !!nextUid && uid !== nextUid
+    const first = !uid && !!nextUid
+    if (changed) { hidden = null; hiddenOwner = null; pending = null }
+    uid = nextUid
+    let emitHidden = false
+    if (Array.isArray(input.hidden)) {
+      if (uid) { hidden = input.hidden; hiddenOwner = uid; pending = null; emitHidden = true } else pending = input.hidden
+    } else if (first && pending) { hidden = pending; hiddenOwner = uid; pending = null; emitHidden = true }
+    return { state: { uid, hidden, hiddenOwner, pending }, resetGroups: changed, emitHidden }
+  }
+  /** `tabDocs[tab]` chỉ tiến theo docOrigin: tài liệu cũ tới muộn không đưa lại. Trả { doc, changed }. */
+  const nextTabDoc = (current, incoming) => {
+    if (!incoming || typeof incoming.docId !== 'string' || !UUID.test(incoming.docId) || !Number.isFinite(incoming.docOrigin)) return { doc: current || null, changed: false }
+    if (!current) return { doc: { docId: incoming.docId, docOrigin: incoming.docOrigin }, changed: true }
+    if (current.docId === incoming.docId) return { doc: current, changed: false }
+    if (incoming.docOrigin > current.docOrigin) return { doc: { docId: incoming.docId, docOrigin: incoming.docOrigin }, changed: true }
+    return { doc: current, changed: false }
+  }
+
+  // ── Di trú từ 1.3 (C7) ──────────────────────────────────────────────────────
+  const OLD_PRE_PROBE = new Set(['khong-co-tab', 'khac-trang', 'qua-som', 'khong-co-socket', 'khac-socket', 'sai-lenh'])
+  const OLD_PRE_NAMES = new Set(['khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'dang-chay'])
+  const migrationReason = text => `di-tru-${String(text).replace(/[^a-z0-9-]/gi, '').toLowerCase().slice(0, 30) || 'khac'}`
+  /** Bằng chứng 1.3 trong storage → { hadLegacy, haltReason | null }. */
+  const legacyEvidence = state => {
+    const s = state || {}
+    let reason = null
+    if (s.probeRun) reason = `phase-${s.probeRun.phase || 'khac'}`
+    else if (s.probe?.status === 'paused' && !OLD_PRE_PROBE.has(s.probe.reason)) reason = s.probe.reason || 'khac'
+    else if (s.nameRun?.phase === 'sending') reason = 'dang-hoi-ten'
+    else if (s.groupNames?.status === 'paused' && !OLD_PRE_NAMES.has(s.groupNames.reason)) reason = s.groupNames.reason || 'khac'
+    const hadLegacy = !!(s.probe || s.probeRun || s.nameRun || s.groupNames || list(s.callLog?.calls).length)
+    return { hadLegacy, haltReason: reason === null ? null : migrationReason(reason) }
+  }
+
+  // ── Báo kỹ thuật `lichSu` (C9): đúng các khoá này, giá trị chỉ là số, bool hoặc chuỗi enum ──
+  const LICH_SU_KEYS = ['trangThai', 'lyDo', 'dungChung', 'soNhomCan', 'soNhomXong', 'soLuot', 'tinDaNhan', 'tinVuotMuc', 'tinBoDoDay', 'baoCaoCho', 'coImei', 'coDiaChiLichSu']
+  const HISTORY_STATUS = new Set(['idle', 'running', 'paused', 'done'])
+  const HISTORY_REASONS = new Set(['', ...PRE_SEND_REASONS, 'may-khac-dang-chay', 'nguoi-dung', 'cho-ban-giao', 'het-nhom'])
+  const num = v => Number.isSafeInteger(v) && v >= 0 ? v : 0
+  const lichSuReport = r => ({
+    trangThai: HISTORY_STATUS.has(r?.trangThai) ? r.trangThai : 'idle',
+    lyDo: HISTORY_REASONS.has(r?.lyDo) || /^(?:loi-zalo--?\d{1,9}|di-tru-[a-z0-9-]{1,30})$/.test(String(r?.lyDo)) ? String(r.lyDo) : 'khac',
+    dungChung: r?.dungChung === true, soNhomCan: num(r?.soNhomCan), soNhomXong: num(r?.soNhomXong), soLuot: num(r?.soLuot),
+    tinDaNhan: num(r?.tinDaNhan), tinVuotMuc: num(r?.tinVuotMuc), tinBoDoDay: num(r?.tinBoDoDay), baoCaoCho: num(r?.baoCaoCho),
+    coImei: r?.coImei === true, coDiaChiLichSu: r?.coDiaChiLichSu === true,
+  })
+  /** Lý do dừng lịch sử hiển thị trong popup/báo cáo: chỉ hằng số hoặc dạng loi-zalo-<số>, di-tru-<chuỗi>. */
+  const historyReason = value => HISTORY_REASONS.has(value) || /^(?:loi-zalo--?\d{1,9}|di-tru-[a-z0-9-]{1,30})$/.test(String(value)) ? String(value) : 'khac'
+  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()
