@@ -26,15 +26,25 @@ node --test extensions/zalo/test/*.test.mjs
 
 Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo giả và CRM giả trên loopback. Không đăng nhập Zalo hay CRM thật.
 
-## Thử xin tin cũ (từ bản 1.2.0)
+## Lấy lịch sử nhóm (từ bản 1.4.0)
 
-Từ bản 1.2.0, tiện ích có thể gửi lệnh "xin tin cũ" cho Zalo, tối đa 2 lời gọi mỗi phút, 60 mỗi giờ và 200 mỗi ngày (ngày tính theo giờ Việt Nam). Hiện chỉ có nút "Thử lấy tin cũ (2 lần gọi)" trong popup: gửi đúng một lệnh cho chat cá nhân (510) rồi một lệnh cho nhóm (511), cách nhau ít nhất 30 giây, và ghi kết quả vào báo cáo kỹ thuật (`thuTinCu`). Khoá phiên của Zalo không rời khỏi trang; báo cáo chỉ ghi đã thấy khoá hay chưa (`thayKhoaPhien`). Tiện ích không bao giờ gửi tin cho khách.
+Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTTP mà Zalo Web dùng (`getrecentv2`/`getoldv2` của dịch vụ `group_cloud_message`, như `getCloudMessage` của zca-js). Mỗi lần hỏi đúng một nhóm, tối đa 50 tin, và tối đa 2 lần mỗi nhóm.
 
-Bản 1.2.4: sửa lỗi sau khi phần nền ngủ, báo cáo kỹ thuật có thể báo 0 tab Zalo và lượt thử dừng với `khong-co-tab` (cầu nối nạp trước hook nên không nhận ra hook).
+- **Trần 100 tin mỗi nhóm, tính theo lần cài.** Ngắt kênh, ghép lại hay đổi CRM không đặt lại bộ đếm (nằm trong IndexedDB); chỉ gỡ cài đặt tiện ích rồi cài lại mới xoá.
+- **Chat cá nhân không lấy thêm**: Zalo không có API tương tự. Chat cá nhân giữ phần tin cũ đã có từ bản 1.3.0.
+- Tiện ích không còn tự gửi lệnh 510/511. Nút "Thử lấy tin cũ" đã bỏ.
+- Mọi lời gọi cần **giấy phép của CRM** (`POST active-calls`, dùng một lần, hạn 10 giây): CRM quyết định máy chính, khoảng cách (30 giây cùng máy, 120 giây khác máy), 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Tên nhóm cũng đi qua giấy phép này. Trang Zalo kiểm lại hạn phát ngay trước khi gọi.
+- **Dừng an toàn**: lời gọi không rõ kết quả, hoặc Zalo báo lỗi, thì CRM dừng mọi lời gọi của kênh. Popup hiện lý do; chỉ bấm "Gỡ dừng an toàn" mới chạy tiếp. "Tạm dừng"/"Tiếp tục" chỉ là lệnh cục bộ, không gỡ được dừng an toàn.
+- Không hỏi nhóm ẩn. Chỉ chạy khi **đúng một** tab Zalo đang mở: hãy chỉ mở một tab Zalo trong lúc lấy lịch sử.
+- Báo kỹ thuật có `lichSu` (chỉ số đếm và lý do, không có mã nhóm, tên hay nội dung) và hai cờ `coImei`, `coDiaChiLichSu`.
+
+**Bước triển khai.** Cập nhật mọi máy đã ghép lên 1.4.0 và tải lại mọi tab Zalo trước khi để tự chạy. CRM không cấp giấy phép cho tới khi mọi máy của kênh đã "bàn giao" (gửi một lần khi cập nhật) và đã qua thời gian chờ sau máy từng chạy 1.3 (tối đa khoảng 25 giờ). Máy không còn dùng thì admin thu hồi trong CRM; trước khi thu hồi một máy 1.3, hãy đóng tab Zalo hoặc cập nhật tiện ích trên máy đó. Popup hiện "Chờ các máy khác cập nhật" trong lúc chờ.
+
+**API cloud chưa chạy thử với tài khoản thật** (hình dạng lấy từ zca-js, 2026-11-27). Nếu Zalo đổi API, tiện ích dừng an toàn (`sai-du-lieu`, `loi-zalo-<mã>`), không lặp. Lần thử thật đầu nên xem `coImei`, `coDiaChiLichSu` và lý do dừng.
 
 ## Lấy tên nhóm (từ bản 1.3.0)
 
-Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ nhớ của trang, nên tiện ích ít khi thấy tên và hiện "Nhóm chưa rõ tên". Từ bản 1.3.0, khi có nhóm chưa tên, tiện ích nhờ chính trang Zalo hỏi tên giống `getGroupInfo` của zca-js: một lần POST `getmg-v2` tới dịch vụ nhóm của Zalo (chỉ chấp nhận https và `zalo.me` hoặc `*.zalo.me`), tối đa 20 nhóm mỗi lần, dùng cookie của trang. Đây là thêm một loại lời gọi Zalo: dùng chung nhật ký với 510/511 nên cùng giới hạn (cách nhau ít nhất 30 giây, 60 mỗi giờ, 200 mỗi ngày), mỗi lúc chỉ một lần gọi, không chạy khi đang thử xin tin cũ. Mã nhóm ẩn không bao giờ được gửi. Mỗi nhóm hỏi một lần rồi nghỉ 24 giờ.
+Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ nhớ của trang, nên tiện ích ít khi thấy tên và hiện "Nhóm chưa rõ tên". Từ bản 1.3.0, khi có nhóm chưa tên, tiện ích nhờ chính trang Zalo hỏi tên giống `getGroupInfo` của zca-js: một lần POST `getmg-v2` tới dịch vụ nhóm của Zalo (chỉ chấp nhận https và `zalo.me` hoặc `*.zalo.me`), tối đa 20 nhóm mỗi lần, dùng cookie của trang. Đây là thêm một loại lời gọi Zalo: dùng chung nhật ký với lịch sử nhóm nên cùng giới hạn (cách nhau ít nhất 30 giây, 60 mỗi giờ, 200 mỗi ngày), mỗi lúc chỉ một lần gọi; từ bản 1.4.0 cũng cần giấy phép của CRM và đi qua cùng một ô chạy với lịch sử. Mã nhóm ẩn không bao giờ được gửi. Mỗi nhóm hỏi một lần rồi nghỉ 24 giờ.
 
 - Khoá phiên (`zpw_enk`) chỉ nằm trong trang; phần nền chỉ gửi mã nhóm sang trang và nhận về tên cùng kết quả `{ok, reason, count}`.
 - `zpw_ver` và `zpw_type` lấy từ địa chỉ trang tự gọi (Performance API, chỉ đọc); chưa thấy thì không đoán, chờ lượt sau (`khong-ro-phien-ban`).
@@ -46,14 +56,14 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 
 - Chat mã hóa đầu cuối mà trang không giải mã được.
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
-- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Bản 1.2.0 mới chỉ thử xin tin cũ, chưa đưa tin cũ đó về CRM theo kế hoạch riêng (xem mục dưới).
+- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích lấy thêm tối đa 100 tin cũ mỗi nhóm (xem mục trên).
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
 - Gửi tin vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
 
 ## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
 
-- Khi chạy thử xin tin cũ, một gói trả lời mà chính Zalo Web tự xin trong cùng tab có thể bị tính nhầm là trả lời của tiện ích.
+- Chỉ một tab Zalo: tab thứ hai mở đúng trong khoảng từ lần kiểm tab cuối của phần nền tới lúc gọi (tối đa vài giây) có thể không bị phát hiện kịp; lời gọi đó vẫn có giấy phép và vẫn kiểm chat ẩn (chủ dự án chấp nhận 2026-12-14).
 
 - Mở hai tab Zalo Web cùng một tài khoản, một tab đang tải lại đúng lúc tiện ích quét tab, còn tab kia báo danh sách chat ẩn cũ hơn: chat vừa ẩn có thể bị coi là không ẩn ở tab kia. Nên chỉ mở một tab Zalo Web cho mỗi tài khoản.
 - Hai máy cùng ghép một tài khoản Zalo có thể ghi đè danh sách chat của nhau trên CRM; tin bị CRM từ chối được thử lại 5 lần rồi bỏ (có đếm). Mỗi tài khoản chỉ nên ghép trên một máy.

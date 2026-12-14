@@ -40,12 +40,14 @@
       <p class="muted">Chat cá nhân hiện ở đây sau khi có tin mới. Chat ẩn không hiện và không được chuyển.</p>
     </section>
     <section class="actions" aria-label="Tác vụ tiện ích">
-      <button id="history-probe-button" type="button" hidden>Thử lấy tin cũ (2 lần gọi)</button>
+      <button id="history-toggle-button" type="button" hidden>Tạm dừng lấy lịch sử</button>
+      <button id="halt-clear-button" type="button" hidden>Gỡ dừng an toàn</button>
       <button id="group-names-button" type="button" hidden>Thử lấy tên nhóm</button>
       <button id="report-button" class="subtle" type="button">Chép báo cáo kỹ thuật</button>
       <button id="disconnect-button" class="danger" type="button" hidden>Ngắt kết nối</button>
     </section>
-    <p id="probe-status" class="muted" role="status" aria-live="polite"></p>
+    <p id="history-status" class="muted" role="status" aria-live="polite"></p>
+    <p id="halt-status" class="notice" role="status" aria-live="polite"></p>
     <p id="group-names-status" class="muted" role="status" aria-live="polite"></p>
     <p id="notice" class="notice" role="status" aria-live="polite"></p>
     <footer>Không gửi tin vào Zalo. Không chuyển chat ẩn.</footer>

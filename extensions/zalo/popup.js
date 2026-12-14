@@ -15,24 +15,31 @@ const ERRORS = {
   'pair-too-many': 'Thử quá nhiều lần. Hãy đợi vài phút.', 'pair-disabled': 'CRM chưa bật tính năng này, hoặc địa chỉ chưa đúng.', network: 'Không tới được CRM. Hãy kiểm tra địa chỉ và mạng.',
   'already-paired': 'Tiện ích đã được ghép nối.',
 }
-const PROBE_REASONS = {
-  'dang-chay': 'Đang có một lượt thử chạy.', 'chua-ghep': 'Hãy ghép nối với CRM trước.', 'khong-co-tab': 'Hãy mở tab Zalo của đúng tài khoản đã ghép.',
-  'khong-tra-loi': 'Zalo không trả lời', 'khong-co-socket': 'trang Zalo chưa sẵn sàng (hãy tải lại tab Zalo)', 'khong-co-hook': 'chưa gắn được vào tab Zalo (hãy tải lại tab Zalo)',
-  'qua-som': 'gửi quá sớm', 'sai-lenh': 'lệnh không hợp lệ',
-}
-// Lý do dừng: giải thích bằng tiếng Việt, kèm mã gốc trong ngoặc để chủ dự án còn báo lại.
+// Lý do dừng hoặc tạm dừng lịch sử: giải thích bằng tiếng Việt, kèm mã gốc trong ngoặc để chủ dự án còn báo lại.
 const STOP_REASONS = {
-  'khong-co-socket': 'Không tìm thấy kết nối Zalo trong trang (có thể Zalo chạy kết nối trong worker)', 'khong-tra-loi': 'Zalo không trả lời trong 60 giây',
-  'tab-dong': 'Tab Zalo bị đóng hoặc tải lại giữa chừng', 'khong-ro-ket-qua': 'Tiện ích bị Chrome tạm dừng giữa lúc gửi, không rõ kết quả',
-  'khac-trang': 'Trang Zalo đã tải lại', 'khac-socket': 'Zalo đã kết nối lại', 'qua-som': 'Gọi quá sớm, đã chặn',
-  'khong-co-hook': 'Tiện ích chưa gắn được vào trang, hãy tải lại tab Zalo', 'khong-co-tab': 'Không thấy tab Zalo của đúng tài khoản đã ghép',
+  'nguoi-dung': 'Bạn đã tạm dừng', 'may-khac-dang-chay': 'Máy khác của tài khoản này đang lấy lịch sử', 'het-nhom': 'Đã lấy xong mọi nhóm',
+  'nhieu-tab': 'Đang mở nhiều hơn một tab Zalo: hãy đóng bớt, chỉ để một tab', 'chua-biet-chat-an': 'Chưa biết danh sách chat ẩn', 'chat-an': 'Nhóm vừa bị ẩn',
+  'khac-tai-khoan': 'Tab Zalo không phải tài khoản đã ghép', 'chua-co-hook': 'Tiện ích chưa gắn được vào tab Zalo (hãy tải lại tab Zalo)',
+  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ lịch sử của Zalo', 'khong-co-imei': 'Chưa thấy mã thiết bị của trang Zalo (hãy tải lại tab Zalo)',
+  'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'het-han': 'Giấy phép hết hạn trước khi gửi', 'da-dung': 'Giấy phép đã dùng', 'sai-lenh': 'Lệnh không hợp lệ', 'khac-ban-chuan-bi': 'Lệnh không khớp bản chuẩn bị',
+  'khong-ro-ket-qua': 'Không rõ kết quả lần gọi trước (tiện ích bị tạm dừng hoặc Zalo không trả lời đúng)', 'chua-ban-giao': 'Có máy cũ bị thu hồi khi chưa cập nhật tiện ích',
+  'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo', 'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng',
 }
 const stopText = reason => {
   const code = String(reason || '')
   const loi = /^loi-zalo-(-?\d+)$/.exec(code)
-  return `${loi ? `Zalo báo lỗi ${loi[1]}` : STOP_REASONS[code] || 'Lỗi khác'} (${code})`
+  const tru = code.startsWith('di-tru-')
+  return `${loi ? `Zalo báo lỗi ${loi[1]}` : tru ? 'Máy này từng gặp lỗi khi chạy bản 1.3' : STOP_REASONS[code] || 'Lỗi khác'} (${code})`
 }
-const probeText = probe => probe?.status === 'running' ? 'Đang thử…' : probe?.status === 'done' ? 'Xong' : probe?.status === 'paused' ? `Đã dừng: ${stopText(probe.reason)}` : ''
+const historyText = (history, halt) => {
+  if (!history) return ''
+  const progress = `Lịch sử nhóm: ${history.groupsDone}/${history.groupsTotal} nhóm xong · ${history.messages} tin`
+  if (halt) return `${progress}. Đã dừng an toàn: ${stopText(halt.reason)}`
+  if (history.status === 'running') return `${progress}${history.cancelling ? ' (đang tạm dừng…)' : ''}`
+  if (history.status === 'paused') return `${progress}. Đã tạm dừng: ${stopText(history.reason)}`
+  if (history.status === 'done') return `${progress}. Xong`
+  return history.groupsTotal ? `${progress}. Sắp bắt đầu` : ''
+}
 // Hỏi tên nhóm: lý do chờ hoặc dừng, kèm mã gốc trong ngoặc.
 const NAME_REASONS = {
   'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ nhóm của Zalo',
@@ -104,10 +111,16 @@ const render = next => {
   $('pair-section').hidden = next.connected
   $('chat-section').hidden = !next.connected
   $('disconnect-button').hidden = !next.connected
-  $('history-probe-button').hidden = !next.connected
-  $('history-probe-button').disabled = next.probe?.status === 'running'
-  setText('probe-status', probeText(next.probe))
+  const halted = !!next.halt
+  const toggle = $('history-toggle-button')
+  toggle.hidden = !next.connected || halted || !['running', 'paused'].includes(next.history?.status)
+  toggle.textContent = next.history?.status === 'running' ? 'Tạm dừng lấy lịch sử' : 'Tiếp tục lấy lịch sử'
+  $('halt-clear-button').hidden = !next.connected || !halted
+  $('halt-clear-button').disabled = !Number.isSafeInteger(next.halt?.haltSeq) // chưa biết lần dừng nào thì chưa gỡ được
+  setText('history-status', next.connected ? historyText(next.history, next.halt) : '')
+  setText('halt-status', next.waitHandoff ? 'Chờ các máy khác cập nhật. Nếu máy cũ không còn dùng, hãy thu hồi nó trong CRM.' : '')
   $('group-names-button').hidden = !next.connected
+  $('group-names-button').disabled = halted
   setText('group-names-status', nameText(next.groupNames))
   if (next.connected) renderChats()
 }
@@ -157,16 +170,28 @@ function reset() {
   $('disconnect-button').textContent = 'Ngắt kết nối'
   $('disconnect-button').classList.remove('danger-confirm')
 }
-$('history-probe-button').addEventListener('click', async () => {
-  $('history-probe-button').disabled = true // chặn bấm đúp; phần nền cũng tự từ chối lượt thứ hai
-  const result = await send({ type: 'history-probe' }).catch(() => null)
-  notice(result?.ok ? 'Đã bắt đầu thử. Mất khoảng 2 phút: giữ tab Zalo mở, xong thì chép báo cáo kỹ thuật.' : (PROBE_REASONS[result?.reason] || explain()))
+$('history-toggle-button').addEventListener('click', async () => {
+  const button = $('history-toggle-button')
+  button.disabled = true // chặn bấm đúp
+  // "Tiếp tục" không gọi CRM; nếu đang có dừng an toàn thì nút này không hiện, chỉ có "Gỡ dừng an toàn".
+  const result = await send({ type: state?.history?.status === 'running' ? 'history-pause' : 'history-resume' }).catch(() => null)
+  notice(result?.ok ? '' : explain())
+  button.disabled = false
+  await refresh()
+})
+$('halt-clear-button').addEventListener('click', async () => {
+  const halt = state?.halt
+  if (!halt || !Number.isSafeInteger(halt.haltSeq)) return
+  $('halt-clear-button').disabled = true
+  // Gửi đúng liên kết và lần dừng đang hiển thị: phần nền không gỡ nếu đã sang lần dừng khác.
+  const result = await send({ type: 'halt-clear', link: halt.link, haltSeq: halt.haltSeq }).catch(() => null)
+  notice(result?.ok ? 'Đã gỡ dừng an toàn. Lịch sử sẽ chạy tiếp theo đúng giới hạn tốc độ.' : result?.reason === 'dung-moi' ? 'Đã có lần dừng mới hơn. Hãy xem lý do mới rồi bấm lại nếu muốn gỡ.' : result?.reason === 'dang-co-luot' ? 'Đang có một lời gọi chưa kết thúc. Hãy đợi ít phút rồi thử lại.' : explain())
   await refresh()
 })
 $('group-names-button').addEventListener('click', async () => {
   $('group-names-button').disabled = true // chặn bấm đúp
   const result = await send({ type: 'group-names-retry' }).catch(() => null)
-  notice(result?.ok ? 'Sẽ lấy tên nhóm theo đúng giới hạn tốc độ gọi Zalo (cách nhau ít nhất 30 giây).' : result?.reason === 'dang-chay' ? 'Đang lấy tên nhóm, hãy đợi.' : explain())
+  notice(result?.ok ? 'Sẽ lấy tên nhóm theo đúng giới hạn tốc độ gọi Zalo (cách nhau ít nhất 30 giây).' : result?.reason === 'dang-chay' ? 'Đang có một lời gọi chạy, hãy đợi.' : result?.reason === 'dang-dung' ? 'Đang dừng an toàn: hãy gỡ dừng trước.' : explain())
   $('group-names-button').disabled = false
   await refresh()
 })
