@@ -12,6 +12,8 @@ const UNNAMED_GROUP = 'Nhóm chưa rõ tên'
 
 // Chrome có thể tắt phần nền bất kỳ lúc nào: những gì phải sống sót nằm ở storage hoặc IndexedDB, đây chỉ là bản tạm.
 const tabs = new Map() // tabId -> uid của trang Zalo đang mở, hỏi lại từ các tab sau mỗi lần thức dậy
+const tabVersions = new Map() // ngăn kết quả probe cũ ghi đè sự kiện trang mở/đóng đến sau
+const touchTabVersion = id => tabVersions.set(id, (tabVersions.get(id) || 0) + 1)
 let tabsChecked = null
 let retryTimer = null
 
@@ -43,12 +45,7 @@ const setHiddenTab = async (tabId, uid) => {
 const hiddenKnown = async state => {
   await ensureTabs()
   const { hiddenTabs = {} } = await chrome.storage.session.get('hiddenTabs')
-  let known = false
-  for (const [tabId, uid] of tabs) {
-    if (hiddenTabs[tabId] === state.pairedUid) known ||= uid === state.pairedUid
-    else if (!uid || uid === state.pairedUid) return false
-  }
-  return known
+  return C.hiddenTabsKnown([...tabs].map(([id, uid]) => ({ id, uid })), hiddenTabs, state.pairedUid)
 }
 const bump = (stats = {}, counts) => {
   const next = { ...stats }
@@ -131,15 +128,40 @@ const releasePermission = origin => origin ? chrome.permissions.remove(permissio
 
 const checkTabs = async () => {
   const found = await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })
-  const live = new Map()
+  const versions = new Map(found.map(tab => [tab.id, tabVersions.get(tab.id) || 0]))
+  const probed = new Map()
   await Promise.all(found.map(async tab => {
     try {
       const answer = await chrome.tabs.sendMessage(tab.id, { type: 'probe' })
-      if (answer?.hookReady) live.set(tab.id, answer.uid || '')
+      if (answer?.hookReady) probed.set(tab.id, answer.uid || '')
     } catch { /* tab mở trước khi cài tiện ích, hoặc đang tải */ }
   }))
-  tabs.clear()
-  for (const [id, uid] of live) tabs.set(id, uid)
+  // A tab may close while its probe is pending. Reconcile against Chrome's current
+  // tab list, and never let that old probe resurrect an entry removed by onRemoved.
+  const current = new Set((await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })).map(tab => tab.id))
+  for (const tab of found) {
+    const id = tab.id
+    if (!C.tabEventIsCurrent(versions.get(id), tabVersions.get(id) || 0, current.has(id))) continue
+    if (probed.has(id)) tabs.set(id, probed.get(id))
+    else tabs.delete(id)
+  }
+  for (const id of tabs.keys()) {
+    if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) tabs.delete(id)
+  }
+  const session = await chrome.storage.session.get(['hiddenTabs', 'tabDocs'])
+  let sessionChanged = false
+  for (const field of ['hiddenTabs', 'tabDocs']) {
+    const rows = session[field] || {}
+    for (const key of Object.keys(rows)) {
+      const id = Number(key)
+      if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) {
+        delete rows[key]
+        sessionChanged = true
+      }
+    }
+    session[field] = rows
+  }
+  if (sessionChanged) await chrome.storage.session.set({ hiddenTabs: session.hiddenTabs || {}, tabDocs: session.tabDocs || {} })
 }
 const ensureTabs = () => tabsChecked ??= checkTabs().catch(() => { tabsChecked = null })
 const statusOf = (state, knowsHidden) => {
@@ -452,7 +474,7 @@ const sweepHidden = () => locked(async () => {
   if (hidden.size) await dropHiddenLocal(state, hidden)
 }).catch(() => {})
 /** `replay`: sự kiện giữ lại được phát lại; tab có thể đã đóng nên không ghi lại tab. `gate` vẫn xét lại từng sự kiện. */
-const onPageEvent = async (uid, data, tabId, replay = false) => {
+const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabVersions.get(tabId) || 0) => {
   if (!data || typeof data !== 'object') return
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   if (tabId !== undefined && !replay) {
@@ -460,8 +482,14 @@ const onPageEvent = async (uid, data, tabId, replay = false) => {
     await locked(() => noteDoc(tabId, data))
     if (!await isCurrentDoc(tabId, data)) return
   }
-  if (tabId !== undefined && uid && !replay) { await ensureTabs(); tabs.set(tabId, uid) }
-  if (data.kind === 'page-start' && tabId !== undefined) { await ensureTabs(); tabs.set(tabId, ''); await locked(() => setHiddenTab(tabId, '')) }
+  if (tabId !== undefined && !replay && (uid || data.kind === 'page-start')) {
+    await ensureTabs()
+    const currentTab = await chrome.tabs.get(tabId).catch(() => null)
+    if (C.tabEventIsCurrent(eventVersion, tabVersions.get(tabId) || 0, !!currentTab)) {
+      tabs.set(tabId, uid || '')
+      if (data.kind === 'page-start') await locked(() => setHiddenTab(tabId, ''))
+    }
+  }
   if (data.kind === 'messages' && uid) await onMessages(uid, data, tabId)
   if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
   if (data.kind === 'session-key-seen' && data.value === true) await chrome.storage.session.set({ thayKhoaPhien: true }) // chỉ true/false, không bao giờ là nội dung khoá
@@ -1313,18 +1341,23 @@ const handleOwnPage = async message => {
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const ownPage = sender.url?.startsWith(chrome.runtime.getURL(''))
   // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối và báo cáo chỉ nhận từ trang của tiện ích.
-  const work = message?.type === 'page-event' && sender.tab
-    ? onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id).then(() => ({ ok: true }))
-    : ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
+  let work
+  if (message?.type === 'page-event' && sender.tab) {
+    touchTabVersion(sender.tab.id)
+    const version = tabVersions.get(sender.tab.id)
+    work = onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id, false, version).then(() => ({ ok: true }))
+  } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
   work.then(reply, () => reply({ ok: false, code: 'unexpected' }))
   return true
 })
 chrome.tabs.onRemoved.addListener(id => {
+  touchTabVersion(id)
+  tabs.delete(id)
   locked(async () => {
     await setHiddenTab(id); await dropHeld(id)
     const docs = await loadTabDocs(); delete docs[id]; await chrome.storage.session.set({ tabDocs: docs })
   }).catch(() => {})
-  if (tabs.delete(id)) { announce(); drain() } // tab vừa đóng có thể là tab đang phải đợi
+  announce(); drain() // tab vừa đóng có thể là tab đang phải đợi
 })
 chrome.action.onClicked.addListener(async () => {
   // Mở thành tab: cửa sổ bật nhỏ bị đóng ngay khi Chrome hỏi quyền, làm hỏng bước ghép nối.

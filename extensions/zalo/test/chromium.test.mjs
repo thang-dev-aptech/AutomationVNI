@@ -722,7 +722,7 @@ test('Chromium 1.4.0: tạm dừng và tab thứ hai ở pha reserving thì 0 l�
       if ((await w.store('activeRun'))?.phase === 'reserving') return true
       await w.run(w.sw, 'runActive().then(()=>1)')
       return (await w.store('activeRun'))?.phase === 'reserving'
-    }, 'không tới reserving lần hai', 45000)
+    }, 'không tới reserving lần hai sau khoảng cách gọi chủ động đã lên lịch', 90000)
     const second = await w.openZaloTab()
     await w.waitFor(async () => (await w.run(w.sw, `chrome.tabs.query({url:${JSON.stringify(`http://127.0.0.1:${zalo.port}/*`)}}).then(t=>t.length)`)) >= 2, 'tab thứ hai chưa xuất hiện trong chrome.tabs.query')
     release()
@@ -905,8 +905,10 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     await w.run(w.popup, "document.querySelector('#disconnect-button').click()", true)
     await w.waitFor(async () => !(await w.state()).connected, 'ngắt B không xong')
     zalo.uid = 'my-work-uid'; zalo.name = 'Tài khoản công việc'
-    await w.run(w.zaloTab, "window.pushProfile('my-work-uid','Tài khoản công việc'); 1")
+    await w.run(w.sw, "chrome.storage.session.get('hiddenTabs').then(({hiddenTabs={}})=>{for(const id of Object.keys(hiddenTabs)) hiddenTabs[id]=''; return chrome.storage.session.set({hiddenTabs})}).then(()=>1)")
+    await w.run(w.zaloTab, "window.pushProfile('my-work-uid','Tài khoản công việc'); window.pushHidden(['1003']); 1")
     await w.waitFor(async () => (await w.state()).accountName === 'Tài khoản công việc', 'chưa thấy tài khoản A')
+    await w.waitFor(async () => Object.values((await w.allSession()).hiddenTabs || {}).includes('my-work-uid'), 'hook chưa báo lại danh sách ẩn cho tài khoản A')
     await w.pair()
     await w.touchGroups(['1001'])
     await w.waitFor(async () => {
@@ -926,8 +928,11 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     crm.revoke(tokenA)
     assert.equal(chA.haltReason, 'chua-ban-giao'); assert.ok(chA.quietUntil > Date.now())
     await w.setStore({ nextActiveAt: 0, activeHalt: null, history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
-    await w.run(w.sw, 'runActive().then(()=>1)')
-    await w.waitFor(() => crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > reservePostsBeforeRevoke, 'sau khi admin thu hồi, runner không hỏi lại CRM')
+    await w.waitFor(async () => {
+      if (crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > reservePostsBeforeRevoke) return true
+      await w.run(w.sw, 'runActive().then(()=>1)')
+      return crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > reservePostsBeforeRevoke
+    }, 'sau khi admin thu hồi, runner không hỏi lại CRM', 60000)
     const reserveAfterRevoke = crm.reserveResponses.at(-1)
     assert.equal(reserveAfterRevoke.status, 409)
     assert.equal(reserveAfterRevoke.data.reason, 'cho-ban-giao', 'CRM phải giữ chặn thu hồi chưa bàn giao')
@@ -946,30 +951,36 @@ test('Chromium 1.4.0: mọi phản hồi giữ chỗ không phải 200 hợp l�
   try {
     const { zalo, crm } = w
     const cases = [
-      ['cho-ban-giao', 409, { reason: 'cho-ban-giao', retryAfterMs: 300000 }, async () => assert.equal((await w.state()).waitHandoff, true)],
-      ['qua-som', 409, { reason: 'qua-som', retryAfterMs: 4000 }, async () => assert.ok((await w.store('nextActiveAt')) > Date.now())],
+      ['cho-ban-giao', 409, { reason: 'cho-ban-giao', retryAfterMs: 300000 }, async w => assert.equal((await w.state()).waitHandoff, true)],
+      ['qua-som', 409, { reason: 'qua-som', retryAfterMs: 4000 }, async w => assert.ok((await w.store('nextActiveAt')) > Date.now())],
       ['dang-co-luot', 409, { reason: 'dang-co-luot', retryAfterMs: 4000 }],
       ['het-han-gio', 409, { reason: 'het-han-gio', retryAfterMs: 4000 }],
       ['het-han-ngay', 409, { reason: 'het-han-ngay', retryAfterMs: 4000 }],
       ['da-dung', 409, { reason: 'da-dung' }],
-      ['khong-phai-may-chinh', 409, { reason: 'khong-phai-may-chinh' }, async () => assert.equal((await w.store('history')).reason, 'may-khac-dang-chay')],
-      ['dung-an-toan', 409, { reason: 'dung-an-toan', haltReason: 'khong-ro-ket-qua', haltSeq: 3 }, async () => assert.equal((await w.store('activeHalt')).haltSeq, 3)],
+      ['khong-phai-may-chinh', 409, { reason: 'khong-phai-may-chinh' }, async w => assert.equal((await w.store('history')).reason, 'may-khac-dang-chay')],
+      ['dung-an-toan', 409, { reason: 'dung-an-toan', haltReason: 'khong-ro-ket-qua', haltSeq: 3 }, async w => assert.equal((await w.store('activeHalt')).haltSeq, 3)],
       ['500', 500, null],
       ['200 thiếu ttlMs', 200, {}],
       ['200 ttlMs quá lớn', 200, { ttlMs: 999999 }],
       ['200 ttlMs là chuỗi', 200, { ttlMs: '10000' }],
     ]
+    const clearRunnerWakeups = () => w.run(w.sw, "clearTimeout(activeTimer); activeTimer=null; clearTimeout(activeSoonTimer); activeSoonTimer=null; chrome.alarms.clear('active').then(()=>1)")
     for (const [name, status, data, extra] of cases) {
-      await w.setStore({ nextActiveAt: 0, activeHalt: null, activeRun: null, pendingReports: [], waitHandoff: false, history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
+      // Isolate each response from a delayed timer or alarm left by the previous case.
+      await clearRunnerWakeups()
+      await w.setStore({ nextActiveAt: 0, callLog: { calls: [] }, activeHalt: null, activeRun: null, pendingReports: [], waitHandoff: false, history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
       crm.forceReserve = { status, data, errorCode: status === 409 ? 'ACTIVE_CALL_X' : null }
       const before = crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length
-      await w.run(w.sw, 'runActive().then(()=>1)')
-      await w.waitFor(() => crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > before, `${name}: không xin giấy phép`, 20000)
+      await w.waitFor(async () => {
+        if (crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > before) return true
+        await w.run(w.sw, 'runActive().then(()=>1)')
+        return crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > before
+      }, `${name}: không xin giấy phép`, 30000)
       await w.waitFor(async () => (await w.store('activeRun')) === null, `${name}: ô không được giải phóng`, 20000)
       assert.equal(zalo.active().length, 0, `${name}: không được phát HTTP`)
-      if (extra) await extra()
+      if (extra) await extra(w)
+      assert.equal(crm.grants.length, 0)
     }
-    assert.equal(crm.grants.length, 0)
   } finally { await w.close() }
 })
 

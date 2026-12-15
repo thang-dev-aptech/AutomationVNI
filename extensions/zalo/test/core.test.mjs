@@ -63,6 +63,21 @@ test('duplicate passive event wakes drain for an existing durable queue row', ()
   assert.equal(core.handoffRetryDelay(900000, 120000), 300000, 'handoff retry is capped at five minutes')
 })
 
+test('hidden-list readiness ignores known tabs for other accounts but waits for unknown or unacknowledged tabs', () => {
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }], { 1: 'my-work-uid' }, 'my-work-uid'), true)
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }, { id: 2, uid: 'another-account' }], { 1: 'my-work-uid' }, 'my-work-uid'), true)
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }, { id: 2, uid: '' }], { 1: 'my-work-uid', 2: '' }, 'my-work-uid'), false)
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }, { id: 2, uid: 'my-work-uid' }], { 1: 'my-work-uid', 2: '' }, 'my-work-uid'), false)
+  assert.equal(core.hiddenTabsKnown([{ id: 2, uid: 'another-account' }], {}, 'my-work-uid'), false)
+})
+
+test('closed-tab events invalidate in-flight tab probes', () => {
+  assert.equal(core.tabEventIsCurrent(4, 4, true), true)
+  assert.equal(core.tabEventIsCurrent(4, 5, false), false, 'a close event makes an earlier probe stale')
+  assert.equal(core.tabEventIsCurrent(4, 5, true), false, 'a newer document event supersedes the earlier probe')
+  assert.equal(core.tabEventIsCurrent(4, 4, false), false, 'a probe cannot keep a tab that is no longer open')
+})
+
 test('classifies retry statuses, split statuses, credentials and backoff', () => {
   for (const status of [0, 404, 408, 429, 500, 503]) assert.equal(core.classifyHttp(status), 'retry')
   for (const status of [400, 413]) assert.equal(core.classifyHttp(status), 'split')
