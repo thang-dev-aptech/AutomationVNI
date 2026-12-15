@@ -12,6 +12,7 @@ const UNNAMED_GROUP = 'Nhóm chưa rõ tên'
 
 // Chrome có thể tắt phần nền bất kỳ lúc nào: những gì phải sống sót nằm ở storage hoặc IndexedDB, đây chỉ là bản tạm.
 const tabs = new Map() // tabId -> uid của trang Zalo đang mở, hỏi lại từ các tab sau mỗi lần thức dậy
+const reportedAccounts = new Map() // tabId -> UID đã được trang xác nhận; probe không được ghi đè lịch sử chuyển tài khoản
 const tabVersions = new Map() // ngăn kết quả probe cũ ghi đè sự kiện trang mở/đóng đến sau
 const touchTabVersion = id => tabVersions.set(id, (tabVersions.get(id) || 0) + 1)
 let tabsChecked = null
@@ -486,10 +487,15 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     await ensureTabs()
     const currentTab = await chrome.tabs.get(tabId).catch(() => null)
     if (C.tabEventIsCurrent(eventVersion, tabVersions.get(tabId) || 0, !!currentTab)) {
-      const previousUid = tabs.get(tabId)
       tabs.set(tabId, uid || '')
-      if (C.accountChanged(previousUid, uid)) await locked(() => setHiddenTab(tabId, ''))
-      if (data.kind === 'page-start') await locked(() => setHiddenTab(tabId, ''))
+      if (data.kind === 'page-start') {
+        reportedAccounts.delete(tabId)
+        await locked(() => setHiddenTab(tabId, ''))
+      } else if (data.kind === 'account' && uid) {
+        const previousUid = reportedAccounts.get(tabId) || ''
+        reportedAccounts.set(tabId, uid)
+        if (C.accountChanged(previousUid, uid)) await locked(() => setHiddenTab(tabId, ''))
+      }
     }
   }
   if (data.kind === 'messages' && uid) await onMessages(uid, data, tabId)
@@ -1361,6 +1367,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 chrome.tabs.onRemoved.addListener(id => {
   touchTabVersion(id)
   tabs.delete(id)
+  reportedAccounts.delete(id)
   locked(async () => {
     await setHiddenTab(id); await dropHeld(id)
     const docs = await loadTabDocs(); delete docs[id]; await chrome.storage.session.set({ tabDocs: docs })
