@@ -149,20 +149,26 @@ const checkTabs = async () => {
   for (const id of tabs.keys()) {
     if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) tabs.delete(id)
   }
-  const session = await chrome.storage.session.get(['hiddenTabs', 'tabDocs'])
-  let sessionChanged = false
-  for (const field of ['hiddenTabs', 'tabDocs']) {
-    const rows = session[field] || {}
-    for (const key of Object.keys(rows)) {
-      const id = Number(key)
-      if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) {
-        delete rows[key]
-        sessionChanged = true
+  // Dọn hàng của tab đã đóng trong hiddenTabs/tabDocs: đọc rồi ghi trong locked(), như noteDoc/setHiddenTab,
+  // để không ghi đè bản mới (vd. noteDoc vừa đặt hiddenTabs[tab] = '' sau khi tải lại) bằng ảnh chụp cũ.
+  // Không chờ ở đây: checkTabs có thể chạy từ bên trong locked() (openRun → ensureTabs), chờ sẽ tự khoá.
+  // hiddenTabsKnown chỉ xét tab đang mở, nên hàng thừa của tab đã đóng không ảnh hưởng cổng gửi.
+  locked(async () => {
+    const session = await chrome.storage.session.get(['hiddenTabs', 'tabDocs'])
+    let sessionChanged = false
+    for (const field of ['hiddenTabs', 'tabDocs']) {
+      const rows = session[field] || {}
+      for (const key of Object.keys(rows)) {
+        const id = Number(key)
+        if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) {
+          delete rows[key]
+          sessionChanged = true
+        }
       }
+      session[field] = rows
     }
-    session[field] = rows
-  }
-  if (sessionChanged) await chrome.storage.session.set({ hiddenTabs: session.hiddenTabs || {}, tabDocs: session.tabDocs || {} })
+    if (sessionChanged) await chrome.storage.session.set({ hiddenTabs: session.hiddenTabs || {}, tabDocs: session.tabDocs || {} })
+  }).catch(() => {})
 }
 const ensureTabs = () => tabsChecked ??= checkTabs().catch(() => { tabsChecked = null })
 const statusOf = (state, knowsHidden) => {
@@ -973,8 +979,10 @@ const learnActiveState = async () => {
       patch.quietUntil = null
       // CRM may end the quiet period early. Remove only the delay that came
       // from that period; retain ordinary backoff and call pacing.
-      const quietDelayAt = now.quietUntil || (now.waitHandoff ? now.nextActiveAt : 0)
-      if (now.waitHandoff && (now.nextActiveAt || 0) <= quietDelayAt) {
+      // Chỉ gỡ khi CRM đã từng báo quietUntil. Chờ 5 phút sau 409 cho-ban-giao (máy khác chưa bàn giao,
+      // state trả quietUntil null) không phải từ thời gian chờ đó, nên giữ nguyên (C4).
+      const quietDelayAt = now.quietUntil || 0
+      if (now.waitHandoff && quietDelayAt && (now.nextActiveAt || 0) <= quietDelayAt) {
         patch.nextActiveAt = C.nextCallAt(now.callLog, Date.now(), 0, scaledPace())
       }
     }
