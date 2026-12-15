@@ -1,6 +1,13 @@
-# Tiện ích Zalo: lấy tên nhóm (1.3.0)
+# Tiện ích Zalo: lấy tên nhóm (được cập nhật cho 1.4.0)
 
-Ngày 2026-12-14. Chủ dự án đã duyệt cách làm.
+Ngày 2026-12-14. Cách hỏi getmg-v2 vẫn được dùng; vận hành hiện hành theo kế hoạch [history phase 2](../plans/2026-12-14-zalo-extension-history-phase2.md).
+
+## Cập nhật 1.4.0
+
+- getmg-v2 dùng chung ô `activeRun`, giấy phép CRM một lần, khoảng cách tối thiểu 30 giây, trần 60/giờ và 200/ngày, cùng `activeHalt` theo kênh với lịch sử nhóm.
+- Không còn lời gọi chủ động 510/511, vì vậy tên nhóm không chia sẻ bộ đếm với các lệnh đó. Lịch sử nhóm được hỏi riêng qua getrecentv2/getoldv2, tối đa 100 tin mỗi nhóm; chat cá nhân không lấy thêm.
+- Lỗi Zalo hoặc kết quả không rõ tạo dừng an toàn phía CRM. Chỉ gỡ đúng lần dừng bằng `link` và `haltSeq`; không có nút thử lại bỏ qua dừng.
+- Những mô tả 1.3.0 còn lại dưới đây ghi lại lịch sử triển khai. Chỗ nào nói về `nameRun`, `groupAskedAt`, `group-names-retry` hoặc nhịp 510/511 đã được thay bởi quy tắc ở kế hoạch phase 2.
 
 ## Vấn đề
 
@@ -15,7 +22,7 @@ Trang tự hỏi tên giống `getGroupInfo` của zca-js:
 - Hook (thế giới MAIN) lấy khoá và địa chỉ dịch vụ nhóm từ đối tượng đăng nhập mà nó đã nhận ra; khoá chỉ nằm trong bộ nhớ trang. Địa chỉ chỉ nhận khi `https:` và `zalo.me` hoặc `*.zalo.me`. `zpw_ver`/`zpw_type` đọc (chỉ đọc) từ `performance.getEntriesByType('resource')` của máy chủ Zalo, lấy địa chỉ gần nhất có đủ cả hai; không có thì không đoán.
 - Lệnh cầu nối `request-group-names` (tối đa 20 mã, chờ 20 giây; kiểm tra trước `dryRun` chờ 5 giây, không gọi mạng). Hook trả `{ ok, reason, count }`. Lý do: `da-gui`, `khong-co-khoa`, `khong-co-dia-chi`, `khong-ro-phien-ban`, `loi-mang`, `loi-zalo-<số>`, `loi-giai-ma`, `sai-du-lieu` (kiểm tra trước thêm `san-sang`; `dang-chay`, `khong-co-hook` do cầu nối).
 - Tên đi qua `readObject` và sự kiện `groups` có sẵn rồi vào `learnNames`; CRM nhận tên thật qua PUT chats như mọi lần đổi tên.
-- Phần nền: ứng viên là nhóm trong danh bạ hoặc danh sách chat chưa có tên thật (trống, trùng mã, hoặc bắt đầu bằng "Nhóm chưa rõ tên"), không ẩn, chưa hỏi trong 24 giờ (`groupAskedAt`, bỏ mục quá hạn, tối đa 2000). Dùng chung `callLog` và `nextCallAt` với 510/511.
+- Phần nền (1.3.0): ứng viên là nhóm trong danh bạ hoặc danh sách chat chưa có tên thật (trống, trùng mã, hoặc bắt đầu bằng "Nhóm chưa rõ tên"), không ẩn, chưa hỏi trong 24 giờ (`groupAskedAt`, bỏ mục quá hạn, tối đa 2000). Bản 1.4.0 chuyển sang `activeRun`, giấy phép CRM và `nextCallAt`; không còn bộ đếm 510/511.
 - Tự chạy khi đã ghép nối, không bị chặn, có tab đúng tài khoản và đã biết danh sách chat ẩn. Kiểm tra trước chưa sẵn sàng (chưa có khoá, địa chỉ hay phiên bản) thì chờ lượt sau với trạng thái `waiting`, không tính vào giới hạn vì chưa gọi gì.
 - Mọi lý do khác `da-gui` sau khi đã gửi thì dừng: `groupNames: { status: 'paused', reason }`, không tự gọi nữa tới khi bấm "Thử lấy tên nhóm" (`group-names-retry`, chỉ từ trang của tiện ích), nút này xoá trạng thái dừng và danh sách đã hỏi.
 - Phần nền thức dậy thấy `nameRun` ở pha `sending` (không rõ kết quả): giống lượt thử xin tin cũ, dừng với lý do `khong-ro-ket-qua`, giữ các mã đã ghi là đã hỏi, không gửi lại, và chờ người dùng bấm "Thử lấy tên nhóm".

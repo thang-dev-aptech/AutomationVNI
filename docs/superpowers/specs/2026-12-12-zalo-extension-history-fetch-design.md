@@ -1,6 +1,17 @@
 # Tiện ích Zalo: lấy tin cũ có giới hạn tốc độ
 
-Ngày: 2026-12-12. Nhánh: `codex/zalo-extension`. Trạng thái: chờ chủ dự án duyệt.
+Ngày: 2026-12-12; hướng hiện hành được duyệt ngày 2026-12-14, triển khai ở bản 1.4.0.
+
+## Hướng hiện hành (thay thế thiết kế cũ bên dưới)
+
+- Lịch sử chỉ lấy theo từng nhóm qua HTTP `getrecentv2`/`getoldv2` của `group_cloud_message`, mỗi trang tối đa 50 tin và tối đa 100 tin cho mỗi nhóm trong một lần cài tiện ích. Cursor `lastMsgId` và `hasMore` gắn với đúng phản hồi của đúng nhóm.
+- Không chủ động gửi lệnh WebSocket 510/511. Chúng chỉ còn được giải mã nếu Zalo Web tự nhận chúng như đường thụ động hiện có. Chat cá nhân không lấy thêm lịch sử; nút và lệnh "Thử lấy tin cũ" đã bị bỏ.
+- Mọi lời gọi chủ động (lịch sử nhóm và lấy tên nhóm) cần giấy phép một lần từ CRM trước khi phát. Khoảng cách tối thiểu 30 giây, trần 60 mỗi giờ và 200 mỗi ngày theo giờ Việt Nam; chỉ một lượt hoạt động trên kênh.
+- CRM giữ sổ lượt, handoff khi nâng cấp và trạng thái dừng an toàn theo kênh. Lỗi Zalo hoặc kết quả không rõ chặn lượt mới cho tới khi người dùng gỡ đúng `haltSeq` đang thấy. Giấy phép đã cấp vẫn có hiệu lực tới `NotAfter + 5 giây`; sau đó không còn request nào có thể phát.
+- Chat ẩn, UID, một tab Zalo, hạn phát kép (đồng hồ đơn điệu và tường), riêng tư của khoá phiên/IMEI, hàng đợi và đường ghi tin tuân theo invariant cùng các AC trong [kế hoạch history phase 2](../plans/2026-12-14-zalo-extension-history-phase2.md). Bảng "Đối chiếu finding" ở kế hoạch là một phần của quyết định thiết kế.
+- `extensions/zalo/manifest.json` phải giữ version `1.4.0` cho hướng này.
+
+Phần dưới đây được giữ làm lịch sử của đề xuất 2026-12-12; các nội dung về việc chủ động phát 510/511, phân trang theo loại chat, trần 20 tin và điều khiển CRM cũ đã bị thay thế, không phải hành vi cần triển khai.
 
 ## Bối cảnh
 

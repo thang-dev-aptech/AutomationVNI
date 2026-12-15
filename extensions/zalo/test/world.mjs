@@ -161,7 +161,10 @@ const createZalo = () => {
       const rest = cursor ? all.filter(m => BigInt(m.msgId) < BigInt(cursor)) : all
       let page = rest.slice(0, 50)
       if (zalo.cloudMode === 'bad-record') page = page.map((m, i) => i === 0 ? { ...m, msgId: undefined } : m)
-      if (zalo.pageOverride) return reply(zalo.pageOverride)
+      if (typeof zalo.pageOverride === 'function') {
+        const override = zalo.pageOverride(params, page, entry)
+        if (override) return reply(override)
+      } else if (zalo.pageOverride) return reply(zalo.pageOverride)
       const hasMore = rest.length > page.length ? 1 : 0
       return reply({ error: 0, groupMsgs: page, lastMsgId: page.length ? String(page[page.length - 1].msgId) : '0', hasMore, isOld: hasMore, isFiltered: 0 })
     }
@@ -262,6 +265,7 @@ export const createWorld = async (options = {}) => {
     while (Date.now() < until) { if (await fn()) return; await delay(200) }
     let extra = ''
     try { extra = ` | activeRun=${JSON.stringify(await w.store('activeRun'))} halt=${JSON.stringify(await w.store('activeHalt'))} history=${JSON.stringify(await w.store('history'))}` } catch {}
+    extra += ` | crm=${JSON.stringify(crm.log.filter(r => r.path.startsWith('active-calls')).map(r => [r.method, r.path]))} grants=${crm.grants.length} zalo=${zalo.requests.map(r => r.kind)} halt=${JSON.stringify([...crm.channels.values()].map(c => c.haltReason))}`
     assert.fail(`${message}${extra}`)
   }
   w.state = async () => JSON.parse(await w.run(w.popup, "chrome.runtime.sendMessage({type:'get-state'}).then(x=>JSON.stringify(x))"))

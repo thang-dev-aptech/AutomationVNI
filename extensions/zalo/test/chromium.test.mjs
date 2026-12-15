@@ -891,3 +891,25 @@ test('Chromium 1.4.0: mọi phản hồi giữ chỗ không phải 200 hợp l�
     assert.equal(crm.grants.length, 0)
   } finally { await w.close() }
 })
+
+// AC2b: trang thứ hai vẫn chốt kết quả sau khi nhóm bị ẩn giữa request và response.
+test('Chromium 1.4.0: trang hai bị ẩn rồi Zalo trả -69 vẫn chốt zalo-error, không nhận tin trang đó (AC2b, AC6)', { timeout: 120000 }, async () => {
+  const w = await setupGroups({ ids: ['1001'], counts: { 1001: 120 } })
+  try {
+    const { zalo, crm } = w
+    zalo.cloudDelay = 1200
+    zalo.pageOverride = params => params.globalMsgId === '0' ? null : { error: -69 }
+    await w.startHistory()
+    await w.waitFor(() => zalo.cloud().length === 2, 'chưa có request trang hai', 90000)
+    await w.run(w.zaloTab, "window.pushHidden(['1001']); 1")
+    await w.waitFor(() => crm.results.length === 2, 'kết quả của hai giấy phép chưa chốt', 30000)
+    assert.deepEqual(crm.results.map(r => r.outcome), ['done', 'zalo-error'])
+    assert.equal(crm.channel('my-work-uid').haltReason, 'loi-zalo--69')
+    assert.equal(crm.accepted.filter(m => /^\d{17}$/.test(m.messageId)).length, 50, 'chỉ 50 tin trang đầu được nhận')
+    const ledger = (await w.idb('historyGroups'))[0]
+    assert.equal(ledger.calls, 2)
+    assert.equal((await w.store('activeRun')), null)
+    await quietFor(w)
+    assert.equal(zalo.cloud().length, 2)
+  } finally { await w.close() }
+})

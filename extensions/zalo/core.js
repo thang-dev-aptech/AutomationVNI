@@ -516,6 +516,17 @@
     }
     return unknown
   }
+  // C4b: pure activeRun transition decisions, shared by recovery and disconnect paths.
+  const detachRunDecision = phase => phase === 'sending' ? 'wait-fire' : 'release'
+  const wakeRunDecision = ({ phase, sameLink, historyDone = false } = {}) => {
+    if (phase === 'preparing') return 'release'
+    if (phase === 'reserving') return sameLink ? 'not-sent' : 'release'
+    if (phase === 'sending') {
+      if (!sameLink) return 'release'
+      return historyDone ? 'done' : 'unknown'
+    }
+    return 'release'
+  }
   const HALT_RE = /^[a-z0-9-]{1,40}$/
   const retryMs = value => Number.isFinite(value) && value >= 0 ? Math.min(Math.max(Math.trunc(value), 1000), 26 * HOUR_MS) : 60000
   /**
@@ -687,7 +698,7 @@
   // ── Báo kỹ thuật `lichSu` (C9): đúng các khoá này, giá trị chỉ là số, bool hoặc chuỗi enum ──
   const LICH_SU_KEYS = ['trangThai', 'lyDo', 'dungChung', 'soNhomCan', 'soNhomXong', 'soLuot', 'tinDaNhan', 'tinVuotMuc', 'tinBoDoDay', 'baoCaoCho', 'coImei', 'coDiaChiLichSu']
   const HISTORY_STATUS = new Set(['idle', 'running', 'paused', 'done'])
-  const HISTORY_REASONS = new Set(['', ...PRE_SEND_REASONS, 'may-khac-dang-chay', 'nguoi-dung', 'cho-ban-giao', 'het-nhom'])
+  const HISTORY_REASONS = new Set(['', ...PRE_SEND_REASONS, 'may-khac-dang-chay', 'nguoi-dung', 'cho-ban-giao', 'het-nhom', 'khong-ro-ket-qua', 'chua-ban-giao'])
   const num = v => Number.isSafeInteger(v) && v >= 0 ? v : 0
   const lichSuReport = r => ({
     trangThai: HISTORY_STATUS.has(r?.trangThai) ? r.trangThai : 'idle',
@@ -698,7 +709,7 @@
   })
   /** Lý do dừng lịch sử hiển thị trong popup/báo cáo: chỉ hằng số hoặc dạng loi-zalo-<số>, di-tru-<chuỗi>. */
   const historyReason = value => HISTORY_REASONS.has(value) || /^(?:loi-zalo--?\d{1,9}|di-tru-[a-z0-9-]{1,30})$/.test(String(value)) ? String(value) : 'khac'
-  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
+  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

@@ -396,6 +396,24 @@ test('classifyFire: một bảng cho cả lịch sử lẫn tên nhóm (C3.5)', 
   for (const bad of [null, undefined, 'x', 5, {}, { phase: 'truoc-phat' }, { phase: 'sau-phat', reason: 'chat-an' }]) assert.deepEqual(core.classifyFire(bad), { outcome: 'unknown', halt: 'khong-ro-ket-qua', pause: null, delayMs: 0 })
 })
 
+test('activeRun C4b: quyết định ngắt và thức dậy theo link, pha, historyDone', () => {
+  for (const phase of ['preparing', 'reserving', 'sending', 'unknown']) {
+    assert.equal(core.detachRunDecision(phase), phase === 'sending' ? 'wait-fire' : 'release', phase)
+  }
+  assert.equal(core.wakeRunDecision({ phase: 'preparing', sameLink: true }), 'release')
+  assert.equal(core.wakeRunDecision({ phase: 'reserving', sameLink: true }), 'not-sent')
+  assert.equal(core.wakeRunDecision({ phase: 'reserving', sameLink: false }), 'release')
+  assert.equal(core.wakeRunDecision({ phase: 'sending', sameLink: false }), 'release')
+  assert.equal(core.wakeRunDecision({ phase: 'sending', sameLink: true, historyDone: true }), 'done')
+  assert.equal(core.wakeRunDecision({ phase: 'sending', sameLink: true, historyDone: false }), 'unknown')
+  assert.equal(core.wakeRunDecision({ phase: 'other', sameLink: true }), 'release')
+})
+
+test('historyReason: giữ nguyên lý do dừng hợp lệ do CRM đặt', () => {
+  assert.equal(core.historyReason('khong-ro-ket-qua'), 'khong-ro-ket-qua')
+  assert.equal(core.historyReason('chua-ban-giao'), 'chua-ban-giao')
+})
+
 test('reserveDecision: bảng phản hồi giữ chỗ (C4)', () => {
   const ok = { ttlMs: 10000 }
   assert.deepEqual(core.reserveDecision(200, ok, { q1: true }), { kind: 'proceed', ttlMs: 10000 })

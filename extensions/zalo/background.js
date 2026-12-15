@@ -222,7 +222,7 @@ const acceptResponse = async (used, status) => {
     if (!sameLink(state, used)) return false
     if (kind === 'reauth') {
       // C4b: 401 giữ ô activeRun ở pha sending (đợi kết quả fire), các pha khác thì giải phóng. pendingReports và bốn store lịch sử được giữ.
-      await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, ...(state.activeRun && state.activeRun.phase !== 'sending' ? { activeRun: null } : {}) })
+      await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, ...(state.activeRun && C.detachRunDecision(state.activeRun.phase) === 'release' ? { activeRun: null } : {}) })
       await transact((queue, seen) => { queue.clear(); seen.clear() })
       await releasePermission(state.crmOrigin)
       return false
@@ -738,7 +738,7 @@ const disconnect = async () => {
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
     const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
-    if (activeRun && activeRun.phase !== 'sending') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
+    if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
     await releasePermission(crmOrigin)
   })
   announce()
@@ -956,10 +956,10 @@ const wakeRun = () => locked(async () => {
   if (!run || run.runId === liveRunId) return
   const link = await linkOf(state)
   const same = !!link && link === run.link
-  if (run.phase === 'preparing') return save({ activeRun: null })
-  if (run.phase === 'reserving') return save({ activeRun: null, ...(same ? { pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: 'not-sent' }] } : {}) })
-  if (!same) return save({ activeRun: null })
-  if (run.task === 'group-history' && await hasHistoryDone(run.uid, run.nonce)) return save({ activeRun: null, pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: 'done' }] })
+  const historyDone = same && run.phase === 'sending' && run.task === 'group-history' && await hasHistoryDone(run.uid, run.nonce)
+  const decision = C.wakeRunDecision({ phase: run.phase, sameLink: same, historyDone })
+  if (decision === 'release') return save({ activeRun: null })
+  if (decision === 'not-sent' || decision === 'done') return save({ activeRun: null, pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: decision }] })
   await save({ activeRun: null, activeHalt: { link, reason: 'khong-ro-ket-qua', haltSeq: null }, pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: 'unknown' }] })
 })
 
