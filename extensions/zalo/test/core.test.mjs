@@ -201,6 +201,7 @@ test('đọc phản hồi getmg-v2: giải mã, mã lỗi, dữ liệu sai', asy
   assert.deepEqual(core.namesFor(ok.payload, ['g1']), { data: { gridInfoMap: { g1: { name: 'Nhóm Một' } } } })
   assert.deepEqual(core.readShape(core.namesFor(ok.payload, ['g1'])).groups, [{ id: 'g1', name: 'Nhóm Một' }])
   assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: -1, data: null }), { errorCode: -1 })
+  assert.deepEqual(await core.readGroupNames(nameKeyText, seal({ error_code: -69, data: null })), { errorCode: -69 }, 'mã lỗi getmg-v2 sau giải mã được giữ nguyên để chốt dừng CRM')
   assert.deepEqual(await core.readGroupNames(nameKeyText, seal({ error_code: 114, data: null })), { errorCode: 114 })
   assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: 0, data: { a: 1 } }), { bad: true })
   await assert.rejects(core.readGroupNames(nameKeyText, { error_code: 0, data: 'AAAA' }))
