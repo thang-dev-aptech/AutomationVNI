@@ -8,6 +8,9 @@ const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'
 const KEY = Buffer.from('0123456789abcdef0123456789abcdef').toString('base64')
 const NONCE = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const pause = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms))
+// BroadcastChannel của Node giữ tiến trình sống tới khi đóng; kênh của hook trong vm không bao giờ đóng,
+// nên test dùng bản unref() để `node --test` tự thoát sau khi chạy xong. Việc giao tin giữa các kênh không đổi.
+const TestBroadcastChannel = class extends BroadcastChannel { constructor(name) { super(name); this.unref() } }
 
 const makePage = ({ fetchImpl } = {}) => {
   const fake = { mono: 100000, wall: 1_800_000_000_000 }
@@ -18,7 +21,7 @@ const makePage = ({ fetchImpl } = {}) => {
   const fetches = []
   const FakeDate = class extends Date { static now() { return fake.wall } }
   const sandbox = {
-    document: doc, CustomEvent, Event, EventTarget, BroadcastChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
+    document: doc, CustomEvent, Event, EventTarget, BroadcastChannel: TestBroadcastChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
     setTimeout, clearTimeout, setInterval: () => 0, AbortController, atob, btoa, ArrayBuffer, Date: FakeDate, console,
     performance: { now: () => fake.mono, timeOrigin: 1, getEntriesByType: () => [
       { name: 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=IMEI-1234&zpw_ver=645&zpw_type=30' },
