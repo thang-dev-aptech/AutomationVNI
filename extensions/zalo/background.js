@@ -355,7 +355,7 @@ const onMessages = async (uid, data, tabId) => {
   // Even when this event is a duplicate, the matching queue row may be a
   // durable row left behind before its earlier wake-up ran (for example when
   // the same passive message arrives through JSON.parse and the socket).
-  if (added || messages.length) sendSoon()
+  if (C.shouldDrainQueue(added, messages.length)) sendSoon()
   if (messages.some(m => m.isGroup)) activeSoon()
 }
 /**
@@ -539,12 +539,16 @@ const scheduleRetry = at => {
   chrome.alarms.create('retry', { when: Date.now() + Math.max(30000, wait) }).catch(() => {})
 }
 const canSend = state => state.deviceToken && !state.blocked && [...tabs.values()].includes(state.pairedUid)
+const retryQueuedWhenReady = async state => {
+  const count = await readStore('queue', 'count').catch(() => 0)
+  if (C.shouldRetryQueue(count, !!state.deviceToken)) scheduleRetry(Date.now() + 30000)
+}
 const sendQueue = async () => {
   await ensureTabs()
   let limit = MAX_BATCH
   for (;;) {
     const state = await load()
-    if (!canSend(state) || !await hiddenKnown(state)) return // danh sách chat ẩn về thì tự gửi tiếp
+    if (!canSend(state) || !await hiddenKnown(state)) { await retryQueuedWhenReady(state); return } // còn tin thì báo thức thử lại nếu cổng tạm thời chưa sẵn sàng
     if ((state.retryAt || 0) > Date.now()) return scheduleRetry(state.retryAt)
     // Máy chủ chưa biết lựa chọn mới thì sẽ từ chối tin của chat vừa chọn: đồng bộ lựa chọn trước.
     if (!await pushSelection()) return backOff(0)
@@ -646,7 +650,10 @@ let sending = null
 let sendAgain = false
 const drain = () => {
   if (sending) { sendAgain = true; return sending }
-  sending = sendQueue().catch(() => {}).finally(() => {
+  sending = sendQueue().catch(async () => {
+    // Lỗi bất ngờ trong drain không được làm một dòng đã ghi bền nằm yên mãi.
+    await retryQueuedWhenReady(await load().catch(() => ({})))
+  }).finally(() => {
     sending = null
     announce()
     if (sendAgain) { sendAgain = false; drain() }
@@ -678,6 +685,7 @@ const pair = async ({ crmAddress, code }) => {
     await save({
       crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
       netError: '', selectedChats: [], serverChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0, pairRestore: null,
+      handoffRetryAt: 0,
       handoffs: { [link]: { hadLegacy: !!legacy?.hadLegacy, haltReason: legacy?.haltReason ?? null, done: false } },
       activeHalt: legacy?.haltReason ? { link, reason: legacy.haltReason, haltSeq: null } : null,
       ...(legacy ? { legacyPending: null } : {}),
@@ -930,12 +938,21 @@ const flushPending = async () => {
   if (!link) return true
   const entry = state.handoffs?.[link]
   if (entry && !entry.done) {
-    const { status, data } = await callCrm(state, 'POST', 'active-calls/handoff', { hadLegacy: !!entry.hadLegacy, ...(entry.haltReason ? { haltReason: entry.haltReason } : {}) })
+    if ((state.handoffRetryAt || 0) > Date.now()) { scheduleActive(state.handoffRetryAt); return false }
+    const { status, data, raw, retryAfter } = await callCrm(state, 'POST', 'active-calls/handoff', { hadLegacy: !!entry.hadLegacy, ...(entry.haltReason ? { haltReason: entry.haltReason } : {}) })
     if (!await acceptResponse(state, status)) return false
-    if (status !== 200) return false
+    if (status !== 200) {
+      const retryAt = Date.now() + C.handoffRetryDelay(raw?.retryAfterMs, retryAfter)
+      await locked(async () => {
+        const now = await load()
+        if (await linkOf(now) === link && now.handoffs?.[link] && !now.handoffs[link].done) await save({ handoffRetryAt: retryAt })
+      })
+      scheduleActive(retryAt)
+      return false
+    }
     await locked(async () => {
       const now = await load()
-      if (await linkOf(now) === link && now.handoffs?.[link]) await save({ handoffs: { ...now.handoffs, [link]: { ...now.handoffs[link], done: true } } })
+      if (await linkOf(now) === link && now.handoffs?.[link]) await save({ handoffs: { ...now.handoffs, [link]: { ...now.handoffs[link], done: true } }, handoffRetryAt: 0 })
     })
     await setHaltFrom(link, data)
   }

@@ -134,7 +134,7 @@ const createZalo = () => {
     uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
     groups: {}, // id -> mảng tin, mới tới cũ
     requests: [], names: {}, // names: id -> tên thật của getmg-v2
-    cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, l3String: false, hasMoreFlags: null, pageOverride: null,
+    cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0,
   }
   const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
@@ -151,6 +151,7 @@ const createZalo = () => {
       const entry = { kind: 'cloud', path: url.pathname, at: Date.now(), params, search: url.search, nretry: url.searchParams.get('nretry'), cookie: !!req.headers.cookie }
       zalo.requests.push(entry)
       if (zalo.cloudDelay) await delay(zalo.cloudDelay)
+      if (zalo.holdCloud) await zalo.holdCloud
       if (zalo.cloudMode === 'redirect') { res.writeHead(307, { location: '/api/other/path' }); return res.end() }
       if (zalo.cloudMode === 'outer-error') return json(res, { error_code: -69, error_message: 'x', data: null })
       if (zalo.cloudMode === 'garbage') return json(res, { error_code: 0, data: 'bm90LWFlcy1kYXRh' })

@@ -55,6 +55,12 @@ test('duplicate passive event wakes drain for an existing durable queue row', ()
   assert.equal(core.shouldDrainQueue(0, 1), true, 'duplicate candidate still wakes a pending queue row')
   assert.equal(core.shouldDrainQueue(1, 1), true, 'newly queued event wakes the drain')
   assert.equal(core.shouldDrainQueue(0, 0), false, 'irrelevant event does not wake the drain')
+  assert.equal(core.shouldRetryQueue(1, true), true, 'queued row gets a durable wake-up while readiness is temporarily closed')
+  assert.equal(core.shouldRetryQueue(0, true), false, 'empty queue needs no retry alarm')
+  assert.equal(core.shouldRetryQueue(1, false), false, 'disconnected queue waits for the next pair event')
+  assert.equal(core.handoffRetryDelay(4000), 30000, 'handoff retry has a 30 second minimum')
+  assert.equal(core.handoffRetryDelay(90000), 90000, 'handoff retry honors server retryAfterMs')
+  assert.equal(core.handoffRetryDelay(900000, 120000), 300000, 'handoff retry is capped at five minutes')
 })
 
 test('classifies retry statuses, split statuses, credentials and backoff', () => {
