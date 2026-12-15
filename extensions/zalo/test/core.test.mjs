@@ -597,6 +597,14 @@ test('nextTabDoc: tài liệu chỉ tiến theo docOrigin', () => {
   assert.equal(core.nextTabDoc(a, { docId: b.docId, docOrigin: 'z' }).changed, false)
 })
 
+test('accountChanged: chuyển tài khoản làm mất hiệu lực xác nhận danh sách ẩn cũ', () => {
+  assert.equal(core.accountChanged('A', 'B'), true)
+  assert.equal(core.accountChanged('B', 'A'), true)
+  assert.equal(core.accountChanged('A', 'A'), false)
+  assert.equal(core.accountChanged('', 'A'), true)
+  assert.equal(core.accountChanged('A', ''), false)
+})
+
 test('legacyEvidence: ba ca di trú và máy sạch', () => {
   assert.deepEqual(core.legacyEvidence({ probeRun: { phase: 'listen' } }), { hadLegacy: true, haltReason: 'di-tru-phase-listen' })
   assert.deepEqual(core.legacyEvidence({ probe: { status: 'paused', reason: 'khong-co-hook' } }), { hadLegacy: true, haltReason: 'di-tru-khong-co-hook' })

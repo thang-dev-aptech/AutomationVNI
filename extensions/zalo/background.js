@@ -486,7 +486,9 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     await ensureTabs()
     const currentTab = await chrome.tabs.get(tabId).catch(() => null)
     if (C.tabEventIsCurrent(eventVersion, tabVersions.get(tabId) || 0, !!currentTab)) {
+      const previousUid = tabs.get(tabId)
       tabs.set(tabId, uid || '')
+      if (C.accountChanged(previousUid, uid)) await locked(() => setHiddenTab(tabId, ''))
       if (data.kind === 'page-start') await locked(() => setHiddenTab(tabId, ''))
     }
   }
@@ -955,6 +957,11 @@ const learnActiveState = async () => {
     const patch = {}
     if (data.handoffDone === true && now.handoffs?.[link]) patch.handoffs = { ...now.handoffs, [link]: { ...now.handoffs[link], done: true } }
     if (typeof data.haltReason === 'string' && data.haltReason) patch.activeHalt = { link, reason: data.haltReason.slice(0, 40), haltSeq: Number.isSafeInteger(data.haltSeq) ? data.haltSeq : null }
+    const quietUntil = typeof data.quietUntil === 'number' ? data.quietUntil : Date.parse(data.quietUntil || '')
+    if (Number.isFinite(quietUntil) && quietUntil > Date.now()) {
+      patch.waitHandoff = true
+      patch.nextActiveAt = Math.max(now.nextActiveAt || 0, quietUntil)
+    } else if (data.quietUntil == null || (Number.isFinite(quietUntil) && quietUntil <= Date.now())) patch.waitHandoff = false
     if (Object.keys(patch).length) await save(patch)
   })
   await setHaltFrom(link, data)
@@ -1212,9 +1219,10 @@ const activeStep = async () => {
   await wakeRun()
   await autoStart()
   const pending = await flushPending()
-  // Dừng cục bộ chưa biết haltSeq (phản hồi result bị mất): hỏi GET state để popup gỡ được đúng lần dừng.
-  const halted = await load()
-  if (halted.activeHalt && halted.activeHalt.haltSeq === null && halted.activeHalt.link === await linkOf(halted)) await learnActiveState()
+  // State có thể đổi do admin thu hồi máy cũ hoặc một thiết bị khác đặt dừng.
+  // Đồng bộ trước khi mở lượt để quietUntil/haltReason chặn cục bộ, không chờ xin permit.
+  const linked = await load()
+  if (linked.deviceToken) await learnActiveState()
   if (!pending) return false
   const plan = await locked(openRun)
   if (!plan) return false

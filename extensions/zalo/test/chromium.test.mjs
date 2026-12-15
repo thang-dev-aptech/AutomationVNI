@@ -926,25 +926,30 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     const handoffCallsAfterDone = crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length
     await sleep(3500)
     assert.equal(crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length, handoffCallsAfterDone)
-    // Admin thu hồi máy cũ. CRM chặn an toàn sau thu hồi thiết bị chưa bàn giao;
-    // tiện ích vẫn phải hỏi lại CRM theo nhịp, và CRM mới là bên quyết định cấp giấy phép.
-    const reservePostsBeforeRevoke = crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length
+    // Admin thu hồi máy cũ. GET state phải đồng bộ halt và LegacyQuietUntil
+    // trước khi runner xin permit; cả hai đều chặn cục bộ.
     crm.revoke(tokenA)
     assert.equal(chA.haltReason, 'chua-ban-giao'); assert.ok(chA.quietUntil > Date.now())
-    await w.setStore({ nextActiveAt: 0, activeHalt: null, history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
-    await w.waitFor(async () => {
-      if (crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > reservePostsBeforeRevoke) return true
-      await w.run(w.sw, 'runActive().then(()=>1)')
-      return crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > reservePostsBeforeRevoke
-    }, 'sau khi admin thu hồi, runner không hỏi lại CRM', 60000)
-    const reserveAfterRevoke = crm.reserveResponses.at(-1)
-    assert.equal(reserveAfterRevoke.status, 409)
-    assert.equal(reserveAfterRevoke.data.reason, 'cho-ban-giao', 'CRM phải giữ chặn thu hồi chưa bàn giao')
-    assert.ok(reserveAfterRevoke.data.retryAfterMs > 0, 'CRM phải trả thời gian chờ còn lại của LegacyQuietUntil')
-    assert.equal(crm.grants.length, 0, 'CRM vẫn giữ chặn an toàn theo chua-ban-giao/LegacyQuietUntil')
+    const reservePostsBeforeRevoke = crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length
+    await w.setStore({ nextActiveAt: 0, callLog: { calls: [] }, activeHalt: null, history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
+    await w.run(w.sw, 'runActive().then(()=>1)')
+    await w.waitFor(async () => (await w.store('activeHalt'))?.reason === 'chua-ban-giao' && (await w.store('waitHandoff')), 'GET state chưa đồng bộ halt và LegacyQuietUntil')
+    assert.equal(crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length, reservePostsBeforeRevoke, 'halt/quietUntil từ state phải chặn trước khi xin permit')
     const stateAfterRevoke = await w.state()
-    assert.equal(stateAfterRevoke.waitHandoff, true, '409 cho-ban-giao phải được giữ trong trạng thái')
-    assert.ok((await w.store('nextActiveAt')) >= Date.now() + 4 * 60 * 1000, 'cho-ban-giao phải đặt nhịp thử lại 5 phút theo hợp đồng')
+    assert.equal(stateAfterRevoke.halt?.reason, 'chua-ban-giao', 'popup phải hiện dừng an toàn do thu hồi')
+    assert.equal(stateAfterRevoke.waitHandoff, true, 'popup phải hiện chờ LegacyQuietUntil')
+    assert.ok((await w.store('nextActiveAt')) >= chA.quietUntil, 'state phải giữ runner chờ tới hết LegacyQuietUntil')
+    await w.waitFor(async () => (await w.run(w.popup, 'document.querySelector("#halt-status").textContent')).includes('Chờ các máy khác cập nhật'), 'popup không hiện thời gian chờ')
+    assert.equal(await w.run(w.popup, 'document.querySelector("#halt-clear-button").hidden'), false, 'popup phải hiện nút Gỡ dừng an toàn')
+    await w.run(w.popup, 'document.querySelector("#halt-clear-button").click()', true)
+    await w.waitFor(async () => (await w.store('activeHalt')) === null, 'popup không gỡ được dừng theo haltSeq đã học')
+    assert.equal(chA.haltReason, null, 'CRM đã gỡ dừng, nhưng LegacyQuietUntil vẫn còn hiệu lực')
+    assert.equal((await w.state()).waitHandoff, true, 'popup phải tiếp tục hiện thời gian chờ sau khi gỡ dừng')
+    assert.ok((await w.run(w.popup, 'document.querySelector("#halt-status").textContent')).includes('Chờ các máy khác cập nhật'), 'gỡ halt không được ẩn LegacyQuietUntil khỏi popup')
+    await w.run(w.sw, 'runActive().then(()=>1)')
+    await sleep(500)
+    assert.equal(crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length, reservePostsBeforeRevoke, 'runner không xin permit trước LegacyQuietUntil')
+    assert.equal(crm.grants.length, 0, 'CRM vẫn giữ chặn an toàn theo LegacyQuietUntil')
     assert.equal(zalo.active().length, 0, 'không gọi Zalo trước khi CRM cho phép')
   } finally { await w.close() }
 })
