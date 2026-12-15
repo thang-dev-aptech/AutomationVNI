@@ -966,8 +966,18 @@ const learnActiveState = async () => {
     const quietUntil = typeof data.quietUntil === 'number' ? data.quietUntil : Date.parse(data.quietUntil || '')
     if (Number.isFinite(quietUntil) && quietUntil > Date.now()) {
       patch.waitHandoff = true
+      patch.quietUntil = quietUntil
       patch.nextActiveAt = Math.max(now.nextActiveAt || 0, quietUntil)
-    } else if (data.quietUntil == null || (Number.isFinite(quietUntil) && quietUntil <= Date.now())) patch.waitHandoff = false
+    } else if (data.quietUntil == null || (Number.isFinite(quietUntil) && quietUntil <= Date.now())) {
+      patch.waitHandoff = false
+      patch.quietUntil = null
+      // CRM may end the quiet period early. Remove only the delay that came
+      // from that period; retain ordinary backoff and call pacing.
+      const quietDelayAt = now.quietUntil || (now.waitHandoff ? now.nextActiveAt : 0)
+      if (now.waitHandoff && (now.nextActiveAt || 0) <= quietDelayAt) {
+        patch.nextActiveAt = C.nextCallAt(now.callLog, Date.now(), 0, scaledPace())
+      }
+    }
     if (Object.keys(patch).length) await save(patch)
   })
   await setHaltFrom(link, data)

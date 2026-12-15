@@ -363,7 +363,11 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     await emit(501, [msg('wrong-uid-message', 'peer-selected')]); await delay(700)
     assert.equal(sent('wrong-uid-message'), false, 'sai tài khoản không gửi tin')
     await run(zaloSession, "window.pushProfile('my-work-uid','Tài khoản công việc')")
-    await waitFor(async () => JSON.parse(await getPopupState()).status === 'connected', 'đúng tài khoản lại thì phải nối lại')
+    await waitFor(async () => JSON.parse(await getPopupState()).status === 'waiting-hidden', 'đổi lại tài khoản phải chờ danh sách ẩn mới')
+    await emit(501, [msg('right-uid-before-hidden', 'peer-selected')]); await delay(700)
+    assert.equal(sent('right-uid-before-hidden'), false, 'không gửi tin khi danh sách ẩn của tài khoản chưa được làm mới')
+    await run(zaloSession, "fetch('/hidden').then(r=>r.text()).then(t=>JSON.parse(t)).then(()=>1)")
+    await waitFor(async () => JSON.parse(await getPopupState()).status === 'connected', 'đúng tài khoản và danh sách ẩn mới thì phải nối lại')
 
     nextStatus = 401
     await emit(501, [msg('unauthorized-message', 'peer-selected')])
@@ -849,6 +853,8 @@ for (const legacy of [
       await w.waitFor(() => haltOf(w).haltReason?.startsWith('di-tru-'), 'CRM không dừng kênh')
       const halt = await w.store('activeHalt')
       assert.ok(halt?.reason.startsWith('di-tru-'))
+      const quietUntil = haltOf(w).quietUntil
+      assert.ok(quietUntil > Date.now(), 'CRM phải giữ LegacyQuietUntil ở tương lai')
       await w.setStore({ history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
       await w.alarmTicks(5)
       assert.equal(crm.grants.length, 0); assert.equal(zalo.active().length, 0); assert.equal((await w.store('activeRun')), null)
@@ -856,9 +862,16 @@ for (const legacy of [
       // Sau khi gỡ dừng, CRM vẫn giữ cho tới LegacyQuietUntil (hadLegacy): cho-ban-giao, 0 giấy phép.
       const state = await w.state()
       await w.run(w.popup, `chrome.runtime.sendMessage({type:'halt-clear',link:${JSON.stringify(state.halt.link)},haltSeq:${state.halt.haltSeq}}).then(JSON.stringify)`)
-      await w.waitFor(() => crm.log.some(r => r.path === 'active-calls' && r.method === 'POST'), 'chưa hỏi giấy phép sau khi gỡ dừng', 30000)
+      assert.ok((await w.store('nextActiveAt')) >= quietUntil, 'runner phải chờ tới hết LegacyQuietUntil')
       assert.equal(crm.grants.length, 0, 'trước LegacyQuietUntil không có giấy phép'); assert.equal(zalo.active().length, 0)
       assert.equal((await w.state()).waitHandoff, true)
+      // Advance the fake CRM and scheduler together to model the quiet deadline.
+      haltOf(w).quietUntil = 0
+      await w.setStore({ nextActiveAt: 0 })
+      await w.run(w.sw, 'runActive().then(()=>1)')
+      await w.waitFor(() => crm.log.some(r => r.path === 'active-calls' && r.method === 'POST'), 'chưa hỏi giấy phép sau khi gỡ dừng', 30000)
+      await w.waitFor(() => crm.grants.length === 1, 'runner không tiếp tục sau khi CRM xác nhận hết LegacyQuietUntil', 30000)
+      assert.equal((await w.store('waitHandoff')), false)
     } finally { await w.close() }
   })
 }
