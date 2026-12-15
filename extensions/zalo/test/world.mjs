@@ -21,13 +21,14 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 /** CRM giả. Mô hình đủ để kiểm hành vi của tiện ích; các ràng buộc sâu (giờ, ngày, khoá hàng, migration) do test backend phủ. */
 const createCrm = () => {
   const crm = {
-    channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [],
+    channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [],
     down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0,
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
   const send = (res, status, data, errorCode = null) => { res.writeHead(status, { 'content-type': 'application/json', ...CORS }); res.end(JSON.stringify({ success: status >= 200 && status < 300, data, message: '', errorCode })) }
+  const reserveReply = (res, status, data, errorCode = null) => { crm.reserveResponses.push({ status, data }); return send(res, status, data, errorCode) }
   const setHalt = (ch, reason) => { if (ch.haltReason) return; ch.haltReason = reason; ch.haltSeq += 1 }
   crm.setHalt = (uid, reason) => setHalt(channelOf(uid), reason)
   crm.revoke = token => { const info = crm.tokens.get(token); if (info) { const dev = channelOf(info.uid).devices.get(token); dev.revoked = true; if (!dev.handoff) { setHalt(channelOf(info.uid), 'chua-ban-giao'); channelOf(info.uid).quietUntil = Date.now() + 65 * 60000 } } }
@@ -79,16 +80,16 @@ const createCrm = () => {
       }
       if (path === 'active-calls' && req.method === 'POST') {
         if (crm.holdReserve) await crm.holdReserve
-        if (crm.forceReserve) return send(res, crm.forceReserve.status, crm.forceReserve.data, crm.forceReserve.errorCode || null)
+        if (crm.forceReserve) return reserveReply(res, crm.forceReserve.status, crm.forceReserve.data, crm.forceReserve.errorCode || null)
         expireOpen(ch)
-        if (crm.requireHandoffs && [...ch.devices.values()].some(d => !d.revoked && !d.handoff)) return send(res, 409, { reason: 'cho-ban-giao', retryAfterMs: 300000 }, 'ACTIVE_CALL_CHO_BAN_GIAO')
-        if (Date.now() < ch.quietUntil) return send(res, 409, { reason: 'cho-ban-giao', retryAfterMs: ch.quietUntil - Date.now() }, 'ACTIVE_CALL_CHO_BAN_GIAO')
-        if (ch.haltReason) return send(res, 409, { reason: 'dung-an-toan', haltReason: ch.haltReason, haltSeq: ch.haltSeq }, 'ACTIVE_CALL_DUNG_AN_TOAN')
-        if (ch.calls.some(c => !c.outcome)) return send(res, 409, { reason: 'dang-co-luot', retryAfterMs: 5000 }, 'ACTIVE_CALL_DANG_CO_LUOT')
-        if (ch.calls.some(c => c.nonce === body.nonce)) return send(res, 409, { reason: 'da-dung' }, 'ACTIVE_CALL_DA_DUNG')
+        if (crm.requireHandoffs && [...ch.devices.values()].some(d => !d.revoked && !d.handoff)) return reserveReply(res, 409, { reason: 'cho-ban-giao', retryAfterMs: 300000 }, 'ACTIVE_CALL_CHO_BAN_GIAO')
+        if (Date.now() < ch.quietUntil) return reserveReply(res, 409, { reason: 'cho-ban-giao', retryAfterMs: ch.quietUntil - Date.now() }, 'ACTIVE_CALL_CHO_BAN_GIAO')
+        if (ch.haltReason) return reserveReply(res, 409, { reason: 'dung-an-toan', haltReason: ch.haltReason, haltSeq: ch.haltSeq }, 'ACTIVE_CALL_DUNG_AN_TOAN')
+        if (ch.calls.some(c => !c.outcome)) return reserveReply(res, 409, { reason: 'dang-co-luot', retryAfterMs: 5000 }, 'ACTIVE_CALL_DANG_CO_LUOT')
+        if (ch.calls.some(c => c.nonce === body.nonce)) return reserveReply(res, 409, { reason: 'da-dung' }, 'ACTIVE_CALL_DA_DUNG')
         const call = { nonce: body.nonce, kind: body.kind, token, grantedAt: Date.now(), outcome: null }
         ch.calls.push(call); crm.grants.push({ uid: info.uid, ...call })
-        return send(res, 200, { ttlMs: crm.ttlMs })
+        return reserveReply(res, 200, { ttlMs: crm.ttlMs })
       }
       if (path === 'active-calls/result' && req.method === 'POST') {
         if (crm.forceResult) return send(res, crm.forceResult.status, crm.forceResult.data, crm.forceResult.errorCode || null)

@@ -337,7 +337,10 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     await call('Target.closeTarget', { targetId: otherTab })
     hiddenIds = ['peer-hidden', 'group-selected']; loginUid = 'my-work-uid'
     release(); await waiting
-    await waitFor(() => got('while-waiting-hidden') === 1, 'có danh sách chat ẩn rồi thì tin đang chờ phải được gửi', 40000)
+    await waitFor(() => got('while-waiting-hidden') === 1, async () => {
+      const snapshot = await run(popupSession, `Promise.all([chrome.storage.local.get(['pairRestore','selectionPending','selectionRevision','selectedChats','serverChats','deviceToken','retryAt','blocked']),chrome.storage.session.get(['held','hiddenTabs','tabDocs']),new Promise(resolve=>{const r=indexedDB.open('zalo-crm-inbox');r.onsuccess=()=>{const q=r.result.transaction('queue').objectStore('queue').getAll();q.onsuccess=()=>resolve(q.result.filter(x=>x.messageId==='while-waiting-hidden').map(({uid,messageId,type,threadId,isGroup,lane,attempts,nextAttempt})=>({uid,messageId,type,threadId,isGroup,lane,attempts,nextAttempt})))}})]).then(([local,session,queue])=>JSON.stringify({local:{...local,pairRestore:local.pairRestore||null},session,queue}))`)
+      return `có danh sách chat ẩn rồi thì tin đang chờ phải được gửi | state=${snapshot}; requests=${JSON.stringify(messageRequests.filter(r=>r.messages?.some(m=>m.messageId==='while-waiting-hidden')))}; accepted=${got('while-waiting-hidden')}; hiddenIds=${JSON.stringify(hiddenIds)}; loginUid=${loginUid}`
+    }, 40000)
     assert.equal(sent('hidden-while-closed'), false, 'tin của chat vừa ẩn đã bị gửi')
     assert.equal(await listed('group-selected'), false, 'chat vừa ẩn phải tự ra khỏi danh sách')
     assert.equal(putBodies.at(-1).chats.some(c => c.threadId === 'group-selected'), false, 'CRM phải biết chat vừa ẩn không còn trong danh sách')
@@ -704,7 +707,10 @@ test('Chromium 1.4.0: tạm dừng và tab thứ hai ở pha reserving thì 0 l�
     await w.run(w.popup, "chrome.runtime.sendMessage({type:'history-resume'}).then(JSON.stringify)")
     await w.waitFor(() => zalo.cloud().length === 1, 'tiếp tục mà không chạy lượt kế', 40000)
     await w.waitFor(() => crm.results.length === 2 && crm.results[1].outcome === 'done', 'lượt kế không xong')
-    await w.waitFor(async () => (await w.idb('queue')).length === 0, 'hàng lịch sử của lượt trước chưa được gửi hết')
+    await w.waitFor(async () => (await w.idb('queue')).length === 0, async () => {
+      const snapshot = await w.run(w.sw, `Promise.all([chrome.storage.local.get(['selectedChats','serverChats','selectionPending','retryAt','deviceToken','blocked','pairRestore','activeHalt','nextActiveAt']),chrome.storage.session.get(['hiddenTabs','held']),new Promise(resolve=>{const r=indexedDB.open('zalo-crm-inbox');r.onsuccess=()=>{const q=r.result.transaction('queue').objectStore('queue').getAll();q.onsuccess=()=>resolve(q.result)}})]).then(([local,session,queue])=>JSON.stringify({local,session,queue:queue.map(({uid,messageId,type,threadId,isGroup,lane,attempts,nextAttempt})=>({uid,messageId,type,threadId,isGroup,lane,attempts,nextAttempt})),dueNow:queue.filter(x=>x.nextAttempt<=Date.now()).length,heldRecallIds:ZaloExtensionCore.heldRecalls(queue).map(x=>x.messageId)}))`)
+      return `hàng lịch sử của lượt trước chưa được gửi hết | state=${snapshot}; CRM messages=${JSON.stringify(crm.messages.map(x=>x.messages?.map(m=>({messageId:m.messageId,type:m.type,threadId:m.threadId}))))}; accepted=${JSON.stringify(crm.accepted.map(m=>({messageId:m.messageId,type:m.type,threadId:m.threadId})))}`
+    })
     // b) Tab thứ hai mở trong lúc giữ chỗ: Q1 hỏng, not-sent, 0 lần phát thêm; hai tab thì 0 giữ chỗ.
     zalo.groups['1001'] = makeGroupHistory('1001', 30, 9000n) // còn gì để xin: đặt lại nhóm chưa xong
     await w.idbPut('historyGroups', [{ uid: 'my-work-uid', groupId: '1001', calls: 0, cursor: null, isOld: 0, done: false, doneReason: '' }])
@@ -874,7 +880,7 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     await w.waitFor(() => crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length >= 1, 'handoff lỗi chưa được thử')
     const firstHandoffFailureCount = crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length
     const handoffRetryAt = await w.store('handoffRetryAt')
-    assert.ok(handoffRetryAt >= Date.now() + 20000, `handoff lỗi cần backoff bền; retryAt=${handoffRetryAt}`)
+    assert.ok(handoffRetryAt >= Date.now() + 25000, `handoff lỗi cần backoff bền tối thiểu 30 giây; retryAt=${handoffRetryAt}`)
     for (let i = 0; i < 3; i++) await w.run(w.sw, 'runActive().then(()=>1)')
     await sleep(3500)
     assert.equal(crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length, firstHandoffFailureCount, 'worker wakes không được bỏ qua handoff backoff')
@@ -907,15 +913,9 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
       const state = await w.state()
       return crm.channel('my-work-uid').chats.some(c => c.threadId === '1001') && state.chats.some(c => c.threadId === '1001' && c.selected) && !state.selectionPending
     }, 'CRM chưa xác nhận nhóm khi ghép lại A')
-    await w.setStore({ history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
-    const reservePostsBeforeA = crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length
-    await w.run(w.sw, 'runActive().then(()=>1)')
-    await w.waitFor(() => crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > reservePostsBeforeA, async () => {
-      const state = await w.state()
-      return `kênh A chưa hỏi giấy phép sau khi ghép lại | active-calls POST=${crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length}; state/handoff=${crm.log.filter(r => /active-calls\/(state|handoff)$/.test(r.path)).length}; handoffDone=${JSON.stringify((await w.store('handoffs')))}; CRM handoff successes=${JSON.stringify(crm.handoffBodies.map(h=>({uid:h.uid,body:h.body})))}; failHandoff=${crm.failHandoff}; devicesA=${JSON.stringify([...crm.channel('my-work-uid').devices.values()].map(d=>({revoked:d.revoked,handoff:d.handoff})))}; history=${JSON.stringify(await w.store('history'))}; waitHandoff=${state.waitHandoff}`
-    }, 30000)
-    assert.equal(crm.grants.length, 0, 'kênh A chờ bàn giao của máy cũ'); assert.equal(zalo.active().length, 0)
-    assert.equal((await w.state()).waitHandoff, true)
+    assert.equal(chA.devices.get(tokenA).revoked, false, 'máy cũ vẫn chưa bị admin thu hồi')
+    assert.equal(crm.grants.length, 0, 'không có giấy phép khi thiết bị cũ chưa được thu hồi')
+    assert.equal(zalo.active().length, 0)
     // Không poll state/handoff liên tục sau khi bàn giao của thiết bị hiện tại đã hoàn tất.
     const handoffCallsAfterDone = crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length
     await sleep(3500)
@@ -925,10 +925,18 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     const reservePostsBeforeRevoke = crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length
     crm.revoke(tokenA)
     assert.equal(chA.haltReason, 'chua-ban-giao'); assert.ok(chA.quietUntil > Date.now())
-    await w.setStore({ nextActiveAt: 0, activeHalt: null })
+    await w.setStore({ nextActiveAt: 0, activeHalt: null, history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
     await w.run(w.sw, 'runActive().then(()=>1)')
     await w.waitFor(() => crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length > reservePostsBeforeRevoke, 'sau khi admin thu hồi, runner không hỏi lại CRM')
+    const reserveAfterRevoke = crm.reserveResponses.at(-1)
+    assert.equal(reserveAfterRevoke.status, 409)
+    assert.equal(reserveAfterRevoke.data.reason, 'cho-ban-giao', 'CRM phải giữ chặn thu hồi chưa bàn giao')
+    assert.ok(reserveAfterRevoke.data.retryAfterMs > 0, 'CRM phải trả thời gian chờ còn lại của LegacyQuietUntil')
     assert.equal(crm.grants.length, 0, 'CRM vẫn giữ chặn an toàn theo chua-ban-giao/LegacyQuietUntil')
+    const stateAfterRevoke = await w.state()
+    assert.equal(stateAfterRevoke.waitHandoff, true, '409 cho-ban-giao phải được giữ trong trạng thái')
+    assert.ok((await w.store('nextActiveAt')) >= Date.now() + 4 * 60 * 1000, 'cho-ban-giao phải đặt nhịp thử lại 5 phút theo hợp đồng')
+    assert.equal(zalo.active().length, 0, 'không gọi Zalo trước khi CRM cho phép')
   } finally { await w.close() }
 })
 

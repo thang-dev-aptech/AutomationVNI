@@ -1166,6 +1166,10 @@ const finalizeRun = async (run, answer) => {
   })
   announce()
   await flushPending().catch(() => {})
+  // A successful history page may have just written durable rows to IndexedDB.
+  // Wake the passive sender now; `activeSoon()` only schedules the next active
+  // call and must not leave history rows waiting for the next heartbeat.
+  if (run.task === 'group-history' && verdict.outcome === 'done') sendSoon()
   activeSoon()
 }
 
