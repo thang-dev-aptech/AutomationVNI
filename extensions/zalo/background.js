@@ -1151,7 +1151,11 @@ const activeStep = async () => {
   await migrate()
   await wakeRun()
   await autoStart()
-  if (!await flushPending()) return false
+  const pending = await flushPending()
+  // Dừng cục bộ chưa biết haltSeq (phản hồi result bị mất): hỏi GET state để popup gỡ được đúng lần dừng.
+  const halted = await load()
+  if (halted.activeHalt && halted.activeHalt.haltSeq === null && halted.activeHalt.link === await linkOf(halted)) await learnActiveState()
+  if (!pending) return false
   const plan = await locked(openRun)
   if (!plan) return false
   if (plan.at) { scheduleActive(plan.at); return false }

@@ -22,7 +22,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 const createCrm = () => {
   const crm = {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [],
-    down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, ttlMs: 10000, requireHandoffs: true,
+    down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0,
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
@@ -68,6 +68,7 @@ const createCrm = () => {
       }
       if (path === 'active-calls/state') return send(res, 200, { channelId: `channel-${info.uid}`, deviceId: token, haltReason: ch.haltReason, haltSeq: ch.haltSeq, haltEffectiveAt: null, handoffDone: !!dev.handoff, quietUntil: ch.quietUntil || null })
       if (path === 'active-calls/handoff' && req.method === 'POST') {
+        if (crm.failHandoff) return send(res, 503, null, 'TEST_503')
         crm.handoffBodies.push({ uid: info.uid, token, body })
         if (!dev.handoff) {
           dev.handoff = { hadLegacy: !!body.hadLegacy, haltReason: body.haltReason || null }
@@ -233,11 +234,19 @@ export const createWorld = async (options = {}) => {
     await delay(1500)
     w.popup = await w.target(`chrome-extension://${extId}/popup.html`)
     await delay(300)
+    await w.attachWorker()
+  }
+  w.attachWorker = async () => {
     await w.state() // đánh thức phần nền
     const info = (await w.call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
     assert.ok(info, 'không thấy service worker của tiện ích')
     w.sw = await w.attach(info.targetId)
     await w.run(w.sw, `globalThis.__testPaceScale = ${options.paceScale ?? 0.01}`) // chỉ rút độ ngẫu nhiên; khoảng cách tối thiểu 30 giây luôn thật
+  }
+  /** Cho phần nền ngủ rồi đánh thức: bộ nhớ trong (liveRunId...) mất, storage và IndexedDB còn. */
+  w.restartWorker = async () => {
+    await w.call('ServiceWorker.enable', {}, w.popup); await w.call('ServiceWorker.stopAllWorkers', {}, w.popup); await delay(500)
+    await w.attachWorker()
   }
   w.close = async () => {
     try { w.cdp?.close() } catch {}
