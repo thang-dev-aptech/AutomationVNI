@@ -51,6 +51,12 @@ test('filters before enqueue and builds only bounded batches', () => {
   assert.equal(batches.flat().length, many.length)
 })
 
+test('duplicate passive event wakes drain for an existing durable queue row', () => {
+  assert.equal(core.shouldDrainQueue(0, 1), true, 'duplicate candidate still wakes a pending queue row')
+  assert.equal(core.shouldDrainQueue(1, 1), true, 'newly queued event wakes the drain')
+  assert.equal(core.shouldDrainQueue(0, 0), false, 'irrelevant event does not wake the drain')
+})
+
 test('classifies retry statuses, split statuses, credentials and backoff', () => {
   for (const status of [0, 404, 408, 429, 500, 503]) assert.equal(core.classifyHttp(status), 'retry')
   for (const status of [400, 413]) assert.equal(core.classifyHttp(status), 'split')

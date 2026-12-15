@@ -352,7 +352,10 @@ const onMessages = async (uid, data, tabId) => {
     return count
   })
   if (added && await readStore('queue', 'count') > MAX_QUEUE) await prune()
-  if (added) sendSoon()
+  // Even when this event is a duplicate, the matching queue row may be a
+  // durable row left behind before its earlier wake-up ran (for example when
+  // the same passive message arrives through JSON.parse and the socket).
+  if (added || messages.length) sendSoon()
   if (messages.some(m => m.isGroup)) activeSoon()
 }
 /**
@@ -786,8 +789,12 @@ const tokenFor = (state, link) => state.deviceToken && link ? state : null
 const scheduleActive = at => {
   clearTimeout(activeTimer)
   const wait = Math.max(0, at - Date.now())
+  // Keep a live-worker timer for prompt progress and an alarm as the durable
+  // wake-up if Chrome suspends the service worker before the timer fires.
+  // `openRun` rechecks nextActiveAt, so duplicate wake-ups cannot bypass pacing.
+  chrome.alarms.clear('active').catch(() => {})
+  activeTimer = setTimeout(() => runActive().catch(() => {}), wait)
   if (wait > 30000) chrome.alarms.create('active', { when: at }).catch(() => {})
-  else activeTimer = setTimeout(() => runActive().catch(() => {}), wait)
 }
 const activeSoon = () => { activeSoonTimer ??= setTimeout(() => { activeSoonTimer = null; runActive().catch(() => {}) }, 3000 * paceScale()) }
 const sendTab = async (tabId, message) => { try { return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }) } catch { return null } }
@@ -995,8 +1002,6 @@ const openRun = async () => {
   const entry = state.handoffs?.[link]
   if (entry && !entry.done) return null
   if ((state.pendingReports || []).length) return null
-  const gapAt = Math.max(state.nextActiveAt || 0, C.nextCallAt(state.callLog, now, 0, scaledPace()))
-  if (gapAt > now) return { at: gapAt }
   await ensureTabs()
   const found = await zaloTabs()
   if (found.length !== 1 || tabs.get(found[0].id) !== state.pairedUid || !await hiddenKnown(state)) return null
@@ -1022,6 +1027,12 @@ const openRun = async () => {
     run = { ...base, task: 'group-history', groupId: picked.next.groupId, crmThreadId: picked.next.crmThreadId, cursor: g?.cursor ?? null, isOld: g?.isOld ?? 0 }
   }
   if (!run) return null
+  // Decide whether any work remains before applying the call gap. In
+  // particular, the last completed group should move history to `done`
+  // immediately; a rate limit applies to the next Zalo request, not to local
+  // bookkeeping that confirms there is no next request.
+  const gapAt = Math.max(state.nextActiveAt || 0, C.nextCallAt(state.callLog, now, 0, scaledPace()))
+  if (gapAt > now) return { at: gapAt }
   liveRunId = run.runId
   await save({ activeRun: run })
   return { run }

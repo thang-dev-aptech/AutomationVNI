@@ -264,9 +264,9 @@ export const createWorld = async (options = {}) => {
     const until = Date.now() + timeout
     while (Date.now() < until) { if (await fn()) return; await delay(200) }
     let extra = ''
-    try { extra = ` | activeRun=${JSON.stringify(await w.store('activeRun'))} halt=${JSON.stringify(await w.store('activeHalt'))} history=${JSON.stringify(await w.store('history'))}` } catch {}
+    try { extra = ` | activeRun=${JSON.stringify(await w.store('activeRun'))} nextActiveAt=${JSON.stringify(await w.store('nextActiveAt'))} pendingReports=${JSON.stringify(await w.store('pendingReports'))} halt=${JSON.stringify(await w.store('activeHalt'))} history=${JSON.stringify(await w.store('history'))} session=${JSON.stringify(await w.allSession())}` } catch {}
     extra += ` | crm=${JSON.stringify(crm.log.filter(r => r.path.startsWith('active-calls')).map(r => [r.method, r.path]))} grants=${crm.grants.length} zalo=${zalo.requests.map(r => r.kind)} halt=${JSON.stringify([...crm.channels.values()].map(c => c.haltReason))}`
-    assert.fail(`${message}${extra}`)
+    assert.fail(`${typeof message === 'function' ? await message() : message}${extra}`)
   }
   w.state = async () => JSON.parse(await w.run(w.popup, "chrome.runtime.sendMessage({type:'get-state'}).then(x=>JSON.stringify(x))"))
   w.report = async () => JSON.parse(await w.run(w.popup, "chrome.runtime.sendMessage({type:'technical-report'}).then(x=>JSON.stringify(x))"))

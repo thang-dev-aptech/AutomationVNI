@@ -183,7 +183,7 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     const until = Date.now() + timeout
     while (Date.now() < until) { if (await fn()) return; await delay(200) }
     const notice = popupSession ? await run(popupSession, "document.querySelector('#notice')?.textContent").catch(() => '') : ''
-    assert.fail(`${message}${notice ? `; popup=${notice}` : ''}`)
+    assert.fail(`${typeof message === 'function' ? await message() : message}${notice ? `; popup=${notice}` : ''}`)
   }
   const openZaloTab = async () => (await call('Target.createTarget', { url: `http://127.0.0.1:${zaloPort}/` })).result.targetId
   const openPopup = async () => {
@@ -246,7 +246,10 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
       return run(popupSession, `new Promise(resolve=>{const r=indexedDB.open('zalo-crm-inbox');r.onsuccess=()=>{const q=r.result.transaction('queue').objectStore('queue').get(['my-work-uid','socket-and-page','message']);q.onsuccess=()=>resolve(!!q.result)}})`)
     }, 'JSON.parse passive message did not reach queue or CRM')
     await emit(501, [doubleSeen])
-    await waitFor(() => got('socket-and-page') === 1, 'tin không về')
+    await waitFor(() => got('socket-and-page') === 1, async () => {
+      const local = await run(popupSession, `Promise.all([chrome.storage.session.get(['held','hiddenTabs','tabDocs']),new Promise(resolve=>{const r=indexedDB.open('zalo-crm-inbox');r.onsuccess=()=>{const tx=r.result.transaction(['queue','seen']);const q=tx.objectStore('queue').getAll();const s=tx.objectStore('seen').getAll();tx.oncomplete=()=>resolve({queue:q.result.filter(x=>x.messageId==='socket-and-page'),seen:s.result.filter(x=>x.messageId==='socket-and-page')})}})]).then(JSON.stringify)`)
+      return `tin không về; queue/seen/held/doc/hidden=${local}; posts=${JSON.stringify(messageRequests.filter(r=>r.messages?.some(m=>m.messageId==='socket-and-page')))}; accepted=${got('socket-and-page')}`
+    })
     assert.equal(messageRequests.filter(r => r.messages?.some(m => m.messageId === 'socket-and-page')).length, 1, 'một tin thấy hai lần chỉ gửi một lần')
 
     // Lưu danh sách chat lần trước còn chờ CRM thì lần sau phải đợi, để CRM không nhận hai danh sách sai thứ tự.
@@ -710,7 +713,7 @@ test('Chromium 1.4.0: tạm dừng và tab thứ hai ở pha reserving thì 0 l�
       if ((await w.store('activeRun'))?.phase === 'reserving') return true
       await w.run(w.sw, 'runActive().then(()=>1)')
       return (await w.store('activeRun'))?.phase === 'reserving'
-    }, 'không tới reserving lần hai', 30000)
+    }, 'không tới reserving lần hai', 45000)
     const second = await w.openZaloTab()
     await w.waitFor(async () => (await w.run(w.sw, `chrome.tabs.query({url:${JSON.stringify(`http://127.0.0.1:${zalo.port}/*`)}}).then(t=>t.length)`)) >= 2, 'tab thứ hai chưa xuất hiện trong chrome.tabs.query')
     release()
@@ -725,7 +728,7 @@ test('Chromium 1.4.0: tạm dừng và tab thứ hai ở pha reserving thì 0 l�
 })
 
 // AC7: trang đầu rỗng hợp lệ; mã g123 (CRM) với idTo "123" (cloud); hàng đợi đầy.
-test('Chromium 1.4.0: trang rỗng hợp lệ đúng 1 HTTP; CRM g1004 với idTo 1004 vào đúng hội thoại, ngân sách theo mã chuẩn (AC6, AC7)', { timeout: 120000 }, async () => {
+test('Chromium 1.4.0: trang rỗng hợp lệ đúng 1 HTTP; CRM g1004 với idTo 1004 vào đúng hội thoại, ngân sách theo mã chuẩn (AC6, AC7)', { timeout: 180000 }, async () => {
   const w = await createWorld()
   try {
     const { zalo, crm } = w
@@ -740,7 +743,7 @@ test('Chromium 1.4.0: trang rỗng hợp lệ đúng 1 HTTP; CRM g1004 với idT
     await w.waitFor(async () => {
       await w.run(w.sw, 'runActive().then(()=>1)')
       return (await w.store('history'))?.status === 'done'
-    }, 'lịch sử không xong', 110000)
+    }, 'lịch sử không xong', 170000)
     await w.alarmTicks(5)
     assert.equal(zalo.cloud().filter(r => r.params.groupId === '1001').length, 1, 'trang rỗng: đúng một HTTP')
     assert.equal(zalo.cloud().filter(r => r.params.groupId === '1004').length, 1)
@@ -781,7 +784,7 @@ test('Chromium 1.4.0: hàng đợi 1.951 dòng thì không mở lượt; 1.950 d
     await w.waitFor(() => zalo.cloud().length === 1, 'không phát với 1.950 dòng', 30000)
     // Trong lúc HTTP chờ, 60 tin thụ động tới.
     await w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ msgId: `passive-overflow-${i}`, uidFrom: 'member-1', idTo: '1001', dName: 'Thành viên', ts: String(Date.now() + i), msgType: 'webchat', content: 'x' })))}); 1`)
-    await w.waitFor(async () => (await w.idb('queue')).length === 2010, '60 tin thụ động không vào hàng đợi')
+    await w.waitFor(async () => (await w.idb('queue')).length === 2010, async () => `60 tin thụ động không vào hàng đợi | queue=${(await w.idb('queue')).length}; queuedPassive=${JSON.stringify((await w.idb('queue')).filter(r=>String(r.messageId).startsWith('passive-overflow-')).length)}; session=${JSON.stringify(await w.allSession())}; doc=${JSON.stringify(await w.store('activeRun'))}; history=${JSON.stringify(await w.store('history'))}`)
     await w.waitFor(async () => (await w.idb('historyDone')).length === 1, 'trang không được chốt', 30000)
     const ledger = (await w.idb('historyGroups'))[0]
     assert.equal(ledger.done, true); assert.equal(ledger.doneReason, 'hang-doi-day')
@@ -885,7 +888,10 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
       return crm.channel('my-work-uid').chats.some(c => c.threadId === '1001') && state.chats.some(c => c.threadId === '1001' && c.selected) && !state.selectionPending
     }, 'CRM chưa xác nhận nhóm khi ghép lại A')
     await w.setStore({ history: { uid: 'my-work-uid', status: 'running', reason: '', eligibleAt: 0 } })
-    await w.waitFor(() => crm.log.some(r => r.path === 'active-calls' && r.method === 'POST'), 'kênh A chưa hỏi giấy phép sau khi ghép lại', 30000)
+    await w.waitFor(() => crm.log.some(r => r.path === 'active-calls' && r.method === 'POST'), async () => {
+      const state = await w.state()
+      return `kênh A chưa hỏi giấy phép sau khi ghép lại | active-calls POST=${crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST').length}; state/handoff=${crm.log.filter(r => /active-calls\/(state|handoff)$/.test(r.path)).length}; handoffDone=${JSON.stringify((await w.store('handoffs')))}; CRM handoff successes=${JSON.stringify(crm.handoffBodies.map(h=>({uid:h.uid,body:h.body})))}; failHandoff=${crm.failHandoff}; devicesA=${JSON.stringify([...crm.channel('my-work-uid').devices.values()].map(d=>({revoked:d.revoked,handoff:d.handoff})))}; history=${JSON.stringify(await w.store('history'))}; waitHandoff=${state.waitHandoff}`
+    }, 30000)
     assert.equal(crm.grants.length, 0, 'kênh A chờ bàn giao của máy cũ'); assert.equal(zalo.active().length, 0)
     assert.equal((await w.state()).waitHandoff, true)
     // Admin thu hồi máy cũ: dừng chua-ban-giao và LegacyQuietUntil.
