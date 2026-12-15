@@ -905,11 +905,15 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     await w.run(w.popup, "document.querySelector('#disconnect-button').click()", true)
     await w.waitFor(async () => !(await w.state()).connected, 'ngắt B không xong')
     zalo.uid = 'my-work-uid'; zalo.name = 'Tài khoản công việc'
-    await w.run(w.sw, "chrome.storage.session.get('hiddenTabs').then(({hiddenTabs={}})=>{for(const id of Object.keys(hiddenTabs)) hiddenTabs[id]=''; return chrome.storage.session.set({hiddenTabs})}).then(()=>1)")
-    await w.run(w.zaloTab, "window.pushProfile('my-work-uid','Tài khoản công việc'); window.pushHidden(['1003']); 1")
+    // Let the account event reach the background before the hidden snapshot. These are separate
+    // Zalo responses in production; emitting both synchronously can race the async runtime listener.
+    await w.run(w.zaloTab, "window.pushProfile('my-work-uid','Tài khoản công việc'); 1")
     await w.waitFor(async () => (await w.state()).accountName === 'Tài khoản công việc', 'chưa thấy tài khoản A')
-    await w.waitFor(async () => Object.values((await w.allSession()).hiddenTabs || {}).includes('my-work-uid'), 'hook chưa báo lại danh sách ẩn cho tài khoản A')
+    assert.equal((await w.store('history')).uid, 'uid-b', 'khi chưa ghép lại, lịch sử cũ vẫn được gắn với UID B')
+    await w.run(w.zaloTab, "window.pushHidden(['1003']); 1")
+    await w.waitFor(async () => Object.values(JSON.parse(await w.allSession()).hiddenTabs || {}).includes('my-work-uid'), 'hook chưa báo lại danh sách ẩn cho tài khoản A')
     await w.pair()
+    assert.equal((await w.store('history')).uid, 'my-work-uid', 'ghép lại phải khởi tạo lịch sử cho UID A, không dùng UID B')
     await w.touchGroups(['1001'])
     await w.waitFor(async () => {
       const state = await w.state()
