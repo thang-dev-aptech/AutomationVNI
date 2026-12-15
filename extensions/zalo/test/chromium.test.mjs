@@ -65,7 +65,7 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
         if (failId && body?.messages?.some(m => m.messageId === failId)) return apiResponse(res, 500, null, 'TEST_500')
         if (nextStatus !== 200) { const status = nextStatus; nextStatus = 200; return apiResponse(res, status, null, `TEST_${status}`) }
         const refuse = id => { if (id !== refuseOnce) return false; refuseOnce = ''; return true }
-        const results = (body?.messages || []).map(m => ({ messageId: m.messageId, status: refuse(m.messageId) ? 'not-selected' : 'accepted' }))
+        const results = (body?.messages || []).map(m => ({ messageId: m.messageId, status: refuse(m.messageId) ? 'not-selected' : 'accepted', type: m.type }))
         for (const message of body?.messages || []) if (results.find(r => r.messageId === message.messageId).status === 'accepted') accepted.push(message)
         return apiResponse(res, 200, results)
       }
@@ -876,7 +876,7 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     const handoffRetryAt = await w.store('handoffRetryAt')
     assert.ok(handoffRetryAt >= Date.now() + 20000, `handoff lỗi cần backoff bền; retryAt=${handoffRetryAt}`)
     for (let i = 0; i < 3; i++) await w.run(w.sw, 'runActive().then(()=>1)')
-    await delay(3500)
+    await sleep(3500)
     assert.equal(crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length, firstHandoffFailureCount, 'worker wakes không được bỏ qua handoff backoff')
     // Bấm đúng nút "Ngắt" của popup (hai lần, như giao diện đòi).
     await w.run(w.popup, "document.querySelector('#disconnect-button').click()", true)
@@ -918,7 +918,7 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     assert.equal((await w.state()).waitHandoff, true)
     // Không poll state/handoff liên tục sau khi bàn giao của thiết bị hiện tại đã hoàn tất.
     const handoffCallsAfterDone = crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length
-    await delay(3500)
+    await sleep(3500)
     assert.equal(crm.log.filter(r => r.path === 'active-calls/handoff' && r.method === 'POST').length, handoffCallsAfterDone)
     // Admin thu hồi máy cũ. CRM chặn an toàn sau thu hồi thiết bị chưa bàn giao;
     // tiện ích vẫn phải hỏi lại CRM theo nhịp, và CRM mới là bên quyết định cấp giấy phép.
