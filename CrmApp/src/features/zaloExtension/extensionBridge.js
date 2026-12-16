@@ -33,7 +33,8 @@ export function readStoreUrl(env = import.meta.env) {
   }
 }
 
-const cleanName = (value) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120) : '')
+const isControl = (ch) => { const c = ch.charCodeAt(0); return c < 0x20 || c === 0x7f }
+const cleanName = (value) => (typeof value === 'string' ? Array.from(value).filter((ch) => !isControl(ch)).join('').trim().slice(0, 120) : '')
 
 const failureReason = (error) => {
   const status = error?.response?.status

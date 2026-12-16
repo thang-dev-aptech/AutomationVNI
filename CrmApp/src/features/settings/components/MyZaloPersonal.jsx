@@ -68,7 +68,7 @@ export default function MyZaloPersonal({ active = true, onDisabled }) {
   const devices = data?.devices ?? []
   const live = devices.filter((d) => !d.revokedAt)
   const revoked = devices.filter((d) => d.revokedAt)
-  const now = data?.now ?? Date.now()
+  const now = data?.now ?? 0
   return (
     <section data-testid="settings-zalo-personal-mine">
       <header className="crm-account-settings-header">
