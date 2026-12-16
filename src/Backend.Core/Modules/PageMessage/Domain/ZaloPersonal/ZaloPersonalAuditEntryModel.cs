@@ -26,4 +26,6 @@ public static class ZaloPersonalAuditActions
     public const string RevokeDevice = "ThuHoiThietBi";
     public const string Disconnect = "NgatTaiKhoan";
     public const string AcknowledgeStaffChannel = "DaXemTaiKhoanMoi";
+    public const string RequestPurge = "YeuCauXoaLichSu";
+    public const string PurgeDone = "XoaLichSuXong";
 }

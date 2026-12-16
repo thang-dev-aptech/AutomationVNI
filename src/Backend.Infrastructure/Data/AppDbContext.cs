@@ -143,6 +143,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalPairerModel> ZaloPersonalPairers => Set<ZaloPersonalPairerModel>();
     public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
     public DbSet<ZaloPersonalStaffChannelModel> ZaloPersonalStaffChannels => Set<ZaloPersonalStaffChannelModel>();
+    public DbSet<ZaloPersonalPurgeJobModel> ZaloPersonalPurgeJobs => Set<ZaloPersonalPurgeJobModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -230,6 +231,19 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasKey(x => x.DeviceId);
             e.Property(x => x.HaltReason).HasMaxLength(40);
             e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalPurgeJobModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPurgeJobs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Status).HasMaxLength(16).IsRequired();
+            e.Property(x => x.LastErrorCode).HasMaxLength(120);
+            e.HasIndex(x => new { x.SocialChannelId, x.Status });
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            // Một kênh có tối đa một lần xoá chưa xong: bấm hai lần hay hai người bấm cùng lúc vẫn chỉ một job.
+            e.HasIndex(x => x.SocialChannelId).IsUnique().HasFilter("\"Status\" <> 'xong'")
+                .HasDatabaseName("IX_ZaloPersonalPurgeJobs_OneOpenPerChannel");
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ZaloPersonalProfileModel>(e =>
         {
@@ -919,6 +933,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.PhoneE164).HasMaxLength(20);
             e.Property(x => x.RawMatched).HasMaxLength(40);
             e.Property(x => x.DeletedByStaff).HasDefaultValue(false);
+            // Xoá lịch sử Zalo cá nhân gỡ nguồn tin theo danh sách Id tin; không có chỉ số thì mỗi lô quét cả bảng.
+            e.HasIndex(x => x.SourceMessageId);
         });
 
         modelBuilder.Entity<CrmCustomerActionLogModel>(e =>
