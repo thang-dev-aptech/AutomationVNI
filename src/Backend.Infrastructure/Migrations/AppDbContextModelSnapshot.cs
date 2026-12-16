@@ -3397,6 +3397,43 @@ namespace Backend.Migrations
                     b.ToTable("ZaloPersonalPairingCodes", (string)null);
                 });
 
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalProfileModel", b =>
+                {
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("AvatarObservedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("PhoneE164")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("PhoneObservedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PhoneStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UpdatedByDeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.HasKey("SocialChannelId");
+
+                    b.ToTable("ZaloPersonalProfiles", (string)null);
+                });
+
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSelectedChatModel", b =>
                 {
                     b.Property<Guid>("SocialChannelId")
@@ -4852,6 +4889,15 @@ namespace Backend.Migrations
                     b.HasOne("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalDeviceModel", null)
                         .WithMany()
                         .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalProfileModel", b =>
+                {
+                    b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
+                        .WithMany()
+                        .HasForeignKey("SocialChannelId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

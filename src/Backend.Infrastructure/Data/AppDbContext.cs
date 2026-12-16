@@ -139,6 +139,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalActiveCallStateModel> ZaloPersonalActiveCallStates => Set<ZaloPersonalActiveCallStateModel>();
     public DbSet<ZaloPersonalActiveCallModel> ZaloPersonalActiveCalls => Set<ZaloPersonalActiveCallModel>();
     public DbSet<ZaloPersonalHandoffModel> ZaloPersonalHandoffs => Set<ZaloPersonalHandoffModel>();
+    public DbSet<ZaloPersonalProfileModel> ZaloPersonalProfiles => Set<ZaloPersonalProfileModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -206,6 +207,15 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasKey(x => x.DeviceId);
             e.Property(x => x.HaltReason).HasMaxLength(40);
             e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalProfileModel>(e =>
+        {
+            e.ToTable("ZaloPersonalProfiles");
+            e.HasKey(x => x.SocialChannelId);
+            e.Property(x => x.AvatarUrl).HasMaxLength(500);
+            e.Property(x => x.PhoneStatus).HasMaxLength(16);
+            e.Property(x => x.PhoneE164).HasMaxLength(20);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(ViLower), [typeof(string)])!)

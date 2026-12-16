@@ -5,7 +5,16 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
 
 public sealed record PairingCodeResult(string Code, DateTime ExpiresAt);
 public sealed record ZaloPersonalAccount(Guid ChannelId, string ZaloUserId, string DisplayName,
-    bool IsActive, IReadOnlyList<ZaloPersonalDeviceInfo> Devices);
+    bool IsActive, IReadOnlyList<ZaloPersonalDeviceInfo> Devices, ZaloPersonalProfileInfo? Profile = null);
+/// <summary>Hồ sơ chính chủ trả cho Admin. <c>PhoneE164</c> chỉ có khi <c>PhoneStatus</c> là <c>full</c>.</summary>
+public sealed record ZaloPersonalProfileInfo(string? AvatarUrl, DateTime? AvatarObservedAt, string? PhoneStatus,
+    string? PhoneE164, DateTime? PhoneObservedAt, DateTime UpdatedAt);
+/// <summary>Một lần cập nhật hồ sơ từ tiện ích. Phần nào null thì không đụng tới phần đó (gói từng phần).</summary>
+public sealed record ZaloPersonalProfileUpdate(ZaloPersonalAvatarPart? Avatar, ZaloPersonalPhonePart? Phone);
+public sealed record ZaloPersonalAvatarPart(DateTime ObservedAt, string? Url);
+/// <summary><c>Status</c> đã qua ZaloPersonalProfileRules; <c>E164</c> chỉ có khi là full.</summary>
+public sealed record ZaloPersonalPhonePart(DateTime ObservedAt, string Status, string? E164);
+public sealed record ZaloPersonalProfileWriteResult(bool AvatarApplied, bool PhoneApplied);
 public sealed record ZaloPersonalDeviceInfo(Guid Id, string Name, DateTime CreatedAt,
     DateTime? LastSeenAt, DateTime? RevokedAt);
 public sealed record ZaloPersonalChat(string ThreadId, bool IsGroup, string Name);
@@ -48,6 +57,8 @@ public interface IZaloPersonalStore
     Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid deviceId, string zaloUserId,
         IReadOnlyList<ZaloPersonalIncomingMessage?> messages, CancellationToken ct)
         => throw new NotSupportedException("Message ingestion is not configured.");
+    Task<ZaloPersonalProfileWriteResult?> UpdateProfileAsync(Guid deviceId, string zaloUserId, ZaloPersonalProfileUpdate update, CancellationToken ct)
+        => throw new NotSupportedException("Profile sync is not configured.");
     Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid deviceId, string zaloUserId, string kind, Guid nonce, CancellationToken ct)
         => throw new NotSupportedException("Active call ledger is not configured.");
     Task<ZaloPersonalActiveCallReply> ReportActiveCallResultAsync(Guid deviceId, string zaloUserId, Guid nonce,
@@ -76,6 +87,8 @@ public sealed class ZaloPersonalService(IZaloPersonalStore store)
     public Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid device, string uid,
         IReadOnlyList<ZaloPersonalIncomingMessage?> messages, CancellationToken ct)
         => store.ReceiveMessagesAsync(device, uid, messages, ct);
+    public Task<ZaloPersonalProfileWriteResult?> UpdateProfileAsync(Guid device, string uid, ZaloPersonalProfileUpdate update, CancellationToken ct)
+        => store.UpdateProfileAsync(device, uid, update, ct);
     public Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid device, string uid, string kind, Guid nonce, CancellationToken ct)
         => store.GrantActiveCallAsync(device, uid, kind, nonce, ct);
     public Task<ZaloPersonalActiveCallReply> ReportActiveCallResultAsync(Guid device, string uid, Guid nonce, string outcome, int? errorCode, CancellationToken ct)

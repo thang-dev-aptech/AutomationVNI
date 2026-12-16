@@ -31,8 +31,14 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var ids = channels.Select(x => x.Id).ToArray();
         var devices = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.SocialChannelId != null && ids.Contains(x.SocialChannelId.Value))
             .ToListAsync(ct);
+        var profiles = await db.ZaloPersonalProfiles.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
+            .ToDictionaryAsync(x => x.SocialChannelId, ct);
         return channels.Select(c => new ZaloPersonalAccount(c.Id, c.ExternalPageId, c.PageName, c.IsActive,
-            devices.Where(d => d.SocialChannelId == c.Id).Select(d => new ZaloPersonalDeviceInfo(d.Id, d.Name, d.CreatedAt, d.LastSeenAt, d.RevokedAt)).ToArray())).ToArray();
+            devices.Where(d => d.SocialChannelId == c.Id).Select(d => new ZaloPersonalDeviceInfo(d.Id, d.Name, d.CreatedAt, d.LastSeenAt, d.RevokedAt)).ToArray(),
+            // Kênh đã ngắt không trả hồ sơ, kể cả khi còn sót dòng.
+            c.IsActive && profiles.TryGetValue(c.Id, out var p)
+                ? new ZaloPersonalProfileInfo(p.AvatarUrl, p.AvatarObservedAt, p.PhoneStatus, p.PhoneE164, p.PhoneObservedAt, p.UpdatedAt)
+                : null)).ToArray();
     }
 
     public async Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct)
@@ -68,6 +74,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await HaltForUnhandedRevocationAsync(channelId, active, now, ct);
         // Ghép lại phải chọn chat từ đầu, không tự chuyển tiếp các chat đã chọn trước khi ngắt.
         await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
+        // Ngắt kênh xoá hồ sơ chính chủ (ảnh, số): ghép lại phải nhận hồ sơ mới từ tiện ích.
+        await db.ZaloPersonalProfiles.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         channel.IsActive = false;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

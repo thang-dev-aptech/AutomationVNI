@@ -1,0 +1,75 @@
+using System.Text.RegularExpressions;
+using Backend.Modules.Crm.Customers.Domain;
+
+namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
+
+/// <summary>Trạng thái số của hồ sơ chính chủ. Tiện ích và CRM dùng cùng bảng quy tắc (extensions/zalo/core.js: classifyOwnPhone).</summary>
+public static class ZaloPersonalPhoneStatus
+{
+    public const string Full = "full";
+    public const string Hidden = "hidden";
+    public const string Missing = "missing";
+    public const string Unverified = "unverified";
+}
+
+/// <summary>Kết quả kiểm một số điện thoại từ hồ sơ chính chủ. <see cref="E164"/> chỉ có khi trạng thái là <c>full</c>.</summary>
+public sealed record ZaloPersonalPhoneCheck(string Status, string? E164);
+
+public static partial class ZaloPersonalProfileRules
+{
+    /// <summary>
+    /// Miền ảnh đại diện Zalo được chấp nhận, so đúng cả tên miền. Danh sách lấy từ ví dụ công khai của zca-js,
+    /// CHƯA đối chiếu trên Zalo Web thật (kế hoạch 16/12, mục 1): ảnh từ miền khác bị bỏ và CRM hiện chữ cái đầu.
+    /// Giữ trùng với AVATAR_HOSTS trong extensions/zalo/core.js.
+    /// </summary>
+    public static readonly IReadOnlySet<string> AvatarHosts = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "s120-ava-talk.zadn.vn",
+        "s240-ava-talk.zadn.vn",
+    };
+
+    public const int MaxAvatarLength = 500;
+
+    // Ký tự che: dấu sao, chữ x, chấm tròn và các dấu tương tự. Có một ký tự che là coi như số đã bị ẩn, kể cả khi còn đủ chữ số.
+    [GeneratedRegex(@"[*xX•●·∙⋅…]", RegexOptions.CultureInvariant)]
+    private static partial Regex MaskRegex();
+
+    // Toàn chuỗi đúng MỘT số: dấu + tuỳ chọn ở đầu, rồi chữ số với dấu cách, chấm, gạch nối, ngoặc. Không có chữ, không có dấu phẩy hay gạch chéo.
+    [GeneratedRegex(@"^\+?[0-9](?:[0-9 .\-()]{6,22})[0-9]$", RegexOptions.CultureInvariant)]
+    private static partial Regex SingleNumberRegex();
+
+    /// <summary>
+    /// Áp bảng quy tắc mục 2 cho chuỗi số đã nhận: null/rỗng → missing; có ký tự che → hidden; một số di động VN hợp lệ → full (E.164);
+    /// còn lại (sai định dạng, nhiều số, mã nước khác chưa hỗ trợ) → unverified. Không bao giờ tự gán +84 cho số có mã nước khác.
+    /// </summary>
+    public static ZaloPersonalPhoneCheck ClassifyPhone(string? raw)
+    {
+        if (raw is null) return new(ZaloPersonalPhoneStatus.Missing, null);
+        var value = raw.Trim();
+        if (value.Length == 0) return new(ZaloPersonalPhoneStatus.Missing, null);
+        if (value.Length > 40) return new(ZaloPersonalPhoneStatus.Unverified, null);
+        if (MaskRegex().IsMatch(value)) return new(ZaloPersonalPhoneStatus.Hidden, null);
+        if (!SingleNumberRegex().IsMatch(value)) return new(ZaloPersonalPhoneStatus.Unverified, null);
+        var digits = new string(value.Where(char.IsAsciiDigit).ToArray());
+        // Chỉ hai dạng: 0xxxxxxxxx hoặc 84/+84 + 9 số. Mã nước khác chưa có mẫu xác nhận nên không nhận.
+        var vietnamese = (digits.Length == 10 && digits[0] == '0') || (digits.Length == 11 && digits.StartsWith("84", StringComparison.Ordinal));
+        if (!vietnamese || (value.StartsWith('+') && !digits.StartsWith("84", StringComparison.Ordinal)))
+            return new(ZaloPersonalPhoneStatus.Unverified, null);
+        var e164 = VietnamesePhoneNormalizer.TryNormalize(digits);
+        return e164 is null ? new(ZaloPersonalPhoneStatus.Unverified, null) : new(ZaloPersonalPhoneStatus.Full, e164);
+    }
+
+    /// <summary>
+    /// Ảnh hợp lệ: HTTPS, đúng một miền trong <see cref="AvatarHosts"/>, cổng mặc định, không có thông tin đăng nhập,
+    /// không có tham số hay phần sau dấu #. URL có tham số có thể là URL ký ngắn hạn hoặc mang khoá phiên nên bị bỏ.
+    /// </summary>
+    public static bool ValidAvatarUrl(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > MaxAvatarLength || value.Any(c => c <= ' ' || c == '\\' || c > '~')) return false;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return false;
+        return uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo)
+            && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) && !value.Contains('?') && !value.Contains('#')
+            && AvatarHosts.Contains(uri.Host) && uri.AbsolutePath.Length > 1
+            && value.StartsWith("https://" + uri.Host + "/", StringComparison.Ordinal);
+    }
+}

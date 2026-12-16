@@ -104,6 +104,50 @@ public sealed class ZaloPersonalController(ZaloPersonalService service) : Contro
         return result is null ? Forbid() : Ok(ApiResponse.Ok(result));
     }
 
+    /// <summary>
+    /// Hồ sơ chính chủ (ảnh, trạng thái số) do tiện ích gửi sau khi ghép hoặc khi đổi. Mỗi phần tuỳ chọn; thiếu phần nào thì giữ nguyên phần đó.
+    /// Số chỉ được gửi kèm trạng thái <c>full</c>; máy chủ kiểm lại số theo cùng bảng quy tắc với tiện ích.
+    /// </summary>
+    [HttpPut("profile")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileRequest request, CancellationToken ct)
+    {
+        if (!Valid(request.ZaloUserId, 200) || (request.Avatar is null && request.Phone is null))
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Hồ sơ không hợp lệ."));
+        ZaloPersonalAvatarPart? avatar = null;
+        if (request.Avatar is { } a)
+        {
+            if (ObservedAt(a.ObservedAt) is not { } at || (a.Url?.Length ?? 0) > ZaloPersonalProfileRules.MaxAvatarLength)
+                return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Ảnh đại diện không hợp lệ."));
+            avatar = new(at, a.Url);
+        }
+        ZaloPersonalPhonePart? phone = null;
+        if (request.Phone is { } p)
+        {
+            if (ObservedAt(p.ObservedAt) is not { } at) return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Trạng thái số không hợp lệ."));
+            switch (p.Status)
+            {
+                case ZaloPersonalPhoneStatus.Full when p.Number is { Length: > 0 and <= 40 }:
+                    // Máy chủ không tin trạng thái của tiện ích: số bị che vẫn là hidden, số lạ là unverified.
+                    var check = ZaloPersonalProfileRules.ClassifyPhone(p.Number);
+                    phone = new(at, check.Status, check.E164);
+                    break;
+                case ZaloPersonalPhoneStatus.Hidden or ZaloPersonalPhoneStatus.Missing or ZaloPersonalPhoneStatus.Unverified when p.Number is null:
+                    phone = new(at, p.Status, null);
+                    break;
+                default:
+                    return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Trạng thái số không hợp lệ."));
+            }
+        }
+        var result = await service.UpdateProfileAsync(DeviceId(), request.ZaloUserId!, new(avatar, phone), ct);
+        return result is null ? Forbid() : Ok(ApiResponse.Ok(new { avatarApplied = result.AvatarApplied, phoneApplied = result.PhoneApplied }));
+    }
+
+    // Mốc quan sát là mili giây Unix từ máy có tiện ích; trước 2020 hoặc quá năm 9999 là dữ liệu sai.
+    private static DateTime? ObservedAt(long? ms)
+        => ms is { } v && v >= 1577836800000 && v <= 253402300799999 ? DateTimeOffset.FromUnixTimeMilliseconds(v).UtcDateTime : null;
+
     [HttpPost("active-calls")]
     [Authorize(AuthenticationSchemes = DeviceScheme)]
     [RequestSizeLimit(4 * 1024)]
@@ -188,5 +232,8 @@ public sealed record ActiveCallHandoffRequest(bool? HadLegacy, string? HaltReaso
 public sealed record ActiveCallClearRequest(int? HaltSeq);
 public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName);
 public sealed record HeartbeatRequest(string? ZaloUserId);
+public sealed record UpdateProfileRequest(string? ZaloUserId, ProfileAvatarRequest? Avatar, ProfilePhoneRequest? Phone);
+public sealed record ProfileAvatarRequest(long? ObservedAt, string? Url);
+public sealed record ProfilePhoneRequest(long? ObservedAt, string? Status, string? Number);
 public sealed record ReplaceChatsRequest(string? ZaloUserId, IReadOnlyList<ZaloPersonalChat>? Chats);
 public sealed record ReceiveMessagesRequest(string? ZaloUserId, IReadOnlyList<ZaloPersonalIncomingMessage?>? Messages);
