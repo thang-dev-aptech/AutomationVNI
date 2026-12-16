@@ -18,6 +18,8 @@
     let loginUid = ''
     let profile = null
     let groups = []
+    // Ảnh và trạng thái số của chính chủ: chỉ phát khi UID của hồ sơ trùng UID đăng nhập. Không bao giờ giữ hay phát chữ số.
+    let mine = null // { uid, avatar?: { url, observedAt }, phone?: { status, observedAt } }
     // Danh sách ẩn gắn với UID chủ (core.reduceHidden). Chưa biết chủ thì giữ ở pending, không phát.
     let hs = { uid: '', hidden: null, hiddenOwner: null, pending: null }
     const account = () => {
@@ -26,12 +28,32 @@
     }
     const emitAccount = () => { const value = account(); if (value) emit(value) }
     const ownUid = () => loginUid || profile?.uid || ''
+    const emitProfile = () => {
+      if (!mine || !loginUid || mine.uid !== loginUid || !(mine.avatar || mine.phone)) return
+      emit({ kind: 'profile', ownerUid: loginUid, ...(mine.avatar ? { avatar: mine.avatar } : {}), ...(mine.phone ? { phone: mine.phone } : {}) })
+    }
+    /** Ghi phần hồ sơ vừa đọc; đổi giá trị thì lấy giờ mới, trùng giá trị thì giữ giờ cũ. Trả về true nếu có đổi. */
+    const noteSelf = found => {
+      const keys = ['avatar', 'phone'].filter(key => Object.hasOwn(found, key))
+      if (!keys.length || (loginUid && found.uid !== loginUid)) return false // hồ sơ của người khác: không đụng hồ sơ chính chủ
+      if (!mine || mine.uid !== found.uid) mine = { uid: found.uid }
+      let changed = false
+      for (const key of keys) {
+        const value = key === 'avatar' ? { url: found.avatar } : { status: found.phone }
+        const old = mine[key]
+        if (old && (key === 'avatar' ? old.url === value.url : old.status === value.status)) continue
+        mine[key] = { ...value, observedAt: Date.now() }
+        changed = true
+      }
+      return changed
+    }
     const emitHidden = () => { if (hs.hidden && hs.hiddenOwner && hs.hiddenOwner === ownUid()) emit({ kind: 'hidden', ownerUid: hs.hiddenOwner, ids: hs.hidden }) }
     // Báo hook đã chạy và phát lại những gì đã biết: account trước, hidden sau. Gọi khi hook khởi động, khi cầu nối báo sẵn sàng và khi phần nền yêu cầu `replay`.
     const announce = () => {
       emit({ kind: 'hook-ready' })
       emitAccount()
       emitHidden()
+      emitProfile()
       if (groups.length) emit({ kind: 'groups', ownerUid: ownUid(), groups })
     }
     document.addEventListener('crm-zalo-bridge-ready', announce)
@@ -63,14 +85,21 @@
       const uidBefore = ownUid()
       const found = core.readShape(value, uidBefore)
       // Cập nhật UID trước, rồi mới đọc danh sách ẩn của chính object này.
-      if (found.loginUid) { if (loginUid && loginUid !== found.loginUid) profile = null; loginUid = found.loginUid }
-      if (found.profile) profile = found.profile
+      let selfChanged = false
+      if (found.loginUid) {
+        if (loginUid && loginUid !== found.loginUid) profile = null
+        if (mine && mine.uid !== found.loginUid) mine = null // hồ sơ của tài khoản trước không bao giờ đi theo tài khoản mới
+        selfChanged = !loginUid && !!mine // hồ sơ tới trước thông tin đăng nhập: giờ mới đủ điều kiện phát
+        loginUid = found.loginUid
+      }
+      if (found.profile) { profile = { uid: found.profile.uid, name: found.profile.name }; if (noteSelf(found.profile)) selfChanged = true }
       const reduced = core.reduceHidden(hs, { uid: ownUid(), hidden: found.hidden || null })
       hs = reduced.state
       if (reduced.resetGroups) { groups = []; prepared = null }
       const accountChanged = stringify(account()) !== before
       if (accountChanged) emitAccount()
       if (reduced.emitHidden) emitHidden()
+      if (selfChanged) emitProfile()
       if (found.groups?.length) { groups = [...groups, ...found.groups].slice(-1000); emit({ kind: 'groups', ownerUid: ownUid(), groups: found.groups }) }
       return { messages: found.messages || [], uid: found.uid }
     }

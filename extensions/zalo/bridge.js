@@ -29,7 +29,7 @@
     chain = chain.then(() => deliver(stamped, sendUid))
   }
   forward({ kind: 'page-start' }) // trước mọi dữ liệu của trang này
-  const OWNED = ['messages', 'groups', 'hidden']
+  const OWNED = ['messages', 'groups', 'hidden', 'profile']
   const clean = data => {
     const phase = data.phase === 'sau-phat' ? 'sau-phat' : 'truoc-phat'
     const shaped = typeof data.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(data.reason) ? data.reason : null

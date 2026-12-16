@@ -1027,3 +1027,75 @@ test('Chromium 1.4.0: trang hai bị ẩn rồi Zalo trả -69 vẫn chốt zalo
     assert.equal(zalo.cloud().length, 2)
   } finally { await w.close() }
 })
+
+// Hồ sơ chính chủ (kế hoạch 16/12): chỉ ảnh và trạng thái số đi tới CRM, không chữ số nào rời trang; A→B→A không gửi chéo; CRM cũ (404) và 403 không chặn phần khác.
+test('Chromium: hồ sơ chính chủ gửi ảnh và trạng thái số, không lộ chữ số, không gửi chéo tài khoản, lỗi hồ sơ không chặn tin', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  const AVATAR_A = 'https://s120-ava-talk.zadn.vn/fake/a.jpg'
+  const AVATAR_B = 'https://s240-ava-talk.zadn.vn/fake/b.jpg'
+  const FAKE_PHONE = '0912 345 678' // số giả
+  const DIGITS = /0?912\s?345\s?678|912345678/
+  try {
+    const { zalo, crm } = w
+    zalo.profileExtra = { avatar: AVATAR_A, phoneNumber: FAKE_PHONE }
+    await w.launch()
+    await w.run(w.zaloTab, "window.__ev = []; document.addEventListener('crm-zalo-event', e => window.__ev.push(String(e.detail))); 1")
+    await w.pair()
+    await w.waitFor(() => crm.profiles.length >= 1, 'chưa gửi hồ sơ sau khi ghép', 20000)
+    const first = crm.profiles[0]
+    assert.equal(first.uid, 'my-work-uid')
+    assert.deepEqual([first.body.zaloUserId, first.body.avatar.url, first.body.phone.status], ['my-work-uid', AVATAR_A, 'unverified']) // 'full' chưa có đường truyền riêng
+    assert.ok(Number.isSafeInteger(first.body.avatar.observedAt) && Number.isSafeInteger(first.body.phone.observedAt))
+    await w.waitFor(async () => (await w.store('profilePending')) === null, 'bản chờ chưa được xoá sau khi CRM nhận')
+
+    // Đổi số thành dạng che: một PUT mới với 'hidden', ảnh giữ nguyên.
+    await w.run(w.zaloTab, `window.pushProfile('my-work-uid', 'Tài khoản công việc', { phoneNumber: '091****678' }); 1`)
+    await w.waitFor(() => crm.profiles.some(p => p.body.phone?.status === 'hidden'), 'chưa gửi trạng thái số đã ẩn')
+
+    // Sang tài khoản B trên cùng tab: không gửi gì của B cho liên kết A.
+    const beforeB = crm.profiles.length
+    await w.run(w.zaloTab, `window.pushProfile('uid-b', 'Tài khoản B', { avatar: '${AVATAR_B}', phoneNumber: '0987 654 321' }); 1`)
+    await w.waitFor(async () => (await w.store('observed'))?.uid === 'uid-b', 'chưa thấy tài khoản B')
+    await w.run(w.sw, 'tick().then(()=>1)')
+    await sleep(1500)
+    assert.equal(crm.profiles.length, beforeB, 'không được gửi hồ sơ khi tài khoản đang mở khác tài khoản đã ghép')
+    // Quay lại A: chỉ hồ sơ A mới đọc được gửi, không mang ảnh của B.
+    await w.run(w.zaloTab, `window.pushProfile('my-work-uid', 'Tài khoản công việc', { avatar: '${AVATAR_A}', phoneNumber: '' }); 1`)
+    await w.waitFor(() => crm.profiles.some(p => p.body.phone?.status === 'missing'), 'chưa gửi hồ sơ A sau khi quay lại')
+    assert.ok(crm.profiles.every(p => p.uid === 'my-work-uid' && p.body.zaloUserId === 'my-work-uid' && !p.raw.includes(AVATAR_B)), 'hồ sơ B bị gửi chéo')
+
+    // CRM cũ chưa có PUT profile (404): nghỉ, không khoá tiện ích, tin vẫn đi.
+    crm.profileStatus = 404
+    const before404 = crm.profiles.length
+    await w.run(w.zaloTab, `window.pushProfile('my-work-uid', 'Tài khoản công việc', { phoneNumber: '091****678' }); 1`)
+    await w.waitFor(async () => (await w.store('profileUnsupported'))?.until > Date.now(), 'không ghi nhận CRM chưa hỗ trợ')
+    assert.equal(crm.profiles.length, before404 + 1)
+    await w.run(w.zaloTab, `window.pushProfile('my-work-uid', 'Tài khoản công việc', { phoneNumber: '' }); 1`)
+    await w.run(w.sw, 'tick().then(()=>1)')
+    await sleep(1500)
+    assert.equal(crm.profiles.length, before404 + 1, 'đang nghỉ 24 giờ thì không gọi lại')
+    // 403: bỏ bản chờ, không đặt blocked như các lời gọi khác.
+    crm.profileStatus = 403
+    await w.setStore({ profileUnsupported: null })
+    await w.run(w.zaloTab, `window.pushProfile('my-work-uid', 'Tài khoản công việc', { phoneNumber: '091****678' }); 1`)
+    await w.waitFor(() => crm.profiles.length > before404 + 1, 'chưa thử gửi lại sau khi hết nghỉ')
+    await w.waitFor(async () => (await w.store('profilePending')) === null, '403 phải bỏ bản chờ')
+    assert.notEqual(await w.store('blocked'), true, 'lỗi hồ sơ không được khoá tiện ích')
+    // Sau khi đổi tài khoản, tin chờ danh sách chat ẩn của A như mọi khi (hành vi có sẵn, không liên quan hồ sơ).
+    await w.run(w.zaloTab, "window.pushHidden(['1003']); 1")
+    await w.waitFor(async () => Object.values(JSON.parse(await w.allSession()).hiddenTabs || {}).includes('my-work-uid'), 'chưa nhận lại danh sách ẩn của A')
+    const messagesBefore = crm.messages.length
+    await w.touchGroups(['1001'])
+    await w.waitFor(() => crm.messages.length > messagesBefore, 'tin không đi sau lỗi hồ sơ', 20000)
+
+    // Không chữ số nào của số giả rời trang: sự kiện DOM, storage, session, mọi thân gửi CRM.
+    await w.run(w.zaloTab, "document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id: 'r1', kind: 'replay' }) })); 1")
+    await sleep(300)
+    const domEvents = JSON.parse(await w.run(w.zaloTab, 'JSON.stringify(window.__ev)'))
+    assert.ok(domEvents.some(e => e.includes('"kind":"profile"')), 'không thấy sự kiện profile')
+    const everything = [...domEvents, await w.allStorage(), await w.allSession(), JSON.stringify(crm.log), JSON.stringify(crm.profiles.map(p => p.raw))].join('\n')
+    assert.doesNotMatch(everything, DIGITS)
+    assert.doesNotMatch(everything, /0987\s?654\s?321|987654321/)
+    for (const secret of secretMarkers()) assert.ok(!everything.includes(secret), 'lộ bí mật phiên')
+  } finally { await w.close() }
+})

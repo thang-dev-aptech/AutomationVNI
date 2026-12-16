@@ -109,6 +109,86 @@
   ].filter(Boolean)
   const SOCKET_COMMANDS = new Set([501, 510, 511, 521, 551])
   const eventsFromSocket = (cmd, payload, ownUid = '') => SOCKET_COMMANDS.has(Number(cmd)) ? eventsFromPayload(payload?.data, ownUid) : []
+  // ── Hồ sơ chính chủ (kế hoạch 16/12): ảnh đại diện và trạng thái số, KHÔNG chép chữ số ──
+  /**
+   * Miền ảnh đại diện được nhận, so đúng cả tên miền. Lấy từ ví dụ công khai của zca-js, CHƯA đối chiếu trên Zalo Web thật.
+   * Giữ trùng với ZaloPersonalProfileRules.AvatarHosts ở backend: ảnh từ miền khác bị bỏ, CRM hiện chữ cái đầu.
+   */
+  const AVATAR_HOSTS = new Set(['s120-ava-talk.zadn.vn', 's240-ava-talk.zadn.vn'])
+  const PHONE_STATUSES = new Set(['full', 'hidden', 'missing', 'unverified'])
+  /** Ảnh hợp lệ: HTTPS, đúng miền trong AVATAR_HOSTS, cổng mặc định, không thông tin đăng nhập, không tham số, không phần sau #. */
+  const validAvatarUrl = value => {
+    if (typeof value !== 'string' || !value || value.length > 500 || /[\x00-\x20\\\x7f-\uffff]/.test(value) || /[?#]/.test(value)) return false
+    try {
+      const u = new URL(value)
+      return u.protocol === 'https:' && !u.port && !u.username && !u.password && AVATAR_HOSTS.has(u.hostname)
+        && u.pathname.length > 1 && value.startsWith(`https://${u.hostname}/`)
+    } catch { return false }
+  }
+  /**
+   * Cùng bảng quy tắc với ZaloPersonalProfileRules.ClassifyPhone ở backend, nhưng CHỈ trả trạng thái:
+   * chữ số không bao giờ rời hàm này. 'full' ở đây chỉ nghĩa là "trông như một số di động VN", backend mới xác nhận.
+   */
+  const classifyOwnPhone = raw => {
+    if (raw === null || raw === undefined) return 'missing'
+    if (typeof raw !== 'string') return 'unverified'
+    const value = raw.trim()
+    if (!value) return 'missing'
+    if (value.length > 40) return 'unverified'
+    if (/[*xX•●·∙⋅…]/.test(value)) return 'hidden'
+    if (!/^\+?[0-9](?:[0-9 .\-()]{6,22})[0-9]$/.test(value)) return 'unverified'
+    const digits = value.replace(/[^0-9]/g, '')
+    const vietnamese = (digits.length === 10 && digits[0] === '0') || (digits.length === 11 && digits.startsWith('84'))
+    if (!vietnamese || (value.startsWith('+') && !digits.startsWith('84'))) return 'unverified'
+    return 'full'
+  }
+  /** Phần hồ sơ đọc được từ object `profile` của trang: chỉ có khoá nào khi trang có trường đó (thiếu trường = chưa biết, không phải xoá). */
+  const readOwnProfile = me => {
+    const out = {}
+    if (Object.hasOwn(me, 'avatar')) out.avatar = validAvatarUrl(me.avatar) ? me.avatar : null
+    if (Object.hasOwn(me, 'phoneNumber')) out.phone = classifyOwnPhone(me.phoneNumber)
+    return out
+  }
+  const validObservedAt = v => Number.isSafeInteger(v) && v >= 1577836800000 && v <= 253402300799999
+  /**
+   * Phần hồ sơ đã kiểm từ một sự kiện 'profile' của trang: ảnh (URL hợp lệ hoặc null) và trạng thái số, mỗi phần kèm giờ thấy.
+   * Không có trường nào mang chữ số: phần nền bỏ mọi trường khác của sự kiện.
+   */
+  const profileParts = event => {
+    const out = {}
+    const a = event?.avatar
+    if (a && typeof a === 'object' && validObservedAt(a.observedAt) && (a.url === null || validAvatarUrl(a.url))) out.avatar = { url: a.url, observedAt: a.observedAt }
+    const p = event?.phone
+    if (p && typeof p === 'object' && validObservedAt(p.observedAt) && PHONE_STATUSES.has(p.status)) out.phone = { status: p.status, observedAt: p.observedAt }
+    return out
+  }
+  /** Gộp phần mới vào bản chờ gửi của đúng liên kết và UID: mỗi phần giữ lần thấy mới nhất. Bản chờ của liên kết khác bị thay. `rev` tăng khi có đổi. */
+  const mergeProfile = (pending, parts, link, uid) => {
+    const base = pending && pending.link === link && pending.uid === uid ? pending : { link, uid, rev: 0 }
+    const next = { ...base }
+    let changed = base !== pending
+    for (const key of ['avatar', 'phone']) {
+      const part = parts[key]
+      if (!part) continue
+      const old = base[key]
+      if (old && old.observedAt > part.observedAt) continue
+      if (old && old.observedAt === part.observedAt && (key === 'avatar' ? old.url === part.url : old.status === part.status)) continue
+      next[key] = part
+      changed = true
+    }
+    if (!changed) return pending
+    next.rev = (base.rev || 0) + 1
+    return next.avatar || next.phone ? next : null
+  }
+  /**
+   * Thân PUT profile. Chữ số không bao giờ tới đây: 'full' (trang có số đầy đủ) gửi thành 'unverified' cho tới khi có đường truyền riêng
+   * giữa trang và tiện ích (kế hoạch 16/12, mục 3.2). Backend và CRM đã sẵn cho 'full' kèm số.
+   */
+  const profileBody = pending => ({
+    zaloUserId: pending.uid,
+    ...(pending.avatar ? { avatar: { observedAt: pending.avatar.observedAt, url: pending.avatar.url } } : {}),
+    ...(pending.phone ? { phone: { observedAt: pending.phone.observedAt, status: pending.phone.status === 'full' ? 'unverified' : pending.phone.status } } : {}),
+  })
   // Trang bọc dữ liệu 0 tới 2 lớp: { error_code, data: { error_code, data } }.
   const layersOf = root => [root, root?.data, root?.data?.data].filter(v => v && typeof v === 'object')
   /** Nhận dạng một đối tượng trang vừa đọc, chỉ theo tên trường. Chỉ chép đúng ID và tên, không chép trường khác. */
@@ -122,7 +202,7 @@
     for (const data of layers) {
       // Thông tin đăng nhập cũng chứa khoá phiên (zpw_enk): chỉ dùng để nhận ra đối tượng, không bao giờ chép.
       const me = data.profile
-      if (!found.profile && me && typeof me === 'object' && idText(me.userId)) found.profile = { uid: idText(me.userId).slice(0, 200), name: clip(me.displayName || me.zaloName, 200).trim() }
+      if (!found.profile && me && typeof me === 'object' && idText(me.userId)) found.profile = { uid: idText(me.userId).slice(0, 200), name: clip(me.displayName || me.zaloName, 200).trim(), ...readOwnProfile(me) }
       if (!found.groups && data.gridInfoMap && typeof data.gridInfoMap === 'object') {
         found.groups = Object.entries(data.gridInfoMap).slice(0, 1000).map(([id, g]) => ({ id: id.slice(0, 200), name: clip(g?.name, 200).trim() })).filter(g => g.name)
       }
@@ -732,7 +812,7 @@
   })
   /** Lý do dừng lịch sử hiển thị trong popup/báo cáo: chỉ hằng số hoặc dạng loi-zalo-<số>, di-tru-<chuỗi>. */
   const historyReason = value => HISTORY_REASONS.has(value) || /^(?:loi-zalo--?\d{1,9}|di-tru-[a-z0-9-]{1,30})$/.test(String(value)) ? String(value) : 'khac'
-  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf }
+  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

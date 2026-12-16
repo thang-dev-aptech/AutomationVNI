@@ -21,7 +21,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 /** CRM giả. Mô hình đủ để kiểm hành vi của tiện ích; các ràng buộc sâu (giờ, ngày, khoá hàng, migration) do test backend phủ. */
 const createCrm = () => {
   const crm = {
-    channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [],
+    channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
     down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0,
   }
@@ -53,6 +53,11 @@ const createCrm = () => {
       const ch = channelOf(info.uid)
       if (path === 'heartbeat') return send(res, 200, { active: true })
       if (path === 'chats' && req.method === 'GET') return send(res, 200, ch.chats)
+      if (path === 'profile' && req.method === 'PUT') {
+        crm.profiles.push({ uid: info.uid, body, raw, at: Date.now() })
+        if (crm.profileStatus !== 200) return send(res, crm.profileStatus, null, `TEST_${crm.profileStatus}`)
+        return send(res, 200, { avatarApplied: !!body?.avatar, phoneApplied: !!body?.phone })
+      }
       if (path === 'chats' && req.method === 'PUT') { ch.chats = body.chats; return send(res, 200, { count: body.chats.length }) }
       if (path === 'messages' && req.method === 'POST') {
         crm.messages.push(body)
@@ -124,7 +129,7 @@ const pageHtml = port => `<!doctype html><meta charset="utf-8"><title>Zalo giả
     }
   }
   window.boot()
-  window.pushProfile = (uid, name) => { JSON.parse(JSON.stringify({ error_code: 0, data: { uid, zpw_enk: '${KEY_TEXT}' } })); JSON.parse(JSON.stringify({ data: { profile: { userId: uid, displayName: name } } })) }
+  window.pushProfile = (uid, name, extra = {}) => { JSON.parse(JSON.stringify({ error_code: 0, data: { uid, zpw_enk: '${KEY_TEXT}' } })); JSON.parse(JSON.stringify({ data: { profile: { userId: uid, displayName: name, ...extra } } })) }
   window.pushGroupMsgs = (list) => JSON.parse(JSON.stringify({ groupMsgs: list }))
   window.pushHidden = (ids) => JSON.parse(JSON.stringify({ data: { pin: 'x', threads: ids.map(thread_id => ({ is_group: 1, thread_id })) } }))
 </script>`
@@ -136,7 +141,7 @@ const createZalo = () => {
     groups: {}, // id -> mảng tin, mới tới cũ
     requests: [], names: {}, // names: id -> tên thật của getmg-v2
     cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
-    secondPath: [], server: null, port: 0,
+    secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
   }
   const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
   zalo.server = http.createServer(async (req, res) => {
@@ -144,7 +149,7 @@ const createZalo = () => {
     const origin = `http://127.0.0.1:${zalo.port}`
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
     if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin] } } } })
-    if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name } } })
+    if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
     if (url.pathname === '/hidden') return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } })
     if (url.pathname === '/api/cm/getrecentv2' || url.pathname === '/api/cm/getoldv2') {

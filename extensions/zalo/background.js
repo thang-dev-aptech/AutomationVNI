@@ -537,6 +537,10 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     })
     if (renamed) drain() // tên thật vừa thay tên tạm: CRM cần nhận lại danh sách chat
   }
+  // Hồ sơ chính chủ: chỉ từ tài liệu hiện hành, đúng UID đang ghép. Lỗi ở đây không được chặn tin, danh sách ẩn hay ghép nối.
+  if (data.kind === 'profile' && uid && tabId !== undefined && !replay && data.ownerUid === uid) {
+    try { if (await noteProfile(uid, data)) sendProfile() } catch { /* bỏ qua hồ sơ, không ảnh hưởng phần khác */ }
+  }
   // Chỉ nhận danh sách ẩn của tài liệu hiện hành và đúng UID đang ghép (chưa ghép thì UID đang quan sát); thiếu ownerUid thì bỏ.
   if (data.kind === 'hidden' && uid && tabId !== undefined && Array.isArray(data.ids) && data.ownerUid === uid) {
     const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, 5000)
@@ -796,6 +800,60 @@ const disconnect = async () => {
   })
   announce()
 }
+// ── Hồ sơ chính chủ (ảnh, trạng thái số) ───────────────────────────────────────
+// Chỉ một bản chờ gửi (profilePending) gắn với liên kết và UID. Không bao giờ có chữ số: core.profileParts chỉ chép ảnh và trạng thái.
+// CRM chưa có PUT profile (404/405) thì nghỉ 24 giờ cho liên kết đó. 403 hay 400 thì bỏ bản chờ, không khoá cả tiện ích như các lời gọi khác.
+const PROFILE_PAUSE_MS = 24 * 3600000
+let profileBusy = false
+const noteProfile = (uid, data) => locked(async () => {
+  const state = await load()
+  if (!state.deviceToken || state.pairedUid !== uid) return false
+  const parts = C.profileParts(data)
+  const link = await linkOf(state)
+  const merged = C.mergeProfile(state.profilePending || null, parts, link, uid)
+  if (merged === (state.profilePending || null)) return false
+  await save({ profilePending: merged })
+  return true
+})
+const sendProfile = async () => {
+  if (profileBusy) return
+  profileBusy = true
+  try {
+    for (let round = 0; round < 3; round++) {
+      const state = await load()
+      const pending = state.profilePending
+      if (!state.deviceToken || !pending) return
+      const link = await linkOf(state)
+      if (pending.link !== link || pending.uid !== state.pairedUid) {
+        await locked(async () => { if ((await load()).profilePending?.rev === pending.rev) await save({ profilePending: null }) })
+        return
+      }
+      const now = Date.now()
+      if (state.profileUnsupported?.link === link && state.profileUnsupported.until > now) return
+      if ((state.profileRetryAt || 0) > now) return
+      // Chỉ gửi khi tab của đúng tài khoản đang mở: tài khoản khác đang mở thì đợi.
+      if (![...tabs.values()].includes(state.pairedUid)) return
+      const { status, retryAfter } = await callCrm(state, 'PUT', 'profile', C.profileBody(pending), 10000)
+      if (status === 401) { await acceptResponse(state, status); return }
+      const kind = C.classifyHttp(status)
+      const done = await locked(async () => {
+        const fresh = await load()
+        if (!sameLink(fresh, state)) return true
+        if (status === 404 || status === 405) { await save({ profileUnsupported: { link, until: Date.now() + PROFILE_PAUSE_MS } }); return true }
+        if (kind === 'retry') {
+          const failures = (fresh.profileFailures || 0) + 1
+          await save({ profileFailures: failures, profileRetryAt: Date.now() + C.retryDelay(failures, retryAfter) })
+          return true
+        }
+        // Thành công, 400, 403: bản đã gửi xong việc. Có phần mới tới trong lúc gửi (rev khác) thì gửi tiếp.
+        const same = fresh.profilePending?.rev === pending.rev && fresh.profilePending?.link === pending.link
+        await save({ profileFailures: 0, profileRetryAt: 0, profileUnsupported: null, ...(same ? { profilePending: null } : {}) })
+        return same
+      })
+      if (done) return
+    }
+  } catch { /* lần sau thử lại */ } finally { profileBusy = false }
+}
 const tick = async () => {
   await sweepHidden()
   tabsChecked = null
@@ -806,6 +864,7 @@ const tick = async () => {
     if ([...tabs.values()].includes(state.pairedUid)) {
       const { status } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid })
       if (await acceptResponse(state, status) && C.classifyHttp(status) === 'success') await drain()
+      await sendProfile()
     }
     await prune()
   }

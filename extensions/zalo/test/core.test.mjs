@@ -100,7 +100,9 @@ test('decodes packet frames and safely ignores malformed frames', () => {
 test('nhận ra tài khoản, nhóm và chat ẩn theo đúng cấu trúc của Zalo, không chép trường bí mật', () => {
   const login = core.readShape({ error_code: 0, data: { data: { uid: 'me', zpw_enk: 'KHOÁ' } } })
   assert.equal(login.loginUid, 'me')
-  assert.deepEqual(core.readShape({ data: { profile: { userId: 'me', displayName: 'Tôi', phoneNumber: 'SỐ' } } }).profile, { uid: 'me', name: 'Tôi' })
+  // Có trường số thì chỉ giữ trạng thái, không bao giờ giữ chữ số; chuỗi lạ là chưa xác minh.
+  assert.deepEqual(core.readShape({ data: { profile: { userId: 'me', displayName: 'Tôi', phoneNumber: 'SỐ' } } }).profile, { uid: 'me', name: 'Tôi', phone: 'unverified' })
+  assert.deepEqual(core.readShape({ data: { profile: { userId: 'me', displayName: 'Tôi' } } }).profile, { uid: 'me', name: 'Tôi' })
   const friends = core.readShape({ data: { uid: 'friend', profiles: { friend: { userId: 'friend', displayName: 'Bạn' } } } })
   assert.equal(friends.loginUid ?? friends.profile, undefined)
   const hidden = core.readShape({ data: { pin: 'PIN', threads: [{ is_group: 0, thread_id: 'a' }, { is_group: 1, thread_id: 'b' }] } })
@@ -644,4 +646,53 @@ test('pickImei: chỉ lấy ở địa chỉ getLoginInfo của zalo.me, không 
   assert.equal(core.pickImei(urls.slice(0, 2)), 'OLD-1234')
   assert.equal(core.pickImei(['https://evil.com/api/login/getLoginInfo?imei=ABCD1234', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=bad%20value']), '')
   assert.equal(core.pickImei([]), '')
+})
+
+// ── Hồ sơ chính chủ: ảnh và trạng thái số (dữ liệu giả, không có số thật) ──
+const FAKE_FULL = '0912 345 678'
+test('hồ sơ chính chủ: phân loại số chỉ trả trạng thái, cùng bảng quy tắc với backend', () => {
+  const cases = [
+    [FAKE_FULL, 'full'], ['+84 912 345 678', 'full'], ['84912345678', 'full'], ['091.234.5678', 'full'], ['(091) 234-5678', 'unverified'],
+    ['091****678', 'hidden'], ['+84 9xx xxx 678', 'hidden'], ['0912•••678', 'hidden'],
+    [null, 'missing'], [undefined, 'missing'], ['', 'missing'], ['   ', 'missing'],
+    ['+1 415 555 0100', 'unverified'], ['0912345678 so 1', 'unverified'], ['0912345678, 0987654321', 'unverified'],
+    ['091234567', 'unverified'], ['٠٩١٢٣٤٥٦٧٨', 'unverified'], ['0912\u200b345678', 'unverified'], ['9'.repeat(41), 'unverified'], [912345678, 'unverified'], [{}, 'unverified'],
+  ]
+  for (const [raw, status] of cases) assert.equal(core.classifyOwnPhone(raw), status, JSON.stringify(raw))
+})
+
+test('hồ sơ chính chủ: ảnh chỉ nhận HTTPS đúng miền, không tham số; thiếu trường là chưa biết', () => {
+  const ok = 'https://s120-ava-talk.zadn.vn/a/b/c.jpg'
+  assert.equal(core.validAvatarUrl(ok), true)
+  for (const bad of [ok + '?sig=1', ok + '#x', 'http://s120-ava-talk.zadn.vn/a.jpg', 'https://s120-ava-talk.zadn.vn:443/a.jpg', 'https://s120-ava-talk.zadn.vn:8443/a.jpg',
+    'https://u:p@s120-ava-talk.zadn.vn/a.jpg', 'https://S120-ava-talk.zadn.vn/a.jpg', 'https://s120-ava-talk.zadn.vn.evil.test/a.jpg', 'https://evil.test/s120-ava-talk.zadn.vn/a.jpg',
+    'https://s120-ava-talk.zadn.vn/', 'https://s120-ava-talk.zadn.vn/a b.jpg', 'https://s120-ava-talk.zadn.vn/ả.jpg', 'https://s120-ava-talk.zadn.vn/' + 'a'.repeat(500), '', null, 1])
+    assert.equal(core.validAvatarUrl(bad), false, String(bad))
+  assert.deepEqual(core.readOwnProfile({ avatar: ok, phoneNumber: FAKE_FULL }), { avatar: ok, phone: 'full' })
+  assert.deepEqual(core.readOwnProfile({ avatar: 'https://evil.test/a.jpg' }), { avatar: null })
+  assert.deepEqual(core.readOwnProfile({ displayName: 'x' }), {})
+  assert.doesNotMatch(JSON.stringify(core.readShape({ data: { profile: { userId: 'me', displayName: 'Tôi', phoneNumber: FAKE_FULL } } })), /912|345|678/)
+})
+
+test('hồ sơ chính chủ: bản chờ gửi giữ lần thấy mới nhất từng phần, đúng liên kết, thân PUT không có chữ số', () => {
+  const t = 1_800_000_000_000
+  const url = 'https://s240-ava-talk.zadn.vn/x.jpg'
+  // Phần nền chỉ chép ảnh và trạng thái: số hay trường lạ trong sự kiện bị bỏ.
+  const parts = core.profileParts({ kind: 'profile', ownerUid: 'A', avatar: { url, observedAt: t, extra: 1 }, phone: { status: 'full', observedAt: t, number: FAKE_FULL }, number: FAKE_FULL })
+  assert.deepEqual(parts, { avatar: { url, observedAt: t }, phone: { status: 'full', observedAt: t } })
+  assert.deepEqual(core.profileParts({ avatar: { url: 'https://evil.test/a.jpg', observedAt: t }, phone: { status: 'ẩn', observedAt: t } }), {})
+  assert.deepEqual(core.profileParts({ avatar: { url, observedAt: 5 }, phone: { status: 'hidden', observedAt: 1.5 } }), {})
+  const p1 = core.mergeProfile(null, parts, 'L1', 'A')
+  assert.equal(p1.rev, 1)
+  assert.equal(core.mergeProfile(p1, parts, 'L1', 'A'), p1) // lặp lại: không đổi
+  const older = core.mergeProfile(p1, { phone: { status: 'hidden', observedAt: t - 1 } }, 'L1', 'A')
+  assert.equal(older, p1) // cũ hơn: bỏ
+  const p2 = core.mergeProfile(p1, { phone: { status: 'hidden', observedAt: t + 1 } }, 'L1', 'A')
+  assert.deepEqual([p2.rev, p2.phone.status, p2.avatar.url], [2, 'hidden', url])
+  const other = core.mergeProfile(p2, { phone: { status: 'missing', observedAt: t } }, 'L2', 'A') // liên kết khác: thay hẳn
+  assert.deepEqual([other.link, other.avatar, other.phone.status], ['L2', undefined, 'missing'])
+  assert.equal(core.mergeProfile(p2, {}, 'L2', 'B'), null)
+  const body = core.profileBody(p1)
+  assert.deepEqual(body, { zaloUserId: 'A', avatar: { observedAt: t, url }, phone: { observedAt: t, status: 'unverified' } }) // 'full' chưa có đường truyền riêng
+  assert.doesNotMatch(JSON.stringify(body), /\d{6,}(?!\d*\b)|912|345 678/)
 })

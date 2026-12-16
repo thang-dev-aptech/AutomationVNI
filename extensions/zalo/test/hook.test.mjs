@@ -197,3 +197,32 @@ test('hook: danh sách ẩn gắn UID chủ, account phát trước hidden, khô
   page.doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id: 'r', kind: 'replay' }) }))
   assert.equal(page.events.slice(before).filter(e => e.kind === 'hidden').length, 0)
 })
+
+test('hook: hồ sơ chính chủ chỉ phát trạng thái số và ảnh, đúng UID đăng nhập, không đi theo tài khoản khác', async () => {
+  const page = makePage()
+  const me = (uid, profile) => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { profile: { userId: uid, displayName: 'Tên ' + uid, ...profile } } }))})`, page.sandbox)
+  const url = 'https://s120-ava-talk.zadn.vn/a.jpg'
+  const profiles = () => page.events.filter(e => e.kind === 'profile')
+  me('A', { avatar: url, phoneNumber: '0912 345 678' }) // tới trước thông tin đăng nhập: chưa phát
+  assert.equal(profiles().length, 0)
+  page.login('A')
+  assert.deepEqual(profiles().map(e => [e.ownerUid, e.avatar.url, e.phone.status, e.phone.observedAt]), [['A', url, 'full', page.fake.wall]])
+  me('A', { avatar: url, phoneNumber: '0912 345 678' }) // lặp lại: không phát
+  assert.equal(profiles().length, 1)
+  page.fake.wall += 1000
+  me('A', { phoneNumber: '091****678' }) // chỉ đổi số: ảnh giữ giờ cũ
+  assert.deepEqual([profiles().at(-1).phone, profiles().at(-1).avatar.observedAt], [{ status: 'hidden', observedAt: page.fake.wall }, page.fake.wall - 1000])
+  me('FRIEND', { avatar: 'https://s120-ava-talk.zadn.vn/f.jpg', phoneNumber: '0987 654 321' }) // hồ sơ người khác: bỏ
+  assert.equal(profiles().length, 2)
+  page.login('B') // đổi tài khoản: hồ sơ của A bị huỷ, replay không phát lại
+  const before = page.events.length
+  page.doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id: 'r', kind: 'replay' }) }))
+  assert.equal(page.events.slice(before).filter(e => e.kind === 'profile').length, 0)
+  page.login('A') // quay lại A: không có gì của A cũ cho tới khi trang đọc lại hồ sơ
+  assert.equal(profiles().length, 2)
+  me('A', { phoneNumber: '' })
+  assert.deepEqual(profiles().at(-1).phone.status, 'missing')
+  assert.equal(profiles().at(-1).avatar, undefined)
+  // Không sự kiện nào mang chữ số của số điện thoại (dữ liệu giả).
+  assert.doesNotMatch(JSON.stringify(page.events), /912|345|678|987|654|321/)
+})
