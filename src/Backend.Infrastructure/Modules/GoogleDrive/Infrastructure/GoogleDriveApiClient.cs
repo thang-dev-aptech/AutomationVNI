@@ -219,7 +219,10 @@ public class GoogleDriveApiClient(IOptions<GoogleDriveOptions> options) : IGoogl
         if (issue is not null)
             throw new InvalidOperationException(issue);
 
-        var credential = GoogleCredential.FromFile(options.Value.CredentialsPath)
+        // Đọc đúng loại khoá Service Account: file JSON loại khác (authorized_user, external_account...)
+        // sẽ bị từ chối thay vì được nạp âm thầm như GoogleCredential.FromFile cũ.
+        var credential = CredentialFactory.FromFile<ServiceAccountCredential>(options.Value.CredentialsPath)
+            .ToGoogleCredential()
             .CreateScoped(DriveService.Scope.DriveReadonly);
 
         return new DriveService(new BaseClientService.Initializer

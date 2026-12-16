@@ -69,7 +69,7 @@ public sealed class PostRepository(
             TextTemplateId = textTemplateId,
             ImageTemplateId = imageTemplateId,
             ImageCount = request.ImageCount,
-            UserId = userContext.GetCurrentUserId() ?? Guid.Empty,
+            UserId = UserContext.GetCurrentUserId() ?? Guid.Empty,
             Status = PostStatus.Draft
         };
 
@@ -90,7 +90,7 @@ public sealed class PostRepository(
             CategoryId = categoryId,
             GenerationFlow = GenerationFlow.UserSelectedMedia,
             BatchId = batchId,
-            UserId = userContext.GetCurrentUserId() ?? Guid.Empty,
+            UserId = UserContext.GetCurrentUserId() ?? Guid.Empty,
             Status = PostStatus.Draft
         }, ct);
 
@@ -107,7 +107,7 @@ public sealed class PostRepository(
         var pageContexts = pageContextByChannel ?? new Dictionary<Guid, PageContextModel>();
         var batchTemplate = NonEmpty(request.PromptTemplateId);
         var batchId = Guid.NewGuid();
-        var userId = userContext.GetCurrentUserId() ?? Guid.Empty;
+        var userId = UserContext.GetCurrentUserId() ?? Guid.Empty;
         var posts = new List<PostModel>();
 
         foreach (var channelId in channels)
@@ -162,7 +162,7 @@ public sealed class PostRepository(
         var mode = Enum.IsDefined(request.Mode) ? request.Mode : ChungChiSelectionMode.Random;
         var imageCount = request.RandomCount is int count && count >= 1 ? count : 1;
         var batchId = Guid.NewGuid();
-        var userId = userContext.GetCurrentUserId() ?? Guid.Empty;
+        var userId = UserContext.GetCurrentUserId() ?? Guid.Empty;
         var extraJson = JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["chungChi"] = new Dictionary<string, object?> { ["mode"] = (int)mode }
@@ -198,7 +198,7 @@ public sealed class PostRepository(
         var batchTemplate = NonEmpty(request.PromptTemplateId);
         var pageContexts = pageContextByChannel ?? new Dictionary<Guid, PageContextModel>();
         var batchId = Guid.NewGuid();
-        var userId = userContext.GetCurrentUserId() ?? Guid.Empty;
+        var userId = UserContext.GetCurrentUserId() ?? Guid.Empty;
         var posts = new List<PostModel>();
 
         foreach (var row in rows)
@@ -362,7 +362,7 @@ public sealed class PostRepository(
         Guid? userId = null;
         if (!deleteAllUsers)
         {
-            var currentUserId = userContext.GetCurrentUserId();
+            var currentUserId = UserContext.GetCurrentUserId();
             if (currentUserId is null || currentUserId == Guid.Empty)
                 return 0;
             userId = currentUserId.Value;
@@ -417,7 +417,7 @@ public sealed class PostRepository(
         if (channelIds.Count == 0) throw new ArgumentException("Phải chọn ít nhất một kênh đăng");
 
         var batchId = Guid.NewGuid();
-        var userId = userContext.GetCurrentUserId() ?? Guid.Empty;
+        var userId = UserContext.GetCurrentUserId() ?? Guid.Empty;
         var packId = NonEmpty(promptTemplateId);
         var allPagesReady = channelIds.All(id =>
         {

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
@@ -441,11 +442,13 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         return value[..colon].ToLowerInvariant() is "javascript" or "data" or "file" or "vbscript" or "blob";
     }
 
+    [return: NotNullIfNotNull(nameof(value))]
     private static string? RemoveNul(string? value) => value?.Replace("\0", string.Empty, StringComparison.Ordinal);
     private static string? ValidAvatar(string? value, int maxLength) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Contains('\0')
         && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
             ? value : null;
+    [return: NotNullIfNotNull(nameof(value))]
     private static string? Limit(string? value, int length)
     {
         value = RemoveNul(value);
