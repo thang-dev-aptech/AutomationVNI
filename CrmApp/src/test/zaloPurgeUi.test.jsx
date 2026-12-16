@@ -150,7 +150,7 @@ describe('ngắt và xoá lịch sử chat Zalo cá nhân', () => {
       { id: 'd1', channelId: 'c1', canPurge: true, purge: null, name: 'Chrome', accountDisplayName: 'Zalo A', createdAt: '2026-12-16T09:00:00Z', lastSeenAt: null, revokedAt: null, accountActive: true },
     ]
     routes['post /zalo-personal/accounts/c1/purge'] = (config) => reply(config, 403,
-      { success: false, code: 'co-may-cua-nguoi-khac', message: 'Tài khoản này có máy do người khác ghép. Nhờ Admin xoá.' })
+      { success: false, errorCode: 'co-may-cua-nguoi-khac', message: 'Tài khoản này có máy do người khác ghép. Nhờ Admin xoá.' })
     await open('Reviewer')
     fireEvent.click(await screen.findByText('Ngắt và xoá lịch sử chat'))
     fireEvent.click(within(screen.getByRole('dialog')).getByText('Tiếp tục'))
