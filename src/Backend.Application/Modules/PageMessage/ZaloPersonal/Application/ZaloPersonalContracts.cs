@@ -5,7 +5,8 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
 
 public sealed record PairingCodeResult(string Code, DateTime ExpiresAt);
 public sealed record ZaloPersonalAccount(Guid ChannelId, string ZaloUserId, string DisplayName,
-    bool IsActive, IReadOnlyList<ZaloPersonalDeviceInfo> Devices, ZaloPersonalProfileInfo? Profile = null);
+    bool IsActive, IReadOnlyList<ZaloPersonalDeviceInfo> Devices, ZaloPersonalProfileInfo? Profile = null,
+    ZaloPersonalStaffPairing? StaffPairing = null);
 /// <summary>Hồ sơ chính chủ trả cho Admin. <c>PhoneE164</c> chỉ có khi <c>PhoneStatus</c> là <c>full</c>.</summary>
 public sealed record ZaloPersonalProfileInfo(string? AvatarUrl, DateTime? AvatarObservedAt, string? PhoneStatus,
     string? PhoneE164, DateTime? PhoneObservedAt, DateTime UpdatedAt);
@@ -15,8 +16,10 @@ public sealed record ZaloPersonalAvatarPart(DateTime ObservedAt, string? Url);
 /// <summary><c>Status</c> đã qua ZaloPersonalProfileRules; <c>E164</c> chỉ có khi là full.</summary>
 public sealed record ZaloPersonalPhonePart(DateTime ObservedAt, string Status, string? E164);
 public sealed record ZaloPersonalProfileWriteResult(bool AvatarApplied, bool PhoneApplied);
+/// <summary><c>CreatedByLocked</c>: người ghép đã bị khoá tài khoản; thiết bị vẫn chạy tới khi Admin thu hồi.</summary>
 public sealed record ZaloPersonalDeviceInfo(Guid Id, string Name, DateTime CreatedAt,
-    DateTime? LastSeenAt, DateTime? RevokedAt);
+    DateTime? LastSeenAt, DateTime? RevokedAt, Guid? CreatedByUserId = null, string? CreatedByName = null,
+    bool CreatedByLocked = false);
 public sealed record ZaloPersonalChat(string ThreadId, bool IsGroup, string Name);
 public sealed record ZaloPersonalPairResult(string DeviceToken, Guid ChannelId);
 public sealed record ZaloPersonalDeviceIdentity(Guid DeviceId, Guid ChannelId, string ZaloUserId);
@@ -70,6 +73,31 @@ public interface IZaloPersonalStore
         => throw new NotSupportedException("Active call ledger is not configured.");
     Task<ZaloPersonalActiveCallState?> GetActiveCallStateAsync(Guid deviceId, string zaloUserId, CancellationToken ct)
         => throw new NotSupportedException("Active call ledger is not configured.");
+
+    // ── Ghép không cần mã và quyền "Ghép Zalo cá nhân" (kế hoạch 16/12/2026, mục A3 và H) ──
+    Task<ZaloPersonalPermissions> GetPermissionsAsync(Guid userId, CancellationToken ct)
+        => throw new NotSupportedException("Pairer permissions are not configured.");
+    Task<PairTokenResult> CreatePairTokenAsync(Guid userId, string challenge, CancellationToken ct)
+        => throw new NotSupportedException("Pair tokens are not configured.");
+    Task<ZaloPersonalPairOutcome> PairWithTokenAsync(string pairToken, string verifier, string zaloUserId, string displayName,
+        string deviceName, bool confirmNewAccount, CancellationToken ct)
+        => throw new NotSupportedException("Pair tokens are not configured.");
+    Task<IReadOnlyList<ZaloPersonalMyDevice>> GetMyDevicesAsync(Guid userId, CancellationToken ct)
+        => throw new NotSupportedException("Pairer permissions are not configured.");
+    /// <summary><paramref name="onlyCreatedBy"/> khác null: chỉ thu hồi được thiết bị do người đó ghép (người không phải Admin).</summary>
+    Task<bool> RevokeDeviceAsync(Guid deviceId, Guid actorUserId, Guid? onlyCreatedBy, CancellationToken ct)
+        => onlyCreatedBy is null ? RevokeDeviceAsync(deviceId, ct) : throw new NotSupportedException("Pairer permissions are not configured.");
+    Task<bool> DisconnectAsync(Guid channelId, Guid actorUserId, CancellationToken ct) => DisconnectAsync(channelId, ct);
+    Task<ZaloPersonalPairersView> GetPairersAsync(CancellationToken ct)
+        => throw new NotSupportedException("Pairer permissions are not configured.");
+    Task<ZaloPersonalGrantStatus> GrantPairerAsync(Guid userId, Guid adminUserId, CancellationToken ct)
+        => throw new NotSupportedException("Pairer permissions are not configured.");
+    Task<ZaloPersonalRevokePairerResult> RevokePairerAsync(Guid userId, Guid adminUserId, bool revokeDevices, CancellationToken ct)
+        => throw new NotSupportedException("Pairer permissions are not configured.");
+    Task<IReadOnlyList<ZaloPersonalAuditInfo>> GetAuditAsync(int take, CancellationToken ct)
+        => throw new NotSupportedException("Pairer permissions are not configured.");
+    Task<bool> AcknowledgeStaffChannelAsync(Guid channelId, Guid adminUserId, CancellationToken ct)
+        => throw new NotSupportedException("Pairer permissions are not configured.");
 }
 
 public sealed class ZaloPersonalService(IZaloPersonalStore store)
@@ -99,4 +127,21 @@ public sealed class ZaloPersonalService(IZaloPersonalStore store)
         => store.ClearHaltAsync(device, uid, haltSeq, ct);
     public Task<ZaloPersonalActiveCallState?> GetActiveCallStateAsync(Guid device, string uid, CancellationToken ct)
         => store.GetActiveCallStateAsync(device, uid, ct);
+    public Task<ZaloPersonalPermissions> GetPermissionsAsync(Guid userId, CancellationToken ct) => store.GetPermissionsAsync(userId, ct);
+    public Task<PairTokenResult> CreatePairTokenAsync(Guid userId, string challenge, CancellationToken ct)
+        => store.CreatePairTokenAsync(userId, challenge, ct);
+    public Task<ZaloPersonalPairOutcome> PairWithTokenAsync(string pairToken, string verifier, string uid, string display,
+        string device, bool confirmNewAccount, CancellationToken ct)
+        => store.PairWithTokenAsync(pairToken, verifier, uid, display, device, confirmNewAccount, ct);
+    public Task<IReadOnlyList<ZaloPersonalMyDevice>> GetMyDevicesAsync(Guid userId, CancellationToken ct) => store.GetMyDevicesAsync(userId, ct);
+    public Task<bool> RevokeDeviceAsync(Guid id, Guid actor, Guid? onlyCreatedBy, CancellationToken ct)
+        => store.RevokeDeviceAsync(id, actor, onlyCreatedBy, ct);
+    public Task<bool> DisconnectAsync(Guid id, Guid actor, CancellationToken ct) => store.DisconnectAsync(id, actor, ct);
+    public Task<ZaloPersonalPairersView> GetPairersAsync(CancellationToken ct) => store.GetPairersAsync(ct);
+    public Task<ZaloPersonalGrantStatus> GrantPairerAsync(Guid userId, Guid admin, CancellationToken ct) => store.GrantPairerAsync(userId, admin, ct);
+    public Task<ZaloPersonalRevokePairerResult> RevokePairerAsync(Guid userId, Guid admin, bool revokeDevices, CancellationToken ct)
+        => store.RevokePairerAsync(userId, admin, revokeDevices, ct);
+    public Task<IReadOnlyList<ZaloPersonalAuditInfo>> GetAuditAsync(int take, CancellationToken ct) => store.GetAuditAsync(take, ct);
+    public Task<bool> AcknowledgeStaffChannelAsync(Guid channelId, Guid admin, CancellationToken ct)
+        => store.AcknowledgeStaffChannelAsync(channelId, admin, ct);
 }

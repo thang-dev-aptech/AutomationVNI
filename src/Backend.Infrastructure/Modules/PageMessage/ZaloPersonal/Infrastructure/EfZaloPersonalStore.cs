@@ -33,17 +33,32 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             .ToListAsync(ct);
         var profiles = await db.ZaloPersonalProfiles.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
             .ToDictionaryAsync(x => x.SocialChannelId, ct);
+        var staff = await db.ZaloPersonalStaffChannels.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId) && x.AcknowledgedAt == null)
+            .ToDictionaryAsync(x => x.SocialChannelId, ct);
+        var userIds = devices.Select(d => d.CreatedByUserId).Concat(staff.Values.Select(x => x.PairedByUserId)).Distinct().ToArray();
+        var users = await db.Users.AsNoTracking().Where(x => userIds.Contains(x.Id))
+            .Select(x => new { x.Id, Name = x.FullName ?? x.Email, x.LockoutEnd }).ToDictionaryAsync(x => x.Id, ct);
+        var nowOffset = clock.GetUtcNow();
         return channels.Select(c => new ZaloPersonalAccount(c.Id, c.ExternalPageId, c.PageName, c.IsActive,
-            devices.Where(d => d.SocialChannelId == c.Id).Select(d => new ZaloPersonalDeviceInfo(d.Id, d.Name, d.CreatedAt, d.LastSeenAt, d.RevokedAt)).ToArray(),
+            devices.Where(d => d.SocialChannelId == c.Id).Select(d => new ZaloPersonalDeviceInfo(d.Id, d.Name, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
+                d.CreatedByUserId == Guid.Empty ? null : d.CreatedByUserId,
+                users.TryGetValue(d.CreatedByUserId, out var u) ? u.Name : null,
+                u?.LockoutEnd > nowOffset)).ToArray(),
             // Kênh đã ngắt không trả hồ sơ, kể cả khi còn sót dòng.
             c.IsActive && profiles.TryGetValue(c.Id, out var p)
                 ? new ZaloPersonalProfileInfo(p.AvatarUrl, p.AvatarObservedAt, p.PhoneStatus, p.PhoneE164, p.PhoneObservedAt, p.UpdatedAt)
+                : null,
+            staff.TryGetValue(c.Id, out var sp)
+                ? new ZaloPersonalStaffPairing(sp.PairedByUserId, users.TryGetValue(sp.PairedByUserId, out var su) ? su.Name : null, sp.PairedAt)
                 : null)).ToArray();
     }
 
-    public async Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct)
+    public Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct) => RevokeDeviceAsync(deviceId, Guid.Empty, null, ct);
+
+    public async Task<bool> RevokeDeviceAsync(Guid deviceId, Guid actorUserId, Guid? onlyCreatedBy, CancellationToken ct)
     {
-        var device = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.Id == deviceId && x.RevokedAt == null)
+        var device = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.Id == deviceId && x.RevokedAt == null
+                && (onlyCreatedBy == null || x.CreatedByUserId == onlyCreatedBy))
             .Select(x => new { x.SocialChannelId }).SingleOrDefaultAsync(ct);
         if (device is null) return false;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -55,11 +70,18 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
         if (revoked != 1) return false;
         if (device.SocialChannelId is { } channel) await HaltForUnhandedRevocationAsync(channel, [deviceId], now, ct);
+        if (actorUserId != Guid.Empty)
+        {
+            Audit(now, actorUserId, ZaloPersonalAuditActions.RevokeDevice, channelId: device.SocialChannelId, deviceId: deviceId);
+            await db.SaveChangesAsync(ct);
+        }
         await tx.CommitAsync(ct);
         return true;
     }
 
-    public async Task<bool> DisconnectAsync(Guid channelId, CancellationToken ct)
+    public Task<bool> DisconnectAsync(Guid channelId, CancellationToken ct) => DisconnectAsync(channelId, Guid.Empty, ct);
+
+    public async Task<bool> DisconnectAsync(Guid channelId, Guid actorUserId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         // Khoá kênh trước khi đọc: lượt lưu danh sách chat đang dở phải xong trước, nếu không lựa chọn của nó sẽ sót lại.
@@ -77,6 +99,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         // Ngắt kênh xoá hồ sơ chính chủ (ảnh, số): ghép lại phải nhận hồ sơ mới từ tiện ích.
         await db.ZaloPersonalProfiles.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         channel.IsActive = false;
+        if (actorUserId != Guid.Empty) Audit(now, actorUserId, ZaloPersonalAuditActions.Disconnect, channelId: channelId);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return true;
@@ -87,19 +110,42 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var now = clock.GetUtcNow().UtcDateTime;
         var hash = Hash(NormalizeCode(code));
-        var claimed = await db.ZaloPersonalPairingCodes.Where(x => x.CodeHash == hash && x.UsedAt == null && x.ExpiresAt > now)
+        // Dòng có Challenge là token ghép một lần: chỉ đổi được bằng token + verifier, không bằng đường mã cũ.
+        var claimed = await db.ZaloPersonalPairingCodes.Where(x => x.CodeHash == hash && x.Challenge == null && x.UsedAt == null && x.ExpiresAt > now)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAt, now), ct);
         if (claimed != 1) return null;
-        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({zaloUserId}, 731249))", ct);
-        var collision = await db.SocialChannels.AnyAsync(x => x.Platform == SocialPlatform.Zalo && x.ExternalPageId == zaloUserId
-            && x.ChannelType != SocialChannelType.ZaloPersonal, ct);
-        if (collision)
+        await LockUidAsync(zaloUserId, ct);
+        if (await UidCollidesAsync(zaloUserId, ct))
         {
             await tx.CommitAsync(ct);
             return null;
         }
-        var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Platform == SocialPlatform.Zalo
+        var createdBy = (await db.ZaloPersonalPairingCodes.AsNoTracking().SingleAsync(x => x.CodeHash == hash, ct)).CreatedByUserId;
+        var channel = await FindPersonalChannelAsync(zaloUserId, ct);
+        var result = await CompletePairAsync(channel, zaloUserId, displayName, deviceName, createdBy, now, staffNewChannel: false, ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    private Task LockUidAsync(string zaloUserId, CancellationToken ct)
+        => db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({zaloUserId}, 731249))", ct);
+
+    private Task<bool> UidCollidesAsync(string zaloUserId, CancellationToken ct)
+        => db.SocialChannels.AnyAsync(x => x.Platform == SocialPlatform.Zalo && x.ExternalPageId == zaloUserId
+            && x.ChannelType != SocialChannelType.ZaloPersonal, ct);
+
+    private Task<SocialChannelModel?> FindPersonalChannelAsync(string zaloUserId, CancellationToken ct)
+        => db.SocialChannels.SingleOrDefaultAsync(x => x.Platform == SocialPlatform.Zalo
             && x.ChannelType == SocialChannelType.ZaloPersonal && x.ExternalPageId == zaloUserId, ct);
+
+    /// <summary>
+    /// Phần chung của hai đường ghép sau khi đã claim mã hoặc token. Người gọi đã giữ khoá advisory theo UID;
+    /// hàm này khoá hàng kênh (cùng thứ tự với thu hồi và cấp giấy phép), tạo thiết bị và ghi nhật ký. Không commit.
+    /// </summary>
+    private async Task<ZaloPersonalPairResult> CompletePairAsync(SocialChannelModel? channel, string zaloUserId, string displayName,
+        string deviceName, Guid createdBy, DateTime now, bool staffNewChannel, CancellationToken ct)
+    {
+        var newChannel = channel is null;
         if (channel is null)
         {
             channel = new SocialChannelModel { Id = Guid.NewGuid(), Platform = SocialPlatform.Zalo,
@@ -118,11 +164,15 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         }
         var deviceToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var device = new ZaloPersonalDeviceModel { Id = Guid.NewGuid(), SocialChannelId = channel.Id, Name = deviceName,
-            TokenHash = Hash(deviceToken), CreatedByUserId = (await db.ZaloPersonalPairingCodes.AsNoTracking().SingleAsync(x => x.CodeHash == hash, ct)).CreatedByUserId,
-            CreatedAt = now };
+            TokenHash = Hash(deviceToken), CreatedByUserId = createdBy, CreatedAt = now };
         db.ZaloPersonalDevices.Add(device);
+        if (staffNewChannel)
+        {
+            db.ZaloPersonalStaffChannels.Add(new ZaloPersonalStaffChannelModel { SocialChannelId = channel.Id, PairedByUserId = createdBy, PairedAt = now });
+            Audit(now, createdBy, ZaloPersonalAuditActions.ConfirmNewAccount, channelId: channel.Id, deviceId: device.Id);
+        }
+        Audit(now, createdBy, ZaloPersonalAuditActions.Pair, channelId: channel.Id, deviceId: device.Id, newChannel: newChannel);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
         return new(deviceToken, channel.Id);
     }
 

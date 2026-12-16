@@ -37,6 +37,7 @@ public sealed class ZaloPersonalActiveCallHttpTests
                 services.AddAuthentication("ZaloPersonalDevice")
                     .AddScheme<AuthenticationSchemeOptions, ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { });
                 services.AddAuthorization();
+                services.AddZaloPersonalPairerAuthorization();
                 services.AddControllers().AddApplicationPart(typeof(ZaloPersonalController).Assembly);
             });
             web.Configure(app =>

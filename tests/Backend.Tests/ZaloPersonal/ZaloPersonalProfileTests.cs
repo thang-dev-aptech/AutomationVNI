@@ -221,6 +221,7 @@ public sealed class ZaloPersonalProfileTests
                     .AddScheme<AuthenticationSchemeOptions, RoleJwtHandler>("TestJwt", _ => { })
                     .AddScheme<AuthenticationSchemeOptions, ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { });
                 services.AddAuthorization();
+                services.AddZaloPersonalPairerAuthorization();
                 services.AddControllers().AddApplicationPart(typeof(ZaloPersonalController).Assembly);
             });
             web.Configure(app =>

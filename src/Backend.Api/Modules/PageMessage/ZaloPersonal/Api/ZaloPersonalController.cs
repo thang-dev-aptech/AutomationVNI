@@ -9,9 +9,10 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Api;
 
 [ApiController]
 [Route("api/zalo-personal")]
-public sealed class ZaloPersonalController(ZaloPersonalService service) : ControllerBase
+public sealed class ZaloPersonalController(ZaloPersonalService service, IConfiguration configuration) : ControllerBase
 {
     private const string DeviceScheme = "ZaloPersonalDevice";
+    private const string PairerPolicy = ZaloPersonalPairerAuthorization.PolicyName;
 
     [HttpPost("pairing-codes")]
     [Authorize(Roles = "Admin")]
@@ -26,28 +27,122 @@ public sealed class ZaloPersonalController(ZaloPersonalService service) : Contro
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Accounts(CancellationToken ct) => Ok(ApiResponse.Ok(await service.GetAccountsAsync(ct)));
 
+    /// <summary>Admin thu hồi mọi thiết bị; người có quyền Ghép Zalo cá nhân chỉ thu hồi thiết bị mình ghép (thiết bị khác: 404).</summary>
     [HttpDelete("devices/{id:guid}")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Policy = PairerPolicy)]
     public async Task<IActionResult> Revoke(Guid id, CancellationToken ct)
-        => await service.RevokeDeviceAsync(id, ct) ? Ok(ApiResponse.Ok(new { revoked = true })) : NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy thiết bị."));
+        => await service.RevokeDeviceAsync(id, UserId(), User.IsInRole("Admin") ? null : UserId(), ct)
+            ? Ok(ApiResponse.Ok(new { revoked = true })) : NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy thiết bị."));
 
     [HttpDelete("accounts/{channelId:guid}")]
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Disconnect(Guid channelId, CancellationToken ct)
-        => await service.DisconnectAsync(channelId, ct) ? Ok(ApiResponse.Ok(new { disconnected = true })) : NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy tài khoản."));
+        => await service.DisconnectAsync(channelId, UserId(), ct) ? Ok(ApiResponse.Ok(new { disconnected = true })) : NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy tài khoản."));
 
+    /// <summary>Admin bấm "Đã xem" trên kênh mới do nhân viên ghép.</summary>
+    [HttpPost("accounts/{channelId:guid}/acknowledge")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> Acknowledge(Guid channelId, CancellationToken ct)
+        => await service.AcknowledgeStaffChannelAsync(channelId, UserId(), ct) ? Ok(ApiResponse.Ok(new { acknowledged = true }))
+            : NotFound(ApiResponse.Fail("NOT_FOUND", "Không có tài khoản mới chờ xem."));
+
+    /// <summary>Chỉ để hiện chữ ở CRM và trong popup tiện ích. Quyết định thật nằm ở policy và lúc đổi token.</summary>
+    [HttpGet("me/permissions")]
+    [Authorize]
+    public async Task<IActionResult> MyPermissions(CancellationToken ct)
+        => User.HasClaim(x => x.Type == "device_id") ? Forbid() : Ok(ApiResponse.Ok(await service.GetPermissionsAsync(UserId(), ct)));
+
+    /// <summary>
+    /// Trang CRM xin token ghép một lần cho tiện ích, gắn với <c>challenge</c> = base64url(SHA-256(verifier)) do tiện ích tạo.
+    /// Token sống 60 giây, dùng một lần, chỉ lưu hash; thiếu verifier thì token vô dụng.
+    /// </summary>
+    [HttpPost("pair-tokens")]
+    [Authorize(Policy = PairerPolicy)]
+    [EnableRateLimiting(ZaloPersonalPairingRateLimit.PairTokenPolicyName)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> CreatePairToken([FromBody] PairTokenRequest request, CancellationToken ct)
+    {
+        if (!ZaloPersonalPairingRules.IsBase64Url32(request.Challenge))
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "challenge không hợp lệ."));
+        var result = await service.CreatePairTokenAsync(UserId(), request.Challenge!, ct);
+        return Ok(ApiResponse.Ok(result));
+    }
+
+    [HttpGet("my-devices")]
+    [Authorize(Policy = PairerPolicy)]
+    public async Task<IActionResult> MyDevices(CancellationToken ct) => Ok(ApiResponse.Ok(await service.GetMyDevicesAsync(UserId(), ct)));
+
+    [HttpGet("pairers")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> Pairers(CancellationToken ct) => Ok(ApiResponse.Ok(await service.GetPairersAsync(ct)));
+
+    [HttpPost("pairers")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> GrantPairer([FromBody] GrantPairerRequest request, CancellationToken ct)
+    {
+        if (request.UserId is not { } userId || userId == Guid.Empty)
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Thiếu người dùng."));
+        return await service.GrantPairerAsync(userId, UserId(), ct) switch
+        {
+            ZaloPersonalGrantStatus.Ok => Ok(ApiResponse.Ok(new { granted = true })),
+            ZaloPersonalGrantStatus.NotFound => NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy người dùng.")),
+            _ => BadRequest(ApiResponse.Fail("INVALID_ROLE",
+                "Chỉ cấp quyền cho người dùng đang hoạt động có vai trò ContentManager hoặc Reviewer."))
+        };
+    }
+
+    [HttpDelete("pairers/{userId:guid}")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> RevokePairer(Guid userId, [FromQuery] bool revokeDevices, CancellationToken ct)
+    {
+        var result = await service.RevokePairerAsync(userId, UserId(), revokeDevices, ct);
+        return result.Revoked || result.DevicesRevoked > 0
+            ? Ok(ApiResponse.Ok(new { revoked = result.Revoked, devicesRevoked = result.DevicesRevoked }))
+            : NotFound(ApiResponse.Fail("NOT_FOUND", "Người dùng này không có quyền Ghép Zalo cá nhân."));
+    }
+
+    [HttpGet("audit")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> Audit([FromQuery] int take = 100, CancellationToken ct = default)
+        => Ok(ApiResponse.Ok(await service.GetAuditAsync(take, ct)));
+
+    /// <summary>
+    /// Hai dạng: <c>{ pairToken, verifier, ... }</c> (tiện ích 1.5, không cần mã) và <c>{ code, ... }</c> (mã cũ,
+    /// chỉ khi <c>ZaloPersonal:LegacyPairingCodes</c> bật, mặc định bật trong lúc chuyển).
+    /// </summary>
     [HttpPost("pair")]
     [AllowAnonymous]
     [EnableRateLimiting(ZaloPersonalPairingRateLimit.PolicyName)]
     public async Task<IActionResult> Pair([FromBody] PairRequest request, CancellationToken ct)
     {
-        if (!Valid(request.Code, 80) || !Valid(request.ZaloUserId, 200)
-            || !Valid(request.DisplayName, 200) || !Valid(request.DeviceName, 120))
+        var tokenForm = request.PairToken is not null || request.Verifier is not null;
+        if ((tokenForm ? !Valid(request.PairToken, 80) || !Valid(request.Verifier, 80) || request.Code is not null : !Valid(request.Code, 80))
+            || !Valid(request.ZaloUserId, 200) || !Valid(request.DisplayName, 200) || !Valid(request.DeviceName, 120))
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Thông tin ghép nối không hợp lệ."));
-        var result = await service.PairAsync(request.Code!, request.ZaloUserId!, request.DisplayName!,
-            request.DeviceName!, ct);
-        return result is null ? Unauthorized(ApiResponse.Fail("PAIRING_INVALID", "Mã ghép nối không hợp lệ hoặc đã hết hạn.")) : Ok(ApiResponse.Ok(result));
+        if (!tokenForm)
+        {
+            var legacy = configuration.GetValue("ZaloPersonal:LegacyPairingCodes", true)
+                ? await service.PairAsync(request.Code!, request.ZaloUserId!, request.DisplayName!, request.DeviceName!, ct)
+                : null;
+            return legacy is null ? PairingInvalid() : Ok(ApiResponse.Ok(legacy));
+        }
+        var outcome = await service.PairWithTokenAsync(request.PairToken!, request.Verifier!, request.ZaloUserId!,
+            request.DisplayName!, request.DeviceName!, request.ConfirmNewAccount == true, ct);
+        return outcome.Status switch
+        {
+            ZaloPersonalPairStatus.Ok => Ok(ApiResponse.Ok(outcome.Result)),
+            ZaloPersonalPairStatus.ChannelDisabledNeedsAdmin => StatusCode(StatusCodes.Status403Forbidden,
+                ApiResponse.Fail("kenh-da-ngat-can-admin", "Tài khoản Zalo này đã bị Admin ngắt. Hãy nhờ Admin kết nối lại.")),
+            ZaloPersonalPairStatus.NeedsNewAccountConfirmation => Conflict(
+                ApiResponse.Fail("can-xac-nhan-tai-khoan-moi", "Tài khoản Zalo này chưa có trong CRM. Cần xác nhận đây là Zalo dùng cho công việc.")),
+            _ => PairingInvalid()
+        };
     }
+
+    private UnauthorizedObjectResult PairingInvalid()
+        => Unauthorized(ApiResponse.Fail("PAIRING_INVALID", "Mã ghép nối không hợp lệ hoặc đã hết hạn."));
+
+    private Guid UserId() => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
 
     [HttpPost("heartbeat")]
     [Authorize(AuthenticationSchemes = DeviceScheme)]
@@ -230,7 +325,10 @@ public sealed record ActiveCallGrantRequest(string? Kind, Guid? Nonce);
 public sealed record ActiveCallResultRequest(Guid? Nonce, string? Outcome, int? ErrorCode);
 public sealed record ActiveCallHandoffRequest(bool? HadLegacy, string? HaltReason);
 public sealed record ActiveCallClearRequest(int? HaltSeq);
-public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName);
+public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName,
+    string? PairToken = null, string? Verifier = null, bool? ConfirmNewAccount = null);
+public sealed record PairTokenRequest(string? Challenge);
+public sealed record GrantPairerRequest(Guid? UserId);
 public sealed record HeartbeatRequest(string? ZaloUserId);
 public sealed record UpdateProfileRequest(string? ZaloUserId, ProfileAvatarRequest? Avatar, ProfilePhoneRequest? Phone);
 public sealed record ProfileAvatarRequest(long? ObservedAt, string? Url);

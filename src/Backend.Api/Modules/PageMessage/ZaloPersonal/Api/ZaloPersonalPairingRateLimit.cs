@@ -13,6 +13,8 @@ public static class ZaloPersonalPairingRateLimit
 {
     public const string PolicyName = "ZaloPersonalPair";
     public const string MessagesPolicyName = "ZaloPersonalMessages";
+    /// <summary>Xin token ghép một lần: 10 lần/phút theo phiên đăng nhập CRM (khoá theo tiêu đề Authorization đã băm).</summary>
+    public const string PairTokenPolicyName = "ZaloPersonalPairToken";
     public const int PermitPerMinute = 10;
 
     public static void Configure(RateLimiterOptions options)
@@ -20,6 +22,14 @@ public static class ZaloPersonalPairingRateLimit
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
         options.AddPolicy(PolicyName, context => RateLimitPartition.GetFixedWindowLimiter(
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = PermitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+        options.AddPolicy(PairTokenPolicyName, context => RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(context.Request.Headers.Authorization.ToString()),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = PermitPerMinute,

@@ -140,6 +140,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalActiveCallModel> ZaloPersonalActiveCalls => Set<ZaloPersonalActiveCallModel>();
     public DbSet<ZaloPersonalHandoffModel> ZaloPersonalHandoffs => Set<ZaloPersonalHandoffModel>();
     public DbSet<ZaloPersonalProfileModel> ZaloPersonalProfiles => Set<ZaloPersonalProfileModel>();
+    public DbSet<ZaloPersonalPairerModel> ZaloPersonalPairers => Set<ZaloPersonalPairerModel>();
+    public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
+    public DbSet<ZaloPersonalStaffChannelModel> ZaloPersonalStaffChannels => Set<ZaloPersonalStaffChannelModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -174,6 +177,26 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.CodeHash).HasMaxLength(64).IsRequired();
             e.HasIndex(x => x.CodeHash).IsUnique();
             e.HasIndex(x => new { x.ExpiresAt, x.UsedAt });
+            e.Property(x => x.Challenge).HasMaxLength(43);
+        });
+        modelBuilder.Entity<ZaloPersonalPairerModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPairers");
+            e.HasKey(x => x.UserId);
+            e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalAuditEntryModel>(e =>
+        {
+            e.ToTable("ZaloPersonalAuditEntries");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Action).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => x.At);
+        });
+        modelBuilder.Entity<ZaloPersonalStaffChannelModel>(e =>
+        {
+            e.ToTable("ZaloPersonalStaffChannels");
+            e.HasKey(x => x.SocialChannelId);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ZaloPersonalSelectedChatModel>(e =>
         {

@@ -25,6 +25,7 @@ public sealed class ZaloPersonalAuthenticationPipelineTests
             .AddScheme<AuthenticationSchemeOptions, TestJwtHandler>("TestJwt", _ => { })
             .AddScheme<AuthenticationSchemeOptions, ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { });
         builder.Services.AddAuthorization();
+        builder.Services.AddZaloPersonalPairerAuthorization();
         builder.Services.AddControllers().AddApplicationPart(typeof(ZaloPersonalController).Assembly);
         await using var app = builder.Build();
         app.UseRouting();

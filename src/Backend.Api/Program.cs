@@ -165,7 +165,10 @@ builder.Services.AddPageMessaging();
 builder.Services.AddZaloOa(builder.Configuration);
 builder.Services.AddZaloPersonal(builder.Configuration);
 if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
+{
     builder.Services.AddRateLimiter(ZaloPersonalPairingRateLimit.Configure);
+    builder.Services.AddZaloPersonalPairerAuthorization();
+}
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
 builder.Services.AddScoped<Backend.Modules.Users.Application.UserAdministrationService>();
 builder.Services.AddScoped<Backend.Modules.Inbox.InboxSuggestService>();

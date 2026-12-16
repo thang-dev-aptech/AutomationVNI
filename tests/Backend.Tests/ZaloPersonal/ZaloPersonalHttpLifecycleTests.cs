@@ -61,6 +61,7 @@ public sealed class ZaloPersonalHttpLifecycleTests
                     .AddScheme<AuthenticationSchemeOptions, TestJwtHandler>("TestJwt", _ => { })
                     .AddScheme<AuthenticationSchemeOptions, ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { });
                 services.AddAuthorization();
+                services.AddZaloPersonalPairerAuthorization();
                 services.AddRateLimiter(ZaloPersonalPairingRateLimit.Configure);
                 services.AddControllers().AddApplicationPart(typeof(ZaloPersonalController).Assembly);
             });
