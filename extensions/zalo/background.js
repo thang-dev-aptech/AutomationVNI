@@ -1,6 +1,11 @@
 'use strict'
-importScripts('core.js')
+importScripts('crm-origins.js', 'core.js')
 const C = globalThis.ZaloExtensionCore
+// Danh sách CRM sinh từ crm-origins.json lúc build (mục A2): chỉ những địa chỉ này nối được cổng và được gọi API.
+const ORIGINS = Object.freeze([...(globalThis.ZaloCrmOrigins || [])])
+// Địa chỉ tab Zalo lấy từ content_scripts của manifest (bản thật: https://chat.zalo.me/*; test thay bằng Zalo giả trên bản chép).
+const ZALO_URLS = chrome.runtime.getManifest().content_scripts?.[0]?.matches || ['https://chat.zalo.me/*']
+const knownOrigin = origin => ORIGINS.some(item => item.origin === origin)
 
 const MAX_QUEUE = 5000
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000
@@ -117,18 +122,9 @@ const prune = async () => {
 }
 
 // ── Trạng thái ──────────────────────────────────────────────────────────────
-const isCrmOrigin = url => url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
-const safeOrigin = value => {
-  try {
-    const url = new URL(String(value).trim())
-    return url.hostname && !url.username && !url.password && isCrmOrigin(url) ? url.origin : null
-  } catch { return null }
-}
-const permissionFor = origin => ({ origins: [`${origin}/*`] })
-const releasePermission = origin => origin ? chrome.permissions.remove(permissionFor(origin)).catch(() => {}) : null
 
 const checkTabs = async () => {
-  const found = await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })
+  const found = await chrome.tabs.query({ url: ZALO_URLS })
   const versions = new Map(found.map(tab => [tab.id, tabVersions.get(tab.id) || 0]))
   const probed = new Map()
   await Promise.all(found.map(async tab => {
@@ -139,7 +135,7 @@ const checkTabs = async () => {
   }))
   // A tab may close while its probe is pending. Reconcile against Chrome's current
   // tab list, and never let that old probe resurrect an entry removed by onRemoved.
-  const current = new Set((await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })).map(tab => tab.id))
+  const current = new Set((await chrome.tabs.query({ url: ZALO_URLS })).map(tab => tab.id))
   for (const tab of found) {
     const id = tab.id
     if (!C.tabEventIsCurrent(versions.get(id), tabVersions.get(id) || 0, current.has(id))) continue
@@ -208,6 +204,8 @@ const publicState = async () => {
     groupNames: { status: state.groupNames?.status || 'idle', reason: state.groupNames?.reason || '' },
     netError: state.netError || '', selectionPending: !!state.selectionPending,
     chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
+    connect: flowPublic(await readFlow()), crm: crmPublic(), originRemoved: !!state.originRemoved,
+    crmName: ORIGINS.find(item => item.origin === state.crmOrigin)?.name || '',
   }
 }
 let announceTimer = null
@@ -239,8 +237,9 @@ const callCrm = async (state, method, path, body, timeoutMs = 20000) => {
     const json = await response.json().catch(() => null)
     const after = response.headers.get('Retry-After') || ''
     const retryAfter = /^\d+$/.test(after) ? Number(after) * 1000 : Math.max(0, Date.parse(after) - Date.now()) || 0
-    return { status: response.status, data: json?.success ? json.data : null, raw: json?.data ?? null, retryAfter }
-  } catch { return { status: 0, data: null, raw: null, retryAfter: 0 } } finally { clearTimeout(timer) }
+    const errorCode = typeof json?.errorCode === 'string' ? json.errorCode.slice(0, 60) : ''
+    return { status: response.status, data: json?.success ? json.data : null, raw: json?.data ?? null, retryAfter, errorCode }
+  } catch { return { status: 0, data: null, raw: null, retryAfter: 0, errorCode: '' } } finally { clearTimeout(timer) }
 }
 const sameLink = (a, b) => a.deviceToken === b.deviceToken && a.crmOrigin === b.crmOrigin
 /** Cập nhật trạng thái kết nối theo phản hồi. Trả về false khi phải ngừng. Phản hồi của lần ghép nối cũ bị bỏ qua. */
@@ -253,7 +252,6 @@ const acceptResponse = async (used, status) => {
       // C4b: 401 giữ ô activeRun ở pha sending (đợi kết quả fire), các pha khác thì giải phóng. pendingReports và bốn store lịch sử được giữ.
       await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, ...(state.activeRun && C.detachRunDecision(state.activeRun.phase) === 'release' ? { activeRun: null } : {}) })
       await transact((queue, seen) => { queue.clear(); seen.clear() })
-      await releasePermission(state.crmOrigin)
       return false
     }
     if (kind === 'wrong-account') { await save({ blocked: true }); return false }
@@ -708,20 +706,20 @@ const drain = () => {
 }
 
 // ── Ghép nối, nhịp sống ─────────────────────────────────────────────────────
-const pair = async ({ crmAddress, code }) => {
-  const origin = safeOrigin(crmAddress)
-  if (!origin) return { ok: false, code: 'bad-origin' }
+/**
+ * Đổi token ghép một lần (trang CRM xin qua cổng) cùng verifier lấy mã thiết bị (mục A3). `origin` luôn là `sender.origin`
+ * của cổng đã kiểm, không lấy từ nội dung tin. Trả { ok, status, errorCode }; mã thiết bị không bao giờ rời phần nền.
+ */
+const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
+  if (!knownOrigin(origin)) return { ok: false, status: 0, errorCode: 'bad-origin' }
   const { observed, deviceToken } = await load()
-  if (deviceToken) return { ok: false, code: 'already-paired' }
-  if (!observed?.uid) return { ok: false, code: 'account-unknown' }
-  if (!await chrome.permissions.contains(permissionFor(origin))) return { ok: false, code: 'permission-denied' }
-  const { status, data } = await callCrm({ crmOrigin: origin }, 'POST', 'pair', {
-    code: String(code || '').trim(), zaloUserId: observed.uid, displayName: observed.name, deviceName: 'Tiện ích Zalo trên Chrome',
-  })
-  if (status < 200 || status >= 300 || !data?.deviceToken) {
-    await releasePermission(origin)
-    return { ok: false, code: status === 401 ? 'pair-invalid' : status === 429 ? 'pair-too-many' : status === 404 ? 'pair-disabled' : status ? 'pair-failed' : 'network' }
-  }
+  if (deviceToken) return { ok: false, status: 0, errorCode: 'already-paired' }
+  if (!observed?.uid) return { ok: false, status: 0, errorCode: 'account-unknown' }
+  const { status, data, errorCode } = await callCrm({ crmOrigin: origin }, 'POST', 'pair', {
+    pairToken, verifier, zaloUserId: observed.uid, displayName: observed.name, deviceName: 'Tiện ích Zalo trên Chrome',
+    ...(confirmNew ? { confirmNewAccount: true } : {}),
+  }, C.CONNECT_LIMITS.crmCallMs)
+  if (status < 200 || status >= 300 || !data?.deviceToken) return { ok: false, status: status >= 200 && status < 300 ? 502 : status, errorCode }
   const link = await makeLink(origin, observed.uid, data.deviceToken)
   await locked(async () => {
     await transact((queue, seen) => { queue.clear(); seen.clear() })
@@ -757,7 +755,7 @@ const pair = async ({ crmAddress, code }) => {
   replayTabs()
   activeSoon()
   announce()
-  return { ok: true }
+  return { ok: true, status }
 }
 const applyChatsRestore = async (now, all, hidden) => {
   const allowed = all.filter(chat => !hidden.has(chat.threadId))
@@ -776,7 +774,7 @@ const applyPairRestore = async hidden => {
 /** Gửi lệnh `replay` tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden. */
 const replayTabs = async () => {
   try {
-    for (const tab of await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
+    for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
   } catch { /* không có tab */ }
 }
 const disconnect = async () => {
@@ -790,14 +788,16 @@ const disconnect = async () => {
     }
   } catch { /* vẫn ngắt */ }
   await locked(async () => {
-    const { crmOrigin, activeRun } = await load()
+    const { activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
     const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
-    await releasePermission(crmOrigin)
   })
+  // Luồng Kết nối đã xong hay lỗi thì bỏ, để popup về "Chưa nối"; luồng đang chạy giữ nguyên.
+  const flow = await readFlow()
+  if (flow && !C.connectActive(flow)) await writeFlow(null)
   announce()
 }
 // ── Hồ sơ chính chủ (ảnh, trạng thái số) ───────────────────────────────────────
@@ -907,7 +907,7 @@ const scheduleActive = at => {
 }
 const activeSoon = () => { activeSoonTimer ??= setTimeout(() => { activeSoonTimer = null; runActive().catch(() => {}) }, 3000 * paceScale()) }
 const sendTab = async (tabId, message) => { try { return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }) } catch { return null } }
-const zaloTabs = () => chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })
+const zaloTabs = () => chrome.tabs.query({ url: ZALO_URLS })
 const pageResult = answer => answer && typeof answer === 'object' ? answer : null
 const nameCandidates = (state, hidden, max = C.NAME_BATCH) => C.pickNameIds(state.chatDirectory, state.selectedChats, hidden, state.groupAskedAt, Date.now(), UNNAMED_GROUP, max)
 
@@ -1416,10 +1416,201 @@ const technicalReport = async () => {
   }
 }
 
+// ── Kết nối một nút (kế hoạch 16/12/2026, mục A, B, C) ──────────────────────────────
+// Cổng `externally_connectable` từ trang CRM. Chỉ nhận trang trên đúng origin trong danh sách, khung chính, đúng tên cổng.
+// Cổng chỉ mang trạng thái, tên Zalo (đã bỏ dãy số), challenge và token một lần; không UID, không mã thiết bị (K7, K8).
+const crmPorts = new Set()
+let connectLive = false // có luồng đang chạy: sự kiện trang và tab thì đẩy luồng đi tiếp
+let pairingInFlight = null // id luồng đang đổi token; phần nền ngủ dậy giữa chừng thì xin token lại
+const readFlow = async () => (await chrome.storage.session.get('connectFlow')).connectFlow || null
+const writeFlow = async flow => {
+  connectLive = C.connectActive(flow)
+  await chrome.storage.session.set({ connectFlow: flow })
+  if (connectLive) chrome.alarms.create('connect-flow', { periodInMinutes: 0.5 }).catch(() => {})
+  else chrome.alarms.clear('connect-flow').catch(() => {})
+  announce()
+}
+const postPort = (entry, message) => { try { entry.port.postMessage(message); return true } catch { return false } }
+chrome.runtime.onConnectExternal.addListener(port => {
+  if (!C.isAllowedCrmSender(port.sender, ORIGINS, port.name)) { try { port.disconnect() } catch { /* đã đứt */ } return }
+  const entry = { port, origin: port.sender.origin, tabId: port.sender.tab.id, hello: false, canPair: false, waits: new Map() }
+  crmPorts.add(entry)
+  port.onMessage.addListener(raw => {
+    const message = C.readPortMessage(raw)
+    if (!message) return
+    if (message.type === 'hello') {
+      entry.hello = true
+      entry.canPair = message.canPair
+      announce()
+      advanceSoon()
+      return
+    }
+    // Trả lời cho yêu cầu không do phần nền mở (requestId lạ) thì bỏ (T5).
+    const wait = entry.waits.get(message.requestId)
+    if (wait) { entry.waits.delete(message.requestId); wait(message) }
+  })
+  port.onDisconnect.addListener(() => {
+    crmPorts.delete(entry)
+    for (const wait of entry.waits.values()) wait(null)
+    entry.waits.clear()
+    announce()
+    advanceSoon()
+  })
+  postPort(entry, C.portMessage('ready'))
+})
+const portsSeen = () => [...crmPorts].filter(entry => entry.hello)
+const crmPublic = () => {
+  const seen = portsSeen()
+  return {
+    origins: ORIGINS.map(item => ({ origin: item.origin, name: item.name })),
+    seen: ORIGINS.filter(item => seen.some(entry => entry.origin === item.origin))
+      .map(item => ({ origin: item.origin, name: item.name, canPair: seen.some(entry => entry.origin === item.origin && entry.canPair) })),
+  }
+}
+const flowPublic = flow => flow ? {
+  step: flow.step, error: flow.error || '', note: flow.note || '', zaloName: flow.zaloName || '', crmOrigin: flow.crmOrigin || '',
+  choices: Array.isArray(flow.choices) ? flow.choices : [], wait: flow.wait || '', startedAt: flow.startedAt || 0,
+} : null
+/** Tab Zalo thật trong Chrome, kèm hook đã gắn chưa và UID trang báo (hỏi lại tab chưa có trong bảng). */
+const zaloTabFacts = async () => {
+  const found = await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])
+  return Promise.all(found.map(async tab => {
+    if (tabs.has(tab.id)) return { id: tab.id, hookReady: true, uid: tabs.get(tab.id) || '', complete: tab.status === 'complete' }
+    const answer = await sendTab(tab.id, { type: 'probe' })
+    return { id: tab.id, hookReady: !!answer?.hookReady, uid: answer?.hookReady && typeof answer.uid === 'string' ? answer.uid : '', complete: tab.status === 'complete' }
+  }))
+}
+const openCrm = async origin => {
+  const item = ORIGINS.find(entry => entry.origin === origin)
+  if (!item) return
+  const [open] = await chrome.tabs.query({ url: `${origin}/*` }).catch(() => [])
+  if (open) {
+    await chrome.tabs.update(open.id, { active: true }).catch(() => {})
+    await chrome.windows.update(open.windowId, { focused: true }).catch(() => {})
+  } else await chrome.tabs.create({ url: `${origin}${item.openPath || '/'}` }).catch(() => {})
+}
+const runAction = async (action, flow) => {
+  if (action.type === 'open-zalo') await chrome.tabs.create({ url: ZALO_URLS[0].replace(/\*$/, '') }).catch(() => {})
+  else if (action.type === 'reload-zalo') {
+    // K5: không tải lại khi có lượt gọi ở pha sending (connectStep đã xét; xét lại ngay trước khi làm).
+    if ((await load()).activeRun?.phase !== 'sending') await chrome.tabs.reload(action.tabId).catch(() => {})
+  } else if (action.type === 'open-crm') await openCrm(action.origin)
+  else if (action.type === 'request-token') exchangeToken(flow.id, action.origin)
+}
+let advancing = null
+let advanceAgain = false
+let advanceTimer = null
+const advanceSoon = () => { if (connectLive) { clearTimeout(advanceTimer); advanceTimer = setTimeout(advanceConnect, 150) } }
+/** Một nhịp của luồng: gom sự thật hiện tại, hỏi core.connectStep, lưu bước mới rồi làm các hành động nó trả. */
+const advanceConnect = () => {
+  if (advancing) { advanceAgain = true; return advancing }
+  advancing = (async () => {
+    let flow = await readFlow()
+    if (!C.connectActive(flow)) { connectLive = false; chrome.alarms.clear('connect-flow').catch(() => {}); return }
+    connectLive = true
+    if (flow.step === 'pairing' && pairingInFlight !== flow.id) flow = C.connectEvent(flow, { type: 'token-error', reason: 'busy' }, Date.now())
+    await ensureTabs()
+    const state = await load()
+    const facts = {
+      now: Date.now(), origins: ORIGINS, zaloTabs: await zaloTabFacts(), account: state.observed || null,
+      paired: !!state.deviceToken, pairedUid: state.pairedUid || '', sending: state.activeRun?.phase === 'sending',
+      ports: portsSeen().map(entry => ({ origin: entry.origin, canPair: entry.canPair })),
+      hiddenKnown: state.deviceToken ? await hiddenKnown(state) : false,
+    }
+    const { flow: next, actions } = C.connectStep(flow, facts)
+    if (JSON.stringify(next) !== JSON.stringify(await readFlow())) await writeFlow(next)
+    for (const action of actions) await runAction(action, next)
+    // Đang chạy thì nhìn lại sau 2 giây cho tới khi xong; báo thức 30 giây đánh thức phần nền nếu nó ngủ.
+    if (C.connectActive(next)) { clearTimeout(advanceTimer); advanceTimer = setTimeout(advanceConnect, 2000) }
+  })().catch(() => {}).finally(() => {
+    advancing = null
+    if (advanceAgain) { advanceAgain = false; advanceConnect() }
+  })
+  return advancing
+}
+/** Sự kiện bên ngoài (người dùng, cổng, CRM) đổi luồng; chỉ áp cho đúng luồng đang chạy. */
+const flowEvent = async (flowId, event) => {
+  const flow = await readFlow()
+  if (!flow || (flowId && flow.id !== flowId)) return flow
+  const next = C.connectEvent(flow, event, Date.now())
+  if (next !== flow) await writeFlow(next)
+  advanceSoon()
+  return next
+}
+/**
+ * Bước 4 của luồng: verifier chỉ nằm trong bộ nhớ hàm này. Gửi pair-request qua đúng cổng, chờ token tối đa 30 giây,
+ * rồi gọi pair tới `sender.origin` của cổng đó. Thành công thì báo `paired` qua cổng để trang Cài đặt tải lại ngay.
+ */
+const exchangeToken = async (flowId, origin) => {
+  if (pairingInFlight) return
+  pairingInFlight = flowId
+  try {
+    const entry = portsSeen().find(item => item.origin === origin && item.canPair)
+    if (!entry) { await flowEvent(flowId, { type: 'token-error', reason: 'busy' }); return }
+    const verifier = C.makeVerifier()
+    const challenge = await C.challengeOf(verifier)
+    const requestId = C.makeRequestId()
+    const zaloName = (await readFlow())?.zaloName || ''
+    const answer = await new Promise(resolve => {
+      const timer = setTimeout(() => { entry.waits.delete(requestId); resolve({ type: 'timeout' }) }, C.CONNECT_LIMITS.crmCallMs)
+      entry.waits.set(requestId, message => { clearTimeout(timer); resolve(message) })
+      if (!postPort(entry, C.portMessage('pair-request', { requestId, challenge, zaloName }))) { clearTimeout(timer); entry.waits.delete(requestId); resolve(null) }
+    })
+    if (!answer) { await flowEvent(flowId, { type: 'token-error', reason: 'busy' }); return } // cổng đứt: chờ trang nối lại
+    if (answer.type === 'timeout') { await flowEvent(flowId, { type: 'fail', error: 'crm-timeout-call' }); return }
+    if (answer.type === 'pair-error') { await flowEvent(flowId, { type: 'token-error', reason: answer.reason }); return }
+    const flow = await readFlow()
+    if (!flow || flow.id !== flowId || flow.step !== 'pairing') return // người dùng đã huỷ: token không dùng, tự hết hạn sau 60 giây
+    const result = await pair({ origin: entry.origin, pairToken: answer.pairToken, verifier, confirmNew: !!flow.confirmNew })
+    await flowEvent(flowId, { type: 'pair-result', status: result.ok ? 200 : result.status, errorCode: result.errorCode || '' })
+    if (result.ok) {
+      await save({ originRemoved: false })
+      postPort(entry, C.portMessage('paired', { requestId, zaloName: (await load()).pairedName || zaloName }))
+    }
+  } catch { await flowEvent(flowId, { type: 'fail', error: 'unexpected' }) } finally {
+    if (pairingInFlight === flowId) pairingInFlight = null
+    advanceSoon()
+  }
+}
+const connectStartAction = async () => {
+  const flow = await readFlow()
+  const next = C.connectStart(flow, Date.now(), C.makeRequestId())
+  if (next !== flow) await writeFlow(next)
+  connectLive = true
+  advanceConnect()
+  return { ok: true, connect: flowPublic(next) }
+}
+/**
+ * Bản giải nén cũ có thể đã ghép với địa chỉ CRM không còn trong danh sách (mục G): gửi bàn giao như nút Ngắt,
+ * rồi về "Chưa nối" với lời giải thích. Bản Web Store có ID khác nên không gặp trường hợp này.
+ */
+const dropUnknownOrigin = async () => {
+  const state = await load()
+  if (!state.deviceToken || knownOrigin(state.crmOrigin)) return
+  await disconnect()
+  await save({ originRemoved: true })
+  announce()
+}
+readFlow().then(flow => {
+  connectLive = C.connectActive(flow)
+  if (connectLive) advanceConnect()
+}).catch(() => {})
+dropUnknownOrigin().catch(() => {})
+chrome.tabs.onUpdated.addListener((_id, change) => { if (change.status === 'complete' || change.url) advanceSoon() })
+
 const handleOwnPage = async message => {
   switch (message?.type) {
     case 'get-state': return publicState()
-    case 'pair': return pair(message)
+    case 'connect-start': return connectStartAction()
+    case 'connect-cancel': await flowEvent('', { type: 'cancel' }); return { ok: true }
+    case 'connect-choose': await flowEvent('', { type: 'choose', origin: String(message.origin || '') }); return { ok: true }
+    case 'connect-confirm-new': await flowEvent('', { type: 'confirm-new' }); return { ok: true }
+    case 'connect-dismiss': {
+      const flow = await readFlow()
+      if (flow && !C.connectActive(flow)) await writeFlow(null)
+      await save({ originRemoved: false })
+      return { ok: true }
+    }
     case 'disconnect': await disconnect(); return { ok: true }
     case 'technical-report': return technicalReport()
     case 'group-names-retry': return retryNames()
@@ -1436,7 +1627,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === 'page-event' && sender.tab) {
     touchTabVersion(sender.tab.id)
     const version = tabVersions.get(sender.tab.id)
-    work = onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id, false, version).then(() => ({ ok: true }))
+    work = onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id, false, version).then(() => {
+      if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
+      return { ok: true }
+    })
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
   work.then(reply, () => reply({ ok: false, code: 'unexpected' }))
   return true
@@ -1450,19 +1644,15 @@ chrome.tabs.onRemoved.addListener(id => {
     const docs = await loadTabDocs(); delete docs[id]; await chrome.storage.session.set({ tabDocs: docs })
   }).catch(() => {})
   announce(); drain() // tab vừa đóng có thể là tab đang phải đợi
-})
-chrome.action.onClicked.addListener(async () => {
-  // Mở thành tab: cửa sổ bật nhỏ bị đóng ngay khi Chrome hỏi quyền, làm hỏng bước ghép nối.
-  const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'] })
-  if (open) await chrome.tabs.update(open.tabId, { active: true })
-  else await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') })
+  advanceSoon()
 })
 runActive() // phần nền vừa thức dậy: di trú, rồi ô activeRun của lần chạy trước (nếu có) theo bảng C4b
 sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở
 load().then(state => { if (state.deviceToken) replayTabs() }).catch(() => {})
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === 'active') runActive()
+  if (alarm.name === 'connect-flow') advanceConnect()
+  else if (alarm.name === 'active') runActive()
   else if (alarm.name === 'tick') { tick().catch(() => {}); runActive() } // tick cũng đánh thức lượt chủ động nếu hẹn giờ bị mất lúc phần nền ngủ
   else drain()
 })

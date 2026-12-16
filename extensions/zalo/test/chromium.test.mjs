@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
-import { createWorld, delay as sleep, makeGroupHistory, secretMarkers, SECRETS } from './world.mjs'
+import { createPairTokens, createWorld, crmPage, delay as sleep, makeGroupHistory, prepareCopy, secretMarkers, SECRETS } from './world.mjs'
 
 test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat trừ chat ẩn, hàng đợi bền, 510 thụ động/self/recall, 401, sai UID) và không có gói nào vào WebSocket', { timeout: 300000 }, async t => {
   const key = randomBytes(32)
@@ -28,6 +28,8 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
   let refuseOnce = ''
   let accepted = []
   let portCount = 0
+  const pairTokens = createPairTokens()
+  const pairTokenBodies = []
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
   const packet = (cmd, body, subCmd = 0) => Buffer.concat([Buffer.from([1, cmd & 255, (cmd >> 8) & 255, subCmd]), Buffer.from(JSON.stringify(body))])
   const wsFrame = bytes => {
@@ -54,7 +56,13 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' }); return res.end() }
     let raw = ''; req.on('data', chunk => { raw += chunk }); req.on('end', () => {
       let body = null; try { if (raw) body = JSON.parse(raw) } catch {}
-      if (req.url === '/api/zalo-personal/pair' && req.method === 'POST') { apiBodies.push(body); return apiResponse(res, 200, { deviceToken: 'fake-device-token', channelId: 'channel-id' }) }
+      if (req.method === 'GET' && !req.url.startsWith('/api/')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(crmPage(extId)) }
+      if (req.url === '/api/zalo-personal/pair-tokens' && req.method === 'POST') { pairTokenBodies.push(body); return apiResponse(res, 200, { pairToken: pairTokens.issue(body?.challenge), expiresAt: new Date(Date.now() + 60000).toISOString() }) }
+      if (req.url === '/api/zalo-personal/pair' && req.method === 'POST') {
+        apiBodies.push(body)
+        if (!pairTokens.claim(body?.pairToken, body?.verifier)) return apiResponse(res, 401, null, 'PAIRING_INVALID')
+        return apiResponse(res, 200, { deviceToken: 'fake-device-token', channelId: 'channel-id' })
+      }
       if (req.url === '/api/zalo-personal/chats' && req.method === 'GET') return apiResponse(res, 200, [])
       if (req.url === '/api/zalo-personal/chats' && req.method === 'PUT') { apiBodies.push(body); putBodies.push(body); if (holdPut) return holdPut.then(() => apiResponse(res, 200, { count: body?.chats?.length || 0 })); return apiResponse(res, 200, { count: body?.chats?.length || 0 }) }
       if (req.url === '/api/zalo-personal/active-calls/state') return apiResponse(res, 200, { channelId: 'channel-id', deviceId: 'd', haltReason: null, haltSeq: 0, haltEffectiveAt: null, handoffDone: true, quietUntil: null })
@@ -133,20 +141,14 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     ] } }))))
   })
   const listen = async server => new Promise(resolve => server.listen(0, '127.0.0.1', () => { portCount++; resolve(server.address().port) }))
-  let crmPort, zaloPort, root, extension, profile, manifestPath, manifest, binary
+  let crmPort, zaloPort, root, extension, profile, manifestPath, manifest, binary, extId
   try {
     crmPort = await listen(crm); zaloPort = await listen(zalo)
     root = mkdtempSync(join(tmpdir(), 'zalo-extension-e2e-')); extension = join(root, 'extension'); profile = join(root, 'profile')
     cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
     manifestPath = join(extension, 'manifest.json')
+    extId = prepareCopy({ extension, zaloPort, crmPort })
     manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    const fakeZalo = `http://127.0.0.1:${zaloPort}/*`
-    // The headless test grants this loopback-only test origin up front so Chrome's
-    // permission prompt cannot block; production still requests the exact origin in the popup.
-    manifest.host_permissions = [fakeZalo, 'http://127.0.0.1/*']
-    manifest.optional_host_permissions = [`http://127.0.0.1/*`]
-    manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
-    writeFileSync(manifestPath, JSON.stringify(manifest))
     binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
   } catch (error) {
     process.stderr.write(`${error?.stack || error}\n`)
@@ -156,7 +158,7 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     if (root) rmSync(root, { recursive: true, force: true, maxRetries: 5 })
     throw error
   }
-  let browser; let cdp; let call; let run; let zaloSession; let popupSession; let extId
+  let browser; let cdp; let call; let run; let zaloSession; let popupSession
   const launch = async () => {
     browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
     const debugUrl = await new Promise((resolve, reject) => {
@@ -174,7 +176,6 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
       if (result.error) throw new Error(result.error.message)
       return result.result?.result?.value
     }
-    extId = [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
     zaloSession = await target(`http://127.0.0.1:${zaloPort}/`)
     await delay(1500)
     return target(`chrome-extension://${extId}/popup.html`)
@@ -203,11 +204,26 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     popupSession = await launch()
     await waitFor(async () => (await run(popupSession, "document.querySelector('#account-name').textContent"))?.includes('Tài khoản công việc'), 'không nhận dạng được UID/tên từ hồ sơ giả')
     assert.equal((await getPopupState()).includes(secretMarker), false)
-    await run(popupSession, `document.querySelector('#crm-address').value='http://127.0.0.1:${crmPort}'; document.querySelector('#pair-code').value='FAKE-PAIR-CODE'`)
-    await clickUi('#pair-button')
-    await waitFor(async () => (await run(popupSession, "document.querySelector('#status').textContent")) === 'Đã nối', 'ghép nối CRM giả không thành công')
+    assert.equal(await run(popupSession, "document.querySelector('#connect-label').textContent"), 'Kết nối')
+    assert.equal(pairTokenBodies.length, 0, 'chưa bấm Kết nối thì không xin token (T5)')
+    // Một nút: phần nền mở tab CRM giả, trang nối cổng vni-crm/1, xin token; phần nền đổi token + verifier lấy mã thiết bị.
+    await clickUi('#connect-button')
+    assert.equal(await run(popupSession, "document.querySelector('#connect-button').getAttribute('aria-busy')"), 'true', 'nút quay ngay sau cú bấm')
+    await waitFor(async () => (await run(popupSession, "document.querySelector('#status').textContent")) === 'Đã nối', async () => `ghép nối CRM giả không thành công (luồng=${await run(popupSession, "chrome.runtime.sendMessage({type:'get-state'}).then(x=>JSON.stringify(x.connect))")})`, 30000)
     assert.equal(apiBodies[0].zaloUserId, 'my-work-uid')
     assert.equal(apiBodies[0].displayName, 'Tài khoản công việc')
+    assert.match(apiBodies[0].verifier, /^[A-Za-z0-9_-]{43}$/)
+    assert.equal(apiBodies[0].code, undefined)
+    assert.match(pairTokenBodies[0].challenge, /^[A-Za-z0-9_-]{43}$/)
+    const crmTarget = (await call('Target.getTargets')).result.targetInfos.find(x => x.type === 'page' && x.url.startsWith(`http://127.0.0.1:${crmPort}/`))
+    assert.ok(crmTarget, 'phần nền không mở tab CRM')
+    assert.equal(new URL(crmTarget.url).pathname + new URL(crmTarget.url).search, '/settings?tab=zalo-personal')
+    const crmSession = (await call('Target.attachToTarget', { targetId: crmTarget.targetId, flatten: true })).result.sessionId
+    const portLog = JSON.parse(await run(crmSession, 'JSON.stringify(window.portLog)'))
+    assert.deepEqual(portLog.map(m => m.type).filter(type => type !== 'ready'), ['pair-request', 'paired'])
+    const portText = JSON.stringify(portLog)
+    for (const secret of ['my-work-uid', 'fake-device-token', apiBodies[0].verifier, secretMarker]) assert.equal(portText.includes(secret), false, `cổng nối lộ ${secret}`)
+    assert.doesNotMatch(portText, /\d{7}/, 'cổng nối không mang dãy số dài')
     assert.deepEqual(JSON.parse(await getPopupState()).selectedChats, [], 'tin tới trước khi ghép nối không vào danh sách')
     assert.equal(messageRequests.length, 0, 'tin tới trước khi ghép nối không được gửi')
 
@@ -393,13 +409,7 @@ test('Chromium giả: hook nạp sau cầu nối, phần nền ngủ dậy vẫn
   const root = mkdtempSync(join(tmpdir(), 'zalo-extension-order-'))
   const extension = join(root, 'extension')
   cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
-  const manifestPath = join(extension, 'manifest.json')
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  const fakeZalo = `http://127.0.0.1:${port}/*`
-  manifest.host_permissions = [fakeZalo]
-  manifest.optional_host_permissions = []
-  manifest.content_scripts.forEach(script => { script.matches = [fakeZalo]; if (script.world === 'MAIN') script.run_at = 'document_end' }) // hook nạp sau cầu nối
-  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const extId = prepareCopy({ extension, zaloPort: port, edit: manifest => manifest.content_scripts.forEach(script => { if (script.world === 'MAIN') script.run_at = 'document_end' }) }) // hook nạp sau cầu nối
   const binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
   const browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${join(root, 'profile')}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   let cdp
@@ -419,7 +429,6 @@ test('Chromium giả: hook nạp sau cầu nối, phần nền ngủ dậy vẫn
       if (result.error) throw new Error(result.error.message)
       return result.result?.result?.value
     }
-    const extId = [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
     const zaloSession = await target(`http://127.0.0.1:${port}/`)
     await delay(1500)
     await run(zaloSession, "JSON.parse(JSON.stringify({error_code:0,data:{uid:'u1',zpw_enk:'k'}})); 1") // hook nghe JSON.parse: trang báo tài khoản

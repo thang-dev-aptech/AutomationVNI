@@ -2,17 +2,31 @@
 
 Extension Manifest V3, JavaScript thuần; chỉ nhận tin, đưa mọi chat có tin về CRM, trừ chat ẩn.
 
-## Cài và ghép nối
+## Cài và kết nối (bản 1.5.0, một nút)
 
-1. Mở `chrome://extensions`, bật **Chế độ dành cho nhà phát triển** và chọn **Tải tiện ích đã giải nén**.
-2. Chọn thư mục `extensions/zalo` trong repository.
-3. Trong CRM, Admin tạo mã ghép nối. Mở (hoặc tải lại) Zalo Web bằng tài khoản công việc, rồi bấm biểu tượng tiện ích để mở trang cài đặt.
-4. Nhập địa chỉ CRM cùng mã ghép nối rồi chọn **Ghép nối**. Khi chưa nhận dạng được UID và tên từ Zalo, tải lại tab Zalo; extension không đoán tài khoản.
-5. Không cần chọn chat: chat nào có tin (cả tin Zalo Web tải lại lúc mở trang) tự được thêm vào danh sách đưa về CRM, trừ chat ẩn. Tối đa 500 chat; quá thì bỏ chat lâu không có tin nhất, chat đó có tin mới thì lại được thêm. Tin cũ hơn 5 phút so với lúc chat được thêm là lịch sử, không tính chưa đọc.
+1. Mở `chrome://extensions`, bật **Chế độ dành cho nhà phát triển** và chọn **Tải tiện ích đã giải nén**, chọn thư mục `extensions/zalo`. Bản giải nén có trường `key` nên ID luôn là `naapfeeaajikgifjbacbondahhpgdlnh`; CRM đọc ID này từ `VITE_ZALO_EXTENSION_ID` (xem `CrmApp/.env.example`). Bản phát hành sẽ đi qua Chrome Web Store, ID do Web Store cấp.
+2. Bấm biểu tượng tiện ích: popup mở ra (không còn mở tab riêng). Bấm **Kết nối**. Phần nền tự làm các bước:
+   - không có tab Zalo thì mở `https://chat.zalo.me/`; có đúng một tab mà tiện ích chưa gắn được thì tải lại tab đó một lần (không khi đang có lượt gọi Zalo ở pha gửi); từ hai tab trở lên thì dừng và báo, không tự đóng tab;
+   - chờ đăng nhập Zalo (quét QR) tối đa 3 phút;
+   - chưa có tab CRM thì mở trang Zalo cá nhân của CRM trong danh sách (nhiều địa chỉ thì hỏi chọn), chờ đăng nhập CRM tối đa 5 phút;
+   - trang CRM (người có quyền: Admin, hoặc nhân viên được cấp **Ghép Zalo cá nhân**) xin token ghép một lần qua cổng `vni-crm/1`; phần nền đổi token cùng `verifier` của nó lấy mã thiết bị;
+   - chờ Zalo tải danh sách chat ẩn (quá 60 giây thì tải lại tab Zalo một lần).
+3. Nhân viên ghép một tài khoản Zalo chưa có trong CRM thì popup hiện cảnh báo, phải tick **Tôi hiểu, đây là Zalo dùng cho công việc** rồi mới **Đồng ý và kết nối**. Tài khoản Admin đã ngắt thì nhân viên không bật lại được.
+4. Không cần chọn chat: chat nào có tin (cả tin Zalo Web tải lại lúc mở trang) tự được thêm vào danh sách đưa về CRM, trừ chat ẩn. Tối đa 500 chat; quá thì bỏ chat lâu không có tin nhất, chat đó có tin mới thì lại được thêm. Tin cũ hơn 5 phút so với lúc chat được thêm là lịch sử, không tính chưa đọc.
+5. Menu **⋯** có **Mở toàn trang**, **Chép báo cáo kỹ thuật** và **Ngắt kết nối** (bấm hai lần). **Gỡ dừng an toàn** vẫn là nút riêng.
+
+Bản giải nén cũ từng ghép với địa chỉ CRM không còn trong danh sách thì tự gửi bàn giao như nút Ngắt rồi về "Chưa nối", popup giải thích và chỉ cần bấm **Kết nối** lại.
+
+## Danh sách địa chỉ CRM và bản phát hành
+
+- Nguồn duy nhất: `crm-origins.json`. Mục `devOnly: true` (localhost) chỉ vào bản dev. Địa chỉ thật phải là `https`, đúng tên miền, không ký tự đại diện, không đường dẫn.
+- Sau khi sửa danh sách: `node extensions/zalo/scripts/build-extension.mjs` sinh lại `manifest.json` (`host_permissions`, `externally_connectable`, CSP `connect-src`, `key` của bản dev) và `crm-origins.js`. `--check` báo lỗi nếu chưa sinh lại (test cũng kiểm).
+- Bản phát hành: `node extensions/zalo/scripts/build-extension.mjs --release` dựng `extensions/zalo/dist/release/` và `dist/vni-zalo-<phiên bản>.zip`, không có localhost và không có `key`. Script từ chối dựng khi danh sách không có địa chỉ thật.
+- Logo, biểu tượng và font hiện là **bản tạm** (xem `assets/README.md`). Trên máy có mạng tới vni.edu.vn, chạy `bash extensions/zalo/scripts/fetch-brand-assets.sh` để chép logo và font thật của trang.
 
 ## Quyền
 
-Extension chỉ có host permission bắt buộc cho `https://chat.zalo.me/*`. Quyền CRM được xin sau khi người dùng nhập địa chỉ: một origin HTTPS, hoặc HTTP trên `localhost`/`127.0.0.1` để phát triển. Khi ngắt kết nối, quyền origin CRM được trả lại. `storage` giữ cấu hình và mã thiết bị trong trusted extension context; hàng đợi tin nằm trong IndexedDB service worker. `alarms` dùng cho heartbeat 1 phút và thử gửi lại. Tên và ID các chat đã thấy được lưu trên máy này để hiện danh sách; ngắt kết nối thì xoá. Không có quyền truy cập tab rộng, không có mã từ xa, `eval` hay API gửi tin Zalo.
+Extension có host permission cho `https://chat.zalo.me/*` và đúng các địa chỉ CRM trong `crm-origins.json`, cấp lúc cài nên không còn hộp hỏi quyền khi kết nối. `externally_connectable` chỉ liệt kê các địa chỉ CRM đó và không khai `ids`, nên tiện ích khác không nối được; phần nền chỉ nhận cổng từ khung chính của tab trên đúng địa chỉ, và luôn gọi API tới `sender.origin` của cổng đã kiểm. Cổng chỉ mang trạng thái, tên Zalo đã bỏ dãy số, `challenge` và token một lần: không UID, không số điện thoại, không mã thiết bị. `storage` giữ cấu hình và mã thiết bị trong trusted extension context; hàng đợi tin nằm trong IndexedDB service worker. `alarms` dùng cho heartbeat 1 phút, thử gửi lại và luồng Kết nối. Không có quyền `tabs`, không có mã từ xa, `eval` hay API gửi tin Zalo.
 
 Mã thiết bị chỉ được lưu trong `chrome.storage.local` với `TRUSTED_CONTEXTS`, chỉ gửi trong Bearer header tới CRM. Request bỏ credentials, timeout và chặn redirect. Tin của chat ẩn không vào hàng đợi hoặc request mạng. Mỗi lần Zalo Web mở lại, tiện ích giữ tin trên máy và chỉ gửi sau khi Zalo trả danh sách chat ẩn mới.
 
@@ -24,7 +38,7 @@ Chạy test thuần và Chromium giả từ repository:
 node --test extensions/zalo/test/*.test.mjs
 ```
 
-Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo giả và CRM giả trên loopback. Không đăng nhập Zalo hay CRM thật.
+Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo giả và CRM giả trên loopback (bản chép của tiện ích, danh sách CRM thay bằng CRM giả, bỏ `key`). Trang CRM giả nối cổng `vni-crm/1` như CRM thật nên nút **Kết nối** chạy hết luồng. Không đăng nhập Zalo hay CRM thật.
 
 ## Lấy lịch sử nhóm (từ bản 1.4.0)
 

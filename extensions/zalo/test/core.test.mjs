@@ -6,13 +6,16 @@ import { readFileSync } from 'node:fs'
 const require = createRequire(import.meta.url)
 const core = require('../core.js')
 
-test('Manifest chỉ xin quyền Zalo cần thiết và CSP không nạp mã từ xa', () => {
+test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong danh sách, CSP không nạp mã từ xa', () => {
   const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'))
+  const origins = JSON.parse(readFileSync(new URL('../crm-origins.json', import.meta.url), 'utf8')).map(item => item.origin)
   assert.equal(manifest.manifest_version, 3)
   assert.deepEqual(manifest.permissions, ['storage', 'alarms'])
-  assert.deepEqual(manifest.host_permissions, ['https://chat.zalo.me/*'])
-  assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'])
-  assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline/)
+  assert.deepEqual(manifest.host_permissions, ['https://chat.zalo.me/*', ...origins.map(origin => `${origin}/*`)])
+  assert.equal(manifest.optional_host_permissions, undefined)
+  assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
+  assert.equal(manifest.action.default_popup, 'popup.html')
+  assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
 test('normalizes messages, long ids, self senders, attachments and recall origin id', () => {

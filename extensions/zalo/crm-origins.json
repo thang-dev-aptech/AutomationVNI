@@ -1,0 +1,4 @@
+[
+  { "origin": "http://localhost:5173", "name": "CRM (máy phát triển)", "openPath": "/settings?tab=zalo-personal", "devOnly": true },
+  { "origin": "https://crm.vni.edu.vn", "name": "VNI CRM", "openPath": "/settings?tab=zalo-personal" }
+]

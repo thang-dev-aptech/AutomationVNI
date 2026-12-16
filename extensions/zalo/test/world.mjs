@@ -23,7 +23,7 @@ const createCrm = () => {
   const crm = {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
     down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
-    server: null, port: 0,
+    server: null, port: 0, pairTokens: createPairTokens(), extId: '',
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
@@ -38,10 +38,13 @@ const createCrm = () => {
     if (crm.down) return req.socket.destroy()
     let raw = ''; req.on('data', c => { raw += c }); req.on('end', async () => {
       let body = null; try { if (raw) body = JSON.parse(raw) } catch {}
+      if (req.method === 'GET' && !req.url.startsWith('/api/')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(crmPage(crm.extId)) }
       const path = req.url.replace(/^\/api\/zalo-personal\//, '')
       const token = (req.headers.authorization || '').replace('Bearer ', '')
       crm.log.push({ method: req.method, path, body, at: Date.now() })
+      if (path === 'pair-tokens' && req.method === 'POST') return send(res, 200, { pairToken: crm.pairTokens.issue(body?.challenge), expiresAt: new Date(Date.now() + 60000).toISOString() })
       if (path === 'pair' && req.method === 'POST') {
+        if (!crm.pairTokens.claim(body?.pairToken, body?.verifier)) return send(res, 401, null, 'PAIRING_INVALID')
         const t = `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
         const ch = channelOf(body.zaloUserId)
         crm.tokens.set(t, { uid: body.zaloUserId }); ch.devices.set(t, { revoked: false, handoff: null, createdAt: Date.now() })
@@ -198,6 +201,60 @@ export const makeGroupHistory = (groupId, count, offset = 0n) => Array.from({ le
   msgId: String(BigInt(groupId) * 10n ** 13n + offset + BigInt(count - i)), uidFrom: 'member-1', idTo: groupId, dName: 'Thành viên', ts: String(Date.now() - i * 60000), msgType: 'webchat', content: `lich-su-${groupId}-${i}`,
 }))
 
+/**
+ * Bản chép của tiện ích cho test (không đụng bản thật): Zalo và CRM thay bằng máy chủ giả trên 127.0.0.1, bỏ `key`
+ * để ID tiện ích tính từ đường dẫn bản chép như mọi bản giải nén khác. `edit(manifest)` sửa thêm nếu test cần.
+ */
+export const prepareCopy = ({ extension, zaloPort, crmPort, edit }) => {
+  const manifestPath = join(extension, 'manifest.json'); const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const fakeZalo = `http://127.0.0.1:${zaloPort}/*`
+  const crmOrigin = crmPort ? `http://127.0.0.1:${crmPort}` : null
+  delete manifest.key
+  manifest.host_permissions = [fakeZalo, ...(crmOrigin ? [`${crmOrigin}/*`] : [])]
+  manifest.externally_connectable = { matches: crmOrigin ? [`${crmOrigin}/*`] : ['http://127.0.0.1:1/*'] }
+  manifest.content_security_policy = { extension_pages: `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; connect-src ${crmOrigin || "'none'"}` }
+  manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
+  edit?.(manifest)
+  writeFileSync(manifestPath, JSON.stringify(manifest))
+  writeFileSync(join(extension, 'crm-origins.js'), `'use strict'\nglobalThis.ZaloCrmOrigins = Object.freeze(${JSON.stringify(crmOrigin ? [{ origin: crmOrigin, name: 'CRM giả', openPath: '/settings?tab=zalo-personal' }] : [])}.map(Object.freeze))\n`)
+  return [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
+}
+
+/**
+ * Trang Cài đặt CRM giả: nối cổng `vni-crm/1` tới tiện ích như extensionBridge.js của CRM, xin token ghép qua API giả
+ * khi phần nền gửi pair-request. Ghi mọi tin qua cổng vào window.portLog để test quét (không UID, không số).
+ */
+export const crmPage = extId => `<!doctype html><meta charset="utf-8"><title>CRM giả</title><script>
+  window.portLog = []; window.canPair = true
+  const connect = () => {
+    const port = chrome.runtime.connect(${JSON.stringify(extId)}, { name: 'vni-crm/1' })
+    port.onMessage.addListener(async message => {
+      window.portLog.push(message)
+      if (message.type === 'ready') port.postMessage({ type: 'hello', protocol: 1, canPair: window.canPair })
+      if (message.type === 'pair-request') {
+        const response = await fetch('/api/zalo-personal/pair-tokens', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challenge: message.challenge }) })
+        const json = await response.json()
+        port.postMessage(json.success ? { type: 'pair-token', requestId: message.requestId, pairToken: json.data.pairToken } : { type: 'pair-error', requestId: message.requestId, reason: 'crm-error' })
+      }
+    })
+    port.onDisconnect.addListener(() => setTimeout(connect, 500))
+  }
+  connect()
+</script>`
+
+/** Đổi token một lần: token 43 ký tự, nhớ challenge; pair chỉ nhận khi base64url(SHA-256(verifier)) khớp, dùng một lần. */
+export const createPairTokens = () => {
+  const tokens = new Map()
+  return {
+    issue: challenge => { const token = randomBytes(32).toString('base64url'); tokens.set(token, challenge); return token },
+    claim: (token, verifier) => {
+      const challenge = tokens.get(token)
+      tokens.delete(token)
+      return !!challenge && typeof verifier === 'string' && createHash('sha256').update(verifier).digest('base64url') === challenge
+    },
+  }
+}
+
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 
 /** Dựng thế giới: hai máy chủ giả + một Chromium (headless) đã nạp bản chép của tiện ích với địa chỉ Zalo thay bằng loopback (chỉ trên bản chép). */
@@ -212,14 +269,10 @@ export const createWorld = async (options = {}) => {
   const relaxed = coreText.replace(/^ {2}const groupHostOk = .*$/m, "  const groupHostOk = url => url.protocol === 'http:' && url.hostname === '127.0.0.1'")
   assert.notEqual(relaxed, coreText, 'không thay được dòng groupHostOk')
   if (options.relax !== false) writeFileSync(corePath, relaxed)
-  const manifestPath = join(extension, 'manifest.json'); const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  const fakeZalo = `http://127.0.0.1:${zalo.port}/*`
-  manifest.host_permissions = [fakeZalo, 'http://127.0.0.1/*']; manifest.optional_host_permissions = ['http://127.0.0.1/*']
-  manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
-  writeFileSync(manifestPath, JSON.stringify(manifest))
+  const extId = prepareCopy({ extension, zaloPort: zalo.port, crmPort: crm.port })
+  crm.extId = extId
   const binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
   const w = { crm, zalo, root, extension, profile, binary, options }
-  const extId = [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
   w.extId = extId
   w.launch = async () => {
     w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
@@ -286,9 +339,9 @@ export const createWorld = async (options = {}) => {
   w.sendMessage = message => run(w, message)
   w.pair = async (uidName = 'Tài khoản công việc') => {
     await w.waitFor(async () => (await w.run(w.popup, "document.querySelector('#account-name').textContent"))?.includes(uidName), `không nhận ra tài khoản (popup=${await w.run(w.popup, "document.querySelector('#account-name').textContent")}; trang=${await w.run(w.zaloTab, 'JSON.stringify(performance.getEntriesByType("resource").map(e=>e.name))')})`)
-    await w.run(w.popup, `document.querySelector('#crm-address').value='http://127.0.0.1:${crm.port}'; document.querySelector('#pair-code').value='CODE'`)
-    await w.run(w.popup, "document.querySelector('#pair-button').click()", true)
-    await w.waitFor(async () => (await w.state()).connected, 'ghép nối không thành công', 20000)
+    // Một nút: phần nền mở tab CRM giả, trang nối cổng, xin token, phần nền đổi token + verifier lấy mã thiết bị.
+    await w.run(w.popup, "document.querySelector('#connect-button').click()", true)
+    await w.waitFor(async () => (await w.state()).connected, async () => `ghép nối không thành công (luồng=${JSON.stringify((await w.state()).connect)})`, 30000)
   }
   /** Mỗi nhóm có một tin thụ động (JSON.parse của trang) để vào danh sách chọn; CRM đã nhận PUT chats thì nhóm "sendable". */
   w.touchGroups = ids => w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify(ids.map(id => ({ msgId: `p-${id}-${Date.now()}`, uidFrom: 'member-1', idTo: id, dName: 'Thành viên', ts: String(Date.now()), msgType: 'webchat', content: 'x' })))}); 1`)

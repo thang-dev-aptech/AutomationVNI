@@ -814,7 +814,149 @@
   })
   /** Lý do dừng lịch sử hiển thị trong popup/báo cáo: chỉ hằng số hoặc dạng loi-zalo-<số>, di-tru-<chuỗi>. */
   const historyReason = value => HISTORY_REASONS.has(value) || /^(?:loi-zalo--?\d{1,9}|di-tru-[a-z0-9-]{1,30})$/.test(String(value)) ? String(value) : 'khac'
-  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf }
+  // ── Kết nối một nút (kế hoạch 16/12/2026, mục A, B, C) ──────────────────────────────
+  // Cổng `externally_connectable` giữa trang CRM và phần nền; luồng Kết nối là máy trạng thái thuần để test bằng node --test.
+  const BRIDGE_PROTOCOL = 1
+  const BRIDGE_PORT = `vni-crm/${BRIDGE_PROTOCOL}`
+  const CONNECT_LIMITS = Object.freeze({ zaloLoginMs: 180000, crmLoginMs: 300000, crmCallMs: 30000, permissionWaitMs: 5000, hiddenWaitMs: 60000 })
+  const CONNECT_ACTIVE = new Set(['zalo-tab', 'zalo-account', 'crm', 'choose-crm', 'pairing', 'confirm-new', 'hidden'])
+  const B64URL_43 = /^[A-Za-z0-9_-]{43}$/
+  const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/
+  const TOKEN_ERRORS = { 'no-permission': 'no-permission', 'rate-limited': 'rate-limited', 'crm-signed-out': 'crm-signed-out', 'crm-error': 'crm-error' }
+  /** Chỉ trang trên đúng origin trong danh sách CRM, khung chính của một tab, đúng tên cổng. Tiện ích khác (có sender.id) bị từ chối. */
+  const isAllowedCrmSender = (sender, origins, portName = BRIDGE_PORT) => {
+    if (portName !== BRIDGE_PORT || !sender || typeof sender !== 'object') return false
+    if (sender.id !== undefined || !sender.tab || sender.frameId !== 0 || typeof sender.origin !== 'string') return false
+    try { if (sender.url && new URL(sender.url).origin !== sender.origin) return false } catch { return false }
+    return list(origins).some(item => item?.origin === sender.origin)
+  }
+  const base64Url = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+  const randomBytes = n => crypto.getRandomValues(new Uint8Array(n))
+  /** verifier 32 byte ngẫu nhiên (43 ký tự base64url): không bao giờ rời tiện ích trước lời gọi pair. */
+  const makeVerifier = (random = randomBytes) => base64Url(random(32))
+  const makeRequestId = (random = randomBytes) => base64Url(random(12))
+  /** challenge = base64url(SHA-256(verifier)), như PKCE S256 và ZaloPersonalPairingRules.ChallengeOf ở backend. */
+  const challengeOf = async verifier => base64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
+  /** Tên Zalo đi qua cổng: bỏ ký tự điều khiển và mọi dãy từ 7 chữ số (có thể là số điện thoại). */
+  const portZaloName = value => clip(value, 200).replace(/[\u0000-\u001f\u007f]/g, '').replace(/\+?\d(?:[\s.-]?\d){6,}/g, '…').trim().slice(0, 120)
+  /** Tin phần nền gửi qua cổng: chỉ đúng các trường này. Không UID, không số, không mã thiết bị, không nội dung tin. */
+  const portMessage = (type, fields = {}) => {
+    if (type === 'ready') return { type, protocol: BRIDGE_PROTOCOL }
+    if (type === 'pair-request') return { type, requestId: String(fields.requestId), challenge: String(fields.challenge), zaloName: portZaloName(fields.zaloName) }
+    if (type === 'paired') return { type, requestId: String(fields.requestId), zaloName: portZaloName(fields.zaloName) }
+    throw new Error(`port-message:${type}`)
+  }
+  /** Tin trang CRM gửi qua cổng, đã kiểm dạng; sai dạng thì null. */
+  const readPortMessage = message => {
+    if (!message || typeof message !== 'object') return null
+    if (message.type === 'hello' && message.protocol === BRIDGE_PROTOCOL) return { type: 'hello', canPair: message.canPair === true }
+    if (typeof message.requestId !== 'string' || !REQUEST_ID.test(message.requestId)) return null
+    if (message.type === 'pair-token' && typeof message.pairToken === 'string' && B64URL_43.test(message.pairToken)) return { type: 'pair-token', requestId: message.requestId, pairToken: message.pairToken }
+    if (message.type === 'pair-error') return { type: 'pair-error', requestId: message.requestId, reason: TOKEN_ERRORS[message.reason] || (message.reason === 'busy' ? 'busy' : 'crm-error') }
+    return null
+  }
+  const connectActive = flow => !!flow && CONNECT_ACTIVE.has(flow.step)
+  /** Bắt đầu luồng sau cú bấm Kết nối. Đang chạy thì giữ nguyên (bấm hai lần không mở hai luồng). */
+  const connectStart = (flow, now, id) => connectActive(flow) ? flow : { id, step: 'zalo-tab', startedAt: now, stepAt: now }
+  const enterStep = (flow, step, now, patch = {}) => flow.step === step ? { ...flow, ...patch } : { ...flow, ...patch, step, stepAt: now }
+  const failFlow = (flow, error, now) => ({ flow: { ...flow, step: 'error', error, stepAt: now }, actions: [] })
+  /**
+   * Một nhịp của luồng Kết nối. `facts`: { now, origins, zaloTabs: [{ id, hookReady, uid, complete }], account: { uid, name },
+   * paired, pairedUid, ports: [{ origin, canPair }], sending, hiddenKnown }. Trả { flow, actions }; hành động do phần nền làm:
+   * open-zalo, reload-zalo { tabId }, open-crm { origin }, request-token { origin }.
+   * Không bao giờ mở tab Zalo thứ hai, không đóng tab, không tải lại khi có lượt gọi ở pha sending (K2, K5).
+   */
+  const connectStep = (flow, facts) => {
+    const f = facts || {}
+    const now = f.now
+    if (!connectActive(flow)) return { flow, actions: [] }
+    const tabs = list(f.zaloTabs)
+    if (flow.step === 'hidden') {
+      if (f.hiddenKnown) return { flow: { ...flow, step: 'done', stepAt: now }, actions: [] }
+      if (now - flow.stepAt <= CONNECT_LIMITS.hiddenWaitMs) return { flow, actions: [] }
+      if (!flow.hiddenReloaded && tabs.length === 1 && !f.sending) return { flow: { ...flow, hiddenReloaded: true, stepAt: now }, actions: [{ type: 'reload-zalo', tabId: tabs[0].id }] }
+      if (flow.hiddenReloaded || tabs.length !== 1) return { flow: { ...flow, step: 'done', stepAt: now, note: tabs.length > 1 ? 'many-zalo-tabs' : 'hidden-slow' }, actions: [] }
+      return { flow, actions: [] }
+    }
+    if (flow.step === 'confirm-new') return { flow, actions: [] }
+    if (flow.step === 'pairing') return now - flow.stepAt > CONNECT_LIMITS.crmCallMs * 2 ? failFlow(flow, 'crm-timeout-call', now) : { flow, actions: [] }
+    // 1. Tab Zalo: đúng một tab, hook đã gắn.
+    if (tabs.length > 1) return failFlow(flow, 'many-zalo-tabs', now)
+    if (!tabs.length) {
+      if (!flow.openedZalo) return { flow: { ...enterStep(flow, 'zalo-tab', now), openedZalo: true, stepAt: now }, actions: [{ type: 'open-zalo' }] }
+      const next = enterStep(flow, 'zalo-tab', now)
+      return now - next.stepAt > CONNECT_LIMITS.zaloLoginMs ? failFlow(next, 'zalo-timeout', now) : { flow: next, actions: [] }
+    }
+    const tab = tabs[0]
+    if (!tab.hookReady) {
+      const next = enterStep(flow, 'zalo-tab', now)
+      // Tab mở trước khi cài tiện ích: tải lại đúng tab đó một lần. Tab do luồng vừa mở thì hook tự gắn, chỉ chờ.
+      if (!flow.openedZalo && !flow.reloadedTab && tab.complete) {
+        if (f.sending) return { flow: { ...next, wait: 'sending' }, actions: [] }
+        return { flow: { ...next, reloadedTab: true, wait: '', stepAt: now }, actions: [{ type: 'reload-zalo', tabId: tab.id }] }
+      }
+      return now - next.stepAt > CONNECT_LIMITS.zaloLoginMs ? failFlow(next, 'zalo-not-ready', now) : { flow: next, actions: [] }
+    }
+    // 2. Tài khoản Zalo đã đăng nhập (người dùng quét QR nếu cần).
+    const account = f.account
+    if (!tab.uid || !account?.uid || account.uid !== tab.uid) {
+      const next = enterStep(flow, 'zalo-account', now, { wait: '' })
+      return now - next.stepAt > CONNECT_LIMITS.zaloLoginMs ? failFlow(next, 'zalo-login-timeout', now) : { flow: next, actions: [] }
+    }
+    const zaloName = portZaloName(account.name)
+    if (f.paired) return f.pairedUid === account.uid ? { flow: enterStep(flow, 'hidden', now, { zaloName }), actions: [] } : failFlow(flow, 'wrong-account', now)
+    // 3. CRM: origin lấy từ cổng đã kiểm, không từ dữ liệu trong tin.
+    const known = list(f.origins).map(item => item.origin)
+    const ports = list(f.ports).filter(port => known.includes(port.origin))
+    let crmOrigin = flow.crmOrigin
+    if (!crmOrigin) {
+      const seen = [...new Set(ports.map(port => port.origin))]
+      if (seen.length > 1) return { flow: enterStep(flow, 'choose-crm', now, { zaloName, choices: seen }), actions: [] }
+      if (!seen.length && known.length > 1) return { flow: enterStep(flow, 'choose-crm', now, { zaloName, choices: known }), actions: [] }
+      crmOrigin = seen[0] || known[0]
+      if (!crmOrigin) return failFlow(flow, 'no-crm', now)
+    }
+    let next = enterStep(flow, 'crm', now, { zaloName, crmOrigin, choices: undefined })
+    const port = ports.find(item => item.origin === crmOrigin)
+    if (!port) {
+      if (!next.openedCrm) return { flow: { ...next, openedCrm: true, stepAt: now }, actions: [{ type: 'open-crm', origin: crmOrigin }] }
+      return now - next.stepAt > CONNECT_LIMITS.crmLoginMs ? failFlow(next, 'crm-timeout', now) : { flow: next, actions: [] }
+    }
+    if (!port.canPair) {
+      // Trang vừa nối có thể chưa đọc xong quyền: đợi vài giây trước khi báo thiếu quyền.
+      next = { ...next, noPermissionAt: next.noPermissionAt ?? now }
+      return now - next.noPermissionAt > CONNECT_LIMITS.permissionWaitMs ? failFlow(next, 'no-permission', now) : { flow: next, actions: [] }
+    }
+    // 4. Ghép: phần nền gửi pair-request qua cổng, đổi token lấy mã thiết bị.
+    return { flow: { ...next, step: 'pairing', stepAt: now, noPermissionAt: undefined }, actions: [{ type: 'request-token', origin: crmOrigin }] }
+  }
+  /** Kết quả bên ngoài (người dùng, cổng, CRM) đổi luồng thế nào. Sự kiện không hợp với bước hiện tại thì bỏ. */
+  const connectEvent = (flow, event, now) => {
+    if (!connectActive(flow) || !event) return flow
+    switch (event.type) {
+      case 'cancel': return { ...flow, step: 'cancelled', stepAt: now }
+      case 'choose':
+        return flow.step === 'choose-crm' && list(flow.choices).includes(event.origin)
+          ? { ...flow, step: 'crm', stepAt: now, crmOrigin: event.origin, choices: undefined } : flow
+      case 'confirm-new': return flow.step === 'confirm-new' ? { ...flow, step: 'crm', stepAt: now, confirmNew: true } : flow
+      case 'token-error':
+        if (flow.step !== 'pairing') return flow
+        return event.reason === 'busy' ? { ...flow, step: 'crm', stepAt: now } : { ...flow, step: 'error', stepAt: now, error: TOKEN_ERRORS[event.reason] || 'crm-error' }
+      case 'pair-result': {
+        if (flow.step !== 'pairing') return flow
+        const status = event.status
+        if (status >= 200 && status < 300) return { ...flow, step: 'hidden', stepAt: now }
+        if (status === 409 && event.errorCode === 'can-xac-nhan-tai-khoan-moi' && !flow.confirmNew) return { ...flow, step: 'confirm-new', stepAt: now }
+        const error = status === 403 ? (event.errorCode === 'kenh-da-ngat-can-admin' ? 'channel-disabled' : 'no-permission')
+          : status === 401 ? 'pair-invalid' : status === 429 ? 'rate-limited' : status === 404 ? 'pair-disabled' : status === 0 ? 'network' : 'pair-failed'
+        return { ...flow, step: 'error', stepAt: now, error }
+      }
+      case 'fail': return { ...flow, step: 'error', stepAt: now, error: String(event.error || 'unexpected') }
+      default: return flow
+    }
+  }
+
+  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()
