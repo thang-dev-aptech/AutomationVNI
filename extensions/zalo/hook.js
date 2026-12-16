@@ -19,6 +19,7 @@
     let profile = null
     let groups = []
     // Ảnh và trạng thái số của chính chủ: chỉ phát khi UID của hồ sơ trùng UID đăng nhập. Không bao giờ giữ hay phát chữ số.
+    const early = new Map() // uid -> hồ sơ đọc được trước khi biết UID đăng nhập
     let mine = null // { uid, avatar?: { url, observedAt }, phone?: { status, observedAt } }
     // Danh sách ẩn gắn với UID chủ (core.reduceHidden). Chưa biết chủ thì giữ ở pending, không phát.
     let hs = { uid: '', hidden: null, hiddenOwner: null, pending: null }
@@ -36,13 +37,19 @@
     const noteSelf = found => {
       const keys = ['avatar', 'phone'].filter(key => Object.hasOwn(found, key))
       if (!keys.length || (loginUid && found.uid !== loginUid)) return false // hồ sơ của người khác: không đụng hồ sơ chính chủ
-      if (!mine || mine.uid !== found.uid) mine = { uid: found.uid }
+      // Chưa biết UID đăng nhập: giữ riêng từng UID (tối đa 5) để hồ sơ của người khác không đè hồ sơ chính chủ.
+      let record = loginUid ? mine : early.get(found.uid)
+      if (!record || record.uid !== found.uid) {
+        record = { uid: found.uid }
+        if (loginUid) mine = record
+        else { early.delete(found.uid); early.set(found.uid, record); if (early.size > 5) early.delete(early.keys().next().value) }
+      }
       let changed = false
       for (const key of keys) {
         const value = key === 'avatar' ? { url: found.avatar } : { status: found.phone }
-        const old = mine[key]
+        const old = record[key]
         if (old && (key === 'avatar' ? old.url === value.url : old.status === value.status)) continue
-        mine[key] = { ...value, observedAt: Date.now() }
+        record[key] = { ...value, observedAt: Date.now() }
         changed = true
       }
       return changed
@@ -89,7 +96,8 @@
       if (found.loginUid) {
         if (loginUid && loginUid !== found.loginUid) profile = null
         if (mine && mine.uid !== found.loginUid) mine = null // hồ sơ của tài khoản trước không bao giờ đi theo tài khoản mới
-        selfChanged = !loginUid && !!mine // hồ sơ tới trước thông tin đăng nhập: giờ mới đủ điều kiện phát
+        if (!loginUid) { mine = early.get(found.loginUid) || mine; selfChanged = !!mine } // hồ sơ tới trước thông tin đăng nhập: giờ mới đủ điều kiện phát
+        early.clear()
         loginUid = found.loginUid
       }
       if (found.profile) { profile = { uid: found.profile.uid, name: found.profile.name }; if (noteSelf(found.profile)) selfChanged = true }

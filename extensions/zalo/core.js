@@ -131,7 +131,7 @@
    */
   const classifyOwnPhone = raw => {
     if (raw === null || raw === undefined) return 'missing'
-    if (typeof raw !== 'string') return 'unverified'
+    if (typeof raw !== 'string' || raw.includes('\uFEFF')) return 'unverified' // U+FEFF: trim của JS bỏ, của .NET thì không
     const value = raw.trim()
     if (!value) return 'missing'
     if (value.length > 40) return 'unverified'
@@ -140,7 +140,9 @@
     const digits = value.replace(/[^0-9]/g, '')
     const vietnamese = (digits.length === 10 && digits[0] === '0') || (digits.length === 11 && digits.startsWith('84'))
     if (!vietnamese || (value.startsWith('+') && !digits.startsWith('84'))) return 'unverified'
-    return 'full'
+    // Đầu số di động 3/5/7/8/9, như VietnamesePhoneNormalizer ở backend.
+    const local = digits.length === 11 ? `0${digits.slice(2)}` : digits
+    return '35789'.includes(local[1]) ? 'full' : 'unverified'
   }
   /** Phần hồ sơ đọc được từ object `profile` của trang: chỉ có khoá nào khi trang có trường đó (thiếu trường = chưa biết, không phải xoá). */
   const readOwnProfile = me => {

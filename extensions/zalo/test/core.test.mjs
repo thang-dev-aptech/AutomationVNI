@@ -656,7 +656,7 @@ test('hồ sơ chính chủ: phân loại số chỉ trả trạng thái, cùng 
     ['091****678', 'hidden'], ['+84 9xx xxx 678', 'hidden'], ['0912•••678', 'hidden'],
     [null, 'missing'], [undefined, 'missing'], ['', 'missing'], ['   ', 'missing'],
     ['+1 415 555 0100', 'unverified'], ['0912345678 so 1', 'unverified'], ['0912345678, 0987654321', 'unverified'],
-    ['091234567', 'unverified'], ['٠٩١٢٣٤٥٦٧٨', 'unverified'], ['0912\u200b345678', 'unverified'], ['9'.repeat(41), 'unverified'], [912345678, 'unverified'], [{}, 'unverified'],
+    ['091234567', 'unverified'], ['0212345678', 'unverified'], ['84212345678', 'unverified'], ['0112345678', 'unverified'], ['0312345678', 'full'], ['\uFEFF0912345678', 'unverified'], ['٠٩١٢٣٤٥٦٧٨', 'unverified'], ['0912\u200b345678', 'unverified'], ['9'.repeat(41), 'unverified'], [912345678, 'unverified'], [{}, 'unverified'],
   ]
   for (const [raw, status] of cases) assert.equal(core.classifyOwnPhone(raw), status, JSON.stringify(raw))
 })

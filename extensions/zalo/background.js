@@ -731,7 +731,7 @@ const pair = async ({ crmAddress, code }) => {
     await save({
       crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
       netError: '', selectedChats: [], serverChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0, pairRestore: null,
-      handoffRetryAt: 0,
+      handoffRetryAt: 0, profilePending: null, profileRetryAt: 0, profileFailures: 0, profileUnsupported: null,
       handoffs: { [link]: { hadLegacy: !!legacy?.hadLegacy, haltReason: legacy?.haltReason ?? null, done: false } },
       activeHalt: legacy?.haltReason ? { link, reason: legacy.haltReason, haltSeq: null } : null,
       ...(legacy ? { legacyPending: null } : {}),

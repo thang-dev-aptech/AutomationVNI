@@ -204,6 +204,7 @@ test('hook: hồ sơ chính chủ chỉ phát trạng thái số và ảnh, đú
   const url = 'https://s120-ava-talk.zadn.vn/a.jpg'
   const profiles = () => page.events.filter(e => e.kind === 'profile')
   me('A', { avatar: url, phoneNumber: '0912 345 678' }) // tới trước thông tin đăng nhập: chưa phát
+  me('OTHER', { avatar: 'https://s120-ava-talk.zadn.vn/o.jpg', phoneNumber: '' }) // hồ sơ khác trước đăng nhập: không đè hồ sơ của A
   assert.equal(profiles().length, 0)
   page.login('A')
   assert.deepEqual(profiles().map(e => [e.ownerUid, e.avatar.url, e.phone.status, e.phone.observedAt]), [['A', url, 'full', page.fake.wall]])

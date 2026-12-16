@@ -53,6 +53,10 @@ public sealed class ZaloPersonalProfileTests
     [InlineData("0912345678 0987654321", "unverified", null)]
     [InlineData("091234567", "unverified", null)] // thiếu số
     [InlineData("0212345678", "unverified", null)] // số cố định
+    [InlineData("84212345678", "unverified", null)]
+    [InlineData("0112345678", "unverified", null)] // đầu số di động chỉ 3/5/7/8/9
+    [InlineData("0312345678", "full", "+84312345678")] // số giả
+    [InlineData("\uFEFF0912345678", "unverified", null)] // JavaScript trim bỏ U+FEFF, .NET thì không: cả hai coi là lạ
     [InlineData("+1 415 555 0100", "unverified", null)] // mã nước khác chưa hỗ trợ: không tự gán +84
     [InlineData("+0912345678", "unverified", null)]
     [InlineData("tel:0912345678", "unverified", null)]

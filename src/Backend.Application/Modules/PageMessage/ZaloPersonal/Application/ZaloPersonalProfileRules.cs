@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Backend.Modules.Crm.Customers.Domain;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
 
@@ -45,6 +44,8 @@ public static partial class ZaloPersonalProfileRules
     public static ZaloPersonalPhoneCheck ClassifyPhone(string? raw)
     {
         if (raw is null) return new(ZaloPersonalPhoneStatus.Missing, null);
+        // U+FEFF: .NET Trim không bỏ, JavaScript trim thì bỏ. Coi là lạ ở cả hai phía để hai bảng quy tắc trùng nhau.
+        if (raw.Contains('\uFEFF')) return new(ZaloPersonalPhoneStatus.Unverified, null);
         var value = raw.Trim();
         if (value.Length == 0) return new(ZaloPersonalPhoneStatus.Missing, null);
         if (value.Length > 40) return new(ZaloPersonalPhoneStatus.Unverified, null);
@@ -55,8 +56,12 @@ public static partial class ZaloPersonalProfileRules
         var vietnamese = (digits.Length == 10 && digits[0] == '0') || (digits.Length == 11 && digits.StartsWith("84", StringComparison.Ordinal));
         if (!vietnamese || (value.StartsWith('+') && !digits.StartsWith("84", StringComparison.Ordinal)))
             return new(ZaloPersonalPhoneStatus.Unverified, null);
-        var e164 = VietnamesePhoneNormalizer.TryNormalize(digits);
-        return e164 is null ? new(ZaloPersonalPhoneStatus.Unverified, null) : new(ZaloPersonalPhoneStatus.Full, e164);
+        // Cùng quy tắc đầu số di động với Crm.Customers.Domain.VietnamesePhoneNormalizer (3/5/7/8/9). Không gọi thẳng lớp đó:
+        // PageMessage không được phụ thuộc module Crm (Architecture/ModuleBoundaryTests).
+        var local = digits.Length == 11 ? "0" + digits[2..] : digits;
+        return local[1] is '3' or '5' or '7' or '8' or '9'
+            ? new(ZaloPersonalPhoneStatus.Full, "+84" + local[1..])
+            : new(ZaloPersonalPhoneStatus.Unverified, null);
     }
 
     /// <summary>
