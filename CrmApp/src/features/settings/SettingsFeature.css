@@ -74,6 +74,10 @@
 .crm-zalo-personal-code code { font-size: 20px; font-weight: 700; letter-spacing: 1px; overflow-wrap: anywhere; user-select: all; }
 .crm-zalo-personal-account { border-top: 1px solid var(--crm-border); padding-top: 16px; margin-top: 16px; }
 .crm-zalo-personal-account h4 { margin: 0; overflow-wrap: anywhere; }
+.crm-zalo-personal-profile { display: flex; align-items: center; gap: 12px; margin: 8px 0 12px; }
+.crm-zalo-personal-avatar { width: 40px; height: 40px; border-radius: 50%; flex: none; object-fit: cover; display: inline-flex; align-items: center; justify-content: center; background: var(--crm-border); font-weight: 700; }
+.crm-zalo-personal-phone { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.crm-zalo-personal-phone small { color: var(--crm-text-muted); }
 .crm-zalo-personal-devices { list-style: none; margin: 0 0 8px; padding: 0; }
 .crm-zalo-personal-account summary { cursor: pointer; margin-bottom: 8px; color: var(--crm-text-muted); }
 

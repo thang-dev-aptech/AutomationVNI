@@ -123,6 +123,43 @@ describe('cài đặt Zalo cá nhân', () => {
     await waitFor(() => expect(screen.getByTestId('zalo-device-d1')).toHaveTextContent('Mất kết nối'))
   })
 
+  it('hiện ảnh và trạng thái số của chính tài khoản; số đầy đủ bị che, bấm mới hiện, đổi mục thì che lại', async () => {
+    const profile = (extra) => ({ avatarUrl: 'https://s120-ava-talk.zadn.vn/fake/a.jpg', avatarObservedAt: '2026-12-11T09:00:00Z', phoneStatus: 'full',
+      phoneE164: '+84912345678', phoneObservedAt: '2026-12-11T09:00:00Z', updatedAt: '2026-12-11T09:30:00Z', ...extra }) // số giả
+    accounts = [account([device('d1', { lastSeenAt: '2026-12-11T09:59:00Z' })], { profile: profile() }),
+      account([], { channelId: 'c2', displayName: 'Zalo Hỗ trợ', profile: profile({ avatarUrl: null, phoneStatus: 'hidden', phoneE164: null }) }),
+      account([], { channelId: 'c3', displayName: 'Zalo Ba', profile: profile({ phoneStatus: 'missing', phoneE164: null }) }),
+      account([], { channelId: 'c4', displayName: 'Zalo Bốn', profile: profile({ phoneStatus: 'unverified', phoneE164: null }) }),
+      account([], { channelId: 'c5', displayName: 'Zalo Năm', profile: null }),
+      account([], { channelId: 'c6', displayName: 'Zalo Đã Ngắt', isActive: false, profile: null })]
+    await openTab()
+    const first = screen.getByTestId('zalo-profile-c1')
+    const img = first.querySelector('img')
+    expect(img).toHaveAttribute('src', 'https://s120-ava-talk.zadn.vn/fake/a.jpg')
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer')
+    expect(first).toHaveTextContent('+84 ••• ••• 678')
+    expect(first).not.toHaveTextContent('912')
+    expect(first).toHaveTextContent('16:30')
+    fireEvent.click(within(first).getByRole('button', { name: 'Hiện số' }))
+    expect(first).toHaveTextContent('+84 912 345 678')
+    fireEvent.error(img) // ảnh không tải được: về chữ cái đầu
+    expect(first.querySelector('img')).toBeNull()
+    expect(first).toHaveTextContent('TV')
+    expect(screen.getByTestId('zalo-profile-c2')).toHaveTextContent('Zalo đã ẩn số')
+    expect(screen.getByTestId('zalo-profile-c2').querySelector('img')).toBeNull()
+    expect(screen.getByTestId('zalo-profile-c3')).toHaveTextContent('Zalo chưa cung cấp số')
+    expect(screen.getByTestId('zalo-profile-c4')).toHaveTextContent('Chưa xác minh được số')
+    expect(screen.getByTestId('zalo-profile-c5')).toHaveTextContent('Chưa nhận thông tin ảnh và số')
+    expect(screen.queryByTestId('zalo-profile-c6')).toBeNull()
+    // Rời mục rồi quay lại: số đầy đủ che lại.
+    fireEvent.click(screen.getByTestId('tab-profile'))
+    await act(async () => {})
+    fireEvent.click(screen.getByTestId('tab-zalo-personal'))
+    await act(async () => {})
+    expect(screen.getByTestId('zalo-profile-c1')).toHaveTextContent('+84 ••• ••• 678')
+    expect(screen.getByTestId('zalo-profile-c1')).not.toHaveTextContent('912')
+  })
+
   it('tải lỗi thì báo và giữ danh sách cũ', async () => {
     await openTab()
     accounts = 500

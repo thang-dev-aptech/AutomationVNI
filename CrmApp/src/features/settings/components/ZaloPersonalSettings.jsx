@@ -11,6 +11,49 @@ const PAIRING_REFRESH_MS = 5 * 1000
 const errorText = (error, fallback) => error?.response?.data?.message || fallback
 const deviceIds = (accounts) => accounts.flatMap((account) => account.devices.map((device) => device.id))
 
+const PHONE_TEXT = {
+  hidden: 'Zalo đã ẩn số',
+  missing: 'Zalo chưa cung cấp số',
+  unverified: 'Chưa xác minh được số',
+}
+const initialsOf = (name) => String(name || '').trim().split(/\s+/).filter(Boolean).slice(-2).map((word) => word[0]).join('').toUpperCase() || 'Z'
+// +84912345678 → "+84 912 345 678"; che thì chỉ giữ 3 số cuối.
+const groupE164 = (e164) => e164.replace(/^\+84(\d{3})(\d{3})(\d+)$/, '+84 $1 $2 $3')
+const maskE164 = (e164) => `+84 ••• ••• ${e164.slice(-3)}`
+
+/** Ảnh, số và giờ xác nhận của chính tài khoản Zalo (chỉ Admin thấy). Số đầy đủ bị che, bấm mới hiện; đổi tài khoản hay đóng mục thì che lại. */
+function AccountProfile({ account }) {
+  const profile = account.profile
+  const avatarUrl = profile?.avatarUrl && profile.avatarUrl.startsWith('https://') ? profile.avatarUrl : null
+  // Lỗi ảnh và lần bấm "Hiện số" gắn với đúng ảnh, đúng số: ảnh hay số đổi thì tự về mặc định (ảnh thử lại, số che lại).
+  const [failedUrl, setFailedUrl] = useState(null)
+  const [revealedKey, setRevealedKey] = useState(null)
+  const avatarFailed = failedUrl === avatarUrl
+  const full = profile?.phoneStatus === 'full' && profile.phoneE164
+  const phoneKey = full ? `${account.channelId}|${profile.phoneE164}` : null
+  const revealed = phoneKey !== null && revealedKey === phoneKey
+  return (
+    <div className="crm-zalo-personal-profile" data-testid={`zalo-profile-${account.channelId}`}>
+      {avatarUrl && !avatarFailed
+        ? <img className="crm-zalo-personal-avatar" src={avatarUrl} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setFailedUrl(avatarUrl)} />
+        : <span className="crm-zalo-personal-avatar" aria-hidden="true">{initialsOf(account.displayName)}</span>}
+      <div className="crm-zalo-personal-phone">
+        {!profile ? <small>Chưa nhận thông tin ảnh và số từ tiện ích</small>
+          : full ? (
+            <span>
+              <span data-testid="zalo-profile-phone">{revealed ? groupE164(profile.phoneE164) : maskE164(profile.phoneE164)}</span>{' '}
+              <Button type="button" size="sm" variant="secondary" aria-pressed={revealed} onClick={() => setRevealedKey(revealed ? null : phoneKey)}>
+                {revealed ? 'Ẩn số' : 'Hiện số'}
+              </Button>
+            </span>
+          )
+          : <span data-testid="zalo-profile-phone">{PHONE_TEXT[profile.phoneStatus] || 'Chưa có thông tin số'}</span>}
+        {profile?.updatedAt && <small>Xác nhận gần nhất: {formatVietnamDateTime(profile.updatedAt)}</small>}
+      </div>
+    </div>
+  )
+}
+
 function DeviceRow({ device, now, busy, onRevoke }) {
   const online = device.lastSeenAt && now - new Date(device.lastSeenAt).getTime() <= OFFLINE_AFTER_MS
   // Ghép xong mà quá 2 phút vẫn chưa có tín hiệu nào cũng là chưa kết nối được.
@@ -188,6 +231,7 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
                   onClick={() => setConfirm({ kind: 'account', id: account.channelId, name: account.displayName })}>Ngắt tài khoản</Button>
               )}
             </div>
+            {account.isActive && active && <AccountProfile account={account} />}
             {devices.length > 0 ? (
               <ul className="crm-zalo-personal-devices">
                 {devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={busy}
