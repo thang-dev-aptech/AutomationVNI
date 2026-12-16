@@ -8,7 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/Backend.Infrastructure/Backend.Infrastructure.csproj" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.11" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <InternalsVisibleTo Include="Backend.Tests" />
   </ItemGroup>
 </Project>
