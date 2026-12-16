@@ -6,9 +6,22 @@ import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { useZaloExtensionStore } from '../../zaloExtension/zaloExtensionStore'
 import { zaloPersonalApi } from '../api/settingsApi'
 import ZaloExtensionStatus from './ZaloExtensionStatus'
+import { PurgeDialog, PurgeStatus } from './ZaloPurgeHistory'
+import { purgeOpen } from './zaloPurgeStatus'
 
 const OFFLINE_AFTER_MS = 2 * 60 * 1000
 const REFRESH_MS = 30 * 1000
+const PURGE_REFRESH_MS = 5 * 1000
+/** Gom máy theo tài khoản Zalo (channelId), giữ thứ tự xuất hiện. */
+const accountsOf = (devices) => {
+  const map = new Map()
+  for (const d of devices) {
+    const key = d.channelId || d.accountDisplayName
+    if (!map.has(key)) map.set(key, { channelId: d.channelId, name: d.accountDisplayName, active: d.accountActive, canPurge: d.canPurge, purge: d.purge, live: [] })
+    if (!d.revokedAt) map.get(key).live.push(d)
+  }
+  return [...map.values()]
+}
 const initialsOf = (name) => String(name || '').trim().split(/\s+/).filter(Boolean).slice(-2).map((word) => word[0]).join('').toUpperCase() || 'Z'
 
 /**
@@ -20,6 +33,7 @@ export default function MyZaloPersonal({ active = true, onDisabled }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirm, setConfirm] = useState(null)
+  const [purge, setPurge] = useState(null)
   const [busy, setBusy] = useState(false)
   const pairedTick = useZaloExtensionStore((state) => state.pairedTick)
   const mountedRef = useRef(true)
@@ -38,12 +52,17 @@ export default function MyZaloPersonal({ active = true, onDisabled }) {
     }
   }, [onDisabled])
 
+  const purging = data?.devices.some((d) => purgeOpen(d.purge)) ?? false
   useEffect(() => {
     if (!active) return undefined
     const first = setTimeout(() => void refresh(), 0)
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, REFRESH_MS)
-    return () => { clearTimeout(first); clearInterval(timer) }
+    return () => clearTimeout(first)
   }, [active, refresh])
+  useEffect(() => {
+    if (!active) return undefined
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, purging ? PURGE_REFRESH_MS : REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [active, purging, refresh])
 
   useEffect(() => {
     if (pairedTick === 0) return undefined
@@ -65,8 +84,30 @@ export default function MyZaloPersonal({ active = true, onDisabled }) {
     }
   }
 
+  const act = async (action, fallback) => {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await action()
+      await refresh()
+    } catch (e) {
+      if (mountedRef.current) setError(e?.response?.data?.message || fallback)
+    } finally {
+      if (mountedRef.current) setBusy(false)
+    }
+  }
+  const confirmPurge = () => {
+    const { channelId, name } = purge
+    setPurge(null)
+    void act(async () => {
+      await zaloPersonalApi.purge(channelId, name)
+      setNotice(`Đang xoá lịch sử chat của “${name}”. Hội thoại đã ẩn khỏi CRM.`)
+    }, 'Không xoá được lịch sử chat.')
+  }
+
   const devices = data?.devices ?? []
-  const live = devices.filter((d) => !d.revokedAt)
+  const accounts = accountsOf(devices)
   const revoked = devices.filter((d) => d.revokedAt)
   const now = data?.now ?? 0
   return (
@@ -81,30 +122,48 @@ export default function MyZaloPersonal({ active = true, onDisabled }) {
       <ZaloExtensionStatus />
       {error && <p role="alert" className="crm-account-error">{error}</p>}
       <p role="status" className="crm-zalo-personal-notice">{notice}</p>
-      {data && live.length === 0 && <p>Bạn chưa ghép thiết bị nào.</p>}
-      {live.length > 0 && (
-        <ul className="crm-zalo-personal-devices">
-          {live.map((d) => {
-            const online = d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() <= OFFLINE_AFTER_MS
-            return (
-              <li key={d.id} className="crm-account-row" data-testid={`my-zalo-device-${d.id}`}>
-                <span className="crm-zalo-personal-avatar" aria-hidden="true">{initialsOf(d.accountDisplayName)}</span>
-                <div className="crm-account-person">
-                  <strong>{d.accountDisplayName}</strong>
-                  <small>{d.name} · ghép lúc {formatVietnamDateTime(d.createdAt)}{d.lastSeenAt ? ` · tín hiệu ${formatVietnamDateTime(d.lastSeenAt)}` : ''}</small>
-                </div>
-                <div className="crm-account-actions">
-                  {!d.accountActive ? <Badge variant="default">Admin đã ngắt tài khoản</Badge>
-                    : d.lastSeenAt ? <Badge variant={online ? 'success' : 'danger'}>{online ? 'Đang kết nối' : 'Mất kết nối'}</Badge>
-                    : <Badge variant="default">Chưa có tín hiệu</Badge>}
-                  <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={`Thu hồi ${d.name}`}
-                    onClick={() => setConfirm({ id: d.id, name: d.name })}>Thu hồi</Button>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+      {data && devices.length === 0 && <p>Bạn chưa ghép thiết bị nào.</p>}
+      {accounts.map((account) => (
+        <article key={account.channelId || account.name} className="crm-zalo-personal-account" aria-label={account.name}
+          data-testid={`my-zalo-account-${account.channelId}`}>
+          <div className="crm-account-settings-header">
+            <div><h4>{account.name}</h4></div>
+            {account.canPurge && !purgeOpen(account.purge) && account.purge?.status !== 'loi' && (account.active || account.purge?.status !== 'xong') && (
+              <Button type="button" size="sm" variant="danger" disabled={busy}
+                aria-label={`${account.active ? 'Ngắt và xoá lịch sử chat' : 'Xoá lịch sử chat'} ${account.name}`}
+                onClick={() => setPurge({ channelId: account.channelId, name: account.name, disconnects: account.active })}>
+                {account.active ? 'Ngắt và xoá lịch sử chat' : 'Xoá lịch sử chat'}
+              </Button>
+            )}
+          </div>
+          {account.canPurge === false && <small data-testid="my-zalo-purge-ask-admin">Có máy do người khác ghép. Nhờ Admin xoá lịch sử.</small>}
+          <PurgeStatus purge={account.purge} busy={busy} testId={`my-zalo-purge-${account.channelId}`}
+            onRetry={account.canPurge && account.purge ? () => void act(() => zaloPersonalApi.retryPurge(account.purge.jobId), 'Không thử lại được.') : undefined} />
+          {account.live.length > 0 && (
+            <ul className="crm-zalo-personal-devices">
+              {account.live.map((d) => {
+                const online = d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() <= OFFLINE_AFTER_MS
+                return (
+                  <li key={d.id} className="crm-account-row" data-testid={`my-zalo-device-${d.id}`}>
+                    <span className="crm-zalo-personal-avatar" aria-hidden="true">{initialsOf(d.accountDisplayName)}</span>
+                    <div className="crm-account-person">
+                      <strong>{d.accountDisplayName}</strong>
+                      <small>{d.name} · ghép lúc {formatVietnamDateTime(d.createdAt)}{d.lastSeenAt ? ` · tín hiệu ${formatVietnamDateTime(d.lastSeenAt)}` : ''}</small>
+                    </div>
+                    <div className="crm-account-actions">
+                      {!d.accountActive ? <Badge variant="default">Admin đã ngắt tài khoản</Badge>
+                        : d.lastSeenAt ? <Badge variant={online ? 'success' : 'danger'}>{online ? 'Đang kết nối' : 'Mất kết nối'}</Badge>
+                        : <Badge variant="default">Chưa có tín hiệu</Badge>}
+                      <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={`Thu hồi ${d.name}`}
+                        onClick={() => setConfirm({ id: d.id, name: d.name })}>Thu hồi</Button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </article>
+      ))}
       {revoked.length > 0 && (
         <details>
           <summary>Thiết bị đã thu hồi ({revoked.length})</summary>
@@ -119,6 +178,8 @@ export default function MyZaloPersonal({ active = true, onDisabled }) {
           <p>Thiết bị này sẽ ngừng gửi tin về CRM ngay. Muốn dùng lại phải bấm Kết nối trong tiện ích.</p>
         </ConfirmDialog>
       )}
+      {purge && <PurgeDialog name={purge.name} disconnects={purge.disconnects} othersWarning
+        onCancel={() => setPurge(null)} onConfirm={confirmPurge} />}
     </section>
   )
 }

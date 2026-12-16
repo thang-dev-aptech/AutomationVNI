@@ -8,10 +8,13 @@ import { zaloPersonalApi } from '../api/settingsApi'
 import ZaloAuditPanel from './ZaloAuditPanel'
 import ZaloExtensionStatus from './ZaloExtensionStatus'
 import ZaloPairersPanel from './ZaloPairersPanel'
+import { PurgeDialog, PurgeStatus } from './ZaloPurgeHistory'
+import { purgeFailed, purgeOpen } from './zaloPurgeStatus'
 
 const OFFLINE_AFTER_MS = 2 * 60 * 1000
 const REFRESH_MS = 30 * 1000
 const PAIRING_REFRESH_MS = 5 * 1000
+const PURGE_REFRESH_MS = 5 * 1000
 const errorText = (error, fallback) => error?.response?.data?.message || fallback
 const deviceIds = (accounts) => accounts.flatMap((account) => account.devices.map((device) => device.id))
 
@@ -91,7 +94,9 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
   const [notice, setNotice] = useState('')
   const [pairing, setPairing] = useState(null)
   const [confirm, setConfirm] = useState(null)
+  const [purge, setPurge] = useState(null)
   const [busy, setBusy] = useState(false)
+  const purging = snapshot.accounts?.some((account) => purgeOpen(account.purge)) ?? false
   const mountedRef = useRef(true)
   const requestRef = useRef(0)
   const pairingRef = useRef(null)
@@ -145,9 +150,10 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
 
   useEffect(() => {
     if (!active) return undefined
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, pairing ? PAIRING_REFRESH_MS : REFRESH_MS)
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh() },
+      pairing ? PAIRING_REFRESH_MS : purging ? PURGE_REFRESH_MS : REFRESH_MS)
     return () => clearInterval(timer)
-  }, [active, pairing, refresh])
+  }, [active, pairing, purging, refresh])
 
   // Tiện ích báo đã ghép xong: tải lại ngay thay vì chờ 30 giây.
   useEffect(() => {
@@ -188,6 +194,18 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
       setNotice('Trình duyệt không cho phép sao chép. Hãy chọn và chép mã bằng tay.')
     }
   }
+
+  const confirmPurge = () => {
+    const { id, name } = purge
+    setPurge(null)
+    void run(async () => {
+      await zaloPersonalApi.purge(id, name)
+      setNotice(`Đang xoá lịch sử chat của “${name}”. Hội thoại đã ẩn khỏi CRM.`)
+      await refresh()
+    }, 'Không xoá được lịch sử chat.')
+  }
+
+  const retryPurge = (jobId) => run(async () => { await zaloPersonalApi.retryPurge(jobId); await refresh() }, 'Không thử lại được.')
 
   const confirmAction = () => {
     const { kind, id } = confirm
@@ -254,11 +272,25 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
                   </span>
                 )}
               </div>
-              {account.isActive && (
-                <Button type="button" size="sm" variant="danger" disabled={busy} aria-label={`Ngắt tài khoản ${account.displayName}`}
-                  onClick={() => setConfirm({ kind: 'account', id: account.channelId, name: account.displayName })}>Ngắt tài khoản</Button>
+              {!purgeOpen(account.purge) && (
+                <div className="crm-account-actions">
+                  {account.isActive && (
+                    <Button type="button" size="sm" variant="danger" disabled={busy} aria-label={`Ngắt tài khoản ${account.displayName}`}
+                      onClick={() => setConfirm({ kind: 'account', id: account.channelId, name: account.displayName })}>Ngắt tài khoản</Button>
+                  )}
+                  {(account.isActive || account.conversationCount > 0 || account.messageCount > 0) && !purgeFailed(account.purge) && (
+                    <Button type="button" size="sm" variant="danger" disabled={busy}
+                      aria-label={`${account.isActive ? 'Ngắt và xoá lịch sử chat' : 'Xoá lịch sử chat'} ${account.displayName}`}
+                      onClick={() => setPurge({ id: account.channelId, name: account.displayName, disconnects: account.isActive,
+                        counts: { conversations: account.conversationCount ?? 0, messages: account.messageCount ?? 0 } })}>
+                      {account.isActive ? 'Ngắt và xoá lịch sử chat' : 'Xoá lịch sử chat'}
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
+            <PurgeStatus purge={account.purge} busy={busy} testId={`zalo-purge-${account.channelId}`}
+              onRetry={account.purge ? () => void retryPurge(account.purge.jobId) : undefined} />
             {account.isActive && active && <AccountProfile account={account} />}
             {devices.length > 0 ? (
               <ul className="crm-zalo-personal-devices">
@@ -289,9 +321,11 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
         >
           <p>{confirm.kind === 'device'
             ? 'Thiết bị này sẽ ngừng gửi tin về CRM ngay. Muốn dùng lại phải ghép nối bằng mã mới.'
-            : 'Mọi thiết bị của tài khoản sẽ ngừng gửi tin và danh sách chat đang đưa về CRM bị xoá. Tin đã nhận vẫn còn trong CRM.'}</p>
+            : 'Mọi thiết bị của tài khoản sẽ ngừng gửi tin và danh sách chat đang đưa về CRM bị xoá. Tin đã nhận vẫn còn trong CRM. Muốn xoá luôn lịch sử chat, dùng nút Ngắt và xoá lịch sử chat.'}</p>
         </ConfirmDialog>
       )}
+      {purge && <PurgeDialog name={purge.name} disconnects={purge.disconnects} counts={purge.counts}
+        onCancel={() => setPurge(null)} onConfirm={confirmPurge} />}
     </section>
   )
 }

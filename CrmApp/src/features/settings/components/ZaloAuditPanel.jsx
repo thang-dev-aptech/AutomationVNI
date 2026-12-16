@@ -11,6 +11,8 @@ const ACTION_TEXT = {
   ThuHoiThietBi: 'thu hồi thiết bị',
   NgatTaiKhoan: 'ngắt tài khoản',
   DaXemTaiKhoanMoi: 'đánh dấu đã xem tài khoản mới',
+  YeuCauXoaLichSu: 'yêu cầu xoá lịch sử chat',
+  XoaLichSuXong: 'đã xoá lịch sử chat',
 }
 
 const describe = (entry) => {
@@ -19,6 +21,8 @@ const describe = (entry) => {
   if (entry.deviceName) parts.push(`“${entry.deviceName}”`)
   if (entry.accountDisplayName) parts.push(`(Zalo “${entry.accountDisplayName}”)`)
   if (entry.newChannel) parts.push('· tài khoản mới')
+  if (entry.action === 'XoaLichSuXong' && entry.purgeConversations != null)
+    parts.push(`· ${entry.purgeConversations} hội thoại, ${entry.purgeMessages ?? 0} tin`)
   return parts.join(' ')
 }
 

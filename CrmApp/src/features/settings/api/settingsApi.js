@@ -77,6 +77,9 @@ export const zaloPersonalApi = {
   createPairingCode: async () => unwrap(await crmApi.post('/zalo-personal/pairing-codes')),
   revokeDevice: async (id) => crmApi.delete(`/zalo-personal/devices/${id}`),
   disconnect: async (channelId) => crmApi.delete(`/zalo-personal/accounts/${channelId}`),
+  /** Admin, hoặc người ghép là chủ duy nhất các máy của tài khoản. `confirmName` phải đúng tên tài khoản. */
+  purge: async (channelId, confirmName) => unwrap(await crmApi.post(`/zalo-personal/accounts/${channelId}/purge`, { confirmName })),
+  retryPurge: async (jobId) => unwrap(await crmApi.post(`/zalo-personal/purge-jobs/${jobId}/retry`)),
 }
 
 export const settingsApi = {
