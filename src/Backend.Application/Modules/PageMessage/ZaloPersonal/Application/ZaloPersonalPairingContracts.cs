@@ -14,7 +14,9 @@ public enum ZaloPersonalPairStatus
     /// <summary>Nhân viên không bật lại kênh Admin đã ngắt.</summary>
     ChannelDisabledNeedsAdmin,
     /// <summary>Nhân viên ghép tài khoản Zalo chưa có trong CRM mà chưa xác nhận cảnh báo. Token chưa bị dùng.</summary>
-    NeedsNewAccountConfirmation
+    NeedsNewAccountConfirmation,
+    /// <summary>Kênh đang xoá lịch sử chat. Token chưa bị dùng.</summary>
+    PurgeInProgress
 }
 
 public sealed record ZaloPersonalPairOutcome(ZaloPersonalPairStatus Status, ZaloPersonalPairResult? Result = null);
@@ -22,9 +24,13 @@ public sealed record ZaloPersonalPairOutcome(ZaloPersonalPairStatus Status, Zalo
 /// <summary>Chỉ để hiện chữ ở CRM và popup; quyết định thật nằm ở policy và lúc đổi token.</summary>
 public sealed record ZaloPersonalPermissions(bool CanPair, bool IsAdmin);
 
-/// <summary>Thiết bị do chính người gọi ghép. Không có ảnh, trạng thái số, số điện thoại hay UID.</summary>
+/// <summary>
+/// Thiết bị do chính người gọi ghép. Không có ảnh, trạng thái số, số điện thoại hay UID. <c>CanPurge</c>: mọi thiết bị
+/// từng ghép vào tài khoản này đều do người gọi ghép, nên họ được xoá lịch sử chat; <c>Purge</c> là lần xoá mới nhất.
+/// </summary>
 public sealed record ZaloPersonalMyDevice(Guid Id, string Name, string AccountDisplayName, DateTime CreatedAt,
-    DateTime? LastSeenAt, DateTime? RevokedAt, bool AccountActive);
+    DateTime? LastSeenAt, DateTime? RevokedAt, bool AccountActive, Guid ChannelId = default, bool CanPurge = false,
+    ZaloPersonalPurgeInfo? Purge = null);
 
 public sealed record ZaloPersonalPairerInfo(Guid UserId, string? FullName, string? Email, string? Role, bool UserActive,
     DateTime GrantedAt, int ActiveDevices);
@@ -39,7 +45,7 @@ public sealed record ZaloPersonalStaffPairing(Guid PairedByUserId, string? Paire
 
 public sealed record ZaloPersonalAuditInfo(DateTime At, string Action, Guid ActorUserId, string? ActorName,
     Guid? TargetUserId, string? TargetName, Guid? SocialChannelId, string? AccountDisplayName,
-    Guid? DeviceId, string? DeviceName, bool? NewChannel);
+    Guid? DeviceId, string? DeviceName, bool? NewChannel, int? PurgeConversations = null, int? PurgeMessages = null);
 
 public static class ZaloPersonalPairingRules
 {

@@ -39,6 +39,46 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
     public async Task<IActionResult> Disconnect(Guid channelId, CancellationToken ct)
         => await service.DisconnectAsync(channelId, UserId(), ct) ? Ok(ApiResponse.Ok(new { disconnected = true })) : NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy tài khoản."));
 
+    /// <summary>
+    /// "Ngắt và xoá lịch sử chat" (hoặc "Xoá lịch sử chat" với tài khoản đã ngắt). Admin xoá được mọi tài khoản; người có
+    /// quyền Ghép Zalo cá nhân chỉ xoá được tài khoản mà mọi máy từng ghép đều do họ ghép. Phải gõ đúng tên tài khoản.
+    /// Hội thoại biến mất khỏi CRM ngay; xoá cứng chạy nền. Không lấy lại được.
+    /// </summary>
+    [HttpPost("accounts/{channelId:guid}/purge")]
+    [Authorize(Policy = PairerPolicy)]
+    [EnableRateLimiting(ZaloPersonalPairingRateLimit.PurgePolicyName)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> RequestPurge(Guid channelId, [FromBody] PurgeRequest? request, CancellationToken ct)
+    {
+        if (request?.ConfirmName is not { Length: > 0 and <= 300 } confirmName)
+            return BadRequest(ApiResponse.Fail("ten-xac-nhan-sai", "Tên tài khoản gõ để xác nhận không khớp."));
+        return PurgeResult(await service.RequestPurgeAsync(channelId, UserId(), OnlyOwnedBy(), confirmName, ct), accepted: true);
+    }
+
+    [HttpGet("accounts/{channelId:guid}/purge")]
+    [Authorize(Policy = PairerPolicy)]
+    public async Task<IActionResult> GetPurge(Guid channelId, CancellationToken ct)
+        => PurgeResult(await service.GetPurgeAsync(channelId, UserId(), OnlyOwnedBy(), ct), accepted: false);
+
+    [HttpPost("purge-jobs/{jobId:guid}/retry")]
+    [Authorize(Policy = PairerPolicy)]
+    public async Task<IActionResult> RetryPurge(Guid jobId, CancellationToken ct)
+        => PurgeResult(await service.RetryPurgeAsync(jobId, UserId(), OnlyOwnedBy(), ct), accepted: true);
+
+    private Guid? OnlyOwnedBy() => User.IsInRole("Admin") ? null : UserId();
+
+    private IActionResult PurgeResult(ZaloPersonalPurgeResult result, bool accepted) => result.Status switch
+    {
+        ZaloPersonalPurgeStatusCode.Ok when accepted => StatusCode(StatusCodes.Status202Accepted, ApiResponse.Ok(result.Job)),
+        ZaloPersonalPurgeStatusCode.Ok => Ok(ApiResponse.Ok(result.Job)),
+        ZaloPersonalPurgeStatusCode.WrongName => BadRequest(ApiResponse.Fail("ten-xac-nhan-sai", "Tên tài khoản gõ để xác nhận không khớp.")),
+        ZaloPersonalPurgeStatusCode.OtherOwnersDevices => StatusCode(StatusCodes.Status403Forbidden,
+            ApiResponse.Fail("co-may-cua-nguoi-khac", "Tài khoản này có máy do người khác ghép. Nhờ Admin xoá.")),
+        ZaloPersonalPurgeStatusCode.Forbidden => Forbid(),
+        ZaloPersonalPurgeStatusCode.NotFailed => Conflict(ApiResponse.Fail("khong-can-thu-lai", "Lần xoá này không ở trạng thái lỗi.")),
+        _ => NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy tài khoản."))
+    };
+
     /// <summary>Admin bấm "Đã xem" trên kênh mới do nhân viên ghép.</summary>
     [HttpPost("accounts/{channelId:guid}/acknowledge")]
     [Authorize(Roles = "Admin")]
@@ -121,9 +161,17 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Thông tin ghép nối không hợp lệ."));
         if (!tokenForm)
         {
-            var legacy = configuration.GetValue("ZaloPersonal:LegacyPairingCodes", true)
-                ? await service.PairAsync(request.Code!, request.ZaloUserId!, request.DisplayName!, request.DeviceName!, ct)
-                : null;
+            ZaloPersonalPairResult? legacy;
+            try
+            {
+                legacy = configuration.GetValue("ZaloPersonal:LegacyPairingCodes", true)
+                    ? await service.PairAsync(request.Code!, request.ZaloUserId!, request.DisplayName!, request.DeviceName!, ct)
+                    : null;
+            }
+            catch (ZaloPersonalPurgeInProgressException)
+            {
+                return PurgeInProgress();
+            }
             return legacy is null ? PairingInvalid() : Ok(ApiResponse.Ok(legacy));
         }
         var outcome = await service.PairWithTokenAsync(request.PairToken!, request.Verifier!, request.ZaloUserId!,
@@ -135,9 +183,13 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
                 ApiResponse.Fail("kenh-da-ngat-can-admin", "Tài khoản Zalo này đã bị Admin ngắt. Hãy nhờ Admin kết nối lại.")),
             ZaloPersonalPairStatus.NeedsNewAccountConfirmation => Conflict(
                 ApiResponse.Fail("can-xac-nhan-tai-khoan-moi", "Tài khoản Zalo này chưa có trong CRM. Cần xác nhận đây là Zalo dùng cho công việc.")),
+            ZaloPersonalPairStatus.PurgeInProgress => PurgeInProgress(),
             _ => PairingInvalid()
         };
     }
+
+    private ConflictObjectResult PurgeInProgress()
+        => Conflict(ApiResponse.Fail("dang-xoa-lich-su", "CRM đang xoá lịch sử chat của tài khoản này. Thử ghép lại sau ít phút."));
 
     private UnauthorizedObjectResult PairingInvalid()
         => Unauthorized(ApiResponse.Fail("PAIRING_INVALID", "Mã ghép nối không hợp lệ hoặc đã hết hạn."));
@@ -328,6 +380,7 @@ public sealed record ActiveCallClearRequest(int? HaltSeq);
 public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName,
     string? PairToken = null, string? Verifier = null, bool? ConfirmNewAccount = null);
 public sealed record PairTokenRequest(string? Challenge);
+public sealed record PurgeRequest(string? ConfirmName);
 public sealed record GrantPairerRequest(Guid? UserId);
 public sealed record HeartbeatRequest(string? ZaloUserId);
 public sealed record UpdateProfileRequest(string? ZaloUserId, ProfileAvatarRequest? Avatar, ProfilePhoneRequest? Phone);

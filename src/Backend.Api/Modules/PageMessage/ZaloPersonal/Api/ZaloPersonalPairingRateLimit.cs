@@ -16,6 +16,8 @@ public static class ZaloPersonalPairingRateLimit
     /// <summary>Xin token ghép một lần: 10 lần/phút theo phiên đăng nhập CRM (khoá theo tiêu đề Authorization đã băm).</summary>
     public const string PairTokenPolicyName = "ZaloPersonalPairToken";
     public const int PermitPerMinute = 10;
+    /// <summary>Yêu cầu xoá lịch sử chat: 5 lần/phút theo phiên đăng nhập CRM.</summary>
+    public const string PurgePolicyName = "ZaloPersonalPurge";
 
     public static void Configure(RateLimiterOptions options)
     {
@@ -33,6 +35,14 @@ public static class ZaloPersonalPairingRateLimit
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = PermitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+        options.AddPolicy(PurgePolicyName, context => RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(context.Request.Headers.Authorization.ToString()),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));

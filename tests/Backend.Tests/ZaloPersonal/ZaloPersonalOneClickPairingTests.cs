@@ -286,6 +286,75 @@ public sealed class ZaloPersonalOneClickPairingTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await deviceClient.GetAsync("/api/zalo-personal/me/permissions")).StatusCode);
     }
 
+    [Fact]
+    public async Task PurgeEndpointsCheckTheTypedNameTheOwnerAndBlockRepairingUntilDone()
+    {
+        await using var rig = await Rig.StartAsync();
+        var admin = await rig.CreateUserAsync("Admin");
+        var staff = await rig.CreateUserAsync("ContentManager", "Nhân viên B");
+        var viewer = await rig.CreateUserAsync("Viewer");
+        using var adminClient = rig.Client(admin, "Admin");
+        using var staffClient = rig.Client(staff, "ContentManager");
+        using var viewerClient = rig.Client(viewer, "Viewer");
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsJsonAsync("/api/zalo-personal/pairers", new { userId = staff })).StatusCode);
+
+        // Nhân viên ghép một tài khoản; Admin ghép thêm máy vào một tài khoản khác của nhân viên đó.
+        var (v1, c1) = Pkce();
+        var own = await Data(await rig.PairAsync(await rig.PairTokenAsync(staffClient, c1), v1, "uid-staff-a1", confirmNewAccount: true));
+        var ownChannel = own.GetProperty("channelId").GetGuid();
+        var (v2, c2) = Pkce();
+        var shared = await Data(await rig.PairAsync(await rig.PairTokenAsync(staffClient, c2), v2, "uid-staff-b2", confirmNewAccount: true));
+        var sharedChannel = shared.GetProperty("channelId").GetGuid();
+        var (v3, c3) = Pkce();
+        Assert.Equal(HttpStatusCode.OK, (await rig.PairAsync(await rig.PairTokenAsync(adminClient, c3), v3, "uid-staff-b2")).StatusCode);
+
+        // Viewer không có quyền; kênh lạ thì 404; thiếu hoặc sai tên thì 400 và không xoá gì.
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{ownChannel}/purge", new { confirmName = "Zalo a1" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await adminClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{Guid.NewGuid()}/purge", new { confirmName = "x" })).StatusCode);
+        var missing = await staffClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{ownChannel}/purge", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Contains("ten-xac-nhan-sai", await missing.Content.ReadAsStringAsync());
+        var wrong = await staffClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{ownChannel}/purge", new { confirmName = "zalo a1" });
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Contains("ten-xac-nhan-sai", await wrong.Content.ReadAsStringAsync());
+        await using (var db = rig.Db())
+        {
+            Assert.Empty(await db.ZaloPersonalPurgeJobs.ToListAsync());
+            Assert.True(await db.SocialChannels.Where(x => x.Id == ownChannel).Select(x => x.IsActive).SingleAsync());
+        }
+
+        // Có máy do người khác ghép: nhân viên bị từ chối, nhờ Admin.
+        var refused = await staffClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{sharedChannel}/purge", new { confirmName = "Zalo b2" });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains("co-may-cua-nguoi-khac", await refused.Content.ReadAsStringAsync());
+        var mine = JsonDocument.Parse(await staffClient.GetStringAsync("/api/zalo-personal/my-devices")).RootElement.GetProperty("data");
+        Assert.True(mine.EnumerateArray().Single(x => x.GetProperty("channelId").GetGuid() == ownChannel).GetProperty("canPurge").GetBoolean());
+        Assert.False(mine.EnumerateArray().Single(x => x.GetProperty("channelId").GetGuid() == sharedChannel).GetProperty("canPurge").GetBoolean());
+
+        // Chủ duy nhất gõ đúng tên: 202, kênh ngắt, xem được trạng thái.
+        var accepted = await staffClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{ownChannel}/purge", new { confirmName = "Zalo a1" });
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var job = await Data(accepted);
+        Assert.Equal("cho", job.GetProperty("status").GetString());
+        var status = await Data(await staffClient.GetAsync($"/api/zalo-personal/accounts/{ownChannel}/purge"));
+        Assert.Equal(job.GetProperty("jobId").GetGuid(), status.GetProperty("jobId").GetGuid());
+        Assert.Equal(HttpStatusCode.Conflict, (await adminClient.PostAsync($"/api/zalo-personal/purge-jobs/{job.GetProperty("jobId").GetGuid()}/retry", null)).StatusCode);
+        // Admin xem trong danh sách tài khoản.
+        var account = JsonDocument.Parse(await adminClient.GetStringAsync("/api/zalo-personal/accounts")).RootElement.GetProperty("data")
+            .EnumerateArray().Single(x => x.GetProperty("channelId").GetGuid() == ownChannel);
+        Assert.Equal("cho", account.GetProperty("purge").GetProperty("status").GetString());
+        Assert.Equal("Nhân viên B", account.GetProperty("purge").GetProperty("requestedByName").GetString());
+
+        // Ghép lại khi đang xoá: 409 riêng, token chưa bị tiêu.
+        var (v4, c4) = Pkce();
+        var token = await rig.PairTokenAsync(adminClient, c4);
+        var blocked = await rig.PairAsync(token, v4, "uid-staff-a1", confirmNewAccount: true);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.Contains("dang-xoa-lich-su", await blocked.Content.ReadAsStringAsync());
+        await using (var db = rig.Db())
+            Assert.True(await db.ZaloPersonalPairingCodes.AnyAsync(x => x.Challenge != null && x.UsedAt == null));
+    }
+
     private static (string Verifier, string Challenge) Pkce()
     {
         var verifier = ZaloPersonalPairingRules.Base64Url(RandomNumberGenerator.GetBytes(32));

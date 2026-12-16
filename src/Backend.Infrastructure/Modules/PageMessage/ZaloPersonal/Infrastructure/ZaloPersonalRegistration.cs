@@ -11,6 +11,9 @@ public static class ZaloPersonalRegistration
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IZaloPersonalStore, EfZaloPersonalStore>();
         services.AddScoped<ZaloPersonalService>();
+        // Xoá lịch sử chat (pha 2) chạy nền theo lô.
+        services.AddScoped<ZaloPersonalPurgeRunner>();
+        if (configuration.GetValue("ZaloPersonal:PurgeWorker:Enabled", true)) services.AddHostedService<ZaloPersonalPurgeWorker>();
         return services;
     }
 }

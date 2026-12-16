@@ -59,6 +59,8 @@ public sealed partial class EfZaloPersonalStore
         await LockUidAsync(zaloUserId, ct);
         if (await UidCollidesAsync(zaloUserId, ct)) return await ConsumeAsync(row.Id, now, tx, ZaloPersonalPairStatus.Invalid, ct);
         var channel = await FindPersonalChannelAsync(zaloUserId, ct);
+        // Kênh đang xoá lịch sử chat: trả 409 mà không dùng token, để ghép lại được ngay khi xoá xong.
+        if (channel is not null && await PurgeBlocksPairingAsync(channel.Id, ct)) return new(ZaloPersonalPairStatus.PurgeInProgress);
         if (!isAdmin && channel is not null && (!channel.IsActive || channel.IsDeleted))
             return await ConsumeAsync(row.Id, now, tx, ZaloPersonalPairStatus.ChannelDisabledNeedsAdmin, ct);
         // Kiểm trước khi dùng token: token vẫn còn hạn để tiện ích gửi lại kèm xác nhận.
@@ -84,12 +86,22 @@ public sealed partial class EfZaloPersonalStore
     }
 
     public async Task<IReadOnlyList<ZaloPersonalMyDevice>> GetMyDevicesAsync(Guid userId, CancellationToken ct)
-        => await (from d in db.ZaloPersonalDevices.AsNoTracking()
+    {
+        var devices = await (from d in db.ZaloPersonalDevices.AsNoTracking()
                   join c in db.SocialChannels.AsNoTracking() on d.SocialChannelId equals c.Id
                   where d.CreatedByUserId == userId && c.ChannelType == SocialChannelType.ZaloPersonal
                   orderby d.CreatedAt descending
-                  select new ZaloPersonalMyDevice(d.Id, d.Name, c.PageName, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
-                      c.IsActive && !c.IsDeleted)).ToListAsync(ct);
+                  select new { d.Id, d.Name, c.PageName, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
+                      Active = c.IsActive && !c.IsDeleted, ChannelId = c.Id }).ToListAsync(ct);
+        var channelIds = devices.Select(x => x.ChannelId).Distinct().ToArray();
+        // Kênh có máy (kể cả đã thu hồi) do người khác ghép: người này không được xoá lịch sử (mục H1).
+        var shared = await db.ZaloPersonalDevices.AsNoTracking()
+            .Where(x => x.SocialChannelId != null && channelIds.Contains(x.SocialChannelId.Value) && x.CreatedByUserId != userId)
+            .Select(x => x.SocialChannelId!.Value).Distinct().ToListAsync(ct);
+        var purges = await LatestPurgesAsync(channelIds, ct);
+        return devices.Select(d => new ZaloPersonalMyDevice(d.Id, d.Name, d.PageName, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
+            d.Active, d.ChannelId, !shared.Contains(d.ChannelId), purges.GetValueOrDefault(d.ChannelId))).ToArray();
+    }
 
     public async Task<ZaloPersonalPairersView> GetPairersAsync(CancellationToken ct)
     {
@@ -173,10 +185,22 @@ public sealed partial class EfZaloPersonalStore
         var deviceIds = entries.Where(x => x.DeviceId != null).Select(x => x.DeviceId!.Value).Distinct().ToArray();
         var devices = await db.ZaloPersonalDevices.AsNoTracking().Where(x => deviceIds.Contains(x.Id))
             .Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-        return entries.Select(e => new ZaloPersonalAuditInfo(e.At, e.Action, e.ActorUserId, names.GetValueOrDefault(e.ActorUserId),
-            e.TargetUserId, e.TargetUserId is { } t ? names.GetValueOrDefault(t) : null,
-            e.SocialChannelId, e.SocialChannelId is { } c ? channels.GetValueOrDefault(c) : null,
-            e.DeviceId, e.DeviceId is { } d ? devices.GetValueOrDefault(d) : null, e.NewChannel)).ToArray();
+        // Số đếm của lần xoá nằm ở job; dòng nhật ký XoaLichSuXong ghi đúng giờ CompletedAt của job đó.
+        var purgeChannels = entries.Where(x => x.Action == ZaloPersonalAuditActions.PurgeDone && x.SocialChannelId != null)
+            .Select(x => x.SocialChannelId!.Value).Distinct().ToArray();
+        var purgeJobs = purgeChannels.Length == 0 ? [] : await db.ZaloPersonalPurgeJobs.AsNoTracking()
+            .Where(x => purgeChannels.Contains(x.SocialChannelId) && x.CompletedAt != null)
+            .Select(x => new { x.SocialChannelId, x.CompletedAt, x.ConversationsDeleted, x.MessagesDeleted }).ToListAsync(ct);
+        return entries.Select(e =>
+        {
+            var job = e.Action == ZaloPersonalAuditActions.PurgeDone
+                ? purgeJobs.FirstOrDefault(j => j.SocialChannelId == e.SocialChannelId && j.CompletedAt == e.At) : null;
+            return new ZaloPersonalAuditInfo(e.At, e.Action, e.ActorUserId, names.GetValueOrDefault(e.ActorUserId),
+                e.TargetUserId, e.TargetUserId is { } t ? names.GetValueOrDefault(t) : null,
+                e.SocialChannelId, e.SocialChannelId is { } c ? channels.GetValueOrDefault(c) : null,
+                e.DeviceId, e.DeviceId is { } d ? devices.GetValueOrDefault(d) : null, e.NewChannel,
+                job?.ConversationsDeleted, job?.MessagesDeleted);
+        }).ToArray();
     }
 
     public async Task<bool> AcknowledgeStaffChannelAsync(Guid channelId, Guid adminUserId, CancellationToken ct)

@@ -39,6 +39,12 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var users = await db.Users.AsNoTracking().Where(x => userIds.Contains(x.Id))
             .Select(x => new { x.Id, Name = x.FullName ?? x.Email, x.LockoutEnd }).ToDictionaryAsync(x => x.Id, ct);
         var nowOffset = clock.GetUtcNow();
+        var purges = await LatestPurgesAsync(ids, ct);
+        // Số dòng sẽ bị xoá nếu Admin bấm "xoá lịch sử chat", tính cả hội thoại đã ẩn trước đó (worker xoá cả chúng).
+        var conversationCounts = await db.PageConversations.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
+            .GroupBy(x => x.SocialChannelId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var messageCounts = await db.PageMessages.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
+            .GroupBy(x => x.SocialChannelId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         return channels.Select(c => new ZaloPersonalAccount(c.Id, c.ExternalPageId, c.PageName, c.IsActive,
             devices.Where(d => d.SocialChannelId == c.Id).Select(d => new ZaloPersonalDeviceInfo(d.Id, d.Name, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
                 d.CreatedByUserId == Guid.Empty ? null : d.CreatedByUserId,
@@ -50,7 +56,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
                 : null,
             staff.TryGetValue(c.Id, out var sp)
                 ? new ZaloPersonalStaffPairing(sp.PairedByUserId, users.TryGetValue(sp.PairedByUserId, out var su) ? su.Name : null, sp.PairedAt)
-                : null)).ToArray();
+                : null,
+            purges.GetValueOrDefault(c.Id), conversationCounts.GetValueOrDefault(c.Id), messageCounts.GetValueOrDefault(c.Id))).ToArray();
     }
 
     public Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct) => RevokeDeviceAsync(deviceId, Guid.Empty, null, ct);
@@ -88,7 +95,19 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
         var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == channelId && x.ChannelType == SocialChannelType.ZaloPersonal, ct);
         if (channel is null) return false;
-        var now = clock.GetUtcNow().UtcDateTime;
+        await DisconnectLockedAsync(channel, actorUserId, clock.GetUtcNow().UtcDateTime, ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Các bước của "Ngắt tài khoản", dùng chung cho ngắt thường và xoá lịch sử. Người gọi đã mở giao dịch, khoá hàng
+    /// kênh và nạp <paramref name="channel"/> (đang được theo dõi); hàm này không lưu, không commit.
+    /// </summary>
+    private async Task DisconnectLockedAsync(SocialChannelModel channel, Guid actorUserId, DateTime now, CancellationToken ct)
+    {
+        var channelId = channel.Id;
         var active = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
             .Select(x => x.Id).ToListAsync(ct);
         await db.ZaloPersonalDevices.Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
@@ -100,9 +119,6 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await db.ZaloPersonalProfiles.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         channel.IsActive = false;
         if (actorUserId != Guid.Empty) Audit(now, actorUserId, ZaloPersonalAuditActions.Disconnect, channelId: channelId);
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        return true;
     }
 
     public async Task<ZaloPersonalPairResult?> PairAsync(string code, string zaloUserId, string displayName, string deviceName, CancellationToken ct)
@@ -122,6 +138,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         }
         var createdBy = (await db.ZaloPersonalPairingCodes.AsNoTracking().SingleAsync(x => x.CodeHash == hash, ct)).CreatedByUserId;
         var channel = await FindPersonalChannelAsync(zaloUserId, ct);
+        // Kênh đang xoá lịch sử chat: không commit, nên mã vừa claim được trả lại và dùng được sau khi xoá xong.
+        if (channel is not null && await PurgeBlocksPairingAsync(channel.Id, ct)) throw new ZaloPersonalPurgeInProgressException();
         var result = await CompletePairAsync(channel, zaloUserId, displayName, deviceName, createdBy, now, staffNewChannel: false, ct);
         await tx.CommitAsync(ct);
         return result;
@@ -242,11 +260,18 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var results = new List<ZaloPersonalMessageResult>(messages.Count);
         var selected = (await db.ZaloPersonalSelectedChats.AsNoTracking().Where(x => x.SocialChannelId == identity.ChannelId)
             .Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct)).Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
+        // Mốc của lần xoá lịch sử gần nhất: tin cũ mà Zalo Web hiện lại sau khi ghép lại không được ghi lại vào CRM.
+        var purgeCutoff = await db.ZaloPersonalPurgeJobs.AsNoTracking()
+            .Where(x => x.SocialChannelId == identity.ChannelId && x.Status == ZaloPersonalPurgeStatus.Done)
+            .OrderByDescending(x => x.Cutoff).Select(x => (DateTime?)x.Cutoff).FirstOrDefaultAsync(ct);
         foreach (var item in messages)
         {
             if (!ValidIncoming(item)) { results.Add(new(item?.MessageId, "invalid", item?.Type)); continue; }
             // Chat đã bỏ chọn thì không trả lời gì thêm, kể cả việc tin đó đã có trong CRM hay chưa.
             if (!selected.Contains((item!.IsGroup, item.ThreadId!))) { results.Add(new(item.MessageId, "not-selected", item.Type)); continue; }
+            // "duplicate" vì tiện ích coi nó là xong; trạng thái lạ sẽ bị gửi lại mãi. Thu hồi tin cũ cũng vậy.
+            if (purgeCutoff is { } cutoff && DateTimeOffset.FromUnixTimeMilliseconds(item.SentAt).UtcDateTime <= cutoff)
+            { results.Add(new(item.MessageId, "duplicate", item.Type)); continue; }
             // Read selection for the exact channel and chat. The ingestion path owns persistence and deduplication.
             var existing = item!.Type != "recall" && await db.PageMessages.AsNoTracking().AnyAsync(x => x.SocialChannelId == identity.ChannelId
                 && x.ExternalMessageId == item.MessageId && !x.IsDeleted, ct);
