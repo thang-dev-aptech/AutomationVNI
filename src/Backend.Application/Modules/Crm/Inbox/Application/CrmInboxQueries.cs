@@ -53,6 +53,7 @@ internal static class CrmInboxQueries
             assignedFilter = mineId;
 
         var source = ResolveSource(request.Source, sources);
+        request.ZaloKind = ResolveZaloKind(request.ZaloKind);
 
         // Source ∩ Kind: nguồn quyết định (platform, loại item); Kind cũ giữ nguyên và lấy giao.
         var wantMessages = request.Kind is null or CrmInboxItemKind.Message
@@ -61,6 +62,15 @@ internal static class CrmInboxQueries
                            && (source is null || source.IncludesComments);
 
         return new InboxFilter(index, size, keyword, assignedFilter, source, wantMessages, wantComments);
+    }
+
+    internal static string? ResolveZaloKind(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var kind = value.Trim().ToLowerInvariant();
+        return kind is InboxZaloKinds.Oa or InboxZaloKinds.Personal
+            ? kind
+            : throw new ArgumentException($"Loại Zalo không hợp lệ: {value}");
     }
 
     internal static InboxSource? ResolveSource(string? key, IInboxSourceRegistry sources)

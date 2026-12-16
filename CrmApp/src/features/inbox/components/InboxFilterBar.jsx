@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import Icon from '../../../shared/components/Icon'
 import Button from '../../../shared/components/Button'
 import SearchableSelect from '../../../shared/components/SearchableSelect'
+import { ZALO_KIND, ZALO_SOURCE } from './zaloKindFilter'
 
 const STATUS_LABELS = { 1: 'Mới', 2: 'Đang xử lý', 3: 'Đã trả lời', 4: 'Bỏ qua' }
 
@@ -88,6 +89,17 @@ export const InboxFilterBar = ({
           >
             Của tôi
           </button>
+          {filters.source === ZALO_SOURCE && (
+            <button
+              type="button"
+              className={`crm-filter-chip ${filters.zaloKind === ZALO_KIND.PERSONAL ? 'active' : ''}`}
+              aria-pressed={filters.zaloKind === ZALO_KIND.PERSONAL}
+              onClick={() => apply({ ...filters, zaloKind: filters.zaloKind === ZALO_KIND.PERSONAL ? null : ZALO_KIND.PERSONAL })}
+              data-testid="filter-zalo-personal"
+            >
+              Zalo cá nhân
+            </button>
+          )}
           <button type="button" className="crm-filter-chip" onClick={() => setSheetOpen((open) => !open)} data-testid="btn-open-filters">
             Bộ lọc ({advanced.length})
           </button>

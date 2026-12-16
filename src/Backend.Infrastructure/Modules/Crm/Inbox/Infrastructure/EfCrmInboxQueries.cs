@@ -125,7 +125,8 @@ internal sealed class EfCrmInboxQueries(
                 channel.Platform,
                 (includeMessages ? unreadMessages.Count(x => x.SocialChannelId == channel.Id) : 0)
                 + (includeComments ? unreadComments.Count(x => x.SocialChannelId == channel.Id) : 0),
-                row.LastMessageAt)).ToListAsync(ct);
+                row.LastMessageAt,
+                channel.ChannelType == SocialChannelType.ZaloPersonal)).ToListAsync(ct);
     }
 
     /// <summary>
@@ -469,6 +470,12 @@ internal sealed class EfCrmInboxQueries(
 
         if (request.SocialChannelId.HasValue)
             query = query.Where(x => x.SocialChannelId == request.SocialChannelId.Value);
+        if (request.ZaloKind == InboxZaloKinds.Personal)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType == SocialChannelType.ZaloPersonal));
+        else if (request.ZaloKind == InboxZaloKinds.Oa)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType != SocialChannelType.ZaloPersonal));
         if (request.Status.HasValue)
             query = query.Where(x => (int)x.InboxStatus == request.Status.Value);
         if (assignedFilter.HasValue)
@@ -592,6 +599,12 @@ internal sealed class EfCrmInboxQueries(
 
         if (request.SocialChannelId.HasValue)
             query = query.Where(x => x.SocialChannelId == request.SocialChannelId.Value);
+        if (request.ZaloKind == InboxZaloKinds.Personal)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType == SocialChannelType.ZaloPersonal));
+        else if (request.ZaloKind == InboxZaloKinds.Oa)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType != SocialChannelType.ZaloPersonal));
         if (request.Status.HasValue)
             query = query.Where(x => (int)x.InboxStatus == request.Status.Value);
         if (assignedFilter.HasValue)

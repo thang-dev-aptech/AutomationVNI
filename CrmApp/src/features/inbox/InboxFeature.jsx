@@ -5,6 +5,7 @@ import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
 import InboxSourceTabs from './components/InboxSourceTabs'
 import InboxChannelBubbles from './components/InboxChannelBubbles'
+import { channelsOfKind, scopeZaloKind, zaloKindOf } from './components/zaloKindFilter'
 import InboxList from './components/InboxList'
 import InboxDetail from './components/InboxDetail'
 import { canReplyTo, conversationKey } from './components/inboxDetailHelpers'
@@ -151,6 +152,7 @@ export const InboxFeature = () => {
     assignedFilter: 'all',
     tagId: null,
     unreadOnly: false,
+    zaloKind: null,
     keyword: '',
   })
 
@@ -169,7 +171,8 @@ export const InboxFeature = () => {
     })
   }
 
-  const handleChangeFilters = (nextFilters) => {
+  const handleChangeFilters = (requested) => {
+    const nextFilters = scopeZaloKind(requested, channelActivity)
     const changesConversationScope = nextFilters.source !== filters.source || nextFilters.socialChannelId !== filters.socialChannelId
     if (changesConversationScope) {
       const nextParams = new URLSearchParams(searchParams)
@@ -296,6 +299,7 @@ export const InboxFeature = () => {
           status: filters.status || null,
           tagId: filters.tagId || null,
           unreadOnly: filters.unreadOnly || null,
+          zaloKind: zaloKindOf(filters),
           index: 1,
           size: 30,
         }
@@ -479,6 +483,7 @@ export const InboxFeature = () => {
         status: filters.status || null,
         tagId: filters.tagId || null,
         unreadOnly: filters.unreadOnly || null,
+        zaloKind: zaloKindOf(filters),
         index: nextIndex,
         size: 30,
       }
@@ -889,7 +894,7 @@ export const InboxFeature = () => {
         />
         <InboxChannelBubbles
           key={filters.source ?? 'all'}
-          channels={channelActivity?.source === filters.source ? channelActivity.rows : []}
+          channels={channelActivity?.source === filters.source ? channelsOfKind(channelActivity.rows, zaloKindOf(filters)) : []}
           selectedChannelId={filters.socialChannelId}
           source={filters.source}
           refreshVersion={channelPreviewRefreshVersion}

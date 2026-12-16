@@ -199,6 +199,42 @@ public sealed class CrmInboxChannelActivityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ZaloKindSeparatesPersonalZaloFromZaloOa()
+    {
+        await using var db = new AppDbContext(_options);
+        var oa = AddChannel(db, "Zalo OA", SocialPlatform.Zalo);
+        var personal = AddChannel(db, "Zalo cá nhân", SocialPlatform.Zalo);
+        personal.ChannelType = SocialChannelType.ZaloPersonal;
+        var messenger = AddChannel(db, "Trang Messenger");
+        AddConversation(db, oa, At);
+        AddConversation(db, personal, At.AddMinutes(1));
+        AddConversation(db, personal, At.AddMinutes(2));
+        AddConversation(db, messenger, At.AddMinutes(3));
+        await db.SaveChangesAsync();
+
+        Assert.Equal([personal.Id, personal.Id], await FilterChannelsAsync(new { source = "zalo", zaloKind = "personal" }));
+        Assert.Equal([oa.Id], await FilterChannelsAsync(new { source = "zalo", zaloKind = "OA" }));
+        Assert.Equal([personal.Id, personal.Id, oa.Id], await FilterChannelsAsync(new { source = "zalo" }));
+        // Không chọn nguồn: chỉ Zalo cá nhân vẫn bỏ Messenger.
+        Assert.Equal([personal.Id, personal.Id], await FilterChannelsAsync(new { zaloKind = "personal" }));
+
+        var rows = await ReadActivityAsync("?source=zalo");
+        Assert.True(rows.Single(row => row.SocialChannelId == personal.Id).IsZaloPersonal);
+        Assert.False(rows.Single(row => row.SocialChannelId == oa.Id).IsZaloPersonal);
+
+        using var bad = await SendAsync(HttpMethod.Post, FilterUrl, body: new { source = "zalo", zaloKind = "group" });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+    }
+
+    private async Task<Guid[]> FilterChannelsAsync(object body)
+    {
+        using var response = await SendAsync(HttpMethod.Post, FilterUrl, body: body);
+        var data = await ReadDataAsync(response);
+        return data.GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("socialChannelId").GetGuid()).ToArray();
+    }
+
+    [Fact]
     public async Task RoleWithoutInboxAccessGets403OnBothEndpoints()
     {
         using var activity = await SendAsync(HttpMethod.Get, ActivityUrl, role: "Guest");

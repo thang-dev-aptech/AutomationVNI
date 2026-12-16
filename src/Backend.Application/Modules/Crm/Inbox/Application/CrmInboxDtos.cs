@@ -32,6 +32,17 @@ public class CrmInboxFilterRequest : PagedFilterRequest
     public bool? UnreadOnly { get; set; }
     public DateTime? From { get; set; }
     public DateTime? To { get; set; }
+    /// <summary>Loại kênh Zalo (InboxZaloKinds): oa | personal. Trống = mọi kênh. Giá trị lạ → 400.</summary>
+    public string? ZaloKind { get; set; }
+}
+
+/// <summary>Giá trị của <see cref="CrmInboxFilterRequest.ZaloKind"/>.</summary>
+public static class InboxZaloKinds
+{
+    /// <summary>Kênh Zalo OA (Zalo mà không phải Zalo cá nhân).</summary>
+    public const string Oa = "oa";
+    /// <summary>Kênh Zalo cá nhân (ghép qua tiện ích).</summary>
+    public const string Personal = "personal";
 }
 
 public class CrmInboxSourceResponse
@@ -49,7 +60,8 @@ public sealed record CrmInboxChannelActivityResponse(
     string? AvatarUrl,
     SocialPlatform Platform,
     int UnreadConversations,
-    DateTime LastMessageAt);
+    DateTime LastMessageAt,
+    bool IsZaloPersonal = false);
 
 public class CrmInboxListItemResponse
 {
