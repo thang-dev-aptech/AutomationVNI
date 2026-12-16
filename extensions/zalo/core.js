@@ -947,6 +947,8 @@
         const status = event.status
         if (status >= 200 && status < 300) return { ...flow, step: 'hidden', stepAt: now }
         if (status === 409 && event.errorCode === 'can-xac-nhan-tai-khoan-moi' && !flow.confirmNew) return { ...flow, step: 'confirm-new', stepAt: now }
+        // 409 dang-xoa-lich-su: CRM đang xoá lịch sử chat của tài khoản này; không tự thử lại, không đụng trạng thái đã lưu.
+        if (status === 409 && event.errorCode === 'dang-xoa-lich-su') return { ...flow, step: 'error', stepAt: now, error: 'purge-in-progress' }
         const error = status === 403 ? (event.errorCode === 'kenh-da-ngat-can-admin' ? 'channel-disabled' : 'no-permission')
           : status === 401 ? 'pair-invalid' : status === 429 ? 'rate-limited' : status === 404 ? 'pair-disabled' : status === 0 ? 'network' : 'pair-failed'
         return { ...flow, step: 'error', stepAt: now, error }

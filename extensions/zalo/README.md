@@ -66,6 +66,15 @@ Tiện ích gửi lên CRM ảnh đại diện và **trạng thái** số điệ
 - **Gửi:** `PUT /api/zalo-personal/profile` của đúng liên kết và UID đang ghép, chỉ khi tab của tài khoản đó đang mở. Mỗi phần giữ lần thấy mới nhất (backend cũng so `observedAt`). CRM chưa có API này (404/405) thì nghỉ 24 giờ; 400/403 thì bỏ bản chờ; lỗi mạng thì thử lại có giãn cách. Lỗi hồ sơ không khoá tin, danh sách ẩn hay ghép nối. Ngắt tài khoản trong CRM xoá hồ sơ; ghép lại không khôi phục.
 - **Chưa đối chiếu trên Zalo Web thật** (kế hoạch mục 1): tên trường, miền ảnh và các dạng số mới lấy từ zca-js và dữ liệu giả. Lần thử thật đầu nên xem CRM hiện ảnh hay chữ cái đầu, và trạng thái số.
 
+## Ngắt và xoá lịch sử chat (kế hoạch 16/12/2026)
+
+Trong CRM, Admin (hoặc nhân viên là người ghép duy nhất của tài khoản đó) bấm **Ngắt và xoá lịch sử chat**, qua hai bước và gõ đúng tên tài khoản. CRM ngắt tài khoản, ẩn ngay mọi hội thoại, rồi một tiến trình nền xoá hẳn hội thoại, tin, ghi chú, nhãn, lịch hẹn gửi và liên kết khách của tài khoản đó theo từng lô. Hồ sơ khách, số đã lưu và cơ hội vẫn giữ.
+
+- **Tiện ích không cần sửa gì để xoá:** thiết bị bị thu hồi như ngắt thường (401, tiện ích tự xoá token, danh sách chat, hàng đợi).
+- **Ghép lại trong lúc đang xoá:** CRM trả 409 `dang-xoa-lich-su`; popup báo "CRM đang xoá lịch sử chat của tài khoản này. Thử ghép lại sau ít phút." Tiện ích không tự thử lại và không đổi trạng thái đã lưu.
+- **Tin cũ hơn lúc xoá:** khi ghép lại, tin có giờ gửi trước mốc xoá bị bỏ qua (`duplicate`), nên lịch sử đã xoá không quay lại qua lấy lịch sử nhóm.
+- **Bản sao lưu:** bản `pg_dump` giữ 7 ngày. Dữ liệu đã xoá còn trong các bản sao lưu cũ tối đa 7 ngày rồi hết theo vòng giữ; xoá trong CRM không đụng tới bản sao lưu.
+
 ## Lấy tên nhóm (từ bản 1.3.0)
 
 Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ nhớ của trang, nên tiện ích ít khi thấy tên và hiện "Nhóm chưa rõ tên". Từ bản 1.3.0, khi có nhóm chưa tên, tiện ích nhờ chính trang Zalo hỏi tên giống `getGroupInfo` của zca-js: một lần POST `getmg-v2` tới dịch vụ nhóm của Zalo (chỉ chấp nhận https và `zalo.me` hoặc `*.zalo.me`), tối đa 20 nhóm mỗi lần, dùng cookie của trang. Đây là thêm một loại lời gọi Zalo: dùng chung nhật ký với lịch sử nhóm nên cùng giới hạn (cách nhau ít nhất 30 giây, 60 mỗi giờ, 200 mỗi ngày), mỗi lúc chỉ một lần gọi; từ bản 1.4.0 cũng cần giấy phép của CRM và đi qua cùng một ô chạy với lịch sử. Mã nhóm ẩn không bao giờ được gửi. Mỗi nhóm hỏi một lần rồi nghỉ 24 giờ.

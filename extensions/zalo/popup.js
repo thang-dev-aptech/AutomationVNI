@@ -23,6 +23,7 @@ const FLOW_ERRORS = {
   'crm-signed-out': 'CRM vừa đăng xuất. Hãy đăng nhập CRM rồi bấm Thử lại.',
   'crm-error': 'CRM chưa tạo được mã ghép. Hãy bấm Thử lại.',
   'channel-disabled': 'Tài khoản Zalo này đã bị Admin ngắt. Hãy nhờ Admin kết nối lại.',
+  'purge-in-progress': 'CRM đang xoá lịch sử chat của tài khoản này. Thử ghép lại sau ít phút.',
   'pair-invalid': 'Mã ghép một lần đã hết hạn. Hãy bấm Thử lại.',
   'pair-disabled': 'CRM chưa bật tính năng ghép này. Hãy báo Admin.',
   network: 'Không tới được CRM. Hãy kiểm tra mạng rồi bấm Thử lại.',
