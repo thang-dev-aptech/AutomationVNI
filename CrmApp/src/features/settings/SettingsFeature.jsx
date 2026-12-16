@@ -7,6 +7,7 @@ import AutoAssignSettings from './components/AutoAssignSettings'
 import QuickReplySettings from './components/QuickReplySettings'
 import UserAccountsSettings from './components/UserAccountsSettings'
 import ZaloPersonalSettings from './components/ZaloPersonalSettings'
+import MyZaloPersonal from './components/MyZaloPersonal'
 import { zaloPersonalApi } from './api/settingsApi'
 import './SettingsFeature.css'
 
@@ -32,21 +33,42 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
 
   // Chỉ hiện mục Zalo cá nhân khi máy chủ đang bật tính năng (tắt thì trả 404).
   const [zaloPersonal, setZaloPersonal] = useState(null)
+  const [zaloChecked, setZaloChecked] = useState(false)
   useEffect(() => {
     if (!isAdmin) return undefined
     let active = true
     zaloPersonalApi.accounts()
       .then((data) => { if (active) setZaloPersonal(data) })
       .catch((error) => { if (active && error?.response && error.response.status !== 404) setZaloPersonal({ accounts: [], now: Date.now(), clockOffset: 0, error: true }) })
+      .finally(() => { if (active) setZaloChecked(true) })
     return () => { active = false }
   }, [isAdmin])
-  const showZaloPersonal = isAdmin && zaloPersonal
+  // Người không phải Admin chỉ thấy mục "Zalo cá nhân của tôi" khi được cấp quyền Ghép Zalo cá nhân.
+  const [staffCanPair, setStaffCanPair] = useState(false)
+  useEffect(() => {
+    if (isAdmin || !user) return undefined
+    let active = true
+    zaloPersonalApi.permissions()
+      .then((value) => { if (active) setStaffCanPair(Boolean(value?.canPair)) })
+      .catch(() => { if (active) setStaffCanPair(false) })
+      .finally(() => { if (active) setZaloChecked(true) })
+    return () => { active = false }
+  }, [isAdmin, user])
+  const showStaffZalo = !isAdmin && staffCanPair
+  const showZaloPersonal = (isAdmin && zaloPersonal) || showStaffZalo
   const hideZaloPersonal = useCallback(() => {
     setZaloPersonal(null)
+    setStaffCanPair(false)
     setLocalActiveTab('profile')
     setVisitedTabs((prev) => new Set(prev).add('profile'))
     onTabChange?.('profile')
   }, [onTabChange])
+  // Mở thẳng mục Zalo cá nhân (từ tiện ích) mà người này không có mục đó: về Thông tin tài khoản thay vì để trống.
+  useEffect(() => {
+    if (activeTab !== 'zalo-personal' || !zaloChecked || showZaloPersonal) return undefined
+    const t = setTimeout(hideZaloPersonal, 0)
+    return () => clearTimeout(t)
+  }, [activeTab, zaloChecked, showZaloPersonal, hideZaloPersonal])
 
   return (
     <div className="crm-settings-feature">
@@ -147,7 +169,8 @@ export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChan
           {visitedTabs.has('quick-replies') && <div hidden={activeTab !== 'quick-replies'}><QuickReplySettings canManage={canManage}
             onDirtyChange={(dirty) => setTabDirty('quick-replies', dirty)} /></div>}
           {isAdmin && visitedTabs.has('accounts') && <div hidden={activeTab !== 'accounts'}><UserAccountsSettings currentUser={user} onDirtyChange={(dirty) => setTabDirty('accounts', dirty)} /></div>}
-          {showZaloPersonal && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><ZaloPersonalSettings initial={zaloPersonal} active={activeTab === 'zalo-personal'} onDisabled={hideZaloPersonal} /></div>}
+          {isAdmin && zaloPersonal && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><ZaloPersonalSettings initial={zaloPersonal} active={activeTab === 'zalo-personal'} onDisabled={hideZaloPersonal} /></div>}
+          {showStaffZalo && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><MyZaloPersonal active={activeTab === 'zalo-personal'} onDisabled={hideZaloPersonal} /></div>}
         </div>
       </div>
     </div>

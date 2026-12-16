@@ -11,11 +11,13 @@ import { useSettingsModal } from './shared/settings/useSettingsModal'
 const LegacySettingsRoute = () => {
   const { openSettings } = useSettingsModal()
   const navigate = useNavigate()
+  const location = useLocation()
 
   useEffect(() => {
-    openSettings()
+    // Tiện ích Zalo mở /settings?tab=zalo-personal khi người dùng bấm Kết nối mà chưa có tab CRM.
+    openSettings(new URLSearchParams(location.search).get('tab') || 'profile')
     navigate('/inbox', { replace: true })
-  }, [openSettings, navigate])
+  }, [openSettings, navigate, location.search])
 
   return null
 }

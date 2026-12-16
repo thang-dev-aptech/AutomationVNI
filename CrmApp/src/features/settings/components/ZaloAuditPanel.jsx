@@ -1,0 +1,52 @@
+import React, { useState } from 'react'
+import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
+import { zaloPersonalApi } from '../api/settingsApi'
+
+const ACTION_TEXT = {
+  CapQuyen: 'cấp quyền Ghép Zalo cho',
+  ThuHoiQuyen: 'thu hồi quyền Ghép Zalo của',
+  XinToken: 'xin token ghép',
+  GhepNoi: 'ghép thiết bị',
+  XacNhanTaiKhoanMoi: 'xác nhận Zalo mới là Zalo công việc',
+  ThuHoiThietBi: 'thu hồi thiết bị',
+  NgatTaiKhoan: 'ngắt tài khoản',
+  DaXemTaiKhoanMoi: 'đánh dấu đã xem tài khoản mới',
+}
+
+const describe = (entry) => {
+  const parts = [entry.actorName || 'Người dùng', ACTION_TEXT[entry.action] || entry.action]
+  if (entry.targetName) parts.push(entry.targetName)
+  if (entry.deviceName) parts.push(`“${entry.deviceName}”`)
+  if (entry.accountDisplayName) parts.push(`(Zalo “${entry.accountDisplayName}”)`)
+  if (entry.newChannel) parts.push('· tài khoản mới')
+  return parts.join(' ')
+}
+
+/** Nhật ký ai ghép, ai cấp quyền, ai thu hồi. Chỉ tải khi Admin mở khối này. */
+export default function ZaloAuditPanel() {
+  const [entries, setEntries] = useState(null)
+  const [error, setError] = useState('')
+  const load = async () => {
+    try {
+      setEntries(await zaloPersonalApi.audit(100))
+      setError('')
+    } catch {
+      setError('Không tải được nhật ký.')
+    }
+  }
+  return (
+    <details className="crm-zalo-personal-block" data-testid="zalo-audit"
+      onToggle={(e) => { if (e.currentTarget.open) void load() }}>
+      <summary>Nhật ký ghép Zalo</summary>
+      {error && <p role="alert" className="crm-account-error">{error}</p>}
+      {entries && entries.length === 0 && <p>Chưa có gì.</p>}
+      {entries && entries.length > 0 && (
+        <ul className="crm-zalo-audit">
+          {entries.map((entry, index) => (
+            <li key={`${entry.at}-${index}`}><time>{formatVietnamDateTime(entry.at)}</time> {describe(entry)}</li>
+          ))}
+        </ul>
+      )}
+    </details>
+  )
+}

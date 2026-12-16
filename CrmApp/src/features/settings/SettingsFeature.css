@@ -139,3 +139,19 @@
     grid-template-columns: 1fr;
   }
 }
+.crm-zalo-extension-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.crm-zalo-extension-status small { color: var(--crm-text-muted); }
+.crm-zalo-extension-install { font-weight: 600; color: var(--crm-primary); }
+.crm-zalo-extension-event { flex-basis: 100%; margin: 0; color: var(--crm-text-muted); }
+.crm-zalo-personal-legacy { margin: 0 0 12px; }
+.crm-zalo-personal-legacy summary { cursor: pointer; color: var(--crm-text-muted); margin-bottom: 8px; }
+.crm-zalo-personal-block { border-top: 1px solid var(--crm-border); padding-top: 16px; margin-top: 24px; }
+.crm-zalo-personal-block > summary { cursor: pointer; font-weight: 600; }
+.crm-zalo-pairer-grant { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+.crm-zalo-pairer-grant select { min-width: 240px; max-width: 100%; padding: 6px 8px; border: 1px solid var(--crm-border); border-radius: 8px; }
+.crm-zalo-staff-new { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: 8px; }
+.crm-zalo-staff-new small, .crm-account-person [data-testid="zalo-device-paired-by"] { color: var(--crm-text-muted); }
+.crm-zalo-checkbox { display: flex; gap: 6px; align-items: center; }
+.crm-zalo-audit { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; font-size: 13px; }
+.crm-zalo-audit time { color: var(--crm-text-muted); margin-right: 6px; }
+.crm-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

@@ -49,8 +49,24 @@ export const usersApi = {
 
 const unwrap = (res) => res.data?.data ?? res.data
 
-/** Chỉ Admin. Máy chủ tắt tính năng thì mọi đường dẫn trả 404. */
+/** Phần lớn chỉ Admin; `permissions`, `createPairToken`, `myDevices` cho cả người có quyền Ghép Zalo cá nhân.
+ * Máy chủ tắt tính năng thì mọi đường dẫn trả 404. */
 export const zaloPersonalApi = {
+  permissions: async () => unwrap(await crmApi.get('/zalo-personal/me/permissions')),
+  /** Chỉ cổng tiện ích gọi, sau khi tiện ích gửi pair-request. Không ghi token ra đâu khác. */
+  createPairToken: async (challenge) => unwrap(await crmApi.post('/zalo-personal/pair-tokens', { challenge })),
+  myDevices: async () => {
+    const res = await crmApi.get('/zalo-personal/my-devices')
+    const serverTime = Date.parse(res.headers?.date ?? '')
+    const clockOffset = Number.isNaN(serverTime) ? 0 : serverTime - Date.now()
+    const devices = unwrap(res)
+    return { devices: Array.isArray(devices) ? devices : [], now: Date.now() + clockOffset, clockOffset }
+  },
+  pairers: async () => unwrap(await crmApi.get('/zalo-personal/pairers')),
+  grantPairer: async (userId) => crmApi.post('/zalo-personal/pairers', { userId }),
+  revokePairer: async (userId, revokeDevices) => unwrap(await crmApi.delete(`/zalo-personal/pairers/${userId}`, { params: { revokeDevices } })),
+  audit: async (take = 100) => unwrap(await crmApi.get('/zalo-personal/audit', { params: { take } })) ?? [],
+  acknowledge: async (channelId) => crmApi.post(`/zalo-personal/accounts/${channelId}/acknowledge`),
   /** `now` và `clockOffset` theo giờ máy chủ: giờ máy nhân viên sai không làm sai trạng thái kết nối. */
   accounts: async () => {
     const res = await crmApi.get('/zalo-personal/accounts')

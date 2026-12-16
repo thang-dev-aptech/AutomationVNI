@@ -54,7 +54,8 @@ describe('cài đặt Zalo cá nhân', () => {
     calls.length = 0
     accounts = []
     await open('ContentManager')
-    expect(calls).toEqual([])
+    // Người không phải Admin chỉ hỏi mình có quyền Ghép Zalo cá nhân không; không có quyền thì không hiện mục.
+    expect(calls).toEqual(['get /zalo-personal/me/permissions'])
     expect(screen.queryByTestId('tab-zalo-personal')).toBeNull()
   })
 

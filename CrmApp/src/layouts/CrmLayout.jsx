@@ -7,12 +7,14 @@ import Button from '../shared/components/Button'
 import SettingsModal from '../shared/settings/SettingsModal'
 import { SettingsModalProvider } from '../shared/settings/SettingsModalProvider'
 import { useSettingsModal } from '../shared/settings/useSettingsModal'
+import { useZaloExtensionBridge } from '../features/zaloExtension/useZaloExtensionBridge'
 import './CrmLayout.css'
 
 const COLLAPSE_KEY = 'vni.crm.sidebar.collapsed'
 
 const CrmLayoutContent = () => {
   const { user, logout, roles } = useAuth()
+  useZaloExtensionBridge(user?.id)
   const { openSettings } = useSettingsModal()
   const [mobileOpen, setMobileOpen] = useState(false)
   // Mặc định thu gọn (chỉ icon). Chỉ mở rộng khi người dùng đã chọn mở rộng trước đó.

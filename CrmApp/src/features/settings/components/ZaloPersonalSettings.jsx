@@ -3,7 +3,11 @@ import Badge from '../../../shared/components/Badge'
 import Button from '../../../shared/components/Button'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
+import { useZaloExtensionStore } from '../../zaloExtension/zaloExtensionStore'
 import { zaloPersonalApi } from '../api/settingsApi'
+import ZaloAuditPanel from './ZaloAuditPanel'
+import ZaloExtensionStatus from './ZaloExtensionStatus'
+import ZaloPairersPanel from './ZaloPairersPanel'
 
 const OFFLINE_AFTER_MS = 2 * 60 * 1000
 const REFRESH_MS = 30 * 1000
@@ -62,12 +66,14 @@ function DeviceRow({ device, now, busy, onRevoke }) {
     <li className="crm-account-row" data-testid={`zalo-device-${device.id}`}>
       <div className="crm-account-person">
         <strong>{device.name}</strong>
+        {device.createdByName && <small data-testid="zalo-device-paired-by">Ghép bởi {device.createdByName} lúc {formatVietnamDateTime(device.createdAt)}</small>}
         {device.revokedAt ? <small>Thu hồi lúc {formatVietnamDateTime(device.revokedAt)}</small>
           : !device.lastSeenAt ? <small>{neverConnected ? `Ghép lúc ${formatVietnamDateTime(device.createdAt)}, chưa nhận tín hiệu nào` : 'Chưa có tín hiệu'}</small>
           : <small>{online ? 'Tín hiệu gần nhất' : 'Nhận lần cuối'}: {formatVietnamDateTime(device.lastSeenAt)}</small>}
       </div>
       {!device.revokedAt && (
         <div className="crm-account-actions">
+          {device.createdByLocked && <Badge variant="warning">Người ghép đã bị khoá</Badge>}
           {device.lastSeenAt && <Badge variant={online ? 'success' : 'danger'}>{online ? 'Đang kết nối' : 'Mất kết nối'}</Badge>}
           {neverConnected && <Badge variant="danger">Chưa kết nối</Badge>}
           <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={`Thu hồi ${device.name}`} onClick={onRevoke}>Thu hồi</Button>
@@ -89,6 +95,7 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
   const mountedRef = useRef(true)
   const requestRef = useRef(0)
   const pairingRef = useRef(null)
+  const pairedTick = useZaloExtensionStore((state) => state.pairedTick)
 
   useEffect(() => {
     mountedRef.current = true
@@ -141,6 +148,13 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh() }, pairing ? PAIRING_REFRESH_MS : REFRESH_MS)
     return () => clearInterval(timer)
   }, [active, pairing, refresh])
+
+  // Tiện ích báo đã ghép xong: tải lại ngay thay vì chờ 30 giây.
+  useEffect(() => {
+    if (pairedTick === 0) return undefined
+    const t = setTimeout(() => void refresh(), 0)
+    return () => clearTimeout(t)
+  }, [pairedTick, refresh])
 
   const run = async (action, fallback) => {
     setBusy(true)
@@ -195,9 +209,13 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
         </div>
         <div className="crm-account-actions">
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void refresh()}>Tải lại</Button>
-          <Button type="button" size="sm" variant="primary" disabled={busy} onClick={createCode}>Tạo mã ghép nối</Button>
         </div>
       </header>
+      <ZaloExtensionStatus />
+      <details className="crm-zalo-personal-legacy" data-testid="zalo-legacy-pairing">
+        <summary>Cách cũ (nhập mã), cho tiện ích bản trước 1.5</summary>
+        <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={createCode}>Tạo mã ghép nối</Button>
+      </details>
 
       {(actionError || loadError) && <p role="alert" className="crm-account-error">{actionError || loadError}</p>}
       <p role="status" className="crm-zalo-personal-notice">{notice}</p>
@@ -218,14 +236,24 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
         </div>
       )}
 
-      {accounts.length === 0 && !loadError && <p>Chưa có tài khoản Zalo nào. Hãy tạo mã ghép nối để bắt đầu.</p>}
+      {accounts.length === 0 && !loadError && <p>Chưa có tài khoản Zalo nào. Hãy cài tiện ích, mở Zalo Web rồi bấm Kết nối trong tiện ích.</p>}
       {accounts.map((account) => {
         const devices = account.devices.filter((device) => !device.revokedAt)
         const revoked = account.devices.filter((device) => device.revokedAt)
         return (
           <article key={account.channelId} className="crm-zalo-personal-account" aria-label={account.displayName}>
             <div className="crm-account-settings-header">
-              <div><h4>{account.displayName}</h4>{!account.isActive && <Badge variant="default">Đã ngắt</Badge>}</div>
+              <div>
+                <h4>{account.displayName}</h4>{!account.isActive && <Badge variant="default">Đã ngắt</Badge>}
+                {account.staffPairing && (
+                  <span className="crm-zalo-staff-new" data-testid={`zalo-staff-new-${account.channelId}`}>
+                    <Badge variant="warning">Mới, do nhân viên ghép</Badge>{' '}
+                    <small>{account.staffPairing.pairedByName || 'Nhân viên'} ghép lúc {formatVietnamDateTime(account.staffPairing.pairedAt)}</small>{' '}
+                    <Button type="button" size="sm" variant="secondary" disabled={busy}
+                      onClick={() => void run(async () => { await zaloPersonalApi.acknowledge(account.channelId); await refresh() }, 'Không lưu được.')}>Đã xem</Button>
+                  </span>
+                )}
+              </div>
               {account.isActive && (
                 <Button type="button" size="sm" variant="danger" disabled={busy} aria-label={`Ngắt tài khoản ${account.displayName}`}
                   onClick={() => setConfirm({ kind: 'account', id: account.channelId, name: account.displayName })}>Ngắt tài khoản</Button>
@@ -247,6 +275,9 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
           </article>
         )
       })}
+
+      <ZaloPairersPanel onChanged={() => void refresh()} />
+      <ZaloAuditPanel />
 
       {confirm && (
         <ConfirmDialog

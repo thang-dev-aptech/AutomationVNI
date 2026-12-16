@@ -9,7 +9,7 @@ export function SettingsModalProvider({ children }) {
   const [returnFocus, setReturnFocus] = useState(null)
 
   const openSettings = useCallback((tab = 'profile') => {
-    const allowed = ['profile', 'tags', 'routing', 'quick-replies']
+    const allowed = ['profile', 'tags', 'routing', 'quick-replies', 'zalo-personal']
     setReturnFocus(document.activeElement instanceof HTMLElement ? document.activeElement : null)
     setActiveTab(allowed.includes(tab) ? tab : 'profile')
     setConfirmClose(false)
