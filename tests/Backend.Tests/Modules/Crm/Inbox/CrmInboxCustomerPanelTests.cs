@@ -420,7 +420,7 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
         return await query(db);
     }
 
-    private async Task<Guid> SeedChannelAsync(string name, string? accessToken = "token")
+    private async Task<Guid> SeedChannelAsync(string name, string accessToken = "token")
     {
         await using var db = new AppDbContext(_options);
         var id = Guid.NewGuid();

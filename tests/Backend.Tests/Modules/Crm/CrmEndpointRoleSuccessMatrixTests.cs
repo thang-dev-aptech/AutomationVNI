@@ -453,7 +453,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         var adminBUser = await users.FindByIdAsync(secondAdmin.ToString());
         var aIsAdmin = UsersService.IsActive(adminAUser!) && (await users.GetRolesAsync(adminAUser!)).Contains("Admin");
         var bIsAdmin = UsersService.IsActive(adminBUser!) && (await users.GetRolesAsync(adminBUser!)).Contains("Admin");
-        Assert.Single(new[] { aIsAdmin, bIsAdmin }.Where(x => x));
+        Assert.Single(new[] { aIsAdmin, bIsAdmin }, x => x);
         var staleActorId = aIsAdmin ? secondAdmin : adminA;
 
         var userCount = await users.Users.CountAsync();

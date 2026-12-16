@@ -943,7 +943,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
-        foreach (var query in new[] { new { keyword = "0988776655", phoneE164 = (string?)null }, new { keyword = (string?)null, phoneE164 = "0988776655" } })
+        foreach (var query in new[] { new { keyword = (string?)"0988776655", phoneE164 = (string?)null }, new { keyword = (string?)null, phoneE164 = (string?)"0988776655" } })
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/CrmCustomer/filter")
             {

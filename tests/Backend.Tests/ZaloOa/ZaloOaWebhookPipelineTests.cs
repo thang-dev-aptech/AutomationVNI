@@ -452,13 +452,13 @@ public sealed partial class ZaloOaWebhookPipelineTests : IAsyncLifetime
         var queries = new PageConversationQueries(new EfPageConversationReadStore(readDb));
         var page = await queries.FilterAsync(new PageConversationFilterRequest { SocialChannelId = channelId }, default);
         Assert.Equal(2, page.Total);
-        var groupListItem = Assert.Single(page.Items.Where(x => x.GroupName == "Group Beta"));
+        var groupListItem = Assert.Single(page.Items, x => x.GroupName == "Group Beta");
         var groupDetail = await queries.GetAsync(groupListItem.Id, default);
         Assert.Single(groupDetail!.Messages);
         Assert.False(groupDetail.CanReply);
 
         var crmQueries = scope.ServiceProvider.GetRequiredService<ICrmInboxQueries>();
-        var directItem = Assert.Single(page.Items.Where(x => x.ParticipantName == "direct-panel-user"));
+        var directItem = Assert.Single(page.Items, x => x.ParticipantName == "direct-panel-user");
         var directPanel = await crmQueries.GetCustomerPanelAsync(CrmInboxItemKind.Message, directItem.Id, default);
         Assert.NotNull(directPanel);
         Assert.True(directPanel!.Linked);

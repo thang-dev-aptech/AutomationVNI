@@ -109,6 +109,7 @@ public sealed partial class ZaloOaManualReplyApiTests
     public async Task ReplyStateIsShownInListDetailAndCrmInboxWithoutWriting(string name, int seconds, bool group, string evidence,
         string attempt, string state, string? reason, bool canReply, string? delivery)
     {
+        _ = name; // tên ca chỉ để phân biệt các dòng dữ liệu trong kết quả test
         var seed = await SeedState(TimeSpan.FromSeconds(seconds), group, evidence);
         Guid? attemptId = attempt switch
         {

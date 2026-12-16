@@ -288,7 +288,7 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         Assert.True(data.GetProperty("conversation").GetProperty("canReply").GetBoolean());
         Assert.True(data.GetProperty("conversation").GetProperty("isReplyWindowOpen").GetBoolean());
         Assert.Equal($"/api/PageMessage/{id}/send", data.GetProperty("replyEndpoint").GetString());
-        Assert.NotNull(data.GetProperty("conversation").GetProperty("replyWindowClosesAt"));
+        Assert.Equal(JsonValueKind.String, data.GetProperty("conversation").GetProperty("replyWindowClosesAt").ValueKind);
     }
 
     [Fact]

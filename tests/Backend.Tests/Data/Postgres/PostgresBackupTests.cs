@@ -78,11 +78,13 @@ public sealed class PostgresBackupTests(PostgresTestDatabase database) : IClassF
             new TestEnvironment { ContentRootPath = directory },
             NullLogger<DatabaseBackupService>.Instance)
     {
+        private readonly string? _connectionString = context.Database.GetConnectionString();
+
         // Chạy client cùng major với server, kể cả khi máy chạy test có pg_dump cũ.
         internal override async Task RunDumpAsync(ProcessStartInfo start, CancellationToken ct)
         {
             var args = start.ArgumentList.ToList();
-            var settings = new NpgsqlConnectionStringBuilder(context.Database.GetConnectionString());
+            var settings = new NpgsqlConnectionStringBuilder(_connectionString);
             Assert.Equal(settings.Password, start.Environment["PGPASSWORD"]);
             Assert.DoesNotContain(settings.Password!, args);
 
