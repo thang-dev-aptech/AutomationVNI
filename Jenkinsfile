@@ -120,7 +120,7 @@ export VNI_ZALO_EXTENSION_ID="${ZALO_EXTENSION_ID}"
 export VNI_ZALO_EXTENSION_STORE_URL="${ZALO_EXTENSION_STORE_URL}"
 export VNI_SECRETS_FILE=/dev/null
 docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null config --quiet
-docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null build app crm
+docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null build --pull app crm
 '''
                 script {
                     if (params.DEPLOY) {

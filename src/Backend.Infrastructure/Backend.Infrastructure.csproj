@@ -16,6 +16,8 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Google.Apis.Drive.v3" Version="1.76.0.4273" />
     <PackageReference Include="MailKit" Version="4.18.2" />
+    <!-- Ghim bản vá cho System.Security.Cryptography.Pkcs mà MailKit kéo theo gián tiếp (PR #32). -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageReference Include="SkiaSharp" Version="4.151.1" />

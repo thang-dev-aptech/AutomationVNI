@@ -36,7 +36,7 @@ RUN dotnet publish src/Backend.Api/Backend.Api.csproj -c Release -o /app/publish
 # ---------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
-# DejaVu fonts → ImageSharp text overlay works headless (see ImageOverlayService FontCandidates).
+# DejaVu fonts → system fallback fonts for SkiaSharp rendering when running headless.
 # curl → the compose healthcheck; pg_dump/pg_restore → PostgreSQL 19 backups.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-dejavu-core curl ca-certificates \
