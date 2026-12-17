@@ -917,6 +917,12 @@ test('Chromium 1.4.0: ngắt kênh khi CRM hỏng bàn giao, ghép UID khác r�
     await w.run(w.zaloTab, "window.pushProfile('uid-b','Tài khoản B'); 1")
     await w.waitFor(async () => (await w.state()).accountName === 'Tài khoản B', 'chưa thấy tài khoản B')
     crm.failHandoff = false
+    // Zalo serves a fresh /hidden response for each account. The switch invalidates A's snapshot,
+    // so model B's distinct response before the one-button connection can pass the hidden gate.
+    zalo.hiddenIds = ['2003']
+    await w.run(w.zaloTab, "window.pushHidden(['2003']); 1")
+    await w.waitFor(async () => Object.values(JSON.parse(await w.allSession()).hiddenTabs || {}).includes('uid-b'), 'hook chưa báo danh sách ẩn mới cho tài khoản B')
+    assert.deepEqual(JSON.parse(await w.run(w.popup, "chrome.storage.session.get('hiddenIds').then(x=>JSON.stringify(x.hiddenIds['uid-b']))")), ['2003'], 'danh sách ẩn mới phải thuộc UID B')
     await w.pair('Tài khoản B')
     await w.waitFor(() => crm.handoffBodies.some(h => h.uid === 'uid-b'), 'B không bàn giao', 20000)
     const forB = crm.handoffBodies.find(h => h.uid === 'uid-b').body
