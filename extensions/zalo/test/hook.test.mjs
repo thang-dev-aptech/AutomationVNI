@@ -227,3 +227,44 @@ test('hook: hồ sơ chính chủ chỉ phát trạng thái số và ảnh, đú
   // Không sự kiện nào mang chữ số của số điện thoại (dữ liệu giả).
   assert.doesNotMatch(JSON.stringify(page.events), /912|345|678|987|654|321/)
 })
+
+// ── Đồng bộ ban đầu (17/12/2026) ──
+test('hook: báo cáo dạng gói chỉ có tên trường và số lượng, không mã chat, PIN hay khoá; không có IndexedDB thì khoTrang rỗng', async () => {
+  const page = makePage()
+  page.login('me'); page.hide(['5550001234567'])
+  vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { groupMsgs: [{ msgId: '7316203948576204123', uidFrom: '555', idTo: '1234567890123', ts: '1', content: 'bí mật', dName: 'An' }] } }))})`, page.sandbox)
+  const report = await page.run({ kind: 'shape-report' })
+  assert.equal(report.ok, true)
+  const dang = report.hinhGoi.map(row => `${row.nguon}|${row.dang}`)
+  assert.ok(dang.includes('json|{data{pin,threads[{thread_id}]}}'), dang.join('\n'))
+  assert.ok(dang.some(d => d.startsWith('json|{data{groupMsgs[{content,dName,idTo,msgId,ts,uidFrom}]}}')), dang.join('\n'))
+  assert.ok(report.hinhGoi.every(row => Number.isSafeInteger(row.n) && Number.isSafeInteger(row.t) && Number.isSafeInteger(row.max)))
+  assert.deepEqual(report.khoTrang, [])
+  const text = JSON.stringify(report)
+  for (const secret of [KEY, '5550001234567', '1234567890123', '7316203948576204123', 'bí mật', '"p"']) assert.ok(!text.includes(secret), `lộ ${secret}`)
+  // Lệnh của phần nền không đi qua lớp đọc JSON.parse: không thành một dạng gói.
+  assert.ok(!dang.some(d => d.includes('kind')), 'lệnh của tiện ích bị đếm như gói của trang')
+})
+
+test('hook: giữ tin gần nhất trong trang, chỉ phát lại khi lệnh replay có messages:true, không phát lại tin của tài khoản trước', async () => {
+  const page = makePage()
+  page.login('me')
+  const parse = value => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, page.sandbox)
+  parse({ data: { groupMsgs: [rec(11, 1_800_000_000_000), rec(12, 1_800_000_000_000)] } })
+  const messageEvents = () => page.events.filter(e => e.kind === 'messages')
+  assert.equal(messageEvents().length, 1)
+  await page.run({ kind: 'replay' }).catch(() => {})
+  assert.equal(messageEvents().length, 1, 'replay thường không phát lại tin')
+  page.command({ kind: 'replay', messages: true })
+  await pause(20)
+  const replayed = messageEvents().slice(1)
+  assert.equal(replayed.length, 1)
+  assert.deepEqual(replayed[0].messages.map(m => m.messageId), ['11', '12'])
+  assert.equal(replayed[0].ownerUid, 'me')
+  assert.equal(replayed[0].replayed, true)
+  // Sang tài khoản khác trên cùng trang: tin của "me" không bao giờ phát lại.
+  page.login('other')
+  page.command({ kind: 'replay', messages: true })
+  await pause(20)
+  assert.equal(messageEvents().length, 2, 'phát lại tin của tài khoản trước')
+})

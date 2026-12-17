@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VNI Zalo → CRM (chỉ nhận)",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Chuyển tin từ mọi chat Zalo (trừ chat ẩn) sang CRM. Không gửi tin vào Zalo.",
   "permissions": [
     "storage",

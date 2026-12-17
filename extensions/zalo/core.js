@@ -238,6 +238,103 @@
     const changed = chats.length !== old.size || chats.some(chat => old.get(chatKey(chat))?.name !== chat.name)
     return { chats, changed }
   }
+  // ── Đồng bộ ban đầu (17/12/2026): công cụ đo dạng gói. Chỉ tên trường an toàn và số lượng, không bao giờ có giá trị. ──
+  const SHAPE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+  /** Khoá được ghi tên: chữ cái Latin không dấu, số và gạch dưới, tối đa 40 ký tự và tối đa 3 chữ số (mã chat, UID, số điện thoại đều trượt). */
+  const shapeKey = key => SHAPE_KEY.test(key) && (key.match(/[0-9]/g) || []).length <= 3
+  const SHAPE_DEPTH = 4
+  const SHAPE_MAX_KEYS = 30
+  const SHAPE_MAX_LEN = 300
+  const SHAPE_BUDGET = 300
+  const SHAPE_ROWS = 150
+  /**
+   * Dạng của một giá trị trang vừa đọc. Object → `{a,b{…},c[…]}` (khoá xếp theo chữ cái); object có khoá không an toàn hoặc trên 40 khoá
+   * → `:map{dạng một giá trị}` (khoá của map không bao giờ được ghi); mảng → `[dạng phần tử object đầu tiên]`; giá trị đơn → chỉ tên khoá.
+   * Trả { sig, max }: `max` là mảng hoặc map lớn nhất gặp được. Đi qua tối đa SHAPE_BUDGET nút để không làm chậm trang.
+   */
+  const shapeOf = root => {
+    let max = 0
+    let budget = SHAPE_BUDGET
+    const walk = (value, left) => {
+      if (!value || typeof value !== 'object') return ''
+      if (--budget < 0) return '…'
+      if (Array.isArray(value)) {
+        max = Math.max(max, value.length)
+        if (left <= 0) return '[…]'
+        let sample
+        for (let i = 0; i < value.length && i < 20; i++) if (value[i] && typeof value[i] === 'object') { sample = value[i]; break }
+        return `[${sample ? walk(sample, left - 1) : ''}]`
+      }
+      const keys = Object.keys(value)
+      if (keys.length > 40 || keys.some(key => !shapeKey(key))) {
+        max = Math.max(max, keys.length)
+        if (left <= 0) return ':map'
+        let sample
+        for (const key of keys.slice(0, 20)) if (value[key] && typeof value[key] === 'object') { sample = value[key]; break }
+        return `:map${sample ? walk(sample, left - 1) : ''}`
+      }
+      if (left <= 0) return '{…}'
+      const parts = keys.sort().slice(0, SHAPE_MAX_KEYS).map(key => key + walk(value[key], left - 1))
+      return `{${parts.join(',')}${keys.length > SHAPE_MAX_KEYS ? ',…' : ''}}`
+    }
+    let sig = ''
+    try { sig = walk(root, SHAPE_DEPTH).replace(/^:/, '') } catch { sig = '' }
+    if (sig.length > SHAPE_MAX_LEN) sig = `${sig.slice(0, SHAPE_MAX_LEN - 1)}…`
+    return { sig, max }
+  }
+  const createShapeTable = () => ({ rows: new Map(), other: 0 })
+  /** Cộng một lần thấy vào bảng: khoá là nguồn và dạng; `t` là giây kể từ lúc trang mở. Bảng đủ SHAPE_ROWS dòng thì dạng mới chỉ được đếm vào `other`. */
+  const noteShape = (table, source, value, t) => {
+    const { sig, max } = shapeOf(value)
+    if (!sig) return false
+    const key = `${source}|${sig}`
+    const row = table.rows.get(key)
+    if (row) { row.n++; if (max > row.max) row.max = max; return true }
+    if (table.rows.size >= SHAPE_ROWS) { table.other++; return true }
+    table.rows.set(key, { nguon: source, dang: sig, n: 1, t: Math.max(0, Math.trunc(t) || 0), max })
+    return true
+  }
+  const shapeRows = table => [...table.rows.values()].map(row => ({ ...row })).sort((a, b) => a.t - b.t)
+  const SHAPE_SOURCE = /^(json|worker|ws\d{1,4}(\.\d{1,3})?)$/
+  const SHAPE_TEXT = /^[A-Za-z0-9_{}[\],:…]{1,300}$/
+  const count = value => Number.isSafeInteger(value) && value >= 0
+  /** Phần nền kiểm lại bảng từ trang: nguồn trong danh sách, dạng chỉ gồm ký tự của shapeOf và không có dãy 4 chữ số trở lên. */
+  const cleanShapes = rows => list(rows).filter(row => row && typeof row === 'object' && SHAPE_SOURCE.test(row.nguon) && typeof row.dang === 'string'
+    && SHAPE_TEXT.test(row.dang) && !/\d{4,}/.test(row.dang) && count(row.n) && count(row.t) && count(row.max))
+    .slice(0, SHAPE_ROWS).map(({ nguon, dang, n, t, max }) => ({ nguon, dang, n, t, max }))
+  /** Tên cơ sở dữ liệu hoặc kho IndexedDB của trang: dãy từ 4 chữ số trở lên thành #, chỉ giữ chữ Latin không dấu, số, _ # . -, tối đa 60 ký tự. */
+  const storageName = name => String(name ?? '').replace(/\d{4,}/g, '#').replace(/[^A-Za-z0-9_#.-]/g, '').slice(0, 60)
+  const cleanStores = dbs => list(dbs).filter(db => db && typeof db === 'object').slice(0, 20).map(db => ({
+    name: storageName(db.name),
+    stores: list(db.stores).filter(store => store && typeof store === 'object' && count(store.count)).slice(0, 40).map(store => ({ name: storageName(store.name), count: store.count })),
+  }))
+  /** Ước lượng dung lượng một tin trong bộ giữ của trang (ký tự). */
+  const recentSize = message => 300 + String(message?.text ?? '').length + JSON.stringify(message?.attachments ?? []).length
+  /**
+   * Bộ giữ tin gần nhất của trang (chỉ trong bộ nhớ trang): thêm một lô `{ owner, source, command?, messages }`, bỏ tin cũ nhất khi quá
+   * `maxMessages` tin hoặc `maxChars` ký tự. Lô rỗng thì trả nguyên danh sách.
+   */
+  const keepRecent = (entries, entry, maxMessages, maxChars) => {
+    if (!entry || !list(entry.messages).length) return entries
+    const next = [...list(entries), { ...entry, messages: [...entry.messages] }]
+    let total = next.reduce((sum, e) => sum + e.messages.length, 0)
+    let size = next.reduce((sum, e) => sum + e.messages.reduce((s, m) => s + recentSize(m), 0), 0)
+    while (next.length && (total > maxMessages || size > maxChars)) {
+      const first = next[0]
+      const dropped = first.messages.shift()
+      total--
+      size -= recentSize(dropped)
+      if (!first.messages.length) next.shift()
+    }
+    return next
+  }
+  const latencySummary = values => {
+    const sorted = list(values).filter(count).sort((a, b) => a - b)
+    if (!sorted.length) return { soLan: 0, trungViMs: null, lonNhatMs: null }
+    const mid = sorted.length >> 1
+    return { soLan: sorted.length, trungViMs: sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2), lonNhatMs: sorted[sorted.length - 1] }
+  }
+  const pushRecent = (values, value, max) => count(value) ? [...list(values), value].slice(-max) : list(values)
   const utf8Size = value => new TextEncoder().encode(JSON.stringify(value)).byteLength
   const makeBatches = (rows, maxCount = 50, maxBytes = 400 * 1024) => {
     const sorted = [...rows].sort((a, b) => a.sentAt - b.sentAt || a.messageId.localeCompare(b.messageId))
@@ -958,7 +1055,7 @@
     }
   }
 
-  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { SHAPE_ROWS, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

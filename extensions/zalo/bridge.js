@@ -44,6 +44,10 @@
     }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu
+    // Báo cáo dạng gói (công cụ đo): chỉ chuyển mảng và số; phần nền kiểm từng dòng bằng core.cleanShapes/cleanStores.
+    if (Array.isArray(data.hinhGoi)) out.hinhGoi = data.hinhGoi.slice(0, 150)
+    if (Array.isArray(data.khoTrang)) out.khoTrang = data.khoTrang.slice(0, 20)
+    if (Number.isSafeInteger(data.khac) && data.khac >= 0) out.khac = data.khac
     return out
   }
   document.addEventListener('crm-zalo-event', event => {
@@ -79,7 +83,12 @@
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type === 'probe') { reply({ hookReady, uid, docId, docOrigin }); return }
-    if (message?.type === 'replay') { if (hookReady) document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `replay_${++commandCount}` }) })); reply({ ok: hookReady }); return }
+    if (message?.type === 'replay') { if (hookReady) document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `replay_${++commandCount}`, messages: message.messages === true }) })); reply({ ok: hookReady }); return }
+    if (message?.type === 'shape-report') {
+      if (!hookReady) { reply(before('chua-co-hook')); return }
+      command(reply, { kind: 'shape-report' }, 5000, before('chua-co-hook'))
+      return true
+    }
     if (message?.type === 'prepare') {
       if (!hookReady) { reply(before('chua-co-hook')); return }
       const ids = Array.isArray(message.ids) ? message.ids.slice(0, 21).map(id => text(id, 201)) : []

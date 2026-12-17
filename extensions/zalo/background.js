@@ -38,6 +38,14 @@ const locked = fn => {
 // Danh sách chat ẩn theo từng tài khoản; mỗi tab Zalo tự báo đã nhận danh sách mới của tài khoản nào hay chưa.
 const loadHidden = async uid => new Set(((await chrome.storage.session.get('hiddenIds')).hiddenIds || {})[uid] || [])
 const ownerUid = state => state.deviceToken ? state.pairedUid : state.observed?.uid
+// Mốc thời gian của đồng bộ ban đầu (công cụ đo, 17/12/2026), trong storage.session: chỉ số mili giây, không mã hay nội dung.
+// Chuỗi riêng, không dùng `locked`, để gọi được cả trong và ngoài lúc giữ khoá. Lỗi ghi thì bỏ qua.
+let syncChain = Promise.resolve()
+const noteSync = change => { syncChain = syncChain.then(async () => {
+  const { dongBo = {} } = await chrome.storage.session.get('dongBo')
+  const next = change(dongBo)
+  if (next) await chrome.storage.session.set({ dongBo: next })
+}).catch(() => {}) }
 const setHiddenTab = async (tabId, uid) => {
   const { hiddenTabs = {} } = await chrome.storage.session.get('hiddenTabs')
   if (uid === undefined) delete hiddenTabs[tabId]
@@ -296,6 +304,7 @@ const pushSelectionOnce = async () => {
       // Chat vừa ẩn trong lúc lưu: không ghi lại mã của nó.
       const hiddenNow = await loadHidden(now.pairedUid)
       const serverChats = chats.filter(chat => !hiddenNow.has(chat.threadId)).map(C.chatKey)
+      if (chats.length) noteSync(d => d.ghepLuc && !d.chatDau ? { ...d, chatDau: Date.now() } : null)
       if (now.selectionRevision === state.selectionRevision) { await save({ serverChats, selectionPending: false }); return true }
       await save({ serverChats })
       return false
@@ -337,7 +346,7 @@ const onMessages = async (uid, data, tabId) => {
     if (state.pairRestore && state.deviceToken && tabId !== undefined) { await holdEvent(tabId, uid, data); return 0 }
     const counts = {}
     for (const m of messages) {
-      const key = [m.isGroup ? 'nhom' : 'ca-nhan', m.isSelf ? 'cua-minh' : 'cua-khach', data.source === 'socket' ? 'socket' : 'trang', ...(m.type === 'recall' ? ['thu-hoi'] : [])].join('_')
+      const key = data.replayed === true ? 'phat-lai-sau-ghep' : [m.isGroup ? 'nhom' : 'ca-nhan', m.isSelf ? 'cua-minh' : 'cua-khach', data.source === 'socket' ? 'socket' : 'trang', ...(m.type === 'recall' ? ['thu-hoi'] : [])].join('_')
       counts[key] = (counts[key] || 0) + 1
     }
     const patch = { stats: bump(state.stats, counts) }
@@ -560,6 +569,9 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       const state = await load()
       if (!(state.deviceToken && uid !== state.pairedUid)) await dropHiddenLocal(state, new Set(ids)) // danh sách của tài khoản khác thì không đụng dữ liệu
       await setHiddenTab(tabId, uid)
+      // Công cụ đo: từ lúc trang bắt đầu tải (docOrigin) tới lúc nhận danh sách ẩn.
+      const waited = Date.now() - Math.trunc(Number(data.docOrigin) || 0)
+      if (waited >= 0 && waited < 3600000) noteSync(d => ({ ...d, an: C.pushRecent(d.an, waited, 5) }))
       // Khôi phục lựa chọn đã chờ danh sách ẩn: áp trong cùng lần giữ khoá, trước khi giải phóng tin đang giữ.
       await applyPairRestore(new Set(ids))
       ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid).catch(() => ({ events: [], lost: 0 })))
@@ -658,6 +670,20 @@ const sendQueue = async () => {
     const done = new Set([...batch.filter(row => ['accepted', 'duplicate', 'invalid'].includes(results.get(rowKey(row)))).map(rowKey), ...giveUp.map(rowKey)])
     if (refused.length > giveUp.length) await locked(markPending)
     const invalid = batch.filter(row => results.get(rowKey(row)) === 'invalid').length + giveUp.length
+    const accepted = batch.filter(row => results.get(rowKey(row)) === 'accepted')
+    if (accepted.length) {
+      const at = Date.now()
+      // Trễ tin mới: từ lúc tin vào hàng đợi tới lúc CRM nhận, và từ giờ gửi trên Zalo (chỉ tin trong 10 phút) tới lúc CRM nhận. Bỏ dòng lịch sử nhóm.
+      const passive = accepted.filter(row => row.lane !== 'history')
+      noteSync(d => {
+        let next = d.ghepLuc && !d.tinDau ? { ...d, tinDau: at } : { ...d }
+        for (const row of passive) {
+          next.treGui = C.pushRecent(next.treGui, at - row.createdAt, 30)
+          if (at - row.sentAt >= 0 && at - row.sentAt < 600000) next.treZalo = C.pushRecent(next.treZalo, at - row.sentAt, 30)
+        }
+        return next
+      })
+    }
     await finishRows(batch.filter(row => done.has(rowKey(row))))
     await postpone(batch.filter(row => !done.has(rowKey(row))), 5000)
     await locked(async () => {
@@ -750,9 +776,11 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
       await applyChatsRestore(now, all, hidden)
     })
   }
+  noteSync(() => ({ ghepLuc: Date.now() }))
   await pushSelection()
   await learnActiveState()
-  replayTabs()
+  // Đồng bộ ban đầu: trang phát lại tin đã thấy trước lúc ghép (chỉ của tài khoản đang mở); tin đi lại đường cũ nên chat ẩn vẫn bị lọc.
+  replayTabs(true)
   activeSoon()
   announce()
   return { ok: true, status }
@@ -771,10 +799,10 @@ const applyPairRestore = async hidden => {
   await save({ pairRestore: null })
   if (same) await applyChatsRestore(state, restore.chats, hidden)
 }
-/** Gửi lệnh `replay` tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden. */
-const replayTabs = async () => {
+/** Gửi lệnh `replay` tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden; `messages` (chỉ ngay sau khi ghép) thì phát lại cả tin gần nhất. */
+const replayTabs = async (messages = false) => {
   try {
-    for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
+    for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) chrome.tabs.sendMessage(tab.id, { type: 'replay', ...(messages ? { messages: true } : {}) }, { frameId: 0 }).catch(() => {})
   } catch { /* không có tab */ }
 }
 const disconnect = async () => {
@@ -1413,6 +1441,20 @@ const technicalReport = async () => {
     dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,
     lichSu: await historyReport(state), tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
     soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
+    dongBo: await syncReport(state),
+  }
+}
+/** Công cụ đo đồng bộ ban đầu: mốc thời gian (giây/mili giây) và dạng gói trang đã đọc (chỉ tên trường an toàn, số lượng), tên kho IndexedDB của trang kèm số dòng. */
+const syncReport = async state => {
+  const { dongBo: d = {} } = await chrome.storage.session.get('dongBo')
+  const seconds = (from, to) => Number.isSafeInteger(from) && Number.isSafeInteger(to) && to >= from ? Math.round((to - from) / 1000) : null
+  const owner = ownerUid(state)
+  const tab = [...tabs].find(([, uid]) => uid && uid === owner)?.[0] ?? [...tabs.keys()][0]
+  const shapes = tab === undefined ? null : await sendTab(tab, { type: 'shape-report' })
+  return {
+    ghepCachDayGiay: seconds(d.ghepLuc, Date.now()), chatDauSauGhepGiay: seconds(d.ghepLuc, d.chatDau), tinDauSauGhepGiay: seconds(d.ghepLuc, d.tinDau),
+    choDanhSachAnMs: (d.an || []).filter(Number.isSafeInteger), treTinMoi: C.latencySummary(d.treGui), treTuZalo: C.latencySummary(d.treZalo),
+    hinhGoi: C.cleanShapes(shapes?.hinhGoi), hinhGoiKhac: Number.isSafeInteger(shapes?.khac) ? shapes.khac : 0, khoTrang: C.cleanStores(shapes?.khoTrang),
   }
 }
 

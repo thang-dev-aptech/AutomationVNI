@@ -1114,3 +1114,64 @@ test('Chromium: hồ sơ chính chủ gửi ảnh và trạng thái số, không
     for (const secret of secretMarkers()) assert.ok(!everything.includes(secret), 'lộ bí mật phiên')
   } finally { await w.close() }
 })
+
+test('Chromium: đồng bộ ban đầu — tin Zalo Web tải trước khi ghép lên CRM ngay sau khi ghép, chat ẩn không lọt, không trùng, không gọi thêm Zalo; tin mới về trong vài giây; báo cáo đo', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.groupNames = { 1001: 'Nhóm A', 1002: 'Nhóm B', 1003: 'Nhóm ẩn' } // 1003 là chat ẩn (zalo.hiddenIds)
+    await w.launch()
+    // Kho IndexedDB giả của trang: công cụ đo chỉ được đếm dòng, không đọc nội dung.
+    await w.run(w.zaloTab, "new Promise(r=>{const q=indexedDB.open('zdb_1234567890');q.onupgradeneeded=()=>{const s=q.result.createObjectStore('conversations');s.put({secret:'noi-dung-kho'},'a');s.put({secret:'noi-dung-kho'},'b')};q.onsuccess=()=>{q.result.close();r(1)}})")
+    // Trước khi ghép: Zalo Web tự tải tin của ba nhóm (một nhóm ẩn) và một chat cá nhân.
+    const now = Date.now()
+    const g = (id, n) => ({ msgId: `${id}000000${n}`, uidFrom: 'member-1', idTo: String(id), dName: 'Thành viên', ts: String(now - 3600000 + n), msgType: 'webchat', content: `truoc-ghep-${id}-${n}` })
+    await w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify([g(1001, 1), g(1001, 2), g(1002, 1), g(1003, 1)])}); 1`)
+    await w.run(w.zaloTab, `JSON.parse(${JSON.stringify(JSON.stringify({ data: { msgs: [{ msgId: '77000001', uidFrom: 'peer-7', idTo: '0', dName: 'Khách Bảy', ts: String(now - 1800000), msgType: 'webchat', content: 'truoc-ghep-ca-nhan' }] } }))}); 1`)
+    await sleep(800)
+    assert.equal(crm.messages.length, 0, 'chưa ghép thì không gửi gì')
+
+    await w.pair()
+    const pairedAt = Date.now()
+    const want = ['10010000001', '10010000002', '10020000001', '77000001']
+    await w.waitFor(() => want.every(id => crm.accepted.some(m => m.messageId === id)), () => `tin tải trước khi ghép chưa lên CRM: ${JSON.stringify(crm.accepted.map(m => m.messageId))}`, 20000)
+    const firstAt = Date.now() - pairedAt
+    assert.ok(firstAt < 15000, `quá chậm: ${firstAt} ms sau khi ghép`)
+    // Chat ẩn không lọt: không tin, không mã trong danh sách chat, không nội dung ở bất kỳ request nào.
+    assert.ok(!crm.accepted.some(m => m.threadId === '1003'))
+    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.deepEqual(new Set(crm.channel('my-work-uid').chats.map(c => c.threadId)), new Set(['1001', '1002', 'peer-7']))
+    assert.equal(crm.channel('my-work-uid').chats.find(c => c.threadId === '1002').name, 'Nhóm B')
+    assert.equal(crm.channel('my-work-uid').chats.find(c => c.threadId === 'peer-7').name, 'Khách Bảy')
+    // Không gửi trùng: mỗi tin chỉ một lần trong mọi POST messages.
+    const posted = crm.messages.flatMap(b => b.messages.map(m => m.messageId))
+    for (const id of want) assert.equal(posted.filter(x => x === id).length, 1, `tin ${id} gửi ${posted.filter(x => x === id).length} lần`)
+    // Không thêm lời gọi nào tới Zalo (lịch sử nhóm chỉ được chạy sau 120 giây, tên nhóm đã có sẵn).
+    assert.deepEqual(zalo.active(), [])
+
+    // Phần nền ngủ dậy (replay thường) thì không phát lại tin lần nữa.
+    await w.restartWorker()
+    await sleep(2000)
+    assert.equal(crm.messages.flatMap(b => b.messages).length, posted.length, 'phát lại tin khi phần nền ngủ dậy')
+
+    // Đường tin mới: đã kết nối thì tin mới về CRM trong vài giây.
+    const sentAt = Date.now()
+    await w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify([{ ...g(1002, 9), ts: String(sentAt) }])}); 1`)
+    await w.waitFor(() => crm.accepted.some(m => m.messageId === '10020000009'), 'tin mới không về CRM', 10000)
+    const live = Date.now() - sentAt
+    assert.ok(live < 5000, `tin mới về sau ${live} ms`)
+
+    // Báo cáo kỹ thuật: mốc thời gian, dạng gói, kho của trang; không mã, nội dung hay khoá.
+    const report = await w.report()
+    const d = report.dongBo
+    assert.ok(Number.isSafeInteger(d.tinDauSauGhepGiay) && d.tinDauSauGhepGiay <= 15, JSON.stringify(d))
+    assert.ok(Number.isSafeInteger(d.chatDauSauGhepGiay), JSON.stringify(d))
+    assert.ok(d.choDanhSachAnMs.length >= 1 && d.choDanhSachAnMs.every(Number.isSafeInteger))
+    assert.ok(d.treTinMoi.soLan >= 1 && d.treTinMoi.lonNhatMs < 60000, JSON.stringify(d.treTinMoi))
+    assert.ok(d.hinhGoi.some(r => r.nguon === 'json' && r.dang.includes('threads[{is_group,thread_id}]')), JSON.stringify(d.hinhGoi))
+    assert.ok(d.hinhGoi.some(r => r.nguon === 'json' && r.dang.includes('gridInfoMap:map{name,totalMember}')), JSON.stringify(d.hinhGoi))
+    assert.deepEqual(d.khoTrang, [{ name: 'zdb_#', stores: [{ name: 'conversations', count: 2 }] }])
+    const text = JSON.stringify(report)
+    for (const secret of [...secretMarkers(), '1003', '1001', 'peer-7', 'truoc-ghep', 'Khách Bảy', 'Nhóm', 'noi-dung-kho', 'my-work-uid']) assert.ok(!text.includes(secret), `báo cáo lộ ${secret}`)
+  } finally { await w.close() }
+})
