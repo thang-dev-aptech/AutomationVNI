@@ -239,9 +239,14 @@
     return { chats, changed }
   }
   // ── Đồng bộ ban đầu (17/12/2026): công cụ đo dạng gói. Chỉ tên trường an toàn và số lượng, không bao giờ có giá trị. ──
+  // Field vocabulary sourced from zca-js models, apis and types at commit 7d514b9.
+  // Tokens are static and intentionally exclude names, Vietnamese words and long identifiers.
+  const FIELD_TOKENS = new Set(`a add admin alias allow all amount app api avatar background badge bank base batch before block body bot brief business cache call can cancel category channel chat check client cli cloud code color command content conv conversations count country create data date day db delete description detail device direct display d dname domain download edit email enable error event file filter first flag folder from full function global grid group groups has header hidden history host id ids image imei info input is isgroup item json key last layout length link list local login map media member members message messages meta method mime minute model mode msg msgs n name names network new nickname notification number object old option origin other owner page parent path phone pin platform preview profile protocol query read reason receive recent request result room row s schedule search second self sender server setting shared size source state status store storage stream sync system tag target text thread threads time timeout title to token total ts type uid uidfrom uidto url user userid username v value version video view web websocket ws z zdb zero`.split(/\s+/))
+  const fieldTokens = key => String(key).replace(/([a-z])([A-Z])/g, '$1 $2').match(/[A-Z]?[a-z]+|[A-Z]+|[0-9]+/g) || []
   const SHAPE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
-  /** Khoá được ghi tên: chữ cái Latin không dấu, số và gạch dưới, tối đa 40 ký tự và tối đa 3 chữ số (mã chat, UID, số điện thoại đều trượt). */
+  /** Keep a field name only when every alphabetic token belongs to the fixed vocabulary. */
   const shapeKey = key => SHAPE_KEY.test(key) && (key.match(/[0-9]/g) || []).length <= 3
+  const knownShapeKey = key => fieldTokens(key).filter(token => /[A-Za-z]/.test(token)).every(token => FIELD_TOKENS.has(token.toLowerCase()))
   const SHAPE_DEPTH = 4
   const SHAPE_MAX_KEYS = 30
   const SHAPE_MAX_LEN = 300
@@ -267,7 +272,7 @@
         return `[${sample ? walk(sample, left - 1) : ''}]`
       }
       const keys = Object.keys(value)
-      if (keys.length > 40 || keys.some(key => !shapeKey(key))) {
+      if (keys.length > 40 || keys.some(key => !shapeKey(key)) || keys.filter(key => !knownShapeKey(key)).length > 1) {
         max = Math.max(max, keys.length)
         if (left <= 0) return ':map'
         let sample
@@ -275,7 +280,7 @@
         return `:map${sample ? walk(sample, left - 1) : ''}`
       }
       if (left <= 0) return '{…}'
-      const parts = keys.sort().slice(0, SHAPE_MAX_KEYS).map(key => key + walk(value[key], left - 1))
+      const parts = keys.sort().slice(0, SHAPE_MAX_KEYS).map(key => (knownShapeKey(key) ? key : '?') + walk(value[key], left - 1))
       return `{${parts.join(',')}${keys.length > SHAPE_MAX_KEYS ? ',…' : ''}}`
     }
     let sig = ''
@@ -301,10 +306,23 @@
   const count = value => Number.isSafeInteger(value) && value >= 0
   /** Phần nền kiểm lại bảng từ trang: nguồn trong danh sách, dạng chỉ gồm ký tự của shapeOf và không có dãy 4 chữ số trở lên. */
   const cleanShapes = rows => list(rows).filter(row => row && typeof row === 'object' && SHAPE_SOURCE.test(row.nguon) && typeof row.dang === 'string'
-    && SHAPE_TEXT.test(row.dang) && !/\d{4,}/.test(row.dang) && count(row.n) && count(row.t) && count(row.max))
+    && SHAPE_TEXT.test(row.dang) && !/\d{4,}/.test(row.dang) && row.dang.match(/[A-Za-z][A-Za-z0-9_]*/g)?.every(key => shapeKey(key) && knownShapeKey(key)) !== false && count(row.n) && count(row.t) && count(row.max))
     .slice(0, SHAPE_ROWS).map(({ nguon, dang, n, t, max }) => ({ nguon, dang, n, t, max }))
-  /** Tên cơ sở dữ liệu hoặc kho IndexedDB của trang: đoạn chữ và số có từ 4 chữ số trở lên (mã, hash) thành #, chỉ giữ chữ Latin không dấu, số, _ # . -, tối đa 60 ký tự. */
-  const storageName = name => String(name ?? '').replace(/[^A-Za-z0-9_#.-]/g, '').replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/g, part => (part.match(/\d/g) || []).length > 3 ? '#' : part).slice(0, 60)
+  /** Storage identifiers retain separators and known tokens only; unknown alphabetic segments become ?. */
+  const storageName = name => {
+    const raw = String(name ?? '').slice(0, 240)
+    const chunks = raw.replace(/([a-z0-9])([A-Z])/g, '$1 $2').match(/[\p{L}][\p{L}0-9]*|[0-9]+[A-Za-z0-9]*|[^\p{L}0-9]+/gu) || []
+    return chunks.map(part => {
+      if (/^[^A-Za-z0-9]+$/.test(part)) return part.replace(/[^_.#-]/g, '')
+      if (/^\d+$/.test(part)) return part.length > 3 ? '#' : part
+      if (/\d/.test(part)) {
+        if ((part.match(/\d/g) || []).length > 3) return '#'
+        const letters = part.match(/[A-Za-z]+/g) || []
+        return letters.length === 1 && FIELD_TOKENS.has(letters[0].toLowerCase()) ? part : '?'
+      }
+      return FIELD_TOKENS.has(part.toLowerCase()) ? part : '?'
+    }).join('').slice(0, 60)
+  }
   const cleanStores = dbs => list(dbs).filter(db => db && typeof db === 'object').slice(0, 20).map(db => ({
     name: storageName(db.name),
     stores: list(db.stores).filter(store => store && typeof store === 'object' && count(store.count)).slice(0, 40).map(store => ({ name: storageName(store.name), count: store.count })),

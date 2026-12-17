@@ -83,7 +83,7 @@
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type === 'probe') { reply({ hookReady, uid, docId, docOrigin }); return }
-    if (message?.type === 'replay') { if (hookReady) document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `replay_${++commandCount}`, messages: message.messages === true }) })); reply({ ok: hookReady }); return }
+    if (message?.type === 'replay') { if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook' }); return } document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `replay_${++commandCount}`, messages: message.messages === true }) })); reply({ ok: true, docId }); return }
     if (message?.type === 'shape-report') {
       if (!hookReady) { reply(before('chua-co-hook')); return }
       command(reply, { kind: 'shape-report' }, 5000, before('chua-co-hook'))

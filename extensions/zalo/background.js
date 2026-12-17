@@ -780,7 +780,8 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
   await pushSelection()
   await learnActiveState()
   // Đồng bộ ban đầu: trang phát lại tin đã thấy trước lúc ghép (chỉ của tài khoản đang mở); tin đi lại đường cũ nên chat ẩn vẫn bị lọc.
-  replayTabs(true)
+  await wantReplay(link)
+  replayMessages().catch(() => {})
   activeSoon()
   announce()
   return { ok: true, status }
@@ -799,12 +800,43 @@ const applyPairRestore = async hidden => {
   await save({ pairRestore: null })
   if (same) await applyChatsRestore(state, restore.chats, hidden)
 }
-/** Gửi lệnh `replay` tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden; `messages` (chỉ ngay sau khi ghép) thì phát lại cả tin gần nhất. */
-const replayTabs = async (messages = false) => {
+/** Gửi lệnh `replay` (không tin) tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden. */
+const replayTabs = async () => {
   try {
-    for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) chrome.tabs.sendMessage(tab.id, { type: 'replay', ...(messages ? { messages: true } : {}) }, { frameId: 0 }).catch(() => {})
+    for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
   } catch { /* không có tab */ }
 }
+// Đơn phát lại tin sau khi ghép (storage.session, chỉ id tab và docId): sống qua lúc worker ngủ, hết hạn sau 2 phút, mỗi tài liệu nhận một lần thành công.
+const REPLAY_WINDOW_MS = 120000
+const REPLAY_RETRIES_MS = [2000, 5000, 15000, 30000]
+let replayChain = Promise.resolve()
+const replayLocked = fn => { const run = replayChain.then(fn, fn); replayChain = run.catch(() => {}); return run }
+const clearReplayWanted = () => chrome.storage.session.remove('replayWanted').catch(() => {})
+const wantReplay = async link => {
+  await chrome.storage.session.set({ replayWanted: { link, until: Date.now() + REPLAY_WINDOW_MS, done: {} } })
+  for (const delay of REPLAY_RETRIES_MS) setTimeout(() => { replayMessages().catch(() => {}) }, delay)
+}
+/** Gửi replay có tin tới mọi tab Zalo chưa xong; hợp lệ khi còn hạn và cùng liên kết, nếu không thì xoá đơn. Không có đơn thì không làm gì. */
+const replayMessages = () => replayLocked(async () => {
+  const { replayWanted: wanted } = await chrome.storage.session.get('replayWanted')
+  if (!wanted) return
+  const state = await load()
+  const link = state.deviceToken ? await linkOf(state) : null
+  if (!link || wanted.link !== link || wanted.until <= Date.now()) { await clearReplayWanted(); return }
+  const docs = await loadTabDocs()
+  const done = { ...wanted.done }
+  let changed = false
+  for (const tab of await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])) {
+    const known = docs[tab.id]?.docId
+    if (done[tab.id] && (!known || done[tab.id] === known)) continue
+    const answer = await chrome.tabs.sendMessage(tab.id, { type: 'replay', messages: true }, { frameId: 0 }).catch(() => null)
+    const docId = typeof answer?.docId === 'string' && answer.docId ? answer.docId : docs[tab.id]?.docId
+    if (answer?.ok === true && docId && done[tab.id] !== docId) { done[tab.id] = docId; changed = true }
+  }
+  if (!changed) return
+  const { replayWanted: now } = await chrome.storage.session.get('replayWanted')
+  if (now && now.link === wanted.link && now.until === wanted.until) await chrome.storage.session.set({ replayWanted: { ...now, done: { ...now.done, ...done } } })
+})
 const disconnect = async () => {
   // Nút "Ngắt" chỉ xoá cục bộ: thử gửi bàn giao của liên kết hiện tại một lần (5 giây) trước khi xoá, thành công hay thất bại đều ngắt tiếp.
   try {
@@ -815,6 +847,7 @@ const disconnect = async () => {
       await callCrm(state, 'POST', 'active-calls/handoff', { hadLegacy: !!entry.hadLegacy, ...(entry.haltReason ? { haltReason: entry.haltReason } : {}) }, 5000)
     }
   } catch { /* vẫn ngắt */ }
+  await clearReplayWanted()
   await locked(async () => {
     const { activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
@@ -1671,6 +1704,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const version = tabVersions.get(sender.tab.id)
     work = onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id, false, version).then(() => {
       if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
+      if (['page-start', 'hook-ready'].includes(message.data?.kind)) replayMessages().catch(() => {}) // tài liệu mới hoặc hook vừa sẵn sàng: thử lại đơn phát lại còn hạn
       return { ok: true }
     })
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
@@ -1690,7 +1724,7 @@ chrome.tabs.onRemoved.addListener(id => {
 })
 runActive() // phần nền vừa thức dậy: di trú, rồi ô activeRun của lần chạy trước (nếu có) theo bảng C4b
 sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở
-load().then(state => { if (state.deviceToken) replayTabs() }).catch(() => {})
+load().then(state => { if (state.deviceToken) { replayTabs(); replayMessages().catch(() => {}) } }).catch(() => {})
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === 'connect-flow') advanceConnect()

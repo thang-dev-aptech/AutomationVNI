@@ -713,16 +713,23 @@ test('shapeOf: chỉ tên trường an toàn, không giá trị; khoá giống m
   assert.equal(g.max, 2)
   // Khoá có dấu, khoảng trắng, quá dài hoặc nhiều chữ số đều làm cả object thành map.
   for (const key of ['Anh Tuấn', 'u12345', 'x'.repeat(41), 'a-b', '0912345678']) assert.match(core.shapeOf({ [key]: { v: 1 } }).sig, /^map/)
-  assert.equal(core.shapeOf({ u123: 1 }).sig, '{u123}')
+  assert.equal(core.shapeOf({ u123: 1 }).sig, '{?}')
+  assert.equal(core.shapeOf({ members: { MaiLan: 1 } }).sig, '{members{?}}')
+  assert.match(core.shapeOf({ members: { MaiLan: 1, TuanAnh: 2 } }).sig, /map/)
+  assert.equal(core.shapeOf({ maiLan: 1 }).sig, '{?}')
+  assert.equal(core.shapeOf({ lan: 1 }).sig, '{?}')
+  assert.equal(core.shapeOf({ An: 1 }).sig, '{?}', 'tên riêng 2 chữ cái không là token')
+  assert.doesNotMatch(core.shapeOf({ Linh: 1, An: 2 }).sig, /Linh|An/)
+  assert.equal(core.shapeOf({ msgId: 1, uidFrom: 'x', content: 'y' }).sig, '{content,msgId,uidFrom}')
   // Mảng giá trị đơn, giá trị đơn, null: không chép gì.
   assert.equal(core.shapeOf({ ids: ['5550001234567'], n: 5, s: 'xin chào', z: null }).sig, '{ids[],n,s,z}')
   assert.equal(core.shapeOf('chuỗi').sig, '')
   assert.equal(core.shapeOf(null).sig, '')
   // Sâu quá 4 lớp thì dừng; quá 30 khoá thì cắt; dài quá 300 ký tự thì cắt.
-  assert.equal(core.shapeOf({ a: { b: { c: { d: { e: 1 } } } } }).sig, '{a{b{c{d{…}}}}}')
-  const wide = Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`k${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`, 1]))
+  assert.equal(core.shapeOf({ data: { msg: { user: { id: { e: 1 } } } } }).sig, '{data{msg{user{id{…}}}}}')
+  const wide = Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`msg${i}`, 1]))
   assert.match(core.shapeOf(wide).sig, /,…\}$/)
-  assert.ok(core.shapeOf({ data: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`truong_dai_${String.fromCharCode(97 + i % 26)}${i < 26 ? '' : 'x'}`, { con: { chau: 1 } }])) }).sig.length <= 300)
+  assert.ok(core.shapeOf({ data: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`conversations_data_${i}`, { user: { group: 1 } }])) }).sig.length <= 300)
   // Không có giá trị nào lọt ra, kể cả số dài.
   const all = JSON.stringify([a, g, core.shapeOf({ data: { msgs: [{ msgId: '7316203948576204123', content: 'nội dung', uidFrom: '0' }] } })])
   assert.doesNotMatch(all, /\d{4,}|nội dung|Nhóm bí mật|9876/)
@@ -746,7 +753,7 @@ test('noteShape và shapeRows: đếm theo nguồn và dạng, giữ lần thấ
   const threads = rows.filter(r => r.dang.includes('threads'))
   assert.equal(threads.length, 2, 'mảng rỗng và mảng có phần tử là hai dạng khác nhau')
   assert.equal(threads.find(r => r.dang.includes('thread_id')).max, 2)
-  for (let i = 0; i < core.SHAPE_ROWS + 20; i++) core.noteShape(table, 'json', { [`k${String.fromCharCode(97 + i % 26)}${String.fromCharCode(97 + Math.floor(i / 26) % 26)}x`]: 1, i: { [`q${i % 7}`]: 1 } }, 1)
+  for (let i = 0; i < core.SHAPE_ROWS + 20; i++) core.noteShape(table, 'json', { data: { [`msgId${i}`]: 1 } }, 1)
   assert.equal(core.shapeRows(table).length, core.SHAPE_ROWS)
   assert.ok(table.other > 0)
   // Phần nền kiểm lại: nguồn lạ, ký tự lạ, số dài, số đếm hỏng đều bị bỏ.
@@ -755,23 +762,28 @@ test('noteShape và shapeRows: đếm theo nguồn và dạng, giữ lần thấ
     { nguon: 'ws601.1', dang: 'loi_giai_ma', n: 1, t: 0, max: 0 },
     { nguon: 'json', dang: '{u1234567}', n: 1, t: 0, max: 0 },
     { nguon: 'json', dang: '{"a":"b"}', n: 1, t: 0, max: 0 },
+    { nguon: 'json', dang: '{MaiLan}', n: 1, t: 0, max: 0 },
     { nguon: 'evil', dang: '{a}', n: 1, t: 0, max: 0 },
     { nguon: 'json', dang: '{a}', n: -1, t: 0, max: 0 },
     'rác',
   ])
   assert.deepEqual(clean, [
     { nguon: 'json', dang: '{data{pin,threads[{thread_id}]}}', n: 2, t: 3, max: 1 },
-    { nguon: 'ws601.1', dang: 'loi_giai_ma', n: 1, t: 0, max: 0 },
   ])
   assert.equal(core.cleanShapes(Array.from({ length: 500 }, () => ({ nguon: 'json', dang: '{a}', n: 1, t: 0, max: 0 }))).length, core.SHAPE_ROWS)
 })
 
-test('storageName và cleanStores: tên kho IndexedDB bỏ số dài và ký tự lạ, chỉ giữ số dòng', () => {
+test('storageName và cleanStores: chỉ giữ token đã biết, che số dài và tên riêng', () => {
   assert.equal(core.storageName('zdb_1234567890123_messages'), 'zdb_#_messages')
-  assert.equal(core.storageName('Tin nhắn của Tuấn <x>'), 'TinnhncaTunx')
-  assert.equal(core.storageName('a'.repeat(100)).length, 60)
-  assert.equal(core.storageName('db_3fa9c1e2b7d84a60_v2'), 'db_#_v2', 'hash chữ và số cũng bị che')
+  assert.equal(core.storageName('TeamSales'), '??')
+  assert.equal(core.storageName('Nhóm Bán Hàng'), '???')
+  assert.equal(core.storageName('db_3fa9c1e2b7d84a60_v2'), 'db_#_v2')
   assert.equal(core.storageName('cache.v12'), 'cache.v12')
+  assert.equal(core.storageName(core.storageName('zdb_1234567890')), 'zdb_#', 'chạy hai lần (hook rồi phần nền) vẫn như cũ')
+  assert.equal(core.storageName('conversations'), 'conversations')
+  assert.equal(core.storageName('messages'), 'messages')
+  assert.doesNotMatch(core.storageName('Tin nhắn của Tuấn <x>'), /Tin|Tuấn|nhắn/)
+  assert.equal(core.storageName('a'.repeat(100)), '?')
   const dbs = core.cleanStores([
     { name: 'zdb_1234567890123', stores: [{ name: 'conversations', count: 42 }, { name: 'msg_99999999', count: 7 }, { name: 'x', count: -1 }] },
     { name: 'khác', stores: 'không phải mảng' },
@@ -779,7 +791,7 @@ test('storageName và cleanStores: tên kho IndexedDB bỏ số dài và ký t�
   ])
   assert.deepEqual(dbs, [
     { name: 'zdb_#', stores: [{ name: 'conversations', count: 42 }, { name: 'msg_#', count: 7 }] },
-    { name: 'khc', stores: [] },
+    { name: '?', stores: [] },
   ])
   assert.doesNotMatch(JSON.stringify(dbs), /\d{4,}/)
 })

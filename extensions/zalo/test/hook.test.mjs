@@ -268,3 +268,36 @@ test('hook: giữ tin gần nhất trong trang, chỉ phát lại khi lệnh rep
   await pause(20)
   assert.equal(messageEvents().length, 2, 'phát lại tin của tài khoản trước')
 })
+
+test('hook: replay gộp 301 lô cùng nguồn thành tối đa 7 sự kiện, đúng thứ tự và chỉ chủ hiện tại', async () => {
+  const page = makePage()
+  page.login('me')
+  const parse = value => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, page.sandbox)
+  for (let i = 1; i <= 301; i++) parse({ data: { groupMsgs: [rec(i, 1_800_000_000_000)] } })
+  const start = page.events.filter(e => e.kind === 'messages').length
+  page.command({ kind: 'replay', messages: true })
+  await pause(20)
+  const replay = page.events.filter(e => e.kind === 'messages').slice(start)
+  assert.ok(replay.length <= 7, `replay tạo ${replay.length} sự kiện`)
+  assert.equal(replay.reduce((n, e) => n + e.messages.length, 0), 301)
+  assert.deepEqual(replay.flatMap(e => e.messages.map(m => m.messageId)), Array.from({ length: 301 }, (_, i) => String(i + 1)))
+  assert.ok(replay.every(e => e.ownerUid === 'me' && e.replayed === true && e.messages.length <= 50))
+})
+
+test('hook: phát lại 1000 tin dài sát trần ký tự vẫn vừa MAX_HELD_CHARS (3 MiB) với phần dự phòng, số sự kiện < MAX_HELD', async () => {
+  const page = makePage()
+  page.login('me')
+  const parse = value => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, page.sandbox)
+  const now = 1_800_000_000_000
+  for (let i = 1; i <= 1000; i++) parse({ data: { groupMsgs: [{ ...rec(i, now), content: 'x'.repeat(1990) }] } })
+  const start = page.events.filter(e => e.kind === 'messages').length
+  page.command({ kind: 'replay', messages: true })
+  await pause(50)
+  const replay = page.events.filter(e => e.kind === 'messages').slice(start)
+  const bytes = replay.reduce((n, e) => n + JSON.stringify(e).length, 0)
+  const total = replay.reduce((n, e) => n + e.messages.length, 0)
+  assert.ok(total > 500, `chỉ phát lại ${total} tin`)
+  assert.ok(replay.length < 300 && replay.length <= 1000 / 50 + 1, `số sự kiện ${replay.length}`)
+  // Dự phòng 25% (≈ 768 KiB) cho sự kiện của tab khác và tin mới tới trong lúc giữ.
+  assert.ok(bytes < 3 * 1024 * 1024 * 0.75, `JSON phát lại ${bytes} ký tự`)
+})

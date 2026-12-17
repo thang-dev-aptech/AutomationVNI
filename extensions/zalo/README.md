@@ -40,15 +40,17 @@ node --test extensions/zalo/test/*.test.mjs
 
 Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo giả và CRM giả trên loopback (bản chép của tiện ích, danh sách CRM thay bằng CRM giả, bỏ `key`). Trang CRM giả nối cổng `vni-crm/1` như CRM thật nên nút **Kết nối** chạy hết luồng. Không đăng nhập Zalo hay CRM thật.
 
-## Đồng bộ ban đầu sau khi ghép (từ bản 1.5.1)
+## Đồng bộ ban đầu sau khi ghép (từ bản 1.5.1, sửa ở 1.5.2)
 
 Zalo Web tự tải tin lúc mở trang (tin nhận khi trang đóng, tin của chat đang xem), thường **trước** khi ghép xong. Trước bản 1.5.1, tiện ích bỏ các tin này nên CRM gần như trống tới khi có tin mới.
 
-- Hook giữ tối đa 1.000 tin gần nhất (khoảng 4 triệu ký tự) **trong bộ nhớ của trang Zalo**, không ghi ra đâu cả. Ghép xong, phần nền xin trang phát lại một lần; tin đi lại đường cũ nên chat ẩn vẫn bị lọc, tin đã gửi không vào hàng đợi lần nữa (CRM cũng bỏ trùng). Đổi tài khoản Zalo trên trang thì bộ giữ bị xoá; tin của tài khoản khác không bao giờ được phát lại. Tải lại trang cũng xoá bộ giữ. Tin trang đọc được trước khi biết UID đăng nhập không được giữ để phát lại.
+- Hook giữ tối đa 1.000 tin gần nhất (khoảng 2 triệu ký tự, để mọi lần phát lại vừa bộ giữ 3 MiB của phần nền) **trong bộ nhớ của trang Zalo**, không ghi ra đâu cả. Ghép xong, phần nền xin trang phát lại một lần; tin đi lại đường cũ nên chat ẩn vẫn bị lọc, tin đã gửi không vào hàng đợi lần nữa (CRM cũng bỏ trùng). Đổi tài khoản Zalo trên trang thì bộ giữ bị xoá; tin của tài khoản khác không bao giờ được phát lại. Tải lại trang cũng xoá bộ giữ. Tin trang đọc được trước khi biết UID đăng nhập không được giữ để phát lại.
+- **Phát lại gộp (1.5.2)**: tin cùng nguồn và cùng lệnh được gộp thành sự kiện tối đa 50 tin, giữ thứ tự thấy lần đầu, nên 1.000 tin chỉ còn vài chục sự kiện và không bị bộ giữ 300 sự kiện của phần nền cắt mất.
+- **Đơn phát lại 2 phút (1.5.2)**: ghép xong, phần nền ghi đơn vào `storage.session` (chỉ id tab và `docId`, không có tin) rồi gửi lệnh phát lại tới từng tab Zalo; cầu nối trả `ok:true` khi đã chuyển cho hook, `ok:false` khi hook chưa sẵn. Thử lại sau 2, 5, 15 và 30 giây, khi phần nền thức dậy, và khi tab báo tài liệu mới hoặc hook sẵn sàng. Mỗi tài liệu chỉ nhận một lần thành công. Đơn bị xoá khi hết 2 phút, ngắt kết nối, đổi liên kết hoặc ghép lại.
 - Không thêm lời gọi nào tới Zalo. Chat có tin vào danh sách như mọi khi, nên lịch sử nhóm (mục dưới) vẫn theo giới hạn cũ.
 - **Danh sách hội thoại đầy đủ chưa lấy được**: chưa rõ Zalo Web nạp danh sách đó từ đâu (zca-js cho thấy có thể là IndexedDB của trình duyệt hoặc gói đồng bộ protobuf từ điện thoại, cả hai đều không đi qua `JSON.parse`). Báo cáo kỹ thuật có mục `dongBo` để đo trên Zalo thật:
-  - `hinhGoi`: dạng các gói trang đọc được (`json`, `worker`, `ws<lệnh>`), chỉ gồm tên trường an toàn (chữ Latin không dấu, tối đa 3 chữ số), số lần thấy, giây thấy lần đầu và mảng lớn nhất. Object có khoá giống mã (mã chat, UID, số) chỉ ghi `:map`. Không có giá trị nào.
-  - `khoTrang`: tên cơ sở dữ liệu và kho IndexedDB của trang (đoạn chữ và số có từ 4 chữ số trở lên thành `#`) kèm số dòng. Chỉ đếm, không đọc dòng nào.
+  - `hinhGoi`: dạng các gói trang đọc được (`json`, `worker`, `ws<lệnh>`), chỉ gồm tên trường có token thuộc từ điển cố định lấy từ zca-js (commit `7d514b9`), số lần thấy, giây thấy lần đầu và mảng lớn nhất. Token không nhận diện thành `?`; object có nhiều khoá lạ hoặc khoá dạng map chỉ ghi `:map`. Lớp nền kiểm từ điển lần nữa. Không có giá trị nào.
+  - `khoTrang`: tên cơ sở dữ liệu và kho IndexedDB của trang; token chữ không thuộc từ điển cố định thành `?`, đoạn có hơn 3 chữ số thành `#`, dấu `_`, `.`, `-` được giữ lại, kèm số dòng. Chỉ đếm, không đọc dòng nào.
   - `choDanhSachAnMs`: từ lúc trang bắt đầu tải tới lúc có danh sách chat ẩn (5 lần gần nhất); `chatDauSauGhepGiay`, `tinDauSauGhepGiay`; `treTinMoi` và `treTuZalo` (trung vị, lớn nhất của 30 tin gần nhất).
 
 ## Lấy lịch sử nhóm (từ bản 1.4.0)

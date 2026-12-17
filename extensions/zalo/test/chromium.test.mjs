@@ -1175,3 +1175,32 @@ test('Chromium: đồng bộ ban đầu — tin Zalo Web tải trước khi ghé
     for (const secret of [...secretMarkers(), '1003', '1001', 'peer-7', 'truoc-ghep', 'Khách Bảy', 'Nhóm', 'noi-dung-kho', 'my-work-uid']) assert.ok(!text.includes(secret), `báo cáo lộ ${secret}`)
   } finally { await w.close() }
 })
+
+test('Chromium: đồng bộ ban đầu — lần phát lại đầu sau khi ghép bị từ chối vẫn thử lại, tin tải trước lên CRM trong 15 giây, mỗi tin một lần, chat ẩn không lọt', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.groupNames = { 1001: 'Nhóm A', 1003: 'Nhóm ẩn' } // 1003 là chat ẩn (zalo.hiddenIds)
+    await w.launch()
+    const now = Date.now()
+    const g = (id, n) => ({ msgId: `${id}000000${n}`, uidFrom: 'member-1', idTo: String(id), dName: 'Thành viên', ts: String(now - 3600000 + n), msgType: 'webchat', content: `truoc-ghep-${id}-${n}` })
+    await w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify([g(1001, 1), g(1001, 2), g(1003, 1)])}); 1`)
+    await sleep(800)
+    assert.equal(crm.messages.length, 0, 'chưa ghép thì không gửi gì')
+    // Trong phần nền: từ chối lần gửi đầu tiên có messages:true tới tab (giả lập tab chưa nhận được lệnh), các lần sau chạy bản gốc.
+    await w.run(w.sw, `(() => { const orig = chrome.tabs.sendMessage.bind(chrome.tabs); globalThis.__rejected = 0; chrome.tabs.sendMessage = (...args) => { if (args[1]?.messages === true && globalThis.__rejected === 0) { globalThis.__rejected = 1; return Promise.reject(new Error('giả lập: tab từ chối')) } return orig(...args) }; return 1 })()`)
+    await w.pair()
+    const pairedAt = Date.now()
+    assert.equal(await w.run(w.sw, 'globalThis.__rejected'), 1, 'lần gửi đầu chưa bị từ chối')
+    const want = ['10010000001', '10010000002']
+    await w.waitFor(() => want.every(id => crm.accepted.some(m => m.messageId === id)), () => `tin tải trước khi ghép chưa lên CRM: ${JSON.stringify(crm.accepted.map(m => m.messageId))}`, 20000)
+    const late = Date.now() - pairedAt
+    assert.ok(late < 15000, `quá chậm: ${late} ms sau khi ghép`)
+    await sleep(3000)
+    const posted = crm.messages.flatMap(b => b.messages.map(m => m.messageId))
+    for (const id of want) assert.equal(posted.filter(x => x === id).length, 1, `tin ${id} gửi ${posted.filter(x => x === id).length} lần`)
+    assert.ok(!crm.accepted.some(m => m.threadId === '1003'))
+    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.deepEqual(zalo.active(), [])
+  } finally { await w.close() }
+})

@@ -15,7 +15,7 @@
     // Tin gần nhất của trang (đồng bộ ban đầu, 17/12/2026): chỉ nằm trong bộ nhớ trang, phát lại một lần khi phần nền vừa ghép xong
     // (lệnh replay có messages: true), vì tin Zalo Web tải lúc mở trang thường tới trước khi ghép. Đổi tài khoản thì xoá.
     const RECENT_MESSAGES = 1000
-    const RECENT_CHARS = 4000000
+    const RECENT_CHARS = 2000000
     let recent = []
     const emitMessages = (messages, source, command, ownerUid) => {
       if (!messages.length) return
@@ -25,12 +25,19 @@
     const replayRecent = () => {
       const owner = ownUid()
       if (!owner) return
+      let group = null
+      const flush = () => { if (group?.messages.length) emit({ kind: 'messages', ...group, ownerUid: owner, replayed: true }); group = null }
       for (const entry of recent) {
         if (entry.owner !== owner) continue
-        for (let i = 0; i < entry.messages.length; i += 50) {
-          emit({ kind: 'messages', source: entry.source, messages: entry.messages.slice(i, i + 50), ...(entry.command ? { command: entry.command } : {}), ownerUid: owner, replayed: true })
+        const key = `${entry.source}\u0000${entry.command || ''}`
+        if (group && group.key !== key) flush()
+        if (!group) group = { key, source: entry.source, ...(entry.command ? { command: entry.command } : {}), messages: [] }
+        for (const message of entry.messages) {
+          if (group.messages.length === 50) { flush(); group = { key, source: entry.source, ...(entry.command ? { command: entry.command } : {}), messages: [] } }
+          group.messages.push(message)
         }
       }
+      flush()
     }
     // Công cụ đo (17/12/2026): đếm dạng gói trang đọc được (chỉ tên trường an toàn và số lượng, core.shapeOf). Chỉ trả khi phần nền hỏi báo cáo kỹ thuật.
     const shapes = core.createShapeTable()
