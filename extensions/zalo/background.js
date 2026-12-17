@@ -836,6 +836,8 @@ const replayMessages = async () => {
   const state = await load()
   if (!state.deviceToken || !state.pairedUid || !Number.isSafeInteger(state.pairGen) || !Number.isFinite(state.pairedAt)) return
   if (Math.abs(Date.now() - state.pairedAt) >= REPLAY_WINDOW_MS) return
+  // Cùng điều kiện với onMessages: còn pairRestore thì phần nền giữ mọi tin của tab (bộ giữ có trần), nên chưa gửi cho tab nào. Gọi lại sau khi applyPairRestore xoá nó (nhánh hidden).
+  if (state.pairRestore) return
   const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
   for (const tab of await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])) {
     const doc = hiddenDocs[tab.id]

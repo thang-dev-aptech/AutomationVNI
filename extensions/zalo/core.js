@@ -414,6 +414,7 @@
       }
     }
     try {
+      if (text.startsWith(':')) bad() // shapeOf bỏ ':' đầu của gốc: gốc map là `map`, không bao giờ là `:map`
       if (text.startsWith('map')) { i = 3; value() } else if (cutOff && 'map'.startsWith(text)) throw END
       else value()
       if (i < text.length) bad()

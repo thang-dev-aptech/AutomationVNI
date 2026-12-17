@@ -819,6 +819,12 @@ test('cleanShapes: bộ phân tích đúng ngữ pháp shapeOf; vòng noteShape 
   assert.equal(core.cleanShapes([row('{data}'), row('{MaiLan}')]).dropped, 1)
   assert.equal(core.cleanShapes([row('{123}')]).dropped, 1)
   assert.equal(core.cleanShapes([row('{123}')]).rows.length, 0)
+  // gốc map: shapeOf bỏ ':' đầu nên chỉ nhận `map...`; `:map` ở gốc bị bỏ và cộng vào khac, `:map` lồng trong khoá vẫn nhận
+  const rootMap = core.cleanShapes([row(':map'), row(':map{data}'), row('map'), row('map{data}'), row('map[{content}]'), row('{data:map{content}}'), row('[:map{data}]')])
+  assert.deepEqual(rootMap.rows.map(r => r.dang), ['map', 'map{data}', 'map[{content}]', '{data:map{content}}', '[:map{data}]'])
+  assert.equal(rootMap.dropped, 2)
+  assert.equal(core.shapeOf({ gridInfoMap: { 1234567890123: { name: 'a' } } }).sig, '{?:map{name}}'.replace('?', 'gridInfoMap'))
+  assert.equal(core.shapeOf({ 1234567890123: { name: 'a' } }).sig, 'map{name}')
   // dòng bị cắt ở SHAPE_MAX_LEN: đủ 300 ký tự, kết thúc bằng …
   const base = `{data${',data'.repeat(55)}${',?'.repeat(6)}` // 292 ký tự hợp lệ
   assert.equal(base.length, 292)
