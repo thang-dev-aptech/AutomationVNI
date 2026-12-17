@@ -44,11 +44,11 @@ Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo gi�
 
 Zalo Web tự tải tin lúc mở trang (tin nhận khi trang đóng, tin của chat đang xem), thường **trước** khi ghép xong. Trước bản 1.5.1, tiện ích bỏ các tin này nên CRM gần như trống tới khi có tin mới.
 
-- Hook giữ tối đa 1.000 tin gần nhất (khoảng 4 triệu ký tự) **trong bộ nhớ của trang Zalo**, không ghi ra đâu cả. Ghép xong, phần nền xin trang phát lại một lần; tin đi lại đường cũ nên chat ẩn vẫn bị lọc, tin đã gửi không vào hàng đợi lần nữa (CRM cũng bỏ trùng). Đổi tài khoản Zalo trên trang thì bộ giữ bị xoá; tin của tài khoản khác không bao giờ được phát lại. Tải lại trang cũng xoá bộ giữ.
+- Hook giữ tối đa 1.000 tin gần nhất (khoảng 4 triệu ký tự) **trong bộ nhớ của trang Zalo**, không ghi ra đâu cả. Ghép xong, phần nền xin trang phát lại một lần; tin đi lại đường cũ nên chat ẩn vẫn bị lọc, tin đã gửi không vào hàng đợi lần nữa (CRM cũng bỏ trùng). Đổi tài khoản Zalo trên trang thì bộ giữ bị xoá; tin của tài khoản khác không bao giờ được phát lại. Tải lại trang cũng xoá bộ giữ. Tin trang đọc được trước khi biết UID đăng nhập không được giữ để phát lại.
 - Không thêm lời gọi nào tới Zalo. Chat có tin vào danh sách như mọi khi, nên lịch sử nhóm (mục dưới) vẫn theo giới hạn cũ.
 - **Danh sách hội thoại đầy đủ chưa lấy được**: chưa rõ Zalo Web nạp danh sách đó từ đâu (zca-js cho thấy có thể là IndexedDB của trình duyệt hoặc gói đồng bộ protobuf từ điện thoại, cả hai đều không đi qua `JSON.parse`). Báo cáo kỹ thuật có mục `dongBo` để đo trên Zalo thật:
   - `hinhGoi`: dạng các gói trang đọc được (`json`, `worker`, `ws<lệnh>`), chỉ gồm tên trường an toàn (chữ Latin không dấu, tối đa 3 chữ số), số lần thấy, giây thấy lần đầu và mảng lớn nhất. Object có khoá giống mã (mã chat, UID, số) chỉ ghi `:map`. Không có giá trị nào.
-  - `khoTrang`: tên cơ sở dữ liệu và kho IndexedDB của trang (dãy từ 4 chữ số thành `#`) kèm số dòng. Chỉ đếm, không đọc dòng nào.
+  - `khoTrang`: tên cơ sở dữ liệu và kho IndexedDB của trang (đoạn chữ và số có từ 4 chữ số trở lên thành `#`) kèm số dòng. Chỉ đếm, không đọc dòng nào.
   - `choDanhSachAnMs`: từ lúc trang bắt đầu tải tới lúc có danh sách chat ẩn (5 lần gần nhất); `chatDauSauGhepGiay`, `tinDauSauGhepGiay`; `treTinMoi` và `treTuZalo` (trung vị, lớn nhất của 30 tin gần nhất).
 
 ## Lấy lịch sử nhóm (từ bản 1.4.0)

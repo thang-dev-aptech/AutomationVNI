@@ -257,6 +257,7 @@
     let budget = SHAPE_BUDGET
     const walk = (value, left) => {
       if (!value || typeof value !== 'object') return ''
+      if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return '' // dữ liệu nhị phân: không duyệt từng byte
       if (--budget < 0) return '…'
       if (Array.isArray(value)) {
         max = Math.max(max, value.length)
@@ -302,8 +303,8 @@
   const cleanShapes = rows => list(rows).filter(row => row && typeof row === 'object' && SHAPE_SOURCE.test(row.nguon) && typeof row.dang === 'string'
     && SHAPE_TEXT.test(row.dang) && !/\d{4,}/.test(row.dang) && count(row.n) && count(row.t) && count(row.max))
     .slice(0, SHAPE_ROWS).map(({ nguon, dang, n, t, max }) => ({ nguon, dang, n, t, max }))
-  /** Tên cơ sở dữ liệu hoặc kho IndexedDB của trang: dãy từ 4 chữ số trở lên thành #, chỉ giữ chữ Latin không dấu, số, _ # . -, tối đa 60 ký tự. */
-  const storageName = name => String(name ?? '').replace(/\d{4,}/g, '#').replace(/[^A-Za-z0-9_#.-]/g, '').slice(0, 60)
+  /** Tên cơ sở dữ liệu hoặc kho IndexedDB của trang: đoạn chữ và số có từ 4 chữ số trở lên (mã, hash) thành #, chỉ giữ chữ Latin không dấu, số, _ # . -, tối đa 60 ký tự. */
+  const storageName = name => String(name ?? '').replace(/[^A-Za-z0-9_#.-]/g, '').replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/g, part => (part.match(/\d/g) || []).length > 3 ? '#' : part).slice(0, 60)
   const cleanStores = dbs => list(dbs).filter(db => db && typeof db === 'object').slice(0, 20).map(db => ({
     name: storageName(db.name),
     stores: list(db.stores).filter(store => store && typeof store === 'object' && count(store.count)).slice(0, 40).map(store => ({ name: storageName(store.name), count: store.count })),

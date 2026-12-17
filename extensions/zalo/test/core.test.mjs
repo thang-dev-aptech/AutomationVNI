@@ -727,6 +727,10 @@ test('shapeOf: chỉ tên trường an toàn, không giá trị; khoá giống m
   const all = JSON.stringify([a, g, core.shapeOf({ data: { msgs: [{ msgId: '7316203948576204123', content: 'nội dung', uidFrom: '0' }] } })])
   assert.doesNotMatch(all, /\d{4,}|nội dung|Nhóm bí mật|9876/)
   // Object lớn: chỉ đi qua tối đa vài trăm nút.
+  // Dữ liệu nhị phân (tin của Worker): không duyệt từng byte.
+  const started = Date.now()
+  assert.equal(core.shapeOf({ type: 'x', data: new Uint8Array(5_000_000) }).sig, '{data,type}')
+  assert.ok(Date.now() - started < 50, 'duyệt từng byte của dữ liệu nhị phân')
   const big = { data: { msgs: Array.from({ length: 100000 }, () => ({ a: { b: { c: 1 } } })) } }
   assert.equal(core.shapeOf(big).max, 100000)
 })
@@ -766,6 +770,8 @@ test('storageName và cleanStores: tên kho IndexedDB bỏ số dài và ký t�
   assert.equal(core.storageName('zdb_1234567890123_messages'), 'zdb_#_messages')
   assert.equal(core.storageName('Tin nhắn của Tuấn <x>'), 'TinnhncaTunx')
   assert.equal(core.storageName('a'.repeat(100)).length, 60)
+  assert.equal(core.storageName('db_3fa9c1e2b7d84a60_v2'), 'db_#_v2', 'hash chữ và số cũng bị che')
+  assert.equal(core.storageName('cache.v12'), 'cache.v12')
   const dbs = core.cleanStores([
     { name: 'zdb_1234567890123', stores: [{ name: 'conversations', count: 42 }, { name: 'msg_99999999', count: 7 }, { name: 'x', count: -1 }] },
     { name: 'khác', stores: 'không phải mảng' },
