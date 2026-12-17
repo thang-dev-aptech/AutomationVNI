@@ -1121,6 +1121,7 @@ test('Chromium: đồng bộ ban đầu — tin Zalo Web tải trước khi ghé
     const { zalo, crm } = w
     zalo.groupNames = { 1001: 'Nhóm A', 1002: 'Nhóm B', 1003: 'Nhóm ẩn' } // 1003 là chat ẩn (zalo.hiddenIds)
     await w.launch()
+    await loggedIn(w) // tin tới trước khi biết UID đăng nhập không được hook giữ để phát lại
     // Kho IndexedDB giả của trang: công cụ đo chỉ được đếm dòng, không đọc nội dung.
     await w.run(w.zaloTab, "new Promise(r=>{const q=indexedDB.open('zdb_1234567890');q.onupgradeneeded=()=>{const s=q.result.createObjectStore('conversations');s.put({secret:'noi-dung-kho'},'a');s.put({secret:'noi-dung-kho'},'b')};q.onsuccess=()=>{q.result.close();r(1)}})")
     // Trước khi ghép: Zalo Web tự tải tin của ba nhóm (một nhóm ẩn) và một chat cá nhân.
@@ -1182,6 +1183,7 @@ test('Chromium: đồng bộ ban đầu — lần phát lại đầu sau khi gh�
     const { zalo, crm } = w
     zalo.groupNames = { 1001: 'Nhóm A', 1003: 'Nhóm ẩn' } // 1003 là chat ẩn (zalo.hiddenIds)
     await w.launch()
+    await loggedIn(w) // tin tới trước khi biết UID đăng nhập không được hook giữ để phát lại
     const now = Date.now()
     const g = (id, n) => ({ msgId: `${id}000000${n}`, uidFrom: 'member-1', idTo: String(id), dName: 'Thành viên', ts: String(now - 3600000 + n), msgType: 'webchat', content: `truoc-ghep-${id}-${n}` })
     await w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify([g(1001, 1), g(1001, 2), g(1003, 1)])}); 1`)
@@ -1447,5 +1449,75 @@ test('Chromium: đồng bộ ban đầu — hai tab cùng UID, ghép lại có p
     assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
     assert.equal((await w.store('dropped')) || 0, 0, 'có tin bị bỏ')
     assert.equal(await w.store('pairRestore'), null)
+  } finally { await w.close() }
+})
+
+test('Chromium: đồng bộ ban đầu — tab B mở trong lúc pair() còn chờ GET chats: không phát lại tin cho tab A trước khi pairRestore được quyết định; đủ 301 tin, chat ẩn vắng, dropped = 0', { timeout: 300000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.groupNames = { 1001: 'Nhóm A', 1003: 'Nhóm ẩn' }
+    await w.launch()
+    await loggedIn(w)
+    await w.run(w.zaloTab, 'window.openSocket()')
+    // Giữ mọi sự kiện tin phát lại tại cầu nối; chặn tab A báo lại danh sách ẩn (chỉ danh sách của B mới gỡ pairRestore).
+    await w.run(w.zaloTab, "window.__ev2 = []; window.__held = []; window.__holdReplay = true; window.__blockHidden = false; document.addEventListener('crm-zalo-event', e => { window.__ev2.push(e.detail); if (window.__blockHidden && e.detail.includes('\"kind\":\"hidden\"')) { e.stopImmediatePropagation(); return } if (window.__holdReplay && e.detail.includes('\"replayed\":true')) { window.__held.push(e.detail); e.stopImmediatePropagation() } }, true); 1")
+    await w.waitFor(async () => Object.values(JSON.parse(await w.allSession()).hiddenTabs || {}).includes('my-work-uid'), 'tab A chưa biết danh sách ẩn')
+    const now = Date.now()
+    const normal = []
+    for (let i = 1; i <= 301; i++) {
+      if (i % 2) { const m = syncMsg(1001, i, now); normal.push(m.msgId); await w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify([m])}); 1`) }
+      else {
+        const m = { msgId: `5000${i}`, uidFrom: `peer-${i}`, idTo: 'my-work-uid', dName: `Khách ${i}`, ts: String(now - 3600000 + i), msgType: 'webchat', content: `truoc-ghep-socket-${i}` }
+        normal.push(m.msgId); await zalo.pushSocket(501, { data: { msgs: [m] } })
+        await w.waitFor(async () => (await w.run(w.zaloTab, `window.__ev2.some(d => d.includes('"${m.msgId}"'))`)), `gói socket ${i} chưa tới hook`, 10000)
+      }
+      if (i === 150) await w.run(w.zaloTab, `window.pushGroupMsgs(${JSON.stringify([syncMsg(1003, 1, now)])}); 1`)
+    }
+    await sleep(1500)
+    let releaseHidden, releaseChats
+    zalo.holdHidden = new Promise(resolve => { releaseHidden = resolve })
+    crm.holdChats = new Promise(resolve => { releaseChats = resolve })
+    crm.channel('my-work-uid').chats = [{ threadId: '1001', isGroup: true, name: 'Nhóm A' }]
+    const verifier = randomBytes(32).toString('base64url')
+    const pairToken = crm.pairTokens.issue(createHash('sha256').update(verifier).digest('base64url'))
+    await w.run(w.zaloTab, 'window.__blockHidden = true; 1')
+    // pair() chạy ngầm: đã lưu mã thiết bị nhưng còn chờ GET chats.
+    await w.run(w.sw, `globalThis.__pairR = null; pair({ origin: ${JSON.stringify(`http://127.0.0.1:${crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} }).then(r => { globalThis.__pairR = r }); 1`)
+    await w.waitFor(async () => !!(await w.store('deviceToken')) && crm.log.some(r => r.path === 'chats' && r.method === 'GET'), 'pair() chưa tới bước GET chats')
+    // Tab B mở trong lúc chờ: page-start của nó gọi replayMessages() cho mọi tab.
+    await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, 'ensureTabs().then(() => tabs.size)')) === 2, 'phần nền chưa thấy tab B')
+    await sleep(3000)
+    assert.equal(await w.run(w.zaloTab, 'window.__held.length'), 0, 'đã phát lại tin cho tab A khi pair() chưa quyết định pairRestore')
+    assert.equal(await w.store('pairSettled'), false)
+    releaseChats()
+    await w.waitFor(async () => !!(await w.store('pairRestore')), 'pairRestore chưa được đặt: kịch bản không đúng')
+    assert.equal(await w.store('pairSettled'), true)
+    assert.equal(await w.run(w.zaloTab, 'window.__held.length'), 0, 'phát lại tin trước khi pairRestore được giải quyết')
+    await w.run(w.zaloTab, 'window.__holdReplay = false; 1')
+    await releaseHeld(w)
+    releaseHidden() // danh sách ẩn của tab B về
+    await w.run(w.zaloTab, 'window.__blockHidden = false; 1')
+    await w.waitFor(() => normal.every(id => crm.accepted.some(m => m.messageId === id)), () => `chưa lên CRM: ${normal.filter(id => !crm.accepted.some(m => m.messageId === id)).length}/301 tin`, 120000)
+    await sleep(2000)
+    const posted = crm.messages.flatMap(b => b.messages.map(m => m.messageId))
+    for (const id of normal) assert.equal(posted.filter(x => x === id).length, 1, `tin ${id} gửi ${posted.filter(x => x === id).length} lần`)
+    assert.ok(!crm.accepted.some(m => m.threadId === '1003'), 'tin chat ẩn lọt')
+    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.equal((await w.store('dropped')) || 0, 0, 'có tin bị bỏ')
+    assert.equal(await w.store('pairRestore'), null)
+  } finally { await w.close() }
+})
+
+test('Chromium: đồng bộ ban đầu — phần nền khởi động lại khi pairSettled = false thì đặt true (không có pair() nào đang chạy)', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    await w.pair()
+    assert.notEqual(await w.store('pairSettled'), false, 'ghép xong phải đã settle')
+    await w.setStore({ pairSettled: false })
+    await w.restartWorker()
+    await w.waitFor(async () => (await w.store('pairSettled')) === true, 'pairSettled vẫn false sau khi phần nền khởi động lại', 20000)
   } finally { await w.close() }
 })

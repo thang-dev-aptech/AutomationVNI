@@ -23,7 +23,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 const createCrm = () => {
   const crm = {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
-    down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
+    down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0, pairTokens: createPairTokens(), extId: '',
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
@@ -56,7 +56,7 @@ const createCrm = () => {
       if (!info || dev.revoked) return send(res, 401, null, 'UNAUTHORIZED')
       const ch = channelOf(info.uid)
       if (path === 'heartbeat') return send(res, 200, { active: true })
-      if (path === 'chats' && req.method === 'GET') return send(res, 200, ch.chats)
+      if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
       if (path === 'profile' && req.method === 'PUT') {
         crm.profiles.push({ uid: info.uid, body, raw, at: Date.now() })
         if (crm.profileStatus !== 200) return send(res, crm.profileStatus, null, `TEST_${crm.profileStatus}`)
