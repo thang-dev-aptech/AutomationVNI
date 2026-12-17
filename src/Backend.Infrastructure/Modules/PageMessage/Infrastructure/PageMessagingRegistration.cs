@@ -1,4 +1,5 @@
 using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.ZaloOa.Application;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
@@ -9,6 +10,7 @@ public static class PageMessagingRegistration
         this IServiceCollection services,
         Action<IHttpClientBuilder>? configureFacebookClient = null)
     {
+        services.TryAddScoped<IZaloOaManualReplyService, DisabledZaloOaManualReplyService>();
         services.AddPageMessagingStores();
         services.AddScoped(sp => new PageMessageService(
             sp.GetRequiredService<IPageConversationReadStore>(),

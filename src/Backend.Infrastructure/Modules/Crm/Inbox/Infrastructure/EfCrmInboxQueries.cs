@@ -4,7 +4,11 @@ using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Crm.Tags.Application;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
+using Backend.Modules.PageMessage.Infrastructure;
+using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
 using Backend.Shared.Repositories;
@@ -15,7 +19,8 @@ namespace Backend.Modules.Crm.Inbox.Infrastructure;
 internal sealed class EfCrmInboxQueries(
     AppDbContext db,
     CrmCustomerCareService customerCare,
-    IUserContext userContext) : ICrmInboxQueries
+    IUserContext userContext,
+    IZaloReplyStateReader? zaloReply = null) : ICrmInboxQueries
 {
     public async Task<(int Total, List<InboxKey> Keys)> ReadPageAsync(
         CrmInboxFilterRequest request, InboxFilter filter, CancellationToken ct)
@@ -36,8 +41,10 @@ internal sealed class EfCrmInboxQueries(
         if (keys is not null)
         {
             // Giao dịch đọc ngắn để COUNT và trang khóa của cùng một request nhìn cùng một snapshot.
+            // REPEATABLE READ: READ COMMITTED cho mỗi câu lệnh một snapshot riêng nên Total và trang có thể lệch nhau
+            // khi có người đánh dấu đã đọc giữa hai câu. Đã có transaction bên ngoài thì giữ nguyên.
             await using var readTx = db.Database.CurrentTransaction is null
-                ? await db.Database.BeginTransactionAsync(ct)
+                ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct)
                 : null;
 
             total = await keys.CountAsync(ct);
@@ -118,7 +125,8 @@ internal sealed class EfCrmInboxQueries(
                 channel.Platform,
                 (includeMessages ? unreadMessages.Count(x => x.SocialChannelId == channel.Id) : 0)
                 + (includeComments ? unreadComments.Count(x => x.SocialChannelId == channel.Id) : 0),
-                row.LastMessageAt)).ToListAsync(ct);
+                row.LastMessageAt,
+                channel.ChannelType == SocialChannelType.ZaloPersonal)).ToListAsync(ct);
     }
 
     /// <summary>
@@ -226,7 +234,8 @@ internal sealed class EfCrmInboxQueries(
         {
             Participant = new CrmInboxParticipantResponse
             {
-                DisplayName = conversation.ParticipantName,
+                DisplayName = conversation.ConversationKind == ZaloConversationKind.GmfGroup
+                    ? conversation.GroupName ?? conversation.ParticipantName : conversation.ParticipantName,
                 ExternalId = string.IsNullOrEmpty(externalId) ? null : externalId,
                 AvatarUrl = conversation.ParticipantAvatarUrl,
                 ChannelName = channel.PageName,
@@ -246,8 +255,26 @@ internal sealed class EfCrmInboxQueries(
             },
             Media = CrmInboxQueries.ExtractMedia(messages.Select(m => (m.AttachmentsJson, m.SentAt ?? m.CreatedAt)), max: 30)
         };
+        if (platform == SocialPlatform.Zalo)
+        {
+            panel.Stats.IsReplyWindowOpen = false;
+            if (zaloReply is not null)
+            {
+                var views = await zaloReply.ReadAsync([conversation], ct);
+                if (views.TryGetValue(conversation.Id, out var view))
+                {
+                    panel.ReplyPolicy = view.Policy;
+                    panel.Stats.IsReplyWindowOpen = view.IsReplyWindowOpen;
+                    panel.Stats.ReplyWindowClosesAt = view.ReplyWindowClosesAt;
+                }
+            }
+            if (channel.ChannelType == SocialChannelType.ZaloPersonal)
+                panel.ReplyPolicy = new Backend.Modules.PageMessage.Application.ReplyPolicyResponse
+                    { State = "Blocked", ReasonCode = "ZaloPersonalReplyInZalo" };
+        }
 
-        await AttachCustomerAsync(panel, platform, conversation.SocialChannelId, externalId, ct);
+        if (conversation.ConversationKind != ZaloConversationKind.GmfGroup)
+            await AttachCustomerAsync(panel, platform, conversation.SocialChannelId, externalId, ct);
         return panel;
     }
 
@@ -374,6 +401,14 @@ internal sealed class EfCrmInboxQueries(
             .CountAsync(x => !x.IsDeleted && x.CrmCustomerId == customer.Id, ct);
         var reminderCount = await db.CrmCustomerReminders.AsNoTracking()
             .CountAsync(x => !x.IsDeleted && x.CrmCustomerId == customer.Id, ct);
+        var phoneSuggestions = await db.CrmCustomerPhoneSuggestions.AsNoTracking()
+            .Where(x => !x.IsDeleted && !x.IsDismissed && x.CrmCustomerId == customer.Id)
+            .OrderBy(x => x.CreatedAt)
+            .Select(x => new CrmCustomerPhoneSuggestionResponse
+            {
+                Id = x.Id, PhoneE164 = x.PhoneE164, RawMatched = x.RawMatched,
+                SourceMessageId = x.SourceMessageId, SourceCommentId = x.SourceCommentId
+            }).ToListAsync(ct);
 
         panel.Linked = true;
         panel.Customer = new CrmInboxLinkedCustomerResponse
@@ -381,6 +416,7 @@ internal sealed class EfCrmInboxQueries(
             Id = customer.Id,
             DisplayName = customer.DisplayName,
             PhoneE164 = customer.PhoneE164,
+            PhoneSuggestions = phoneSuggestions,
             Email = null,
             TagIds = tagIds,
             NoteCount = noteCount,
@@ -434,6 +470,12 @@ internal sealed class EfCrmInboxQueries(
 
         if (request.SocialChannelId.HasValue)
             query = query.Where(x => x.SocialChannelId == request.SocialChannelId.Value);
+        if (request.ZaloKind == InboxZaloKinds.Personal)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType == SocialChannelType.ZaloPersonal));
+        else if (request.ZaloKind == InboxZaloKinds.Oa)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType != SocialChannelType.ZaloPersonal));
         if (request.Status.HasValue)
             query = query.Where(x => (int)x.InboxStatus == request.Status.Value);
         if (assignedFilter.HasValue)
@@ -446,8 +488,10 @@ internal sealed class EfCrmInboxQueries(
                 !m.IsDeleted
                 && m.PageConversationId == x.Id
                 && !m.IsFromPage
+                && (!db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal) || !m.IsRead)
                 && m.SentAt != null
-                && (x.LastReadAtUtc == null || m.SentAt > x.LastReadAtUtc)));
+                && (x.LastReadAtUtc == null || (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.Platform == SocialPlatform.Zalo)
+                    ? m.CreatedAt > x.LastReadAtUtc : m.SentAt > x.LastReadAtUtc))));
         }
         if (request.From.HasValue)
             query = query.Where(x => (x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.CreatedAt) >= request.From.Value);
@@ -470,6 +514,7 @@ internal sealed class EfCrmInboxQueries(
             var phoneE164 = CrmInboxQueries.TryGetKeywordPhone(keyword);
             query = query.Where(x =>
                 (x.ParticipantName != null && x.ParticipantName.Contains(keyword))
+                || (x.GroupName != null && x.GroupName.Contains(keyword))
                 || x.ParticipantExternalId.Contains(keyword)
                 || (x.Snippet != null && x.Snippet.Contains(keyword))
                 || (x.AssignedTo != null && x.AssignedTo.Contains(keyword))
@@ -485,7 +530,9 @@ internal sealed class EfCrmInboxQueries(
                         && i.ExternalId == x.ParticipantExternalId.Trim()
                         && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
                         && db.CrmCustomers.Any(c =>
-                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
+                            c.Id == i.CrmCustomerId && !c.IsDeleted
+                            && (c.PhoneE164 == phoneE164 || db.CrmCustomerPhoneSuggestions.Any(s =>
+                                !s.IsDeleted && !s.IsDismissed && s.CrmCustomerId == c.Id && s.PhoneE164 == phoneE164))))));
         }
 
         return query;
@@ -552,6 +599,12 @@ internal sealed class EfCrmInboxQueries(
 
         if (request.SocialChannelId.HasValue)
             query = query.Where(x => x.SocialChannelId == request.SocialChannelId.Value);
+        if (request.ZaloKind == InboxZaloKinds.Personal)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType == SocialChannelType.ZaloPersonal));
+        else if (request.ZaloKind == InboxZaloKinds.Oa)
+            query = query.Where(x => db.SocialChannels.Any(c => c.Id == x.SocialChannelId
+                && c.Platform == SocialPlatform.Zalo && c.ChannelType != SocialChannelType.ZaloPersonal));
         if (request.Status.HasValue)
             query = query.Where(x => (int)x.InboxStatus == request.Status.Value);
         if (assignedFilter.HasValue)
@@ -602,7 +655,9 @@ internal sealed class EfCrmInboxQueries(
                         && i.ExternalId == x.AuthorExternalId.Trim()
                         && db.SocialChannels.Any(ch => ch.Id == x.SocialChannelId && ch.Platform == i.Platform)
                         && db.CrmCustomers.Any(c =>
-                            c.Id == i.CrmCustomerId && !c.IsDeleted && c.PhoneE164 == phoneE164))));
+                            c.Id == i.CrmCustomerId && !c.IsDeleted
+                            && (c.PhoneE164 == phoneE164 || db.CrmCustomerPhoneSuggestions.Any(s =>
+                                !s.IsDeleted && !s.IsDismissed && s.CrmCustomerId == c.Id && s.PhoneE164 == phoneE164))))));
         }
 
         return query;
@@ -634,7 +689,7 @@ internal sealed class EfCrmInboxQueries(
             .ToList();
         var channelRows = await db.SocialChannels.AsNoTracking()
             .Where(x => channelIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.PageName, x.Platform })
+            .Select(x => new { x.Id, x.PageName, x.Platform, x.ExternalPageId, x.ChannelType })
             .ToListAsync(ct);
         var channels = channelRows.ToDictionary(x => x.Id, x => x.PageName);
         var platforms = channelRows.ToDictionary(x => x.Id, x => (SocialPlatform?)x.Platform);
@@ -660,8 +715,54 @@ internal sealed class EfCrmInboxQueries(
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();
 
-        return CrmInboxQueries.BuildListItems(
+        var items = CrmInboxQueries.BuildListItems(
             pageKeys, messages, comments, channels, platforms, allTags, messageUnread, commentUnread, pendingScheduled);
+        var channelInfo = channelRows.ToDictionary(x => x.Id,
+            x => (x.ChannelType, x.Platform, x.ExternalPageId, x.PageName));
+        await ZaloOaSnippetFormatter.ApplyAsync(db, items.Where(x => x.Kind == CrmInboxItemKind.Message && messages.ContainsKey(x.Id))
+            .Select(item =>
+            {
+                var conversation = messages[item.Id];
+                var channel = channelInfo.GetValueOrDefault(conversation.SocialChannelId);
+                return new ZaloOaSnippetFormatter.Item(conversation, channel.Platform, channel.ExternalPageId,
+                    channel.PageName, snippet => item.Snippet = snippet);
+            }), ct);
+        await ApplyZaloReplyStateAsync(items, messages, platforms, channelInfo, ct);
+        return items;
+    }
+
+    private async Task ApplyZaloReplyStateAsync(List<CrmInboxListItemResponse> items,
+        Dictionary<Guid, PageConversationModel> messages, Dictionary<Guid, SocialPlatform?> platforms,
+        Dictionary<Guid, (SocialChannelType ChannelType, SocialPlatform Platform, string ExternalPageId, string PageName)> channels,
+        CancellationToken ct)
+    {
+        var zalo = items.Where(x => x.Kind == CrmInboxItemKind.Message && x.Platform == SocialPlatform.Zalo
+            && messages.ContainsKey(x.Id)).ToList();
+        if (zalo.Count == 0) return;
+        var personal = zalo.Where(x => channels.GetValueOrDefault(messages[x.Id].SocialChannelId).ChannelType == SocialChannelType.ZaloPersonal).ToList();
+        foreach (var item in personal)
+        {
+            item.CanReply = false;
+            item.ReplyPolicy = new Backend.Modules.PageMessage.Application.ReplyPolicyResponse
+                { State = "Blocked", ReasonCode = "ZaloPersonalReplyInZalo" };
+            item.ReplyWindowClosesAt = null;
+        }
+        if (zaloReply is null) return;
+        var views = await zaloReply.ReadAsync(zalo.Select(x => messages[x.Id]).ToList(), ct);
+        foreach (var item in zalo)
+        {
+            if (!views.TryGetValue(item.Id, out var view)) continue;
+            item.ReplyPolicy = view.Policy;
+            item.CanReply = view.CanReply;
+            item.ReplyWindowClosesAt = view.ReplyWindowClosesAt;
+        }
+        foreach (var item in personal)
+        {
+            item.CanReply = false;
+            item.ReplyPolicy = new Backend.Modules.PageMessage.Application.ReplyPolicyResponse
+                { State = "Blocked", ReasonCode = "ZaloPersonalReplyInZalo" };
+            item.ReplyWindowClosesAt = null;
+        }
     }
 
     private async Task<Dictionary<Guid, int>> CountMessageUnreadAsync(
@@ -670,19 +771,26 @@ internal sealed class EfCrmInboxQueries(
     {
         if (conversations.Count == 0) return new Dictionary<Guid, int>();
         var ids = conversations.Keys.ToList();
-        var rows = await db.PageMessages.AsNoTracking()
-            .Where(m => ids.Contains(m.PageConversationId) && !m.IsDeleted && !m.IsFromPage && m.SentAt != null)
-            .Select(m => new { m.PageConversationId, SentAt = m.SentAt!.Value })
+        // Đếm trong SQL, một truy vấn cho cả trang. Luật chưa đọc mới: Zalo theo CreatedAt, nền tảng khác theo SentAt.
+        var counts = await db.PageConversations.AsNoTracking()
+            .Where(c => ids.Contains(c.Id))
+            .Select(c => new
+            {
+                c.Id,
+                Unread = db.PageMessages.Count(m =>
+                    m.PageConversationId == c.Id
+                    && !m.IsDeleted && !m.IsFromPage && m.SentAt != null
+                    && (!db.SocialChannels.Any(ch => ch.Id == c.SocialChannelId && ch.ChannelType == SocialChannelType.ZaloPersonal) || !m.IsRead)
+                    && (c.LastReadAtUtc == null
+                        || (db.SocialChannels.Any(ch => ch.Id == c.SocialChannelId && ch.Platform == SocialPlatform.Zalo)
+                            ? m.CreatedAt > c.LastReadAtUtc
+                            : m.SentAt > c.LastReadAtUtc)))
+            })
             .ToListAsync(ct);
 
         var result = ids.ToDictionary(id => id, _ => 0);
-        foreach (var row in rows)
-        {
-            if (!conversations.TryGetValue(row.PageConversationId, out var conv)) continue;
-            if (conv.LastReadAtUtc is null || row.SentAt > conv.LastReadAtUtc.Value)
-                result[row.PageConversationId]++;
-        }
-
+        foreach (var row in counts)
+            result[row.Id] = row.Unread;
         return result;
     }
 

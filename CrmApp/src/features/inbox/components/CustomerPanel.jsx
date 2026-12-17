@@ -7,6 +7,10 @@ import { PLATFORM_LABELS, platformKeyFromEnum } from './platformLogoData'
 import { opportunityApi } from '../../opportunities/api/opportunityApi'
 import './CustomerPanel.css'
 import Icon from '../../../shared/components/Icon'
+import Avatar from '../../../shared/components/Avatar'
+import { formatVnPhone } from '../../../shared/utils/phone'
+import { safeHttpUrl } from '../../../shared/utils/safeUrl'
+import { isZaloPersonal } from './zaloReply'
 
 const MESSAGE_KIND = 1
 
@@ -31,14 +35,6 @@ function getStatusLabel(status) {
   if (s === 3) return 'Đã trả lời'
   if (s === 4) return 'Bỏ qua'
   return `Trạng thái ${status}`
-}
-
-function getInitials(name) {
-  const str = String(name || '?').trim()
-  const parts = str.split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
 export function CustomerPanel({
@@ -89,6 +85,8 @@ export function CustomerPanel({
   }
   const panelKeyRef = useRef(panelKey)
   const onCustomerLoadedRef = useRef(onCustomerLoaded)
+  const currentReqRef = useRef(0)
+  const pendingCustomerLoadsRef = useRef(new Map())
   useLayoutEffect(() => {
     panelKeyRef.current = panelKey
     onCustomerLoadedRef.current = onCustomerLoaded
@@ -124,61 +122,70 @@ export function CustomerPanel({
     }
   }, [item?.id, item?.kind])
 
-  // Ref to track current request id to prevent race conditions on item switch
-  const currentReqRef = useRef(0)
-
-  const fetchCustomer = async () => {
-    if (!item?.id) return
+  const fetchCustomer = async (kind, id, { background = false } = {}) => {
+    const loadKey = `${kind}:${id}`
+    if (background && pendingCustomerLoadsRef.current.has(loadKey)) return
     const reqId = ++currentReqRef.current
-    setLoading(true)
-    setError(null)
-    setProfile(null)
-
+    pendingCustomerLoadsRef.current.set(loadKey, (pendingCustomerLoadsRef.current.get(loadKey) || 0) + 1)
+    if (!background) {
+      setLoading(true)
+      setError(null)
+      setProfile(null)
+    }
     try {
-      const data = await inboxApi.getCustomer(item.kind, item.id)
-      if (currentReqRef.current === reqId) {
-        setProfile(data)
-        setLoading(false)
-        onCustomerLoaded?.(data)
-      }
+      const data = await inboxApi.getCustomer(kind, id)
+      if (panelKeyRef.current !== loadKey || currentReqRef.current !== reqId) return
+      setProfile(data)
+      setError(null)
+      if (!background) setLoading(false)
+      onCustomerLoadedRef.current?.(data)
     } catch (err) {
-      if (currentReqRef.current === reqId) {
+      if (panelKeyRef.current !== loadKey || currentReqRef.current !== reqId) return
+      if (!background) {
         setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
         setLoading(false)
       }
+    } finally {
+      const remaining = (pendingCustomerLoadsRef.current.get(loadKey) || 1) - 1
+      if (remaining) pendingCustomerLoadsRef.current.set(loadKey, remaining)
+      else pendingCustomerLoadsRef.current.delete(loadKey)
     }
+  }
+
+  const retryCustomer = () => {
+    if (!item?.id) return
+    void fetchCustomer(item.kind, item.id)
   }
 
   useEffect(() => {
     if (!item?.id) return undefined
-    let active = true
-    const reqId = ++currentReqRef.current
     const kind = item.kind
     const id = item.id
-
-    async function run() {
-      setLoading(true)
-      setError(null)
-      try {
-        const data = await inboxApi.getCustomer(kind, id)
-        if (!active || currentReqRef.current !== reqId) return
-        setProfile(data)
-        setLoading(false)
-        onCustomerLoadedRef.current?.(data)
-      } catch (err) {
-        if (!active || currentReqRef.current !== reqId) return
-        setError(err?.response?.data?.message || err?.message || 'Không thể tải hồ sơ khách')
-        setLoading(false)
-      }
+    const requestRef = currentReqRef
+    async function loadInitial() {
+      await fetchCustomer(kind, id)
     }
-
-    async function start() {
-      await run()
+    void loadInitial()
+    return () => {
+      requestRef.current++
     }
-    void start()
+  }, [item?.id, item?.kind])
 
+  useEffect(() => {
+    if (!item?.id) return undefined
+    let active = true
+    const kind = item.kind
+    const id = item.id
+    const refresh = async () => {
+      if (!active || document.visibilityState === 'hidden') return
+      await fetchCustomer(kind, id, { background: true })
+    }
+    const timer = setInterval(refresh, 20000)
+    window.addEventListener('focus', refresh)
     return () => {
       active = false
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
     }
   }, [item?.id, item?.kind])
 
@@ -217,7 +224,14 @@ export function CustomerPanel({
   const customer = profile?.customer
   const participant = profile?.participant || {}
   const stats = profile?.stats || {}
-  const mediaList = profile?.media || []
+  const isZalo = item?.platform === 6 || participant.platform === 6 || profile?.replyPolicy != null
+  const policy = profile?.replyPolicy
+  const zaloPersonal = isZaloPersonal(item, profile)
+  const zaloBlocked = !policy || !['Allowed', 'CheckOnSend', 'DeliveryUncertain'].includes(policy.state)
+  const zaloGroup = !zaloBlocked && (policy.state === 'CheckOnSend' || !stats.replyWindowClosesAt)
+  const zaloWindowLabel = zaloBlocked ? (policy?.reasonCode === 'ReplyWindowClosed' ? 'Hết hạn' : 'Chưa gửi được') : zaloGroup ? 'Không giới hạn' : 'Còn hạn'
+  // Chỉ ảnh có URL http/https tuyệt đối mới được đưa vào src.
+  const mediaList = (profile?.media || []).filter((m) => safeHttpUrl(m?.url))
   const activitiesList = profile?.activities || []
 
   const displayName = linked
@@ -225,7 +239,7 @@ export function CustomerPanel({
     : participant?.displayName || 'Khách hàng'
 
   const avatarUrl = participant?.avatarUrl
-  const phone = linked ? (customer?.phoneE164 || '—') : '—'
+  const phone = linked ? (customer?.phoneE164 ? formatVnPhone(customer.phoneE164) : '—') : '—'
   const email = linked ? (customer?.email || '—') : '—'
 
   // Match tag objects from tagIds
@@ -293,7 +307,7 @@ export function CustomerPanel({
               type="button"
               className="crm-customer-retry-btn"
               data-testid="btn-retry-customer"
-              onClick={fetchCustomer}
+              onClick={retryCustomer}
             >
               Thử lại
             </button>
@@ -325,17 +339,7 @@ export function CustomerPanel({
               {expandedSections.info && (
                 <div className="crm-customer-section-body">
                   <div className="crm-customer-profile-hero" data-testid="customer-panel-hero">
-                    <div className="crm-customer-avatar">
-                      {avatarUrl ? (
-                        <img
-                          src={avatarUrl}
-                          alt={displayName}
-                          className="crm-customer-avatar"
-                        />
-                      ) : (
-                        <span>{getInitials(displayName)}</span>
-                      )}
-                    </div>
+                    <Avatar url={avatarUrl} name={displayName} size={48} className="crm-customer-avatar" />
                     <div className="crm-customer-hero-meta">
                       <h5 className="crm-customer-name" data-testid="customer-display-name">
                         {displayName}
@@ -378,6 +382,14 @@ export function CustomerPanel({
                         {phone}
                       </span>
                     </div>
+                    {(customer?.phoneSuggestions || []).length > 0 && (
+                      <div className="crm-customer-kv-row" data-testid="customer-other-phones">
+                        <span className="crm-customer-kv-label">Số khác</span>
+                        <span className="crm-customer-kv-value">
+                          {customer.phoneSuggestions.map((number) => formatVnPhone(number.phoneE164)).join(', ')}
+                        </span>
+                      </div>
+                    )}
                     <div className="crm-customer-kv-row">
                       <span className="crm-customer-kv-label">Email</span>
                       <span className="crm-customer-kv-value" data-testid="customer-email">
@@ -537,18 +549,18 @@ export function CustomerPanel({
                   </div>
 
                   {/* Cửa sổ 24h đối với tin nhắn */}
-                  {(item?.kind === 1 || String(item?.kind).toLowerCase() === 'message') && (
+                  {!zaloPersonal && (item?.kind === 1 || String(item?.kind).toLowerCase() === 'message') && (
                     <div className="crm-customer-window-block" data-testid="reply-window-block">
                       <div className="crm-customer-window-row">
-                        <span style={{ fontWeight: 600, fontSize: '12px' }}>Cửa sổ 24h:</span>
+                        <span style={{ fontWeight: 600, fontSize: '12px' }}>{isZalo ? 'Hạn trả lời:' : 'Cửa sổ 24h:'}</span>
                         <span
-                          className={`crm-customer-window-badge ${stats.isReplyWindowOpen ? 'crm-customer-window-badge--open' : 'crm-customer-window-badge--closed'}`}
+                          className={`crm-customer-window-badge ${(isZalo ? !zaloBlocked : stats.isReplyWindowOpen) ? 'crm-customer-window-badge--open' : 'crm-customer-window-badge--closed'}`}
                           data-testid="badge-reply-window"
                         >
-                          {stats.isReplyWindowOpen ? 'Còn hạn 24h' : 'Hết hạn'}
+                          {isZalo ? zaloWindowLabel : stats.isReplyWindowOpen ? 'Còn hạn 24h' : 'Hết hạn'}
                         </span>
                       </div>
-                      {stats.replyWindowClosesAt && (
+                      {stats.replyWindowClosesAt && (!isZalo || (!zaloBlocked && !zaloGroup)) && (
                         <div className="crm-customer-window-time">
                           Hạn chót: {formatVietnamDateTime(stats.replyWindowClosesAt)}
                         </div>
@@ -669,7 +681,7 @@ export function CustomerPanel({
       </div>
 
       {/* Lightbox Modal */}
-      {lightboxUrl && (
+      {safeHttpUrl(lightboxUrl) && (
         <div
           className="crm-customer-lightbox-backdrop"
           onClick={() => setLightboxUrl(null)}
@@ -681,7 +693,7 @@ export function CustomerPanel({
             className="crm-customer-lightbox-content"
             onClick={(e) => e.stopPropagation()}
           >
-            <img src={lightboxUrl} alt="Xem ảnh phóng to" />
+            <img src={safeHttpUrl(lightboxUrl)} alt="Xem ảnh phóng to" />
             <button
               type="button"
               className="crm-customer-lightbox-close"

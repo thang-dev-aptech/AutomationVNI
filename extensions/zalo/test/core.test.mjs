@@ -1,0 +1,701 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
+
+const require = createRequire(import.meta.url)
+const core = require('../core.js')
+
+test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong danh sách, CSP không nạp mã từ xa', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'))
+  const origins = JSON.parse(readFileSync(new URL('../crm-origins.json', import.meta.url), 'utf8')).map(item => item.origin)
+  assert.equal(manifest.manifest_version, 3)
+  assert.deepEqual(manifest.permissions, ['storage', 'alarms'])
+  assert.deepEqual(manifest.host_permissions, ['https://chat.zalo.me/*', ...origins.map(origin => `${origin}/*`)])
+  assert.equal(manifest.optional_host_permissions, undefined)
+  assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
+  assert.equal(manifest.action.default_popup, 'popup.html')
+  assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
+})
+
+test('normalizes messages, long ids, self senders, attachments and recall origin id', () => {
+  const uid = '1234567890123456789012345678901234567890'
+  const msg = core.normalizeMessage({
+    msgId: '98765432101234567890', uidFrom: '0', idTo: uid, dName: 'Tôi', ts: '1765424000000',
+    msgType: 'chat.photo', content: { href: 'https://cdn.example/p.png', thumb: 'javascript:bad', title: 'ảnh' },
+  }, false, uid)
+  assert.equal(msg.messageId, '98765432101234567890')
+  assert.equal(msg.threadId, uid)
+  assert.equal(msg.isSelf, true)
+  assert.equal(msg.senderName, '')
+  assert.equal(msg.attachments[0].url, 'https://cdn.example/p.png')
+  assert.equal(msg.attachments[0].thumbnailUrl, null)
+
+  const recall = core.normalizeMessage({ msgId: 'event', uidFrom: 'peer', idTo: 'mine', dName: 'Tôi', ts: 1765424000000, content: { deleteMsg: true, globalMsgId: 'original' } }, false, 'mine')
+  assert.equal(recall.type, 'recall')
+  assert.equal(recall.messageId, 'original')
+  assert.equal(recall.text, '')
+  assert.equal(core.normalizeMessage({ msgId: 'event', content: { deleteMsg: true } }, false, 'mine'), null)
+  assert.equal(core.normalizeMessage({ msgId: 'm'.repeat(501), uidFrom: 'peer', dName: 'peer', ts: 1 }, false, 'mine'), null)
+})
+
+test('filters before enqueue and builds only bounded batches', () => {
+  const selected = new Set(['direct:peer'])
+  const hidden = new Set(['secret'])
+  const rows = [
+    { threadId: 'peer', isGroup: false, messageId: '1', text: 'ok' },
+    { threadId: 'other', isGroup: false, messageId: '2', text: 'no' },
+    { threadId: 'secret', isGroup: false, messageId: '3', text: 'hidden' },
+  ]
+  assert.deepEqual(core.filterSelected(rows, selected, hidden).map(x => x.messageId), ['1'])
+  const many = Array.from({ length: 65 }, (_, i) => ({ messageId: String(i), sentAt: i, text: 'x'.repeat(4000) }))
+  const batches = core.makeBatches(many, 50, 400 * 1024)
+  assert.ok(batches.every(b => b.length <= 50 && core.utf8Size(b) < 400 * 1024))
+  assert.equal(batches.flat().length, many.length)
+})
+
+test('duplicate passive event wakes drain for an existing durable queue row', () => {
+  assert.equal(core.shouldDrainQueue(0, 1), true, 'duplicate candidate still wakes a pending queue row')
+  assert.equal(core.shouldDrainQueue(1, 1), true, 'newly queued event wakes the drain')
+  assert.equal(core.shouldDrainQueue(0, 0), false, 'irrelevant event does not wake the drain')
+  assert.equal(core.shouldRetryQueue(1, true), true, 'queued row gets a durable wake-up while readiness is temporarily closed')
+  assert.equal(core.shouldRetryQueue(0, true), false, 'empty queue needs no retry alarm')
+  assert.equal(core.shouldRetryQueue(1, false), false, 'disconnected queue waits for the next pair event')
+  assert.equal(core.handoffRetryDelay(4000), 30000, 'handoff retry has a 30 second minimum')
+  assert.equal(core.handoffRetryDelay(90000), 90000, 'handoff retry honors server retryAfterMs')
+  assert.equal(core.handoffRetryDelay(900000, 120000), 300000, 'handoff retry is capped at five minutes')
+})
+
+test('hidden-list readiness ignores known tabs for other accounts but waits for unknown or unacknowledged tabs', () => {
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }], { 1: 'my-work-uid' }, 'my-work-uid'), true)
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }, { id: 2, uid: 'another-account' }], { 1: 'my-work-uid' }, 'my-work-uid'), true)
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }, { id: 2, uid: '' }], { 1: 'my-work-uid', 2: '' }, 'my-work-uid'), false)
+  assert.equal(core.hiddenTabsKnown([{ id: 1, uid: 'my-work-uid' }, { id: 2, uid: 'my-work-uid' }], { 1: 'my-work-uid', 2: '' }, 'my-work-uid'), false)
+  assert.equal(core.hiddenTabsKnown([{ id: 2, uid: 'another-account' }], {}, 'my-work-uid'), false)
+})
+
+test('closed-tab events invalidate in-flight tab probes', () => {
+  assert.equal(core.tabEventIsCurrent(4, 4, true), true)
+  assert.equal(core.tabEventIsCurrent(4, 5, false), false, 'a close event makes an earlier probe stale')
+  assert.equal(core.tabEventIsCurrent(4, 5, true), false, 'a newer document event supersedes the earlier probe')
+  assert.equal(core.tabEventIsCurrent(4, 4, false), false, 'a probe cannot keep a tab that is no longer open')
+})
+
+test('classifies retry statuses, split statuses, credentials and backoff', () => {
+  for (const status of [0, 404, 408, 429, 500, 503]) assert.equal(core.classifyHttp(status), 'retry')
+  for (const status of [400, 413]) assert.equal(core.classifyHttp(status), 'split')
+  assert.equal(core.classifyHttp(401), 'reauth')
+  assert.equal(core.classifyHttp(403), 'wrong-account')
+  assert.equal(core.classifyHttp(200), 'success')
+  assert.equal(core.retryDelay(3, 1000), 8000)
+  assert.equal(core.retryDelay(8, 600000), 300000)
+  assert.equal(core.retryDelay(2, 12000), 12000)
+})
+
+test('decodes packet frames and safely ignores malformed frames', () => {
+  const frame = Buffer.from([1, 0x09, 0x02, 0, ...Buffer.from('{"data":{"msgs":[]}}')])
+  assert.equal(core.readFrame(frame).cmd, 521)
+  assert.equal(core.readFrame(new Uint8Array([0, 1, 2])), null)
+  assert.deepEqual(core.eventsFromSocket(521, { data: { groupMsgs: [] } }), [])
+  assert.equal(core.parseBig('{"id":98765432101234567890}').id, '98765432101234567890')
+})
+
+test('nhận ra tài khoản, nhóm và chat ẩn theo đúng cấu trúc của Zalo, không chép trường bí mật', () => {
+  const login = core.readShape({ error_code: 0, data: { data: { uid: 'me', zpw_enk: 'KHOÁ' } } })
+  assert.equal(login.loginUid, 'me')
+  // Có trường số thì chỉ giữ trạng thái, không bao giờ giữ chữ số; chuỗi lạ là chưa xác minh.
+  assert.deepEqual(core.readShape({ data: { profile: { userId: 'me', displayName: 'Tôi', phoneNumber: 'SỐ' } } }).profile, { uid: 'me', name: 'Tôi', phone: 'unverified' })
+  assert.deepEqual(core.readShape({ data: { profile: { userId: 'me', displayName: 'Tôi' } } }).profile, { uid: 'me', name: 'Tôi' })
+  const friends = core.readShape({ data: { uid: 'friend', profiles: { friend: { userId: 'friend', displayName: 'Bạn' } } } })
+  assert.equal(friends.loginUid ?? friends.profile, undefined)
+  const hidden = core.readShape({ data: { pin: 'PIN', threads: [{ is_group: 0, thread_id: 'a' }, { is_group: 1, thread_id: 'b' }] } })
+  assert.deepEqual(hidden.hidden, ['a', 'b'])
+  assert.doesNotMatch(JSON.stringify([login, hidden]), /KHOÁ|PIN/)
+  assert.deepEqual(core.readShape({ data: { gridInfoMap: { g: { name: ' Lớp ' }, x: {} } } }).groups, [{ id: 'g', name: 'Lớp' }])
+})
+
+test('mã số đã mất độ chính xác thì bỏ, không gửi mã sai', () => {
+  const base = { uidFrom: 'peer', idTo: 'me', dName: 'A', ts: '1', msgType: 'webchat', content: 'x' }
+  assert.equal(core.normalizeMessage({ ...base, msgId: 98765432101234567890 }), null)
+  assert.equal(core.normalizeMessage({ ...base, msgId: 123 }).messageId, '123')
+  assert.equal(core.normalizeMessage({ ...base, msgId: '1', content: { deleteMsg: 1, globalMsgId: 98765432101234567890 } }), null)
+})
+
+test('bản ghi đi vào hàng đợi chỉ còn đúng các trường của hợp đồng', () => {
+  const good = { type: 'message', messageId: 'm', threadId: 't', isGroup: false, senderId: 's', senderName: 'Lan', isSelf: false, sentAt: 5, text: 'x', contentKind: 'webchat', attachments: [{ kind: 'link', url: 'https://a.test/', thumbnailUrl: null, title: 'T' }], quotedMessageId: null }
+  const extra = { ...good, zpw_enk: 'SECRET', __proto__: { y: 1 }, attachments: [{ ...good.attachments[0], cookie: 'SECRET' }, { kind: 'link', url: 'javascript:alert(1)', title: '' }, null] }
+  const picked = core.pickMessage(extra)
+  assert.deepEqual(Object.keys(picked).sort(), Object.keys(good).sort())
+  assert.equal(JSON.stringify(picked).includes('SECRET'), false)
+  assert.deepEqual(picked.attachments[0], good.attachments[0])
+  assert.equal(picked.attachments[1].url, null)
+  for (const bad of [null, 'x', { ...good, messageId: { a: 1 } }, { ...good, type: 'other' }, { ...good, threadId: '' }]) assert.equal(core.pickMessage(bad), null)
+})
+
+test('includeChats: lấy mọi chat có tin, tên tạm là mã chat, quá giới hạn thì bỏ chat có tin cũ nhất', () => {
+  const U = 'Nhóm chưa rõ tên'
+  const directory = [{ threadId: 'p1', isGroup: false, name: 'Khách A' }, { threadId: 'g1', isGroup: true, name: `${U} (có B)` }]
+  const first = core.includeChats([], directory, [
+    { threadId: 'p1', isGroup: false, sentAt: 30 }, { threadId: 'g1', isGroup: true, sentAt: 10 }, { threadId: 'p2', isGroup: false, sentAt: 20 }, { threadId: 'p1', isGroup: false, sentAt: 5 },
+  ], 3, U)
+  assert.equal(first.changed, true)
+  assert.deepEqual(first.chats, [
+    { threadId: 'g1', isGroup: true, name: 'g1', lastAt: 10 }, // tên tạm của nhóm không gửi lên CRM
+    { threadId: 'p2', isGroup: false, name: 'p2', lastAt: 20 },
+    { threadId: 'p1', isGroup: false, name: 'Khách A', lastAt: 30 }, // tin lịch sử tới sau không làm lùi giờ
+  ])
+  // Chỉ đổi thứ tự: không cần báo CRM.
+  const again = core.includeChats(first.chats, directory, [{ threadId: 'g1', isGroup: true, sentAt: 40 }], 3, U)
+  assert.equal(again.changed, false)
+  assert.deepEqual(again.chats.map(c => c.threadId), ['p2', 'p1', 'g1'])
+  // Có tên thật thì thay tên tạm.
+  const named = core.includeChats(again.chats, [{ threadId: 'p2', isGroup: false, name: 'Khách B' }], [{ threadId: 'p2', isGroup: false, sentAt: 50 }], 3, U)
+  assert.equal(named.changed, true)
+  assert.equal(named.chats.at(-1).name, 'Khách B')
+  // Nhóm và chat cá nhân cùng mã là hai chat khác nhau; quá 3 chat thì bỏ chat có tin cũ nhất (p1, lúc 30).
+  const full = core.includeChats(named.chats, [], [{ threadId: 'p2', isGroup: true, sentAt: 60 }], 3, U)
+  assert.equal(full.changed, true)
+  assert.deepEqual(full.chats.map(c => `${c.isGroup ? 'g' : 'p'}:${c.threadId}`), ['g:g1', 'p:p2', 'g:p2'])
+  // Tin lịch sử của chat mới (cũ hơn mọi chat) không đẩy chat đang có tin ra ngoài.
+  const old = core.includeChats(full.chats, [], [{ threadId: 'p9', isGroup: false, sentAt: 1 }], 3, U)
+  assert.equal(old.changed, false)
+  assert.deepEqual(old.chats.map(c => c.threadId), ['g1', 'p2', 'p2'])
+})
+
+test('giới hạn tốc độ gọi Zalo', () => {
+  const T = Date.UTC(2026, 11, 12, 1, 0)
+  assert.deepEqual(core.PACE, { MIN_GAP_MS: 30000, JITTER_MS: 30000, HOUR_CAP: 60, DAY_CAP: 200 })
+  assert.equal(core.nextCallAt({ calls: [] }, T, 0), T)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0), T + 30000)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0.5), T + 45000)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0.5, { ...core.PACE, MIN_GAP_MS: 300, JITTER_MS: 300 }), T + 450)
+  // Mô phỏng 100 lần gọi liên tiếp.
+  let log = { calls: [] }; let t = T; const times = []
+  for (let i = 0; i < 100; i++) { t = core.nextCallAt(log, t, Math.random()); log = core.recordCall(log, t); times.push(t) }
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 30000)
+  for (let i = 0; i < times.length; i++) assert.ok(times.filter(x => x >= times[i] && x < times[i] + 3600000).length <= 60)
+  const perDay = {}; for (const x of times) perDay[core.vnDay(x)] = (perDay[core.vnDay(x)] || 0) + 1
+  assert.ok(Object.values(perDay).every(n => n <= 200))
+  // Đủ 60 lời gọi trong một giờ: chờ tới khi lời gọi thứ 60 từ cuối ra khỏi cửa sổ.
+  const hour = { calls: Array.from({ length: 60 }, (_, i) => T + i * 1000) }
+  assert.equal(core.nextCallAt(hour, T + 61000, 0), T + 3600000)
+  // Đủ 200 lời gọi trong ngày VN: chờ tới 0:00 giờ VN hôm sau.
+  const base = Date.UTC(2026, 11, 12, 3, 0)
+  const day = { calls: Array.from({ length: 200 }, (_, i) => base + i * 60000) }
+  assert.equal(core.nextCallAt(day, Date.UTC(2026, 11, 12, 15, 0), 0), Date.UTC(2026, 11, 12, 17, 0))
+  assert.equal(core.vnDay(Date.UTC(2026, 11, 12, 17, 0)), '2026-12-13')
+  assert.equal(core.vnDay(Date.UTC(2026, 11, 12, 16, 59)), '2026-12-12')
+  // recordCall bỏ mốc cũ hơn 48 giờ.
+  const rec = core.recordCall({ calls: [T - 49 * 3600000, T - 47 * 3600000] }, T)
+  assert.deepEqual(rec.calls, [T - 47 * 3600000, T])
+})
+
+test('chỉ nhận mã lỗi hợp lệ từ trang', () => {
+  assert.equal(core.errorCodeOf({ error_code: 0, data: 'x' }, { error_code: -69 }), -69)
+  assert.equal(core.errorCodeOf({}, { error_code: 0, data: { error_code: 12 } }), 12)
+  assert.equal(core.errorCodeOf({}, { data: { msgs: [] } }), 0)
+  for (const bad of ['-69', 1.5, NaN, Infinity, null, {}, 2 ** 60]) assert.equal(core.errorCodeOf({ error_code: bad }), 0)
+})
+
+// ── Hỏi tên nhóm (getmg-v2) ────────────────────────────────────────────────
+const { createCipheriv, createDecipheriv } = await import('node:crypto')
+const nameKey = Buffer.from('0123456789abcdef0123456789abcdef')
+const nameKeyText = nameKey.toString('base64')
+
+test('AES-CBC mã hoá và giải mã khớp zca-js (khoá base64, IV 0, PKCS7)', async () => {
+  const text = JSON.stringify({ gridVerMap: JSON.stringify({ 123: 0 }) })
+  const cipher = createCipheriv('aes-256-cbc', nameKey, Buffer.alloc(16))
+  const expected = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]).toString('base64')
+  assert.equal(await core.aesEncode(nameKeyText, text), expected)
+  assert.equal(await core.aesDecode(nameKeyText, expected), text)
+  assert.equal(await core.aesDecode(nameKeyText, encodeURIComponent(expected)), text, 'phản hồi có thể bị mã hoá %')
+  const decipher = createDecipheriv('aes-256-cbc', nameKey, Buffer.alloc(16))
+  assert.equal(Buffer.concat([decipher.update(await core.aesEncode(nameKeyText, 'tiếng Việt'), 'base64'), decipher.final()]).toString('utf8'), 'tiếng Việt')
+  await assert.rejects(core.aesEncode('SESSION-KEY-NOT-BASE64', 'x'))
+  await assert.rejects(core.aesEncode(Buffer.alloc(10).toString('base64'), 'x'), 'độ dài khoá lạ')
+  assert.equal(core.keyBytes('SESSION-KEY-NOT-BASE64'), null)
+})
+
+test('nội dung hỏi tên nhóm: đúng dạng form, chỉ mã hợp lệ, tối đa 20', async () => {
+  const body = await core.groupNamesBody(nameKeyText, ['111', 'abc'])
+  const params = new URLSearchParams(body)
+  assert.deepEqual([...params.keys()], ['params'])
+  const plain = JSON.parse(await core.aesDecode(nameKeyText, params.get('params')))
+  assert.deepEqual(Object.keys(plain), ['gridVerMap'])
+  assert.deepEqual(JSON.parse(plain.gridVerMap), { 111: 0, abc: 0 })
+  for (const bad of [[], ['a-b'], ['a'.repeat(201)], [1], Array.from({ length: 21 }, (_, i) => `g${i}`), 'abc']) await assert.rejects(core.groupNamesBody(nameKeyText, bad))
+})
+
+test('đọc phản hồi getmg-v2: giải mã, mã lỗi, dữ liệu sai', async () => {
+  const seal = object => ({ error_code: 0, data: encodeURIComponent(createCipher(JSON.stringify(object))) })
+  const createCipher = text => { const c = createCipheriv('aes-256-cbc', nameKey, Buffer.alloc(16)); return Buffer.concat([c.update(text, 'utf8'), c.final()]).toString('base64') }
+  const ok = await core.readGroupNames(nameKeyText, seal({ error_code: 0, data: { gridInfoMap: { g1: { name: 'Nhóm Một' }, other: { name: 'Lạ' } } } }))
+  assert.deepEqual(core.namesFor(ok.payload, ['g1']), { data: { gridInfoMap: { g1: { name: 'Nhóm Một' } } } })
+  assert.deepEqual(core.readShape(core.namesFor(ok.payload, ['g1'])).groups, [{ id: 'g1', name: 'Nhóm Một' }])
+  assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: -1, data: null }), { errorCode: -1 })
+  assert.deepEqual(await core.readGroupNames(nameKeyText, seal({ error_code: -69, data: null })), { errorCode: -69 }, 'mã lỗi getmg-v2 sau giải mã được giữ nguyên để chốt dừng CRM')
+  assert.deepEqual(await core.readGroupNames(nameKeyText, seal({ error_code: 114, data: null })), { errorCode: 114 })
+  assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: 0, data: { a: 1 } }), { bad: true })
+  await assert.rejects(core.readGroupNames(nameKeyText, { error_code: 0, data: 'AAAA' }))
+  assert.deepEqual(core.namesFor({ data: { data: { gridInfoMap: { g1: { name: 'Hai lớp' } } } } }, ['g1']).data.gridInfoMap, { g1: { name: 'Hai lớp' } })
+})
+
+test('địa chỉ dịch vụ nhóm và phiên bản gọi: chỉ zalo.me qua https, không đoán', () => {
+  assert.equal(core.groupBase({ group: ['https://group-wpa.chat.zalo.me/x/y'] }), 'https://group-wpa.chat.zalo.me')
+  assert.equal(core.groupBase({ group: ['https://zalo.me'] }), 'https://zalo.me')
+  for (const bad of ['http://group.chat.zalo.me', 'https://evilzalo.me', 'https://zalo.me.evil.com', 'https://user:pw@a.zalo.me', 'không phải địa chỉ', undefined]) assert.equal(core.groupBase({ group: [bad] }), '')
+  assert.equal(core.groupBase(null), '')
+  const urls = ['https://a.zalo.me/x?zpw_ver=600&zpw_type=30', 'https://a.zalo.me/y?zpw_ver=645&zpw_type=30', 'https://evil.com/z?zpw_ver=1&zpw_type=2', 'https://a.zalo.me/only?zpw_ver=9']
+  assert.deepEqual(core.pickVersion(urls), { ver: '645', type: '30' }, 'lấy địa chỉ gần nhất có đủ cả hai và đúng máy chủ Zalo')
+  assert.equal(core.pickVersion(['https://a.zalo.me/x?zpw_ver=abc&zpw_type=30', 'https://evil.com/?zpw_ver=1&zpw_type=2']), null)
+  assert.equal(core.pickVersion([]), null)
+})
+
+test('chọn nhóm cần hỏi tên: chưa tên, không ẩn, chưa hỏi trong 24 giờ, tối đa 20', () => {
+  const now = Date.UTC(2026, 11, 14)
+  const unnamed = 'Nhóm chưa rõ tên'
+  const directory = [
+    { threadId: 'gNamed', isGroup: true, name: 'Có tên' }, { threadId: 'gTemp', isGroup: true, name: `${unnamed} (có An)` }, { threadId: 'gSame', isGroup: true, name: 'gSame' },
+    { threadId: 'gHidden', isGroup: true, name: unnamed }, { threadId: 'gAsked', isGroup: true, name: unnamed }, { threadId: 'gOld', isGroup: true, name: unnamed },
+    { threadId: 'direct1', isGroup: false, name: 'direct1' }, { threadId: 'g-bad', isGroup: true, name: unnamed },
+  ]
+  const selected = [{ threadId: 'gNamed', isGroup: true, name: 'gNamed', lastAt: 5 }, { threadId: 'gSel', isGroup: true, name: '', lastAt: 9 }]
+  const asked = { gAsked: now - 3600000, gOld: now - 25 * 3600000 }
+  const ids = core.pickNameIds(directory, selected, new Set(['gHidden']), asked, now)
+  assert.deepEqual([...ids].sort(), ['gOld', 'gSame', 'gSel', 'gTemp'], 'gNamed có tên thật ở danh bạ nên bỏ, gAsked vừa hỏi, gHidden ẩn, gOld hỏi quá 24 giờ thì hỏi lại')
+  assert.equal(ids[0], 'gSel', 'chat mới có tin nhất trước')
+  const many = Array.from({ length: 30 }, (_, i) => ({ threadId: `g${i}`, isGroup: true, name: unnamed }))
+  assert.equal(core.pickNameIds(many, [], new Set(), {}, now).length, 20)
+  assert.equal(core.pickNameIds(many, [], new Set(), {}, now, unnamed, Infinity).length, 30)
+  const pruned = core.pruneAsked({ a: now - 25 * 3600000, b: now - 1000, c: now - 2000, d: now - 3000 }, now, 2)
+  assert.deepEqual(Object.keys(pruned).sort(), ['b', 'c'])
+})
+
+test('lý do hỏi tên nhóm chỉ là hằng số hoặc loi-zalo-<số>', () => {
+  for (const ok of ['da-gui', 'khong-co-khoa', 'loi-zalo--1', 'loi-zalo-114', 'san-sang']) assert.equal(core.nameReason(ok), ok)
+  for (const bad of ['loi-zalo-abc', 'tên nhóm Bí Mật', '', undefined, 'loi-zalo-1234567890123']) assert.equal(core.nameReason(bad), 'khac')
+})
+
+test('hỏi tên nhóm và lịch sử dùng chung nhật ký gọi', () => {
+  const now = 1_000_000_000_000
+  const log = core.recordCall({ calls: [] }, now)
+  assert.ok(core.nextCallAt(log, now + 1000, 0) >= now + core.PACE.MIN_GAP_MS, 'lần gọi tên nhóm ngay sau một lần gọi trước phải chờ đủ khoảng cách')
+  const both = core.recordCall(log, now + core.PACE.MIN_GAP_MS)
+  assert.deepEqual(both.calls, [now, now + core.PACE.MIN_GAP_MS])
+  const hour = { calls: Array.from({ length: core.PACE.HOUR_CAP }, (_, i) => now + i * 31000) }
+  assert.ok(core.nextCallAt(hour, now + 59 * 31000, 0) >= now + 3600000, 'đủ 60 lần trong một giờ (cả hai loại gọi) thì phải chờ')
+})
+
+// ── Lịch sử theo nhóm (đợt 2) ──────────────────────────────────────────────
+const NOW = Date.UTC(2026, 11, 14, 8)
+const rec = (id, group = '123', extra = {}) => ({ msgId: String(id), ts: String(NOW - 1000 * Number(id)), uidFrom: '555', idTo: group, msgType: 'webchat', content: 'xin chào', dName: 'An', ...extra })
+const cloudResponse = async (l3, { outer = 0, inner = 0, asText = false, rawL2 } = {}) => {
+  const l2 = rawL2 ?? JSON.stringify({ error_code: inner, data: asText ? JSON.stringify(l3) : l3 })
+  return JSON.stringify({ error_code: outer, error_message: 'ok', data: await core.aesEncode(nameKeyText, l2) })
+}
+
+test('canonicalGroupId và isHiddenGroup: chỉ chữ số 1-30 ký tự, bỏ đúng một chữ g', () => {
+  assert.equal(core.canonicalGroupId('123'), '123')
+  assert.equal(core.canonicalGroupId('g123'), '123')
+  for (const bad of ['gg123', '', 'g', 'abc', '1'.repeat(31), 123, null, '12 3', 'G12']) assert.equal(core.canonicalGroupId(bad), '')
+  assert.equal(core.canonicalGroupId('9'.repeat(30)), '9'.repeat(30))
+  assert.equal(core.isHiddenGroup(new Set(['g123']), '123'), true)
+  assert.equal(core.isHiddenGroup(new Set(['123']), 'g123'), true)
+  assert.equal(core.isHiddenGroup(new Set(['124']), '123'), false)
+  assert.equal(core.isHiddenGroup(new Set(['abc']), 'abc'), false)
+})
+
+test('cloudBase: chỉ https và zalo.me, lấy group_cloud_message[0]', () => {
+  assert.equal(core.cloudBase({ group_cloud_message: ['https://group-cloud.chat.zalo.me/x', 'https://b.zalo.me'] }), 'https://group-cloud.chat.zalo.me')
+  assert.equal(core.cloudBase({ group_cloud_message: ['https://zalo.me'] }), 'https://zalo.me')
+  for (const bad of ['http://x.zalo.me', 'https://evilzalo.me', 'https://zalo.me.evil.com', 'https://u:p@x.zalo.me', 'không phải url']) assert.equal(core.cloudBase({ group_cloud_message: [bad] }), '')
+  assert.equal(core.cloudBase({ group: ['https://x.zalo.me'] }), '')
+  assert.equal(core.cloudBase(null), '')
+})
+
+test('rawStringField: đọc con trỏ ở dạng gốc, không làm tròn, không nhầm khoá lồng', () => {
+  assert.equal(core.rawStringField('{"lastMsgId":"7316203948576204123","a":1}', 'lastMsgId'), '7316203948576204123')
+  assert.equal(core.rawStringField('{"lastMsgId":73162039485762041,"a":1}', 'lastMsgId'), null, 'số 17 chữ số: không dùng')
+  assert.equal(core.rawStringField('{"lastMsgId":"abc"}', 'lastMsgId'), null)
+  assert.equal(core.rawStringField('{"x":{"lastMsgId":"111"},"y":1}', 'lastMsgId'), null, 'khoá chỉ ở object con')
+  assert.equal(core.rawStringField('{"x":{"lastMsgId":"111"},"lastMsgId":"222"}', 'lastMsgId'), '222')
+  assert.equal(core.rawStringField('{"data":{"lastMsgId":"333"},"lastMsgId":"9"}', ['data', 'lastMsgId']), '333')
+  assert.equal(core.rawStringField('{"lastMsgId":"1","lastMsgId":"2"}', 'lastMsgId'), null, 'khoá trùng: mơ hồ')
+  assert.equal(core.rawStringField('{"s":"a\\"lastMsgId\\":\\"5\\"","lastMsgId":"44"}', 'lastMsgId'), '44', 'escape trong chuỗi')
+  assert.equal(core.rawStringField('{"\\u006castMsgId":"66"}', 'lastMsgId'), '66', 'khoá có escape')
+  assert.equal(core.rawStringField('{"lastMsgId":"1"} x', 'lastMsgId'), null)
+  assert.equal(core.rawStringField('{"lastMsgId":"1"', 'lastMsgId'), null)
+  assert.equal(core.rawStringField('', 'lastMsgId'), null)
+  assert.equal(core.rawStringField(`{"lastMsgId":"${'1'.repeat(31)}"}`, 'lastMsgId'), null)
+  assert.equal(core.rawStringField('[1,2,{"a":[true,null,-1.5e3]},"x"]', 'lastMsgId'), null)
+})
+
+test('readCloudPage: trang hợp lệ (L3 là object và là chuỗi JSON), con trỏ gốc, cờ 0/1', async () => {
+  const payload = { error: 0, groupMsgs: [rec(1), rec(2, 'g123' === 'x' ? '' : '123')], lastMsgId: '7316203948576204123', hasMore: 1, isOld: 0, isFiltered: false }
+  for (const asText of [false, true]) {
+    const page = await core.readCloudPage(nameKeyText, await cloudResponse(payload, { asText }), '123', 'me', NOW)
+    assert.equal(page.reason, 'da-gui')
+    assert.equal(page.count, 2)
+    assert.equal(page.next, '7316203948576204123')
+    assert.deepEqual([page.hasMore, page.isOld, page.isFiltered], [1, 0, 0])
+    assert.equal(page.messages.length, 2)
+    assert.equal(page.messages[0].threadId, '123')
+    assert.equal(page.messages[0].isGroup, true)
+  }
+  const numeric = await core.readCloudPage(nameKeyText, await cloudResponse({ ...payload, lastMsgId: undefined }, { rawL2: '{"error_code":0,"data":{"error":0,"groupMsgs":[],"lastMsgId":73162039485762041,"hasMore":1}}' }), '123', 'me', NOW)
+  assert.equal(numeric.next, null)
+  assert.equal(numeric.hasMore, 1)
+})
+
+test('readCloudPage: UID đã chụp quyết định tin của mình, không phải UID lúc phản hồi về', async () => {
+  const body = await cloudResponse({ error: 0, groupMsgs: [rec(1, '123', { uidFrom: '0' }), rec(2, '123', { uidFrom: 'A' })], lastMsgId: '5', hasMore: 0 })
+  const page = await core.readCloudPage(nameKeyText, body, '123', 'A', NOW)
+  assert.deepEqual(page.messages.map(m => [m.isSelf, m.senderId]), [[true, 'A'], [true, 'A']])
+  const other = await core.readCloudPage(nameKeyText, body, '123', 'B', NOW)
+  assert.deepEqual(other.messages.map(m => [m.isSelf, m.senderId]), [[true, 'B'], [false, 'A']])
+})
+
+test('readCloudPage: các nhánh lỗi', async () => {
+  const good = { error: 0, groupMsgs: [rec(1)], lastMsgId: '5', hasMore: 1 }
+  const read = (text, group = '123') => core.readCloudPage(nameKeyText, text, group, 'me', NOW)
+  assert.deepEqual(await read(await cloudResponse(good, { outer: -69 })), { reason: 'loi-zalo', errorCode: -69 })
+  assert.deepEqual(await read(await cloudResponse(good, { inner: 114 })), { reason: 'loi-zalo', errorCode: 114 })
+  assert.deepEqual(await read(await cloudResponse({ ...good, error: 7 })), { reason: 'loi-zalo', errorCode: 7 })
+  assert.equal((await read(await cloudResponse(good, { outer: 'x' }))).reason, 'sai-du-lieu')
+  assert.equal((await read('không phải json')).reason, 'loi-giai-ma')
+  assert.equal((await read(JSON.stringify({ error_code: 0, data: '!!!không phải base64!!!' }))).reason, 'loi-giai-ma')
+  assert.equal((await read(JSON.stringify({ error_code: 0, data: await core.aesEncode(nameKeyText, 'không phải json') }))).reason, 'loi-giai-ma')
+  assert.equal((await core.readCloudPage('KHOÁ SAI', await cloudResponse(good), '123', 'me', NOW)).reason, 'loi-giai-ma')
+  assert.equal((await read(JSON.stringify({ error_code: 0, data: 5 }))).reason, 'sai-du-lieu')
+  assert.equal((await read(await cloudResponse({ error: 0, lastMsgId: '5' }))).reason, 'sai-du-lieu', 'thiếu groupMsgs')
+  assert.equal((await read(await cloudResponse({ ...good, groupMsgs: Array.from({ length: 51 }, (_, i) => rec(i + 1)) }))).reason, 'sai-du-lieu', '51 phần tử')
+  assert.equal((await read(await cloudResponse({ ...good, groupMsgs: [rec(1), rec(2, '999')] }))).reason, 'sai-du-lieu', 'khác nhóm')
+  for (const bad of [{ msgId: undefined }, { msgId: 'abc' }, { msgId: 12 }, { ts: undefined }, { ts: '1' }, { ts: String(NOW + 3 * 86400000) }, { ts: 1.5 }, { uidFrom: 5 }, { msgType: undefined }]) {
+    assert.equal((await read(await cloudResponse({ ...good, groupMsgs: [{ ...rec(1), ...bad }] }))).reason, 'sai-du-lieu', JSON.stringify(bad))
+  }
+  assert.equal((await read(await cloudResponse({ ...good, groupMsgs: [rec(1, 'g123')] }))).reason, 'da-gui', 'idTo dạng g<mã> vẫn cùng nhóm')
+  assert.equal((await read(await cloudResponse({ ...good, groupMsgs: [] }))).count, 0)
+})
+
+test('lệnh gọi cloud: tham số và địa chỉ đúng như getCloudMessage', () => {
+  assert.deepEqual(core.cloudParams({ groupId: '1', cursor: null, imei: 'I' }), { groupId: '1', globalMsgId: '0', count: 50, msgIds: [], imei: 'I', src: 1 })
+  assert.deepEqual(core.cloudParams({ groupId: '1', cursor: '99', imei: 'I' }), { groupId: '1', globalMsgId: '99', count: 50, msgIds: [], imei: 'I', src: 3 })
+  const url = new URL(core.cloudUrl('https://x.zalo.me', 1, { ver: '645', type: '30' }, 'a+b/c='))
+  assert.equal(url.pathname, '/api/cm/getoldv2')
+  assert.equal(url.searchParams.get('params'), 'a+b/c=')
+  assert.equal(url.searchParams.get('nretry'), '0')
+  assert.equal(new URL(core.cloudUrl('https://x.zalo.me', 0, { ver: '1', type: '2' }, 'p')).pathname, '/api/cm/getrecentv2')
+})
+
+const baseCtx = () => ({
+  mode: 'prepare', task: 'group-history', nonce: '11111111-2222-4333-8444-555555555555', uid: 'me', ownUid: 'me', hidden: new Set(['999']), hiddenOwner: 'me',
+  ids: ['123'], cursor: null, isOld: 0, usedNonces: new Set(), otherDocAge: null, sinceLastActive: Infinity, hasKey: true, hasBase: true, hasImei: true, hasVersion: true, busy: false,
+})
+test('preSendReason: danh sách đóng các lý do trước phát, đúng thứ tự', () => {
+  assert.equal(core.preSendReason(baseCtx()), null)
+  const t = (patch, expected) => assert.equal(core.preSendReason({ ...baseCtx(), ...patch }), expected, JSON.stringify(patch, (_k, v) => v instanceof Set ? [...v] : v))
+  t({ nonce: 'x' }, 'sai-lenh'); t({ ids: ['gg1'] }, 'sai-lenh'); t({ ids: ['g123'] }, 'sai-lenh'); t({ ids: [] }, 'sai-lenh'); t({ cursor: 'abc' }, 'sai-lenh'); t({ cursor: 5 }, 'sai-lenh'); t({ isOld: 2 }, 'sai-lenh'); t({ isOld: '1' }, 'sai-lenh'); t({ task: 'khac' }, 'sai-lenh')
+  t({ cursor: '123' }, null); t({ isOld: 1 }, null)
+  t({ usedNonces: new Set(['11111111-2222-4333-8444-555555555555']) }, 'da-dung')
+  t({ ownUid: 'other' }, 'khac-tai-khoan'); t({ uid: '' }, 'khac-tai-khoan')
+  t({ hidden: null }, 'chua-biet-chat-an'); t({ hiddenOwner: 'other' }, 'chua-biet-chat-an'); t({ hiddenOwner: null }, 'chua-biet-chat-an')
+  t({ otherDocAge: 19999 }, 'nhieu-tab'); t({ otherDocAge: 20001 }, null)
+  t({ hidden: new Set(['g123']) }, 'chat-an'); t({ hidden: new Set(['123']) }, 'chat-an')
+  t({ sinceLastActive: 29999 }, 'qua-som'); t({ sinceLastActive: 30000 }, null)
+  t({ hasKey: false }, 'khong-co-khoa'); t({ hasBase: false }, 'khong-co-dia-chi'); t({ hasImei: false }, 'khong-co-imei'); t({ hasVersion: false }, 'khong-ro-phien-ban'); t({ busy: true }, 'dang-chay')
+  // fire
+  const fire = { mode: 'fire', preparedNonce: '11111111-2222-4333-8444-555555555555', ttlMs: 10000, monoAge: 100, wallAge: 100 }
+  t(fire, null); t({ ...fire, preparedNonce: 'a' }, 'khac-ban-chuan-bi'); t({ ...fire, ttlMs: undefined }, 'sai-lenh'); t({ ...fire, ttlMs: 999 }, 'sai-lenh'); t({ ...fire, ttlMs: 10001 }, 'sai-lenh'); t({ ...fire, ttlMs: 5000.5 }, 'sai-lenh')
+  t({ ...fire, monoAge: 9001 }, 'het-han'); t({ ...fire, monoAge: 9000 }, null); t({ ...fire, wallAge: -1 }, 'het-han'); t({ ...fire, wallAge: 9001 }, 'het-han')
+  t({ ...fire, usedNonces: new Set([fire.preparedNonce]) }, null) // nonce của chính bản chuẩn bị: fire dùng một lần nhờ xoá bản chuẩn bị
+  t({ ...fire, hidden: new Set(['123']) }, 'chat-an')
+  // tên nhóm
+  const names = { task: 'group-names', ids: ['abc', 'g5'], hasImei: false }
+  t(names, null); t({ ...names, ids: ['999'] }, 'chat-an'); t({ ...names, ids: ['x'.repeat(201)] }, 'sai-lenh'); t({ ...names, ids: Array.from({ length: 21 }, (_, i) => `a${i}`) }, 'sai-lenh')
+  assert.ok(core.PRE_SEND_REASONS.every(r => core.preReason(r) === r))
+  assert.equal(core.preReason('SECRET'), 'sai-lenh')
+  assert.equal(core.afterReason('SECRET'), 'khong-ro')
+})
+
+test('classifyFire: một bảng cho cả lịch sử lẫn tên nhóm (C3.5)', () => {
+  assert.deepEqual(core.classifyFire({ phase: 'truoc-phat', reason: 'chat-an' }), { outcome: 'not-sent', halt: null, pause: 'chat-an', delayMs: 0 })
+  assert.deepEqual(core.classifyFire({ phase: 'truoc-phat', reason: 'qua-som' }), { outcome: 'not-sent', halt: null, pause: null, delayMs: 60000 })
+  assert.deepEqual(core.classifyFire({ phase: 'truoc-phat', reason: 'dang-chay' }), { outcome: 'not-sent', halt: null, pause: null, delayMs: 60000 })
+  assert.equal(core.classifyFire({ phase: 'truoc-phat', reason: 'la-hoac' }).outcome, 'unknown')
+  assert.equal(core.classifyFire({ phase: 'sau-phat', reason: 'da-gui' }).outcome, 'done')
+  assert.deepEqual(core.classifyFire({ phase: 'sau-phat', reason: 'loi-zalo', errorCode: -69 }), { outcome: 'zalo-error', errorCode: -69, halt: 'loi-zalo--69', pause: null, delayMs: 0 })
+  for (const bad of [undefined, 0, '5', 1.5, NaN]) assert.equal(core.classifyFire({ phase: 'sau-phat', reason: 'loi-zalo', errorCode: bad }).outcome, 'unknown')
+  for (const reason of ['loi-mang', 'loi-giai-ma', 'sai-du-lieu', 'khong-ro']) assert.deepEqual(core.classifyFire({ phase: 'sau-phat', reason }), { outcome: 'unknown', halt: 'khong-ro-ket-qua', pause: null, delayMs: 0 })
+  for (const bad of [null, undefined, 'x', 5, {}, { phase: 'truoc-phat' }, { phase: 'sau-phat', reason: 'chat-an' }]) assert.deepEqual(core.classifyFire(bad), { outcome: 'unknown', halt: 'khong-ro-ket-qua', pause: null, delayMs: 0 })
+})
+
+test('activeRun C4b: quyết định ngắt và thức dậy theo link, pha, historyDone', () => {
+  for (const phase of ['preparing', 'reserving', 'sending', 'unknown']) {
+    assert.equal(core.detachRunDecision(phase), phase === 'sending' ? 'wait-fire' : 'release', phase)
+  }
+  assert.equal(core.wakeRunDecision({ phase: 'preparing', sameLink: true }), 'release')
+  assert.equal(core.wakeRunDecision({ phase: 'reserving', sameLink: true }), 'not-sent')
+  assert.equal(core.wakeRunDecision({ phase: 'reserving', sameLink: false }), 'release')
+  assert.equal(core.wakeRunDecision({ phase: 'sending', sameLink: false }), 'release')
+  assert.equal(core.wakeRunDecision({ phase: 'sending', sameLink: true, historyDone: true }), 'done')
+  assert.equal(core.wakeRunDecision({ phase: 'sending', sameLink: true, historyDone: false }), 'unknown')
+  assert.equal(core.wakeRunDecision({ phase: 'other', sameLink: true }), 'release')
+})
+
+test('historyReason: giữ nguyên lý do dừng hợp lệ do CRM đặt', () => {
+  assert.equal(core.historyReason('khong-ro-ket-qua'), 'khong-ro-ket-qua')
+  assert.equal(core.historyReason('chua-ban-giao'), 'chua-ban-giao')
+})
+
+test('reserveDecision: bảng phản hồi giữ chỗ (C4)', () => {
+  const ok = { ttlMs: 10000 }
+  assert.deepEqual(core.reserveDecision(200, ok, { q1: true }), { kind: 'proceed', ttlMs: 10000 })
+  assert.equal(core.reserveDecision(200, ok, { q1: false }).kind, 'not-sent')
+  assert.equal(core.reserveDecision(200, ok, { q1: true, cancelled: true }).kind, 'not-sent')
+  for (const bad of [{ ttlMs: 999 }, { ttlMs: 10001 }, { ttlMs: '5000' }, {}, null]) assert.deepEqual(core.reserveDecision(200, bad, { q1: true }), { kind: 'release', delayMs: 60000 })
+  const r = (reason, extra = {}) => core.reserveDecision(409, { reason, ...extra }, {})
+  assert.deepEqual(r('cho-ban-giao', { retryAfterMs: 300000 }), { kind: 'release', delayMs: 300000, waitHandoff: true })
+  assert.equal(r('qua-som', { retryAfterMs: 45000 }).delayMs, 45000)
+  assert.equal(r('dang-co-luot', { retryAfterMs: 20000 }).delayMs, 20000)
+  assert.equal(r('het-han-gio', { retryAfterMs: 1234567 }).delayMs, 1234567)
+  assert.equal(r('het-han-ngay', { retryAfterMs: 'x' }).delayMs, 60000)
+  assert.equal(r('het-han-ngay', { retryAfterMs: 5 }).delayMs, 1000)
+  assert.equal(r('het-han-ngay', { retryAfterMs: 9e12 }).delayMs, 26 * 3600000)
+  assert.equal(r('khong-phai-may-chinh').pause, 'may-khac-dang-chay')
+  assert.deepEqual(r('dung-an-toan', { haltReason: 'loi-zalo--69', haltSeq: 7 }).halt, { reason: 'loi-zalo--69', haltSeq: 7 })
+  assert.deepEqual(r('dung-an-toan', { haltReason: 'BẨN!', haltSeq: -1 }).halt, { reason: 'khong-ro-ket-qua', haltSeq: null })
+  for (const reason of ['da-dung', 'la', undefined]) assert.equal(r(reason).delayMs, 60000)
+  assert.equal(core.reserveDecision(401, null, {}).kind, 'reauth')
+  for (const status of [0, 500, 503, 400, 404, 429]) assert.deepEqual(core.reserveDecision(status, null, {}), { kind: 'release', delayMs: 60000 })
+  assert.deepEqual(core.reserveDecision(409, null, {}), { kind: 'release', delayMs: 60000 })
+})
+
+test('pickHistoryGroup: điều kiện, thứ tự theo mã chuẩn, trùng mã', () => {
+  const chats = [{ threadId: 'g300', isGroup: true }, { threadId: '20', isGroup: true }, { threadId: 'p1', isGroup: false }, { threadId: '100', isGroup: true }, { threadId: 'g100', isGroup: true }, { threadId: 'abc', isGroup: true }, { threadId: '40', isGroup: true }, { threadId: '50', isGroup: true }]
+  const pick = (extra = {}) => core.pickHistoryGroup({ chats, hidden: new Set(['g40']), groups: {}, counts: {}, ...extra })
+  let r = pick()
+  assert.deepEqual(r.next, { crmThreadId: '20', groupId: '20' })
+  assert.deepEqual(r.duplicates, ['100'])
+  assert.equal(r.needed, 3) // 20, 50, 300 (100 trùng mã = done, 40 ẩn không tính)
+  r = pick({ groups: { 20: { done: true } } })
+  assert.equal(r.next.groupId, '50')
+  r = pick({ groups: { 20: { calls: 2 }, 50: { calls: 1 } }, counts: { 300: 100 } })
+  assert.equal(r.next.groupId, '50', 'calls < 2 vẫn được')
+  r = pick({ groups: { 20: { calls: 2 }, 50: { calls: 2 } }, counts: { 300: 100 } })
+  assert.equal(r.next, null)
+  assert.equal(r.needed, 0)
+  assert.equal(pick({ hidden: new Set(['20', '50', '300', '40']) }).next, null)
+  assert.equal(core.pickHistoryGroup({ chats: [{ threadId: 'g123', isGroup: true }], hidden: new Set(), groups: {}, counts: {} }).next.crmThreadId, 'g123')
+})
+
+const emptyExisting = (extra = {}) => ({ queueKeys: new Set(), seenKeys: new Set(), historyIds: new Set(), historyCount: 0, calls: 1, queueSize: 0, ...extra })
+const msg = (id, extra = {}) => ({ type: 'message', messageId: String(id), threadId: '123', isGroup: true, senderId: 's', sentAt: 1, text: 't', ...extra })
+test('planHistoryPage: trần 100, trùng, thu hồi, thứ tự trả về, mã CRM', () => {
+  const page = { next: '77', hasMore: 1, isOld: 0, count: 50 }
+  const many = Array.from({ length: 50 }, (_, i) => msg(i + 1))
+  let plan = core.planHistoryPage({ messages: many, groupId: '123', crmThreadId: 'g123', hidden: new Set(), page, existing: emptyExisting() })
+  assert.equal(plan.puts.length, 50)
+  assert.ok(plan.puts.every(r => r.lane === 'history' && r.threadId === 'g123'))
+  assert.deepEqual(plan.group, { done: false, doneReason: '', cursor: '77', isOld: 0 })
+  assert.equal(plan.countAfter, 50)
+  // đã có 70 → chỉ nhận 30, 20 vượt mức, đủ 100 thì done
+  plan = core.planHistoryPage({ messages: many, groupId: '123', crmThreadId: '123', hidden: new Set(), page, existing: emptyExisting({ historyCount: 70, calls: 2 }) })
+  assert.equal(plan.puts.length, 30)
+  assert.equal(plan.overCap, 20)
+  assert.equal(plan.group.doneReason, 'du-100')
+  assert.deepEqual(plan.puts.map(r => r.messageId).slice(0, 2), ['1', '2'], 'giữ thứ tự phản hồi (mới tới cũ)')
+  // trùng historyIds, trùng trong trang, đã có trong queue/seen
+  plan = core.planHistoryPage({ messages: [msg(1), msg(1), msg(2), msg(3), msg(4)], groupId: '123', crmThreadId: '123', hidden: new Set(), page: { ...page, count: 5 }, existing: emptyExisting({ historyIds: new Set(['1']), queueKeys: new Set(['2|message']), seenKeys: new Set(['3|message']) }) })
+  assert.deepEqual(plan.puts.map(r => r.messageId), ['4'])
+  assert.deepEqual(plan.historyIdsAdd, ['2', '3', '4'], 'tin đã có trong queue/seen vẫn tính vào trần nhưng không ghi lại')
+  assert.equal(plan.countAfter, 3)
+  // thu hồi: không tính trần, vẫn put; có sẵn dòng thụ động thì giữ
+  const recalls = [msg(5, { type: 'recall' }), msg(6, { type: 'recall' })]
+  plan = core.planHistoryPage({ messages: recalls, groupId: '123', crmThreadId: '123', hidden: new Set(), page: { ...page, count: 2 }, existing: emptyExisting({ historyCount: 100, queueKeys: new Set(['6|recall']) }) })
+  assert.deepEqual(plan.puts.map(r => r.messageId), ['5'])
+  assert.equal(plan.countAfter, 100)
+  assert.equal(plan.group.doneReason, 'du-100')
+  // nhóm khác / chat ẩn bị bỏ
+  plan = core.planHistoryPage({ messages: [msg(1, { threadId: '999' }), msg(2)], groupId: '123', crmThreadId: '123', hidden: new Set(['g123']), page, existing: emptyExisting() })
+  assert.equal(plan.puts.length, 0)
+})
+
+test('planHistoryPage: dung lượng queue và lý do kết thúc nhóm', () => {
+  const page = { next: '5', hasMore: 1, isOld: 1, count: 3 }
+  const three = [msg(1), msg(2), msg(3)]
+  const run = (existing, p = page, write = true, messages = three) => core.planHistoryPage({ messages, groupId: '123', crmThreadId: '123', hidden: new Set(), page: p, existing: emptyExisting(existing), write })
+  let plan = run({ queueSize: 1998 })
+  assert.equal(plan.abort, true)
+  assert.deepEqual(plan.group, { done: true, doneReason: 'hang-doi-day', cursor: '5', isOld: 1, boTrang: 3 })
+  assert.equal(plan.puts.length, 0)
+  assert.equal(run({ queueSize: 1997 }).abort, false)
+  assert.equal(run({}).group.isOld, 1)
+  assert.equal(run({ calls: 2 }).group.doneReason, 'het-luot')
+  assert.equal(run({}, { ...page, hasMore: 0 }).group.doneReason, 'het-tin')
+  assert.equal(run({}, { next: '5', hasMore: 1, isOld: 0, count: 0 }, true, []).group.doneReason, 'het-tin')
+  assert.equal(run({}, { ...page, next: null }).group.doneReason, 'khong-con-tro')
+  // trang rỗng hợp lệ
+  plan = run({}, { next: null, hasMore: 0, isOld: 0, count: 0 }, true, [])
+  assert.deepEqual([plan.group.done, plan.group.doneReason, plan.puts.length], [true, 'het-tin', 0])
+  // Q3 sai: không ghi tin nhưng vẫn chốt tiến độ, không abort dù queue đầy
+  plan = run({ queueSize: 2000 }, page, false)
+  assert.deepEqual([plan.abort, plan.puts.length, plan.countAfter, plan.group.cursor, plan.group.done], [false, 0, 0, '5', false])
+})
+
+test('heldRecalls, matchSendResults, pruneRows (C6a, C5.3)', () => {
+  const rows = [
+    { uid: 'u', messageId: 'a', type: 'message' }, { uid: 'u', messageId: 'a', type: 'recall' },
+    { uid: 'u', messageId: 'b', type: 'recall' }, { uid: 'v', messageId: 'a', type: 'recall' },
+  ]
+  assert.deepEqual([...core.heldRecalls(rows)].map(r => `${r.uid}${r.messageId}`), ['ua'])
+  const batch = [{ messageId: 'a', type: 'message' }, { messageId: 'a', type: 'recall' }]
+  const good = [{ messageId: 'a', type: 'recall', status: 'not-selected' }, { messageId: 'a', type: 'message', status: 'accepted' }]
+  assert.equal(core.matchSendResults(batch, good).get('a|message'), 'accepted')
+  assert.equal(core.matchSendResults(batch, good).get('a|recall'), 'not-selected')
+  assert.equal(core.matchSendResults(batch, good.slice(1)), null)
+  assert.equal(core.matchSendResults(batch, [good[0], { messageId: 'a', type: 'recall', status: 'x' }]), null)
+  assert.equal(core.matchSendResults(batch, [{ messageId: 'a', status: 'accepted' }, good[0]]), null, 'thiếu type')
+  assert.equal(core.matchSendResults(batch, null), null)
+  const q = [
+    ...Array.from({ length: 3 }, (_, i) => ({ messageId: `p${i}`, createdAt: 10 + i })),
+    ...Array.from({ length: 2 }, (_, i) => ({ messageId: `h${i}`, createdAt: 1 + i, lane: 'history' })), { messageId: 'old', createdAt: -5 },
+  ]
+  assert.deepEqual(core.pruneRows(q, 0, 4).map(r => r.messageId), ['old', 'h0'], 'hết tuổi, rồi dòng lịch sử cũ nhất')
+  assert.deepEqual(core.pruneRows(q, 0, 2).map(r => r.messageId), ['old', 'h0', 'h1', 'p0'], 'hết lịch sử mới tới thụ động')
+  assert.deepEqual(core.pruneRows(q, 0, 10).map(r => r.messageId), ['old'])
+})
+
+test('reduceHidden: danh sách ẩn gắn đúng UID chủ', () => {
+  const s0 = { uid: '', hidden: null, hiddenOwner: null, pending: null }
+  let r = core.reduceHidden(s0, { uid: '', hidden: ['X'] })
+  assert.deepEqual(r.state, { uid: '', hidden: null, hiddenOwner: null, pending: ['X'] })
+  assert.equal(r.emitHidden, false)
+  r = core.reduceHidden(r.state, { uid: 'A', hidden: null })
+  assert.deepEqual(r.state, { uid: 'A', hidden: ['X'], hiddenOwner: 'A', pending: null })
+  assert.equal(r.emitHidden, true, 'lần xác định chủ đầu tiên: gắn pending một lần')
+  r = core.reduceHidden(r.state, { uid: 'A', hidden: null })
+  assert.equal(r.emitHidden, false)
+  // đổi chủ A -> B: huỷ
+  const changed = core.reduceHidden(r.state, { uid: 'B', hidden: null })
+  assert.deepEqual(changed.state, { uid: 'B', hidden: null, hiddenOwner: null, pending: null })
+  assert.equal(changed.resetGroups, true)
+  // cùng object có UID mới và hidden → thuộc UID mới
+  const both = core.reduceHidden(r.state, { uid: 'B', hidden: [] })
+  assert.deepEqual(both.state, { uid: 'B', hidden: [], hiddenOwner: 'B', pending: null })
+  // hidden mới hơn pending thì pending bỏ
+  const early = core.reduceHidden(s0, { uid: '', hidden: ['old'] })
+  const newer = core.reduceHidden(early.state, { uid: 'A', hidden: ['new'] })
+  assert.deepEqual(newer.state.hidden, ['new'])
+  assert.equal(newer.state.pending, null)
+  // hidden của A không bị đổi bởi object chuyển sang B kèm hidden rỗng cho B: chủ là B
+  assert.equal(core.reduceHidden({ uid: 'A', hidden: ['X'], hiddenOwner: 'A', pending: null }, { uid: 'B', hidden: [] }).state.hiddenOwner, 'B')
+})
+
+test('nextTabDoc: tài liệu chỉ tiến theo docOrigin', () => {
+  const a = { docId: '11111111-2222-4333-8444-555555555551', docOrigin: 100 }
+  const b = { docId: '11111111-2222-4333-8444-555555555552', docOrigin: 200 }
+  assert.deepEqual(core.nextTabDoc(undefined, a), { doc: a, changed: true })
+  assert.deepEqual(core.nextTabDoc(a, b), { doc: b, changed: true })
+  assert.deepEqual(core.nextTabDoc(b, a), { doc: b, changed: false }, 'tài liệu cũ tới muộn')
+  assert.deepEqual(core.nextTabDoc(b, b), { doc: b, changed: false })
+  assert.equal(core.nextTabDoc(a, { docId: 'x', docOrigin: 999 }).changed, false)
+  assert.equal(core.nextTabDoc(a, { docId: b.docId, docOrigin: 'z' }).changed, false)
+})
+
+test('accountChanged: chuyển tài khoản làm mất hiệu lực xác nhận danh sách ẩn cũ', () => {
+  assert.equal(core.accountChanged('A', 'B'), true)
+  assert.equal(core.accountChanged('B', 'A'), true)
+  assert.equal(core.accountChanged('A', 'A'), false)
+  assert.equal(core.accountChanged('', 'A'), true)
+  assert.equal(core.accountChanged('A', ''), false)
+})
+
+test('legacyEvidence: ba ca di trú và máy sạch', () => {
+  assert.deepEqual(core.legacyEvidence({ probeRun: { phase: 'listen' } }), { hadLegacy: true, haltReason: 'di-tru-phase-listen' })
+  assert.deepEqual(core.legacyEvidence({ probe: { status: 'paused', reason: 'khong-co-hook' } }), { hadLegacy: true, haltReason: 'di-tru-khong-co-hook' })
+  assert.deepEqual(core.legacyEvidence({ groupNames: { status: 'paused', reason: 'loi-mang' } }), { hadLegacy: true, haltReason: 'di-tru-loi-mang' })
+  assert.deepEqual(core.legacyEvidence({ nameRun: { phase: 'sending' } }), { hadLegacy: true, haltReason: 'di-tru-dang-hoi-ten' })
+  assert.deepEqual(core.legacyEvidence({ probe: { status: 'paused', reason: 'qua-som' } }), { hadLegacy: true, haltReason: null }, 'lý do trước phát: không phải bằng chứng lỗi')
+  assert.deepEqual(core.legacyEvidence({ groupNames: { status: 'paused', reason: 'khong-co-khoa' } }), { hadLegacy: true, haltReason: null })
+  assert.deepEqual(core.legacyEvidence({ callLog: { calls: [1] } }), { hadLegacy: true, haltReason: null })
+  assert.deepEqual(core.legacyEvidence({ callLog: { calls: [] }, deviceToken: 'x' }), { hadLegacy: false, haltReason: null })
+  assert.deepEqual(core.legacyEvidence(undefined), { hadLegacy: false, haltReason: null })
+})
+
+test('lichSuReport: đúng các khoá, giá trị chỉ là số, bool hoặc enum', () => {
+  const report = core.lichSuReport({ trangThai: 'SECRET', lyDo: 'tên nhóm Bí Mật', dungChung: 'yes', soNhomCan: 5, soNhomXong: -1, soLuot: 1.5, tinDaNhan: 812, tinVuotMuc: '3', tinBoDoDay: NaN, baoCaoCho: 2, coImei: true, coDiaChiLichSu: 1, extra: 'X', groupId: '123' })
+  assert.deepEqual(Object.keys(report).sort(), [...core.LICH_SU_KEYS].sort())
+  assert.deepEqual(report, { trangThai: 'idle', lyDo: 'khac', dungChung: false, soNhomCan: 5, soNhomXong: 0, soLuot: 0, tinDaNhan: 812, tinVuotMuc: 0, tinBoDoDay: 0, baoCaoCho: 2, coImei: true, coDiaChiLichSu: false })
+  assert.equal(core.lichSuReport({ trangThai: 'paused', lyDo: 'loi-zalo--69' }).lyDo, 'loi-zalo--69')
+  assert.equal(core.lichSuReport({ lyDo: 'nhieu-tab' }).lyDo, 'nhieu-tab')
+  assert.equal(core.lichSuReport({ lyDo: 'di-tru-loi-mang' }).lyDo, 'di-tru-loi-mang')
+  assert.equal(core.historyReason('IMEI-123'), 'khac')
+})
+
+test('readShape: UID của chính object quyết định chuẩn hoá tin, nếu không thì UID đang biết', () => {
+  const payload = { groupMsgs: [rec(1, '5', { uidFrom: '0' }), rec(2, '5', { uidFrom: 'A' })] }
+  const changed = core.readShape({ data: { uid: 'B', zpw_enk: 'K', ...payload } }, 'A')
+  assert.equal(changed.uid, 'B')
+  assert.deepEqual(changed.messages.map(m => [m.senderId, m.isSelf]), [['B', true], ['A', false]])
+  const plain = core.readShape({ data: payload }, 'A')
+  assert.equal(plain.uid, 'A')
+  assert.deepEqual(plain.messages.map(m => [m.senderId, m.isSelf]), [['A', true], ['A', true]])
+  assert.equal(core.readShape({ data: payload }).uid, '')
+})
+
+test('pickImei: chỉ lấy ở địa chỉ getLoginInfo của zalo.me, không đoán', () => {
+  const urls = ['https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=OLD-1234', 'https://other.zalo.me/x?imei=NOPE-1234', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=NEW-5678']
+  assert.equal(core.pickImei(urls), 'NEW-5678')
+  assert.equal(core.pickImei(urls.slice(0, 2)), 'OLD-1234')
+  assert.equal(core.pickImei(['https://evil.com/api/login/getLoginInfo?imei=ABCD1234', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=bad%20value']), '')
+  assert.equal(core.pickImei([]), '')
+})
+
+// ── Hồ sơ chính chủ: ảnh và trạng thái số (dữ liệu giả, không có số thật) ──
+const FAKE_FULL = '0912 345 678'
+test('hồ sơ chính chủ: phân loại số chỉ trả trạng thái, cùng bảng quy tắc với backend', () => {
+  const cases = [
+    [FAKE_FULL, 'full'], ['+84 912 345 678', 'full'], ['84912345678', 'full'], ['091.234.5678', 'full'], ['(091) 234-5678', 'unverified'],
+    ['091****678', 'hidden'], ['+84 9xx xxx 678', 'hidden'], ['0912•••678', 'hidden'],
+    [null, 'missing'], [undefined, 'missing'], ['', 'missing'], ['   ', 'missing'],
+    ['+1 415 555 0100', 'unverified'], ['0912345678 so 1', 'unverified'], ['0912345678, 0987654321', 'unverified'],
+    ['091234567', 'unverified'], ['0212345678', 'unverified'], ['84212345678', 'unverified'], ['0112345678', 'unverified'], ['0312345678', 'full'], ['\uFEFF0912345678', 'unverified'], ['٠٩١٢٣٤٥٦٧٨', 'unverified'], ['0912\u200b345678', 'unverified'], ['9'.repeat(41), 'unverified'], [912345678, 'unverified'], [{}, 'unverified'],
+  ]
+  for (const [raw, status] of cases) assert.equal(core.classifyOwnPhone(raw), status, JSON.stringify(raw))
+})
+
+test('hồ sơ chính chủ: ảnh chỉ nhận HTTPS đúng miền, không tham số; thiếu trường là chưa biết', () => {
+  const ok = 'https://s120-ava-talk.zadn.vn/a/b/c.jpg'
+  assert.equal(core.validAvatarUrl(ok), true)
+  for (const bad of [ok + '?sig=1', ok + '#x', 'http://s120-ava-talk.zadn.vn/a.jpg', 'https://s120-ava-talk.zadn.vn:443/a.jpg', 'https://s120-ava-talk.zadn.vn:8443/a.jpg',
+    'https://u:p@s120-ava-talk.zadn.vn/a.jpg', 'https://S120-ava-talk.zadn.vn/a.jpg', 'https://s120-ava-talk.zadn.vn.evil.test/a.jpg', 'https://evil.test/s120-ava-talk.zadn.vn/a.jpg',
+    'https://s120-ava-talk.zadn.vn/', 'https://s120-ava-talk.zadn.vn/a b.jpg', 'https://s120-ava-talk.zadn.vn/ả.jpg', 'https://s120-ava-talk.zadn.vn/' + 'a'.repeat(500), '', null, 1])
+    assert.equal(core.validAvatarUrl(bad), false, String(bad))
+  assert.deepEqual(core.readOwnProfile({ avatar: ok, phoneNumber: FAKE_FULL }), { avatar: ok, phone: 'full' })
+  assert.deepEqual(core.readOwnProfile({ avatar: 'https://evil.test/a.jpg' }), { avatar: null })
+  assert.deepEqual(core.readOwnProfile({ displayName: 'x' }), {})
+  assert.doesNotMatch(JSON.stringify(core.readShape({ data: { profile: { userId: 'me', displayName: 'Tôi', phoneNumber: FAKE_FULL } } })), /912|345|678/)
+})
+
+test('hồ sơ chính chủ: bản chờ gửi giữ lần thấy mới nhất từng phần, đúng liên kết, thân PUT không có chữ số', () => {
+  const t = 1_800_000_000_000
+  const url = 'https://s240-ava-talk.zadn.vn/x.jpg'
+  // Phần nền chỉ chép ảnh và trạng thái: số hay trường lạ trong sự kiện bị bỏ.
+  const parts = core.profileParts({ kind: 'profile', ownerUid: 'A', avatar: { url, observedAt: t, extra: 1 }, phone: { status: 'full', observedAt: t, number: FAKE_FULL }, number: FAKE_FULL })
+  assert.deepEqual(parts, { avatar: { url, observedAt: t }, phone: { status: 'full', observedAt: t } })
+  assert.deepEqual(core.profileParts({ avatar: { url: 'https://evil.test/a.jpg', observedAt: t }, phone: { status: 'ẩn', observedAt: t } }), {})
+  assert.deepEqual(core.profileParts({ avatar: { url, observedAt: 5 }, phone: { status: 'hidden', observedAt: 1.5 } }), {})
+  const p1 = core.mergeProfile(null, parts, 'L1', 'A')
+  assert.equal(p1.rev, 1)
+  assert.equal(core.mergeProfile(p1, parts, 'L1', 'A'), p1) // lặp lại: không đổi
+  const older = core.mergeProfile(p1, { phone: { status: 'hidden', observedAt: t - 1 } }, 'L1', 'A')
+  assert.equal(older, p1) // cũ hơn: bỏ
+  const p2 = core.mergeProfile(p1, { phone: { status: 'hidden', observedAt: t + 1 } }, 'L1', 'A')
+  assert.deepEqual([p2.rev, p2.phone.status, p2.avatar.url], [2, 'hidden', url])
+  const other = core.mergeProfile(p2, { phone: { status: 'missing', observedAt: t } }, 'L2', 'A') // liên kết khác: thay hẳn
+  assert.deepEqual([other.link, other.avatar, other.phone.status], ['L2', undefined, 'missing'])
+  assert.equal(core.mergeProfile(p2, {}, 'L2', 'B'), null)
+  const body = core.profileBody(p1)
+  assert.deepEqual(body, { zaloUserId: 'A', avatar: { observedAt: t, url }, phone: { observedAt: t, status: 'unverified' } }) // 'full' chưa có đường truyền riêng
+  assert.doesNotMatch(JSON.stringify(body), /\d{6,}(?!\d*\b)|912|345 678/)
+})

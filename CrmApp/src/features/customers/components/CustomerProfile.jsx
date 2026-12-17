@@ -33,6 +33,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
   // Merge modal state
   const [mergeModalOpen, setMergeModalOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState(null)
+  const [pendingPhoneDelete, setPendingPhoneDelete] = useState(null)
 
   const loadCustomerData = useCallback(async () => {
     setLoading(true)
@@ -75,11 +76,27 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
         suggestionId: suggestion.id,
         phoneE164: suggestion.phoneE164,
       })
-      alert(`Đã xác nhận số điện thoại: ${suggestion.phoneE164}`)
+      alert(`Đã đặt số chính: ${formatVnPhone(suggestion.phoneE164)}`)
       loadCustomerData()
       if (onCustomerUpdated) onCustomerUpdated()
     } catch (err) {
       alert('Lỗi xác nhận số: ' + (err?.response?.data?.message || err?.message))
+    }
+  }
+
+  const handleDeleteOtherPhone = async () => {
+    const suggestion = pendingPhoneDelete
+    if (!canCare || !suggestion) return
+    try {
+      await customerApi.deleteOtherPhone(customerId, suggestion.id)
+      setCustomer((prev) => prev ? {
+        ...prev,
+        phoneSuggestions: (prev.phoneSuggestions || []).filter((item) => item.id !== suggestion.id),
+      } : prev)
+      setPendingPhoneDelete(null)
+      if (onCustomerUpdated) onCustomerUpdated()
+    } catch (err) {
+      alert('Lỗi xoá số điện thoại: ' + (err?.response?.data?.message || err?.message || 'Không thể xoá số'))
     }
   }
 
@@ -90,7 +107,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
     try {
       await customerApi.update(customerId, {
         displayName: editName.trim(),
-        phoneE164: editPhone.trim() || null,
+        phoneE164: editPhone.trim(),
       })
       setEditOpen(false)
       loadCustomerData()
@@ -177,7 +194,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
   }
 
   return (
-    <div data-testid="customer-profile-page">
+    <div key="loaded" data-testid="customer-profile-page">
       {/* Header Bar */}
       <div style={{ marginBottom: '20px' }}>
         <Button
@@ -253,12 +270,13 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
         </div>
       </div>
 
-      {/* Phone Suggestions Alert (if any) */}
+      {/* Active CrmCustomerPhoneSuggestion rows represent confirmed secondary numbers. */}
       {customer.phoneSuggestions && customer.phoneSuggestions.length > 0 && (
         <div
+          className="crm-anim-rise"
           style={{
-            background: 'var(--crm-warning-light)',
-            border: '1px solid rgba(245, 158, 11, 0.3)',
+            background: 'var(--crm-surface)',
+            border: '1px solid var(--crm-border)',
             borderRadius: 'var(--crm-radius-md)',
             padding: '16px',
             marginBottom: '20px',
@@ -266,7 +284,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
           data-testid="phone-suggestions-box"
         >
           <h4 style={{ margin: '0 0 8px', fontSize: '14px', fontWeight: '700', color: 'var(--crm-warning-text)' }}>
-            <Icon name="lightbulb" size={16} /> Phát hiện gợi ý số điện thoại trong hội thoại/bình luận:
+            Số điện thoại khác
           </h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {customer.phoneSuggestions.map((sug) => (
@@ -283,18 +301,17 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
                 data-testid={`phone-suggestion-${sug.id}`}
               >
                 <div>
-                  <strong style={{ fontSize: '14px' }}>{sug.phoneE164}</strong>
-                  {sug.rawMatched && <span style={{ fontSize: '12px', color: 'var(--crm-text-muted)', marginLeft: '8px' }}>(Trích xuất từ "{sug.rawMatched}")</span>}
+                  <strong style={{ fontSize: '14px' }}>{formatVnPhone(sug.phoneE164)}</strong>
                 </div>
                 {canCare && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => handleConfirmPhone(sug)}
-                    data-testid={`btn-confirm-phone-${sug.id}`}
-                  >
-                    Xác nhận số này
-                  </Button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button variant="primary" size="sm" onClick={() => handleConfirmPhone(sug)} data-testid={`btn-confirm-phone-${sug.id}`}>
+                      Đặt làm số chính
+                    </Button>
+                    <Button variant="ghost" size="sm" aria-label={`Xoá số điện thoại khác ${formatVnPhone(sug.phoneE164)}`}
+                      title="Xoá số khác" onClick={() => setPendingPhoneDelete(sug)}
+                      data-testid={`btn-delete-phone-${sug.id}`} icon={<Icon name="trash" size={16} />} />
+                  </div>
                 )}
               </div>
             ))}
@@ -324,11 +341,11 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
 
       {/* Tab 1: Dòng thời gian (Timeline) */}
       {activeTab === 'timeline' && (
-        <div data-testid="timeline-pane">
+        <div className="crm-anim-rise" data-testid="timeline-pane">
           {timeline.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '32px', color: 'var(--crm-text-muted)' }}>Chưa có sự kiện nào trong dòng thời gian.</div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} data-testid="timeline-list">
+            <div className="crm-anim-list" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} data-testid="timeline-list">
               {timeline.map((item, idx) => (
                 <div
                   key={idx}
@@ -346,7 +363,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <Badge variant={item.kind === 'note' ? 'warning' : 'primary'} size="sm">
-                        {item.kind === 'note' ? 'Ghi chú' : 'Tin nhắn'}
+                        {item.kind === 'note' ? 'Ghi chú' : item.kind === 'customer-change' ? 'Thay đổi' : 'Tin nhắn'}
                       </Badge>
                       {item.title && item.title !== item.kind && <strong style={{ fontSize: '14px' }}>{item.title}</strong>}
                     </div>
@@ -368,7 +385,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
 
       {/* Tab 2: Ghi chú (Notes) */}
       {activeTab === 'notes' && (
-        <div data-testid="notes-pane">
+        <div className="crm-anim-rise" data-testid="notes-pane">
           {canCare && (
             <form onSubmit={handleAddNote} style={{ marginBottom: '20px' }} data-testid="add-note-form">
               <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>
@@ -391,7 +408,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
             </form>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} data-testid="notes-list">
+          <div className="crm-anim-list" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} data-testid="notes-list">
             {notes.map((note) => (
               <div
                 key={note.id}
@@ -431,12 +448,12 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
 
       {/* Tab 3: Danh tính liên kết (Identities) */}
       {activeTab === 'identities' && (
-        <div data-testid="identities-pane">
+        <div className="crm-anim-rise" data-testid="identities-pane">
           <p style={{ margin: '0 0 16px', fontSize: '13px', color: 'var(--crm-text-muted)' }}>
-            Mỗi khách hàng có thể sở hữu nhiều danh tính từ các kênh (Facebook Fanpage, Zalo OA...) sau khi được gắn tự động hoặc người dùng xác nhận gộp.
+            Mỗi khách hàng có thể sở hữu nhiều danh tính từ các kênh (Facebook Fanpage, Instagram...) sau khi được gắn tự động hoặc người dùng xác nhận gộp.
           </p>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }} data-testid="identities-list">
+          <div className="crm-anim-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }} data-testid="identities-list">
             {customer.identities?.map((idnt) => (
               <div
                 key={idnt.id}
@@ -484,6 +501,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
       {/* Edit Customer Info Modal */}
       {editOpen && (
         <div
+          className="crm-modal-backdrop"
           style={{
             position: 'fixed',
             inset: 0,
@@ -496,7 +514,7 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
           }}
           data-testid="edit-customer-modal"
         >
-          <div style={{ background: '#ffffff', borderRadius: 'var(--crm-radius-lg)', padding: '24px', maxWidth: '420px', width: '100%' }}>
+          <div className="crm-modal-panel" style={{ background: '#ffffff', borderRadius: 'var(--crm-radius-lg)', padding: '24px', maxWidth: '420px', width: '100%' }}>
             <h3 style={{ margin: '0 0 16px', fontSize: '18px', fontWeight: '700' }}>Cập nhật thông tin khách hàng</h3>
             <form onSubmit={handleUpdateCustomer}>
               <div style={{ marginBottom: '12px' }}>
@@ -574,6 +592,12 @@ export const CustomerProfile = ({ customerId, onBack, onCustomerUpdated }) => {
             ))}
             <li>Cơ hội chăm sóc và dữ liệu chăm sóc liên quan gắn với khách này</li>
           </ul>
+        </ConfirmDialog>
+      )}
+      {pendingPhoneDelete && (
+        <ConfirmDialog title="Xoá số điện thoại khác?" variant="danger" confirmLabel="Xoá số"
+          onCancel={() => setPendingPhoneDelete(null)} onConfirm={handleDeleteOtherPhone}>
+          <p>Xoá {formatVnPhone(pendingPhoneDelete.phoneE164)} khỏi các số điện thoại khác của khách này?</p>
         </ConfirmDialog>
       )}
     </div>

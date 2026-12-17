@@ -83,9 +83,6 @@ public class CrmInboxService
         var conversation = await _pageMessageService.GetAsync(id, ct);
         if (conversation is null) return null;
 
-        // Đồng bộ tên canReply theo decision CRM t1 / AC inbox.
-        conversation.CanReply = conversation.IsReplyWindowOpen;
-
         return new CrmInboxMessageDetailResponse
         {
             Conversation = conversation,

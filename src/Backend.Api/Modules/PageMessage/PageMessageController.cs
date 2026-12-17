@@ -1,5 +1,8 @@
 using Backend.Modules.PageMessage.Application;
 using Backend.Shared;
+using Backend.Modules.PageMessage.ZaloOa.Application;
+using Backend.Modules.SocialChannel.Enums;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,7 +11,7 @@ namespace Backend.Modules.PageMessage;
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]
-public class PageMessageController(PageMessageService service) : ControllerBase
+public class PageMessageController(PageMessageService service, IZaloOaManualReplyService zaloReply) : ControllerBase
 {
     [HttpPost("filter")]
     public async Task<IActionResult> Filter(
@@ -51,17 +54,33 @@ public class PageMessageController(PageMessageService service) : ControllerBase
         [FromBody] SendPageMessageRequest request,
         CancellationToken ct)
     {
+        var isZalo = false;
         try
         {
-            return Ok(ApiResponse.Ok(await service.SendAsync(id, request, ct), "Đã gửi tin nhắn"));
+            var conversation = await service.GetConversationOrThrowAsync(id, ct);
+            var channel = await service.GetChannelOrThrowAsync(conversation.SocialChannelId, ct);
+            if (channel.ChannelType == SocialChannelType.ZaloPersonal) return Forbid();
+            isZalo = channel.Platform == SocialPlatform.Zalo;
+            if (!isZalo && request.ReplyToMessageId is not null)
+                return BadRequest(ApiResponse.Fail("REPLY_NOT_SUPPORTED", "Kênh này chưa hỗ trợ trả lời tin cụ thể."));
+            var response = isZalo
+                ? await zaloReply.ReplyAsync(conversation, channel, request, ct)
+                : await service.SendAsync(id, request, ct);
+            return Ok(ApiResponse.Ok(response, "Đã gửi tin nhắn"));
         }
         catch (ReplyWindowClosedException ex)
         {
             return BadRequest(ApiResponse.Fail("REPLY_WINDOW_CLOSED", ex.Message));
         }
+        catch (ZaloReplyPolicyException ex)
+        {
+            var reason = Regex.Replace(ex.ReasonCode, "(?<!^)(?=[A-Z][a-z]|(?<=[a-z0-9])[A-Z])", "_").ToUpperInvariant();
+            var code = reason.StartsWith("ZALO_", StringComparison.Ordinal) ? reason : "ZALO_" + reason;
+            return BadRequest(ApiResponse.Fail(code, ex.Message));
+        }
         catch (Exception ex)
         {
-            return BadRequest(ApiResponse.Fail("MESSAGE_SEND_FAILED", ex.Message));
+            return BadRequest(ApiResponse.Fail("MESSAGE_SEND_FAILED", isZalo ? "Không thể xử lý yêu cầu gửi tin Zalo." : ex.Message));
         }
     }
 

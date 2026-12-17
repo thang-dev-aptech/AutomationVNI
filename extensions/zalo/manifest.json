@@ -1,0 +1,64 @@
+{
+  "manifest_version": 3,
+  "name": "VNI Zalo → CRM (chỉ nhận)",
+  "version": "1.5.0",
+  "description": "Chuyển tin từ mọi chat Zalo (trừ chat ẩn) sang CRM. Không gửi tin vào Zalo.",
+  "permissions": [
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://chat.zalo.me/*",
+    "http://localhost:5173/*",
+    "https://crm.vni.edu.vn/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "VNI Zalo → CRM",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chat.zalo.me/*"
+      ],
+      "js": [
+        "core.js",
+        "hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://chat.zalo.me/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; connect-src http://localhost:5173 https://crm.vni.edu.vn"
+  },
+  "externally_connectable": {
+    "matches": [
+      "http://localhost:5173/*",
+      "https://crm.vni.edu.vn/*"
+    ]
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkb8MJNsq/i6S9va0aodUkLsGce6tiaQpalEgtANY+E/JbyEk0EDgO16RYQIwrgXVHxwKJNimdwPgOLOZVs3JnTw4Pr7RMV4wp2dahnw21PIlfHomDJ1cffuvykZCuEz9QFFvLcK6z2tQqLyYiKK2JXsQqmKyJKus3Q/ZRHdWoM5TyLwXw1Ki0u27e5LwSkMHRDuhrx9xSk73hYc1d4nmG4qTu4Xlzes7GwVyEFQjbpcJ5q9zFtszeHdo3iKpz72Hu/JRH9y43vf1viZEX3xoidaNSwTcapebBdYMADmd5MS3nX+fbtkELkOGSfnO4usPEML267B34RP+tq7VRuSyNwIDAQAB"
+}

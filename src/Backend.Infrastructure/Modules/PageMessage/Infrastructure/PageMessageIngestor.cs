@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.PageMessage;
@@ -10,13 +11,15 @@ using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
 
-internal sealed class PageMessageIngestor(
+internal sealed partial class PageMessageIngestor(
     AppDbContext db,
     IFacebookPageMessagingProvider provider,
     IConversationAssignmentPort autoAssignService,
     IConversationCustomerLinkPort customerLink,
     IOptions<SocialPublishOptions> publishOptions,
-    ILogger<PageMessageService> logger) : IPageMessageEchoRecorder, IPageMessageIngestor
+    ILogger<PageMessageService> logger,
+    TimeProvider clock,
+    IZaloReplyStateReader? replyState = null) : IPageMessageEchoRecorder, IPageMessageIngestor
 {
     public async Task<SyncPageMessagesResult> SyncAsync(
         SyncPageMessagesRequest request,
@@ -458,6 +461,7 @@ internal sealed class PageMessageIngestor(
             db.PageMessages.Add(message);
         }
 
+        message.Platform = channel.Platform;
         message.SenderExternalId = dto.SenderExternalId;
         message.RecipientExternalId = dto.RecipientExternalId;
         message.Text = dto.Text;
@@ -485,7 +489,39 @@ internal sealed class PageMessageIngestor(
             var customerId = await LinkConversationCustomerAsync(channel, conversation, ct);
             if (customerId != Guid.Empty)
             {
-                await customerLink.SuggestPhonesFromMessageAsync(customerId, dto.Text, message.Id, ct);
+                try
+                {
+                    await customerLink.SuggestPhonesFromMessageAsync(customerId, dto.Text, message.Id, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // The message is already durable. Phone extraction is best effort and must not
+                    // block this or later message ingestion; never include message text/phone in logs.
+                    logger.LogWarning("CRM phone extraction failed for customer {CustomerId}, message {MessageId} ({ErrorType})", customerId, message.Id, ex.GetType().Name);
+                }
+            }
+        }
+        else if (!isNew && countUnread && !message.IsFromPage && !message.IsEcho)
+        {
+            // Webhook phát lại tin cũ: lần trước lưu số điện thoại có thể đã lỗi tạm thời. Chỉ trích lại số chưa từng
+            // có hàng nào; không đụng UnreadCount, không mở lại hội thoại.
+            try
+            {
+                var customerId = await LinkConversationCustomerAsync(channel, conversation, ct);
+                if (customerId != Guid.Empty)
+                    await customerLink.SuggestMissingPhonesFromMessageAsync(customerId, dto.Text, message.Id, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("CRM phone re-extraction failed for message {MessageId} ({ErrorType})", message.Id, ex.GetType().Name);
             }
         }
 
@@ -551,6 +587,8 @@ internal sealed class PageMessageIngestor(
         Action updateConversation,
         CancellationToken ct)
     {
+        if (channel.Platform == SocialPlatform.Zalo)
+            return await RecordZaloOutboundAsync(channel, conversation, messageId, text, ct);
         if (!string.IsNullOrWhiteSpace(messageId))
         {
             await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
@@ -565,6 +603,6 @@ internal sealed class PageMessageIngestor(
         }
         updateConversation();
         await db.SaveChangesAsync(ct);
-        return (await new EfPageConversationReadStore(db).GetAsync(conversation.Id, ct))!;
+        return (await new EfPageConversationReadStore(db, replyState).GetAsync(conversation.Id, ct))!;
     }
 }

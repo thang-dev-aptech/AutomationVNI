@@ -28,6 +28,7 @@ public sealed class DefaultInboxSourceRegistry : IInboxSourceRegistry
         new("messenger", "Messenger", SocialPlatform.Facebook, IncludesMessages: true, IncludesComments: false, SortOrder: 1),
         new("facebook", "Facebook", SocialPlatform.Facebook, IncludesMessages: false, IncludesComments: true, SortOrder: 2),
         new("instagram", "Instagram", SocialPlatform.Instagram, IncludesMessages: true, IncludesComments: true, SortOrder: 3),
+        new("zalo", "Zalo", SocialPlatform.Zalo, IncludesMessages: true, IncludesComments: false, SortOrder: 4),
     ];
 
     public IReadOnlyList<InboxSource> All => Defaults;

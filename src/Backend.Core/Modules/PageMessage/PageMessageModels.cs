@@ -1,4 +1,6 @@
 using Backend.Shared;
+using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 
 namespace Backend.Modules.PageMessage;
 
@@ -24,6 +26,9 @@ public enum MessageActionType
 public class PageConversationModel : BaseEntity
 {
     public Guid SocialChannelId { get; set; }
+    /// <summary>Message conversations are Direct by default for legacy rows.</summary>
+    public ZaloConversationKind ConversationKind { get; set; } = ZaloConversationKind.Direct;
+    public string? GroupName { get; set; }
     public string ExternalConversationId { get; set; } = string.Empty;
     public string ParticipantExternalId { get; set; } = string.Empty;
     public string? ParticipantName { get; set; }
@@ -31,6 +36,7 @@ public class PageConversationModel : BaseEntity
     public string? Snippet { get; set; }
     public DateTime? LastMessageAt { get; set; }
     public DateTime? LastCustomerMessageAt { get; set; }
+    public DateTime? ProfileFetchedAt { get; set; }
     public DateTime? LastPageMessageAt { get; set; }
     /// <summary>Thời điểm app đánh dấu đã đọc (U1). Không lấy từ Graph unread_count.</summary>
     public DateTime? LastReadAtUtc { get; set; }
@@ -49,8 +55,11 @@ public class PageMessageModel : BaseEntity
 {
     public Guid PageConversationId { get; set; }
     public Guid SocialChannelId { get; set; }
+    public SocialPlatform Platform { get; set; } = SocialPlatform.Facebook;
     public string ExternalMessageId { get; set; } = string.Empty;
+    public string? QuotedExternalMessageId { get; set; }
     public string? SenderExternalId { get; set; }
+    public string? SenderName { get; set; }
     public string? RecipientExternalId { get; set; }
     public string? Text { get; set; }
     public string? AttachmentsJson { get; set; }

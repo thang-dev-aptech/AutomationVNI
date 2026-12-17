@@ -22,6 +22,8 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialComment.Enums;
 using Backend.Modules.Users;
+using Backend.Modules.Users.Application;
+using Backend.Modules.Users.Infrastructure;
 using Backend.Shared;
 using Backend.Shared.Meta;
 using Backend.Shared.PageMessage;
@@ -84,15 +86,19 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddLogging();
                     services.AddIdentityCore<ApplicationUser>(o =>
                         {
-                            o.Password.RequireDigit = false;
-                            o.Password.RequiredLength = 4;
+                            o.Password.RequireDigit = true;
+                            o.Password.RequiredLength = 8;
                             o.Password.RequireNonAlphanumeric = false;
                             o.Password.RequireUppercase = false;
                             o.Password.RequireLowercase = false;
                         })
                         .AddRoles<ApplicationRole>()
+                        .AddDefaultTokenProviders()
+                        .AddSignInManager()
                         .AddEntityFrameworkStores<AppDbContext>();
                     services.AddScoped<UsersService>();
+                    services.AddScoped<IUserAdministrationStore, EfUserAdministrationStore>();
+                    services.AddScoped<UserAdministrationService>();
                     services.AddCrmAutoAssign();
                     services.AddCrmTags();
                     services.AddCrmInbox();
@@ -204,6 +210,19 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         },
         ["POST api/CrmCustomer/{id:guid}/phone/confirm"] = async () =>
             new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/phone/confirm", Json(new { phoneE164 = Phone() })),
+        ["DELETE api/CrmCustomer/{id:guid}/phone/{phoneId:guid}"] = async () =>
+        {
+            var customerId = await SeedCustomerAsync();
+            var phoneId = Guid.NewGuid();
+            await using var db = new AppDbContext(_options);
+            db.CrmCustomerPhoneSuggestions.Add(new CrmCustomerPhoneSuggestionModel
+            {
+                Id = phoneId, CrmCustomerId = customerId, PhoneE164 = Phone(),
+                IsDismissed = false, IsDeleted = false, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            await db.SaveChangesAsync();
+            return new Call($"api/CrmCustomer/{customerId}/phone/{phoneId}");
+        },
         ["POST api/CrmCustomer/{id:guid}/tags"] = async () =>
             new Call($"api/CrmCustomer/{await SeedCustomerAsync()}/tags", Json(new { tagId = await SeedTagAsync() })),
         ["POST api/CrmCustomer/backfill"] = () => Url("api/CrmCustomer/backfill", new { }),
@@ -337,6 +356,17 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
             new Call($"api/CrmMockMessaging/conversations/{await SeedConversationAsync()}/incoming", Json(new { text = "khách giả" })),
 
         ["GET api/Users"] = () => Url("api/Users"),
+        ["GET api/Users/admin"] = () => Url("api/Users/admin"),
+        ["POST api/Users"] = () => Url("api/Users", new { fullName = Name("Tài khoản"), email = $"new{_seq}@matrix.test", password = "Pass1234!", role = "Viewer" }),
+        ["PUT api/Users/{id:guid}"] = async () => new Call($"api/Users/{await SeedUserAsync($"edit{_seq}@matrix.test", "Viewer")}", Json(new { fullName = Name("Đổi tên"), role = "Reviewer" })),
+        ["PUT api/Users/{id:guid}/lock"] = async () => new Call($"api/Users/{await SeedUserAsync($"lock{_seq}@matrix.test", "Viewer")}/lock"),
+        ["PUT api/Users/{id:guid}/unlock"] = async () =>
+        {
+            var id = await SeedUserAsync($"unlock{_seq}@matrix.test", "Viewer");
+            await AdminDataAsync(HttpMethod.Put, $"api/Users/{id}/lock", null);
+            return new Call($"api/Users/{id}/unlock");
+        },
+        ["PUT api/Users/{id:guid}/password"] = async () => new Call($"api/Users/{await SeedUserAsync($"reset{_seq}@matrix.test", "Viewer")}/password", Json(new { password = "Pass5678!" })),
     };
 
     [Fact]
@@ -373,6 +403,134 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         Assert.True(calls >= CrmEndpointRoleMatrixTests.Matrix.Length * 2);
     }
 
+    [Fact]
+    public async Task AccountManagement_RejectsWeakOrDuplicateEmailAndProtectsLastAdmin()
+    {
+        using var weak = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"],
+            new { fullName = "Yếu", email = "weak@matrix.test", password = "weak", role = "Viewer" });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, weak.StatusCode);
+        using var invalidRole = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"],
+            new { fullName = "Sai quyền", email = "invalid-role@matrix.test", password = "Initial123", role = "Owner" });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalidRole.StatusCode);
+
+        var payload = new { fullName = "Tài khoản mới", email = "duplicate@matrix.test", password = "Initial123", role = "Viewer" };
+        using var created = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], payload);
+        Assert.Equal(System.Net.HttpStatusCode.Created, created.StatusCode);
+        using var duplicate = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"],
+            new { fullName = "Trùng", email = "DUPLICATE@MATRIX.TEST", password = "Initial123", role = "Viewer" });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, duplicate.StatusCode);
+        var concurrentPayload = new { fullName = "Song song", email = "parallel-email@matrix.test", password = "Initial123", role = "Viewer" };
+        var parallel = await Task.WhenAll(
+            SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], concurrentPayload),
+            SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], concurrentPayload));
+        using var parallelOne = parallel[0];
+        using var parallelTwo = parallel[1];
+        Assert.Single(new[] { parallelOne.StatusCode, parallelTwo.StatusCode }, status => status == System.Net.HttpStatusCode.Created);
+        Assert.Single(new[] { parallelOne.StatusCode, parallelTwo.StatusCode }, status => status == System.Net.HttpStatusCode.BadRequest);
+
+        using var selfLock = await SendWithActorAsync(HttpMethod.Put, $"/api/Users/{_actors["Admin"]}/lock", "Admin", _actors["Admin"], null);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, selfLock.StatusCode);
+        using var selfDemotion = await SendWithActorAsync(HttpMethod.Put, $"/api/Users/{_actors["Admin"]}", "Admin", _actors["Admin"],
+            new { fullName = "Admin", role = "Viewer" });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, selfDemotion.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConcurrentAdminDemotions_LeaveAtLeastOneActiveAdmin()
+    {
+        var secondAdmin = await SeedUserAsync("second-admin@matrix.test", "Admin");
+        var adminA = _actors["Admin"];
+        var demoteB = SendWithActorAsync(HttpMethod.Put, $"/api/Users/{secondAdmin}", "Admin", adminA,
+            new { fullName = "Admin B", role = "Viewer" });
+        var lockA = SendWithActorAsync(HttpMethod.Put, $"/api/Users/{adminA}/lock", "Admin", secondAdmin, null);
+        using var first = await demoteB;
+        using var second = await lockA;
+        Assert.Single(new[] { first.StatusCode, second.StatusCode }, status => status == System.Net.HttpStatusCode.OK);
+        Assert.Single(new[] { first.StatusCode, second.StatusCode }, status => status == System.Net.HttpStatusCode.Forbidden);
+        await using var scope = _host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var adminAUser = await users.FindByIdAsync(adminA.ToString());
+        var adminBUser = await users.FindByIdAsync(secondAdmin.ToString());
+        var aIsAdmin = UsersService.IsActive(adminAUser!) && (await users.GetRolesAsync(adminAUser!)).Contains("Admin");
+        var bIsAdmin = UsersService.IsActive(adminBUser!) && (await users.GetRolesAsync(adminBUser!)).Contains("Admin");
+        Assert.Single(new[] { aIsAdmin, bIsAdmin }, x => x);
+        var staleActorId = aIsAdmin ? secondAdmin : adminA;
+
+        var userCount = await users.Users.CountAsync();
+        await using var auditDb = new AppDbContext(_options);
+        var auditCount = await auditDb.Set<UserManagementAuditModel>().CountAsync();
+        (HttpMethod Method, string Url, object? Body)[] staleRequests =
+        [
+            (HttpMethod.Get, "/api/Users/admin", null),
+            (HttpMethod.Post, "/api/Users", new { fullName = "No access", email = "stale-token@matrix.test", password = "Initial123", role = "Viewer" }),
+            (HttpMethod.Put, $"/api/Users/{adminA}", new { fullName = "No access", role = "Viewer" }),
+            (HttpMethod.Put, $"/api/Users/{adminA}/lock", null),
+            (HttpMethod.Put, $"/api/Users/{adminA}/unlock", null),
+            (HttpMethod.Put, $"/api/Users/{adminA}/password", new { password = "Replacement123" })
+        ];
+        foreach (var request in staleRequests)
+        {
+            using var response = await SendWithActorAsync(request.Method, request.Url, "Admin", staleActorId, request.Body);
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        }
+        Assert.Equal(userCount, await users.Users.CountAsync());
+        Assert.Equal(auditCount, await auditDb.Set<UserManagementAuditModel>().CountAsync());
+    }
+
+    [Fact]
+    public async Task PasswordResetAndLockEndpoints_ChangeIdentityCredentialAndLockoutState()
+    {
+        var created = await AdminDataAsync(HttpMethod.Post, "api/Users", new
+        {
+            fullName = "Credential check", email = "credential-check@matrix.test", password = "OldPass123", role = "Viewer"
+        });
+        var userId = created.GetProperty("id").GetGuid();
+        await AdminDataAsync(HttpMethod.Put, $"api/Users/{userId}/password", new { password = "NewPass456" });
+        await AdminDataAsync(HttpMethod.Put, $"api/Users/{userId}/lock", null);
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var user = await users.FindByIdAsync(userId.ToString());
+            Assert.NotNull(user);
+            Assert.False(await users.CheckPasswordAsync(user, "OldPass123"));
+            Assert.True(await users.CheckPasswordAsync(user, "NewPass456"));
+            Assert.True(await users.IsLockedOutAsync(user));
+            var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<ApplicationUser>>();
+            Assert.Equal(Microsoft.AspNetCore.Identity.SignInResult.LockedOut,
+                await signIn.CheckPasswordSignInAsync(user, "NewPass456", lockoutOnFailure: false));
+        }
+        await AdminDataAsync(HttpMethod.Put, $"api/Users/{userId}/unlock", null);
+        await using var finalScope = _host.Services.CreateAsyncScope();
+        var finalUsers = finalScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var unlockedUser = (await finalUsers.FindByIdAsync(userId.ToString()))!;
+        Assert.False(await finalUsers.IsLockedOutAsync(unlockedUser));
+        var finalSignIn = finalScope.ServiceProvider.GetRequiredService<SignInManager<ApplicationUser>>();
+        Assert.True((await finalSignIn.CheckPasswordSignInAsync(unlockedUser, "NewPass456", lockoutOnFailure: false)).Succeeded);
+    }
+
+    [Fact]
+    public async Task RoleAssignmentFailure_RollsBackNewAccount()
+    {
+        await using (var db = new AppDbContext(_options))
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION fail_account_role_assignment() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'simulated role assignment failure'; END;
+                $$;
+                CREATE TRIGGER fail_account_role_assignment BEFORE INSERT ON "AspNetUserRoles"
+                FOR EACH ROW EXECUTE FUNCTION fail_account_role_assignment();
+                """);
+        }
+        using var response = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], new
+        {
+            fullName = "Rollback check", email = "role-failure@matrix.test", password = "Initial123", role = "Viewer"
+        });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        await using var scope = _host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        Assert.Null(await users.FindByEmailAsync("role-failure@matrix.test"));
+    }
+
     private static Task<Call> Url(string url, object? body = null) => Task.FromResult(new Call(url, body is null ? null : Json(body)));
 
     private static HttpContent Json(object body) => JsonContent.Create(body);
@@ -400,6 +558,13 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         var text = await res.Content.ReadAsStringAsync();
         Assert.True(res.IsSuccessStatusCode, $"seed {method} {url} → {(int)res.StatusCode} {text}");
         return JsonDocument.Parse(text).RootElement.GetProperty("data").Clone();
+    }
+
+    private Task<HttpResponseMessage> SendWithActorAsync(HttpMethod method, string url, string role, Guid actorId, object? body)
+    {
+        var request = new HttpRequestMessage(method, url) { Content = body is null ? null : Json(body) };
+        request.Headers.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, $"{role}:{actorId}");
+        return _client.SendAsync(request);
     }
 
     private async Task<Guid> SeedUserAsync(string email, string role)

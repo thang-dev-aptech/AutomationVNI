@@ -265,6 +265,21 @@ public sealed class CrmInboxSourceTests : IAsyncLifetime
         Assert.Equal(1, sources.Single().Unread);
     }
 
+    [Fact]
+    public async Task E_ZaloSource_FiltersOnlyZaloMessagesAndDoesNotLeakIntoMessenger()
+    {
+        var facebook = await SeedChannelAsync("FB Page", SocialPlatform.Facebook);
+        var zalo = await SeedChannelAsync("VNI Zalo OA", SocialPlatform.Zalo);
+        var messenger = await SeedConversationAsync(facebook, "Khách Messenger");
+        var oa = await SeedConversationAsync(zalo, "Khách Zalo");
+
+        Assert.Equal([oa], await FilterIdsAsync(new { source = "zalo" }));
+        Assert.Equal([messenger], await FilterIdsAsync(new { source = "messenger" }));
+        var sources = await ReadSourcesAsync(await SendAsync(HttpMethod.Get, "/api/CrmInbox/sources", "Admin"));
+        Assert.Equal(["messenger", "facebook", "zalo"], sources.Select(x => x.Key));
+        Assert.Equal(1, sources.Single(x => x.Key == "zalo").Unread);
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────
     private static List<Guid> Sorted(IEnumerable<Guid> ids) => ids.OrderBy(x => x).ToList();
 

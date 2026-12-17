@@ -1,4 +1,5 @@
 using System.Net;
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
@@ -18,6 +19,8 @@ using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialConnection.Api;
 using Backend.Modules.Users;
+using Backend.Modules.Users.Application;
+using Backend.Modules.Users.Infrastructure;
 using Backend.Shared;
 using Backend.Shared.Meta;
 using Backend.Shared.Middleware;
@@ -57,6 +60,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
     private readonly IHost _host;
     private readonly HttpClient _client;
     private readonly Guid _actorId = Guid.NewGuid();
+    private readonly CollectingLoggerProvider _loggerProvider = new();
     private readonly TaskCompletionSource _releaseStream = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool? _requestBodyWasBuffered;
 
@@ -77,12 +81,21 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
-                    services.AddLogging();
-                    services.AddIdentityCore<ApplicationUser>()
+                    services.AddLogging(builder => { builder.SetMinimumLevel(LogLevel.Trace); builder.AddProvider(_loggerProvider); });
+                    services.AddIdentityCore<ApplicationUser>(options =>
+                        {
+                            options.Password.RequiredLength = 8;
+                            options.Password.RequireDigit = true;
+                            options.Password.RequireNonAlphanumeric = false;
+                            options.Password.RequireUppercase = false;
+                            options.Password.RequireLowercase = false;
+                        })
                         .AddRoles<ApplicationRole>()
                         .AddEntityFrameworkStores<AppDbContext>()
                         .AddDefaultTokenProviders();
                     services.AddScoped<UsersService>();
+                    services.AddScoped<IUserAdministrationStore, EfUserAdministrationStore>();
+                    services.AddScoped<UserAdministrationService>();
                     services.AddScoped<ApiLogRepository>();
                     services.AddSocialChannels();
                     services.AddSocialConnections();
@@ -413,11 +426,79 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
 
         using var res = await SendAsync(HttpMethod.Get, "/api/Users", "Admin");
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var responseBody = await res.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("logleak.staff@vni.test", responseBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"email\"", responseBody, StringComparison.OrdinalIgnoreCase);
 
         var log = Assert.Single(await LogsAsync());
         AssertMetadataOnly(log);
         Assert.Equal("/api/Users", log.Endpoint);
         Assert.DoesNotContain("logleak", JsonSerializer.Serialize(log), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task AccountCreateAndPasswordReset_NeverLogOrReturnPasswords_OnSuccessOrFailure()
+    {
+        const string createSecret = "PasswordMarker987";
+        const string weakCreateSecret = "WeakMarkerPassword";
+        const string duplicateSecret = "DuplicateMarker456";
+        const string resetSecret = "ResetMarker456";
+        const string weakResetSecret = "WeakResetMarker";
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var roles = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
+            foreach (var role in IdentitySeeder.DefaultRoles)
+                if (!await roles.RoleExistsAsync(role))
+                    Assert.True((await roles.CreateAsync(new ApplicationRole { Id = Guid.NewGuid(), Name = role })).Succeeded);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var actor = new ApplicationUser { Id = _actorId, UserName = "admin-actor@vni.test", Email = "admin-actor@vni.test", LockoutEnabled = true };
+            Assert.True((await users.CreateAsync(actor)).Succeeded);
+            Assert.True((await users.AddToRoleAsync(actor, "Admin")).Succeeded);
+        }
+
+        using var response = await SendAsync(HttpMethod.Post, "/api/Users", "Admin", new
+        {
+            fullName = "Tài khoản thử nghiệm", email = "account-create@vni.test", password = createSecret, role = "Viewer"
+        });
+        var responseBody = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.Created, $"{response.StatusCode}: {responseBody}");
+        Assert.DoesNotContain(createSecret, responseBody, StringComparison.Ordinal);
+        var userId = JsonDocument.Parse(responseBody).RootElement.GetProperty("data").GetProperty("id").GetGuid();
+
+        using var weakCreate = await SendAsync(HttpMethod.Post, "/api/Users", "Admin", new
+        {
+            fullName = "Yếu", email = "weak-password@vni.test", password = weakCreateSecret, role = "Viewer"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, weakCreate.StatusCode);
+        using var duplicate = await SendAsync(HttpMethod.Post, "/api/Users", "Admin", new
+        {
+            fullName = "Trùng", email = "ACCOUNT-CREATE@VNI.TEST", password = duplicateSecret, role = "Viewer"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
+        Assert.Contains("đã được sử dụng", await duplicate.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+        using var reset = await SendAsync(HttpMethod.Put, $"/api/Users/{userId}/password", "Admin", new { password = resetSecret });
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        using var weakReset = await SendAsync(HttpMethod.Put, $"/api/Users/{userId}/password", "Admin", new { password = weakResetSecret });
+        Assert.Equal(HttpStatusCode.BadRequest, weakReset.StatusCode);
+
+        var secrets = new[] { createSecret, weakCreateSecret, duplicateSecret, resetSecret, weakResetSecret };
+        foreach (var body in new[] { responseBody, await weakCreate.Content.ReadAsStringAsync(), await duplicate.Content.ReadAsStringAsync(), await reset.Content.ReadAsStringAsync(), await weakReset.Content.ReadAsStringAsync() })
+            foreach (var secret in secrets) Assert.DoesNotContain(secret, body, StringComparison.Ordinal);
+        var logs = await LogsAsync();
+        Assert.Equal(5, logs.Count);
+        Assert.All(logs, AssertMetadataOnly);
+        var logJson = JsonSerializer.Serialize(logs);
+        var appLogText = string.Join("\n", _loggerProvider.Messages);
+        foreach (var secret in secrets)
+        {
+            Assert.DoesNotContain(secret, logJson, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, appLogText, StringComparison.Ordinal);
+        }
+        await using var db = new AppDbContext(_options);
+        var audits = await db.Set<UserManagementAuditModel>().AsNoTracking().ToListAsync();
+        Assert.Equal(2, audits.Count);
+        var auditJson = JsonSerializer.Serialize(audits);
+        foreach (var secret in secrets) Assert.DoesNotContain(secret, auditJson, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -565,6 +646,23 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
             }, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+        }
+    }
+
+    private sealed class CollectingLoggerProvider : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<string> _messages = new();
+        public IReadOnlyCollection<string> Messages => _messages.ToArray();
+        public ILogger CreateLogger(string categoryName) => new CollectingLogger(categoryName, _messages);
+        public void Dispose() { }
+
+        private sealed class CollectingLogger(string category, ConcurrentQueue<string> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Trace;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+                => messages.Enqueue($"{logLevel} {category} {formatter(state, exception)} {exception}");
         }
     }
 }

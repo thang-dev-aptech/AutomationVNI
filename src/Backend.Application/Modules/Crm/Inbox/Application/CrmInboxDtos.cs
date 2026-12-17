@@ -32,6 +32,17 @@ public class CrmInboxFilterRequest : PagedFilterRequest
     public bool? UnreadOnly { get; set; }
     public DateTime? From { get; set; }
     public DateTime? To { get; set; }
+    /// <summary>Loại kênh Zalo (InboxZaloKinds): oa | personal. Trống = mọi kênh. Giá trị lạ → 400.</summary>
+    public string? ZaloKind { get; set; }
+}
+
+/// <summary>Giá trị của <see cref="CrmInboxFilterRequest.ZaloKind"/>.</summary>
+public static class InboxZaloKinds
+{
+    /// <summary>Kênh Zalo OA (Zalo mà không phải Zalo cá nhân).</summary>
+    public const string Oa = "oa";
+    /// <summary>Kênh Zalo cá nhân (ghép qua tiện ích).</summary>
+    public const string Personal = "personal";
 }
 
 public class CrmInboxSourceResponse
@@ -49,7 +60,8 @@ public sealed record CrmInboxChannelActivityResponse(
     string? AvatarUrl,
     SocialPlatform Platform,
     int UnreadConversations,
-    DateTime LastMessageAt);
+    DateTime LastMessageAt,
+    bool IsZaloPersonal = false);
 
 public class CrmInboxListItemResponse
 {
@@ -60,6 +72,7 @@ public class CrmInboxListItemResponse
     /// <summary>Nền tảng của kênh — frontend dùng để gắn badge nguồn lên avatar.</summary>
     public SocialPlatform? Platform { get; set; }
     public string? DisplayName { get; set; }
+    public string? AvatarUrl { get; set; }
     public string? Snippet { get; set; }
     /// <summary>Thời điểm hoạt động phía khách — dùng để sắp xếp.</summary>
     public DateTime? LastCustomerActivityAt { get; set; }
@@ -71,6 +84,8 @@ public class CrmInboxListItemResponse
     public DateTime? ReplyWindowClosesAt { get; set; }
     /// <summary>Hội thoại tin nhắn có tin hẹn giờ đang chờ gửi (icon đồng hồ).</summary>
     public bool HasPendingScheduled { get; set; }
+    /// <summary>Chỉ có với hội thoại Zalo; kênh khác null.</summary>
+    public Backend.Modules.PageMessage.Application.ReplyPolicyResponse? ReplyPolicy { get; set; }
     public IReadOnlyList<CrmTagResponse> Tags { get; set; } = [];
 }
 
@@ -107,6 +122,8 @@ public class CrmInboxCustomerPanelResponse
     /// </summary>
     public IReadOnlyList<CrmInboxMediaItemResponse> Media { get; set; } = [];
     public IReadOnlyList<CrmTimelineItemResponse> Activities { get; set; } = [];
+    /// <summary>Chỉ có với hội thoại Zalo; kênh khác null.</summary>
+    public Backend.Modules.PageMessage.Application.ReplyPolicyResponse? ReplyPolicy { get; set; }
 }
 
 public class CrmInboxParticipantResponse
@@ -123,6 +140,8 @@ public class CrmInboxLinkedCustomerResponse
     public Guid Id { get; set; }
     public string DisplayName { get; set; } = string.Empty;
     public string? PhoneE164 { get; set; }
+    /// <summary>Confirmed secondary phones stored in CrmCustomerPhoneSuggestions.</summary>
+    public IReadOnlyList<CrmCustomerPhoneSuggestionResponse> PhoneSuggestions { get; set; } = [];
     /// <summary>Model CRM chưa có email — luôn null.</summary>
     public string? Email { get; set; }
     public IReadOnlyList<Guid> TagIds { get; set; } = [];

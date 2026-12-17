@@ -1,0 +1,3 @@
+/* TẠM: chưa có font của vni.edu.vn. Popup dùng font dự phòng "Segoe UI", system-ui.
+   Chạy extensions/zalo/scripts/fetch-brand-assets.sh trên máy có mạng để chép font của trang vào thư mục này
+   và ghi lại file này bằng @font-face trỏ tới các file .woff2 đã chép. Không tải font từ mạng lúc chạy. */

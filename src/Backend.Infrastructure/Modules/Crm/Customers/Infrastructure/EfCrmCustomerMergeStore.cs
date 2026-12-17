@@ -95,10 +95,28 @@ internal sealed class EfCrmCustomerMergeStore(AppDbContext db) : ICrmCustomerMer
         return (sourceSuggestions, keptSuggestionPhones);
     }
 
+    public Task<List<CrmCustomerPhoneSuggestionModel>> LoadStaffDeletedPhonesAsync(Guid sourceCustomerId, CancellationToken ct)
+        => db.CrmCustomerPhoneSuggestions.AsNoTracking()
+            .Where(x => x.CrmCustomerId == sourceCustomerId && x.DeletedByStaff)
+            .ToListAsync(ct);
+
+    public Task<bool> HasOpenPhoneAsync(Guid customerId, string phone, CancellationToken ct)
+        => db.CrmCustomerPhoneSuggestions.AnyAsync(x => x.CrmCustomerId == customerId && x.PhoneE164 == phone
+            && !x.IsDeleted && !x.IsDismissed, ct);
+
+    public void StageStaffDeletionCopy(CrmCustomerPhoneSuggestionModel copy) => db.CrmCustomerPhoneSuggestions.Add(copy);
+
+    public Task ClearStaffDeletionCopiesAsync(List<Guid> ids, CancellationToken ct)
+        => db.CrmCustomerPhoneSuggestions.Where(x => ids.Contains(x.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.DeletedByStaff, false), ct);
+
     public void StageMergeRecord(CrmCustomerMergeRecordModel record) => db.CrmCustomerMergeRecords.Add(record);
 
     public Task<CrmCustomerMergeRecordModel?> FindMergeRecordAsync(Guid id, CancellationToken ct)
         => db.CrmCustomerMergeRecords.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+
+    public Task ReloadMergeRecordAsync(CrmCustomerMergeRecordModel record, CancellationToken ct)
+        => db.Entry(record).ReloadAsync(ct);
 
     public async Task<bool> HasLinksMovedElsewhereAsync(
         Guid mergeRecordId, Guid keptId, Guid sourceId, CustomerMergeLinks links, CancellationToken ct)
@@ -119,6 +137,10 @@ internal sealed class EfCrmCustomerMergeStore(AppDbContext db) : ICrmCustomerMer
 
     public Task<CrmCustomerModel?> FindSourceForRestoreAsync(Guid id, CancellationToken ct)
         => db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id, ct);
+
+    public Task<CrmCustomerModel?> FindCustomerForUpdateIncludingDeletedAsync(Guid id, CancellationToken ct)
+        => db.CrmCustomers.FromSqlInterpolated($"SELECT * FROM \"CrmCustomers\" WHERE \"Id\" = {id} FOR UPDATE")
+            .IgnoreQueryFilters().SingleOrDefaultAsync(ct);
 
     public void StageRestoredCustomer(CrmCustomerModel customer) => db.CrmCustomers.Add(customer);
 
@@ -177,7 +199,8 @@ internal sealed class EfCrmCustomerMergeStore(AppDbContext db) : ICrmCustomerMer
             .ExecuteUpdateAsync(s => s
                 .SetProperty(x => x.CrmCustomerId, sourceId)
                 .SetProperty(x => x.UpdatedAt, DateTime.UtcNow)
-                .SetProperty(x => x.IsDeleted, false), ct);
+                .SetProperty(x => x.IsDeleted, x => x.DeletedByStaff)
+                .SetProperty(x => x.DeletedAt, x => x.DeletedByStaff ? x.DeletedAt : null), ct);
 
         // Cơ hội: trả về khách nguồn nhưng KHÔNG hồi sinh cơ hội đã bị xoá sau khi gộp.
         await db.CrmOpportunities

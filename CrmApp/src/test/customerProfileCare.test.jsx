@@ -124,7 +124,7 @@ describe('AC crm-profile-care-test (925780ff) — CrmApp Vitest', () => {
   })
 
   // 2. Customer Profile
-  describe('Customer Profile (Hồ sơ, Dòng thời gian, Ghi chú, Nhắc việc, Gợi ý SĐT)', () => {
+  describe('Customer Profile (Hồ sơ, Dòng thời gian, Ghi chú, Nhắc việc, số điện thoại khác)', () => {
     beforeEach(() => {
       vi.spyOn(customerApi, 'get').mockResolvedValue(mockCustomer)
       vi.spyOn(customerApi, 'getTimeline').mockResolvedValue(mockTimeline)
@@ -163,7 +163,48 @@ describe('AC crm-profile-care-test (925780ff) — CrmApp Vitest', () => {
       })
     })
 
-    it('confirms phone suggestion when user clicks "Xác nhận số này"', async () => {
+    it('confirms removal of an other phone, preserves on cancel, and updates the list on success', async () => {
+      const deleteSpy = vi.spyOn(customerApi, 'deleteOtherPhone').mockResolvedValue({})
+      render(<MemoryRouter><CustomerProfile customerId={mockCustomer.id} onBack={vi.fn()} /></MemoryRouter>)
+      const row = await screen.findByTestId('phone-suggestion-sug-1')
+      expect(row).toHaveTextContent('0988 776 655')
+      expect(screen.getByText('Số điện thoại khác')).toBeInTheDocument()
+      expect(screen.getByTestId('btn-confirm-phone-sug-1')).toHaveTextContent('Đặt làm số chính')
+
+      fireEvent.click(screen.getByTestId('btn-delete-phone-sug-1'))
+      expect(await screen.findByRole('dialog', { name: 'Xoá số điện thoại khác?' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }))
+      expect(deleteSpy).not.toHaveBeenCalled()
+      expect(screen.getByTestId('phone-suggestion-sug-1')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('btn-delete-phone-sug-1'))
+      fireEvent.click(screen.getByRole('button', { name: 'Xoá số' }))
+      await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith(mockCustomer.id, 'sug-1'))
+      await waitFor(() => expect(screen.queryByTestId('phone-suggestion-sug-1')).not.toBeInTheDocument())
+    })
+
+    it('does not show other-phone management actions to Viewer', async () => {
+      useAuthStore.getState().setAuth('mock-token', { email: 'viewer@vni.local', roles: ['Viewer'] })
+      render(<MemoryRouter><CustomerProfile customerId={mockCustomer.id} /></MemoryRouter>)
+      await screen.findByTestId('phone-suggestions-box')
+      expect(screen.queryByTestId('btn-delete-phone-sug-1')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('btn-confirm-phone-sug-1')).not.toBeInTheDocument()
+    })
+
+    it('sends an empty string when staff clears the saved primary phone', async () => {
+      const updateSpy = vi.spyOn(customerApi, 'update').mockResolvedValue({})
+      render(<MemoryRouter><CustomerProfile customerId={mockCustomer.id} onBack={vi.fn()} /></MemoryRouter>)
+      await screen.findByTestId('profile-display-name')
+      fireEvent.click(screen.getByTestId('btn-edit-profile'))
+      fireEvent.change(screen.getByTestId('input-edit-phone'), { target: { value: '' } })
+      fireEvent.click(screen.getByTestId('btn-save-edit-profile'))
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(mockCustomer.id, {
+        displayName: mockCustomer.displayName,
+        phoneE164: '',
+      }))
+    })
+
+    it('sets an active other phone as primary when staff clicks "Đặt làm số chính"', async () => {
       const confirmSpy = vi.spyOn(customerApi, 'confirmPhone').mockResolvedValue({ success: true })
 
       render(

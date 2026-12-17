@@ -256,13 +256,15 @@ public sealed class MediaCaptionWorkerTests : IAsyncLifetime
     private sealed class TestWorker(IServiceScopeFactory scopeFactory, Func<Guid, CancellationToken, Task>? generate)
         : MediaCaptionWorker(scopeFactory, Options.Create(new MediaCaptionWorkerOptions()), NullLogger<MediaCaptionWorker>.Instance)
     {
+        private readonly IServiceScopeFactory _scopes = scopeFactory;
+
         public Task RecoverAsync() => RecoverRunningAsync(CancellationToken.None);
         public async Task ProcessUntilIdleAsync()
         {
             while (true)
             {
                 await ProcessOneAsync(CancellationToken.None);
-                using var scope = scopeFactory.CreateScope();
+                using var scope = _scopes.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 if (!await db.MediaCaptionJobItems.AnyAsync(x => !x.IsDeleted && x.Status == MediaCaptionJobItemStatus.Pending)) return;
             }

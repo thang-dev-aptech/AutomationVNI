@@ -182,7 +182,7 @@ export const InboxSourceTabs = ({
                 flexShrink: 0,
               }}
             >
-              <PlatformLogo name={s.key} />
+              <PlatformLogo name={s.key === 'zalo' ? 'zalo-any' : s.key} />
             </span>
             <span>{s.label}</span>
             {unreadCount > 0 && (

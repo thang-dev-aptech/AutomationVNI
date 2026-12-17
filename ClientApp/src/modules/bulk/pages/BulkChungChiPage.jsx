@@ -32,7 +32,7 @@ export default function BulkChungChiPage() {
     error: channelsErrorDetail,
     refetch: refetchChannels,
   } = useChungChiEligiblePages()
-  const channels = Array.isArray(channelData) ? channelData : []
+  const channels = Array.isArray(channelData) ? channelData.filter((channel) => Number(channel.platform) !== 6) : []
 
   const createMutation = useMutation({
     mutationFn: async (payload) => unwrapApiData(await bulkApi.createChungChi(payload)),

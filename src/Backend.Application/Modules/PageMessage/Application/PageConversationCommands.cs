@@ -1,4 +1,7 @@
 using Backend.Modules.SocialChannel;
+using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 
 namespace Backend.Modules.PageMessage.Application;
 
@@ -17,7 +20,10 @@ public interface IPageMessageEchoRecorder
     Task<PageConversationResponse> RecordAsync(SocialChannelModel channel, PageConversationModel conversation, string? messageId, string text, Action updateConversation, CancellationToken ct);
 }
 
-public sealed class PageConversationCommands(IPageConversationStore store, MessagingGatewayResolver resolver, IPageMessageEchoRecorder echoRecorder)
+public sealed class PageConversationCommands(
+    IPageConversationStore store,
+    MessagingGatewayResolver resolver,
+    IPageMessageEchoRecorder echoRecorder)
 {
     public async Task<PageConversationResponse> SendAsync(Guid id, SendPageMessageRequest request, CancellationToken ct)
         => (await SendWithMessageIdAsync(id, request, ct)).Conversation;
@@ -26,11 +32,15 @@ public sealed class PageConversationCommands(IPageConversationStore store, Messa
     {
         var conversation = await store.GetConversationOrThrowAsync(id, ct);
         var channel = await store.GetChannelOrThrowAsync(conversation.SocialChannelId, ct);
+        if (channel.Platform == SocialPlatform.Zalo)
+            throw new ZaloReplyPolicyException("ZaloManualReplyOnly", "Tin Zalo chỉ được gửi bằng thao tác trả lời thủ công.");
         if (string.IsNullOrWhiteSpace(request.Text))
             throw new ArgumentException("Nội dung tin nhắn không được để trống");
         if (!conversation.LastCustomerMessageAt.HasValue || conversation.LastCustomerMessageAt.Value.Add(TimeSpan.FromHours(24)) <= DateTime.UtcNow)
+        {
             throw new ReplyWindowClosedException("Cửa sổ gửi tin 24 giờ đã đóng (kể từ tin cuối của khách). " +
                 "Không dùng thẻ HUMAN_AGENT — hãy chờ khách nhắn lại hoặc dùng Private Reply từ bình luận.");
+        }
 
         var result = await resolver.Resolve(channel).SendTextAsync(conversation.Id, channel, conversation.ParticipantExternalId, request.Text, ct);
         await store.AddActionLogAsync(conversation.Id, MessageActionType.Reply, request.Text.Trim(), result.Success, result.ErrorMessage, result.MessageId, ct);
@@ -91,4 +101,9 @@ public sealed class PageConversationCommands(IPageConversationStore store, Messa
         await store.AddActionLogAsync(id, MessageActionType.AddNote, conversation.InternalNote, true, null, null, ct);
         return (await store.GetAsync(id, ct))!;
     }
+}
+
+public sealed class ZaloReplyPolicyException(string reasonCode, string message) : InvalidOperationException(message)
+{
+    public string ReasonCode { get; } = reasonCode;
 }

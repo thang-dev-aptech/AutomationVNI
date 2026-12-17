@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Claims;
 using Backend.Api;
 using Backend.Data;
 using Backend.Modules.ApiLog;
@@ -24,6 +25,10 @@ using Backend.Modules.PublishLog.Infrastructure;
 using Backend.Modules.SocialChannel.Api;
 using Backend.Modules.SocialComment;
 using Backend.Modules.SocialConnection.Api;
+using Backend.Modules.PageMessage.ZaloOa.Api;
+using Backend.Modules.PageMessage.ZaloOa.Infrastructure;
+using Backend.Modules.PageMessage.ZaloPersonal.Api;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Backend.Shared;
 using Backend.Shared.Ai;
 using Backend.Shared.Meta;
@@ -85,6 +90,40 @@ builder.Services.AddAuthentication(options =>
 })
 .AddJwtBearer(options =>
 {
+    options.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = async context =>
+        {
+            var rawId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+            var sessionVersion = context.Principal?.FindFirstValue("session_version");
+            if (!Guid.TryParse(rawId, out var userId) || string.IsNullOrWhiteSpace(sessionVersion))
+            {
+                context.Fail("Invalid session token");
+                return;
+            }
+
+            try
+            {
+                var reader = context.HttpContext.RequestServices.GetRequiredService<Backend.Application.Auth.IUserSessionStampReader>();
+                var state = await reader.FindSessionStateAsync(userId, context.HttpContext.RequestAborted);
+                var current = state.SecurityStamp is null ? string.Empty : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(state.SecurityStamp)));
+                if (!state.Exists || state.Locked || string.IsNullOrWhiteSpace(state.SecurityStamp)
+                    || !string.Equals(sessionVersion, current, StringComparison.Ordinal))
+                    context.Fail("Invalid session token");
+            }
+            catch (Exception ex)
+            {
+                context.HttpContext.Items["JwtSessionValidationException"] = ex;
+                throw;
+            }
+        },
+        OnChallenge = context =>
+        {
+            if (context.HttpContext.Items.TryGetValue("JwtSessionValidationException", out var failure) && failure is Exception ex)
+                throw ex;
+            return Task.CompletedTask;
+        }
+    };
     options.TokenValidationParameters = new TokenValidationParameters
     {
         ValidateIssuer = true,
@@ -123,7 +162,15 @@ builder.Services.AddGenerationJobs();
 builder.Services.AddPublishLog(builder.Configuration);
 builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
+builder.Services.AddZaloOa(builder.Configuration);
+builder.Services.AddZaloPersonal(builder.Configuration);
+if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
+{
+    builder.Services.AddRateLimiter(ZaloPersonalPairingRateLimit.Configure);
+    builder.Services.AddZaloPersonalPairerAuthorization();
+}
 builder.Services.AddScoped<Backend.Modules.Users.UsersService>();
+builder.Services.AddScoped<Backend.Modules.Users.Application.UserAdministrationService>();
 builder.Services.AddScoped<Backend.Modules.Inbox.InboxSuggestService>();
 builder.Services.AddCrmModule(builder.Configuration);
 builder.Services.AddSocialCommentProviders();
@@ -179,6 +226,10 @@ builder.Services.AddControllers(options =>
 {
     options.Filters.Add<GlobalExceptionFilter>();
 });
+
+if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
+    builder.Services.AddAuthentication().AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions,
+        ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { });
 
 builder.Services.AddOpenApi();
 
@@ -243,6 +294,11 @@ else
 }
 
 app.UseMiddleware<ApiLogMiddleware>();
+app.UseMiddleware<ZaloOaCallbackQueryRestoreMiddleware>();
+app.UseMiddleware<ZaloOaRouteGuardMiddleware>();
+app.UseMiddleware<ZaloPersonalRouteGuardMiddleware>();
+if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
+    app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

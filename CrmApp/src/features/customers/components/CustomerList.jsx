@@ -234,7 +234,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
       </form>
 
       {error && (
-        <div style={{ padding: '12px', background: 'var(--crm-danger-light)', color: 'var(--crm-danger-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px' }}>
+        <div className="crm-anim-alert" style={{ padding: '12px', background: 'var(--crm-danger-light)', color: 'var(--crm-danger-text)', borderRadius: 'var(--crm-radius-md)', marginBottom: '16px' }}>
           {error}
         </div>
       )}
@@ -356,6 +356,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
 
       {createModalOpen && (
         <div
+          className="crm-modal-backdrop"
           style={{
             position: 'fixed',
             inset: 0,
@@ -368,7 +369,7 @@ export const CustomerList = ({ onSelectCustomer }) => {
           }}
           data-testid="create-customer-modal"
         >
-          <div style={{ background: '#ffffff', borderRadius: 'var(--crm-radius-lg)', padding: '24px', maxWidth: '420px', width: '100%' }}>
+          <div className="crm-modal-panel" style={{ background: '#ffffff', borderRadius: 'var(--crm-radius-lg)', padding: '24px', maxWidth: '420px', width: '100%' }}>
             <h3 style={{ margin: '0 0 16px', fontSize: '18px', fontWeight: '700' }}>Tạo khách hàng mới (Thủ công)</h3>
             <form onSubmit={handleCreateCustomer}>
               <div style={{ marginBottom: '12px' }}>

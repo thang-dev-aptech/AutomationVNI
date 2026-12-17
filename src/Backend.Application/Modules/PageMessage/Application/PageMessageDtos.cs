@@ -1,4 +1,5 @@
 using Backend.Shared;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 
 namespace Backend.Modules.PageMessage.Application;
 
@@ -15,6 +16,9 @@ public class PageMessageResponse
     public Guid Id { get; set; }
     public string ExternalMessageId { get; set; } = string.Empty;
     public string? SenderExternalId { get; set; }
+    public string? SenderName { get; set; }
+    public string? SenderAvatarUrl { get; set; }
+    public PageMessageQuoteResponse? Quoted { get; set; }
     public string? RecipientExternalId { get; set; }
     public string? Text { get; set; }
     public string? AttachmentsJson { get; set; }
@@ -23,6 +27,15 @@ public class PageMessageResponse
     public bool IsDelivered { get; set; }
     public bool IsRead { get; set; }
     public DateTime? SentAt { get; set; }
+}
+
+public class PageMessageQuoteResponse
+{
+    public Guid? MessageId { get; set; }
+    public string? SenderName { get; set; }
+    public string? Text { get; set; }
+    public bool? IsFromPage { get; set; }
+    public bool Available { get; set; }
 }
 
 public class PageConversationResponse
@@ -34,6 +47,8 @@ public class PageConversationResponse
     public string ParticipantExternalId { get; set; } = string.Empty;
     public string? ParticipantName { get; set; }
     public string? ParticipantAvatarUrl { get; set; }
+    public ZaloConversationKind ConversationKind { get; set; } = ZaloConversationKind.Direct;
+    public string? GroupName { get; set; }
     public string? Snippet { get; set; }
     public DateTime? LastMessageAt { get; set; }
     public DateTime? LastCustomerMessageAt { get; set; }
@@ -51,6 +66,20 @@ public class PageConversationResponse
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
     public List<PageMessageResponse> Messages { get; set; } = [];
+    /// <summary>Chỉ có với kênh Zalo; kênh khác luôn null.</summary>
+    public ReplyPolicyResponse? ReplyPolicy { get; set; }
+}
+
+/// <summary>Trạng thái trả lời cho giao diện: Allowed, Blocked, CheckOnSend hoặc DeliveryUncertain.</summary>
+public class ReplyPolicyResponse
+{
+    public string State { get; set; } = string.Empty;
+    public string? ReasonCode { get; set; }
+    public bool DirectFeeWarning { get; set; }
+    /// <summary>null, "Sending" hoặc "Uncertain".</summary>
+    public string? DeliveryState { get; set; }
+    /// <summary>Chỉ có giá trị khi State là DeliveryUncertain; gửi kèm khi xác nhận gửi lại.</summary>
+    public Guid? UncertainAttemptId { get; set; }
 }
 
 public class MessageInboxSummaryResponse
@@ -65,6 +94,12 @@ public class MessageInboxSummaryResponse
 public class SendPageMessageRequest
 {
     public string Text { get; set; } = string.Empty;
+    public Guid? ReplyToMessageId { get; set; }
+    public bool AcknowledgeFee { get; set; }
+    public Guid? ClientRequestId { get; set; }
+    public bool ConfirmUncertain { get; set; }
+    /// <summary>Lượt Uncertain mà nhân viên đã nhìn thấy; khác lượt hiện tại thì bị từ chối.</summary>
+    public Guid? UncertainAttemptId { get; set; }
 }
 
 public class SetMessageStatusRequest

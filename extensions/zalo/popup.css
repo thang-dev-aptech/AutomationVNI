@@ -1,0 +1,117 @@
+/* Mẫu thiết kế theo vni.edu.vn (kế hoạch 16/12/2026, mục D). Chỉ giao diện sáng. */
+:root {
+  --vni-blue: #2867AC;
+  --vni-blue-dark: #1C4B7E;
+  --vni-navy: #0B1F4F;
+  --vni-blue-surface: #EEF4FB;
+  --vni-blue-line: #A9C2DE;
+  --vni-orange: #F56400;
+  --vni-orange-cta: linear-gradient(180deg, #FE7919, #F56401);
+  --vni-orange-soft: #FFF3E8;
+  --vni-orange-accent: #F48634;
+  --vni-green: #1DA957;
+  --vni-muted: #667085;
+  --vni-placeholder: #90A1B9;
+  --vni-red: #B3261E;
+  --vni-red-soft: #FDECEC;
+  color-scheme: light;
+  font: 14px/1.45 "VNI Sans", "Segoe UI", system-ui, sans-serif;
+  color: var(--vni-navy);
+  background: #fff;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; width: 360px; max-height: 580px; overflow-y: auto; background: #fff; }
+body.tab-view { width: auto; max-width: 640px; max-height: none; margin: 0 auto; }
+main { padding: 14px; display: grid; gap: 12px; }
+p { margin: 2px 0; }
+h2 { margin: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Đầu */
+.top { display: flex; align-items: center; gap: 8px; }
+.logo { height: 24px; width: auto; }
+.title { flex: 1; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.pill { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pill[data-tone="gray"] { background: #F1F3F6; color: var(--vni-muted); }
+.pill[data-tone="blue"] { background: var(--vni-blue-surface); color: var(--vni-blue-dark); }
+.pill[data-tone="green"] { background: #E6F6EC; color: #137A3E; }
+.pill[data-tone="orange"] { background: var(--vni-orange-soft); color: #B04700; }
+.pill[data-tone="red"] { background: var(--vni-red-soft); color: var(--vni-red); }
+.menu-wrap { position: relative; }
+.icon-button { width: 30px; min-height: 30px; padding: 0; border: 1px solid var(--vni-blue-line); border-radius: 8px; background: #fff; color: var(--vni-blue); font-size: 16px; line-height: 1; }
+.menu { position: absolute; top: 34px; right: 0; z-index: 5; display: grid; min-width: 200px; padding: 6px; border: 1px solid var(--vni-blue-line); border-radius: 12px; background: #fff; box-shadow: 0 8px 24px rgba(11, 31, 79, .14); }
+.menu button { justify-content: flex-start; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--vni-navy); font-weight: 500; text-align: left; }
+.menu button:hover { background: var(--vni-blue-surface); }
+.menu .danger { color: var(--vni-red); }
+.menu .danger-confirm, .menu .danger-confirm:hover { color: #fff; background: var(--vni-red); }
+
+/* Thẻ Zalo và CRM */
+.card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #DCE7F3; border-radius: 20px; background: var(--vni-blue-surface); }
+.avatar { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 999px; background: var(--vni-blue); color: #fff; font-size: 15px; font-weight: 700; }
+.avatar-crm { background: var(--vni-orange-accent); font-size: 11px; }
+.card-body { min-width: 0; }
+.card-label { color: var(--vni-muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.card-title { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.card-sub { color: var(--vni-muted); font-size: 12px; overflow-wrap: anywhere; }
+
+/* Nút */
+button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 8px 14px; border: 0; border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--vni-blue-line); outline-offset: 2px; }
+.primary { width: 100%; min-height: 44px; color: #fff; background: var(--vni-orange-cta); box-shadow: 0 6px 14px rgba(245, 100, 1, .25); }
+.primary[aria-busy="true"] { opacity: 1; cursor: progress; }
+.secondary { border: 1px solid var(--vni-blue-line); background: #fff; color: var(--vni-blue); }
+.secondary:hover { color: var(--vni-blue-dark); }
+.link { min-height: 28px; padding: 2px 6px; background: transparent; color: var(--vni-blue); font-weight: 500; }
+.spinner { display: none; width: 16px; height: 16px; border: 2px solid rgba(255, 255, 255, .45); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+[aria-busy="true"] .spinner { display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner, .steps li[data-state="active"]::before { animation-duration: 2.4s; } }
+
+/* Kết nối */
+.connect { display: grid; justify-items: center; gap: 8px; }
+.connect-line { justify-self: stretch; font-size: 13px; }
+.connect-line:empty { display: none; }
+.steps { display: grid; justify-self: stretch; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.steps li { display: flex; align-items: center; gap: 8px; color: var(--vni-muted); }
+.steps li::before { content: ""; flex: none; width: 14px; height: 14px; border: 2px solid #D0D9E4; border-radius: 50%; }
+.steps li[data-state="done"] { color: var(--vni-navy); }
+.steps li[data-state="done"]::before { content: "✓"; display: grid; place-items: center; border-color: var(--vni-green); background: var(--vni-green); color: #fff; font-size: 10px; line-height: 1; }
+.steps li[data-state="active"] { color: var(--vni-navy); font-weight: 700; }
+.steps li[data-state="active"]::before { border-color: var(--vni-blue-surface); border-top-color: var(--vni-blue); animation: spin .8s linear infinite; }
+.choose-list { display: grid; gap: 6px; margin-top: 6px; }
+.choose-list button { justify-content: space-between; }
+
+/* Cảnh báo khi nhân viên ghép tài khoản Zalo mới (mục H6) */
+.warning-card { display: grid; gap: 8px; padding: 12px; border: 2px solid var(--vni-orange-accent); border-radius: 20px; background: var(--vni-orange-soft); }
+.warning-card h2 { font-size: 14px; }
+.warning-card ul { margin: 4px 0; padding-left: 18px; }
+.strong { font-weight: 700; }
+.check { display: flex; align-items: flex-start; gap: 8px; font-weight: 500; }
+.check input { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--vni-orange); }
+
+/* Dừng an toàn, số đếm, chat */
+.halt-banner { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--vni-red-soft); color: var(--vni-red); }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.metrics div { min-width: 0; padding: 8px; border-radius: 12px; background: var(--vni-blue-surface); }
+.metrics span, .metrics strong { display: block; overflow-wrap: anywhere; }
+.metrics span { color: var(--vni-muted); font-size: 11px; }
+.metrics strong { margin-top: 2px; font-size: 13px; }
+.block { padding: 10px 12px; border: 1px solid #DCE7F3; border-radius: 20px; }
+.section-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.section-title::before { content: ""; width: 4px; height: 16px; border-radius: 4px; background: var(--vni-orange-accent); }
+summary.section-title { cursor: pointer; list-style: none; }
+summary.section-title::-webkit-details-marker { display: none; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+input[type="search"] { width: 100%; min-height: 36px; margin-top: 6px; padding: 6px 12px; border: 1px solid var(--vni-blue-line); border-radius: 12px; color: var(--vni-navy); font: inherit; }
+input::placeholder { color: var(--vni-placeholder); }
+.chat-list { display: grid; gap: 4px; max-height: 220px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
+body.tab-view .chat-list { max-height: none; }
+.chat-row { padding: 6px 8px; border-radius: 8px; background: var(--vni-blue-surface); }
+.chat-label { min-width: 0; overflow-wrap: anywhere; }
+.chat-type { display: block; color: var(--vni-muted); font-size: 11px; }
+.muted, footer { color: var(--vni-muted); font-size: 12px; }
+.notice { font-size: 13px; }
+.notice:empty { display: none; }
+footer { text-align: center; }

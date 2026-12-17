@@ -194,7 +194,7 @@ public class RichTemplateRenderService(IFileStorageService fileStorage) : IImage
         }
         else
         {
-            canvas.DrawBitmap(bitmap, new SKRect(0, 0, targetWidth, targetHeight));
+            canvas.DrawBitmap(bitmap, new SKRect(0, 0, targetWidth, targetHeight), SKSamplingOptions.Default);
             if (layout == "FreeText" && request.SafeTextRegionWidth.HasValue)
             {
                 DrawFreeTextLayout(canvas, targetWidth, targetHeight, request, logo, scrimPalette, effectivePalette);
@@ -278,12 +278,13 @@ public class RichTemplateRenderService(IFileStorageService fileStorage) : IImage
                 dest.MidX - logoW / 2f, dest.MidY - logoH / 2f,
                 dest.MidX + logoW / 2f, dest.MidY + logoH / 2f);
             canvas.Save();
-            using var clipPath = new SKPath();
-            clipPath.AddCircle(dest.MidX, dest.MidY, size / 2f);
+            using var clipPathBuilder = new SKPathBuilder();
+            clipPathBuilder.AddCircle(dest.MidX, dest.MidY, size / 2f);
+            using var clipPath = clipPathBuilder.Detach();
             canvas.ClipPath(clipPath, antialias: true);
             using (var bgPaint = new SKPaint { Color = SKColors.White })
                 canvas.DrawRect(dest, bgPaint);
-            canvas.DrawBitmap(logo, logoRect);
+            canvas.DrawBitmap(logo, logoRect, SKSamplingOptions.Default);
             canvas.Restore();
             return;
         }
@@ -293,7 +294,7 @@ public class RichTemplateRenderService(IFileStorageService fileStorage) : IImage
             logoWidth = maxWidth.Value;
             maxHeight = logo.Height * (logoWidth / logo.Width);
         }
-        canvas.DrawBitmap(logo, new SKRect(left, top, left + logoWidth, top + maxHeight));
+        canvas.DrawBitmap(logo, new SKRect(left, top, left + logoWidth, top + maxHeight), SKSamplingOptions.Default);
     }
 
     /// <summary>
@@ -319,7 +320,7 @@ public class RichTemplateRenderService(IFileStorageService fileStorage) : IImage
             var offsetY = (bitmap.Height - cropHeight) / 2f;
             src = new SKRect(0, offsetY, bitmap.Width, offsetY + cropHeight);
         }
-        canvas.DrawBitmap(bitmap, src, dest);
+        canvas.DrawBitmap(bitmap, src, dest, SKSamplingOptions.Default);
     }
 
     /// <summary>Layout TopBottomSplit — headline/subheadline/bullet canh trái theo 1 trục duy nhất (phong cách biên tập phẳng, khớp ảnh mẫu).</summary>

@@ -288,7 +288,7 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         Assert.True(data.GetProperty("conversation").GetProperty("canReply").GetBoolean());
         Assert.True(data.GetProperty("conversation").GetProperty("isReplyWindowOpen").GetBoolean());
         Assert.Equal($"/api/PageMessage/{id}/send", data.GetProperty("replyEndpoint").GetString());
-        Assert.NotNull(data.GetProperty("conversation").GetProperty("replyWindowClosesAt"));
+        Assert.Equal(JsonValueKind.String, data.GetProperty("conversation").GetProperty("replyWindowClosesAt").ValueKind);
     }
 
     [Fact]
@@ -499,7 +499,7 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Filter_KeywordPhone_MatchesConfirmedCustomerIdentity_OnlyExactPlatformPageAndSender()
+    public async Task Filter_KeywordPhone_MatchesPrimaryAndOtherPhoneIdentity_OnlyExactPlatformPageAndSender()
     {
         var pageA = await SeedChannelAsync("Phone A");
         var pageB = await SeedChannelAsync("Phone B");
@@ -529,7 +529,7 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
         // Identity đã xoá.
         var deletedIdentity = await SeedConversationAsync(pageA, "Deleted identity", participantExternalId: "psid-delid");
         await SeedCustomerWithIdentityAsync(phone, SocialPlatform.Facebook, pageA, "psid-delid", identityDeleted: true);
-        // Chỉ có số gợi ý, chưa xác nhận → không match.
+        // Số khác đã lưu được tìm cùng số chính.
         var suggestionOnly = await SeedConversationAsync(pageA, "Suggestion", participantExternalId: "psid-sug");
         await SeedCustomerWithIdentityAsync(null, SocialPlatform.Facebook, pageA, "psid-sug", suggestionPhone: phone);
         // Số khác.
@@ -547,7 +547,7 @@ public sealed class CrmInboxListPipelineTests : IAsyncLifetime
             Assert.DoesNotContain(wrongPlatform, ids);
             Assert.DoesNotContain(deletedCustomer, ids);
             Assert.DoesNotContain(deletedIdentity, ids);
-            Assert.DoesNotContain(suggestionOnly, ids);
+            Assert.Contains(suggestionOnly, ids);
             Assert.DoesNotContain(otherPhone, ids);
         }
 

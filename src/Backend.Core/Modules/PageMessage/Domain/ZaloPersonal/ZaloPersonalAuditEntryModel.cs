@@ -1,0 +1,31 @@
+namespace Backend.Modules.PageMessage.Domain.ZaloPersonal;
+
+/// <summary>
+/// Nhật ký ai ghép, ai cấp quyền, ai thu hồi. Không bao giờ chứa token, verifier, UID Zalo hay số điện thoại.
+/// </summary>
+public sealed class ZaloPersonalAuditEntryModel
+{
+    public Guid Id { get; set; }
+    public DateTime At { get; set; }
+    public Guid ActorUserId { get; set; }
+    public string Action { get; set; } = string.Empty;
+    public Guid? TargetUserId { get; set; }
+    public Guid? SocialChannelId { get; set; }
+    public Guid? DeviceId { get; set; }
+    /// <summary>Với GhepNoi: kênh được tạo mới ở lần ghép này.</summary>
+    public bool? NewChannel { get; set; }
+}
+
+public static class ZaloPersonalAuditActions
+{
+    public const string GrantPairer = "CapQuyen";
+    public const string RevokePairer = "ThuHoiQuyen";
+    public const string RequestToken = "XinToken";
+    public const string Pair = "GhepNoi";
+    public const string ConfirmNewAccount = "XacNhanTaiKhoanMoi";
+    public const string RevokeDevice = "ThuHoiThietBi";
+    public const string Disconnect = "NgatTaiKhoan";
+    public const string AcknowledgeStaffChannel = "DaXemTaiKhoanMoi";
+    public const string RequestPurge = "YeuCauXoaLichSu";
+    public const string PurgeDone = "XoaLichSuXong";
+}

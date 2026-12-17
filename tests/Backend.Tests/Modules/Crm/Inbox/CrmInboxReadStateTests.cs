@@ -12,6 +12,7 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Inbox;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel;
@@ -155,6 +156,51 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
         await SeedPageMessageAsync(convId, page, "c4", fromPage: false, sentAt: DateTime.UtcNow.AddMinutes(1));
         var afterNew = await FindItemAsync(convId);
         Assert.Equal(1, afterNew.GetProperty("unreadCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task ZaloWebhookCreatedAfterRead_IsUnreadEvenWhenProviderTimePredatesRead()
+    {
+        var channelId = await SeedChannelAsync("Zalo read ordering");
+        var t1 = DateTime.UtcNow.AddMinutes(-5);
+        var t2 = DateTime.UtcNow.AddMinutes(-2);
+        var t3 = DateTime.UtcNow;
+        await using (var db = new AppDbContext(_options))
+        {
+            await db.SocialChannels.Where(x => x.Id == channelId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Platform, SocialPlatform.Zalo));
+            var id = Guid.NewGuid();
+            db.PageConversations.Add(new PageConversationModel
+            {
+                Id = id, SocialChannelId = channelId, ConversationKind = ZaloConversationKind.Direct,
+                ExternalConversationId = "zalo-direct-read-order", ParticipantExternalId = "zalo-user",
+                ParticipantName = "Zalo user", LastReadAtUtc = t2, CreatedAt = t1,
+                UnreadCount = 0, MessageCount = 0
+            });
+            db.PageMessages.Add(new PageMessageModel
+            {
+                Id = Guid.NewGuid(), PageConversationId = id, SocialChannelId = channelId,
+                Platform = SocialPlatform.Zalo, ExternalMessageId = "zalo-read-order-msg",
+                IsFromPage = false, SentAt = t1, CreatedAt = t3
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var conversationId = await FindConversationIdAsync(channelId);
+        Assert.Equal(1, (await FindItemAsync(conversationId)).GetProperty("unreadCount").GetInt32());
+        Assert.Contains(await FilterAsync(new { unreadOnly = true }),
+            x => x.GetProperty("id").GetGuid() == conversationId);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post,
+            $"/api/CrmInbox/message/{conversationId}/read", "Reviewer")).StatusCode);
+        Assert.Equal(0, (await FindItemAsync(conversationId)).GetProperty("unreadCount").GetInt32());
+        Assert.DoesNotContain(await FilterAsync(new { unreadOnly = true }),
+            x => x.GetProperty("id").GetGuid() == conversationId);
+    }
+
+    private async Task<Guid> FindConversationIdAsync(Guid channelId)
+    {
+        await using var db = new AppDbContext(_options);
+        return await db.PageConversations.Where(x => x.SocialChannelId == channelId).Select(x => x.Id).SingleAsync();
     }
 
     [Fact]

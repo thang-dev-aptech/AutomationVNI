@@ -20,8 +20,11 @@ using Backend.Modules.PromptTemplate;
 using Backend.Modules.PublishLog;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialComment;
+using Backend.Modules.Users;
 using Backend.Modules.ShortLink;
 using Backend.Modules.SocialConnection;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
+using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Shared.Querying;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -123,13 +126,134 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ShortLinkModel> ShortLinks => Set<ShortLinkModel>();
     public DbSet<Backend.Modules.Notification.AppNotificationModel> AppNotifications
         => Set<Backend.Modules.Notification.AppNotificationModel>();
+    public DbSet<UserManagementAuditModel> UserManagementAudits => Set<UserManagementAuditModel>();
+    public DbSet<ZaloOaOAuthStateModel> ZaloOaOAuthStates => Set<ZaloOaOAuthStateModel>();
+    public DbSet<ZaloOaTokenModel> ZaloOaTokens => Set<ZaloOaTokenModel>();
+    public DbSet<ZaloOaWebhookEventModel> ZaloOaWebhookEvents => Set<ZaloOaWebhookEventModel>();
+    public DbSet<ZaloOaOutboundAttemptModel> ZaloOaOutboundAttempts => Set<ZaloOaOutboundAttemptModel>();
+    public DbSet<ZaloOaGroupMemberModel> ZaloOaGroupMembers => Set<ZaloOaGroupMemberModel>();
+    public DbSet<ZaloOaVerifiedInteractionModel> ZaloOaVerifiedInteractions => Set<ZaloOaVerifiedInteractionModel>();
+    public DbSet<ZaloPersonalDeviceModel> ZaloPersonalDevices => Set<ZaloPersonalDeviceModel>();
+    public DbSet<ZaloPersonalPairingCodeModel> ZaloPersonalPairingCodes => Set<ZaloPersonalPairingCodeModel>();
+    public DbSet<ZaloPersonalSelectedChatModel> ZaloPersonalSelectedChats => Set<ZaloPersonalSelectedChatModel>();
+    public DbSet<ZaloPersonalActiveCallStateModel> ZaloPersonalActiveCallStates => Set<ZaloPersonalActiveCallStateModel>();
+    public DbSet<ZaloPersonalActiveCallModel> ZaloPersonalActiveCalls => Set<ZaloPersonalActiveCallModel>();
+    public DbSet<ZaloPersonalHandoffModel> ZaloPersonalHandoffs => Set<ZaloPersonalHandoffModel>();
+    public DbSet<ZaloPersonalProfileModel> ZaloPersonalProfiles => Set<ZaloPersonalProfileModel>();
+    public DbSet<ZaloPersonalPairerModel> ZaloPersonalPairers => Set<ZaloPersonalPairerModel>();
+    public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
+    public DbSet<ZaloPersonalStaffChannelModel> ZaloPersonalStaffChannels => Set<ZaloPersonalStaffChannelModel>();
+    public DbSet<ZaloPersonalPurgeJobModel> ZaloPersonalPurgeJobs => Set<ZaloPersonalPurgeJobModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<UserManagementAuditModel>(e =>
+        {
+            e.ToTable("UserManagementAudits");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ActorName).HasMaxLength(320);
+            e.Property(x => x.TargetEmail).HasMaxLength(320);
+            e.Property(x => x.TargetName).HasMaxLength(320);
+            e.Property(x => x.Action).HasMaxLength(40);
+            e.Property(x => x.RolesBefore).HasMaxLength(200);
+            e.Property(x => x.RolesAfter).HasMaxLength(200);
+            e.HasIndex(x => x.CreatedAt);
+        });
         modelBuilder.HasCollation(PageOrdering.VietnameseCollation, "vi-VN", provider: "icu", deterministic: true);
         modelBuilder.HasCollation("ci_icu", "und-u-ks-level2", provider: "icu", deterministic: false);
         modelBuilder.ApplyConfiguration(new CrmQuickReplyConfiguration());
+
+        modelBuilder.Entity<ZaloPersonalDeviceModel>(e =>
+        {
+            e.ToTable("ZaloPersonalDevices"); e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.SocialChannelId, x.RevokedAt });
+        });
+        modelBuilder.Entity<ZaloPersonalPairingCodeModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPairingCodes"); e.HasKey(x => x.Id);
+            e.Property(x => x.CodeHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(x => x.CodeHash).IsUnique();
+            e.HasIndex(x => new { x.ExpiresAt, x.UsedAt });
+            e.Property(x => x.Challenge).HasMaxLength(43);
+        });
+        modelBuilder.Entity<ZaloPersonalPairerModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPairers");
+            e.HasKey(x => x.UserId);
+            e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalAuditEntryModel>(e =>
+        {
+            e.ToTable("ZaloPersonalAuditEntries");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Action).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => x.At);
+        });
+        modelBuilder.Entity<ZaloPersonalStaffChannelModel>(e =>
+        {
+            e.ToTable("ZaloPersonalStaffChannels");
+            e.HasKey(x => x.SocialChannelId);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalSelectedChatModel>(e =>
+        {
+            e.ToTable("ZaloPersonalSelectedChats");
+            e.HasKey(x => new { x.SocialChannelId, x.IsGroup, x.ThreadId });
+            e.Property(x => x.ThreadId).HasMaxLength(300).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.HasIndex(x => new { x.SocialChannelId, x.IsGroup, x.ThreadId }).IsUnique();
+        });
+        modelBuilder.Entity<ZaloPersonalActiveCallStateModel>(e =>
+        {
+            e.ToTable("ZaloPersonalActiveCallStates");
+            e.HasKey(x => x.SocialChannelId);
+            e.Property(x => x.HaltReason).HasMaxLength(40);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalActiveCallModel>(e =>
+        {
+            e.ToTable("ZaloPersonalActiveCalls");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Kind).HasMaxLength(16).IsRequired();
+            e.Property(x => x.Outcome).HasMaxLength(16);
+            e.HasIndex(x => new { x.SocialChannelId, x.Nonce }).IsUnique();
+            e.HasIndex(x => new { x.SocialChannelId, x.GrantedAt });
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalHandoffModel>(e =>
+        {
+            e.ToTable("ZaloPersonalHandoffs");
+            e.HasKey(x => x.DeviceId);
+            e.Property(x => x.HaltReason).HasMaxLength(40);
+            e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalPurgeJobModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPurgeJobs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Status).HasMaxLength(16).IsRequired();
+            e.Property(x => x.LastErrorCode).HasMaxLength(120);
+            e.HasIndex(x => new { x.SocialChannelId, x.Status });
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            // Một kênh có tối đa một lần xoá chưa xong: bấm hai lần hay hai người bấm cùng lúc vẫn chỉ một job.
+            e.HasIndex(x => x.SocialChannelId).IsUnique().HasFilter("\"Status\" <> 'xong'")
+                .HasDatabaseName("IX_ZaloPersonalPurgeJobs_OneOpenPerChannel");
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalProfileModel>(e =>
+        {
+            e.ToTable("ZaloPersonalProfiles");
+            e.HasKey(x => x.SocialChannelId);
+            e.Property(x => x.AvatarUrl).HasMaxLength(500);
+            e.Property(x => x.PhoneStatus).HasMaxLength(16);
+            e.Property(x => x.PhoneE164).HasMaxLength(20);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(ViLower), [typeof(string)])!)
             .HasName("lower").IsBuiltIn();
@@ -206,6 +330,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.Platform);
             e.HasIndex(x => x.ChannelType);
             e.HasIndex(x => x.SocialConnectionId);
+            e.HasIndex(x => new { x.Platform, x.ExternalPageId }).IsUnique()
+                .HasFilter("\"Platform\" = 6 AND \"IsDeleted\" = false")
+                .HasDatabaseName("IX_SocialChannels_ActiveZaloOaId");
             e.HasIndex(x => x.IsActive);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.PageName).HasMaxLength(300);
@@ -249,6 +376,26 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.DisplayName).HasMaxLength(300);
             e.Property(x => x.AvatarUrl).HasMaxLength(1000);
             e.Property(x => x.Scopes).HasColumnType("text");
+        });
+
+        modelBuilder.Entity<ZaloOaOAuthStateModel>(e =>
+        {
+            e.ToTable("ZaloOaOAuthStates");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.StateHash).IsUnique();
+            e.HasIndex(x => x.ExpiresAt);
+            e.Property(x => x.StateHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.BrowserBindingHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.EncryptedCodeVerifier).HasColumnType("text").IsRequired();
+        });
+        modelBuilder.Entity<ZaloOaTokenModel>(e =>
+        {
+            e.ToTable("ZaloOaTokens");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.SocialChannelId).IsUnique();
+            e.HasIndex(x => new { x.NeedsReconnect, x.AccessTokenExpiresAt, x.NextRefreshAttemptAt });
+            e.Property(x => x.EncryptedAccessToken).HasColumnType("text").IsRequired();
+            e.Property(x => x.EncryptedRefreshToken).HasColumnType("text").IsRequired();
         });
 
         modelBuilder.Entity<PageContextModel>(e =>
@@ -570,11 +717,16 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.SocialChannelId);
             e.HasIndex(x => x.ExternalConversationId);
             e.HasIndex(x => new { x.SocialChannelId, x.ParticipantExternalId });
+            e.HasIndex(x => new { x.SocialChannelId, x.ExternalConversationId })
+                .IsUnique().HasDatabaseName("IX_PageConversations_ZaloUniqueExternalConversation")
+                .HasFilter("\"ExternalConversationId\" LIKE 'zalo-%' AND \"IsDeleted\" = false");
             e.HasIndex(x => x.InboxStatus);
             e.HasIndex(x => x.LastMessageAt);
             e.HasIndex(x => x.LastReadAtUtc);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.ExternalConversationId).HasMaxLength(300);
+            e.Property(x => x.GroupName).HasMaxLength(300);
+            e.Property(x => x.ProfileFetchedAt);
             e.Property(x => x.ParticipantExternalId).HasMaxLength(200);
             e.Property(x => x.ParticipantName).HasMaxLength(300);
             e.Property(x => x.ParticipantAvatarUrl).HasMaxLength(1000);
@@ -591,13 +743,72 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.PageConversationId);
             e.HasIndex(x => x.SocialChannelId);
             e.HasIndex(x => new { x.SocialChannelId, x.ExternalMessageId });
+            e.HasIndex(x => new { x.SocialChannelId, x.ExternalMessageId }, "IX_PageMessages_ZaloUniqueExternalMessage").IsUnique()
+                .HasFilter("\"Platform\" = 6 AND \"IsDeleted\" = false")
+                .HasDatabaseName("IX_PageMessages_ZaloUniqueExternalMessage");
             e.HasIndex(x => x.SentAt);
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.ExternalMessageId).HasMaxLength(500);
+            e.Property(x => x.QuotedExternalMessageId).HasMaxLength(500);
             e.Property(x => x.SenderExternalId).HasMaxLength(200);
+            e.Property(x => x.SenderName).HasMaxLength(300);
             e.Property(x => x.RecipientExternalId).HasMaxLength(200);
             e.Property(x => x.Text).HasColumnType("text");
             e.Property(x => x.AttachmentsJson).HasColumnType("text");
+        });
+
+        modelBuilder.Entity<ZaloOaOutboundAttemptModel>(e =>
+        {
+            e.ToTable("ZaloOaOutboundAttempts");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.PageConversationId, "IX_ZaloOaOutboundAttempts_Open").IsUnique()
+                .HasFilter("\"Status\" IN (0, 3)");
+            e.HasIndex(x => new { x.PageConversationId, x.ClientRequestId }).IsUnique()
+                .HasFilter("\"ClientRequestId\" IS NOT NULL");
+            e.HasIndex(x => new { x.SocialChannelId, x.ProviderMessageId }).IsUnique()
+                .HasFilter("\"ProviderMessageId\" IS NOT NULL");
+            e.HasIndex(x => new { x.Status, x.StartedAt });
+            e.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.EncryptedContent).HasColumnType("text");
+            e.Property(x => x.ProviderMessageId).HasMaxLength(500);
+            e.Property(x => x.QuotedExternalMessageId).HasMaxLength(500);
+            e.Property(x => x.ResultCode).HasMaxLength(100);
+        });
+
+        modelBuilder.Entity<ZaloOaWebhookEventModel>(e =>
+        {
+            e.ToTable("ZaloOaWebhookEvents");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.DeduplicationKey).IsUnique();
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt, x.CreatedAt });
+            e.HasIndex(x => new { x.ConversationKey, x.CreatedAt, x.Id });
+            e.HasIndex(x => x.PayloadExpiresAt);
+            e.Property(x => x.OaExternalId).HasMaxLength(200);
+            e.Property(x => x.EventName).HasMaxLength(100);
+            e.Property(x => x.DeduplicationKey).HasMaxLength(64);
+            e.Property(x => x.ConversationKey).HasMaxLength(64);
+            e.Property(x => x.EncryptedPayload).HasColumnType("text");
+            e.Property(x => x.FailureCode).HasMaxLength(100);
+        });
+
+        modelBuilder.Entity<ZaloOaGroupMemberModel>(e =>
+        {
+            e.ToTable("ZaloOaGroupMembers");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.PageConversationId, x.UserExternalId }).IsUnique();
+            e.HasIndex(x => x.UserExternalId);
+            e.Property(x => x.UserExternalId).HasMaxLength(200);
+            e.Property(x => x.DisplayName).HasMaxLength(300);
+            e.Property(x => x.AvatarUrl).HasMaxLength(1000);
+        });
+
+        modelBuilder.Entity<ZaloOaVerifiedInteractionModel>(e =>
+        {
+            e.ToTable("ZaloOaVerifiedInteractions");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.OaExternalId, x.UserExternalId, x.Kind }).IsUnique();
+            e.Property(x => x.OaExternalId).HasMaxLength(200);
+            e.Property(x => x.UserExternalId).HasMaxLength(200);
         });
 
         modelBuilder.Entity<MessageActionLogModel>(e =>
@@ -721,6 +932,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.IsDeleted);
             e.Property(x => x.PhoneE164).HasMaxLength(20);
             e.Property(x => x.RawMatched).HasMaxLength(40);
+            e.Property(x => x.DeletedByStaff).HasDefaultValue(false);
+            // Xoá lịch sử Zalo cá nhân gỡ nguồn tin theo danh sách Id tin; không có chỉ số thì mỗi lô quét cả bảng.
+            e.HasIndex(x => x.SourceMessageId);
         });
 
         modelBuilder.Entity<CrmCustomerActionLogModel>(e =>

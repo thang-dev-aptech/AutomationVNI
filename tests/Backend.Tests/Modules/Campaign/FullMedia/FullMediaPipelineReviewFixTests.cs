@@ -778,7 +778,6 @@ public sealed class FullMediaPipelineReviewFixTests : IAsyncLifetime
         public int CallsA;
         public int CallsB;
         public bool ThrowOnA;
-        public int DelayMs;
         public HashSet<Guid> ThrowForMedia { get; } = [];
 
         public Task<VisionDescription> DescribeAsync(Guid mediaAssetId, VisionPass pass, CancellationToken ct = default)
@@ -788,7 +787,6 @@ public sealed class FullMediaPipelineReviewFixTests : IAsyncLifetime
         {
             if (pass == VisionPass.A) Interlocked.Increment(ref CallsA);
             else Interlocked.Increment(ref CallsB);
-            if (DelayMs > 0) await Task.Delay(DelayMs, ct);
             if (ThrowOnA && pass == VisionPass.A)
                 return new VisionOutcome(VisionUsability.Failed, null, "vision_failed");
             if (ThrowForMedia.Contains(mediaAssetId) && pass == VisionPass.A)

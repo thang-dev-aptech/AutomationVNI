@@ -32,6 +32,7 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
       id: 'cust-uuid-001',
       displayName: 'Nguyễn Văn A (Hồ sơ)',
       phoneE164: '+84912345678',
+      phoneSuggestions: [{ id: 'phone-other-1', phoneE164: '+84988776655' }],
       email: 'nguyenvana@example.com',
       tagIds: ['tag-1', 'tag-2'],
       noteCount: 2,
@@ -104,6 +105,42 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
     vi.restoreAllMocks()
   })
 
+  it('does not let background refresh supersede the initial customer load', async () => {
+    let resolveInitial
+    vi.spyOn(inboxApi, 'getCustomer').mockImplementation(() => new Promise((resolve) => { resolveInitial = resolve }))
+    render(<MemoryRouter><CustomerPanel item={{ id: 'pending-conv', kind: 1, displayName: 'Pending' }} tags={mockTags} isReadOnly={false} /></MemoryRouter>)
+    expect(await screen.findByTestId('customer-panel-skeleton')).toBeInTheDocument()
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(inboxApi.getCustomer).toHaveBeenCalledTimes(1)
+    await act(async () => { resolveInitial(mockCustomerDataLinked) })
+    await waitFor(() => expect(screen.getByTestId('customer-display-name')).toHaveTextContent('Nguyễn Văn A (Hồ sơ)'))
+    expect(inboxApi.getCustomer).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a retry authoritative when focus occurs, then allows another retry after an error', async () => {
+    let retryResolve
+    const retry = new Promise((resolve) => { retryResolve = resolve })
+    const getCustomer = vi.spyOn(inboxApi, 'getCustomer')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(retry)
+      .mockRejectedValueOnce(new Error('still offline'))
+      .mockResolvedValueOnce(mockCustomerDataLinked)
+    const view = render(<MemoryRouter><CustomerPanel item={{ id: 'retry-focus', kind: 1 }} tags={mockTags} /></MemoryRouter>)
+    expect(await screen.findByTestId('customer-panel-error')).toHaveTextContent('offline')
+    fireEvent.click(screen.getByTestId('btn-retry-customer'))
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(getCustomer).toHaveBeenCalledTimes(2)
+    await act(async () => { retryResolve(mockCustomerDataLinked) })
+    await waitFor(() => expect(screen.getByTestId('customer-display-name')).toHaveTextContent('Nguyễn Văn A (Hồ sơ)'))
+    expect(screen.queryByTestId('customer-panel-skeleton')).not.toBeInTheDocument()
+
+    view.rerender(<MemoryRouter><CustomerPanel item={{ id: 'retry-again', kind: 1 }} tags={mockTags} /></MemoryRouter>)
+    expect(await screen.findByTestId('customer-panel-error')).toHaveTextContent('still offline')
+    fireEvent.click(screen.getByTestId('btn-retry-customer'))
+    await waitFor(() => expect(getCustomer).toHaveBeenCalledTimes(4))
+    await waitFor(() => expect(screen.getByTestId('customer-display-name')).toHaveTextContent('Nguyễn Văn A (Hồ sơ)'))
+  })
+
   describe('AC e2810e98 (f) — Render 5 sections in order and collapsible', () => {
     it('renders all 5 sections in strict order: Thông tin khách, Kênh liên lạc, Thống kê tương tác, Ảnh/Video, Hoạt động', async () => {
       vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue(mockCustomerDataLinked)
@@ -137,7 +174,8 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
 
       // Verify Section 1 details
       expect(screen.getByTestId('customer-display-name')).toHaveTextContent('Nguyễn Văn A (Hồ sơ)')
-      expect(screen.getByTestId('customer-phone')).toHaveTextContent('+84912345678')
+      expect(screen.getByTestId('customer-phone')).toHaveTextContent('0912 345 678')
+      expect(screen.getByTestId('customer-other-phones')).toHaveTextContent('0988 776 655')
       expect(screen.getByTestId('customer-email')).toHaveTextContent('nguyenvana@example.com')
       expect(screen.getByTestId('customer-tags')).toHaveTextContent('VIP Gold')
       expect(screen.getByTestId('customer-tags')).toHaveTextContent('Quan tâm tuyển sinh')
@@ -217,6 +255,30 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
     })
   })
 
+  describe('Ảnh đính kèm chỉ nhận URL http/https tuyệt đối', () => {
+    it('bỏ "//host/...", đường dẫn tương đối và javascript:, vẫn hiện ảnh https hợp lệ', async () => {
+      vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue({
+        ...mockCustomerDataLinked,
+        media: [
+          { url: '//evil.test/a.jpg', type: 'image', sentAt: '2026-10-07T10:00:00Z' },
+          { url: '/uploads/relative.jpg', type: 'image', sentAt: '2026-10-07T10:01:00Z' },
+          { url: 'javascript:alert(1)', type: 'image', sentAt: '2026-10-07T10:02:00Z' },
+          { url: 'https://cdn.example.com/media/ok.jpg', type: 'image', sentAt: '2026-10-07T10:03:00Z' },
+        ],
+      })
+
+      render(
+        <MemoryRouter>
+          <CustomerPanel item={{ id: 'conv-101', kind: 1 }} tags={mockTags} />
+        </MemoryRouter>,
+      )
+
+      const grid = await screen.findByTestId('customer-media-grid')
+      const sources = [...grid.querySelectorAll('img')].map((img) => img.getAttribute('src'))
+      expect(sources).toEqual(['https://cdn.example.com/media/ok.jpg'])
+    })
+  })
+
   describe('AC e2810e98 (g) — Missing email/phone shows "—" and linked=false shows "Chưa liên kết hồ sơ"', () => {
     it('shows "—" when phone and email are null on linked customer', async () => {
       const dataWithNullContact = {
@@ -292,6 +354,21 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
       // "Mở hồ sơ" button must not exist when unlinked
       expect(screen.queryByTestId('btn-open-customer-profile')).not.toBeInTheDocument()
     })
+  })
+
+  it('refreshes the open CustomerPanel on inbox focus and shows a newly saved phone', async () => {
+    const updated = {
+      ...mockCustomerDataLinked,
+      customer: { ...mockCustomerDataLinked.customer, phoneE164: '+84912345678', phoneSuggestions: [{ id: 'other-2', phoneE164: '+84988776655' }] },
+    }
+    const getCustomer = vi.spyOn(inboxApi, 'getCustomer')
+      .mockResolvedValueOnce({ ...mockCustomerDataLinked, customer: { ...mockCustomerDataLinked.customer, phoneE164: null, phoneSuggestions: [] } })
+      .mockResolvedValueOnce(updated)
+    render(<MemoryRouter><CustomerPanel item={{ id: 'conv-phone-refresh', kind: 1 }} tags={mockTags} /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByTestId('customer-phone')).toHaveTextContent('—'))
+    fireEvent.focus(window)
+    await waitFor(() => expect(screen.getByTestId('customer-other-phones')).toHaveTextContent('0988 776 655'))
+    expect(getCustomer).toHaveBeenCalledTimes(2)
   })
 
   describe('AC e2810e98 (h) — Viewer role has no edit or open buttons', () => {

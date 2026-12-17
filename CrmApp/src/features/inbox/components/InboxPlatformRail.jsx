@@ -20,6 +20,7 @@ function useNarrowRail() {
 }
 
 function logoName(source) {
+  if (source.key === 'zalo') return 'zalo-any'
   if (PLATFORM_LABELS[source.key]) return source.key
   return platformKeyFromEnum(source.platform)
 }

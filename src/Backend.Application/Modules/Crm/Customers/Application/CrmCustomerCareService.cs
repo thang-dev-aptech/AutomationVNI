@@ -56,7 +56,8 @@ public class CrmCustomerCareService(
     public async Task<CrmCustomerDetailResponse?> UpdateAsync(
         Guid id, UpdateCrmCustomerRequest request, CancellationToken ct = default)
     {
-        var entity = await store.FindActiveCustomerAsync(id, ct);
+        await using var tx = await store.BeginTransactionAsync(ct);
+        var entity = await store.FindActiveCustomerForUpdateAsync(id, ct);
         if (entity is null) return null;
 
         var name = (request.DisplayName ?? "").Trim();
@@ -78,12 +79,57 @@ public class CrmCustomerCareService(
             }
         }
 
+        var previousPhone = entity.PhoneE164;
+        if (request.PhoneE164 is not null && previousPhone != phone)
+        {
+            if (!string.IsNullOrWhiteSpace(phone))
+            {
+                var promotedRows = await store.ListPhoneSuggestionsForNumberAsync(id, phone, ct);
+                foreach (var row in promotedRows.Where(x => !x.IsDeleted))
+                {
+                    row.IsDismissed = true;
+                    row.UpdatedAt = DateTime.UtcNow;
+                    row.UpdatedBy = userContext.GetCurrentUserName();
+                }
+            }
+
+            // Manual correction or clearing removes the old primary; only explicit promotion keeps it as another phone.
+            if (!string.IsNullOrWhiteSpace(previousPhone))
+            {
+                var oldRows = await store.ListPhoneSuggestionsForNumberAsync(id, previousPhone, ct);
+                var now = DateTime.UtcNow;
+                var actor = userContext.GetCurrentUserName();
+                var oldRow = oldRows.FirstOrDefault(x => !x.IsDeleted);
+                if (oldRow is not null)
+                {
+                    oldRow.IsDeleted = true;
+                    oldRow.IsDismissed = true;
+                    oldRow.DeletedByStaff = true;
+                    oldRow.DeletedAt = now;
+                    oldRow.DeletedBy = actor;
+                    oldRow.UpdatedAt = now;
+                    oldRow.UpdatedBy = actor;
+                }
+                else
+                {
+                    store.StagePhoneSuggestion(new CrmCustomerPhoneSuggestionModel
+                    {
+                        Id = Guid.NewGuid(), CrmCustomerId = id, PhoneE164 = previousPhone,
+                        IsDeleted = true, IsDismissed = true, DeletedAt = now, DeletedBy = actor,
+                        DeletedByStaff = true,
+                        CreatedAt = now, CreatedBy = actor
+                    });
+                }
+            }
+        }
+
         entity.DisplayName = name;
-        entity.PhoneE164 = phone;
+        if (request.PhoneE164 is not null) entity.PhoneE164 = phone;
         entity.UpdatedAt = DateTime.UtcNow;
         entity.UpdatedBy = userContext.GetCurrentUserName();
         await store.SaveChangesAsync(ct);
         await customers.AddLogAsync(id, "Update", $"{name}|{phone}", ct);
+        await tx.CommitAsync(ct);
         return await customers.GetAsync(id, ct);
     }
 
@@ -305,7 +351,7 @@ public class CrmCustomerCareService(
             {
                 Kind = "customer-change",
                 At = log.CreatedAt,
-                Title = log.ActionType,
+                Title = CustomerChangeTimelineTitle(log.ActionType),
                 Body = log.PayloadJson,
                 RefId = log.Id,
                 Actor = log.ActorUserName
@@ -545,6 +591,18 @@ public class CrmCustomerCareService(
 
         return -1;
     }
+
+    /// <summary>Nhãn tiếng Việt cho thay đổi hồ sơ khách trên dòng thời gian.</summary>
+    internal static string CustomerChangeTimelineTitle(string actionType) => actionType switch
+    {
+        "Create" => "Tạo khách",
+        "Update" => "Cập nhật thông tin khách",
+        "Merge" => "Gộp khách",
+        "Split" => "Tách khách",
+        "ConfirmPhone" => "Xác nhận số điện thoại",
+        "SetPrimaryPhone" => "Đặt số chính",
+        _ => actionType
+    };
 
     /// <summary>Nhãn tiếng Việt cho thao tác bình luận trên dòng thời gian (không gồm MarkRead).</summary>
     internal static string CommentActionTimelineTitle(CommentActionType actionType) => actionType switch

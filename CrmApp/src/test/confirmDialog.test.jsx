@@ -54,4 +54,43 @@ describe('CRM-UX-01 ConfirmDialog', () => {
     expect(screen.getByRole('button', { name: 'Huỷ' })).toHaveFocus()
     expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true')
   })
+
+  it('Tab và Shift+Tab xoay vòng trong hộp xác nhận, kể cả khi focus đã ra ngoài', () => {
+    render(
+      <div>
+        <button type="button">Ngoài hộp</button>
+        <ConfirmDialog title="Bỏ" onConfirm={() => {}} onCancel={() => {}}>
+          Nội dung
+        </ConfirmDialog>
+      </div>,
+    )
+    const cancel = screen.getByRole('button', { name: 'Huỷ' })
+    const confirm = screen.getByRole('button', { name: 'Xác nhận' })
+    confirm.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(cancel).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(confirm).toHaveFocus()
+    screen.getByRole('button', { name: 'Ngoài hộp' }).focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(cancel).toHaveFocus()
+    screen.getByRole('button', { name: 'Ngoài hộp' }).focus()
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(confirm).toHaveFocus()
+  })
+
+  it('đóng hộp thì trả focus về phần tử đã mở nó', () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const { unmount } = render(
+      <ConfirmDialog title="Bỏ" onConfirm={() => {}} onCancel={() => {}}>
+        Nội dung
+      </ConfirmDialog>,
+    )
+    expect(screen.getByRole('button', { name: 'Huỷ' })).toHaveFocus()
+    unmount()
+    expect(opener).toHaveFocus()
+    opener.remove()
+  })
 })

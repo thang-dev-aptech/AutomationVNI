@@ -151,7 +151,6 @@ public class GenerationJobTemplateFolderResolveTests : IDisposable
             null!,
             null!,
             null!,
-            Options.Create(new ReelsOptions()),
             _userContext,
             new AiImageFolderService(ScopesFor(_db), NullLogger<AiImageFolderService>.Instance),
             NullLogger<GenerationJobPipelineService>.Instance);

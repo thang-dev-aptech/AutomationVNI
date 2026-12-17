@@ -15,6 +15,8 @@ using Backend.Modules.SocialComment.Enums;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Integration;
 using Backend.Modules.Users;
+using Backend.Modules.Users.Application;
+using Backend.Modules.Users.Infrastructure;
 using Backend.Shared;
 using Backend.Shared.PageMessage;
 using Backend.Shared.Repositories;
@@ -86,6 +88,8 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
                         .AddEntityFrameworkStores<AppDbContext>()
                         .AddDefaultTokenProviders();
                     services.AddScoped<UsersService>();
+                    services.AddScoped<IUserAdministrationStore, EfUserAdministrationStore>();
+                    services.AddScoped<UserAdministrationService>();
                     services.AddCrmAutoAssign();
                     services.AddCrmCustomers();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
@@ -163,6 +167,27 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
         Assert.True(item.GetProperty("isActive").GetBoolean());
         var roles = item.GetProperty("roles").EnumerateArray().Select(x => x.GetString()).ToList();
         Assert.Contains("Reviewer", roles);
+    }
+
+    [Fact]
+    public async Task ListUsers_PrefersFullNameWithoutChangingSafeResponseFields()
+    {
+        var id = Guid.NewGuid();
+        await using (var scope = _host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var user = new ApplicationUser { Id = id, Email = "full-name@vni.test", UserName = "full-name@vni.test", FullName = "Nguyễn An" };
+            Assert.True((await users.CreateAsync(user, "Pass1234!")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, "Reviewer")).Succeeded);
+        }
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/Users");
+        Authorize(request, "Admin");
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var item = body.GetProperty("data").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal("Nguyễn An", item.GetProperty("displayName").GetString());
+        Assert.False(item.TryGetProperty("email", out _));
     }
 
     [Fact]

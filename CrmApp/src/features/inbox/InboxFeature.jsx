@@ -5,9 +5,11 @@ import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
 import InboxSourceTabs from './components/InboxSourceTabs'
 import InboxChannelBubbles from './components/InboxChannelBubbles'
+import { channelsOfKind, scopeZaloKind, zaloKindOf } from './components/zaloKindFilter'
 import InboxList from './components/InboxList'
 import InboxDetail from './components/InboxDetail'
 import { canReplyTo, conversationKey } from './components/inboxDetailHelpers'
+import { isZaloConversation } from './components/zaloReply'
 import CustomerPanel from './components/CustomerPanel'
 import {
   getInitialCustomerPanelOpen,
@@ -16,44 +18,7 @@ import {
   useNarrowInbox,
 } from './inboxHelpers'
 import './InboxFeature.css'
-
-const DEFAULT_INITIAL_ITEM = {
-  id: 'c1',
-  kind: 1, // Message
-  socialChannelId: '00000000-0000-0000-0000-000000000001',
-  channelName: 'VNI Fanpage Tuyển sinh',
-  displayName: 'Nguyễn Văn An',
-  snippet: 'Chào shop, em muốn hỏi thông tin khóa học kế toán thực hành...',
-  lastCustomerActivityAt: '2026-10-07T03:15:00Z',
-  status: 1, // Mới
-  assignedUserId: null,
-  assignedTo: null,
-  unreadCount: 1,
-  canReply: false,
-  tags: [],
-}
-
-const DEFAULT_INITIAL_DETAIL = {
-  kind: 1,
-  conversation: {
-    id: 'c1',
-    participantName: 'Nguyễn Văn An',
-    channelName: 'VNI Fanpage Tuyển sinh',
-    canReply: false,
-    isReplyWindowOpen: false,
-    inboxStatus: 1,
-    messages: [
-      {
-        id: 'm1',
-        text: 'Chào shop, em muốn hỏi thông tin khóa học kế toán thực hành...',
-        isFromPage: false,
-        sentAt: '2026-10-07T03:15:00Z',
-      },
-    ],
-  },
-  tags: [],
-  replyEndpoint: '/api/PageMessage/c1/send',
-}
+import { safeErrorCode } from '../../shared/utils/safeErrorLog'
 
 /**
  * Mốc hoạt động khách của item (ms, theo đồng hồ server); không có/không hợp lệ → 0. Dấu "đã đọc" chỉ so
@@ -83,18 +48,16 @@ export const InboxFeature = () => {
   const loadListRef = useRef(null)
   const markItemReadRef = useRef(null)
   const searchParamsRef = useRef(searchParams)
+  const invalidatedDeepLinkIdRef = useRef(null)
 
   // State
-  const [items, setItems] = useState([DEFAULT_INITIAL_ITEM])
-  const [selectedItem, setSelectedItem] = useState(DEFAULT_INITIAL_ITEM)
+  const [items, setItems] = useState([])
+  const [selectedItem, setSelectedItem] = useState(null)
   // Hồ sơ và chi tiết luôn đi kèm khoá kind:id đã tải; lệch khoá đang chọn thì coi như chưa có.
   const [customerProfile, setCustomerProfile] = useState({ key: null, data: null })
-  const [detailState, setDetailState] = useState({
-    key: conversationKey(DEFAULT_INITIAL_ITEM),
-    data: DEFAULT_INITIAL_DETAIL,
-    loading: false,
-  })
-  const [loadingList, setLoadingList] = useState(false)
+  const [detailState, setDetailState] = useState({ key: null, data: null, loading: false })
+  // Bắt đầu ở trạng thái đang tải để lần vẽ đầu không báo nhầm hộp thư trống.
+  const [loadingList, setLoadingList] = useState(true)
   const [error, setError] = useState(null)
 
   const activeKey = conversationKey(selectedItem)
@@ -107,6 +70,8 @@ export const InboxFeature = () => {
   const activeKeyRef = useRef(activeKey)
   const activeDetailRef = useRef({ detail, loading: loadingDetail })
   const detailReqRef = useRef(0)
+  const normalDetailReqRef = useRef(null)
+  const pendingDetailsRef = useRef(new Map())
   useLayoutEffect(() => {
     activeKeyRef.current = activeKey
     activeDetailRef.current = { detail, loading: loadingDetail }
@@ -114,6 +79,7 @@ export const InboxFeature = () => {
 
   useLayoutEffect(() => {
     searchParamsRef.current = searchParams
+    if (!searchParams.get('id')) invalidatedDeepLinkIdRef.current = null
   })
 
   // Customer panel & responsive. Bố cục một cột không lấy trạng thái đã lưu từ desktop.
@@ -151,6 +117,9 @@ export const InboxFeature = () => {
   const itemsRef = useRef([])
   // Tăng mỗi lần tải lại theo bộ lọc mới: response của bộ lọc cũ (loadMore/polling) bị bỏ.
   const listGenRef = useRef(0)
+  // Làm mới nền: số thứ tự lượt gọi và lượt mới nhất đã được nhận; phản hồi cũ về muộn không ghi đè số mới.
+  const backgroundSeqRef = useRef(0)
+  const backgroundAppliedRef = useRef(0)
 
   // Đồng bộ ref ngay lúc commit (layout effect): useEffect có thể chạy muộn sau khi DOM đã hiện
   // "30 / 75", khiến "Tải thêm" bấm ngay lúc đó thấy total cũ (0) và bị bỏ qua.
@@ -172,6 +141,7 @@ export const InboxFeature = () => {
   const [tags, setTags] = useState([])
   const [sources, setSources] = useState([])
   const [channelActivity, setChannelActivity] = useState(null)
+  const [channelPreviewRefreshVersion, setChannelPreviewRefreshVersion] = useState(0)
 
   // Filters — source từ ?source=, kind khởi tạo từ ?kind= (ClientApp redirect /messages|/comments)
   const [filters, setFilters] = useState({
@@ -182,6 +152,7 @@ export const InboxFeature = () => {
     assignedFilter: 'all',
     tagId: null,
     unreadOnly: false,
+    zaloKind: null,
     keyword: '',
   })
 
@@ -200,15 +171,25 @@ export const InboxFeature = () => {
     })
   }
 
-  const handleChangeFilters = (nextFilters) => {
-    if (nextFilters.source !== filters.source) {
+  const handleChangeFilters = (requested) => {
+    const nextFilters = scopeZaloKind(requested, channelActivity)
+    const changesConversationScope = nextFilters.source !== filters.source || nextFilters.socialChannelId !== filters.socialChannelId
+    if (changesConversationScope) {
       const nextParams = new URLSearchParams(searchParams)
+      invalidatedDeepLinkIdRef.current = searchParamsRef.current?.get?.('id') || null
+      nextParams.delete('id')
       if (nextFilters.source) {
         nextParams.set('source', nextFilters.source)
       } else {
         nextParams.delete('source')
       }
+      searchParamsRef.current = nextParams
       setSearchParams(nextParams, { replace: true })
+      listGenRef.current++
+      // Chỉ bỏ hội thoại đang mở khi nó có thể nằm ngoài phạm vi mới; mở rộng về "Tất cả" thì giữ.
+      const leavesSource = Boolean(nextFilters.source) && nextFilters.source !== filters.source
+      const leavesChannel = Boolean(nextFilters.socialChannelId) && selectedItem?.socialChannelId !== nextFilters.socialChannelId
+      if (leavesSource || leavesChannel) setSelectedItem(null)
     }
     setFilters(nextFilters)
   }
@@ -292,6 +273,7 @@ export const InboxFeature = () => {
   const loadList = useCallback(
     async (isBackground = false) => {
       const paramsAtCall = searchParamsRef.current
+      setChannelPreviewRefreshVersion((version) => version + 1)
       if (!isBackground) {
         listGenRef.current++
         // loadMore của bộ lọc cũ (nếu còn treo) không được chặn loadMore của bộ lọc mới.
@@ -306,6 +288,7 @@ export const InboxFeature = () => {
         }
       }
       const myGen = listGenRef.current
+      const myBackgroundSeq = isBackground ? ++backgroundSeqRef.current : 0
       void loadChannelActivity(filters.source)
       try {
         const req = {
@@ -316,6 +299,7 @@ export const InboxFeature = () => {
           status: filters.status || null,
           tagId: filters.tagId || null,
           unreadOnly: filters.unreadOnly || null,
+          zaloKind: zaloKindOf(filters),
           index: 1,
           size: 30,
         }
@@ -330,6 +314,11 @@ export const InboxFeature = () => {
 
         const data = await inboxApi.filter(req)
         if (myGen !== listGenRef.current) return
+        if (isBackground) {
+          // Lượt nền cũ về sau lượt nền mới hơn đã được nhận thì bỏ; lượt mới lỗi thì lượt cũ vẫn được nhận.
+          if (myBackgroundSeq < backgroundAppliedRef.current) return
+          backgroundAppliedRef.current = myBackgroundSeq
+        }
         const fetchedItems = data?.items || data?.Items || (Array.isArray(data) ? data : [])
         const rawTotal =
           data?.total ??
@@ -388,7 +377,8 @@ export const InboxFeature = () => {
               }
               return it
             })
-            const targetId = paramsAtCall?.get?.('id')
+            const urlTargetId = paramsAtCall?.get?.('id')
+            const targetId = urlTargetId && urlTargetId !== invalidatedDeepLinkIdRef.current ? urlTargetId : null
             const targetKind = kindFromSearchParams(paramsAtCall) || (paramsAtCall?.get?.('kind') === 'comment' ? 2 : 1)
 
             // URL có kind thì phải khớp cả kind: tin nhắn và bình luận có thể trùng id.
@@ -493,6 +483,7 @@ export const InboxFeature = () => {
         status: filters.status || null,
         tagId: filters.tagId || null,
         unreadOnly: filters.unreadOnly || null,
+        zaloKind: zaloKindOf(filters),
         index: nextIndex,
         size: 30,
       }
@@ -593,26 +584,69 @@ export const InboxFeature = () => {
 
   // 5. Tải chi tiết: mỗi lần đổi khoá tải một lần. Kết quả chỉ được nhận khi khoá vẫn đang chọn
   // và đây là lượt tải mới nhất.
-  const loadDetail = useCallback(async (target) => {
+  const loadDetail = useCallback(async (target, { silent = false } = {}) => {
     const key = conversationKey(target)
-    if (!key || key !== activeKeyRef.current) return
+    if (!key || key !== activeKeyRef.current) return false
     const reqId = ++detailReqRef.current
-    setDetailState((prev) => ({ key, data: prev.key === key ? prev.data : null, loading: true }))
+    const pending = pendingDetailsRef.current
+    pending.set(key, (pending.get(key) || 0) + 1)
+    if (!silent) {
+      normalDetailReqRef.current = { key, reqId }
+      setDetailState((prev) => ({ key, data: prev.key === key ? prev.data : null, loading: true }))
+    }
     let data = null
+    let succeeded = false
     try {
       data = target.kind === 1 ? await inboxApi.getMessage(target.id) : await inboxApi.getComment(target.id)
+      succeeded = true
     } catch {
-      data = null
+      // Silent refresh retains the last verified detail.
+    } finally {
+      const remaining = pending.get(key) - 1
+      if (remaining) pending.set(key, remaining)
+      else pending.delete(key)
     }
-    if (!isMountedRef.current || reqId !== detailReqRef.current || key !== activeKeyRef.current) return
-    setDetailState({ key, data, loading: false })
+    if (!isMountedRef.current || key !== activeKeyRef.current) return false
+    const latest = reqId === detailReqRef.current
+    const normalSettled = !silent && normalDetailReqRef.current?.reqId === reqId
+    if (normalSettled) normalDetailReqRef.current = null
+    if (latest || normalSettled) {
+      setDetailState((prev) => {
+        if (prev.key !== key) return prev
+        return {
+          key,
+          data: latest && (succeeded || !silent) ? data : prev.data,
+          loading: normalSettled ? false : prev.loading,
+        }
+      })
+    }
+    return latest && succeeded ? data : false
   }, [])
 
   const selectedId = selectedItem?.id
   const selectedKind = selectedItem?.kind
   useEffect(() => {
-    if (selectedId && selectedId !== DEFAULT_INITIAL_ITEM.id) {
-      loadDetail({ id: selectedId, kind: selectedKind })
+    async function loadSelected() {
+      if (selectedId) await loadDetail({ id: selectedId, kind: selectedKind })
+    }
+    void loadSelected()
+  }, [selectedId, selectedKind, loadDetail])
+
+  useEffect(() => {
+    if (!selectedId) return undefined
+    const target = { id: selectedId, kind: selectedKind }
+    const refresh = () => {
+      if (document.visibilityState === 'hidden' || !isDetailOnScreen(mobileViewRef.current)) return
+      if (pendingDetailsRef.current.has(conversationKey(target))) return
+      void loadDetail(target, { silent: true })
+    }
+    const timer = setInterval(refresh, 20000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [selectedId, selectedKind, loadDetail])
 
@@ -681,7 +715,7 @@ export const InboxFeature = () => {
         attempt.status = 'ok'
       },
       (err) => {
-        console.warn('inboxApi.markRead error:', err)
+        console.warn('inboxApi.markRead error:', safeErrorCode(err))
         rollbackReadAttempt(key, attempt)
       },
     )
@@ -749,21 +783,42 @@ export const InboxFeature = () => {
     await refreshListInBackground()
   }
 
-  const handleSendReply = async (text, target) => {
-    assertActive(target)
+  const handleSendReply = async (text, target, options) => {
+    try {
+      assertActive(target)
+    } catch (err) {
+      err.notSent = true
+      throw err
+    }
     const { detail: currentDetail, loading } = activeDetailRef.current
     if (isReadOnly || !canReplyTo(target, currentDetail, loading)) {
-      throw new Error('Hội thoại chưa xác nhận được quyền trả lời')
+      const err = new Error('Hội thoại chưa xác nhận được quyền trả lời')
+      err.notSent = true
+      throw err
     }
-    if (target.kind === 1) {
-      await inboxApi.sendMessage(target.id, text)
-    } else {
-      await inboxApi.replyComment(target.id, text)
+    const isZalo = target.kind === 1 && isZaloConversation(target, currentDetail?.conversation)
+    try {
+      if (target.kind === 1) {
+        if (isZalo) await inboxApi.sendMessage(target.id, text, options)
+        else await inboxApi.sendMessage(target.id, text)
+      } else {
+        await inboxApi.replyComment(target.id, text)
+      }
+    } catch (err) {
+      if (isZalo) {
+        const refreshed = await loadDetail(target, { silent: true })
+        await refreshListInBackground()
+        if (err && typeof err === 'object') {
+          err.zaloRefreshSucceeded = Boolean(refreshed)
+          if (refreshed) err.zaloDeliveryState = refreshed.conversation?.replyPolicy?.deliveryState ?? null
+        }
+      }
+      throw err
     }
     readTimestampsRef.current.set(conversationKey(target), activityMs(target))
-    await loadDetail(target)
+    await loadDetail(target, { silent: isZalo })
     await refreshListInBackground()
-    if (mockMessaging && target.kind === 1) refreshAfterMockReply(target)
+    if (!isZalo && mockMessaging && target.kind === 1) refreshAfterMockReply(target)
   }
 
   const handleAddNote = async (note, target) => {
@@ -838,9 +893,13 @@ export const InboxFeature = () => {
           onSelectSource={(source) => handleChangeFilters({ ...filters, source })}
         />
         <InboxChannelBubbles
-          channels={channelActivity?.source === filters.source ? channelActivity.rows : []}
+          key={filters.source ?? 'all'}
+          channels={channelActivity?.source === filters.source ? channelsOfKind(channelActivity.rows, zaloKindOf(filters)) : []}
           selectedChannelId={filters.socialChannelId}
+          source={filters.source}
+          refreshVersion={channelPreviewRefreshVersion}
           onSelectChannel={(socialChannelId) => handleChangeFilters({ ...filters, socialChannelId })}
+          onSelectConversation={handleSelectItem}
         />
         <div className="crm-inbox-sidebar">
         <InboxFilterBar
@@ -880,6 +939,11 @@ export const InboxFeature = () => {
         isReadOnly={isReadOnly}
         onBack={handleBackToList}
         onSendReply={handleSendReply}
+        onRefreshDetail={({ background = false } = {}) => (
+          background && pendingDetailsRef.current.has(conversationKey(selectedItem))
+            ? Promise.resolve(false)
+            : loadDetail(selectedItem, { silent: true })
+        )}
         onAddNote={handleAddNote}
         onChangeStatus={handleChangeStatus}
         onAssign={handleAssign}

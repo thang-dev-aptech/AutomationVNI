@@ -13,7 +13,7 @@ public class GenerationJobRepository(
     public async Task<PagedResult<GenerationJobResponse>> FilterAsync(
         GenerationJobFilterRequest request, CancellationToken ct = default)
     {
-        var paged = await store.FilterAsync(request, ct);
+        var paged = await Store.FilterAsync(request, ct);
         return new PagedResult<GenerationJobResponse>
         {
             Items = paged.Items.Select(ToResponse).ToList(),
@@ -24,10 +24,10 @@ public class GenerationJobRepository(
     }
 
     public Task<List<GenerationJobModel>> GetPendingJobsAsync(int batchSize = 10, CancellationToken ct = default)
-        => store.GetPendingJobsAsync(batchSize, ct);
+        => Store.GetPendingJobsAsync(batchSize, ct);
 
     public Task<List<GenerationJobModel>> GetByPostAsync(Guid postId, CancellationToken ct = default)
-        => store.GetByPostAsync(postId, ct);
+        => Store.GetByPostAsync(postId, ct);
 
     public Task<GenerationJobModel> CreateAsync(CreateGenerationJobRequest request, CancellationToken ct = default)
     {
@@ -48,7 +48,7 @@ public class GenerationJobRepository(
 
     public async Task<GenerationJobModel?> UpdateAsync(Guid id, UpdateGenerationJobRequest request, CancellationToken ct = default)
     {
-        var entity = await store.FindNotDeletedAsync(id, ct);
+        var entity = await Store.FindNotDeletedAsync(id, ct);
         if (entity is null) return null;
         if (request.Status.HasValue) entity.Status = request.Status.Value;
         if (request.StartedAt.HasValue) entity.StartedAt = request.StartedAt;

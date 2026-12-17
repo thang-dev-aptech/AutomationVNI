@@ -1,0 +1,105 @@
+# Extension Zalo cá nhân → CRM
+
+Extension Manifest V3, JavaScript thuần; chỉ nhận tin, đưa mọi chat có tin về CRM, trừ chat ẩn.
+
+## Cài và kết nối (bản 1.5.0, một nút)
+
+1. Mở `chrome://extensions`, bật **Chế độ dành cho nhà phát triển** và chọn **Tải tiện ích đã giải nén**, chọn thư mục `extensions/zalo`. Bản giải nén có trường `key` nên ID luôn là `naapfeeaajikgifjbacbondahhpgdlnh`; CRM đọc ID này từ `VITE_ZALO_EXTENSION_ID` (xem `CrmApp/.env.example`). Bản phát hành sẽ đi qua Chrome Web Store, ID do Web Store cấp.
+2. Bấm biểu tượng tiện ích: popup mở ra (không còn mở tab riêng). Bấm **Kết nối**. Phần nền tự làm các bước:
+   - không có tab Zalo thì mở `https://chat.zalo.me/`; có đúng một tab mà tiện ích chưa gắn được thì tải lại tab đó một lần (không khi đang có lượt gọi Zalo ở pha gửi); từ hai tab trở lên thì dừng và báo, không tự đóng tab;
+   - chờ đăng nhập Zalo (quét QR) tối đa 3 phút;
+   - chưa có tab CRM thì mở trang Zalo cá nhân của CRM trong danh sách (nhiều địa chỉ thì hỏi chọn), chờ đăng nhập CRM tối đa 5 phút;
+   - trang CRM (người có quyền: Admin, hoặc nhân viên được cấp **Ghép Zalo cá nhân**) xin token ghép một lần qua cổng `vni-crm/1`; phần nền đổi token cùng `verifier` của nó lấy mã thiết bị;
+   - chờ Zalo tải danh sách chat ẩn (quá 60 giây thì tải lại tab Zalo một lần).
+3. Nhân viên ghép một tài khoản Zalo chưa có trong CRM thì popup hiện cảnh báo, phải tick **Tôi hiểu, đây là Zalo dùng cho công việc** rồi mới **Đồng ý và kết nối**. Tài khoản Admin đã ngắt thì nhân viên không bật lại được.
+4. Không cần chọn chat: chat nào có tin (cả tin Zalo Web tải lại lúc mở trang) tự được thêm vào danh sách đưa về CRM, trừ chat ẩn. Tối đa 500 chat; quá thì bỏ chat lâu không có tin nhất, chat đó có tin mới thì lại được thêm. Tin cũ hơn 5 phút so với lúc chat được thêm là lịch sử, không tính chưa đọc.
+5. Menu **⋯** có **Mở toàn trang**, **Chép báo cáo kỹ thuật** và **Ngắt kết nối** (bấm hai lần). **Gỡ dừng an toàn** vẫn là nút riêng.
+
+Bản giải nén cũ từng ghép với địa chỉ CRM không còn trong danh sách thì tự gửi bàn giao như nút Ngắt rồi về "Chưa nối", popup giải thích và chỉ cần bấm **Kết nối** lại.
+
+## Danh sách địa chỉ CRM và bản phát hành
+
+- Nguồn duy nhất: `crm-origins.json`. Mục `devOnly: true` (localhost) chỉ vào bản dev. Địa chỉ thật phải là `https`, đúng tên miền, không ký tự đại diện, không đường dẫn.
+- Sau khi sửa danh sách: `node extensions/zalo/scripts/build-extension.mjs` sinh lại `manifest.json` (`host_permissions`, `externally_connectable`, CSP `connect-src`, `key` của bản dev) và `crm-origins.js`. `--check` báo lỗi nếu chưa sinh lại (test cũng kiểm).
+- Bản phát hành: `node extensions/zalo/scripts/build-extension.mjs --release` dựng `extensions/zalo/dist/release/` và `dist/vni-zalo-<phiên bản>.zip`, không có localhost và không có `key`. Script từ chối dựng khi danh sách không có địa chỉ thật.
+- Logo, biểu tượng và font hiện là **bản tạm** (xem `assets/README.md`). Trên máy có mạng tới vni.edu.vn, chạy `bash extensions/zalo/scripts/fetch-brand-assets.sh` để chép logo và font thật của trang.
+
+## Quyền
+
+Extension có host permission cho `https://chat.zalo.me/*` và đúng các địa chỉ CRM trong `crm-origins.json`, cấp lúc cài nên không còn hộp hỏi quyền khi kết nối. `externally_connectable` chỉ liệt kê các địa chỉ CRM đó và không khai `ids`, nên tiện ích khác không nối được; phần nền chỉ nhận cổng từ khung chính của tab trên đúng địa chỉ, và luôn gọi API tới `sender.origin` của cổng đã kiểm. Cổng chỉ mang trạng thái, tên Zalo đã bỏ dãy số, `challenge` và token một lần: không UID, không số điện thoại, không mã thiết bị. `storage` giữ cấu hình và mã thiết bị trong trusted extension context; hàng đợi tin nằm trong IndexedDB service worker. `alarms` dùng cho heartbeat 1 phút, thử gửi lại và luồng Kết nối. Không có quyền `tabs`, không có mã từ xa, `eval` hay API gửi tin Zalo.
+
+Mã thiết bị chỉ được lưu trong `chrome.storage.local` với `TRUSTED_CONTEXTS`, chỉ gửi trong Bearer header tới CRM. Request bỏ credentials, timeout và chặn redirect. Tin của chat ẩn không vào hàng đợi hoặc request mạng. Mỗi lần Zalo Web mở lại, tiện ích giữ tin trên máy và chỉ gửi sau khi Zalo trả danh sách chat ẩn mới.
+
+## Kiểm tra
+
+Chạy test thuần và Chromium giả từ repository:
+
+```sh
+node --test extensions/zalo/test/*.test.mjs
+```
+
+Test Chromium mở trình duyệt headless với hồ sơ tạm, trang Zalo giả và CRM giả trên loopback (bản chép của tiện ích, danh sách CRM thay bằng CRM giả, bỏ `key`). Trang CRM giả nối cổng `vni-crm/1` như CRM thật nên nút **Kết nối** chạy hết luồng. Không đăng nhập Zalo hay CRM thật.
+
+## Lấy lịch sử nhóm (từ bản 1.4.0)
+
+Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTTP mà Zalo Web dùng (`getrecentv2`/`getoldv2` của dịch vụ `group_cloud_message`, như `getCloudMessage` của zca-js). Mỗi lần hỏi đúng một nhóm, tối đa 50 tin, và tối đa 2 lần mỗi nhóm.
+
+- **Trần 100 tin mỗi nhóm, tính theo lần cài.** Ngắt kênh, ghép lại hay đổi CRM không đặt lại bộ đếm (nằm trong IndexedDB); chỉ gỡ cài đặt tiện ích rồi cài lại mới xoá.
+- **Chat cá nhân không lấy thêm**: Zalo không có API tương tự. Chat cá nhân giữ phần tin cũ đã có từ bản 1.3.0.
+- Tiện ích không còn tự gửi lệnh 510/511. Nút "Thử lấy tin cũ" đã bỏ.
+- Mọi lời gọi cần **giấy phép của CRM** (`POST active-calls`, dùng một lần, hạn 10 giây): CRM quyết định máy chính, khoảng cách (30 giây cùng máy, 120 giây khác máy), 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Tên nhóm cũng đi qua giấy phép này. Trang Zalo kiểm lại hạn phát ngay trước khi gọi.
+- **Dừng an toàn**: lời gọi không rõ kết quả, hoặc Zalo báo lỗi, thì CRM dừng mọi lời gọi của kênh. Popup hiện lý do; chỉ bấm "Gỡ dừng an toàn" mới chạy tiếp. "Tạm dừng"/"Tiếp tục" chỉ là lệnh cục bộ, không gỡ được dừng an toàn.
+- Không hỏi nhóm ẩn. Chỉ chạy khi **đúng một** tab Zalo đang mở: hãy chỉ mở một tab Zalo trong lúc lấy lịch sử.
+- Báo kỹ thuật có `lichSu` (chỉ số đếm và lý do, không có mã nhóm, tên hay nội dung) và hai cờ `coImei`, `coDiaChiLichSu`.
+
+**Bước triển khai.** Cập nhật mọi máy đã ghép lên 1.4.0 và tải lại mọi tab Zalo trước khi để tự chạy. CRM không cấp giấy phép cho tới khi mọi máy của kênh đã "bàn giao" (gửi một lần khi cập nhật) và đã qua thời gian chờ sau máy từng chạy 1.3 (tối đa khoảng 25 giờ). Máy không còn dùng thì admin thu hồi trong CRM; trước khi thu hồi một máy 1.3, hãy đóng tab Zalo hoặc cập nhật tiện ích trên máy đó. Popup hiện "Chờ các máy khác cập nhật" trong lúc chờ.
+
+**API cloud chưa chạy thử với tài khoản thật** (hình dạng lấy từ zca-js, 2026-11-27). Nếu Zalo đổi API, tiện ích dừng an toàn (`sai-du-lieu`, `loi-zalo-<mã>`), không lặp. Lần thử thật đầu nên xem `coImei`, `coDiaChiLichSu` và lý do dừng.
+
+## Ảnh đại diện và số điện thoại của tài khoản đã ghép (kế hoạch 16/12/2026)
+
+Tiện ích gửi lên CRM ảnh đại diện và **trạng thái** số điện thoại của chính tài khoản Zalo đang ghép (không phải của khách). Chỉ Admin thấy, trong Cài đặt → Zalo cá nhân.
+
+- **Nguồn:** object `profile` mà Zalo Web tự đọc (`userId`, `avatar`, `phoneNumber`, như `fetchAccountInfo` của zca-js). Chỉ nhận khi `userId` trùng UID đăng nhập; hồ sơ của người khác bị bỏ. Trường nào trang không có thì coi là chưa biết, không xoá dữ liệu cũ.
+- **Ảnh:** chỉ HTTPS, đúng miền trong `AVATAR_HOSTS` (`core.js`, trùng `ZaloPersonalProfileRules.AvatarHosts` ở backend), cổng mặc định, không tham số, không phần sau `#`. Ảnh miền khác bị bỏ và CRM hiện chữ cái đầu. CRM tải ảnh với `referrerPolicy="no-referrer"`.
+- **Số:** hook phân loại ngay trong trang (`classifyOwnPhone`, cùng bảng quy tắc với backend): `full`, `hidden` (có ký tự che), `missing` (trống), `unverified` (còn lại). **Chữ số không bao giờ rời trang**: sự kiện DOM, bộ nhớ tiện ích, hàng đợi, báo cáo và request chỉ có trạng thái. Vì kênh DOM giữa trang và tiện ích không riêng tư, `full` được gửi thành `unverified` cho tới khi có đường truyền riêng (kế hoạch mục 3.2). Backend và CRM đã sẵn sàng cho `full` kèm số E.164 (CRM che số, bấm mới hiện).
+- **Gửi:** `PUT /api/zalo-personal/profile` của đúng liên kết và UID đang ghép, chỉ khi tab của tài khoản đó đang mở. Mỗi phần giữ lần thấy mới nhất (backend cũng so `observedAt`). CRM chưa có API này (404/405) thì nghỉ 24 giờ; 400/403 thì bỏ bản chờ; lỗi mạng thì thử lại có giãn cách. Lỗi hồ sơ không khoá tin, danh sách ẩn hay ghép nối. Ngắt tài khoản trong CRM xoá hồ sơ; ghép lại không khôi phục.
+- **Chưa đối chiếu trên Zalo Web thật** (kế hoạch mục 1): tên trường, miền ảnh và các dạng số mới lấy từ zca-js và dữ liệu giả. Lần thử thật đầu nên xem CRM hiện ảnh hay chữ cái đầu, và trạng thái số.
+
+## Ngắt và xoá lịch sử chat (kế hoạch 16/12/2026)
+
+Trong CRM, Admin (hoặc nhân viên là người ghép duy nhất của tài khoản đó) bấm **Ngắt và xoá lịch sử chat**, qua hai bước và gõ đúng tên tài khoản. CRM ngắt tài khoản, ẩn ngay mọi hội thoại, rồi một tiến trình nền xoá hẳn hội thoại, tin, ghi chú, nhãn, lịch hẹn gửi và liên kết khách của tài khoản đó theo từng lô. Hồ sơ khách, số đã lưu và cơ hội vẫn giữ.
+
+- **Tiện ích không cần sửa gì để xoá:** thiết bị bị thu hồi như ngắt thường (401, tiện ích tự xoá token, danh sách chat, hàng đợi).
+- **Ghép lại trong lúc đang xoá:** CRM trả 409 `dang-xoa-lich-su`; popup báo "CRM đang xoá lịch sử chat của tài khoản này. Thử ghép lại sau ít phút." Tiện ích không tự thử lại và không đổi trạng thái đã lưu.
+- **Tin cũ hơn lúc xoá:** khi ghép lại, tin có giờ gửi trước mốc xoá bị bỏ qua (`duplicate`), nên lịch sử đã xoá không quay lại qua lấy lịch sử nhóm.
+- **Bản sao lưu:** bản `pg_dump` giữ 7 ngày. Dữ liệu đã xoá còn trong các bản sao lưu cũ tối đa 7 ngày rồi hết theo vòng giữ; xoá trong CRM không đụng tới bản sao lưu.
+
+## Lấy tên nhóm (từ bản 1.3.0)
+
+Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ nhớ của trang, nên tiện ích ít khi thấy tên và hiện "Nhóm chưa rõ tên". Từ bản 1.3.0, khi có nhóm chưa tên, tiện ích nhờ chính trang Zalo hỏi tên giống `getGroupInfo` của zca-js: một lần POST `getmg-v2` tới dịch vụ nhóm của Zalo (chỉ chấp nhận https và `zalo.me` hoặc `*.zalo.me`), tối đa 20 nhóm mỗi lần, dùng cookie của trang. Đây là thêm một loại lời gọi Zalo: dùng chung nhật ký với lịch sử nhóm nên cùng giới hạn (cách nhau ít nhất 30 giây, 60 mỗi giờ, 200 mỗi ngày), mỗi lúc chỉ một lần gọi; từ bản 1.4.0 cũng cần giấy phép của CRM và đi qua cùng một ô chạy với lịch sử. Mã nhóm ẩn không bao giờ được gửi. Mỗi nhóm hỏi một lần rồi nghỉ 24 giờ.
+
+- Khoá phiên (`zpw_enk`) chỉ nằm trong trang; phần nền chỉ gửi mã nhóm sang trang và nhận về tên cùng kết quả `{ok, reason, count}`.
+- `zpw_ver` và `zpw_type` lấy từ địa chỉ trang tự gọi (Performance API, chỉ đọc); chưa thấy thì không đoán, chờ lượt sau (`khong-ro-phien-ban`).
+- Lỗi nào khác (mạng, Zalo báo lỗi, giải mã, dữ liệu sai) thì dừng hẳn và không tự gọi nữa, popup ghi lý do. Bấm "Thử lấy tên nhóm" để chạy lại; nút này cũng cho phép hỏi lại các nhóm đã hỏi.
+- Phần nền bị Chrome tạm dừng giữa lúc gửi: không rõ kết quả, không gửi lại và dừng (`khong-ro-ket-qua`) tới khi bấm "Thử lấy tên nhóm".
+- Báo cáo kỹ thuật có `tenNhom` (chỉ số đếm: trạng thái, lý do, số nhóm chưa tên, số lần hỏi, số tên nhận được).
+
+## Chưa hỗ trợ
+
+- Chat mã hóa đầu cuối mà trang không giải mã được.
+- Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
+- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích lấy thêm tối đa 100 tin cũ mỗi nhóm (xem mục trên).
+- Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
+- Gửi tin vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi.
+- Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
+
+## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
+
+- Chỉ một tab Zalo: tab thứ hai mở đúng trong khoảng từ lần kiểm tab cuối của phần nền tới lúc gọi (tối đa vài giây) có thể không bị phát hiện kịp; lời gọi đó vẫn có giấy phép và vẫn kiểm chat ẩn (chủ dự án chấp nhận 2026-12-14).
+
+- Mở hai tab Zalo Web cùng một tài khoản, một tab đang tải lại đúng lúc tiện ích quét tab, còn tab kia báo danh sách chat ẩn cũ hơn: chat vừa ẩn có thể bị coi là không ẩn ở tab kia. Nên chỉ mở một tab Zalo Web cho mỗi tài khoản.
+- Hai máy cùng ghép một tài khoản Zalo có thể ghi đè danh sách chat của nhau trên CRM; tin bị CRM từ chối được thử lại 5 lần rồi bỏ (có đếm). Mỗi tài khoản chỉ nên ghép trên một máy.
+- Lỗi ghi bộ nhớ của Chrome (hết hạn mức) hoặc phần nền bị dừng giữa chừng có thể để dữ liệu chat ẩn nằm tạm trên máy tới lần dọn kế tiếp (mỗi phút); không gửi lên CRM.
+- Heartbeat vẫn gửi khi CRM báo sai tài khoản, để thiết bị tự nối lại; heartbeat chỉ mang mã tài khoản Zalo.
+

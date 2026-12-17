@@ -43,6 +43,7 @@ describe('Tin nhắn nhanh trong ô soạn tin', () => {
   beforeEach(() => {
     useAuthStore.getState().setAuth('token', { id: 'agent', displayName: 'Lan', roles: ['Reviewer'] })
     vi.spyOn(inboxApi, 'getSources').mockResolvedValue([])
+    vi.spyOn(inboxApi, 'getChannelActivity').mockResolvedValue([])
     vi.spyOn(inboxApi, 'listChannels').mockResolvedValue([])
     vi.spyOn(inboxApi, 'getChannelActivity').mockResolvedValue([])
     vi.spyOn(inboxApi, 'listUsers').mockResolvedValue([])

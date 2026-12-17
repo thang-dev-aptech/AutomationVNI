@@ -350,7 +350,6 @@ public sealed class AiImageFolderTests : IDisposable
             new UnavailableTextAi(),
             new UnavailableImageAi(),
             null!,
-            Options.Create(new ReelsOptions()),
             user,
             folders ?? NewService(),
             NullLogger<GenerationJobPipelineService>.Instance);

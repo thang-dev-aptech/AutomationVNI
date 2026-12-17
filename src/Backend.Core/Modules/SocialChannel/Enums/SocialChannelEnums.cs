@@ -6,7 +6,8 @@ public enum SocialPlatform
     LinkedIn  = 2,
     Instagram = 3,
     TikTok    = 4,
-    Threads   = 5
+    Threads   = 5,
+    Zalo      = 6
 }
 
 /// <summary>Subtype of a social channel under a connection (Page / IG / Group / Threads).</summary>
@@ -16,7 +17,8 @@ public enum SocialChannelType
     Instagram = 2,
     Group = 3,
     Threads = 4,
-    TikTok = 5
+    TikTok = 5,
+    ZaloPersonal = 6
 }
 
 /// <summary>OAuth provider for SocialConnection (Meta, LinkedIn, …).</summary>

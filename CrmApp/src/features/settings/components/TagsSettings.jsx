@@ -3,6 +3,7 @@ import { tagApi } from '../api/settingsApi'
 import Button from '../../../shared/components/Button'
 import Icon from '../../../shared/components/Icon'
 import { whiteTextBackground } from '../../../shared/utils/color'
+import { safeErrorCode } from '../../../shared/utils/safeErrorLog'
 
 const PRESET_COLORS = [
   '#4F46E5', // Indigo
@@ -16,7 +17,7 @@ const PRESET_COLORS = [
   '#607D8B', // Blue Grey
 ]
 
-export const TagsSettings = ({ canManage = false }) => {
+export const TagsSettings = ({ canManage = false, onDirtyChange }) => {
   const [tags, setTags] = useState([])
   const [loading, setLoading] = useState(() => Boolean(canManage))
   const [error, setError] = useState(null)
@@ -28,6 +29,13 @@ export const TagsSettings = ({ canManage = false }) => {
   const [editTagColor, setEditTagColor] = useState('#607D8B')
   const [actionMessage, setActionMessage] = useState(null)
 
+  useEffect(() => {
+    const createDirty = newTagName.trim() !== '' || newTagColor !== '#607D8B'
+    const editingTag = tags.find((tag) => tag.id === editingTagId)
+    const editDirty = Boolean(editingTag && (editTagName !== editingTag.name || editTagColor !== (editingTag.color || '#607D8B')))
+    onDirtyChange?.(createDirty || editDirty)
+  }, [newTagName, newTagColor, tags, editingTagId, editTagName, editTagColor, onDirtyChange])
+
   const loadTags = useCallback(async () => {
     try {
       setLoading(true)
@@ -36,7 +44,7 @@ export const TagsSettings = ({ canManage = false }) => {
       setTags(Array.isArray(data) ? data : [])
     } catch (err) {
       if (process.env.NODE_ENV !== 'test') {
-        console.error('Failed to load tags', err)
+        console.error('Failed to load tags', safeErrorCode(err))
       }
       setError(err?.response?.data?.message || 'Không thể tải danh sách tag')
     } finally {
@@ -75,7 +83,7 @@ export const TagsSettings = ({ canManage = false }) => {
       setTimeout(() => setActionMessage(null), 3000)
     } catch (err) {
       if (process.env.NODE_ENV !== 'test') {
-        console.error('Failed to create tag', err)
+        console.error('Failed to create tag', safeErrorCode(err))
       }
       setError(err?.response?.data?.message || 'Lỗi khi tạo tag mới')
     } finally {
@@ -115,7 +123,7 @@ export const TagsSettings = ({ canManage = false }) => {
       setTimeout(() => setActionMessage(null), 3000)
     } catch (err) {
       if (process.env.NODE_ENV !== 'test') {
-        console.error('Failed to update tag', err)
+        console.error('Failed to update tag', safeErrorCode(err))
       }
       setError(err?.response?.data?.message || 'Lỗi khi cập nhật tag')
     } finally {
@@ -136,7 +144,7 @@ export const TagsSettings = ({ canManage = false }) => {
       setActionMessage(`Đã xóa thẻ "${tag.name}"`)
       setTimeout(() => setActionMessage(null), 3000)
     } catch (err) {
-      console.error('Failed to delete tag', err)
+      console.error('Failed to delete tag', safeErrorCode(err))
       setError(err?.response?.data?.message || 'Lỗi khi xóa tag')
     }
   }
@@ -167,6 +175,7 @@ export const TagsSettings = ({ canManage = false }) => {
 
       {actionMessage && (
         <div
+          className="crm-anim-alert"
           style={{
             padding: '10px 14px',
             marginBottom: '16px',
@@ -187,6 +196,7 @@ export const TagsSettings = ({ canManage = false }) => {
 
       {error && (
         <div
+          className="crm-anim-alert"
           style={{
             padding: '10px 14px',
             marginBottom: '16px',
@@ -288,6 +298,7 @@ export const TagsSettings = ({ canManage = false }) => {
       {/* Form sửa tag (nếu đang edit) */}
       {editingTagId && (
         <div
+          className="crm-anim-rise"
           style={{
             background: 'var(--crm-primary-light, #e0e7ff)',
             padding: '16px',
@@ -338,6 +349,7 @@ export const TagsSettings = ({ canManage = false }) => {
         </div>
       ) : tags.length === 0 ? (
         <div
+          className="crm-anim-rise"
           style={{
             padding: '24px',
             textAlign: 'center',
@@ -352,6 +364,7 @@ export const TagsSettings = ({ canManage = false }) => {
         </div>
       ) : (
         <div
+          className="crm-anim-list"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',

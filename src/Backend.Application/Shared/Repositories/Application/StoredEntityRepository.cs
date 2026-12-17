@@ -6,6 +6,7 @@ public abstract class StoredEntityRepository<TEntity, TStore>(TStore store, IUse
     where TStore : IEntityStore<TEntity>
 {
     protected TStore Store { get; } = store;
+    protected IUserContext UserContext { get; } = userContext;
 
     public virtual Task<List<TEntity>> GetAllAsync(CancellationToken cancellationToken = default)
         => Store.ListByCreationAsync(cancellationToken);
@@ -118,5 +119,5 @@ public abstract class StoredEntityRepository<TEntity, TStore>(TStore store, IUse
         entity.DeletedBy = GetCurrentUserName();
     }
 
-    protected string? GetCurrentUserName() => userContext.GetCurrentUserName();
+    protected string? GetCurrentUserName() => UserContext.GetCurrentUserName();
 }

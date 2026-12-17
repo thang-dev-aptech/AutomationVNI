@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Button from './Button'
 
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export const ConfirmDialog = ({
   title,
   children,
@@ -12,6 +14,7 @@ export const ConfirmDialog = ({
   onCancel,
 }) => {
   const cancelRef = useRef(null)
+  const dialogRef = useRef(null)
   const onCancelRef = useRef(onCancel)
   const onConfirmRef = useRef(onConfirm)
   const [typed, setTyped] = useState('')
@@ -25,7 +28,30 @@ export const ConfirmDialog = ({
     const previous = document.activeElement
     cancelRef.current?.focus()
     const onKey = (event) => {
-      if (event.key === 'Escape') onCancelRef.current?.()
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        onCancelRef.current?.()
+      } else if (event.key === 'Tab' && dialogRef.current) {
+        // Giữ Tab / Shift+Tab trong hộp xác nhận (kể cả khi mở chồng trên cửa sổ Cài đặt).
+        const dialog = dialogRef.current
+        const focusable = [...dialog.querySelectorAll(FOCUSABLE)]
+        if (!focusable.length) {
+          event.preventDefault()
+          dialog.focus()
+          return
+        }
+        const first = focusable[0]
+        const last = focusable[focusable.length - 1]
+        const active = document.activeElement
+        const inside = dialog.contains(active) && active !== dialog
+        if (event.shiftKey && (!inside || active === first)) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && (!inside || active === last)) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => {
@@ -49,13 +75,15 @@ export const ConfirmDialog = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 80,
+        zIndex: document.querySelector('[data-settings-dialog]') ? 700 : 80,
         padding: 16,
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby="crm-confirm-title"
         onClick={(event) => event.stopPropagation()}
         style={{

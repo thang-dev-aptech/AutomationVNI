@@ -143,7 +143,7 @@ export default function PostCreateForm({
         <ChannelMultiSelect
           label="Kênh đăng *"
           placeholder="Chọn page"
-          channels={channels}
+          channels={channels.filter((channel) => Number(channel.platform) !== 6)}
           value={channelIds}
           onChange={setChannelIds}
           getBadge={getBadge}

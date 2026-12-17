@@ -16,6 +16,8 @@ pipeline {
         string(name: 'BRANCH', defaultValue: 'main', description: 'Nhánh Git cần build và triển khai.')
         string(name: 'PUBLIC_HOST', defaultValue: 'auto.vni.edu.vn', description: 'Domain AutomationVNI, không kèm https://.')
         string(name: 'CRM_HOST', defaultValue: 'crm.vni.edu.vn', description: 'Domain CRM, không kèm https://.')
+        string(name: 'ZALO_EXTENSION_ID', defaultValue: '', description: 'ID tiện ích Zalo trên Chrome Web Store (32 chữ a-p). Để trống thì CRM không bắt tay với tiện ích.')
+        string(name: 'ZALO_EXTENSION_STORE_URL', defaultValue: '', description: 'Link trang tiện ích Zalo trên chromewebstore.google.com, dùng cho nút Cài tiện ích.')
         string(name: 'NGINX_NETWORK', defaultValue: 'vni-ielts-edge', description: 'Docker network dùng chung với Nginx của VNI IELTS.')
         string(name: 'SHARED_DB_NETWORK', defaultValue: 'vni-ielts_default', description: 'Docker network của PostgreSQL dùng chung với VNI IELTS.')
         string(name: 'SHARED_PG_PROJECT', defaultValue: 'vni-ielts', description: 'Compose project chạy PostgreSQL dùng chung.')
@@ -113,6 +115,9 @@ set -eu
 export VNI_REVISION="$(git rev-parse HEAD)"
 export VNI_IMAGE_TAG="build-${BUILD_NUMBER}-$(git rev-parse --short=12 HEAD)"
 export VNI_CRM_URL="https://${CRM_HOST}/inbox"
+export VNI_AUTO_URL="https://${PUBLIC_HOST}/"
+export VNI_ZALO_EXTENSION_ID="${ZALO_EXTENSION_ID}"
+export VNI_ZALO_EXTENSION_STORE_URL="${ZALO_EXTENSION_STORE_URL}"
 export VNI_SECRETS_FILE=/dev/null
 docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null config --quiet
 docker compose -f docker-compose.yml -f "$COMPOSE_FILE_PATH" --env-file /dev/null build --pull app crm

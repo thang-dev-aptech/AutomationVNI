@@ -4,12 +4,18 @@ import { useAuth } from '../auth/useAuth'
 import Icon from '../shared/components/Icon'
 import Badge from '../shared/components/Badge'
 import Button from '../shared/components/Button'
+import SettingsModal from '../shared/settings/SettingsModal'
+import { SettingsModalProvider } from '../shared/settings/SettingsModalProvider'
+import { useSettingsModal } from '../shared/settings/useSettingsModal'
+import { useZaloExtensionBridge } from '../features/zaloExtension/useZaloExtensionBridge'
 import './CrmLayout.css'
 
 const COLLAPSE_KEY = 'vni.crm.sidebar.collapsed'
 
-export const CrmLayout = () => {
+const CrmLayoutContent = () => {
   const { user, logout, roles } = useAuth()
+  useZaloExtensionBridge(user?.id)
+  const { openSettings } = useSettingsModal()
   const [mobileOpen, setMobileOpen] = useState(false)
   // Mặc định thu gọn (chỉ icon). Chỉ mở rộng khi người dùng đã chọn mở rộng trước đó.
   const [isCollapsed, setIsCollapsed] = useState(() => {
@@ -38,7 +44,6 @@ export const CrmLayout = () => {
     { name: 'Hộp thư', path: '/inbox', icon: 'inbox', badge: null },
     { name: 'Khách hàng', path: '/customers', icon: 'customers', badge: null },
     { name: 'Việc của tôi', path: '/tasks', icon: 'tasks', badge: null },
-    { name: 'Cài đặt', path: '/settings', icon: 'settings', badge: null },
   ]
 
   const handleLogout = async () => {
@@ -68,6 +73,12 @@ export const CrmLayout = () => {
 
   const userInitial = user?.userName?.[0] || user?.email?.[0] || 'U'
   const isInbox = location.pathname.startsWith('/inbox')
+  const autoUrl = (() => {
+    try {
+      const parsed = new URL(import.meta.env.VITE_AUTO_URL || '')
+      return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : null
+    } catch { return null }
+  })()
 
   return (
     <div
@@ -161,6 +172,30 @@ export const CrmLayout = () => {
             borderTop: '1px solid var(--crm-sidebar-border)',
           }}
         >
+          {autoUrl && <a className="crm-sidebar-auto-link" href={autoUrl} title="Về trang Auto" aria-label="Về trang Auto" onClick={() => setMobileOpen(false)}>
+            <Icon name="external-link" size={16} />
+            {!isCollapsed && <span className="crm-sidebar-footer-text">Về trang Auto</span>}
+          </a>}
+          <Button
+            variant="ghost"
+            size="sm"
+            style={{
+              width: '100%',
+              justifyContent: isCollapsed ? 'center' : 'flex-start',
+              color: 'var(--crm-sidebar-text)',
+              padding: isCollapsed ? '8px 0' : undefined,
+            }}
+            onClick={() => {
+              setMobileOpen(false)
+              openSettings()
+            }}
+            icon={<Icon name="settings" size={16} />}
+            title="Cài đặt"
+            aria-label="Cài đặt"
+            data-testid="nav-settings"
+          >
+            {!isCollapsed && <span className="crm-sidebar-footer-text">Cài đặt</span>}
+          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -221,8 +256,15 @@ export const CrmLayout = () => {
             <Outlet />
           </main>
         </div>
+      <SettingsModal />
       </div>
     )
 }
+
+export const CrmLayout = () => (
+  <SettingsModalProvider>
+    <CrmLayoutContent />
+  </SettingsModalProvider>
+)
 
 export default CrmLayout

@@ -1,27 +1,77 @@
-import React, { useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../../auth/useAuth'
 import Badge from '../../shared/components/Badge'
 import Icon from '../../shared/components/Icon'
 import TagsSettings from './components/TagsSettings'
 import AutoAssignSettings from './components/AutoAssignSettings'
 import QuickReplySettings from './components/QuickReplySettings'
+import UserAccountsSettings from './components/UserAccountsSettings'
+import ZaloPersonalSettings from './components/ZaloPersonalSettings'
+import MyZaloPersonal from './components/MyZaloPersonal'
+import { zaloPersonalApi } from './api/settingsApi'
 import './SettingsFeature.css'
 
-export const SettingsFeature = () => {
-  const { user, roles, canManage } = useAuth()
-  const [activeTab, setActiveTab] = useState('profile')
+export const SettingsFeature = ({ activeTab: requestedTab = 'profile', onTabChange, onDirtyChange }) => {
+  const { user, roles, canManage, isAdmin } = useAuth()
+  const [localActiveTab, setLocalActiveTab] = useState(requestedTab)
+  const activeTab = onTabChange ? requestedTab : localActiveTab
+  const [visitedTabs, setVisitedTabs] = useState(() => new Set([requestedTab]))
+  const [dirtyTabs, setDirtyTabs] = useState({})
+  const setTabDirty = useCallback((tab, dirty) => {
+    setDirtyTabs((prev) => {
+      if (prev[tab] === dirty) return prev
+      return { ...prev, [tab]: dirty }
+    })
+  }, [])
+  const setActiveTab = (tab) => {
+    setVisitedTabs((prev) => new Set(prev).add(tab))
+    setLocalActiveTab(tab)
+    onTabChange?.(tab)
+  }
+
+  useEffect(() => onDirtyChange?.(Object.values(dirtyTabs).some(Boolean)), [dirtyTabs, onDirtyChange])
+
+  // Chỉ hiện mục Zalo cá nhân khi máy chủ đang bật tính năng (tắt thì trả 404).
+  const [zaloPersonal, setZaloPersonal] = useState(null)
+  const [zaloChecked, setZaloChecked] = useState(false)
+  useEffect(() => {
+    if (!isAdmin) return undefined
+    let active = true
+    zaloPersonalApi.accounts()
+      .then((data) => { if (active) setZaloPersonal(data) })
+      .catch((error) => { if (active && error?.response && error.response.status !== 404) setZaloPersonal({ accounts: [], now: Date.now(), clockOffset: 0, error: true }) })
+      .finally(() => { if (active) setZaloChecked(true) })
+    return () => { active = false }
+  }, [isAdmin])
+  // Người không phải Admin chỉ thấy mục "Zalo cá nhân của tôi" khi được cấp quyền Ghép Zalo cá nhân.
+  const [staffCanPair, setStaffCanPair] = useState(false)
+  useEffect(() => {
+    if (isAdmin || !user) return undefined
+    let active = true
+    zaloPersonalApi.permissions()
+      .then((value) => { if (active) setStaffCanPair(Boolean(value?.canPair)) })
+      .catch(() => { if (active) setStaffCanPair(false) })
+      .finally(() => { if (active) setZaloChecked(true) })
+    return () => { active = false }
+  }, [isAdmin, user])
+  const showStaffZalo = !isAdmin && staffCanPair
+  const showZaloPersonal = (isAdmin && zaloPersonal) || showStaffZalo
+  const hideZaloPersonal = useCallback(() => {
+    setZaloPersonal(null)
+    setStaffCanPair(false)
+    setLocalActiveTab('profile')
+    setVisitedTabs((prev) => new Set(prev).add('profile'))
+    onTabChange?.('profile')
+  }, [onTabChange])
+  // Mở thẳng mục Zalo cá nhân (từ tiện ích) mà người này không có mục đó: về Thông tin tài khoản thay vì để trống.
+  useEffect(() => {
+    if (activeTab !== 'zalo-personal' || !zaloChecked || showZaloPersonal) return undefined
+    const t = setTimeout(hideZaloPersonal, 0)
+    return () => clearTimeout(t)
+  }, [activeTab, zaloChecked, showZaloPersonal, hideZaloPersonal])
 
   return (
-    <div>
-      <div className="crm-page-header">
-        <div>
-          <h2 style={{ margin: 0, fontSize: '20px', fontWeight: '800' }}>Cài đặt hệ thống</h2>
-          <p style={{ margin: '4px 0 0', fontSize: '14px', color: 'var(--crm-text-muted)' }}>
-            Quản trị tài khoản, cấu hình thẻ phân loại và quy tắc phân chia hội thoại
-          </p>
-        </div>
-      </div>
-
+    <div className="crm-settings-feature">
       <div className="crm-settings-grid">
         {/* Navigation tabs */}
         <div className="crm-settings-menu">
@@ -33,6 +83,8 @@ export const SettingsFeature = () => {
           >
             Thông tin tài khoản
           </button>
+          {isAdmin && <button type="button" className={`crm-settings-tab ${activeTab === 'accounts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('accounts')} data-testid="tab-accounts">Tài khoản</button>}
 
           <button
             type="button"
@@ -56,15 +108,18 @@ export const SettingsFeature = () => {
             type="button"
             className={`crm-settings-tab ${activeTab === 'quick-replies' ? 'active' : ''}`}
             onClick={() => setActiveTab('quick-replies')}
+            data-testid="tab-quick-replies"
           >
             Tin nhắn nhanh
           </button>
+          {showZaloPersonal && <button type="button" className={`crm-settings-tab ${activeTab === 'zalo-personal' ? 'active' : ''}`}
+            onClick={() => setActiveTab('zalo-personal')} data-testid="tab-zalo-personal">Zalo cá nhân</button>}
         </div>
 
         {/* Content */}
         <div className="crm-settings-card">
-          {activeTab === 'profile' && (
-            <div data-testid="settings-profile-pane">
+          {visitedTabs.has('profile') && (
+            <div data-testid="settings-profile-pane" hidden={activeTab !== 'profile'}>
               <h3 style={{ margin: '0 0 16px', fontSize: '17px', fontWeight: '700' }}>Hồ sơ nhân sự CRM</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxWidth: '480px' }}>
                 <div>
@@ -99,19 +154,23 @@ export const SettingsFeature = () => {
             </div>
           )}
 
-          {activeTab === 'tags' && (
-            <div data-testid="settings-tags-pane">
-              <TagsSettings canManage={canManage} />
+          {visitedTabs.has('tags') && (
+            <div data-testid="settings-tags-pane" hidden={activeTab !== 'tags'}>
+            <TagsSettings canManage={canManage} onDirtyChange={(dirty) => setTabDirty('tags', dirty)} />
             </div>
           )}
 
-          {activeTab === 'routing' && (
-            <div data-testid="settings-routing-pane">
-              <AutoAssignSettings canManage={canManage} />
+          {visitedTabs.has('routing') && (
+            <div data-testid="settings-routing-pane" hidden={activeTab !== 'routing'}>
+            <AutoAssignSettings canManage={canManage} onDirtyChange={(dirty) => setTabDirty('routing', dirty)} />
             </div>
           )}
 
-          {activeTab === 'quick-replies' && <QuickReplySettings canManage={canManage} />}
+          {visitedTabs.has('quick-replies') && <div hidden={activeTab !== 'quick-replies'}><QuickReplySettings canManage={canManage}
+            onDirtyChange={(dirty) => setTabDirty('quick-replies', dirty)} /></div>}
+          {isAdmin && visitedTabs.has('accounts') && <div hidden={activeTab !== 'accounts'}><UserAccountsSettings currentUser={user} onDirtyChange={(dirty) => setTabDirty('accounts', dirty)} /></div>}
+          {isAdmin && zaloPersonal && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><ZaloPersonalSettings initial={zaloPersonal} active={activeTab === 'zalo-personal'} onDisabled={hideZaloPersonal} /></div>}
+          {showStaffZalo && visitedTabs.has('zalo-personal') && <div hidden={activeTab !== 'zalo-personal'}><MyZaloPersonal active={activeTab === 'zalo-personal'} onDisabled={hideZaloPersonal} /></div>}
         </div>
       </div>
     </div>

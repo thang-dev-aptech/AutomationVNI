@@ -51,7 +51,7 @@ public sealed class AutoAssignUseCases(IAutoAssignStore store, Func<string?> cur
         await store.EnsureSettingsAsync(ct);
         await using var tx = await store.BeginTransactionAsync(ct);
         var activeCache = new Dictionary<Guid, (Guid Id, string DisplayName)?>();
-        (Guid Id, string DisplayName) pick = default;
+        (Guid Id, string DisplayName) pick = (Guid.Empty, string.Empty);
         var now = DateTime.UtcNow;
         var claimed = false;
         for (var attempt = 0; attempt < 10 && !claimed; attempt++)

@@ -1,0 +1,290 @@
+/*
+ * Chuyển động dùng chung cho ClientApp (Auto). Cùng nhịp và cùng kiểu với CrmApp/src/styles/motion.css.
+ *
+ *  - Vào dùng ease-out mạnh; hộp thoại, số đếm dùng đường cong có độ nảy nhẹ.
+ *  - Trang 300ms, hộp thoại 260ms, menu 200ms, nhấn nút 160ms; danh sách so le 30ms/mục, tối đa 240ms.
+ *  - Keyframes dùng translate/scale riêng, không dùng transform, để không đè lên transform mà
+ *    component đang dùng để canh vị trí.
+ *  - "Giảm chuyển động" của hệ điều hành: index.css tắt thời lượng, cuối file này tắt thêm độ trễ.
+ *
+ * Component nào dùng kiểu nào: docs/ui/component-motion.md.
+ */
+:root {
+  --motion-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --motion-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-press: 160ms;
+  --motion-menu: 200ms;
+  --motion-dialog: 260ms;
+  --motion-page: 300ms;
+}
+
+/* Độ trễ so le, không truyền xuống phần tử con. */
+@property --motion-delay {
+  syntax: '<time>';
+  inherits: false;
+  initial-value: 0ms;
+}
+
+@keyframes motion-fade { from { opacity: 0; } }
+@keyframes motion-rise { from { opacity: 0; translate: 0 8px; } }
+@keyframes motion-drop { from { opacity: 0; translate: 0 -6px; } }
+@keyframes motion-menu { from { opacity: 0; scale: 0.95; } }
+@keyframes motion-dialog { from { opacity: 0; translate: 0 10px; scale: 0.96; } }
+@keyframes motion-sheet { from { translate: 0 100%; } }
+@keyframes motion-drawer { from { translate: -100% 0; } }
+@keyframes motion-grow { from { scale: 0 1; } }
+@keyframes motion-pop {
+  0% { opacity: 0; scale: 0.4; }
+  60% { opacity: 1; scale: 1.12; }
+  100% { scale: 1; }
+}
+/* Đường biểu đồ vẽ dần từ trái sang. Lề âm để nét ở mép không bị cắt. */
+@keyframes motion-draw {
+  from { clip-path: inset(-12px 100% -12px -12px); }
+  to { clip-path: inset(-12px); }
+}
+/* 326.73 là chu vi vòng tròn của MixDonut (R = 52). */
+@keyframes motion-donut { from { stroke-dasharray: 0 326.73; } }
+
+/* ───────────────── 1. Nhấn và rê chuột ───────────────── */
+
+:where(button, summary, [role='button'], [role='tab'], [role='menuitem'], [role='option']) {
+  transition: color var(--motion-press) ease, background-color var(--motion-press) ease,
+    border-color var(--motion-press) ease, box-shadow var(--motion-press) ease,
+    opacity var(--motion-press) ease, scale var(--motion-press) ease;
+}
+
+:where(button:not(:disabled):active, [role='button']:active, [role='tab']:active, a.btn:active) {
+  scale: 0.97;
+}
+
+:where(.badge, .notif-tag, .bulk-steps, .cal-filter-check) {
+  transition: color var(--motion-press) ease, background-color var(--motion-press) ease;
+}
+
+.sidebar-link svg {
+  transition: scale 220ms var(--motion-ease-spring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-link:hover svg:not(.sidebar-caret) {
+    scale: 1.12;
+  }
+}
+
+/* ───────────────── 2. Trang và thẻ ───────────────── */
+
+/* Mỗi lần chuyển trang React gắn phần tử mới vào vùng nội dung nên hiệu ứng tự chạy. */
+.main-content > :not(.modal-backdrop, .context-menu) {
+  animation: motion-rise var(--motion-page) var(--motion-ease-out) backwards;
+}
+
+.auth-card,
+.legal-card {
+  animation: motion-dialog var(--motion-page) var(--motion-ease-spring) backwards;
+}
+
+.crm-redirecting,
+.crm-unconfigured {
+  animation: motion-fade var(--motion-page) ease-out backwards;
+}
+
+/* Thẻ ngoài cùng; thẻ lồng trong thẻ đi theo thẻ cha. */
+.main-content .card:not(.modal, .card .card),
+.main-content .dashboard-section,
+.main-content .platform-card,
+.main-content .bulk-panel,
+.main-content .bulk-block {
+  animation: motion-rise 320ms var(--motion-ease-out) var(--motion-delay, 0ms) backwards;
+}
+
+/* ───────────────── 3. Danh sách, lưới, dòng bảng: hiện so le ───────────────── */
+
+tbody > tr,
+.dashboard-stats-grid > *,
+.dashboard-health-list > *,
+.dashboard-quick-links > *,
+.cust-hero > *,
+.donut-legend > *,
+.connections-list > *,
+.connection-channel-list > *,
+.zalo-oa-list > *,
+.media-folder-cards-grid > *,
+.media-grid > *,
+.media-picker-grid > *,
+.post-media-gallery > *,
+.post-from-media-thumbs > *,
+.channel-timeline-detail-list > *,
+.notif-list > * {
+  animation: motion-rise 320ms var(--motion-ease-out) var(--motion-delay, 0ms) backwards;
+}
+
+:where(
+  tbody > tr,
+  .card,
+  .dashboard-stats-grid > *,
+  .dashboard-health-list > *,
+  .dashboard-quick-links > *,
+  .cust-hero > *,
+  .donut-legend > *,
+  .connections-list > *,
+  .connection-channel-list > *,
+  .zalo-oa-list > *,
+  .media-folder-cards-grid > *,
+  .media-grid > *,
+  .media-picker-grid > *,
+  .post-media-gallery > *,
+  .post-from-media-thumbs > *,
+  .channel-timeline-detail-list > *,
+  .notif-list > *
+) {
+  &:nth-child(2) { --motion-delay: 30ms; }
+  &:nth-child(3) { --motion-delay: 60ms; }
+  &:nth-child(4) { --motion-delay: 90ms; }
+  &:nth-child(5) { --motion-delay: 120ms; }
+  &:nth-child(6) { --motion-delay: 150ms; }
+  &:nth-child(7) { --motion-delay: 180ms; }
+  &:nth-child(8) { --motion-delay: 210ms; }
+  &:nth-child(n + 9) { --motion-delay: 240ms; }
+}
+
+/* ───────────────── 4. Đổi tab, đổi chế độ xem, trạng thái tải/trống/lỗi ───────────────── */
+
+.state-panel,
+.chart-empty,
+.cust-empty,
+.connection-empty,
+.dashboard-health-empty,
+.post-calendar,
+.post-calendar-week,
+.channel-timeline,
+.schedule-list,
+.channel-group-tab,
+.jobs-table-wrap,
+.post-from-media,
+.media-details,
+.media-browser-section,
+.media-folder-search-recent {
+  animation: motion-rise 240ms var(--motion-ease-out) backwards;
+}
+
+/* ───────────────── 5. Phần gập/mở và thông báo ───────────────── */
+
+.sidebar-sub,
+.cal-filter-acc-body,
+.connection-card-body,
+.dashboard-ops-body,
+.media-folder-children,
+.bulk-action-results,
+details[open] > :not(summary),
+.alert,
+.form-error,
+.cust-alert,
+.dashboard-partial-note,
+.media-browser-dropzone-banner {
+  animation: motion-drop 220ms var(--motion-ease-out) backwards;
+}
+
+/* ───────────────── 6. Menu và danh sách xổ ───────────────── */
+
+.context-menu,
+.notif-panel,
+.bulk-action-dropdown,
+.channel-multi-select__dropdown,
+.media-folder-search-results,
+:root .connect-menu-list {
+  animation: motion-menu var(--motion-menu) var(--motion-ease-out) backwards;
+  transform-origin: top center;
+}
+
+.context-menu {
+  transform-origin: top left;
+}
+
+.notif-panel,
+:root .connect-menu-list {
+  transform-origin: top right;
+}
+
+/* ───────────────── 7. Hộp thoại, ngăn kéo, toast ───────────────── */
+
+.modal-backdrop {
+  animation: motion-fade var(--motion-menu) ease-out backwards;
+}
+
+.modal,
+.media-lightbox-img {
+  animation: motion-dialog var(--motion-dialog) var(--motion-ease-spring) backwards;
+}
+
+:root .toast {
+  animation: motion-drop var(--motion-dialog) var(--motion-ease-spring) backwards;
+}
+
+/* Màn hình nhỏ: hộp thoại nằm sát đáy nên trượt lên từ đáy. */
+@media (max-width: 600px) {
+  .modal {
+    animation-name: motion-sheet;
+    animation-duration: 320ms;
+  }
+}
+
+/* Bộ lọc lịch chỉ là ngăn kéo khi có class is-filter-open ở màn hình nhỏ. */
+@media (max-width: 900px) {
+  .calendar-shell.is-filter-open .calendar-shell-sidebar {
+    animation: motion-drawer 320ms var(--motion-ease-spring) backwards;
+  }
+
+  .calendar-shell.is-filter-open .calendar-shell-backdrop {
+    animation: motion-fade var(--motion-menu) ease-out backwards;
+  }
+}
+
+/* ───────────────── 8. Số đếm, thẻ nhỏ ───────────────── */
+
+.notif-badge,
+.sidebar-link-badge,
+.post-media-cover-badge,
+.media-asset-card-check,
+.media-picker-check,
+.channel-multi-select__chip,
+.channel-multi-select__chip-more,
+.ai-media-keyword-chip {
+  animation: motion-pop 360ms var(--motion-ease-spring) backwards;
+}
+
+.post-calendar-chip {
+  animation: motion-menu var(--motion-menu) var(--motion-ease-out) backwards;
+}
+
+/* ───────────────── 9. Biểu đồ ───────────────── */
+
+.chart-svg {
+  animation: motion-draw 700ms var(--motion-ease-out) backwards;
+}
+
+.chart-dot {
+  animation: motion-pop 360ms var(--motion-ease-spring) 480ms backwards;
+}
+
+.chart-tip {
+  animation: motion-fade 120ms ease-out backwards;
+}
+
+.donut-arc {
+  animation: motion-donut 700ms var(--motion-ease-out) backwards;
+}
+
+.lb-bar-fill {
+  animation: motion-grow 600ms var(--motion-ease-out) backwards;
+  transform-origin: left center;
+}
+
+/* ───────────────── 10. Giảm chuyển động ───────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-delay: 0ms !important;
+  }
+}

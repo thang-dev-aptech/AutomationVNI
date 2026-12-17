@@ -1,5 +1,6 @@
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.ZaloOa.Application;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.Users;
 using Backend.Shared.Repositories;
@@ -7,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
 
-public sealed class EfPageConversationStore(AppDbContext db, IUserContext userContext, UsersService usersService) : IPageConversationStore
+public sealed class EfPageConversationStore(AppDbContext db, IUserContext userContext, UsersService usersService,
+    IZaloReplyStateReader? replyState = null) : IPageConversationStore
 {
     public async Task<PageConversationModel> GetConversationOrThrowAsync(Guid id, CancellationToken ct)
         => await db.PageConversations.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct)
@@ -45,5 +47,5 @@ public sealed class EfPageConversationStore(AppDbContext db, IUserContext userCo
     }
 
     public Task<PageConversationResponse?> GetAsync(Guid id, CancellationToken ct)
-        => new EfPageConversationReadStore(db).GetAsync(id, ct);
+        => new EfPageConversationReadStore(db, replyState).GetAsync(id, ct);
 }

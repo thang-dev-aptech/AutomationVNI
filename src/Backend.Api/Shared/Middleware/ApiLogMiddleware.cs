@@ -10,6 +10,13 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
 {
     public async Task InvokeAsync(HttpContext context, IServiceScopeFactory scopeFactory)
     {
+        // OAuth callback values arrive in the query string and must never be copied to ApiLogs.
+        if (context.Request.Path.StartsWithSegments("/api/zalo-oa", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.StartsWithSegments("/api/zalo-personal", StringComparison.OrdinalIgnoreCase))
+        {
+            await InvokeMetadataOnlyAsync(context, scopeFactory);
+            return;
+        }
         if (ShouldSkip(context.Request.Path))
         {
             await next(context);

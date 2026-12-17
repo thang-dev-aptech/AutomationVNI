@@ -26,6 +26,10 @@ services:
     build:
       context: .
       dockerfile: deploy/crm.Dockerfile
+      args:
+        VITE_AUTO_URL: ${VNI_AUTO_URL:-}
+        VITE_ZALO_EXTENSION_ID: ${VNI_ZALO_EXTENSION_ID:-}
+        VITE_ZALO_EXTENSION_STORE_URL: ${VNI_ZALO_EXTENSION_STORE_URL:-}
       labels:
         org.opencontainers.image.revision: ${VNI_REVISION:-}
         io.automationvni.preview: jenkins
