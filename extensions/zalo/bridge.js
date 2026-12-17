@@ -45,9 +45,11 @@
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu
     // Báo cáo dạng gói (công cụ đo): chỉ chuyển mảng và số; phần nền kiểm từng dòng bằng core.cleanShapes/cleanStores.
-    if (Array.isArray(data.hinhGoi)) out.hinhGoi = data.hinhGoi.slice(0, 150)
+    // Dòng bị cắt vì quá 150 được cộng vào `khac`.
+    let khac = Number.isSafeInteger(data.khac) && data.khac >= 0 ? data.khac : null
+    if (Array.isArray(data.hinhGoi)) { out.hinhGoi = data.hinhGoi.slice(0, 150); if (data.hinhGoi.length > 150) khac = (khac || 0) + data.hinhGoi.length - 150 }
     if (Array.isArray(data.khoTrang)) out.khoTrang = data.khoTrang.slice(0, 20)
-    if (Number.isSafeInteger(data.khac) && data.khac >= 0) out.khac = data.khac
+    if (khac !== null) out.khac = khac
     return out
   }
   document.addEventListener('crm-zalo-event', event => {
@@ -83,7 +85,19 @@
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type === 'probe') { reply({ hookReady, uid, docId, docOrigin }); return }
-    if (message?.type === 'replay') { if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook' }); return } document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `replay_${++commandCount}`, messages: message.messages === true }) })); reply({ ok: true, docId }); return }
+    if (message?.type === 'replay') {
+      // Lệnh phát lại tin chỉ tới đúng tài liệu đã báo danh sách ẩn: docId cũ (tài liệu trước của tab) thì từ chối, hook không nhận.
+      if (message.messages === true && message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu' }); return }
+      if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook' }); return }
+      const body = { kind: 'replay', id: `replay_${++commandCount}`, messages: message.messages === true }
+      if (body.messages) {
+        if (Number.isSafeInteger(message.gen)) body.gen = message.gen
+        if (typeof message.uid === 'string' && message.uid.length <= 64) body.uid = message.uid
+      }
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify(body) }))
+      reply({ ok: true, docId })
+      return
+    }
     if (message?.type === 'shape-report') {
       if (!hookReady) { reply(before('chua-co-hook')); return }
       command(reply, { kind: 'shape-report' }, 5000, before('chua-co-hook'))

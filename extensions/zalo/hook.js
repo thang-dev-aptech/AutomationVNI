@@ -12,21 +12,24 @@
     const nativeParse = JSON.parse
     const quiet = fn => { try { fn() } catch { /* không được làm hỏng trang */ } }
     const emit = event => quiet(() => document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: stringify(event) })))
-    // Tin gần nhất của trang (đồng bộ ban đầu, 17/12/2026): chỉ nằm trong bộ nhớ trang, phát lại một lần khi phần nền vừa ghép xong
-    // (lệnh replay có messages: true), vì tin Zalo Web tải lúc mở trang thường tới trước khi ghép. Đổi tài khoản thì xoá.
+    // Tin gần nhất của trang (đồng bộ ban đầu, 17/12/2026): chỉ nằm trong bộ nhớ trang, phát lại khi phần nền ghép xong và đã biết danh sách ẩn
+    // (lệnh replay có messages: true, mang thế hệ ghép `gen` và UID). Mỗi thế hệ chỉ phát một lần; đổi tài khoản thì xoá.
     const RECENT_MESSAGES = 1000
     const RECENT_CHARS = 2000000
     let recent = []
+    let replayedGen = 0
     const emitMessages = (messages, source, command, ownerUid) => {
       if (!messages.length) return
       emit({ kind: 'messages', source, messages, ...(command ? { command } : {}), ...(ownerUid ? { ownerUid } : {}) })
       if (ownerUid) quiet(() => { recent = core.keepRecent(recent, { owner: ownerUid, source, ...(command ? { command } : {}), messages }, RECENT_MESSAGES, RECENT_CHARS) })
     }
-    const replayRecent = () => {
+    /** Phát lại đúng thứ tự nhận: gộp các mục LIÊN TIẾP cùng (nguồn, lệnh) thành sự kiện tối đa 50 tin. Không gọi announce(). */
+    const replayRecent = (gen, uid) => {
       const owner = ownUid()
-      if (!owner) return
+      if (!owner || typeof gen !== 'number' || !Number.isSafeInteger(gen) || gen <= replayedGen || uid !== owner) return
+      replayedGen = gen
       let group = null
-      const flush = () => { if (group?.messages.length) emit({ kind: 'messages', ...group, ownerUid: owner, replayed: true }); group = null }
+      const flush = () => { if (group?.messages.length) { const { key: _key, ...rest } = group; emit({ kind: 'messages', ...rest, ownerUid: owner, replayed: true, replayGen: gen }) } group = null }
       for (const entry of recent) {
         if (entry.owner !== owner) continue
         const key = `${entry.source}\u0000${entry.command || ''}`
@@ -331,7 +334,7 @@
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'fire': fire(command, id); return
-        case 'replay': announce(); if (command.messages === true) replayRecent(); return
+        case 'replay': if (command.messages === true) replayRecent(command.gen, command.uid); else announce(); return
         case 'shape-report': shapeReport(id).catch(() => {}); return
         case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run
           if (command.dryRun === true) dryRun(id)

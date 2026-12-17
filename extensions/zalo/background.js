@@ -46,11 +46,15 @@ const noteSync = change => { syncChain = syncChain.then(async () => {
   const next = change(dongBo)
   if (next) await chrome.storage.session.set({ dongBo: next })
 }).catch(() => {}) }
-const setHiddenTab = async (tabId, uid) => {
-  const { hiddenTabs = {} } = await chrome.storage.session.get('hiddenTabs')
+// hiddenDocs[tab] = { uid, docId }: tài liệu đã báo danh sách ẩn của tab. Mọi đường đóng gate (hiddenTabs[tab] đổi khỏi UID) xoá nó trong CÙNG lần ghi.
+// `docId` chỉ truyền khi gate mở (uid thật) vì sự kiện `hidden` hợp lệ.
+const setHiddenTab = async (tabId, uid, docId) => {
+  const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
   if (uid === undefined) delete hiddenTabs[tabId]
   else hiddenTabs[tabId] = uid
-  await chrome.storage.session.set({ hiddenTabs })
+  if (uid && docId) hiddenDocs[tabId] = { uid, docId }
+  else delete hiddenDocs[tabId]
+  await chrome.storage.session.set({ hiddenTabs, hiddenDocs })
 }
 /**
  * Chat có thể bị ẩn từ điện thoại lúc Zalo Web đóng, nên mỗi lần trang mở lại phải đợi danh sách chat ẩn mới rồi mới gửi về CRM.
@@ -158,9 +162,9 @@ const checkTabs = async () => {
   // Không chờ ở đây: checkTabs có thể chạy từ bên trong locked() (openRun → ensureTabs), chờ sẽ tự khoá.
   // hiddenTabsKnown chỉ xét tab đang mở, nên hàng thừa của tab đã đóng không ảnh hưởng cổng gửi.
   locked(async () => {
-    const session = await chrome.storage.session.get(['hiddenTabs', 'tabDocs'])
+    const session = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs', 'tabDocs'])
     let sessionChanged = false
-    for (const field of ['hiddenTabs', 'tabDocs']) {
+    for (const field of ['hiddenTabs', 'hiddenDocs', 'tabDocs']) {
       const rows = session[field] || {}
       for (const key of Object.keys(rows)) {
         const id = Number(key)
@@ -171,7 +175,7 @@ const checkTabs = async () => {
       }
       session[field] = rows
     }
-    if (sessionChanged) await chrome.storage.session.set({ hiddenTabs: session.hiddenTabs || {}, tabDocs: session.tabDocs || {} })
+    if (sessionChanged) await chrome.storage.session.set({ hiddenTabs: session.hiddenTabs || {}, hiddenDocs: session.hiddenDocs || {}, tabDocs: session.tabDocs || {} })
   }).catch(() => {})
 }
 const ensureTabs = () => tabsChecked ??= checkTabs().catch(() => { tabsChecked = null })
@@ -340,6 +344,12 @@ const learnNames = (state, rows) => {
 const onMessages = async (uid, data, tabId) => {
   const messages = (Array.isArray(data.messages) ? data.messages : []).map(C.pickMessage).filter(Boolean)
   const added = await locked(async () => {
+    // Tin phát lại chỉ nhận khi đúng lần ghép hiện hành: không có mã thiết bị, khác UID đã ghép hoặc khác thế hệ thì bỏ ngay,
+    // trước gate và trước mọi ghi (không đổi held, hàng đợi, số tin bỏ hay số đếm). Sự kiện lấy ra từ held cũng đi qua đây.
+    if (data.replayed === true) {
+      const now = await load()
+      if (!now.deviceToken || uid !== now.pairedUid || !Number.isSafeInteger(data.replayGen) || data.replayGen !== now.pairGen) return 0
+    }
     if (!await gate(tabId, uid, data)) return 0
     const [state, hidden] = [await load(), await loadHidden(uid)]
     // Đang chờ khôi phục lựa chọn sau khi ghép: không học chat, không PUT chats, không ghi queue. Chỉ giữ tin trong bộ đệm.
@@ -411,9 +421,10 @@ const noteDoc = async (tabId, data) => {
   const { doc, changed } = C.nextTabDoc(docs[tabId], { docId: data?.docId, docOrigin: data?.docOrigin })
   if (!changed) return
   docs[tabId] = doc
-  const { hiddenTabs = {} } = await chrome.storage.session.get('hiddenTabs')
+  const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
   hiddenTabs[tabId] = ''
-  await chrome.storage.session.set({ tabDocs: docs, hiddenTabs })
+  delete hiddenDocs[tabId]
+  await chrome.storage.session.set({ tabDocs: docs, hiddenTabs, hiddenDocs })
 }
 const countOf = event => Array.isArray(event?.messages) ? event.messages.length : 0
 const addLost = async count => { if (count > 0) await save({ dropped: ((await load()).dropped || 0) + count }) }
@@ -426,8 +437,10 @@ const holdEvent = async (tabId, uid, data) => {
   const others = Object.entries(held).filter(([id]) => id !== String(tabId)).reduce((sum, [, x]) => sum + JSON.stringify(x).length, 0)
   let size = events.reduce((sum, event) => sum + JSON.stringify(event).length, 0)
   // Bỏ sự kiện cũ nhất khi quá số lượng hoặc dung lượng; số tin bị bỏ được đếm.
+  // Sự kiện không có tin (vd. danh sách nhóm báo lại sau khi ghép) bị bỏ trước, để không đẩy tin ra khỏi bộ giữ.
   while (events.length && (events.length > MAX_HELD || others + size > MAX_HELD_CHARS)) {
-    const old = events.shift()
+    const noMessages = events.findIndex(event => !countOf(event))
+    const [old] = events.splice(noMessages >= 0 ? noMessages : 0, 1)
     size -= JSON.stringify(old).length
     lost += countOf(old)
   }
@@ -558,17 +571,18 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       const pre = await load()
       if (uid !== ownerUid(pre) || !await isCurrentDoc(tabId, data)) return
       accepted = true
-      const { hiddenIds = {}, hiddenTabs = {} } = await chrome.storage.session.get(['hiddenIds', 'hiddenTabs'])
+      const { hiddenIds = {}, hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenIds', 'hiddenTabs', 'hiddenDocs'])
       // Còn tab Zalo khác có thể của tài khoản này (cùng UID, đã báo cho UID này, hoặc đang tải lại nên chưa rõ UID):
       // không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn. Chỉ khi đây là tab duy nhất mới thay hẳn.
       const alsoReported = [...tabs].some(([id, owner]) => id !== tabId && (hiddenTabs[id] === uid || owner === uid || !owner))
       const ids = alsoReported ? [...new Set([...received, ...(hiddenIds[uid] || [])])] : received
       // Một lần ghi: danh sách chat ẩn mới và tab về trạng thái chờ. Phần nền dừng ở đâu sau đó thì tin của tab này
       // vẫn bị giữ, còn chỗ dọn dở được `sweepHidden` làm lại khi phần nền thức dậy.
-      await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: { ...hiddenTabs, [tabId]: '' } })
+      const { [tabId]: _closed, ...docsKept } = hiddenDocs
+      await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: { ...hiddenTabs, [tabId]: '' }, hiddenDocs: docsKept })
       const state = await load()
       if (!(state.deviceToken && uid !== state.pairedUid)) await dropHiddenLocal(state, new Set(ids)) // danh sách của tài khoản khác thì không đụng dữ liệu
-      await setHiddenTab(tabId, uid)
+      await setHiddenTab(tabId, uid, data.docId) // mở gate và ghi tài liệu đã báo danh sách ẩn (cho lệnh phát lại tin)
       // Công cụ đo: từ lúc trang bắt đầu tải (docOrigin) tới lúc nhận danh sách ẩn.
       const waited = Date.now() - Math.trunc(Number(data.docOrigin) || 0)
       if (waited >= 0 && waited < 3600000) noteSync(d => ({ ...d, an: C.pushRecent(d.an, waited, 5) }))
@@ -579,6 +593,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     if (accepted) {
       if (heldLost) await locked(() => addLost(heldLost))
       for (const event of held) await onPageEvent(uid, event, tabId, true)
+      replayMessages().catch(() => {}) // tab này vừa biết danh sách ẩn: nếu còn trong hạn sau ghép thì phát lại tin cho nó
       await pushSelection()
       drain()
       activeSoon()
@@ -752,7 +767,10 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     const old = await load()
     // Bằng chứng 1.3 chỉ dùng cho liên kết ghép đầu tiên trên cùng UID với tài khoản cũ.
     const legacy = old.legacyPending?.uid === observed.uid ? old.legacyPending : null
+    // Thế hệ ghép tăng đơn điệu qua mọi lần ngắt (lastPairGen nằm trong danh sách giữ lại); pairedAt chỉ để tính hạn 2 phút phát lại tin.
+    const pairGen = (Number.isSafeInteger(old.lastPairGen) ? old.lastPairGen : 0) + 1
     await save({
+      pairGen, lastPairGen: pairGen, pairedAt: Date.now(),
       crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
       netError: '', selectedChats: [], serverChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0, pairRestore: null,
       handoffRetryAt: 0, profilePending: null, profileRetryAt: 0, profileFailures: 0, profileUnsupported: null,
@@ -780,8 +798,9 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
   await pushSelection()
   await learnActiveState()
   // Đồng bộ ban đầu: trang phát lại tin đã thấy trước lúc ghép (chỉ của tài khoản đang mở); tin đi lại đường cũ nên chat ẩn vẫn bị lọc.
-  await wantReplay(link)
+  replayTabs() // như trước 1.5.1: hook báo lại tài khoản, danh sách ẩn, hồ sơ (lệnh không có tin, không mang docId)
   replayMessages().catch(() => {})
+  for (const delay of REPLAY_RETRIES_MS) setTimeout(() => { replayMessages().catch(() => {}) }, delay)
   activeSoon()
   announce()
   return { ok: true, status }
@@ -806,37 +825,24 @@ const replayTabs = async () => {
     for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
   } catch { /* không có tab */ }
 }
-// Đơn phát lại tin sau khi ghép (storage.session, chỉ id tab và docId): sống qua lúc worker ngủ, hết hạn sau 2 phút, mỗi tài liệu nhận một lần thành công.
+// Phát lại tin sau khi ghép, không có trạng thái riêng: mỗi lần chỉ đọc deviceToken, pairGen, pairedAt và hiddenTabs/hiddenDocs.
+// Hạn 2 phút tính theo |now - pairedAt| (đồng hồ lùi vẫn còn hạn tới khi lệch quá 2 phút). Gọi lại nhiều lần vô hại: trang chỉ phát mỗi thế hệ một lần.
+// Race: lệnh thế hệ a tới trang sau ghép b>a thì trang bỏ (a<b) hoặc phát a rồi phần nền bỏ (a ≠ pairGen); không có deviceToken thì không gửi;
+// worker chết sau khi bridge chuyển lệnh thì lượt sau gửi lại cùng thế hệ và trang bỏ; tab đổi UID thì uid trong lệnh ≠ UID của trang.
 const REPLAY_WINDOW_MS = 120000
-const REPLAY_RETRIES_MS = [2000, 5000, 15000, 30000]
-let replayChain = Promise.resolve()
-const replayLocked = fn => { const run = replayChain.then(fn, fn); replayChain = run.catch(() => {}); return run }
-const clearReplayWanted = () => chrome.storage.session.remove('replayWanted').catch(() => {})
-const wantReplay = async link => {
-  await chrome.storage.session.set({ replayWanted: { link, until: Date.now() + REPLAY_WINDOW_MS, done: {} } })
-  for (const delay of REPLAY_RETRIES_MS) setTimeout(() => { replayMessages().catch(() => {}) }, delay)
-}
-/** Gửi replay có tin tới mọi tab Zalo chưa xong; hợp lệ khi còn hạn và cùng liên kết, nếu không thì xoá đơn. Không có đơn thì không làm gì. */
-const replayMessages = () => replayLocked(async () => {
-  const { replayWanted: wanted } = await chrome.storage.session.get('replayWanted')
-  if (!wanted) return
+const REPLAY_RETRIES_MS = [2000, 5000, 15000, 30000, 60000, 90000, 119000]
+/** Chỉ gửi cho tab đã biết danh sách ẩn của đúng UID ghép: hiddenTabs[tab] === pairedUid và hiddenDocs[tab] khớp { uid, docId }; lệnh mang docId đó. */
+const replayMessages = async () => {
   const state = await load()
-  const link = state.deviceToken ? await linkOf(state) : null
-  if (!link || wanted.link !== link || wanted.until <= Date.now()) { await clearReplayWanted(); return }
-  const docs = await loadTabDocs()
-  const done = { ...wanted.done }
-  let changed = false
+  if (!state.deviceToken || !state.pairedUid || !Number.isSafeInteger(state.pairGen) || !Number.isFinite(state.pairedAt)) return
+  if (Math.abs(Date.now() - state.pairedAt) >= REPLAY_WINDOW_MS) return
+  const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
   for (const tab of await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])) {
-    const known = docs[tab.id]?.docId
-    if (done[tab.id] && (!known || done[tab.id] === known)) continue
-    const answer = await chrome.tabs.sendMessage(tab.id, { type: 'replay', messages: true }, { frameId: 0 }).catch(() => null)
-    const docId = typeof answer?.docId === 'string' && answer.docId ? answer.docId : docs[tab.id]?.docId
-    if (answer?.ok === true && docId && done[tab.id] !== docId) { done[tab.id] = docId; changed = true }
+    const doc = hiddenDocs[tab.id]
+    if (hiddenTabs[tab.id] !== state.pairedUid || doc?.uid !== state.pairedUid || typeof doc.docId !== 'string' || !doc.docId) continue
+    await chrome.tabs.sendMessage(tab.id, { type: 'replay', messages: true, gen: state.pairGen, uid: state.pairedUid, docId: doc.docId }, { frameId: 0 }).catch(() => null)
   }
-  if (!changed) return
-  const { replayWanted: now } = await chrome.storage.session.get('replayWanted')
-  if (now && now.link === wanted.link && now.until === wanted.until) await chrome.storage.session.set({ replayWanted: { ...now, done: { ...now.done, ...done } } })
-})
+}
 const disconnect = async () => {
   // Nút "Ngắt" chỉ xoá cục bộ: thử gửi bàn giao của liên kết hiện tại một lần (5 giây) trước khi xoá, thành công hay thất bại đều ngắt tiếp.
   try {
@@ -847,12 +853,11 @@ const disconnect = async () => {
       await callCrm(state, 'POST', 'active-calls/handoff', { hadLegacy: !!entry.hadLegacy, ...(entry.haltReason ? { haltReason: entry.haltReason } : {}) }, 5000)
     }
   } catch { /* vẫn ngắt */ }
-  await clearReplayWanted()
   await locked(async () => {
     const { activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
-    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending'])
+    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
   })
@@ -1484,10 +1489,11 @@ const syncReport = async state => {
   const owner = ownerUid(state)
   const tab = [...tabs].find(([, uid]) => uid && uid === owner)?.[0] ?? [...tabs.keys()][0]
   const shapes = tab === undefined ? null : await sendTab(tab, { type: 'shape-report' })
+  const cleaned = C.cleanShapes(shapes?.hinhGoi)
   return {
     ghepCachDayGiay: seconds(d.ghepLuc, Date.now()), chatDauSauGhepGiay: seconds(d.ghepLuc, d.chatDau), tinDauSauGhepGiay: seconds(d.ghepLuc, d.tinDau),
     choDanhSachAnMs: (d.an || []).filter(Number.isSafeInteger), treTinMoi: C.latencySummary(d.treGui), treTuZalo: C.latencySummary(d.treZalo),
-    hinhGoi: C.cleanShapes(shapes?.hinhGoi), hinhGoiKhac: Number.isSafeInteger(shapes?.khac) ? shapes.khac : 0, khoTrang: C.cleanStores(shapes?.khoTrang),
+    hinhGoi: cleaned.rows, hinhGoiKhac: (Number.isSafeInteger(shapes?.khac) && shapes.khac >= 0 ? shapes.khac : 0) + cleaned.dropped, khoTrang: C.cleanStores(shapes?.khoTrang),
   }
 }
 
@@ -1704,7 +1710,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const version = tabVersions.get(sender.tab.id)
     work = onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id, false, version).then(() => {
       if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
-      if (['page-start', 'hook-ready'].includes(message.data?.kind)) replayMessages().catch(() => {}) // tài liệu mới hoặc hook vừa sẵn sàng: thử lại đơn phát lại còn hạn
+      if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
       return { ok: true }
     })
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)

@@ -715,19 +715,29 @@ test('shapeOf: chỉ tên trường an toàn, không giá trị; khoá giống m
   for (const key of ['Anh Tuấn', 'u12345', 'x'.repeat(41), 'a-b', '0912345678']) assert.match(core.shapeOf({ [key]: { v: 1 } }).sig, /^map/)
   assert.equal(core.shapeOf({ u123: 1 }).sig, '{?}')
   assert.equal(core.shapeOf({ members: { MaiLan: 1 } }).sig, '{members{?}}')
-  assert.match(core.shapeOf({ members: { MaiLan: 1, TuanAnh: 2 } }).sig, /map/)
+  assert.equal(core.shapeOf({ members: { Can: 1 } }).sig, '{members{?}}', 'Can viết hoa không phải tên trường')
+  assert.equal(core.shapeOf({ members: { To: 1 } }).sig, '{members{?}}')
+  assert.equal(core.shapeOf({ A_N: 1 }).sig, '{?}')
+  assert.equal(core.shapeOf({ members: { Content: 1 } }).sig, '{members{?}}', 'phân biệt hoa thường')
+  const mapped = core.shapeOf({ members: { MaiLan: 1, TuanAnh: 2 } }).sig
+  assert.match(mapped, /map/)
+  assert.doesNotMatch(mapped, /MaiLan|TuanAnh/)
   assert.equal(core.shapeOf({ maiLan: 1 }).sig, '{?}')
   assert.equal(core.shapeOf({ lan: 1 }).sig, '{?}')
   assert.equal(core.shapeOf({ An: 1 }).sig, '{?}', 'tên riêng 2 chữ cái không là token')
   assert.doesNotMatch(core.shapeOf({ Linh: 1, An: 2 }).sig, /Linh|An/)
   assert.equal(core.shapeOf({ msgId: 1, uidFrom: 'x', content: 'y' }).sig, '{content,msgId,uidFrom}')
+  assert.equal(core.shapeOf({ msgId: 1, uidFrom: 'x', idTo: 'z', dName: 'n', content: 'y', type: 1 }).sig, '{content,dName,idTo,msgId,type,uidFrom}')
+  assert.equal(core.shapeOf({ ts: 1 }).sig, '{?}', 'khoá 2 ký tự không vào danh sách')
+  assert.ok(['msgId', 'uidFrom', 'idTo', 'dName', 'content', 'type'].every(key => core.FIELD_NAMES.has(key)))
+  assert.ok([...core.FIELD_NAMES].every(key => /^[a-z_]/.test(key) && key.length > 2), 'không có khoá chữ hoa đầu hoặc 1–2 ký tự')
   // Mảng giá trị đơn, giá trị đơn, null: không chép gì.
-  assert.equal(core.shapeOf({ ids: ['5550001234567'], n: 5, s: 'xin chào', z: null }).sig, '{ids[],n,s,z}')
+  assert.equal(core.shapeOf({ ids: ['5550001234567'], code: 5, text: 'xin chào', data: null }).sig, '{code,data,ids[],text}')
   assert.equal(core.shapeOf('chuỗi').sig, '')
   assert.equal(core.shapeOf(null).sig, '')
   // Sâu quá 4 lớp thì dừng; quá 30 khoá thì cắt; dài quá 300 ký tự thì cắt.
-  assert.equal(core.shapeOf({ data: { msg: { user: { id: { e: 1 } } } } }).sig, '{data{msg{user{id{…}}}}}')
-  const wide = Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`msg${i}`, 1]))
+  assert.equal(core.shapeOf({ data: { msg: { message: { content: { type: 1 } } } } }).sig, '{data{msg{message{content{…}}}}}')
+  const wide = Object.fromEntries([...core.FIELD_NAMES].filter(key => key.length === 3).slice(0, 35).map(key => [key, 1]))
   assert.match(core.shapeOf(wide).sig, /,…\}$/)
   assert.ok(core.shapeOf({ data: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`conversations_data_${i}`, { user: { group: 1 } }])) }).sig.length <= 300)
   // Không có giá trị nào lọt ra, kể cả số dài.
@@ -753,47 +763,99 @@ test('noteShape và shapeRows: đếm theo nguồn và dạng, giữ lần thấ
   const threads = rows.filter(r => r.dang.includes('threads'))
   assert.equal(threads.length, 2, 'mảng rỗng và mảng có phần tử là hai dạng khác nhau')
   assert.equal(threads.find(r => r.dang.includes('thread_id')).max, 2)
-  for (let i = 0; i < core.SHAPE_ROWS + 20; i++) core.noteShape(table, 'json', { data: { [`msgId${i}`]: 1 } }, 1)
+  const names = [...core.FIELD_NAMES]
+  for (let i = 0; i < core.SHAPE_ROWS + 20; i++) core.noteShape(table, 'json', { data: { [names[i]]: 1 } }, 1)
   assert.equal(core.shapeRows(table).length, core.SHAPE_ROWS)
   assert.ok(table.other > 0)
   // Phần nền kiểm lại: nguồn lạ, ký tự lạ, số dài, số đếm hỏng đều bị bỏ.
-  const clean = core.cleanShapes([
+  const { rows: clean, dropped: droppedRows } = core.cleanShapes([
     { nguon: 'json', dang: '{data{pin,threads[{thread_id}]}}', n: 2, t: 3, max: 1 },
     { nguon: 'ws601.1', dang: 'loi_giai_ma', n: 1, t: 0, max: 0 },
     { nguon: 'json', dang: '{u1234567}', n: 1, t: 0, max: 0 },
     { nguon: 'json', dang: '{"a":"b"}', n: 1, t: 0, max: 0 },
     { nguon: 'json', dang: '{MaiLan}', n: 1, t: 0, max: 0 },
-    { nguon: 'evil', dang: '{a}', n: 1, t: 0, max: 0 },
-    { nguon: 'json', dang: '{a}', n: -1, t: 0, max: 0 },
+    { nguon: 'evil', dang: '{data}', n: 1, t: 0, max: 0 },
+    { nguon: 'json', dang: '{data}', n: -1, t: 0, max: 0 },
     'rác',
   ])
   assert.deepEqual(clean, [
     { nguon: 'json', dang: '{data{pin,threads[{thread_id}]}}', n: 2, t: 3, max: 1 },
   ])
-  assert.equal(core.cleanShapes(Array.from({ length: 500 }, () => ({ nguon: 'json', dang: '{a}', n: 1, t: 0, max: 0 }))).length, core.SHAPE_ROWS)
+  assert.equal(droppedRows, 7)
+  const many = core.cleanShapes(Array.from({ length: 500 }, () => ({ nguon: 'json', dang: '{data}', n: 1, t: 0, max: 0 })))
+  assert.equal(many.rows.length, core.SHAPE_ROWS)
+  assert.equal(many.dropped, 350)
 })
 
-test('storageName và cleanStores: chỉ giữ token đã biết, che số dài và tên riêng', () => {
-  assert.equal(core.storageName('zdb_1234567890123_messages'), 'zdb_#_messages')
-  assert.equal(core.storageName('TeamSales'), '??')
-  assert.equal(core.storageName('Nhóm Bán Hàng'), '???')
-  assert.equal(core.storageName('db_3fa9c1e2b7d84a60_v2'), 'db_#_v2')
-  assert.equal(core.storageName('cache.v12'), 'cache.v12')
-  assert.equal(core.storageName(core.storageName('zdb_1234567890')), 'zdb_#', 'chạy hai lần (hook rồi phần nền) vẫn như cũ')
-  assert.equal(core.storageName('conversations'), 'conversations')
-  assert.equal(core.storageName('messages'), 'messages')
-  assert.doesNotMatch(core.storageName('Tin nhắn của Tuấn <x>'), /Tin|Tuấn|nhắn/)
+test('storageName và cleanStores: chỉ tên kho trong danh sách, dạng <tên><dấu># cho số dài, còn lại là ?', () => {
+  const table = { TeamSales: '?', 'ĐỗA2': '?', 'Nhóm Bán Hàng': '?', db_3fa9c1e2b7d84a60_v2: '?', zdb_1234567890: 'zdb_#', 'cache.v12': '?', conversations: 'conversations',
+    A_N: '?', group_123: '?', 'friends.group': '?', zdb_1234567890123_messages: '?', messages: 'messages', '?': '?', 'zdb_#': 'zdb_#', 'msg_99999999': '?', 'db-12345': 'db-#', 'Conversations': '?' }
+  for (const [input, expected] of Object.entries(table)) {
+    assert.equal(core.storageName(input), expected, input)
+    assert.equal(core.storageName(core.storageName(input)), core.storageName(input), `idempotent: ${input}`)
+  }
   assert.equal(core.storageName('a'.repeat(100)), '?')
+  assert.equal(core.storageName(undefined), '?')
+  assert.doesNotMatch(core.storageName('Tin nhắn của Tuấn <x>'), /Tin|Tuấn|nhắn/)
   const dbs = core.cleanStores([
     { name: 'zdb_1234567890123', stores: [{ name: 'conversations', count: 42 }, { name: 'msg_99999999', count: 7 }, { name: 'x', count: -1 }] },
     { name: 'khác', stores: 'không phải mảng' },
     null,
   ])
   assert.deepEqual(dbs, [
-    { name: 'zdb_#', stores: [{ name: 'conversations', count: 42 }, { name: 'msg_#', count: 7 }] },
+    { name: 'zdb_#', stores: [{ name: 'conversations', count: 42 }, { name: '?', count: 7 }] },
     { name: '?', stores: [] },
   ])
   assert.doesNotMatch(JSON.stringify(dbs), /\d{4,}/)
+})
+
+test('cleanShapes: bộ phân tích đúng ngữ pháp shapeOf; vòng noteShape → cleanShapes giữ nguyên dòng', () => {
+  const row = dang => ({ nguon: 'json', dang, n: 1, t: 0, max: 0 })
+  // khoá `?` được phép; tên lạ bị bỏ; khac tăng
+  const mixed = core.cleanShapes([row('{data{?,msgId}}'), row('{data{MaiLan}}'), row('{123}'), row('{data{msgId1234}}'), row('{members{?}}'), row('map{content}'), row('{a,}'), row('{data'), row('')])
+  assert.deepEqual(mixed.rows.map(r => r.dang), ['{data{?,msgId}}', '{members{?}}', 'map{content}'])
+  assert.equal(mixed.dropped, 6)
+  // đầu vào khac=2 ở phần nền: 2 + dòng bỏ (ở background); ở đây kiểm số dòng bỏ
+  assert.equal(core.cleanShapes([row('{data}'), row('{MaiLan}')]).dropped, 1)
+  assert.equal(core.cleanShapes([row('{123}')]).dropped, 1)
+  assert.equal(core.cleanShapes([row('{123}')]).rows.length, 0)
+  // dòng bị cắt ở SHAPE_MAX_LEN: đủ 300 ký tự, kết thúc bằng …
+  const base = `{data${',data'.repeat(55)}${',?'.repeat(6)}` // 292 ký tự hợp lệ
+  assert.equal(base.length, 292)
+  const negative = `${base},MaiLan…`
+  assert.equal(negative.length, 300)
+  assert.equal(core.cleanShapes([row(negative)]).rows.length, 0, 'tên riêng bị cắt dở')
+  assert.equal(core.cleanShapes([row(negative)]).dropped, 1)
+  const positive = `${base},conten…`
+  assert.equal(positive.length, 300)
+  assert.equal(core.cleanShapes([row(positive)]).rows.length, 1, 'tiền tố của content là tên bị cắt hợp lệ')
+  assert.equal(core.cleanShapes([row(`${base},123456…`)]).rows.length, 0, 'chữ số không phải tiền tố tên')
+  assert.equal(core.cleanShapes([row(`${base},data{MaiLan…`)]).rows.length, 0, 'tên đã đọc trọn mà lạ')
+  // vòng: 30 object mẫu đi qua noteShape rồi cleanShapes giữ nguyên dòng
+  const samples = [
+    { error_code: 0, data: { pin: 'x', threads: [{ is_group: 1, thread_id: '5550001234567' }] } },
+    { data: { gridInfoMap: { 1234567890123: { name: 'a', totalMember: 3 } } } },
+    { members: { MaiLan: 1 } }, { members: { MaiLan: 1, TuanAnh: 2 } }, { A_N: 1 }, { ts: 1, type: 2 }, [], [{ msgId: 1 }], [[{ content: 'x' }]],
+    { data: { msg: { user: { id: { e: 1 } } } } }, { msgs: [{ a: { b: { c: 1 } } }] }, { x: [] }, {}, { data: {} }, { data: { list: [{}] } },
+    Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`msg${i}`, 1])),
+    Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`k${i}`, { user: 1 }])),
+    { data: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`conversations_data_${i}`, { user: { group: 1 } }])) },
+    { data: [{ members: [{ msgId: 1, content: { type: [1] } }] }] },
+    { Tuan: { An: { Linh: 1 } } }, { u123: { v: 1 } }, { 'a-b': { c: 1 } }, { content: { data: { message: { text: { type: 1 } } } } },
+    { type: 'x', data: new Uint8Array(10) }, { a: null, b: undefined, c: 1 }, { data: { msgs: Array.from({ length: 5 }, () => ({ a: { b: 1 } })) } },
+    { data: Object.fromEntries([...core.FIELD_NAMES].slice(0, 30).map(key => [key, { data: { content: 1 } }])) },
+    { data: Object.fromEntries([...core.FIELD_NAMES].slice(0, 12).map(key => [key, { data: { content: [{ msgId: 1 }] } }])) },
+    { data: { a: { b: { c: { d: { e: 1 } } } } } }, { gridInfoMap: { MaiLan: { Tuan: 1 }, An: { Linh: 2 } } },
+  ]
+  assert.ok(samples.length >= 30)
+  const table = core.createShapeTable()
+  for (const sample of samples) core.noteShape(table, 'json', sample, 1)
+  const noted = core.shapeRows(table)
+  assert.ok(noted.length >= 20)
+  const cleaned = core.cleanShapes(noted)
+  assert.deepEqual(cleaned.rows.map(r => r.dang), noted.map(r => r.dang), 'mọi dòng shapeOf sinh ra phải qua cleanShapes')
+  assert.equal(cleaned.dropped, 0)
+  assert.ok(noted.some(r => r.dang.length === 300 && r.dang.endsWith('…')), 'có dòng bị cắt trong mẫu')
 })
 
 test('keepRecent: giữ tin gần nhất theo số tin và số ký tự, bỏ lô cũ nhất trước', () => {
@@ -805,11 +867,26 @@ test('keepRecent: giữ tin gần nhất theo số tin và số ký tự, bỏ l
   list = core.keepRecent(list, { owner: 'A', source: 'page', messages: [m(5), m(6), m(7), m(8)] }, 3, 100000)
   assert.deepEqual(list.flatMap(e => e.messages.map(x => x.messageId)), ['6', '7', '8'])
   // Theo dung lượng: tin quá to đẩy các tin cũ ra.
-  list = core.keepRecent(list, { owner: 'A', source: 'page', messages: [m(9, 'y'.repeat(5000))] }, 100, 5400)
+  list = core.keepRecent(list, { owner: 'A', source: 'page', messages: [m(9, 'y'.repeat(5000))] }, 100, 5100)
   assert.deepEqual(list.flatMap(e => e.messages.map(x => x.messageId)), ['9'])
   // Lô rỗng không thêm gì; lô tự nó quá to thì chỉ giữ phần cuối.
   assert.equal(core.keepRecent(list, { owner: 'A', messages: [] }, 3, 100000), list)
   assert.deepEqual(core.keepRecent([], { owner: 'A', messages: [m(1, 'z'.repeat(9000)), m(2)] }, 10, 6000).flatMap(e => e.messages.map(x => x.messageId)), ['2'])
+})
+
+test('keepRecent: thước dung lượng là độ dài JSON, bỏ tin cũ nhất đến khi tổng ≤ trần', () => {
+  const quote = i => ({ type: 'message', messageId: String(i).padStart(5, '0'), threadId: 't', senderId: 's', text: '"'.repeat(1690) })
+  let list = []
+  for (let i = 1; i <= 1000; i++) list = core.keepRecent(list, { owner: 'A', source: 'page', messages: [quote(i)] }, 1000, 2_000_000)
+  const kept = list.flatMap(e => e.messages)
+  const total = kept.reduce((sum, m) => sum + JSON.stringify(m).length, 0)
+  assert.ok(total <= 2_000_000, `tổng ${total}`)
+  assert.ok(kept.length < 1000 && kept.length > 500)
+  assert.deepEqual(kept.map(m => m.messageId), Array.from({ length: kept.length }, (_, i) => String(1000 - kept.length + 1 + i).padStart(5, '0')), 'giữ tin mới nhất, đúng thứ tự')
+  // một tin thêm vào thì tin cũ nhất ra đúng thước JSON
+  const sizes = kept.map(m => JSON.stringify(m).length)
+  assert.ok(list.every(e => e.sizes.length === e.messages.length && e.sizes.every(n => n > 1690)))
+  assert.equal(sizes.length, kept.length)
 })
 
 test('latencySummary và pushRecent: số lần, trung vị và lớn nhất; chỉ giữ N giá trị gần nhất', () => {
