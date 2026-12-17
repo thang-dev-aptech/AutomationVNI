@@ -762,6 +762,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
   }, C.CONNECT_LIMITS.crmCallMs)
   if (status < 200 || status >= 300 || !data?.deviceToken) return { ok: false, status: status >= 200 && status < 300 ? 502 : status, errorCode }
   const link = await makeLink(origin, observed.uid, data.deviceToken)
+  let myGen = null // thế hệ của lần ghép này (để chỉ settle đúng lần này)
   await locked(async () => {
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     const old = await load()
@@ -769,6 +770,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     const legacy = old.legacyPending?.uid === observed.uid ? old.legacyPending : null
     // Thế hệ ghép tăng đơn điệu qua mọi lần ngắt (lastPairGen nằm trong danh sách giữ lại); pairedAt chỉ để tính hạn 2 phút phát lại tin.
     const pairGen = (Number.isSafeInteger(old.lastPairGen) ? old.lastPairGen : 0) + 1
+    myGen = pairGen
     await save({
       pairGen, lastPairGen: pairGen, pairedAt: Date.now(), pairSettled: false, // pairSettled: chưa quyết định xong pairRestore; replayMessages chờ
       crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
@@ -781,10 +783,11 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     })
   })
   // Ghép lại máy cũ: lấy lại danh sách chat đang lưu ở CRM. Chưa biết danh sách chat ẩn thì giữ kết quả ở pairRestore, không bỏ.
-  const state = await load()
-  const revisionBefore = state.selectionRevision || 0
-  const chats = await callCrm(state, 'GET', 'chats')
+  let state = null
   try {
+    state = await load()
+    const revisionBefore = state.selectionRevision || 0
+    const chats = await callCrm(state, 'GET', 'chats')
     if (await acceptResponse(state, chats.status) && Array.isArray(chats.data) && chats.data.length) {
       await locked(async () => {
         const [now, hidden] = [await load(), await loadHidden(state.pairedUid)]
@@ -797,7 +800,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     }
   } finally {
     // Đã quyết định xong pairRestore (đặt, áp, không có dữ liệu hoặc lỗi): mở cho phát lại tin, chỉ khi vẫn là lần ghép này.
-    await locked(async () => { const now = await load(); if (now.deviceToken && now.pairGen === state.pairGen && now.pairSettled === false) await save({ pairSettled: true }) }).catch(() => {})
+    await locked(async () => { const now = await load(); if (now.deviceToken && now.pairGen === myGen && now.pairSettled === false) await save({ pairSettled: true }) }).catch(() => {})
     replayMessages().catch(() => {})
   }
   noteSync(() => ({ ghepLuc: Date.now() }))
@@ -838,17 +841,26 @@ const replayTabs = async () => {
 const REPLAY_WINDOW_MS = 120000
 const REPLAY_RETRIES_MS = [2000, 5000, 15000, 30000, 60000, 90000, 119000]
 /** Chỉ gửi cho tab đã biết danh sách ẩn của đúng UID ghép: hiddenTabs[tab] === pairedUid và hiddenDocs[tab] khớp { uid, docId }; lệnh mang docId đó. */
+const REPLAY_SEND_MS = 3000
+/**
+ * Với MỖI tab: đọc lại toàn bộ điều kiện và gửi lệnh trong cùng một `locked`, nên không có lần ghi đóng cổng nào (noteDoc, đổi tài khoản,
+ * đóng tab, nhánh hidden, ngắt kết nối, pair) chen vào giữa lúc kiểm và lúc gửi. Không bao giờ gọi từ trong `locked` (sẽ tự khoá).
+ * Cầu nối trả lời ngay; vẫn đặt hạn ngắn để tab treo không giữ khoá mãi (hết hạn = thất bại, lượt thử lại sau lo).
+ */
 const replayMessages = async () => {
-  const state = await load()
-  if (!state.deviceToken || !state.pairedUid || !Number.isSafeInteger(state.pairGen) || !Number.isFinite(state.pairedAt)) return
-  if (Math.abs(Date.now() - state.pairedAt) >= REPLAY_WINDOW_MS) return
-  // Cùng điều kiện với onMessages: còn pairRestore thì phần nền giữ mọi tin của tab (bộ giữ có trần), nên chưa gửi cho tab nào. Gọi lại sau khi applyPairRestore xoá nó (nhánh hidden).
-  if (state.pairRestore || state.pairSettled === false) return // pairSettled === false: pair() còn đang hỏi CRM danh sách chat cũ, chưa biết có pairRestore hay không (undefined = đã xong, trạng thái từ 1.5.1)
-  const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
   for (const tab of await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])) {
-    const doc = hiddenDocs[tab.id]
-    if (hiddenTabs[tab.id] !== state.pairedUid || doc?.uid !== state.pairedUid || typeof doc.docId !== 'string' || !doc.docId) continue
-    await chrome.tabs.sendMessage(tab.id, { type: 'replay', messages: true, gen: state.pairGen, uid: state.pairedUid, docId: doc.docId }, { frameId: 0 }).catch(() => null)
+    await locked(async () => {
+      const state = await load()
+      if (!state.deviceToken || !state.pairedUid || !Number.isSafeInteger(state.pairGen) || !Number.isFinite(state.pairedAt)) return
+      if (Math.abs(Date.now() - state.pairedAt) >= REPLAY_WINDOW_MS) return
+      // Cùng điều kiện với onMessages: còn pairRestore thì phần nền giữ mọi tin của tab (bộ giữ có trần), nên chưa gửi cho tab nào. Gọi lại sau khi applyPairRestore xoá nó (nhánh hidden).
+      if (state.pairRestore || state.pairSettled === false) return // pairSettled === false: pair() còn đang hỏi CRM danh sách chat cũ, chưa biết có pairRestore hay không (undefined = đã xong, trạng thái từ 1.5.1)
+      const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
+      const doc = hiddenDocs[tab.id]
+      if (hiddenTabs[tab.id] !== state.pairedUid || doc?.uid !== state.pairedUid || typeof doc.docId !== 'string' || !doc.docId) return
+      const send = chrome.tabs.sendMessage(tab.id, { type: 'replay', messages: true, gen: state.pairGen, uid: state.pairedUid, docId: doc.docId }, { frameId: 0 }).catch(() => null)
+      await Promise.race([send, new Promise(resolve => setTimeout(resolve, REPLAY_SEND_MS))])
+    }).catch(() => {})
   }
 }
 const disconnect = async () => {
@@ -1741,7 +1753,8 @@ sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat �
 // Worker mới không thể có pair() đang chạy dở (pair() sống trong bộ nhớ worker cũ), nên pairSettled === false lúc này là còn sót: đặt true trước khi phát lại, nếu không không bao giờ phát lại.
 load().then(async state => {
   if (!state.deviceToken) return
-  if (state.pairSettled === false) await locked(async () => { const now = await load(); if (now.deviceToken && now.pairSettled === false) await save({ pairSettled: true }) })
+  const gen = state.pairGen
+  if (state.pairSettled === false) await locked(async () => { const now = await load(); if (now.deviceToken && now.pairGen === gen && now.pairSettled === false) await save({ pairSettled: true }) })
   replayTabs(); replayMessages().catch(() => {})
 }).catch(() => {})
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })

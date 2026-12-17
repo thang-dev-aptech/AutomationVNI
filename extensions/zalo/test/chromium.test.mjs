@@ -1151,6 +1151,9 @@ test('Chromium: đồng bộ ban đầu — tin Zalo Web tải trước khi ghé
     assert.deepEqual(zalo.active(), [])
 
     // Phần nền ngủ dậy (replay thường) thì không phát lại tin lần nữa.
+    // Chờ hàng đợi được xác nhận hết trước khi ngủ: nếu worker chết giữa lúc CRM đã nhận POST và lúc xoá dòng khỏi hàng đợi thì tin gửi lại
+    // (at-least-once, như mọi lần gửi từ trước 1.5.1; CRM bỏ trùng). Đo được: CRM nhận POST trước khi hàng đợi trống vài mili giây.
+    await w.waitFor(async () => (await w.idb('queue')).length === 0, 'hàng đợi chưa được xác nhận hết', 15000)
     await w.restartWorker()
     await sleep(2000)
     assert.equal(crm.messages.flatMap(b => b.messages).length, posted.length, 'phát lại tin khi phần nền ngủ dậy')
@@ -1519,5 +1522,59 @@ test('Chromium: đồng bộ ban đầu — phần nền khởi động lại kh
     await w.setStore({ pairSettled: false })
     await w.restartWorker()
     await w.waitFor(async () => (await w.store('pairSettled')) === true, 'pairSettled vẫn false sau khi phần nền khởi động lại', 20000)
+  } finally { await w.close() }
+})
+
+test('Chromium: đồng bộ ban đầu — tab thứ hai đổi tài khoản A→B→A (cùng docId) trong lúc lệnh phát lại tới tab thứ nhất bị giữ: không nhận messages:true cho tới khi danh sách ẩn mới về', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.groupNames = { 1001: 'Nhóm A' }
+    await w.launch()
+    await loggedIn(w)
+    const idA = await w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(tabs => tabs[0].id)')
+    const idB = await w.run(w.sw, `chrome.tabs.create({ url: 'http://127.0.0.1:${zalo.port}/', active: false }).then(tab => tab.id)`)
+    const targets = (await w.call('Target.getTargets')).result.targetInfos.filter(t => t.type === 'page' && t.url.startsWith(`http://127.0.0.1:${zalo.port}/`))
+    assert.equal(targets.length, 2)
+    const known = await w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(tabs => tabs.map(t => t.id))')
+    assert.deepEqual([...known].sort(), [idA, idB].sort())
+    // Phiên CDP của tab B: target Zalo còn lại (không phải w.zaloTab).
+    const sessionOf = async target => w.attach(target.targetId)
+    const aInfo = (await w.call('Target.getTargetInfo', {}, w.zaloTab)).result.targetInfo
+    const bTarget = targets.find(t => t.targetId !== aInfo.targetId)
+    const bSession = await sessionOf(bTarget)
+    await w.waitFor(async () => { const h = JSON.parse(await w.allSession()).hiddenTabs || {}; return h[idA] === 'my-work-uid' && h[idB] === 'my-work-uid' }, 'hai tab chưa cùng biết danh sách ẩn', 30000)
+    const verifier = randomBytes(32).toString('base64url')
+    const pairToken = crm.pairTokens.issue(createHash('sha256').update(verifier).digest('base64url'))
+    const paired = await w.run(w.sw, `pair({ origin: ${JSON.stringify(`http://127.0.0.1:${crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} })`)
+    assert.equal(paired.ok, true)
+    await w.waitFor(async () => (await w.store('pairSettled')) === true, 'pairSettled chưa true')
+    await sleep(1500)
+    // Giữ kết quả tabs.query của replayMessages (bản cũ đã chụp hiddenTabs/hiddenDocs trước bước này); ghi mọi lệnh messages:true gửi sau đó.
+    await w.run(w.sw, `(() => {
+      const query = chrome.tabs.query.bind(chrome.tabs); const send = chrome.tabs.sendMessage.bind(chrome.tabs)
+      globalThis.__sends = []; globalThis.__queryHeld = false
+      chrome.tabs.query = (...args) => {
+        const result = query(...args)
+        if (globalThis.__queryHeld || !new Error().stack.includes('replayMessages')) return result
+        globalThis.__queryHeld = true
+        return new Promise(resolve => { globalThis.__releaseQuery = () => resolve(result) })
+      }
+      chrome.tabs.sendMessage = (...args) => { if (args[1]?.messages === true) globalThis.__sends.push(args[0]); return send(...args) }
+      replayMessages(); return 1 })()`)
+    await w.waitFor(() => w.run(w.sw, 'globalThis.__queryHeld'), 'replayMessages chưa tới bước query', 15000)
+    // Trong lúc đó tab B đổi A→B→A, cùng tài liệu; danh sách ẩn mới của B chưa về. Đợi phần nền đóng cổng của B.
+    await w.run(bSession, "window.pushProfile('other-uid', 'Tài khoản khác'); window.pushProfile('my-work-uid', 'Tài khoản công việc'); 1")
+    await w.waitFor(async () => (JSON.parse(await w.allSession()).hiddenTabs || {})[idB] === '', 'cổng tab B chưa đóng', 15000)
+    await w.run(w.sw, 'globalThis.__releaseQuery(); 1')
+    await sleep(2500)
+    const sent = await w.run(w.sw, 'globalThis.__sends')
+    assert.ok(sent.includes(idA) && !sent.includes(idB), `tab B nhận messages:true khi chưa có danh sách ẩn mới: ${JSON.stringify(sent)}`)
+    const session = JSON.parse(await w.allSession())
+    assert.equal(session.hiddenTabs[idB], '')
+    assert.ok(!session.hiddenDocs?.[idB])
+    // Đối chứng: danh sách ẩn mới của B về thì lệnh được gửi.
+    await w.run(bSession, "window.pushHidden(['1003']); 1")
+    await w.waitFor(async () => (await w.run(w.sw, 'globalThis.__sends')).includes(idB), 'sau khi danh sách ẩn về không gửi lệnh cho tab B', 15000)
   } finally { await w.close() }
 })
