@@ -55,7 +55,7 @@
       if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return { khoTrang: [], banGhiKho: [] }
       const late = () => ctl.expired || performance.now() >= ctl.deadline
       const out = []
-      const pool = new Map() // kho -> { samples, verified }
+      const merged = new Map() // (kho, dang) -> { kho, dang, n }: cộng sau khi từng kho vật lý đã ra dòng
       let budget = core.RECORD_MAX_SAMPLES
       for (const info of (await indexedDB.databases()).slice(0, 20)) {
         if (late()) return { khoTrang: [], banGhiKho: [] }
@@ -71,10 +71,14 @@
             const db = request.result
             db.onversionchange = () => db.close()
             if (abandoned || late()) { db.close(); return resolve(null) }
+            const live = { db, tx: null }
+            ctl.live.add(live) // bộ xử lý hết hạn huỷ giao dịch và đóng kết nối này ngay
+            const settle = value => { ctl.live.delete(live); resolve(value) }
             try {
               const names = [...db.objectStoreNames].slice(0, 40)
-              if (!names.length) { db.close(); return resolve({ rows: [], samples: [] }) }
+              if (!names.length) { db.close(); return settle({ rows: [], samples: [] }) }
               const tx = db.transaction(names, 'readonly')
+              live.tx = tx
               const rows = names.map(name => ({ name, count: 0 }))
               const samples = [] // { kho, keys, paths }
               rows.forEach((row, i) => {
@@ -97,31 +101,30 @@
                   budget += limit - records.length // trả lại phần chưa dùng
                 }
               })
-              tx.oncomplete = () => { db.close(); resolve(late() ? null : { rows, samples }) }
-              tx.onerror = tx.onabort = () => { db.close(); resolve(null) } // kết quả dở dang: không dùng
-            } catch { try { db.close() } catch {} resolve(null) }
+              tx.oncomplete = () => { db.close(); settle(late() ? null : { rows, samples }) }
+              tx.onerror = tx.onabort = () => { db.close(); settle(null) } // kết quả dở dang: không dùng
+            } catch { try { db.close() } catch {} settle(null) }
           }
         })
         if (!part) continue
         out.push({ name: core.storageName(info.name), stores: part.rows.map(store => ({ name: core.storageName(store.name), count: store.count })) })
-        for (const sample of part.samples) {
-          const slot = pool.get(sample.kho) || { samples: [], verified: new Set() }
-          slot.samples.push(...sample.keys)
-          for (const name of core.verifiedKeys(sample.paths)) slot.verified.add(name)
-          pool.set(sample.kho, slot)
+        // Xác minh theo TỪNG kho vật lý (DB + kho): không gộp mẫu hay keyPath/index giữa các DB.
+        for (const sample of part.samples) for (const row of core.storeShapes({ samples: sample.keys, verified: core.verifiedKeys(sample.paths) })) {
+          const key = `${sample.kho}\u0000${row.dang}`
+          const old = merged.get(key)
+          if (old) old.n += row.n; else merged.set(key, { kho: sample.kho, dang: row.dang, n: row.n })
         }
       }
       if (late()) return { khoTrang: [], banGhiKho: [] }
-      const merged = new Map()
-      for (const [kho, slot] of pool) for (const row of core.storeShapes(slot)) { const key = `${kho}\u0000${row.dang}`; const old = merged.get(key); if (old) old.n += row.n; else merged.set(key, { kho, dang: row.dang, n: row.n }) }
       return { khoTrang: core.cleanStores(out), banGhiKho: [...merged.values()].slice(0, 40) }
     }
     const shapeReport = async id => {
-      const ctl = { deadline: performance.now() + 3000, expired: false }
+      const ctl = { deadline: performance.now() + 3000, expired: false, live: new Set() }
+      const expire = () => { ctl.expired = true; for (const { db, tx } of [...ctl.live]) { try { tx?.abort() } catch {} try { db.close() } catch {} } ctl.live.clear() }
       let found = { khoTrang: [], banGhiKho: [] }
       let timer
       try {
-        const got = await Promise.race([storageCensus(ctl), new Promise(resolve => { timer = setTimeout(() => { ctl.expired = true; resolve(null) }, 3000) })])
+        const got = await Promise.race([storageCensus(ctl), new Promise(resolve => { timer = setTimeout(() => { expire(); resolve(null) }, 3000) })])
         if (got && !ctl.expired) found = got
       } catch { /* mọi lỗi: để rỗng */ }
       clearTimeout(timer)

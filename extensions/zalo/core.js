@@ -523,7 +523,8 @@
       if (names.has(name)) return false
       names.add(name)
     }
-    return !(parts.filter(part => part.startsWith('?')).length > 1)
+    // H2: dạng không phải `map` có ít nhất 2 tên trường đã biết và tối đa 1 `?`
+    return parts.filter(part => part.startsWith('?')).length <= 1 && names.size - (names.has('?') ? 1 : 0) >= 2
   }
   /** Phần nền dựng lại đúng { kho, dang, n } từ bản trang gửi; trường thừa bị bỏ. Trả { rows, dropped }. */
   const cleanRecordRows = input => {

@@ -992,3 +992,18 @@ test('hiddenWaitSample: số đo từ lúc tải, từ lúc hook nạp, từ lú
   for (const bad of [{ docId: 'x' }, { docId: undefined }, { uid: '' }, { docOrigin: undefined }, { docOrigin: 'a' }, { nhanLuc: undefined }]) assert.equal(core.hiddenWaitSample({ ...base, ...bad }), null, JSON.stringify(bad))
   assert.equal(core.hiddenWaitSample({ ...base, hookMs: undefined, dangNhapMs: undefined }).waited, 7000, 'thiếu hookMs/dangNhapMs vẫn có số `waited`')
 })
+
+test('validRecordShape/cleanRecordRows: ràng buộc H2 ở phần nền — cần ≥2 tên đã biết, ≤1 `?`, ≤40 khoá', () => {
+  const rows = dang => core.cleanRecordRows([{ kho: 'friend', dang, n: 1 }])
+  assert.equal(rows('{item}').rows.length, 0); assert.equal(rows('{item}').dropped, 1)
+  assert.equal(rows('{?,?,name,uid}').rows.length, 0)
+  assert.equal(rows('{?,name}').rows.length, 0, 'chỉ 1 tên đã biết')
+  assert.equal(rows('{name}').rows.length, 0)
+  assert.equal(rows('{item,name}').rows.length, 1)
+  assert.equal(rows('{name,uid,?}').rows.length, 1)
+  assert.equal(rows('map').rows.length, 1); assert.equal(rows('[]').rows.length, 1)
+  const many = names => `{${names.join(',')}}`
+  const known = [...core.FIELD_NAMES].slice(0, 41)
+  assert.equal(rows(many(known.slice(0, 40))).rows.length, 1)
+  assert.equal(rows(many(known)).rows.length, 0, '41 khoá')
+})

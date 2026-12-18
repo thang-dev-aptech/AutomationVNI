@@ -403,11 +403,11 @@ const fakeIdb = (dbs, opts = {}) => {
           keyPath: st.keyPath ?? null,
           indexNames: Object.keys(st.indexes || {}),
           index: indexName => ({ keyPath: st.indexes[indexName] }),
-          count: () => request(null, st.records.length),
+          count: () => opts.hangCount?.includes(storeName) ? { result: undefined, onsuccess: null } : request(null, st.records.length),
           getAll: (_query, limit) => { log.getAll.push({ db: name, store: storeName, limit }); return request(null, st.records.slice(0, limit)) },
         }
       }
-      timer(() => timer(() => { if (tx.aborted) return; if (opts.abortTx === name) { tx.aborted = true; tx.onabort?.() } else tx.oncomplete?.() }))
+      timer(() => timer(() => { if (tx.aborted || opts.hangCount) return; if (opts.abortTx === name) { tx.aborted = true; tx.onabort?.() } else tx.oncomplete?.() }))
       return tx
     }
     return db
@@ -576,4 +576,27 @@ test('hook: sự kiện hidden mang hookMs và dangNhapMs (đặt lại khi đ�
   page.command({ kind: 'replay' }); await pause(10)
   assert.equal(hidden().at(-1).dangNhapMs, 107035)
   assert.ok(hidden().every(e => Number.isSafeInteger(e.hookMs) && Number.isSafeInteger(e.dangNhapMs)))
+})
+
+test('hook: xác minh theo từng kho vật lý — hai DB mỗi DB một kho friend một bản ghi {uid,name,item}, không keyPath/index → cả hai map, không có "item"', async () => {
+  const rec = { uid: 'x', name: 'y', item: 1 }
+  const idb = fakeIdb({ zdb_1111111: { stores: { friend: { records: [rec] } } }, zdb_2222222: { stores: { friend: { records: [{ ...rec }] } } } })
+  const page = makePage({ indexedDB: idb.idb })
+  const report = await page.run({ kind: 'shape-report' })
+  assert.deepEqual(report.banGhiKho, [{ kho: 'friend', dang: 'map', n: 2 }])
+  assert.ok(!JSON.stringify([report, page.events]).includes('item'))
+})
+
+test('hook: hết hạn khi count() của một kho ngoài 4 kho mẫu treo — tx bị abort và db.close() ngay, không chờ oncomplete; khoTrang/banGhiKho rỗng', { timeout: 15000 }, async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people) }, { hangCount: ['cache'] })
+  const page = makePage({ indexedDB: idb.idb })
+  const id = page.command({ kind: 'shape-report' })
+  await pause(100)
+  assert.deepEqual(idb.log.closed, [], 'chưa hết hạn: chưa đóng')
+  let report
+  for (let i = 0; i < 100 && !report; i++) { report = page.events.find(e => e.kind === 'request-result' && e.id === id); if (!report) await pause(50) } // timer 3 giây thật trong hook
+  assert.ok(report, 'không có kết quả')
+  assert.deepEqual([report.khoTrang, report.banGhiKho], [[], []])
+  assert.deepEqual(idb.log.aborts, ['zdb_1234567890'], 'tx phải bị abort khi hết hạn')
+  assert.ok(idb.log.closed.includes('zdb_1234567890'), 'db.close() phải được gọi')
 })
