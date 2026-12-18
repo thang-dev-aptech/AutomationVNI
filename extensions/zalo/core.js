@@ -238,6 +238,239 @@
     const changed = chats.length !== old.size || chats.some(chat => old.get(chatKey(chat))?.name !== chat.name)
     return { chats, changed }
   }
+  // ── Đồng bộ ban đầu (17/12/2026): công cụ đo dạng gói. Chỉ tên trường an toàn và số lượng, không bao giờ có giá trị. ──
+  // Tên trường có thật trong zca-js (commit 7d514b9, src/models và src/apis): khoá ở đầu dòng/sau { , ; trong khai báo type/interface và object literal,
+  // bỏ chú thích, bỏ khoá bắt đầu bằng chữ hoa, khoá 1–2 ký tự, khoá > 40 ký tự hoặc > 3 chữ số. 767 tên. Trích bằng:
+  //   node <scratchpad>/extract-fields.mjs <zca-js>/src/src   (một lần; danh sách là hằng tĩnh, không chạy lại lúc chạy)
+  // Chỉ khoá trùng CHÍNH XÁC (phân biệt hoa thường) một tên ở đây mới được ghi vào báo cáo; khoá khác là `?`.
+  const FIELD_NAMES = new Set(`
+    abort accept acceptMember accept_stranger_call accountId accountStatus account_id act action actionId actionType actions actiontime actorId
+    addFriendPrivacy addMemberOnly add_friend_via_contact add_friend_via_group add_friend_via_phone add_friend_via_qr addr address adminIds admins
+    agent albumId alias allowAddNewOption allowMultiChoices allow_add_new_option allow_multi_choices archived_chat_status artist attach attachment
+    attachments avatar avatarPath avatarSize avatarSource avatar_25 avatar_size avt banDuration bank_logo bank_name bank_number banks bannFeature
+    batchTimeout bgavatar bin binBank biz bizPkg bkUrl bk_full_avatar bkt block blockFutureInvite blockName blocked blocked_members boardType
+    boardVersion board_type body cMsgID callback catalogId catalogName catalogPhoto catalog_id catalog_name catalog_photo cate cateId cate_id
+    changed_profiles chatEntries checksum checksumSha childnumber chunkContent chunkId cid cipher_key cliLang cliMsgId cliMsgIdUndo cliMsgType
+    clientFileId clientId clientLang client_msg_id client_version closed cmd cmi code collapseId collapseMsgListConfig collapseXItem collapseYItem
+    color companions computer_name config_vesion configurable confirmTimeout connected connection contactUid containType content contentType continue
+    conv_type conver convers conversationId conversations convertible convsGroup convsUser cookie cookies count countUnread cover createLink
+    createTime create_time createdAt createdTime createdTs created_at created_time creator creatorId creatorUid cta_catalog cta_profile ctx
+    currency_unit currentMems currentTime cursor customText dName data dataInfo dataUrl data_list decorLog default delInvitaionIds delPhotoIds
+    delPhotos deleteMsg deliveredUids delivered_messages delivereds desc description dest destId destType destUid deviceName devices dirtyMedia
+    disconnected displayName display_name display_on_recommend_friend display_seen_status dob dpn duration e2ee editTime editorId effectId eid email
+    emoji enKeywords enName enable enableMsgHistory enable_add enable_biz_label enable_cate enable_media_store enabled enabledCheckOCR
+    enabledMultiLayer encIdentity encSignature encryptParams encrypted_data encrypted_params endTime enk enumerable err errMap error errorMap
+    errorMembers error_code error_data error_maps error_message errors eventId eventType exCateIds expiration_date expireTime expiredDuration
+    expiredTime expiredTs expired_time ext extInfo extMsgProp extention extra extraData extraInfo fReqInfo fType fail fdata featureId fid fids field
+    file fileCount fileData fileExt fileId fileName filePath fileSize fileType fileUrl filename files finished first firstLaunchTime fkey floatMenuPos
+    friendId friend_event friend_ids friend_pversion_map from fromD fromUid fss fssInfo fullAvt full_avatar fwLvl gMsgID gdesc gender gid gif globalId
+    globalMsgId globalUids global_msg_id gmi gname grCreatorInfo grId grid gridInfoMap gridVerMap grid_message_map grids group groupChatEntries
+    groupId groupInfo groupLayoutId groupMediaMsg groupMsgs groupName groupRelateds groupSeens groupSetting groupTopic groupType group_event group_id
+    group_link guggy hasMore hasMoreMember has_more hdSize hdUrl headers height hidden hideGroupInfo hideVotePreview holder_name host href icon
+    iconPreview iconUrl idInGroup idTo ids image imei incInvalid indentSize index info invPerPage invitations inviterInfo isActive isActivePC
+    isActiveWeb isAdd isAnonymous isApprove isBlockFeed isBlocked isDefault isE2EE isEnable isFiltered isFilteredByPhase isFilteredByTimeJoin isFr
+    isGroup isGroupLayout isOA isOld isPC isPostSocial isRootDel isSafe isSeen isSeenFriendReq isSelf isValid is_anonymous is_default is_friend
+    is_group is_hidden is_hide_vote_preview is_requested is_requesting item itemId itemIds items jcp joinAppr joined jxl key keyword keywords label
+    labelData lang language lastActionId lastActionIdOther lastActionTime lastCliMsgId lastGroupId lastId lastMessage lastModified lastMsgId
+    lastOnline lastProductId lastTs lastUpdateTime lastUpdateTs last_id last_product_id last_type len limit link link_expired_time list_ts localMsgIds
+    lockCreatePoll lockCreatePost lockSendMsg lockViewMember logSrcType logged logo m4aUrl mSTs masterId max maxMember maxMsgId mcount media
+    mediaTitle memVerList member memberError memberIds memberPage memberType memberTypes member_avatar_size members membersTypes mentionInfo mentions
+    message messages meta metaData metadata method minMsgId modifiedTime more mpage msg msgFinal msgId msgIds msgInfo msgInfos msgJumpId msgType
+    msg_type msg_warning_type msgs muteMode muteType myBanks myResp name nameAccBank nameChanged name_eng needPin needResync newAdminId new_options
+    new_pin nextPhotoId noiseUids normal normalUrl notify nretry numAccBank num_vote oaInfo oa_status objId objectData offset oldBoardVersion oldTopic
+    oldVersion old_messages old_reactions onDeviceStatus onProgress onlines onlyMe optionId option_id option_ids options order oriUrl origin original
+    others ownerId ownerStatus owner_id page param params paramsExt parsed partition path payload pendingApprove permission phone phoneNumber
+    phonebook_version phones photoId photos pin pinAct pinned pkgId platformType pmsg pollId poll_id poll_type pos preIds predefine preview
+    previewThumb prgama price priority processed productId productIds productName product_id product_ids product_name product_photos profile profiles
+    properties propertyExt props purpose qmsg qmsgAttach qmsgCliId qmsgId qmsgOwner qmsgTTL qmsgTs qmsgType qrCodeUrl qrPath queries query question
+    quick_message_status quote rIcon rMsg rType rawUrl react_list reaction realMsgId reason receive_message recommInfo recommItemType recommItems
+    recommSrc recommTime recommType recurrence redirect reference reject rejectMember remindType reminderId removedsGroup repeat repeatData repeatInfo
+    reportId reqSrc reqsrc requireId resolve respondedByMe responseMem results retry retryOnClose rmsg role rootMsgId sSrcStr sSrcType saveToFile
+    scope sdob search_key_word seen seenUids seen_messages seens senderId senderName senderUid session_chat_valid setTitle setTopicOnly setting
+    setting_2FA_status setting_start_page settings short_name shouldParseLinkOrContact show_online_status sid signAdminMsg signal silent size source
+    sourceId sourceUrl sources spMtn sp_mtn src srcId srcInteraction srcParams srcReq srcType start startTime status stickerId stickerSpriteUrl
+    stickerUrl stickerWebpUrl sticker_id streamUrl stream_icon styles subCmd subType success sucessMembers sugg_gif sugg_guggy sugg_sticker suggestWay
+    sync_event systemTime tenor_sticker_map text textKey textProperties threadID threadId threadIds thread_id threads thumb thumbImg thumbUrl
+    thumbnail thumbnailUrl time timeout timer times title toId toIds toUid toid token topOut topOutImprTimeOut topOutTimeOut topic topicId topicType
+    topics total totalChunk totalConversations totalFrames totalIds totalImage totalItemInGroup totalMember totalPending totalProduct totalSize
+    tsJoinGroup tsMsg ttl type typing uid uidFrom uidTo uids uin unchanged_profiles unchangedsGroup unchangeds_profile undo updateId updateMembers
+    updateMems updateTime updated_at updated_time upgrade upload_attachment urgency uri url userAgent userId userInfo userKey user_mode user_name
+    user_submit username users utils value ver version versionCatalog version_catalog version_list_catalog version_ls_catalog viKeywords video
+    videoUrl view_birthday viewerKey visibility voiceUrl voted votedOptionIds voted_option_ids voters votes website weight width word_search writable
+    zaloName zalo_name zsource
+  `.trim().split(/\s+/))
+  const SHAPE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
+  /** Khoá giống mã (quá 40 ký tự, ký tự lạ hoặc hơn 3 chữ số) làm cả object thành map. */
+  const shapeKey = key => SHAPE_KEY.test(key) && (key.match(/[0-9]/g) || []).length <= 3
+  const knownShapeKey = key => FIELD_NAMES.has(key)
+  const SHAPE_DEPTH = 4
+  const SHAPE_MAX_KEYS = 30
+  const SHAPE_MAX_LEN = 300
+  const SHAPE_BUDGET = 300
+  const SHAPE_ROWS = 150
+  /**
+   * Dạng của một giá trị trang vừa đọc. Object → `{a,b{…},c[…]}` (khoá xếp theo chữ cái); object có khoá không an toàn hoặc trên 40 khoá
+   * → `:map{dạng một giá trị}` (khoá của map không bao giờ được ghi); mảng → `[dạng phần tử object đầu tiên]`; giá trị đơn → chỉ tên khoá.
+   * Trả { sig, max }: `max` là mảng hoặc map lớn nhất gặp được. Đi qua tối đa SHAPE_BUDGET nút để không làm chậm trang.
+   */
+  const shapeOf = root => {
+    let max = 0
+    let budget = SHAPE_BUDGET
+    const walk = (value, left) => {
+      if (!value || typeof value !== 'object') return ''
+      if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return '' // dữ liệu nhị phân: không duyệt từng byte
+      if (--budget < 0) return '…'
+      if (Array.isArray(value)) {
+        max = Math.max(max, value.length)
+        if (left <= 0) return '[…]'
+        let sample
+        for (let i = 0; i < value.length && i < 20; i++) if (value[i] && typeof value[i] === 'object') { sample = value[i]; break }
+        return `[${sample ? walk(sample, left - 1) : ''}]`
+      }
+      const keys = Object.keys(value)
+      if (keys.length > 40 || keys.some(key => !shapeKey(key)) || keys.filter(key => !knownShapeKey(key)).length > 1) {
+        max = Math.max(max, keys.length)
+        if (left <= 0) return ':map'
+        let sample
+        for (const key of keys.slice(0, 20)) if (value[key] && typeof value[key] === 'object') { sample = value[key]; break }
+        return `:map${sample ? walk(sample, left - 1) : ''}`
+      }
+      if (left <= 0) return '{…}'
+      const parts = keys.sort().slice(0, SHAPE_MAX_KEYS).map(key => (knownShapeKey(key) ? key : '?') + walk(value[key], left - 1))
+      return `{${parts.join(',')}${keys.length > SHAPE_MAX_KEYS ? ',…' : ''}}`
+    }
+    let sig = ''
+    try { sig = walk(root, SHAPE_DEPTH).replace(/^:/, '') } catch { sig = '' }
+    if (sig.length > SHAPE_MAX_LEN) sig = `${sig.slice(0, SHAPE_MAX_LEN - 1)}…`
+    return { sig, max }
+  }
+  const createShapeTable = () => ({ rows: new Map(), other: 0 })
+  /** Cộng một lần thấy vào bảng: khoá là nguồn và dạng; `t` là giây kể từ lúc trang mở. Bảng đủ SHAPE_ROWS dòng thì dạng mới chỉ được đếm vào `other`. */
+  const noteShape = (table, source, value, t) => {
+    const { sig, max } = shapeOf(value)
+    if (!sig) return false
+    const key = `${source}|${sig}`
+    const row = table.rows.get(key)
+    if (row) { row.n++; if (max > row.max) row.max = max; return true }
+    if (table.rows.size >= SHAPE_ROWS) { table.other++; return true }
+    table.rows.set(key, { nguon: source, dang: sig, n: 1, t: Math.max(0, Math.trunc(t) || 0), max })
+    return true
+  }
+  const shapeRows = table => [...table.rows.values()].map(row => ({ ...row })).sort((a, b) => a.t - b.t)
+  const SHAPE_SOURCE = /^(json|worker|ws\d{1,4}(\.\d{1,3})?)$/
+  const SHAPE_TEXT = /^[A-Za-z0-9_{}[\],:…?]{1,300}$/
+  const count = value => Number.isSafeInteger(value) && value >= 0
+  const FIELD_LIST = [...FIELD_NAMES]
+  /**
+   * Bộ phân tích dạng gói theo đúng ngữ pháp của shapeOf. Trả true khi `dang` đúng ngữ pháp và mọi tên trường đọc trọn đều thuộc FIELD_NAMES (hoặc `?`).
+   *   gốc  := value | 'map' value                (shapeOf bỏ ':' đầu của gốc)
+   *   value := '' | '…' | obj | arr | ':map' value
+   *   obj   := '{}' | '{…}' | '{' name value (',' name value)* [',…'] '}'        name := FIELD_NAME | '?'
+   *   arr   := '[' value ']'
+   * Chữ số chỉ nằm trong một FIELD_NAME. Dòng dài đúng SHAPE_MAX_LEN và kết thúc bằng '…' là dòng bị cắt: hết chuỗi giữa chừng được chấp nhận,
+   * tên bị cắt dở phải là tiền tố của một tên thật (hoặc của `?`/`map`).
+   */
+  const validShape = dang => {
+    const cutOff = dang.length === SHAPE_MAX_LEN && dang.endsWith('…')
+    const text = cutOff ? dang.slice(0, -1) : dang
+    let i = 0
+    const END = { end: true }
+    const bad = () => { throw new Error('dang') }
+    const peek = () => { if (i >= text.length) { if (cutOff) throw END; return '' } return text[i] }
+    const prefixOk = part => part === 'map' || 'map'.startsWith(part) || FIELD_LIST.some(name => name.startsWith(part))
+    const readName = () => {
+      if (peek() === '?') { i++; return }
+      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(i))
+      if (!m) bad()
+      i += m[0].length
+      if (i >= text.length && cutOff) { if (!prefixOk(m[0])) bad(); throw END }
+      if (!FIELD_NAMES.has(m[0])) bad()
+    }
+    const value = () => {
+      const c = peek()
+      if (c === '{') return obj()
+      if (c === '[') { i++; value(); if (peek() !== ']') bad(); i++; return }
+      if (c === ':') {
+        i++
+        for (const ch of 'map') { if (peek() !== ch) bad(); i++ }
+        return value()
+      }
+      if (c === '…') { i++; return }
+      // rỗng: giá trị đơn; ký tự kế phải là dấu đóng hoặc phẩy
+      if (c !== '' && c !== ',' && c !== '}' && c !== ']') bad()
+    }
+    const obj = () => {
+      i++ // '{'
+      if (peek() === '…') { i++; if (peek() !== '}') bad(); i++; return }
+      if (peek() === '}') { i++; return }
+      for (;;) {
+        readName()
+        value()
+        const c = peek()
+        if (c === '}') { i++; return }
+        if (c !== ',') bad()
+        i++
+        if (peek() === '…') { i++; if (peek() !== '}') bad(); i++; return }
+      }
+    }
+    try {
+      if (text.startsWith(':')) bad() // shapeOf bỏ ':' đầu của gốc: gốc map là `map`, không bao giờ là `:map`
+      if (text.startsWith('map')) { i = 3; value() } else if (cutOff && 'map'.startsWith(text)) throw END
+      else value()
+      if (i < text.length) bad()
+      return !cutOff // dòng dài 300 phải đã bị cắt: cắt mà đã đọc hết thì lạ, bỏ
+    } catch (error) { return error === END }
+  }
+  /** Phần nền kiểm lại bảng từ trang: nguồn trong danh sách, dạng đúng ngữ pháp shapeOf và mọi tên thuộc FIELD_NAMES. Trả { rows, dropped }: dropped là số dòng bị bỏ. */
+  const cleanShapes = input => {
+    const all = list(input)
+    const rows = all.filter(row => row && typeof row === 'object' && SHAPE_SOURCE.test(row.nguon) && typeof row.dang === 'string'
+      && SHAPE_TEXT.test(row.dang) && validShape(row.dang) && count(row.n) && count(row.t) && count(row.max))
+      .slice(0, SHAPE_ROWS).map(({ nguon, dang, n, t, max }) => ({ nguon, dang, n, t, max }))
+    return { rows, dropped: all.length - rows.length }
+  }
+  // Tên kho/CSDL IndexedDB: chỉ những tên trong danh sách này (phân biệt hoa thường) hoặc <tên><dấu>#; còn lại là `?`.
+  const STORE_NAMES = new Set('conversations conversation messages message groups group friends friend users user contacts contact settings setting cache store stores media files file stickers sticker keys key meta info data sync queue logs log zalo zdb db'.split(' '))
+  const storageName = name => {
+    const raw = String(name ?? '').slice(0, 240)
+    if (raw === '?' || STORE_NAMES.has(raw)) return raw
+    const long = /^([a-z]{1,12})([_.-])\d{4,}$/.exec(raw)
+    if (long && STORE_NAMES.has(long[1])) return `${long[1]}${long[2]}#`
+    const done = /^([a-z]{1,12})[_.-]#$/.exec(raw)
+    return done && STORE_NAMES.has(done[1]) ? raw : '?'
+  }
+  const cleanStores = dbs => list(dbs).filter(db => db && typeof db === 'object').slice(0, 20).map(db => ({
+    name: storageName(db.name),
+    stores: list(db.stores).filter(store => store && typeof store === 'object' && count(store.count)).slice(0, 40).map(store => ({ name: storageName(store.name), count: store.count })),
+  }))
+  /** Dung lượng một tin trong bộ giữ của trang: độ dài JSON (ký tự). */
+  const recentSize = message => JSON.stringify(message).length
+  /**
+   * Bộ giữ tin gần nhất của trang (chỉ trong bộ nhớ trang): thêm một lô `{ owner, source, command?, messages }`, bỏ tin cũ nhất khi quá
+   * `maxMessages` tin hoặc `maxChars` ký tự. Lô rỗng thì trả nguyên danh sách. Dung lượng từng tin tính một lần lúc thêm và lưu ở `sizes`.
+   */
+  const keepRecent = (entries, entry, maxMessages, maxChars) => {
+    if (!entry || !list(entry.messages).length) return entries
+    const messages = [...entry.messages]
+    const next = [...list(entries), { ...entry, messages, sizes: messages.map(message => recentSize(message)) }]
+    let total = next.reduce((sum, e) => sum + e.messages.length, 0)
+    let size = next.reduce((sum, e) => sum + e.sizes.reduce((s, n) => s + n, 0), 0)
+    while (next.length && (total > maxMessages || size > maxChars)) {
+      const first = next[0]
+      first.messages.shift()
+      size -= first.sizes.shift()
+      total--
+      if (!first.messages.length) next.shift()
+    }
+    return next
+  }
+  const latencySummary = values => {
+    const sorted = list(values).filter(count).sort((a, b) => a - b)
+    if (!sorted.length) return { soLan: 0, trungViMs: null, lonNhatMs: null }
+    const mid = sorted.length >> 1
+    return { soLan: sorted.length, trungViMs: sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2), lonNhatMs: sorted[sorted.length - 1] }
+  }
+  const pushRecent = (values, value, max) => count(value) ? [...list(values), value].slice(-max) : list(values)
   const utf8Size = value => new TextEncoder().encode(JSON.stringify(value)).byteLength
   const makeBatches = (rows, maxCount = 50, maxBytes = 400 * 1024) => {
     const sorted = [...rows].sort((a, b) => a.sentAt - b.sentAt || a.messageId.localeCompare(b.messageId))
@@ -958,7 +1191,7 @@
     }
   }
 
-  const api = { HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

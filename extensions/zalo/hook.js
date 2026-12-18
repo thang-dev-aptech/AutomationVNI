@@ -12,7 +12,74 @@
     const nativeParse = JSON.parse
     const quiet = fn => { try { fn() } catch { /* không được làm hỏng trang */ } }
     const emit = event => quiet(() => document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: stringify(event) })))
-    const emitMessages = (messages, source, command, ownerUid) => { if (messages.length) emit({ kind: 'messages', source, messages, ...(command ? { command } : {}), ...(ownerUid ? { ownerUid } : {}) }) }
+    // Tin gần nhất của trang (đồng bộ ban đầu, 17/12/2026): chỉ nằm trong bộ nhớ trang, phát lại khi phần nền ghép xong và đã biết danh sách ẩn
+    // (lệnh replay có messages: true, mang thế hệ ghép `gen` và UID). Mỗi thế hệ chỉ phát một lần; đổi tài khoản thì xoá.
+    const RECENT_MESSAGES = 1000
+    const RECENT_CHARS = 2000000
+    let recent = []
+    let replayedGen = 0
+    const emitMessages = (messages, source, command, ownerUid) => {
+      if (!messages.length) return
+      emit({ kind: 'messages', source, messages, ...(command ? { command } : {}), ...(ownerUid ? { ownerUid } : {}) })
+      if (ownerUid) quiet(() => { recent = core.keepRecent(recent, { owner: ownerUid, source, ...(command ? { command } : {}), messages }, RECENT_MESSAGES, RECENT_CHARS) })
+    }
+    /** Phát lại đúng thứ tự nhận: gộp các mục LIÊN TIẾP cùng (nguồn, lệnh) thành sự kiện tối đa 50 tin. Không gọi announce(). */
+    const replayRecent = (gen, uid) => {
+      const owner = ownUid()
+      if (!owner || typeof gen !== 'number' || !Number.isSafeInteger(gen) || gen <= replayedGen || uid !== owner) return
+      replayedGen = gen
+      let group = null
+      const flush = () => { if (group?.messages.length) { const { key: _key, ...rest } = group; emit({ kind: 'messages', ...rest, ownerUid: owner, replayed: true, replayGen: gen }) } group = null }
+      for (const entry of recent) {
+        if (entry.owner !== owner) continue
+        const key = `${entry.source}\u0000${entry.command || ''}`
+        if (group && group.key !== key) flush()
+        if (!group) group = { key, source: entry.source, ...(entry.command ? { command: entry.command } : {}), messages: [] }
+        for (const message of entry.messages) {
+          if (group.messages.length === 50) { flush(); group = { key, source: entry.source, ...(entry.command ? { command: entry.command } : {}), messages: [] } }
+          group.messages.push(message)
+        }
+      }
+      flush()
+    }
+    // Công cụ đo (17/12/2026): đếm dạng gói trang đọc được (chỉ tên trường an toàn và số lượng, core.shapeOf). Chỉ trả khi phần nền hỏi báo cáo kỹ thuật.
+    const shapes = core.createShapeTable()
+    const openedAt = performance.now()
+    const noteShape = (source, value) => quiet(() => { core.noteShape(shapes, source, value, (performance.now() - openedAt) / 1000) })
+    /** Tên cơ sở dữ liệu IndexedDB của trang và số dòng mỗi kho: chỉ đếm, không đọc dòng nào. Đóng kết nối ngay, nhường khi trang cần nâng phiên bản. */
+    const storageCensus = async () => {
+      if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return []
+      const out = []
+      for (const info of (await indexedDB.databases()).slice(0, 20)) {
+        const stores = await new Promise(resolve => {
+          let request
+          try { request = indexedDB.open(info.name) } catch { return resolve([]) }
+          request.onupgradeneeded = () => { try { request.transaction.abort() } catch {} } // không bao giờ tạo hay nâng cơ sở dữ liệu của trang
+          request.onerror = () => resolve([])
+          request.onblocked = () => resolve([])
+          request.onsuccess = () => {
+            const db = request.result
+            db.onversionchange = () => db.close()
+            try {
+              const names = [...db.objectStoreNames].slice(0, 40)
+              if (!names.length) { db.close(); return resolve([]) }
+              const tx = db.transaction(names, 'readonly')
+              const rows = names.map(name => ({ name, count: 0 }))
+              rows.forEach((row, i) => { const q = tx.objectStore(names[i]).count(); q.onsuccess = () => { row.count = q.result } })
+              tx.oncomplete = () => { db.close(); resolve(rows) }
+              tx.onerror = tx.onabort = () => { db.close(); resolve(rows) }
+            } catch { db.close(); resolve([]) }
+          }
+        })
+        out.push({ name: core.storageName(info.name), stores: stores.map(store => ({ name: core.storageName(store.name), count: store.count })) })
+      }
+      return core.cleanStores(out)
+    }
+    const shapeReport = async id => {
+      let khoTrang = []
+      try { khoTrang = await Promise.race([storageCensus(), new Promise(resolve => setTimeout(() => resolve([]), 3000))]) } catch { khoTrang = [] }
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang })
+    }
 
     // Mã tài khoản nằm ở thông tin đăng nhập, tên nằm ở hồ sơ: hai gói về riêng, không theo thứ tự cố định.
     let loginUid = ''
@@ -103,7 +170,7 @@
       if (found.profile) { profile = { uid: found.profile.uid, name: found.profile.name }; if (noteSelf(found.profile)) selfChanged = true }
       const reduced = core.reduceHidden(hs, { uid: ownUid(), hidden: found.hidden || null })
       hs = reduced.state
-      if (reduced.resetGroups) { groups = []; prepared = null }
+      if (reduced.resetGroups) { groups = []; prepared = null; recent = [] }
       const accountChanged = stringify(account()) !== before
       if (accountChanged) emitAccount()
       if (reduced.emitHidden) emitHidden()
@@ -121,9 +188,16 @@
         const frame = core.readFrame(data instanceof Blob ? await data.arrayBuffer() : data)
         if (!frame) return
         if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); return }
-        if (!core.SOCKET_COMMANDS.has(frame.cmd) || typeof frame.body?.data !== 'string') return
+        if (!core.SOCKET_COMMANDS.has(frame.cmd) || typeof frame.body?.data !== 'string') {
+          // Công cụ đo: lệnh khác chỉ được giải mã để đếm dạng, không phát tin.
+          const source = `ws${frame.cmd}.${frame.subCmd}`
+          if (typeof frame.body?.data !== 'string') return noteShape(source, frame.body)
+          try { noteShape(source, await core.decodeBody(frame.body, keys.get(channel))) } catch { noteShape(source, { loi_giai_ma: 1 }) }
+          return
+        }
         try {
           const payload = await core.decodeBody(frame.body, keys.get(channel))
+          noteShape(`ws${frame.cmd}`, payload)
           const messages = core.eventsFromSocket(frame.cmd, payload, owner)
           const errorCode = core.errorCodeOf(frame.body, payload) // chỉ số nguyên
           emit({ kind: 'packet', command: frame.cmd, ...(errorCode ? { errorCode } : {}) })
@@ -148,7 +222,7 @@
     wrap('WebSocket', (data, socket) => enqueue(data, socket, 'socket'))
     wrap('Worker', (value, worker) => {
       if (core.toBytes(value) || value instanceof Blob) enqueue(value, worker, 'socket')
-      else if (value && typeof value === 'object') { const read = readObject(value); emitMessages(read.messages, 'page', undefined, read.uid) }
+      else if (value && typeof value === 'object') { noteShape('worker', value); const read = readObject(value); emitMessages(read.messages, 'page', undefined, read.uid) }
     })
 
     // ── Lời gọi chủ động: prepare rồi fire ──────────────────────────────────────
@@ -254,13 +328,14 @@
     }
     document.addEventListener('crm-zalo-command', event => quiet(() => {
       let command
-      try { command = JSON.parse(String(event.detail || '')) } catch { return }
+      try { command = nativeParse(String(event.detail || '')) } catch { return } // lệnh của tiện ích không đi qua lớp đọc JSON.parse
       if (!command || typeof command.id !== 'string' || command.id.length > 100) return
       const id = command.id
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'fire': fire(command, id); return
-        case 'replay': announce(); return
+        case 'replay': if (command.messages === true) replayRecent(command.gen, command.uid); else announce(); return
+        case 'shape-report': shapeReport(id).catch(() => {}); return
         case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run
           if (command.dryRun === true) dryRun(id)
           else refuse(id, 'sai-lenh')
@@ -272,7 +347,7 @@
     JSON.parse = new Proxy(JSON.parse, {
       apply(target, self, args) {
         const result = Reflect.apply(target, self, args)
-        if (result && typeof result === 'object') quiet(() => { const read = readObject(result); emitMessages(read.messages, 'page', undefined, read.uid) })
+        if (result && typeof result === 'object') { noteShape('json', result); quiet(() => { const read = readObject(result); emitMessages(read.messages, 'page', undefined, read.uid) }) }
         return result
       },
     })

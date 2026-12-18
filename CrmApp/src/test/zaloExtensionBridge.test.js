@@ -70,14 +70,36 @@ describe('đọc cấu hình tiện ích', () => {
 })
 
 describe('cổng nối CRM với tiện ích', () => {
-  it('không có ID hoặc không chạy trong Chrome thì không thử nối', () => {
-    const a = make({ extensionId: null })
+  it('không có ID thì không thử nối, báo chưa cấu hình', () => {
+    const a = make({ extensionId: null, chromeBrowser: true })
     a.bridge.start()
     expect(a.runtime.connect).not.toHaveBeenCalled()
     expect(a.statuses).toEqual(['unavailable'])
-    const b = make({ runtime: undefined })
-    b.bridge.start()
-    expect(b.statuses).toEqual(['unavailable'])
+    expect(a.t.queue).toHaveLength(0)
+  })
+
+  it('Chrome chưa có runtime.connect (chưa cài tiện ích) thì báo chưa cài, không nối, không hẹn giờ', () => {
+    for (const runtime of [undefined, {}]) {
+      const b = make({ runtime, chromeBrowser: true })
+      b.bridge.start()
+      expect(b.runtime.connect).not.toHaveBeenCalled()
+      expect(b.statuses).toEqual(['not-installed'])
+      expect(b.t.queue).toHaveLength(0)
+    }
+  })
+
+  it('trình duyệt không phải họ Chromium thì báo không hỗ trợ, không nối, không hẹn giờ', () => {
+    const c = make({ runtime: undefined, chromeBrowser: false })
+    c.bridge.start()
+    expect(c.runtime.connect).not.toHaveBeenCalled()
+    expect(c.statuses).toEqual(['unsupported'])
+    expect(c.t.queue).toHaveLength(0)
+  })
+
+  it('không truyền chromeBrowser mà thiếu runtime thì như cũ: chưa cấu hình', () => {
+    const d = make({ runtime: undefined })
+    d.bridge.start()
+    expect(d.statuses).toEqual(['unavailable'])
   })
 
   it('nối bằng tên cổng có phiên bản, chào kèm canPair; chưa từng ready mà đứt thì báo chưa cài', () => {

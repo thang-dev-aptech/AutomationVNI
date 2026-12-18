@@ -227,3 +227,153 @@ test('hook: hồ sơ chính chủ chỉ phát trạng thái số và ảnh, đú
   // Không sự kiện nào mang chữ số của số điện thoại (dữ liệu giả).
   assert.doesNotMatch(JSON.stringify(page.events), /912|345|678|987|654|321/)
 })
+
+// ── Đồng bộ ban đầu (17/12/2026) ──
+test('hook: báo cáo dạng gói chỉ có tên trường và số lượng, không mã chat, PIN hay khoá; không có IndexedDB thì khoTrang rỗng', async () => {
+  const page = makePage()
+  page.login('me'); page.hide(['5550001234567'])
+  vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { groupMsgs: [{ msgId: '7316203948576204123', uidFrom: '555', idTo: '1234567890123', ts: '1', content: 'bí mật', dName: 'An' }] } }))})`, page.sandbox)
+  const report = await page.run({ kind: 'shape-report' })
+  assert.equal(report.ok, true)
+  const dang = report.hinhGoi.map(row => `${row.nguon}|${row.dang}`)
+  assert.ok(dang.includes('json|{data{pin,threads[{thread_id}]}}'), dang.join('\n'))
+  assert.ok(dang.some(d => d.startsWith('json|{data{groupMsgs[{content,dName,idTo,msgId,?,uidFrom}]}}')), dang.join('\n'))
+  assert.ok(report.hinhGoi.every(row => Number.isSafeInteger(row.n) && Number.isSafeInteger(row.t) && Number.isSafeInteger(row.max)))
+  assert.deepEqual(report.khoTrang, [])
+  const text = JSON.stringify(report)
+  for (const secret of [KEY, '5550001234567', '1234567890123', '7316203948576204123', 'bí mật', '"p"']) assert.ok(!text.includes(secret), `lộ ${secret}`)
+  // Lệnh của phần nền không đi qua lớp đọc JSON.parse: không thành một dạng gói.
+  assert.ok(!dang.some(d => d.includes('kind')), 'lệnh của tiện ích bị đếm như gói của trang')
+})
+
+test('hook: giữ tin gần nhất trong trang, chỉ phát lại khi lệnh replay có messages:true đúng gen/uid, không phát lại tin của tài khoản trước', async () => {
+  const page = makePage()
+  page.login('me')
+  const parse = value => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, page.sandbox)
+  parse({ data: { groupMsgs: [rec(11, 1_800_000_000_000), rec(12, 1_800_000_000_000)] } })
+  const messageEvents = () => page.events.filter(e => e.kind === 'messages')
+  assert.equal(messageEvents().length, 1)
+  await page.run({ kind: 'replay' }).catch(() => {})
+  assert.equal(messageEvents().length, 1, 'replay thường không phát lại tin')
+  page.command({ kind: 'replay', messages: true, gen: 5, uid: 'me' })
+  await pause(20)
+  const replayed = messageEvents().slice(1)
+  assert.equal(replayed.length, 1)
+  assert.deepEqual(replayed[0].messages.map(m => m.messageId), ['11', '12'])
+  assert.equal(replayed[0].ownerUid, 'me')
+  assert.equal(replayed[0].replayed, true)
+  assert.equal(replayed[0].replayGen, 5, 'sự kiện phát lại mang thế hệ')
+  // Cùng thế hệ lần nữa, thế hệ cũ hơn, thế hệ sai kiểu, UID khác: không phát.
+  for (const body of [{ gen: 5, uid: 'me' }, { gen: 4, uid: 'me' }, { gen: '9', uid: 'me' }, { uid: 'me' }, { gen: 9, uid: 'other' }, { gen: 9 }]) page.command({ kind: 'replay', messages: true, ...body })
+  await pause(20)
+  assert.equal(messageEvents().length, 2, 'lệnh trùng/cũ/sai UID không được phát lại')
+  page.command({ kind: 'replay', messages: true, gen: 6, uid: 'me' })
+  await pause(20)
+  assert.equal(messageEvents().length, 3, 'thế hệ mới hơn thì phát')
+  assert.equal(messageEvents()[2].replayGen, 6)
+  // Sang tài khoản khác trên cùng trang: tin của "me" không bao giờ phát lại.
+  page.login('other')
+  page.command({ kind: 'replay', messages: true, gen: 7, uid: 'other' })
+  await pause(20)
+  assert.equal(messageEvents().length, 3, 'phát lại tin của tài khoản trước')
+})
+
+test('hook: lệnh replay messages:true không gọi announce — không sinh account/hidden/hook-ready mới', async () => {
+  const page = makePage()
+  page.login('me')
+  page.hide(['X'])
+  const parse = value => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, page.sandbox)
+  parse({ data: { groupMsgs: [rec(1, 1_800_000_000_000)] } })
+  const count = kind => page.events.filter(e => e.kind === kind).length
+  const before = { account: count('account'), hidden: count('hidden'), ready: count('hook-ready'), profile: count('profile'), groups: count('groups') }
+  for (let i = 0; i < 3; i++) page.command({ kind: 'replay', messages: true, gen: 3, uid: 'me' })
+  await pause(20)
+  assert.equal(page.events.filter(e => e.kind === 'messages' && e.replayed).length, 1, 'đúng 1 lượt phát tin')
+  assert.deepEqual({ account: count('account'), hidden: count('hidden'), ready: count('hook-ready'), profile: count('profile'), groups: count('groups') }, before)
+  page.command({ kind: 'replay' }) // không messages: announce như cũ
+  await pause(20)
+  assert.equal(count('account'), before.account + 1)
+  assert.equal(count('hook-ready'), before.ready + 1)
+})
+
+test('hook: replay giữ đúng thứ tự nhận — 301 lô một tin phát lại đủ 301 tin theo thứ tự (xen kẽ hai nguồn: test Chromium)', async () => {
+  const page = makePage()
+  page.login('me')
+  const parse = value => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, page.sandbox)
+  for (let i = 1; i <= 301; i++) parse({ data: { groupMsgs: [rec(i, 1_800_000_000_000)] } })
+  const kept = page.events.filter(e => e.kind === 'messages').flatMap(e => e.messages.map(m => m.messageId))
+  const start = page.events.filter(e => e.kind === 'messages').length
+  page.command({ kind: 'replay', messages: true, gen: 1, uid: 'me' })
+  await pause(20)
+  const replay = page.events.filter(e => e.kind === 'messages').slice(start)
+  assert.deepEqual(replay.flatMap(e => e.messages.map(m => m.messageId)), kept, 'cùng thứ tự đã nhận, không đảo theo nhóm')
+  assert.ok(replay.every(e => e.ownerUid === 'me' && e.replayed === true && e.replayGen === 1 && e.messages.length <= 50))
+  assert.ok(kept.includes('301'))
+})
+
+test('hook: bộ giữ 1000 tin văn bản toàn dấu " — bỏ tin cũ nhất tới khi tổng JSON ≤ 2.000.000, phát lại đúng tập còn giữ theo thứ tự', async () => {
+  const page = makePage()
+  page.login('me')
+  const parse = value => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, page.sandbox)
+  for (let i = 1; i <= 1000; i++) parse({ data: { groupMsgs: [{ ...rec(i, 1_800_000_000_000), content: '"'.repeat(1690) }] } })
+  const start = page.events.filter(e => e.kind === 'messages').length
+  page.command({ kind: 'replay', messages: true, gen: 1, uid: 'me' })
+  await pause(50)
+  const replay = page.events.filter(e => e.kind === 'messages').slice(start)
+  const messages = replay.flatMap(e => e.messages)
+  assert.ok(messages.length > 300 && messages.length < 1000, `giữ ${messages.length} tin`)
+  assert.ok(messages.reduce((sum, m) => sum + JSON.stringify(m).length, 0) <= 2_000_000)
+  assert.deepEqual(messages.map(m => m.messageId), Array.from({ length: messages.length }, (_, i) => String(1000 - messages.length + 1 + i)))
+})
+
+// ── Cầu nối (bridge.js) trong vm với chrome giả ──
+const makeBridge = () => {
+  const doc = new EventTarget()
+  doc.dispatchEvent = doc.dispatchEvent.bind(doc)
+  const toHook = [] // lệnh cầu nối chuyển cho hook
+  doc.addEventListener('crm-zalo-command', e => toHook.push(JSON.parse(e.detail)))
+  const listeners = []
+  const sandbox = {
+    document: doc, CustomEvent, Event, crypto: globalThis.crypto, performance: { timeOrigin: 5 }, setTimeout, clearTimeout, JSON, Promise, Date, Number, Array, Math,
+    chrome: { runtime: { id: 'x', sendMessage: async () => ({ ok: true }), onMessage: { addListener: fn => listeners.push(fn) } } },
+  }
+  sandbox.globalThis = sandbox
+  vm.createContext(sandbox)
+  vm.runInContext(read('bridge.js'), sandbox)
+  const plain = value => JSON.parse(JSON.stringify(value)) // bỏ khác biệt realm của vm
+  const ask = message => new Promise(resolve => listeners[0](message, {}, value => resolve(plain(value))))
+  const probe = () => ask({ type: 'probe' })
+  const ready = () => doc.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: JSON.stringify({ kind: 'hook-ready' }) }))
+  return { doc, toHook, ask, probe, ready, listeners }
+}
+
+test('bridge: lệnh replay messages:true chỉ chuyển cho hook khi đúng docId; chuyển gen số nguyên và uid ≤ 64; replay không messages không cần docId', async () => {
+  const b = makeBridge()
+  const { docId } = await b.probe()
+  assert.deepEqual(await b.ask({ type: 'replay', messages: true, gen: 1, uid: 'u', docId }), { ok: false, reason: 'chua-co-hook' })
+  b.ready()
+  assert.deepEqual(await b.ask({ type: 'replay', messages: true, gen: 1, uid: 'u', docId: 'doc-cu' }), { ok: false, reason: 'sai-tai-lieu' })
+  assert.deepEqual(await b.ask({ type: 'replay', messages: true, gen: 1, uid: 'u' }), { ok: false, reason: 'sai-tai-lieu' }, 'thiếu docId cũng từ chối')
+  assert.equal(b.toHook.length, 0, 'tài liệu sai: hook không nhận gì')
+  assert.deepEqual(await b.ask({ type: 'replay', messages: true, gen: 7, uid: 'u', docId }), { ok: true, docId })
+  assert.equal(b.toHook.length, 1)
+  assert.deepEqual({ kind: b.toHook[0].kind, messages: b.toHook[0].messages, gen: b.toHook[0].gen, uid: b.toHook[0].uid }, { kind: 'replay', messages: true, gen: 7, uid: 'u' })
+  await b.ask({ type: 'replay', messages: true, gen: 1.5, uid: 'x'.repeat(65), docId })
+  assert.ok(!('gen' in b.toHook[1]) && !('uid' in b.toHook[1]), 'gen không nguyên và uid dài bị bỏ')
+  // lệnh không có messages: không mang docId, chỉ để hook announce
+  assert.deepEqual(await b.ask({ type: 'replay' }), { ok: true, docId })
+  assert.equal(b.toHook[2].messages, false)
+  assert.ok(!('gen' in b.toHook[2]))
+})
+
+test('bridge: báo cáo dạng gói quá 150 dòng thì phần bị cắt cộng vào khac', async () => {
+  const b = makeBridge()
+  b.ready()
+  const pending = b.ask({ type: 'shape-report' })
+  const id = b.toHook.find(c => c.kind === 'shape-report').id
+  const rows = Array.from({ length: 200 }, () => ({ nguon: 'json', dang: '{data}', n: 1, t: 0, max: 0 }))
+  b.doc.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: JSON.stringify({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', hinhGoi: rows, khac: 2, khoTrang: [] }) }))
+  const out = await pending
+  assert.equal(out.hinhGoi.length, 150)
+  assert.equal(out.khac, 52)
+})

@@ -17,7 +17,7 @@ const eventText = (event) => {
   return FAILED_TEXT[event.reason] || FAILED_TEXT['crm-error']
 }
 
-const VARIANT = { connected: 'success', 'not-installed': 'warning', checking: 'default', unavailable: 'default' }
+const VARIANT = { connected: 'success', 'not-installed': 'warning', checking: 'default', unavailable: 'default', unsupported: 'default' }
 
 /** Dòng "Tiện ích trên trình duyệt này: …"; chưa cài thì có nút Cài tiện ích dẫn tới trang Chrome Web Store. */
 export default function ZaloExtensionStatus() {

@@ -48,13 +48,14 @@ const failureReason = (error) => {
  * @param {object} deps
  * @param {string|null} deps.extensionId
  * @param {object|undefined} deps.runtime        window.chrome?.runtime
+ * @param {boolean} [deps.chromeBrowser]       có window.chrome (họ Chromium); chỉ dùng khi runtime không có connect
  * @param {() => boolean} deps.getCanPair         gợi ý cho popup và chặn sớm; quyết định thật ở backend
  * @param {(challenge: string) => Promise<{pairToken: string}>} deps.requestPairToken
- * @param {(status: 'unavailable'|'checking'|'not-installed'|'connected') => void} [deps.onStatus]
+ * @param {(status: 'unavailable'|'unsupported'|'checking'|'not-installed'|'connected') => void} [deps.onStatus]
  * @param {(event: {type: 'pairing'|'paired'|'failed', zaloName: string, reason?: string}) => void} [deps.onEvent]
  */
 export function createExtensionBridge({
-  extensionId, runtime, getCanPair, requestPairToken, onStatus = () => {}, onEvent = () => {},
+  extensionId, runtime, chromeBrowser, getCanPair, requestPairToken, onStatus = () => {}, onEvent = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, doc = typeof document === 'undefined' ? null : document,
   logError = (code) => console.warn('[zalo-extension] lỗi xin token ghép:', code),
 }) {
@@ -169,8 +170,14 @@ export function createExtensionBridge({
   return {
     start() {
       if (!stopped) return
-      if (!extensionId || typeof runtime?.connect !== 'function') {
+      if (!extensionId) {
         setStatus('unavailable')
+        return
+      }
+      if (typeof runtime?.connect !== 'function') {
+        // Chrome chưa có tiện ích nào cho phép trang này thì không có runtime.connect: coi là chưa cài.
+        // Trình duyệt không phải họ Chromium thì không dùng được tiện ích. Không truyền chromeBrowser: như cũ.
+        setStatus(chromeBrowser === true ? 'not-installed' : chromeBrowser === false ? 'unsupported' : 'unavailable')
         return
       }
       stopped = false

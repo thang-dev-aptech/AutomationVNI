@@ -21,6 +21,7 @@ export function useZaloExtensionBridge(userId) {
         const bridge = createExtensionBridge({
           extensionId: readExtensionId(),
           runtime: window.chrome?.runtime,
+          chromeBrowser: Boolean(window.chrome),
           getCanPair: () => canPairRef.current,
           requestPairToken: (challenge) => zaloPersonalApi.createPairToken(challenge),
           onStatus: setStatus,

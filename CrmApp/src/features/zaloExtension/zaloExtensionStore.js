@@ -21,6 +21,7 @@ export const useZaloExtensionStore = create((set) => ({
 
 export const EXTENSION_STATUS_TEXT = {
   unavailable: 'Chưa cấu hình tiện ích cho CRM này',
+  unsupported: 'Trình duyệt này không dùng được tiện ích. Hãy mở CRM bằng Chrome.',
   checking: 'Đang kiểm tra…',
   'not-installed': 'Chưa cài',
   connected: 'Đã cài và đang nối với trang này',

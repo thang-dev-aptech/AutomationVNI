@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { spawn } from 'node:child_process'
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, webcrypto } from 'node:crypto'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -22,7 +23,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 const createCrm = () => {
   const crm = {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
-    down: false, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
+    down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0, pairTokens: createPairTokens(), extId: '',
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
@@ -55,7 +56,7 @@ const createCrm = () => {
       if (!info || dev.revoked) return send(res, 401, null, 'UNAUTHORIZED')
       const ch = channelOf(info.uid)
       if (path === 'heartbeat') return send(res, 200, { active: true })
-      if (path === 'chats' && req.method === 'GET') return send(res, 200, ch.chats)
+      if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
       if (path === 'profile' && req.method === 'PUT') {
         crm.profiles.push({ uid: info.uid, body, raw, at: Date.now() })
         if (crm.profileStatus !== 200) return send(res, crm.profileStatus, null, `TEST_${crm.profileStatus}`)
@@ -134,6 +135,8 @@ const pageHtml = port => `<!doctype html><meta charset="utf-8"><title>Zalo giả
   window.boot()
   window.pushProfile = (uid, name, extra = {}) => { JSON.parse(JSON.stringify({ error_code: 0, data: { uid, zpw_enk: '${KEY_TEXT}' } })); JSON.parse(JSON.stringify({ data: { profile: { userId: uid, displayName: name, ...extra } } })) }
   window.pushGroupMsgs = (list) => JSON.parse(JSON.stringify({ groupMsgs: list }))
+  // WebSocket giả chỉ mở khi test gọi (nguồn tin thứ hai: socket); máy chủ Zalo giả gửi khoá rồi các gói mã hoá qua zalo.pushSocket.
+  window.openSocket = () => new Promise(resolve => { const ws = new WebSocket('ws://127.0.0.1:${port}/ws'); window.__ws = ws; ws.binaryType = 'arraybuffer'; ws.onopen = () => resolve(1) })
   window.pushHidden = (ids) => JSON.parse(JSON.stringify({ data: { pin: 'x', threads: ids.map(thread_id => ({ is_group: 1, thread_id })) } }))
 </script>`
 
@@ -145,6 +148,7 @@ const createZalo = () => {
     requests: [], names: {}, // names: id -> tên thật của getmg-v2
     cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
+    holdHidden: null, sockets: new Set(), // holdHidden: một promise để trả danh sách chat ẩn chậm
   }
   const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
   zalo.server = http.createServer(async (req, res) => {
@@ -154,7 +158,7 @@ const createZalo = () => {
     if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin] } } } })
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
-    if (url.pathname === '/hidden') return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } })
+    if (url.pathname === '/hidden') { if (zalo.holdHidden) await zalo.holdHidden; return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } }) }
     if (url.pathname === '/api/cm/getrecentv2' || url.pathname === '/api/cm/getoldv2') {
       const params = JSON.parse(open(SECRETS.sessionKey, url.searchParams.get('params')))
       const entry = { kind: 'cloud', path: url.pathname, at: Date.now(), params, search: url.search, nretry: url.searchParams.get('nretry'), cookie: !!req.headers.cookie }
@@ -191,6 +195,23 @@ const createZalo = () => {
     }
     res.writeHead(404); res.end()
   })
+  const wsFrame = bytes => Buffer.concat([Buffer.from(bytes.length < 126 ? [0x82, bytes.length] : [0x82, 126, bytes.length >> 8, bytes.length & 255]), bytes])
+  const packet = (cmd, body, subCmd = 0) => Buffer.concat([Buffer.from([1, cmd & 255, (cmd >> 8) & 255, subCmd]), Buffer.from(JSON.stringify(body))])
+  const sealSocket = async object => {
+    const iv = randomBytes(16), aad = randomBytes(16)
+    const cryptoKey = await webcrypto.subtle.importKey('raw', SECRETS.sessionKey, 'AES-GCM', false, ['encrypt'])
+    const ciphertext = await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, cryptoKey, zlib.deflateSync(JSON.stringify(object)))
+    return { encrypt: 2, data: encodeURIComponent(Buffer.concat([iv, aad, Buffer.from(ciphertext)]).toString('base64')) }
+  }
+  zalo.server.on('upgrade', (req, socket) => {
+    socket.on('error', () => {}); socket.on('data', () => {}) // trang không gửi gì lên; mọi gói trang gửi bị bỏ qua
+    zalo.sockets.add(socket); socket.on('close', () => zalo.sockets.delete(socket))
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    socket.write(wsFrame(packet(1, { key: KEY_TEXT }, 1)))
+  })
+  /** Gửi một gói mã hoá tới mọi socket đang mở (vd. cmd 501 với { data: { msgs: [...] } }). */
+  zalo.pushSocket = async (cmd, value) => { const frame = wsFrame(packet(cmd, await sealSocket(value))); for (const socket of zalo.sockets) if (!socket.destroyed) socket.write(frame) }
   zalo.cloud = () => zalo.requests.filter(r => r.kind === 'cloud')
   zalo.active = () => zalo.requests.filter(r => r.kind === 'cloud' || r.kind === 'names')
   return zalo
@@ -316,6 +337,7 @@ export const createWorld = async (options = {}) => {
     try { w.browser?.kill('SIGKILL') } catch {}
     await delay(500)
     await new Promise(resolve => { crm.server.closeAllConnections?.(); crm.server.close(resolve) })
+    for (const socket of zalo.sockets) socket.destroy() // ổ cắm WebSocket đã tách khỏi máy chủ http nên closeAllConnections không đóng được
     await new Promise(resolve => { zalo.server.closeAllConnections?.(); zalo.server.close(resolve) })
     rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   }
