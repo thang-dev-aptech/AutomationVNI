@@ -1661,7 +1661,7 @@ test('Chromium 1.6.0: danh sách hội thoại — sau ghép CRM nhận chat th�
     assert.equal(crm.messages.length, 0, 'không POST tin')
     assert.deepEqual(zalo.active(), [], 'không gọi Zalo')
     assert.equal(await w.store('queue'), null)
-    const list = (await w.report()).dsHoiThoai
+    const list = (await w.report()).dongBo.dsHoiThoai
     assert.deepEqual([list.khopKho, list.soDoc, list.soHopLe, list.soAn, list.soMoi, list.soBoHong], [true, 5, 4, 2, 2, 1], JSON.stringify(list))
     for (const value of Object.values(list)) assert.ok(value === null || typeof value === 'boolean' || Number.isSafeInteger(value))
     assert.ok(!JSON.stringify(await w.report()).includes('my-work-uid'))
@@ -1682,14 +1682,14 @@ for (const [have, expectAdded] of [[490, 10], [500, 0]]) {
       await w.launch(); await loggedIn(w)
       await seedList(w, 'my-work-uid', Array.from({ length: 20 }, (_, i) => conv(`6${String(i).padStart(3, '0')}`)))
       await w.pair()
-      await w.waitFor(async () => (await w.report()).dsHoiThoai.soHopLe === 20, 'báo cáo chưa có lần đọc', 20000)
+      await w.waitFor(async () => (await w.report()).dongBo.dsHoiThoai.soHopLe === 20, 'báo cáo chưa có lần đọc', 20000)
       await sleep(2500)
       const chats = crm.channel('my-work-uid').chats
       assert.ok(chats.length <= 500)
       assert.deepEqual(chats.slice(0, have).map(c => [c.threadId, c.name]), old.map(c => [c.threadId, c.name]), 'chat cũ nguyên vẹn')
       assert.equal(chats.length, have + expectAdded)
       assert.equal(new Set(chats.map(c => `${c.isGroup}:${c.threadId}`)).size, chats.length)
-      assert.equal((await w.report()).dsHoiThoai.soMoi, expectAdded)
+      assert.equal((await w.report()).dongBo.dsHoiThoai.soMoi, expectAdded)
       if (!expectAdded) assert.equal(putBodies(crm).length, 0, 'đã đủ 500: không PUT')
     } finally { await w.close() }
   })
@@ -1711,7 +1711,7 @@ test('Chromium 1.6.0: danh sách hội thoại — hai tab: không nhập; một
     assert.equal((await w.run(w.sw, `pair({ origin: ${JSON.stringify(`http://127.0.0.1:${crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} })`)).ok, true)
     await sleep(6000)
     assert.equal(crm.channel('my-work-uid').chats.length, 0, 'hai tab: không nhập')
-    assert.ok((await w.report()).dsHoiThoai.boQuaNhieuTab >= 1)
+    assert.ok((await w.report()).dongBo.dsHoiThoai.boQuaNhieuTab >= 1)
     await w.closeTab(second)
     await sleep(500)
     // Ghép lại với đúng một tab: nhập.
@@ -1755,7 +1755,7 @@ test('Chromium 1.6.0: danh sách hội thoại — hai tab thì hoãn cả lư�
     await sleep(5000)
     assert.equal(putBodies(crm).length, before, 'hai tab: không PUT nào')
     assert.ok(crm.channel('my-work-uid').chats.some(c => c.threadId === '8001'))
-    assert.ok((await w.report()).dsHoiThoai.hoanPutNhieuTab >= 1)
+    assert.ok((await w.report()).dongBo.dsHoiThoai.hoanPutNhieuTab >= 1)
     await w.closeTab(second)
     await w.waitFor(() => crm.channel('my-work-uid').chats.some(c => c.threadId === 'peer-9'), 'chưa gửi sau khi đóng tab', 60000)
     const last = putBodies(crm).at(-1).body.chats
