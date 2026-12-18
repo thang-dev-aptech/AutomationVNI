@@ -272,13 +272,15 @@
    */
   const fillChats = (selected, rows, max, names, unnamed = UNNAMED_PREFIX_DEFAULT) => {
     const chats = [...selected]
-    const have = new Set(chats.map(chatKey))
+    // Nhóm có thể đã nằm trong danh sách với mã có hoặc không có "g": coi hai dạng là một.
+    const forms = chat => { const id = chat.isGroup ? canonicalGroupId(String(chat.threadId)) : ''; return id ? [chatKey({ isGroup: true, threadId: id }), chatKey({ isGroup: true, threadId: `g${id}` })] : [chatKey(chat)] }
+    const have = new Set(chats.flatMap(forms))
     const added = []
     for (const row of rows) {
       if (chats.length >= max) break
       const key = chatKey(row)
-      if (have.has(key)) continue
-      have.add(key)
+      if (forms(row).some(form => have.has(form))) continue
+      forms(row).forEach(form => have.add(form))
       const known = names?.get?.(key)
       const chat = { threadId: row.threadId, isGroup: !!row.isGroup, name: known && known !== row.threadId && !String(known).startsWith(unnamed) ? known : row.threadId, lastAt: 0 }
       chats.push(chat)

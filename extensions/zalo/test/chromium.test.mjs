@@ -1636,3 +1636,170 @@ test('Chromium: đồng bộ ban đầu — tab thứ hai đổi tài khoản A�
     await w.waitFor(async () => (await w.run(w.sw, 'globalThis.__sends')).includes(idB), 'sau khi danh sách ẩn về không gửi lệnh cho tab B', 15000)
   } finally { await w.close() }
 })
+
+// ── 1.6.0: danh sách hội thoại có sẵn trong IndexedDB của trang ──
+const conv = (userId, isGroup = false, extra = {}) => ({ userId, isGroup, label: null, pinned: 0, displayName: 'TEN-BI-MAT', avatar: 'AVATAR-BI-MAT', ...extra })
+const seedList = (w, uid, records) => w.run(w.zaloTab, `window.seedConversations(${JSON.stringify(uid)}, ${JSON.stringify(records)})`)
+const putBodies = crm => crm.log.filter(r => r.method === 'PUT' && r.path === 'chats')
+
+test('Chromium 1.6.0: danh sách hội thoại — sau ghép CRM nhận chat thường và nhóm thường, không có chat ẩn/nhóm ẩn/DB tài khoản khác; không POST tin, không gọi Zalo; báo cáo chỉ số nguyên', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.hiddenIds = ['1003', '5002', 'g7002']
+    await w.launch(); await loggedIn(w)
+    await seedList(w, 'my-work-uid', [conv('5001'), conv('5002'), conv('g7001', true, { memberIds: ['1'] }), conv('g7002', true), conv('khong-hop-le')])
+    await seedList(w, 'other-uid', [conv('9001')])
+    await w.pair()
+    const pairedAt = Date.now()
+    await w.waitFor(() => ['5001', '7001'].every(id => crm.channel('my-work-uid').chats.some(c => c.threadId === id)), () => `CRM chưa nhận danh sách: ${JSON.stringify(crm.channel('my-work-uid').chats)}`, 20000)
+    assert.ok(Date.now() - pairedAt < 15000)
+    assert.deepEqual(crm.channel('my-work-uid').chats.map(c => [c.threadId, c.isGroup, c.name]).sort(), [['5001', false, '5001'], ['7001', true, '7001']])
+    await sleep(2500)
+    const everything = JSON.stringify(crm.log.map(r => r.body ?? ''))
+    for (const secret of ['5002', '7002', '9001', 'TEN-BI-MAT', 'AVATAR-BI-MAT', 'TIN-NHAN-BI-MAT', 'khong-hop-le']) assert.ok(!everything.includes(secret), `lọt ${secret}`)
+    assert.equal(crm.messages.length, 0, 'không POST tin')
+    assert.deepEqual(zalo.active(), [], 'không gọi Zalo')
+    assert.equal(await w.store('queue'), null)
+    const list = (await w.report()).dsHoiThoai
+    assert.deepEqual([list.khopKho, list.soDoc, list.soHopLe, list.soAn, list.soMoi, list.soBoHong], [true, 5, 4, 2, 2, 1], JSON.stringify(list))
+    for (const value of Object.values(list)) assert.ok(value === null || typeof value === 'boolean' || Number.isSafeInteger(value))
+    assert.ok(!JSON.stringify(await w.report()).includes('my-work-uid'))
+    // Ghi nhớ cục bộ: hai chat chỉ-từ-danh-sách, chưa có bằng chứng tin.
+    assert.deepEqual((await w.store('listOnly'))['my-work-uid'].sort(), ['direct:5001', 'group:7001'])
+    assert.equal(await w.store('msgSeen'), null)
+  } finally { await w.close() }
+})
+
+for (const [have, expectAdded] of [[490, 10], [500, 0]]) {
+  test(`Chromium 1.6.0: danh sách hội thoại — CRM đã có ${have} chat thì thêm đúng ${expectAdded}, chat cũ giữ nguyên thứ tự và tên`, { timeout: 180000 }, async () => {
+    const w = await createWorld()
+    try {
+      const { zalo, crm } = w
+      zalo.hiddenIds = []
+      const old = Array.from({ length: have }, (_, i) => ({ threadId: `r${i}`, isGroup: false, name: `Tên thật ${i}` }))
+      crm.channel('my-work-uid').chats = old
+      await w.launch(); await loggedIn(w)
+      await seedList(w, 'my-work-uid', Array.from({ length: 20 }, (_, i) => conv(`6${String(i).padStart(3, '0')}`)))
+      await w.pair()
+      await w.waitFor(async () => (await w.report()).dsHoiThoai.soHopLe === 20, 'báo cáo chưa có lần đọc', 20000)
+      await sleep(2500)
+      const chats = crm.channel('my-work-uid').chats
+      assert.ok(chats.length <= 500)
+      assert.deepEqual(chats.slice(0, have).map(c => [c.threadId, c.name]), old.map(c => [c.threadId, c.name]), 'chat cũ nguyên vẹn')
+      assert.equal(chats.length, have + expectAdded)
+      assert.equal(new Set(chats.map(c => `${c.isGroup}:${c.threadId}`)).size, chats.length)
+      assert.equal((await w.report()).dsHoiThoai.soMoi, expectAdded)
+      if (!expectAdded) assert.equal(putBodies(crm).length, 0, 'đã đủ 500: không PUT')
+    } finally { await w.close() }
+  })
+}
+
+test('Chromium 1.6.0: danh sách hội thoại — hai tab: không nhập; một tab: nhập; nhóm chỉ-từ-danh-sách không gọi Zalo cho tới khi có tin thật; ghép lại trên hồ sơ mới cũng vậy', { timeout: 300000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.hiddenIds = []; zalo.groupNames = {}
+    zalo.groups['8001'] = makeGroupHistory('8001', 3)
+    await w.launch(); await loggedIn(w)
+    await seedList(w, 'my-work-uid', [conv('g8001', true)])
+    // Hai tab Zalo khi ghép: không nhập (thử qua lệnh đọc trực tiếp ở phần nền).
+    const second = await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, 'ensureTabs().then(() => tabs.size)')) === 2, 'chưa thấy tab thứ hai')
+    const verifier = randomBytes(32).toString('base64url')
+    const pairToken = crm.pairTokens.issue(createHash('sha256').update(verifier).digest('base64url'))
+    assert.equal((await w.run(w.sw, `pair({ origin: ${JSON.stringify(`http://127.0.0.1:${crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} })`)).ok, true)
+    await sleep(6000)
+    assert.equal(crm.channel('my-work-uid').chats.length, 0, 'hai tab: không nhập')
+    assert.ok((await w.report()).dsHoiThoai.boQuaNhieuTab >= 1)
+    await w.closeTab(second)
+    await sleep(500)
+    // Ghép lại với đúng một tab: nhập.
+    await w.sendMessage({ type: 'disconnect' })
+    await w.pair()
+    await w.waitFor(() => crm.channel('my-work-uid').chats.some(c => c.threadId === '8001'), 'chưa nhập nhóm 8001', 20000)
+    // Chu kỳ lấy lịch sử và hỏi tên đủ điều kiện: 0 lời gọi Zalo cho nhóm 8001 (chưa có tin thật).
+    await w.startHistory()
+    await w.alarmTicks(6)
+    assert.deepEqual(zalo.active(), [], 'nhóm chỉ-từ-danh-sách bị gọi Zalo')
+    // Ngắt rồi ghép lại: GET restore trả nhóm 8001 nhưng vẫn chưa có tin thật.
+    await w.sendMessage({ type: 'disconnect' })
+    await w.pair()
+    await w.waitFor(async () => (await w.store('selectedChats') || []).some(c => c.threadId === '8001'), 'chưa khôi phục 8001', 20000)
+    await w.startHistory()
+    await w.alarmTicks(6)
+    assert.deepEqual(zalo.active(), [], 'sau ghép lại vẫn không gọi Zalo')
+    // Tin thật trong nhóm: khoá listOnly bị xoá, nhóm đủ điều kiện như cũ.
+    await w.touchGroups(['8001'])
+    await w.waitFor(async () => !((await w.store('listOnly')) || {})['my-work-uid']?.includes('group:8001') && ((await w.store('msgSeen')) || {})['my-work-uid']?.includes('group:8001'), 'chưa ghi bằng chứng tin', 15000)
+    await w.startHistory()
+    await w.waitFor(async () => { await w.run(w.sw, 'runActive().then(()=>1)'); return zalo.active().length > 0 }, 'nhóm có tin thật vẫn không được gọi', 120000)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.6.0: danh sách hội thoại — hai tab thì hoãn cả lượt PUT chats (không gửi thân thiếu), đóng tab thứ hai rồi mới gửi đủ', { timeout: 240000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.hiddenIds = []
+    await w.launch(); await loggedIn(w)
+    await seedList(w, 'my-work-uid', [conv('g8001', true)])
+    await w.pair()
+    await w.waitFor(() => crm.channel('my-work-uid').chats.some(c => c.threadId === '8001'), 'chưa nhập nhóm 8001', 20000)
+    const before = putBodies(crm).length
+    const second = await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, 'ensureTabs().then(() => tabs.size)')) === 2, 'chưa thấy tab thứ hai')
+    await sleep(1500)
+    // Tin thật ở chat khác: danh sách đổi nhưng chưa được gửi.
+    await w.run(w.zaloTab, `JSON.parse(${JSON.stringify(JSON.stringify({ data: { msgs: [{ msgId: '99000001', uidFrom: 'peer-9', idTo: '0', dName: 'Khách Chín', ts: String(Date.now()), msgType: 'webchat', content: 'x' }] } }))}); 1`)
+    await sleep(5000)
+    assert.equal(putBodies(crm).length, before, 'hai tab: không PUT nào')
+    assert.ok(crm.channel('my-work-uid').chats.some(c => c.threadId === '8001'))
+    assert.ok((await w.report()).dsHoiThoai.hoanPutNhieuTab >= 1)
+    await w.closeTab(second)
+    await w.waitFor(() => crm.channel('my-work-uid').chats.some(c => c.threadId === 'peer-9'), 'chưa gửi sau khi đóng tab', 60000)
+    const last = putBodies(crm).at(-1).body.chats
+    assert.deepEqual(last.map(c => c.threadId).sort(), ['8001', 'peer-9'])
+    assert.ok(last.every(c => Object.keys(c).sort().join() === 'isGroup,name,threadId'), 'thân PUT đúng định dạng cũ')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.6.0: nhóm ẩn dạng "g…" không bao giờ lên CRM — PUT, khôi phục lựa chọn và dọn cục bộ đều dùng cùng quy tắc', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.hiddenIds = []
+    await w.launch(); await loggedIn(w); await w.pair()
+    const uid = 'my-work-uid'
+    await w.waitFor(async () => (await w.state()).connected, 'chưa kết nối')
+    // (a) nhóm 123 đã thêm khi chưa ẩn; danh sách ẩn mới có g123 trước PUT → không body PUT nào chứa 123.
+    await w.setStore({ selectedChats: [{ threadId: '123', isGroup: true, name: '123', lastAt: 0 }, { threadId: 'ok-1', isGroup: false, name: 'Mai', lastAt: 5 }], selectionPending: true })
+    await w.run(w.sw, `chrome.storage.session.set({ hiddenIds: { ${JSON.stringify(uid)}: ['g123'] } }).then(() => 1)`)
+    await w.run(w.sw, 'pushSelection().then(() => 1)')
+    assert.ok(putBodies(crm).length >= 1)
+    assert.ok(putBodies(crm).every(r => !JSON.stringify(r.body).includes('123')), 'body PUT chứa nhóm ẩn')
+    // (b) pairRestore trả 123 khi danh sách ẩn có g123: không vào selectedChats.
+    await w.run(w.sw, `load().then(s => applyChatsRestore(s, [{ threadId: '123', isGroup: true, name: '123' }, { threadId: 'ok-2', isGroup: false, name: 'Lan' }], new Set(['g123']))).then(() => 1)`)
+    assert.deepEqual((await w.store('selectedChats')).map(c => c.threadId), ['ok-2'])
+    // (c) dọn cục bộ theo danh sách ẩn mới.
+    await w.setStore({ selectedChats: [{ threadId: '123', isGroup: true, name: '123' }, { threadId: 'ok-3', isGroup: false, name: 'Hoa' }], serverChats: ['group:123', 'direct:ok-3'] })
+    await w.run(w.sw, 'sweepHidden().then(() => 1)')
+    assert.deepEqual((await w.store('selectedChats')).map(c => c.threadId), ['ok-3'])
+    assert.deepEqual(await w.store('serverChats'), ['direct:ok-3'])
+  } finally { await w.close() }
+})
+
+test('Chromium 1.6.0: nâng cấp từ 1.5.3 — chỉ chat có lastAt > 0 được coi đã có tin; nhóm chỉ từ GET restore không', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo } = w
+    zalo.hiddenIds = []; zalo.groupNames = {}
+    await w.launch(); await loggedIn(w); await w.pair()
+    await w.setStore({ msgSeenMigrated: null, msgSeen: null, selectedChats: [{ threadId: '123', isGroup: true, name: '123' }, { threadId: '456', isGroup: true, name: '456', lastAt: 1700000000000 }] })
+    await w.run(w.sw, 'chrome.storage.local.remove(["msgSeenMigrated","msgSeen"]).then(() => migrateSeen()).then(() => 1)')
+    assert.deepEqual((await w.store('msgSeen'))['my-work-uid'], ['group:456'])
+    assert.equal(await w.store('msgSeenMigrated'), true)
+    await w.run(w.sw, 'migrateSeen().then(() => 1)') // chỉ một lần
+    assert.deepEqual((await w.store('msgSeen'))['my-work-uid'], ['group:456'])
+  } finally { await w.close() }
+})

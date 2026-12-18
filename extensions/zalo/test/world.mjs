@@ -137,6 +137,13 @@ const pageHtml = port => `<!doctype html><meta charset="utf-8"><title>Zalo giả
   window.pushGroupMsgs = (list) => JSON.parse(JSON.stringify({ groupMsgs: list }))
   // WebSocket giả chỉ mở khi test gọi (nguồn tin thứ hai: socket); máy chủ Zalo giả gửi khoá rồi các gói mã hoá qua zalo.pushSocket.
   window.openSocket = () => new Promise(resolve => { const ws = new WebSocket('ws://127.0.0.1:${port}/ws'); window.__ws = ws; ws.binaryType = 'arraybuffer'; ws.onopen = () => resolve(1) })
+  // Kho hội thoại giả của Zalo Web (IndexedDB zdb_<uid>, kho conversation khoá userId); kho message có nội dung bí mật mà tiện ích không được đọc.
+  window.seedConversations = (uid, records) => new Promise((resolve, reject) => {
+    const q = indexedDB.open('zdb_' + uid)
+    q.onupgradeneeded = () => { const s = q.result.createObjectStore('conversation', { keyPath: 'userId' }); for (const r of records) s.put(r); q.result.createObjectStore('message', { autoIncrement: true }).put({ secret: 'TIN-NHAN-BI-MAT' }) }
+    q.onsuccess = () => { q.result.close(); resolve(1) }
+    q.onerror = () => reject(q.error)
+  })
   window.pushHidden = (ids) => JSON.parse(JSON.stringify({ data: { pin: 'x', threads: ids.map(thread_id => ({ is_group: 1, thread_id })) } }))
 </script>`
 
