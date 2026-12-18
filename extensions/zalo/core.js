@@ -215,7 +215,9 @@
     return found
   }
   const chatKey = chat => `${chat?.isGroup ? 'group' : 'direct'}:${String(chat?.threadId ?? '')}`
-  const filterSelected = (rows, selected, hidden) => rows.filter(row => row?.threadId && !hidden.has(row.threadId) && selected.has(chatKey(row)))
+  /** Chat ẩn: nhóm theo mã chuẩn (có hoặc không có "g"), chat 1-1 theo mã đúng như danh sách ẩn. Mọi chỗ quyết định chat ẩn dùng hàm này. */
+  const isHiddenChat = (hidden, chat) => !!hidden && !!chat && (chat.isGroup ? isHiddenGroup(hidden, String(chat.threadId ?? '')) : hidden.has(chat.threadId))
+  const filterSelected = (rows, selected, hidden) => rows.filter(row => row?.threadId && !isHiddenChat(hidden, row) && selected.has(chatKey(row)))
   /**
    * Lấy mọi chat: thêm chat vừa có tin vào danh sách, xếp theo giờ tin mới nhất (`lastAt`), quá `max` thì bỏ chat có tin cũ nhất.
    * Chưa biết tên thì tạm dùng mã chat: CRM coi tên trùng mã là chưa có tên và điền sau. Tên tạm của nhóm (bắt đầu bằng `unnamed`) không gửi lên.
@@ -238,6 +240,55 @@
     const changed = chats.length !== old.size || chats.some(chat => old.get(chatKey(chat))?.name !== chat.name)
     return { chats, changed }
   }
+  // ── Danh sách hội thoại có sẵn trong trình duyệt (1.6.0) ──
+  const CONVERSATION_MAX = 600
+  /**
+   * Từ bản ghi kho `conversation` của IndexedDB (chỉ hai trường userId, isGroup được đọc): nhóm (isGroup === true, userId dạng g<số> hoặc <số>) → mã đã bỏ "g";
+   * chat 1-1 (isGroup === false, userId chuỗi số 1-30 ký tự). Bỏ trùng, tối đa CONVERSATION_MAX. Không đọc, không trả trường nào khác.
+   * `read` = số bản ghi xét (trước bỏ trùng), `bad` = số bản ghi sai dạng.
+   */
+  const conversationChats = records => {
+    const input = Array.isArray(records) ? records.slice(0, CONVERSATION_MAX) : []
+    const seen = new Set()
+    const chats = []
+    let bad = 0
+    for (const record of input) {
+      const userId = record?.userId
+      const isGroup = record?.isGroup
+      let chat = null
+      if (isGroup === true) { const id = canonicalGroupId(userId); if (id) chat = { threadId: id, isGroup: true } }
+      else if (isGroup === false && typeof userId === 'string' && /^\d{1,30}$/.test(userId)) chat = { threadId: userId, isGroup: false }
+      if (!chat) { bad++; continue }
+      const key = chatKey(chat)
+      if (seen.has(key)) continue
+      seen.add(key)
+      chats.push(chat)
+    }
+    return { chats, read: input.length, bad }
+  }
+  /**
+   * Nối thêm chat chưa có vào `selected` cho tới khi đủ `max`; không bao giờ xoá, đổi thứ tự hay sửa chat có sẵn.
+   * Tên chat mới: tên đã biết trong `names` (Map khoá chat → tên, bỏ tên tạm bắt đầu bằng `unnamed`), không thì mã chat. lastAt = 0.
+   */
+  const fillChats = (selected, rows, max, names, unnamed = UNNAMED_PREFIX_DEFAULT) => {
+    const chats = [...selected]
+    const have = new Set(chats.map(chatKey))
+    const added = []
+    for (const row of rows) {
+      if (chats.length >= max) break
+      const key = chatKey(row)
+      if (have.has(key)) continue
+      have.add(key)
+      const known = names?.get?.(key)
+      const chat = { threadId: row.threadId, isGroup: !!row.isGroup, name: known && known !== row.threadId && !String(known).startsWith(unnamed) ? known : row.threadId, lastAt: 0 }
+      chats.push(chat)
+      added.push(chat)
+    }
+    return { chats, added }
+  }
+  /** Báo cáo danh sách hội thoại: chỉ số nguyên ≥ 0 và khopKho (boolean hoặc null). */
+  const LIST_COUNTERS = ['soDoc', 'soHopLe', 'soAn', 'soMoi', 'soBoHong', 'boQuaNhieuTab', 'boQuaChuaBietAn', 'boQuaDangKhoiPhuc', 'boQuaSaiTheHe', 'boQuaSaiTaiLieu', 'hoanPutNhieuTab']
+  const cleanListReport = value => ({ khopKho: typeof value?.khopKho === 'boolean' ? value.khopKho : null, ...Object.fromEntries(LIST_COUNTERS.map(key => [key, Number.isSafeInteger(value?.[key]) && value[key] >= 0 ? value[key] : 0])) })
   // ── Đồng bộ ban đầu (17/12/2026): công cụ đo dạng gói. Chỉ tên trường an toàn và số lượng, không bao giờ có giá trị. ──
   // Tên trường có thật trong zca-js (commit 7d514b9, src/models và src/apis): khoá ở đầu dòng/sau { , ; trong khai báo type/interface và object literal,
   // bỏ chú thích, bỏ khoá bắt đầu bằng chữ hoa, khoá 1–2 ký tự, khoá > 40 ký tự hoặc > 3 chữ số. 767 tên. Trích bằng:
@@ -735,7 +786,7 @@
     }
     ;[...list(selected)].sort((a, b) => (Number(b?.lastAt) || 0) - (Number(a?.lastAt) || 0)).forEach(seen)
     ;[...list(directory)].reverse().forEach(seen)
-    return [...new Set(order)].filter(id => validGroupId(id) && !named.has(id) && !hidden.has(id) && !(now - (Number(asked?.[id]) || 0) < ASKED_TTL_MS)).slice(0, max)
+    return [...new Set(order)].filter(id => validGroupId(id) && !named.has(id) && !hidden.has(id) && !isHiddenGroup(hidden, id) && !(now - (Number(asked?.[id]) || 0) < ASKED_TTL_MS)).slice(0, max)
   }
   /** Bỏ mục hỏi quá 24 giờ, giữ tối đa MAX_ASKED mục mới nhất. */
   const pruneAsked = (asked, now, max = MAX_ASKED) => Object.fromEntries(Object.entries(asked || {})
@@ -1298,7 +1349,7 @@
     }
   }
 
-  const api = { SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

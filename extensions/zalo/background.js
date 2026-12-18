@@ -46,6 +46,12 @@ const noteSync = change => { syncChain = syncChain.then(async () => {
   const next = change(dongBo)
   if (next) await chrome.storage.session.set({ dongBo: next })
 }).catch(() => {}) }
+// Danh sách hội thoại (1.6.0): bộ đếm số nguyên trong storage.session, không mã chat, không tên.
+const noteList = (field, add = 1) => noteSync(d => ({ ...d, dsHoiThoai: { ...(d.dsHoiThoai || {}), [field]: ((d.dsHoiThoai || {})[field] || 0) + add } }))
+const MAX_LIST_ONLY = 600 // khoá chat chỉ có trong danh sách hội thoại, chưa có tin thật, theo UID
+const MAX_MSG_SEEN = 1000 // khoá chat đã có tin thật đi qua máy này, theo UID
+/** Thêm khoá vào tập có thứ tự (cũ nhất ở đầu), khoá đã có thì chuyển về cuối, quá `max` thì bỏ khoá cũ nhất. */
+const pushKeys = (list, keys, max) => { const set = new Set(list || []); for (const key of keys) { set.delete(key); set.add(key) } return [...set].slice(-max) }
 // hiddenDocs[tab] = { uid, docId }: tài liệu đã báo danh sách ẩn của tab. Mọi đường đóng gate (hiddenTabs[tab] đổi khỏi UID) xoá nó trong CÙNG lần ghi.
 // `docId` chỉ truyền khi gate mở (uid thật) vì sự kiện `hidden` hợp lệ.
 const setHiddenTab = async (tabId, uid, docId) => {
@@ -206,7 +212,7 @@ const publicState = async () => {
   const [hidden, knowsHidden, queueCount] = [await loadHidden(ownerUid(state)), await hiddenKnown(state), await readStore('queue', 'count').catch(() => 0)]
   const selected = state.selectedChats || []
   const chosen = new Set(selected.map(C.chatKey))
-  const directory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId) && !chosen.has(C.chatKey(chat)))
+  const directory = (state.chatDirectory || []).filter(chat => !C.isHiddenChat(hidden, chat) && !chosen.has(C.chatKey(chat)))
   return {
     status: statusOf(state, knowsHidden), connected: !!state.deviceToken,
     // Trước khi ghép nối: tài khoản đang mở. Sau khi ghép nối: tài khoản đã ghép.
@@ -290,16 +296,37 @@ const sendableKeys = state => {
   const onServer = new Set(state.serverChats || [])
   return new Set((state.selectedChats || []).map(C.chatKey).filter(key => onServer.has(key)))
 }
+/** Đúng một tab Zalo đang mở và tab đó đã báo danh sách ẩn của đúng UID ghép. Gọi trong `locked`. */
+const singleZaloTab = async state => {
+  const found = await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])
+  if (found.length !== 1) return false
+  const { hiddenTabs = {} } = await chrome.storage.session.get('hiddenTabs')
+  return hiddenTabs[found[0].id] === state.pairedUid
+}
+let pushDeferred = false // lượt lưu vừa bị hoãn vì chat chỉ có trong danh sách hội thoại mà chưa chắc chắn một tab (không phải lỗi CRM)
 const pushSelectionOnce = async () => {
+  pushDeferred = false
   // Danh sách đổi trong lúc đang lưu thì lưu tiếp, để lượt gửi tin không đi trước danh sách có chat của tin đó.
   for (let round = 0; round < 3; round++) {
-    // Đọc cùng một lượt khoá với lúc danh sách chat ẩn được cập nhật: tên chat cũng là dữ liệu, không được gửi tên chat vừa ẩn.
-    const [state, ready, hidden] = await locked(async () => { const now = await load(); return [now, await hiddenKnown(now), await loadHidden(now.pairedUid)] })
-    if (!state.deviceToken || !state.selectionPending) return true
-    if (!ready || !canSend(state)) return false
-    // Tên tạm của nhóm (bản cũ có thể đã lưu kèm tên người nhắn, kể cả chủ tài khoản) không gửi lên: dùng mã chat.
-    const chats = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
-      .map(({ threadId, isGroup, name }) => ({ threadId, isGroup, name: !name || name.startsWith(UNNAMED_GROUP) ? threadId : name }))
+    // Dựng thân PUT trong cùng một lượt khoá với lúc kiểm danh sách chat ẩn và số tab, ngay trước callCrm (kể cả lần thử lại):
+    // tên chat cũng là dữ liệu, không được gửi tên chat vừa ẩn. Có chat chỉ-từ-danh-sách thì không bao giờ gửi thân thiếu: hoãn cả lượt.
+    const built = await locked(async () => {
+      const now = await load()
+      const ready = await hiddenKnown(now)
+      if (!now.deviceToken || !now.selectionPending) return { done: true }
+      if (!ready || !canSend(now)) return { done: false }
+      const hidden = await loadHidden(now.pairedUid)
+      const only = new Set((now.listOnly || {})[now.pairedUid] || [])
+      const selected = now.selectedChats || []
+      if (only.size && selected.some(chat => only.has(C.chatKey(chat))) && !await singleZaloTab(now)) { pushDeferred = true; noteList('hoanPutNhieuTab'); return { done: false } }
+      const seen = new Set()
+      // Tên tạm của nhóm (bản cũ có thể đã lưu kèm tên người nhắn, kể cả chủ tài khoản) không gửi lên: dùng mã chat.
+      const chats = selected.filter(chat => !C.isHiddenChat(hidden, chat) && !seen.has(C.chatKey(chat)) && seen.add(C.chatKey(chat))).slice(0, MAX_CHATS)
+        .map(({ threadId, isGroup, name }) => ({ threadId, isGroup, name: !name || name.startsWith(UNNAMED_GROUP) ? threadId : name }))
+      return { state: now, chats }
+    })
+    if (built.done !== undefined) return built.done
+    const { state, chats } = built
     const { status } = await callCrm(state, 'PUT', 'chats', { zaloUserId: state.pairedUid, chats })
     if (!await acceptResponse(state, status) || C.classifyHttp(status) !== 'success') return false
     const settled = await locked(async () => {
@@ -307,7 +334,7 @@ const pushSelectionOnce = async () => {
       if (!sameLink(now, state)) return true
       // Chat vừa ẩn trong lúc lưu: không ghi lại mã của nó.
       const hiddenNow = await loadHidden(now.pairedUid)
-      const serverChats = chats.filter(chat => !hiddenNow.has(chat.threadId)).map(C.chatKey)
+      const serverChats = chats.filter(chat => !C.isHiddenChat(hiddenNow, chat)).map(C.chatKey)
       if (chats.length) noteSync(d => d.ghepLuc && !d.chatDau ? { ...d, chatDau: Date.now() } : null)
       if (now.selectionRevision === state.selectionRevision) { await save({ serverChats, selectionPending: false }); return true }
       await save({ serverChats })
@@ -361,15 +388,24 @@ const onMessages = async (uid, data, tabId) => {
     }
     const patch = { stats: bump(state.stats, counts) }
     if (state.deviceToken && uid !== state.pairedUid) { await save(patch); return 0 }
+    // Bằng chứng tin thật (kể cả tin phát lại): chỉ chat có khoá ở đây mới được tiện ích chủ động hỏi Zalo; có tin thật thì không còn là chat chỉ-từ-danh-sách.
+    if (state.deviceToken && messages.length) {
+      const keys = messages.filter(m => !C.isHiddenChat(hidden, m)).map(C.chatKey)
+      if (keys.length) {
+        patch.msgSeen = { ...(state.msgSeen || {}), [uid]: pushKeys((state.msgSeen || {})[uid], keys, MAX_MSG_SEEN) }
+        const only = (state.listOnly || {})[uid] || []
+        if (only.some(key => keys.includes(key))) patch.listOnly = { ...(state.listOnly || {}), [uid]: only.filter(key => !keys.includes(key)) }
+      }
+    }
     // Tên chat cá nhân lấy từ tin của người kia, không bao giờ lấy tên của chủ tài khoản.
-    const names = messages.filter(m => !hidden.has(m.threadId)).flatMap(m => m.isGroup
+    const names = messages.filter(m => !C.isHiddenChat(hidden, m)).flatMap(m => m.isGroup
       ? [{ threadId: m.threadId, isGroup: true, weak: true, name: `${UNNAMED_GROUP}${m.senderName && !m.isSelf ? ` (có ${m.senderName})` : ''}`.slice(0, 200) }]
       : m.isSelf || !m.senderName?.trim() ? [] : [{ threadId: m.threadId, isGroup: false, name: m.senderName.trim().slice(0, 200) }])
     const learned = learnNames(state, names)
     if (!state.deviceToken) { await save({ ...patch, ...learned }); return 0 }
     // Lấy mọi chat: chat có tin (trừ chat ẩn) tự vào danh sách đưa về CRM.
     const next = { ...state, ...learned }
-    const { chats, changed } = C.includeChats(next.selectedChats || [], next.chatDirectory || [], messages.filter(m => !hidden.has(m.threadId)), MAX_CHATS, UNNAMED_GROUP)
+    const { chats, changed } = C.includeChats(next.selectedChats || [], next.chatDirectory || [], messages.filter(m => !C.isHiddenChat(hidden, m)), MAX_CHATS, UNNAMED_GROUP)
     if (changed) {
       // Quá giới hạn chat: tin đang chờ của chat bị bỏ được đếm vào số tin bỏ.
       const lost = await applySelection(chats, { ...patch, ...learned })
@@ -378,7 +414,7 @@ const onMessages = async (uid, data, tabId) => {
     else await save({ ...patch, ...learned, selectedChats: chats })
     const chosen = C.filterSelected(messages, new Set(chats.map(C.chatKey)), hidden)
     // Tin của chat cũ hơn mọi chat khi danh sách đã đủ 500: không lấy, đếm vào số tin bỏ.
-    const skipped = messages.filter(m => !hidden.has(m.threadId)).length - chosen.length
+    const skipped = messages.filter(m => !C.isHiddenChat(hidden, m)).length - chosen.length
     if (skipped > 0) await save({ dropped: ((await load()).dropped || 0) + skipped })
     if (!chosen.length) return 0
     const { count } = await transact((queue, seen, out) => {
@@ -481,17 +517,17 @@ const gate = async (tabId, uid, data) => {
 }
 /** Gọi trong `locked`: xoá tên, mã và tin của chat ẩn khỏi danh bạ, danh sách chat, danh sách CRM đã xác nhận và hàng đợi. */
 const dropHiddenLocal = async (state, hidden) => {
-  const selected = (state.selectedChats || []).filter(chat => !hidden.has(chat.threadId))
-  const chatDirectory = (state.chatDirectory || []).filter(chat => !hidden.has(chat.threadId))
-  const serverChats = (state.serverChats || []).filter(key => !hidden.has(key.slice(key.indexOf(':') + 1)))
+  const selected = (state.selectedChats || []).filter(chat => !C.isHiddenChat(hidden, chat))
+  const chatDirectory = (state.chatDirectory || []).filter(chat => !C.isHiddenChat(hidden, chat))
+  const serverChats = (state.serverChats || []).filter(key => !C.isHiddenChat(hidden, { isGroup: key.startsWith('group:'), threadId: key.slice(key.indexOf(':') + 1) }))
   if (selected.length !== (state.selectedChats || []).length) await applySelection(selected, { chatDirectory, serverChats })
   else if (chatDirectory.length !== (state.chatDirectory || []).length || serverChats.length !== (state.serverChats || []).length) await save({ chatDirectory, serverChats })
-  const rows = (await queueRows()).filter(row => hidden.has(row.threadId))
+  const rows = (await queueRows()).filter(row => C.isHiddenChat(hidden, row))
   if (rows.length) await removeRows(rows)
   // Mã nhóm đã hỏi tên cũng là mã chat: chat ẩn thì không giữ lại.
-  const asked = Object.entries(state.groupAskedAt || {}).filter(([id]) => !hidden.has(id))
+  const asked = Object.entries(state.groupAskedAt || {}).filter(([id]) => !hidden.has(id) && !C.isHiddenGroup(hidden, id))
   if (asked.length !== Object.keys(state.groupAskedAt || {}).length) await save({ groupAskedAt: Object.fromEntries(asked) })
-  if (state.nameRun?.ids?.some(id => hidden.has(id))) await save({ nameRun: { ...state.nameRun, ids: state.nameRun.ids.filter(id => !hidden.has(id)) } })
+  if (state.nameRun?.ids?.some(id => hidden.has(id) || C.isHiddenGroup(hidden, id))) await save({ nameRun: { ...state.nameRun, ids: state.nameRun.ids.filter(id => !hidden.has(id) && !C.isHiddenGroup(hidden, id)) } })
 }
 const sweepHidden = () => locked(async () => {
   const state = await load()
@@ -500,6 +536,38 @@ const sweepHidden = () => locked(async () => {
   const hidden = await loadHidden(uid)
   if (hidden.size) await dropHiddenLocal(state, hidden)
 }).catch(() => {})
+/**
+ * Danh sách hội thoại đọc từ IndexedDB của trang (1.6.0). Mọi điều kiện kiểm và mọi ghi nằm trong CÙNG một `locked`: đúng thế hệ ghép, đúng UID,
+ * đúng tài liệu đã báo danh sách ẩn, đúng MỘT tab Zalo, không đang khôi phục. Sai điều kiện thì bỏ (đếm lý do), không giữ và không thử lại trong thế hệ đó.
+ * Chỉ nối thêm chat chưa có vào cuối danh sách (không bỏ, không đổi chat có sẵn), tên tạm là mã chat; không ghi queue, không tạo tin.
+ */
+const onConversations = async (uid, data, tabId) => {
+  let apply = false
+  await locked(async () => {
+    const state = await load()
+    const skip = field => { noteList(field); return null }
+    if (!state.deviceToken || uid !== state.pairedUid || data.ownerUid !== uid || !Number.isSafeInteger(data.replayGen) || data.replayGen !== state.pairGen) return skip('boQuaSaiTheHe')
+    if (state.pairRestore || state.pairSettled === false) return skip('boQuaDangKhoiPhuc')
+    const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
+    if (hiddenTabs[tabId] !== uid) return skip('boQuaChuaBietAn')
+    if (!await isCurrentDoc(tabId, data) || hiddenDocs[tabId]?.uid !== uid || typeof data.docId !== 'string' || hiddenDocs[tabId]?.docId !== data.docId) return skip('boQuaSaiTaiLieu')
+    const found = await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])
+    if (found.length !== 1 || found[0].id !== tabId) return skip('boQuaNhieuTab')
+    // Kiểm lại từng chat ở đây, không tin hook: cùng quy tắc với core.conversationChats.
+    const parsed = C.conversationChats((Array.isArray(data.chats) ? data.chats : []).slice(0, C.CONVERSATION_MAX).map(chat => ({ userId: chat?.threadId, isGroup: chat?.isGroup })))
+    const hidden = await loadHidden(uid)
+    const visible = parsed.chats.filter(chat => !C.isHiddenChat(hidden, chat))
+    const names = new Map((state.chatDirectory || []).map(chat => [C.chatKey(chat), chat.name]))
+    const { chats, added } = C.fillChats(state.selectedChats || [], visible, MAX_CHATS, names, UNNAMED_GROUP)
+    const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0
+    noteSync(d => ({ ...d, dsHoiThoai: { ...(d.dsHoiThoai || {}), khopKho: data.matched === true, soDoc: count(data.read), soHopLe: parsed.chats.length, soAn: parsed.chats.length - visible.length, soMoi: added.length, soBoHong: parsed.bad + count(data.bad) } }))
+    if (!added.length) return
+    const only = pushKeys((state.listOnly || {})[uid], added.map(C.chatKey), MAX_LIST_ONLY)
+    await applySelection(chats, { listOnly: { ...(state.listOnly || {}), [uid]: only } })
+    apply = true
+  })
+  if (apply) { await pushSelection(); drain() }
+}
 /** `replay`: sự kiện giữ lại được phát lại; tab có thể đã đóng nên không ghi lại tab. `gate` vẫn xét lại từng sự kiện. */
 const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabVersions.get(tabId) || 0) => {
   if (!data || typeof data !== 'object') return
@@ -525,6 +593,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     }
   }
   if (data.kind === 'messages' && uid) await onMessages(uid, data, tabId)
+  if (data.kind === 'conversations' && uid && tabId !== undefined && !replay) await onConversations(uid, data, tabId)
   if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
   if (data.kind === 'session-key-seen' && data.value === true) await chrome.storage.session.set({ thayKhoaPhien: true }) // chỉ true/false, không bao giờ là nội dung khoá
   if (data.kind === 'decode-error') {
@@ -550,7 +619,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       if (!uid || !await gate(tabId, uid, data)) return
       const [state, hidden] = [await load(), await loadHidden(uid)]
       if (state.deviceToken && uid !== state.pairedUid) return
-      const learned = learnNames(state, data.groups.filter(g => text(g?.id, 200) && text(g?.name, 200) && !hidden.has(g.id))
+      const learned = learnNames(state, data.groups.filter(g => text(g?.id, 200) && text(g?.name, 200) && !hidden.has(g.id) && !C.isHiddenGroup(hidden, g.id))
         .map(g => ({ threadId: g.id, isGroup: true, name: g.name })))
       await save(learned)
       renamed = !!learned.selectedChats
@@ -628,7 +697,7 @@ const sendQueue = async () => {
     if (!canSend(state) || !await hiddenKnown(state)) { await retryQueuedWhenReady(state); return } // còn tin thì báo thức thử lại nếu cổng tạm thời chưa sẵn sàng
     if ((state.retryAt || 0) > Date.now()) return scheduleRetry(state.retryAt)
     // Máy chủ chưa biết lựa chọn mới thì sẽ từ chối tin của chat vừa chọn: đồng bộ lựa chọn trước.
-    if (!await pushSelection()) return backOff(0)
+    if (!await pushSelection()) return pushDeferred ? scheduleRetry(Date.now() + 30000) : backOff(0) // hoãn vì nhiều tab: không tính là lỗi CRM
     const wanted = await locked(async () => {
       const [now, hidden] = [await load(), await loadHidden(state.pairedUid)]
       if (!sameLink(now, state) || !await hiddenKnown(now)) return null
@@ -809,7 +878,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     await locked(async () => { const now = await load(); if (now.deviceToken && now.pairGen === myGen && now.pairSettled === false) await save({ pairSettled: true }) }).catch(() => {})
     replayMessages().catch(() => {})
   }
-  noteSync(() => ({ ghepLuc: Date.now() }))
+  noteSync(d => ({ ghepLuc: Date.now(), ...(d.dsHoiThoai ? { dsHoiThoai: d.dsHoiThoai } : {}) }))
   await pushSelection()
   await learnActiveState()
   // Đồng bộ ban đầu: trang phát lại tin đã thấy trước lúc ghép (chỉ của tài khoản đang mở); tin đi lại đường cũ nên chat ẩn vẫn bị lọc.
@@ -821,7 +890,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
   return { ok: true, status }
 }
 const applyChatsRestore = async (now, all, hidden) => {
-  const allowed = all.filter(chat => !hidden.has(chat.threadId))
+  const allowed = all.filter(chat => !C.isHiddenChat(hidden, chat))
   if (allowed.length === all.length) await save({ selectedChats: all, serverChats: all.map(C.chatKey) })
   else await applySelection(allowed)
 }
@@ -883,7 +952,7 @@ const disconnect = async () => {
     const { activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
-    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen'])
+    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
   })
@@ -1001,7 +1070,13 @@ const activeSoon = () => { activeSoonTimer ??= setTimeout(() => { activeSoonTime
 const sendTab = async (tabId, message) => { try { return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }) } catch { return null } }
 const zaloTabs = () => chrome.tabs.query({ url: ZALO_URLS })
 const pageResult = answer => answer && typeof answer === 'object' ? answer : null
-const nameCandidates = (state, hidden, max = C.NAME_BATCH) => C.pickNameIds(state.chatDirectory, state.selectedChats, hidden, state.groupAskedAt, Date.now(), UNNAMED_GROUP, max)
+/** Chat đã có tin thật đi qua máy này (msgSeen của UID ghép): chỉ chat đó mới được chọn cho lời gọi chủ động tới Zalo. */
+const seenKeys = state => new Set((state.msgSeen || {})[state.pairedUid] || [])
+const nameCandidates = (state, hidden, max = C.NAME_BATCH) => {
+  const seen = seenKeys(state)
+  const allowed = chat => seen.has(C.chatKey(chat))
+  return C.pickNameIds((state.chatDirectory || []).filter(allowed), (state.selectedChats || []).filter(allowed), hidden, state.groupAskedAt, Date.now(), UNNAMED_GROUP, max)
+}
 
 // IndexedDB: đọc tiến độ lịch sử của một UID.
 const readAll = async (name, uid) => (await readStore(name, 'getAll')).filter(row => row.uid === uid)
@@ -1009,7 +1084,7 @@ const historyMeta = async uid => {
   const [groups, counts] = [await readAll('historyGroups', uid), await readAll('historyCount', uid)]
   return { groups: Object.fromEntries(groups.map(g => [g.groupId, g])), counts: Object.fromEntries(counts.map(c => [c.groupId, c.count])) }
 }
-const sendableGroupChats = state => { const keys = sendableKeys(state); return (state.selectedChats || []).filter(chat => chat.isGroup && keys.has(C.chatKey(chat))) }
+const sendableGroupChats = state => { const keys = sendableKeys(state); const seen = seenKeys(state); return (state.selectedChats || []).filter(chat => chat.isGroup && keys.has(C.chatKey(chat)) && seen.has(C.chatKey(chat))) }
 const pickGroup = async (state, uid, hidden) => {
   const meta = await historyMeta(uid)
   return { ...C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts }), meta }
@@ -1081,6 +1156,21 @@ const recordHistoryPage = (run, page, messages, hidden, write) => new Promise((r
 })
 
 // ── C7. Di trú từ 1.3 ─────────────────────────────────────────────────────────
+/**
+ * 1.6.0, một lần: gieo bằng chứng tin cho chat đã chọn từ trước. Ở 1.5.x, GET restore dựng chat KHÔNG có lastAt; chỉ tin thật mới đặt lastAt > 0.
+ * Vậy chỉ chat có lastAt > 0 (và không thuộc listOnly) được coi đã có tin; chat chỉ đến từ GET restore phải đợi tin thật.
+ */
+const migrateSeen = () => locked(async () => {
+  const state = await load()
+  if (state.msgSeenMigrated) return
+  const patch = { msgSeenMigrated: true }
+  if (state.deviceToken && state.pairedUid) {
+    const only = new Set((state.listOnly || {})[state.pairedUid] || [])
+    const keys = (state.selectedChats || []).filter(chat => Number(chat.lastAt) > 0 && !only.has(C.chatKey(chat))).map(C.chatKey)
+    if (keys.length) patch.msgSeen = { ...(state.msgSeen || {}), [state.pairedUid]: pushKeys((state.msgSeen || {})[state.pairedUid], keys, MAX_MSG_SEEN) }
+  }
+  await save(patch)
+})
 const migrate = () => locked(async () => {
   const state = await load()
   if (state.migratedTo === MIGRATED) return
@@ -1390,6 +1480,7 @@ const autoStart = () => locked(async () => {
   if (Date.now() >= (state.history.eligibleAt || 0)) await save({ history: { ...state.history, uid: state.pairedUid, status: 'running', reason: '' } })
 })
 const activeStep = async () => {
+  await migrateSeen()
   await migrate()
   await wakeRun()
   await autoStart()
@@ -1521,7 +1612,7 @@ const syncReport = async state => {
     ghepCachDayGiay: seconds(d.ghepLuc, Date.now()), chatDauSauGhepGiay: seconds(d.ghepLuc, d.chatDau), tinDauSauGhepGiay: seconds(d.ghepLuc, d.tinDau),
     choDanhSachAnMs: (d.an || []).filter(Number.isSafeInteger), treTinMoi: C.latencySummary(d.treGui), treTuZalo: C.latencySummary(d.treZalo),
     hinhGoi: cleaned.rows, hinhGoiKhac: (Number.isSafeInteger(shapes?.khac) && shapes.khac >= 0 ? shapes.khac : 0) + cleaned.dropped, khoTrang: C.cleanStores(shapes?.khoTrang),
-    banGhiKho: records.rows, banGhiKhoKhac: records.dropped,
+    banGhiKho: records.rows, banGhiKhoKhac: records.dropped, dsHoiThoai: C.cleanListReport(d.dsHoiThoai),
     choAnSauHookMs: (d.anSauHook || []).filter(Number.isSafeInteger), choAnSauDangNhapMs: (d.anSauDangNhap || []).filter(Number.isSafeInteger), taiLaiAnCham: Number.isSafeInteger(d.taiLaiAnCham) && d.taiLaiAnCham >= 0 ? d.taiLaiAnCham : 0,
   }
 }

@@ -1007,3 +1007,67 @@ test('validRecordShape/cleanRecordRows: ràng buộc H2 ở phần nền — c�
   assert.equal(rows(many(known.slice(0, 40))).rows.length, 1)
   assert.equal(rows(many(known)).rows.length, 0, '41 khoá')
 })
+
+// ── 1.6.0: danh sách hội thoại có sẵn trong trình duyệt ──
+test('conversationChats: chỉ lấy userId/isGroup hợp lệ, nhóm bỏ chữ g, bỏ trùng, sai dạng được đếm, không trả trường nào khác', () => {
+  const records = [
+    { userId: '111', isGroup: false, displayName: 'Tên bí mật', avatar: 'a', memberIds: ['1'], label: null },
+    { userId: 'g123', isGroup: true, displayName: 'Nhóm bí mật', topMember: 'x' },
+    { userId: '456', isGroup: true },
+    { userId: 'g123', isGroup: true }, // trùng
+    { userId: '111', isGroup: false }, // trùng
+    { userId: 'abc1', isGroup: false }, // chứa chữ
+    { userId: '777', isGroup: 'true' }, // sai kiểu
+    { userId: 888, isGroup: false }, // số, không phải chuỗi
+    { userId: 'g', isGroup: true }, { userId: 'gg1', isGroup: true }, { userId: '9'.repeat(31), isGroup: false }, null, 'x',
+  ]
+  const out = core.conversationChats(records)
+  assert.deepEqual(out.chats, [{ threadId: '111', isGroup: false }, { threadId: '123', isGroup: true }, { threadId: '456', isGroup: true }])
+  assert.equal(out.read, records.length)
+  assert.equal(out.bad, 8)
+  assert.ok(!JSON.stringify(out).includes('bí mật'))
+  for (const chat of out.chats) assert.deepEqual(Object.keys(chat).sort(), ['isGroup', 'threadId'])
+  assert.deepEqual(core.conversationChats(undefined), { chats: [], read: 0, bad: 0 })
+})
+
+test('conversationChats: tối đa 600 bản ghi', () => {
+  const records = Array.from({ length: 700 }, (_, i) => ({ userId: String(1000 + i), isGroup: false }))
+  const out = core.conversationChats(records)
+  assert.equal(out.chats.length, 600)
+  assert.equal(out.read, 600)
+})
+
+test('isHiddenChat: nhóm ẩn theo mã có hoặc không có g, chat 1-1 theo đúng mã', () => {
+  const hidden = new Set(['g123', '777'])
+  assert.equal(core.isHiddenChat(hidden, { threadId: '123', isGroup: true }), true)
+  assert.equal(core.isHiddenChat(hidden, { threadId: 'g123', isGroup: true }), true)
+  assert.equal(core.isHiddenChat(new Set(['123']), { threadId: 'g123', isGroup: true }), true)
+  assert.equal(core.isHiddenChat(hidden, { threadId: '123', isGroup: false }), false, 'chat 1-1 trùng số với nhóm ẩn thì không ẩn')
+  assert.equal(core.isHiddenChat(hidden, { threadId: '777', isGroup: false }), true)
+  assert.equal(core.isHiddenChat(hidden, { threadId: '777', isGroup: true }), true, 'nhóm: mã trần cũng tính là ẩn (an toàn)')
+  assert.equal(core.isHiddenChat(null, { threadId: '1', isGroup: false }), false)
+  const rows = [{ threadId: '123', isGroup: true }, { threadId: '5', isGroup: false }]
+  assert.deepEqual(core.filterSelected(rows, new Set(rows.map(core.chatKey)), hidden), [rows[1]], 'filterSelected cũng loại nhóm ẩn theo mã g')
+})
+
+test('fillChats: giữ nguyên chat có sẵn, chỉ nối thêm cho tới khi đủ max, không đổi tên chat có sẵn', () => {
+  const selected = [{ threadId: '1', isGroup: false, name: 'Mai', lastAt: 50 }, { threadId: '2', isGroup: true, name: 'Nhóm Hai', lastAt: 40 }]
+  const rows = [{ threadId: '1', isGroup: false }, { threadId: '3', isGroup: false }, { threadId: '4', isGroup: true }, { threadId: '5', isGroup: true }]
+  const names = new Map([['group:4', 'Nhóm Bốn'], ['group:5', 'Nhóm chưa rõ tên (có A)'], ['direct:1', '1']])
+  const out = core.fillChats(selected, rows, 4, names, 'Nhóm chưa rõ tên')
+  assert.deepEqual(out.chats.slice(0, 2), selected)
+  assert.deepEqual(out.chats.slice(2), [{ threadId: '3', isGroup: false, name: '3', lastAt: 0 }, { threadId: '4', isGroup: true, name: 'Nhóm Bốn', lastAt: 0 }])
+  assert.equal(out.added.length, 2)
+  const full = core.fillChats(selected, rows, 2, names)
+  assert.deepEqual([full.chats, full.added], [selected, []], 'đã đủ: không thêm, không bỏ')
+  assert.equal(selected.length, 2, 'không sửa mảng đầu vào')
+})
+
+test('cleanListReport: chỉ số nguyên không âm và boolean/null', () => {
+  const out = core.cleanListReport({ khopKho: 'có', soDoc: 3, soMoi: -1, soAn: 1.5, soHopLe: '2', hoanPutNhieuTab: 4, tenChat: 'x' })
+  assert.equal(out.khopKho, null)
+  assert.deepEqual([out.soDoc, out.soMoi, out.soAn, out.soHopLe, out.hoanPutNhieuTab], [3, 0, 0, 0, 4])
+  assert.ok(!('tenChat' in out))
+  assert.equal(core.cleanListReport({ khopKho: true }).khopKho, true)
+  for (const value of Object.values(core.cleanListReport(undefined))) assert.ok(value === null || Number.isSafeInteger(value))
+})
