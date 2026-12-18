@@ -1071,3 +1071,11 @@ test('cleanListReport: chỉ số nguyên không âm và boolean/null', () => {
   assert.equal(core.cleanListReport({ khopKho: true }).khopKho, true)
   for (const value of Object.values(core.cleanListReport(undefined))) assert.ok(value === null || Number.isSafeInteger(value))
 })
+
+test('chatKeyForms: nhóm số có/không g là cùng một nhóm; mã khác và chat 1-1 chỉ có khoá của mình', () => {
+  assert.deepEqual(core.chatKeyForms({ threadId: '123', isGroup: true }), ['group:123', 'group:g123'])
+  assert.deepEqual(core.chatKeyForms({ threadId: 'g123', isGroup: true }), ['group:123', 'group:g123'])
+  assert.deepEqual(core.chatKeyForms({ threadId: 'group-selected', isGroup: true }), ['group:group-selected'])
+  assert.deepEqual(core.chatKeyForms({ threadId: '123', isGroup: false }), ['direct:123'])
+  assert.equal(core.isHiddenChat(new Set(['g123']), { threadId: '123', isGroup: true }) && core.isHiddenChat(new Set(['123']), { threadId: 'g123', isGroup: true }), true)
+})

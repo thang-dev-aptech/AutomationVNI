@@ -1828,3 +1828,52 @@ test('Chromium 1.6.0: sự kiện danh sách hội thoại của thế hệ ghé
     assert.deepEqual(putBodies(crm).filter(r => JSON.stringify(r.body).includes('4242')), [])
   } finally { await w.close() }
 })
+
+test('Chromium 1.6.0: tin thật của nhóm xoá khoá chỉ-từ-danh-sách ở mọi dạng mã (g123 và 123), hai tab vẫn PUT và POST được', { timeout: 240000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.hiddenIds = []
+    await w.launch(); await loggedIn(w)
+    await seedList(w, 'my-work-uid', [conv('g123', true), conv('456', true)])
+    await w.pair()
+    await w.waitFor(() => ['123', '456'].every(id => crm.channel('my-work-uid').chats.some(c => c.threadId === id)), 'chưa nhập danh sách', 20000)
+    assert.deepEqual((await w.store('listOnly'))['my-work-uid'].sort(), ['group:123', 'group:456'])
+    const second = await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, 'ensureTabs().then(() => tabs.size)')) === 2, 'chưa thấy tab thứ hai')
+    await sleep(1500)
+    const t0 = Date.now()
+    await w.touchGroups(['g123', '456']) // nhóm nhập dạng 123 nhận tin dạng g123, nhóm nhập dạng 456 nhận tin dạng 456 (và dạng ngược lại)
+    await w.waitFor(async () => !((await w.store('listOnly')) || {})['my-work-uid']?.length, 'listOnly còn khoá', 8000)
+    const seen = (await w.store('msgSeen'))['my-work-uid']
+    for (const key of ['group:123', 'group:g123', 'group:456']) assert.ok(seen.includes(key), `msgSeen thiếu ${key}: ${JSON.stringify(seen)}`)
+    await w.waitFor(() => crm.accepted.length >= 2, 'POST tin không tới CRM khi hai tab', 8000)
+    assert.ok(Date.now() - t0 < 12000)
+    await w.closeTab(second)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.6.0: nhập danh sách bị bỏ khi đang khôi phục hoặc chưa biết danh sách ẩn — đếm lý do, không đổi lựa chọn, không PUT', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { crm } = w
+    await w.launch(); await loggedIn(w); await w.pair()
+    await sleep(2500)
+    const gen = await w.store('pairGen')
+    const tabId = await w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(ts => ts[0].id)')
+    const docId = (await w.run(w.sw, 'chrome.storage.session.get("hiddenDocs").then(x => JSON.stringify(x.hiddenDocs))')) && JSON.parse(await w.run(w.sw, 'chrome.storage.session.get("hiddenDocs").then(x => JSON.stringify(x.hiddenDocs))'))[tabId].docId
+    const send = () => w.run(w.sw, `onConversations('my-work-uid', ${JSON.stringify({ ownerUid: 'my-work-uid', replayGen: gen, matched: true, read: 1, bad: 0, docId, chats: [{ threadId: '4242', isGroup: false }] })}, ${tabId}).then(() => 1)`)
+    const counters = async () => (await w.report()).dongBo.dsHoiThoai
+    const base = await counters(); const puts = putBodies(crm).length; const sel = JSON.stringify(await w.store('selectedChats'))
+    await w.setStore({ pairRestore: { link: 'x', revision: 0, chats: [] } })
+    await send(); await w.setStore({ pairRestore: null })
+    await w.run(w.sw, 'chrome.storage.session.get("hiddenTabs").then(x => chrome.storage.session.set({ hiddenTabs: { ...x.hiddenTabs, [' + tabId + ']: "" } })).then(() => 1)')
+    await send()
+    await sleep(500)
+    const now = await counters()
+    assert.equal(now.boQuaDangKhoiPhuc - base.boQuaDangKhoiPhuc, 1)
+    assert.equal(now.boQuaChuaBietAn - base.boQuaChuaBietAn, 1)
+    assert.equal(JSON.stringify(await w.store('selectedChats')), sel)
+    assert.equal(putBodies(crm).length, puts)
+  } finally { await w.close() }
+})

@@ -390,7 +390,7 @@ const onMessages = async (uid, data, tabId) => {
     if (state.deviceToken && uid !== state.pairedUid) { await save(patch); return 0 }
     // Bằng chứng tin thật (kể cả tin phát lại): chỉ chat có khoá ở đây mới được tiện ích chủ động hỏi Zalo; có tin thật thì không còn là chat chỉ-từ-danh-sách.
     if (state.deviceToken && messages.length) {
-      const keys = messages.filter(m => !C.isHiddenChat(hidden, m)).map(C.chatKey)
+      const keys = [...new Set(messages.filter(m => !C.isHiddenChat(hidden, m)).flatMap(C.chatKeyForms))] // mọi dạng mã tương đương của nhóm
       if (keys.length) {
         patch.msgSeen = { ...(state.msgSeen || {}), [uid]: pushKeys((state.msgSeen || {})[uid], keys, MAX_MSG_SEEN) }
         const only = (state.listOnly || {})[uid] || []

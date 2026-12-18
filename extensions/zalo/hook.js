@@ -141,7 +141,7 @@
       if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return null
       const late = () => ctl.expired || performance.now() >= ctl.deadline
       const name = `zdb_${uid}`
-      const listed = (await indexedDB.databases()).slice(0, 50)
+      const listed = await indexedDB.databases() // tìm tên đúng trong cả danh sách, không cắt
       if (late()) return null
       if (!listed.some(info => info?.name === name)) return { matched: false, records: [] }
       return new Promise(resolve => {

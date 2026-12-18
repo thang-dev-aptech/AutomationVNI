@@ -739,3 +739,15 @@ test('hook: versionchange lúc đọc → đóng kết nối và bỏ kết qu�
   assert.ok(idb.log.closed.includes('zdb_me'))
   assert.deepEqual(conversationEvents(page), [])
 })
+
+test('hook: tên DB đúng nằm cuối danh sách 60 DB vẫn được tìm thấy và nhập', async () => {
+  const dbs = Object.fromEntries(Array.from({ length: 59 }, (_, i) => [`zdb_x${i}`, convStore([{ userId: '999', isGroup: false }])]))
+  dbs.zdb_me = convStore(convRecords)
+  const idb = fakeIdb(dbs)
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 1)
+  await pause(60)
+  assert.deepEqual(idb.log.opens, ['zdb_me'])
+  assert.deepEqual(conversationEvents(page).map(e => [e.matched, e.chats.length]), [[true, 2]])
+})
