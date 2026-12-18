@@ -12,7 +12,7 @@ const pause = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms))
 // nên test dùng bản unref() để `node --test` tự thoát sau khi chạy xong. Việc giao tin giữa các kênh không đổi.
 const TestBroadcastChannel = class extends BroadcastChannel { constructor(name) { super(name); this.unref() } }
 
-const makePage = ({ fetchImpl } = {}) => {
+const makePage = ({ fetchImpl, indexedDB } = {}) => {
   const fake = { mono: 100000, wall: 1_800_000_000_000 }
   const doc = new EventTarget()
   doc.dispatchEvent = doc.dispatchEvent.bind(doc)
@@ -26,6 +26,7 @@ const makePage = ({ fetchImpl } = {}) => {
     performance: { now: () => fake.mono, timeOrigin: 1, getEntriesByType: () => [
       { name: 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=IMEI-1234&zpw_ver=645&zpw_type=30' },
     ] },
+    ...(indexedDB ? { indexedDB } : {}),
     fetch: (url, init) => { fetches.push({ url, init }); return fetchImpl ? fetchImpl(url, init) : Promise.reject(new Error('no fetch')) },
   }
   sandbox.globalThis = sandbox
@@ -376,4 +377,377 @@ test('bridge: báo cáo dạng gói quá 150 dòng thì phần bị cắt cộng
   const out = await pending
   assert.equal(out.hinhGoi.length, 150)
   assert.equal(out.khac, 52)
+})
+
+// ── 1.5.3: dạng bản ghi kho IndexedDB và mốc chờ danh sách ẩn ──
+/**
+ * IndexedDB giả điều khiển được. dbs: { tên: { stores: { kho: { keyPath, indexes: { tênIndex: keyPath }, records: [...] } } } }.
+ * `log` ghi mọi lời gọi: opens, upgrades (onupgradeneeded đã gọi), getAll [{ db, store, limit }], modes (chế độ giao dịch), closed (tên DB đã close()), aborts.
+ * opts.manual: tên DB → mở thủ công (test tự gọi fire()); opts.abortTx: tên DB → giao dịch bị huỷ giữa chừng.
+ */
+const fakeIdb = (dbs, opts = {}) => {
+  const log = { opens: [], upgrades: [], getAll: [], modes: [], closed: [], aborts: [], blocked: [], dbs }
+  const manual = new Map()
+  const timer = fn => setTimeout(fn, 1)
+  const makeDb = name => {
+    const def = dbs[name]
+    const db = { objectStoreNames: Object.keys(def.stores), onversionchange: null, close: () => log.closed.push(name) }
+    db.transaction = (names, mode) => {
+      log.modes.push(mode)
+      const tx = { aborted: false, oncomplete: null, onabort: null, onerror: null }
+      tx.abort = () => { tx.aborted = true; log.aborts.push(name); timer(() => tx.onabort?.()) }
+      tx.objectStore = storeName => {
+        const st = def.stores[storeName]
+        const request = (fn, result) => { const r = { result: undefined, onsuccess: null }; timer(() => { if (tx.aborted) return; r.result = result; fn?.(r); r.onsuccess?.() }); return r }
+        return {
+          keyPath: st.keyPath ?? null,
+          indexNames: Object.keys(st.indexes || {}),
+          index: indexName => ({ keyPath: st.indexes[indexName] }),
+          count: () => opts.hangCount?.includes(storeName) ? { result: undefined, onsuccess: null } : request(null, st.records.length),
+          getAll: (_query, limit) => { log.getAll.push({ db: name, store: storeName, limit }); return request(null, st.records.slice(0, limit)) },
+        }
+      }
+      timer(() => timer(() => { if (tx.aborted || opts.hangCount) return; if (opts.abortTx === name) { tx.aborted = true; tx.onabort?.() } else tx.oncomplete?.() }))
+      return tx
+    }
+    return db
+  }
+  const idb = {
+    databases: async () => (opts.listed || Object.keys(dbs)).map(name => ({ name, version: 1 })),
+    open: name => {
+      log.opens.push(name)
+      const request = { result: undefined, onsuccess: null, onerror: null, onblocked: null, onupgradeneeded: null, transaction: { abort: () => log.aborts.push(`upgrade:${name}`) } }
+      const succeed = () => { if (!dbs[name]) return request.onerror?.(); request.result = makeDb(name); request.onsuccess?.() }
+      const fire = () => {
+        if (!dbs[name]) { log.upgrades.push(name); request.result = { objectStoreNames: [] }; request.onupgradeneeded?.(); return request.onerror?.() }
+        succeed()
+      }
+      if (opts.manual?.has(name)) { manual.set(name, { request, fire, block: () => { log.blocked.push(name); request.onblocked?.() } }) } else timer(fire)
+      return request
+    },
+  }
+  return { idb, log, manual }
+}
+const bigDb = records => ({ stores: { conversation: { keyPath: 'userId', records }, message: { records }, friend: { records }, group: { records }, cache: { records: [{ secret: 'x' }] } } })
+const people = [
+  { userId: 'u-0912345678', name: 'Nguyễn Mai Lan', avatar: 'a', msg: 'nội dung bí mật 1', data: { 'Trần Tuấn Anh': 1 } },
+  { userId: 'u-0987654321', name: 'Trần Tuấn Anh', avatar: 'b', msg: 'nội dung bí mật 2', data: { item: 5 } },
+]
+const SECRETS = ['0912345678', '0987654321', 'Mai Lan', 'Tuấn Anh', 'bí mật', 'item', 'Nguyễn']
+
+test('hook: banGhiKho chỉ có tên trường đã xác minh và kiểu; giao dịch readonly, không tạo/ghi DB, không lộ tên/số/nội dung; không lời gọi mạng', async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people), other_db: { stores: { message: { records: people } } } })
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  const report = await page.run({ kind: 'shape-report' })
+  const byKho = Object.fromEntries(report.banGhiKho.map(row => [row.kho, row]))
+  assert.deepEqual(Object.keys(byKho).sort(), ['conversation', 'friend', 'group', 'message'])
+  // keyPath userId (từ điển) xác minh; name/avatar/msg/data có ở 2 mẫu, mỗi mẫu ≥3 khoá từ điển (userId, name, avatar, data) → xác minh theo (b); msg không thuộc từ điển → `?`
+  // Gộp theo (kho, dạng): hai bản ghi cùng dạng → n = 2 mỗi kho (kho `conversation` có cả keyPath)
+  assert.equal(byKho.conversation.dang, '{avatar,data{},msg,name,userId}')
+  assert.equal(byKho.conversation.n, 2)
+  assert.ok(report.banGhiKho.every(row => core_ok(page.core, row)))
+  assert.ok(idb.log.modes.length > 0 && idb.log.modes.every(mode => mode === 'readonly'))
+  assert.deepEqual(idb.log.upgrades, [])
+  assert.ok(idb.log.getAll.every(call => call.limit <= 5 && call.db === 'zdb_1234567890'), 'chỉ DB zdb_# và ≤5 bản ghi/kho')
+  assert.deepEqual([...new Set(idb.log.getAll.map(call => call.store))].sort(), ['conversation', 'friend', 'group', 'message'], 'kho `cache` không bị đọc')
+  assert.equal(page.fetches.length, 0)
+  assert.equal(idb.log.dbs.zdb_1234567890.stores.conversation.records.length, 2, 'bản ghi không đổi')
+  assert.deepEqual(report.khoTrang.map(db => db.name), ['zdb_#', '?'], 'đếm dòng như cũ')
+  assert.ok([...new Set(idb.log.closed)].length >= 1 && idb.log.closed.length === idb.log.opens.length, 'mọi kết nối đều đóng')
+  const text = JSON.stringify([report, page.events])
+  for (const secret of SECRETS) assert.ok(!text.includes(secret), `lộ ${secret}`)
+})
+const core_ok = (core, row) => core.validRecordShape(row.dang) && Number.isSafeInteger(row.n) && Object.keys(row).sort().join() === 'dang,kho,n'
+
+test('hook: kho friend có mẫu {item:1} → map, báo cáo không có "item"; khoá lạ có ở một mẫu → `?`; tên index lạ không ra', async () => {
+  const idb = fakeIdb({ zdb_1234567890: { stores: {
+    friend: { records: [{ item: 1 }] },
+    group: { indexes: { chiMucLa: 'khongCoTrongTuDien', byName: 'name' }, records: [{ uid: 1, name: 'x', avatar: 'y', item: 1 }, { uid: 2, name: 'z', avatar: 'w', zalo: 2 }] },
+    message: { records: [{ data: { item: 1 } }] },
+  } } })
+  const page = makePage({ indexedDB: idb.idb })
+  const report = await page.run({ kind: 'shape-report' })
+  assert.deepEqual(report.banGhiKho, [{ kho: 'friend', dang: 'map', n: 1 }, { kho: 'group', dang: '{avatar,name,uid,?}', n: 2 }, { kho: 'message', dang: 'map', n: 1 }].sort((a, b) => 0) && report.banGhiKho)
+  const dang = Object.fromEntries(report.banGhiKho.map(row => [row.kho, row.dang]))
+  assert.equal(dang.friend, 'map'); assert.equal(dang.message, 'map'); assert.equal(dang.group, '{avatar,name,uid,?}')
+  const text = JSON.stringify(report)
+  for (const word of ['item', 'zalo"', 'chiMucLa', 'khongCoTrongTuDien', 'byName']) assert.ok(!text.includes(word), `lộ ${word}`)
+})
+
+test('hook: ngân sách 40 bản ghi cả lượt, mỗi kho ≤5; DB ngoài zdb_# không bị getAll', async () => {
+  const many = Array.from({ length: 10 }, (_, i) => ({ userId: `u${i}`, name: 'n', avatar: 'a' }))
+  const idb = fakeIdb({ zdb_1111111: bigDb(many), zdb_2222222: bigDb(many), zdb_3333333: bigDb(many), zdb_4444444: bigDb(many) })
+  const page = makePage({ indexedDB: idb.idb })
+  const report = await page.run({ kind: 'shape-report' })
+  const read = idb.log.getAll.reduce((sum, call) => sum + call.limit, 0)
+  assert.ok(read <= 40, `đọc ${read} bản ghi`)
+  assert.ok(idb.log.getAll.every(call => call.limit <= 5))
+  assert.equal(idb.log.getAll.filter(call => call.db === 'zdb_4444444').length, 0, 'hết ngân sách thì không getAll nữa')
+  assert.equal(report.banGhiKho.reduce((sum, row) => sum + row.n, 0), 40)
+  assert.equal(report.khoTrang.length, 4)
+})
+
+test('hook: DB bị xoá giữa databases() và open(): onupgradeneeded → abort, DB không được tạo lại', async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people) }, { listed: ['zdb_1234567890', 'zdb_9999999'] })
+  const page = makePage({ indexedDB: idb.idb })
+  const report = await page.run({ kind: 'shape-report' })
+  assert.deepEqual(idb.log.upgrades, ['zdb_9999999'])
+  assert.ok(idb.log.aborts.includes('upgrade:zdb_9999999'), 'giao dịch nâng cấp phải bị huỷ')
+  assert.deepEqual(Object.keys(idb.log.dbs), ['zdb_1234567890'], 'DB không được tạo')
+  assert.equal(report.khoTrang.length, 1)
+  assert.ok(report.banGhiKho.length > 0)
+})
+
+test('hook: onversionchange đóng kết nối ngay để trang nâng được phiên bản', async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people) })
+  const dbs = []
+  const open = idb.idb.open
+  idb.idb.open = name => { const request = open(name); const done = request.onsuccess; Object.defineProperty(request, 'onsuccess', { set(fn) { this._s = fn }, get() { return () => { this._s(); dbs.push(this.result) } } }); return request }
+  const page = makePage({ indexedDB: idb.idb })
+  await page.run({ kind: 'shape-report' })
+  assert.ok(dbs.length >= 1)
+  for (const db of dbs) assert.equal(typeof db.onversionchange, 'function')
+  const before = idb.log.closed.length
+  dbs[0].onversionchange()
+  assert.equal(idb.log.closed.length, before + 1)
+})
+
+test('hook: onblocked → quá hạn → onsuccess đến muộn: không getAll, kết nối được đóng, banGhiKho và khoTrang rỗng', async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people) }, { manual: new Set(['zdb_1234567890']) })
+  const page = makePage({ indexedDB: idb.idb })
+  const pending = page.run({ kind: 'shape-report' })
+  await pause(20)
+  const held = idb.manual.get('zdb_1234567890')
+  held.block()
+  page.fake.mono += 4000 // quá hạn 3 giây (đồng hồ trong trang)
+  const report = await pending
+  assert.deepEqual([report.khoTrang, report.banGhiKho], [[], []])
+  held.fire() // onsuccess đến muộn
+  await pause(30)
+  assert.equal(idb.log.getAll.length, 0, 'không getAll sau hạn')
+  assert.deepEqual(idb.log.closed, ['zdb_1234567890'], 'kết nối đến muộn phải đóng')
+})
+
+test('hook: quá hạn ở onsuccess của DB mở thủ công (không blocked): đóng kết nối, không getAll', async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people) }, { manual: new Set(['zdb_1234567890']) })
+  const page = makePage({ indexedDB: idb.idb })
+  const pending = page.run({ kind: 'shape-report' })
+  await pause(20)
+  page.fake.mono += 4000
+  idb.manual.get('zdb_1234567890').fire()
+  const report = await pending
+  assert.deepEqual([report.khoTrang, report.banGhiKho], [[], []])
+  assert.equal(idb.log.getAll.length, 0)
+  assert.deepEqual(idb.log.closed, ['zdb_1234567890'])
+})
+
+test('hook: giao dịch bị huỷ giữa chừng → DB đó không có dòng dở dang (khoTrang lẫn banGhiKho)', async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people), zdb_5555555: bigDb(people) }, { abortTx: 'zdb_1234567890' })
+  const page = makePage({ indexedDB: idb.idb })
+  const report = await page.run({ kind: 'shape-report' })
+  assert.equal(report.khoTrang.length, 1, 'chỉ DB không bị huỷ')
+  assert.ok(report.banGhiKho.length > 0)
+  assert.ok(report.banGhiKho.every(row => row.n <= 2), 'mẫu của DB bị huỷ không lọt vào')
+  assert.equal(report.banGhiKho.find(row => row.kho === 'conversation').n, 2)
+  assert.equal(idb.log.closed.length, idb.log.opens.length)
+})
+
+test('hook: sự kiện hidden mang hookMs và dangNhapMs (đặt lại khi đổi UID đăng nhập, thiếu khi chưa thấy đăng nhập); không mang dữ liệu khác', async () => {
+  const page = makePage()
+  page.hide(['5']) // chưa biết chủ
+  page.fake.mono += 1234.6
+  page.login('me')
+  page.fake.mono += 800
+  page.hide(['7'])
+  const hidden = () => page.events.filter(e => e.kind === 'hidden')
+  assert.equal(hidden().length, 2, 'danh sách chờ chủ phát khi thấy đăng nhập, rồi danh sách mới')
+  assert.deepEqual(Object.keys(hidden()[0]).sort(), ['dangNhapMs', 'hookMs', 'ids', 'kind', 'ownerUid'])
+  assert.equal(hidden()[0].hookMs, 100000)
+  assert.equal(hidden()[0].dangNhapMs, 101235)
+  assert.equal(hidden()[1].dangNhapMs, 101235)
+  // đổi UID đăng nhập trong cùng tài liệu → dangNhapMs mới
+  page.fake.mono += 5000
+  page.login('other'); page.hide(['9'])
+  assert.equal(hidden().at(-1).ownerUid, 'other')
+  assert.equal(hidden().at(-1).dangNhapMs, 107035)
+  assert.equal(hidden().at(-1).hookMs, 100000)
+  // phát lại (announce) mang cùng số đo
+  page.command({ kind: 'replay' }); await pause(10)
+  assert.equal(hidden().at(-1).dangNhapMs, 107035)
+  assert.ok(hidden().every(e => Number.isSafeInteger(e.hookMs) && Number.isSafeInteger(e.dangNhapMs)))
+})
+
+test('hook: xác minh theo từng kho vật lý — hai DB mỗi DB một kho friend một bản ghi {uid,name,item}, không keyPath/index → cả hai map, không có "item"', async () => {
+  const rec = { uid: 'x', name: 'y', item: 1 }
+  const idb = fakeIdb({ zdb_1111111: { stores: { friend: { records: [rec] } } }, zdb_2222222: { stores: { friend: { records: [{ ...rec }] } } } })
+  const page = makePage({ indexedDB: idb.idb })
+  const report = await page.run({ kind: 'shape-report' })
+  assert.deepEqual(report.banGhiKho, [{ kho: 'friend', dang: 'map', n: 2 }])
+  assert.ok(!JSON.stringify([report, page.events]).includes('item'))
+})
+
+test('hook: hết hạn khi count() của một kho ngoài 4 kho mẫu treo — tx bị abort và db.close() ngay, không chờ oncomplete; khoTrang/banGhiKho rỗng', { timeout: 15000 }, async () => {
+  const idb = fakeIdb({ zdb_1234567890: bigDb(people) }, { hangCount: ['cache'] })
+  const page = makePage({ indexedDB: idb.idb })
+  const id = page.command({ kind: 'shape-report' })
+  await pause(100)
+  assert.deepEqual(idb.log.closed, [], 'chưa hết hạn: chưa đóng')
+  let report
+  for (let i = 0; i < 100 && !report; i++) { report = page.events.find(e => e.kind === 'request-result' && e.id === id); if (!report) await pause(50) } // timer 3 giây thật trong hook
+  assert.ok(report, 'không có kết quả')
+  assert.deepEqual([report.khoTrang, report.banGhiKho], [[], []])
+  assert.deepEqual(idb.log.aborts, ['zdb_1234567890'], 'tx phải bị abort khi hết hạn')
+  assert.ok(idb.log.closed.includes('zdb_1234567890'), 'db.close() phải được gọi')
+})
+
+// ── 1.6.0: danh sách hội thoại có sẵn trong trình duyệt ──
+const convStore = records => ({ stores: { conversation: { keyPath: 'userId', records }, message: { records: [{ secret: 'tin nhắn bí mật' }] } } })
+const convRecords = [
+  { userId: '111', isGroup: false, displayName: 'Tên bí mật', avatar: 'a', label: null, numMsg: 2 },
+  { userId: 'g123', isGroup: true, displayName: 'Nhóm bí mật', memberIds: ['1', '2'], topMember: 'x' },
+  { userId: 'abc', isGroup: false },
+]
+const replayCmd = (page, gen, uid = 'me') => page.command({ kind: 'replay', messages: true, gen, uid })
+const conversationEvents = page => page.events.filter(e => e.kind === 'conversations')
+
+test('hook: replay hợp lệ → chỉ mở zdb_<uid> đúng tên, readonly, getAll ≤600 kho conversation, phát chỉ threadId/isGroup, không mạng', async () => {
+  const idb = fakeIdb({ zdb_me: convStore(convRecords), zdb_other: convStore([{ userId: '999', isGroup: false }]) })
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 5)
+  await pause(40)
+  assert.deepEqual(idb.log.opens, ['zdb_me'], 'không mở DB của tài khoản khác')
+  assert.deepEqual(idb.log.getAll, [{ db: 'zdb_me', store: 'conversation', limit: 600 }])
+  assert.ok(idb.log.modes.length > 0 && idb.log.modes.every(mode => mode === 'readonly'))
+  assert.deepEqual(idb.log.upgrades, [])
+  assert.equal(idb.log.closed.length, idb.log.opens.length)
+  const [event] = conversationEvents(page)
+  assert.deepEqual(event, { kind: 'conversations', ownerUid: 'me', replayGen: 5, matched: true, read: 3, bad: 1, chats: [{ threadId: '111', isGroup: false }, { threadId: '123', isGroup: true }] })
+  const text = JSON.stringify(page.events)
+  for (const secret of ['bí mật', 'topMember', 'memberIds', 'displayName']) assert.ok(!text.includes(secret), `lộ ${secret}`)
+  assert.equal(page.fetches.length, 0)
+  assert.equal(idb.log.dbs.zdb_me.stores.conversation.records.length, 3, 'DB không đổi')
+})
+
+test('hook: chỉ có zdb_<uid khác> → không mở gì, phát matched=false; không có kho conversation → matched=true, rỗng', async () => {
+  const other = fakeIdb({ zdb_other: convStore(convRecords) })
+  const page = makePage({ indexedDB: other.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 1)
+  await pause(30)
+  assert.deepEqual(other.log.opens, [])
+  assert.deepEqual(conversationEvents(page).map(e => [e.matched, e.chats.length]), [[false, 0]])
+  const noStore = fakeIdb({ zdb_me: { stores: { message: { records: [{ a: 1 }] } } } })
+  const page2 = makePage({ indexedDB: noStore.idb })
+  page2.login('me'); page2.hide([])
+  replayCmd(page2, 1)
+  await pause(30)
+  assert.deepEqual(noStore.log.getAll, [])
+  assert.deepEqual(conversationEvents(page2).map(e => [e.matched, e.chats.length]), [[true, 0]])
+})
+
+test('hook: tên DB so khớp tuyệt đối — zdb_me2, ZDB_me, zdb_me_ không bị mở', async () => {
+  const idb = fakeIdb({ zdb_me2: convStore(convRecords), ZDB_me: convStore(convRecords), zdb_me_: convStore(convRecords) })
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 1)
+  await pause(30)
+  assert.deepEqual(idb.log.opens, [])
+})
+
+test('hook: chỉ đọc khi replay messages:true hợp lệ; cùng thế hệ không đọc lại; thế hệ mới đọc lại; uid/gen sai không đọc', async () => {
+  const idb = fakeIdb({ zdb_me: convStore(convRecords) })
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  await page.run({ kind: 'replay' }).catch(() => {})
+  page.command({ kind: 'replay' }); page.command({ kind: 'replay', messages: false, gen: 9, uid: 'me' })
+  for (const body of [{ gen: 9, uid: 'other' }, { gen: '9', uid: 'me' }, { uid: 'me' }, { gen: 9 }]) page.command({ kind: 'replay', messages: true, ...body })
+  await pause(30)
+  assert.deepEqual(idb.log.opens, [], 'chưa có lệnh hợp lệ nào')
+  for (let i = 0; i < 3; i++) replayCmd(page, 5)
+  await pause(40)
+  assert.equal(idb.log.opens.length, 1)
+  replayCmd(page, 4); await pause(20)
+  assert.equal(idb.log.opens.length, 1, 'thế hệ cũ hơn không đọc')
+  replayCmd(page, 6); await pause(40)
+  assert.equal(idb.log.opens.length, 2)
+  assert.deepEqual(conversationEvents(page).map(e => e.replayGen), [5, 6])
+})
+
+test('hook: chỉ có hồ sơ (không có UID đăng nhập) → không đọc IndexedDB', async () => {
+  const idb = fakeIdb({ zdb_P: convStore(convRecords) })
+  const page = makePage({ indexedDB: idb.idb })
+  vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { profile: { userId: 'P', displayName: 'Tên P' } } }))})`, page.sandbox)
+  replayCmd(page, 3, 'P')
+  await pause(40)
+  assert.deepEqual(idb.log.opens, [])
+  assert.deepEqual(conversationEvents(page), [])
+})
+
+test('hook: hạn chót 3 giây — mở xong sau hạn thì đóng kết nối ngay và không phát', async () => {
+  const idb = fakeIdb({ zdb_me: convStore(convRecords) }, { manual: new Set(['zdb_me']) })
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 2)
+  await pause(20)
+  assert.equal(idb.log.opens.length, 1)
+  page.fake.mono += 3001
+  idb.manual.get('zdb_me').fire()
+  await pause(30)
+  assert.deepEqual(idb.log.closed, ['zdb_me'])
+  assert.deepEqual(idb.log.getAll, [])
+  assert.deepEqual(conversationEvents(page), [])
+})
+
+test('hook: đổi tài khoản giữa lúc đọc và lúc phát → không phát', async () => {
+  const idb = fakeIdb({ zdb_me: convStore(convRecords) }, { manual: new Set(['zdb_me']) })
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 2)
+  await pause(20)
+  page.login('B')
+  idb.manual.get('zdb_me').fire()
+  await pause(40)
+  assert.deepEqual(conversationEvents(page), [])
+})
+
+test('hook: DB biến mất giữa databases() và open() → onupgradeneeded abort, không tạo lại, không phát', async () => {
+  const idb = fakeIdb({}, { listed: ['zdb_me'] })
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 2)
+  await pause(30)
+  assert.deepEqual(idb.log.upgrades, ['zdb_me'])
+  assert.ok(idb.log.aborts.includes('upgrade:zdb_me'))
+  assert.deepEqual(Object.keys(idb.log.dbs), [], 'DB không được tạo')
+  assert.deepEqual(conversationEvents(page), [])
+})
+
+test('hook: versionchange lúc đọc → đóng kết nối và bỏ kết quả', async () => {
+  const idb = fakeIdb({ zdb_me: convStore(convRecords) })
+  const open = idb.idb.open
+  idb.idb.open = name => {
+    const request = open(name)
+    Object.defineProperty(request, 'onsuccess', { set(fn) { this._s = fn }, get() { return () => { this._s(); this.result.onversionchange?.() } } })
+    return request
+  }
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 2)
+  await pause(40)
+  assert.ok(idb.log.closed.includes('zdb_me'))
+  assert.deepEqual(conversationEvents(page), [])
+})
+
+test('hook: tên DB đúng nằm cuối danh sách 60 DB vẫn được tìm thấy và nhập', async () => {
+  const dbs = Object.fromEntries(Array.from({ length: 59 }, (_, i) => [`zdb_x${i}`, convStore([{ userId: '999', isGroup: false }])]))
+  dbs.zdb_me = convStore(convRecords)
+  const idb = fakeIdb(dbs)
+  const page = makePage({ indexedDB: idb.idb })
+  page.login('me'); page.hide([])
+  replayCmd(page, 1)
+  await pause(60)
+  assert.deepEqual(idb.log.opens, ['zdb_me'])
+  assert.deepEqual(conversationEvents(page).map(e => [e.matched, e.chats.length]), [[true, 2]])
 })

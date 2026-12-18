@@ -177,7 +177,7 @@ test('kết quả ghép: 409 mở cảnh báo tài khoản mới, đồng ý th�
   const paired = { paired: true, pairedUid: 'u1' }
   assert.equal(C.connectStep(hidden, facts({ ...paired, hiddenKnown: true })).flow.step, 'done')
   const slow = C.connectStep(hidden, facts({ ...paired, now: T0 + 61000 }))
-  assert.deepEqual(slow.actions, [{ type: 'reload-zalo', tabId: 7 }], 'chờ chat ẩn quá 60 giây: tải lại một lần')
+  assert.deepEqual(slow.actions, [{ type: 'reload-zalo', tabId: 7, why: 'hidden' }], 'chờ chat ẩn quá 60 giây: tải lại một lần')
   assert.equal(C.connectStep(slow.flow, facts({ ...paired, now: T0 + 122000 })).flow.note, 'hidden-slow')
   assert.deepEqual(C.connectStep(hidden, facts({ ...paired, now: T0 + 61000, sending: true })).actions, [], 'K5')
   assert.equal(C.connectStep(start(), facts({ paired: true, pairedUid: 'other' })).flow.error, 'wrong-account', 'đã ghép tài khoản khác thì không ghép chồng')

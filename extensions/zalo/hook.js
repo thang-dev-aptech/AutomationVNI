@@ -26,7 +26,7 @@
     /** Phát lại đúng thứ tự nhận: gộp các mục LIÊN TIẾP cùng (nguồn, lệnh) thành sự kiện tối đa 50 tin. Không gọi announce(). */
     const replayRecent = (gen, uid) => {
       const owner = ownUid()
-      if (!owner || typeof gen !== 'number' || !Number.isSafeInteger(gen) || gen <= replayedGen || uid !== owner) return
+      if (!owner || typeof gen !== 'number' || !Number.isSafeInteger(gen) || gen <= replayedGen || uid !== owner) return false
       replayedGen = gen
       let group = null
       const flush = () => { if (group?.messages.length) { const { key: _key, ...rest } = group; emit({ kind: 'messages', ...rest, ownerUid: owner, replayed: true, replayGen: gen }) } group = null }
@@ -41,48 +41,158 @@
         }
       }
       flush()
+      return true
     }
     // Công cụ đo (17/12/2026): đếm dạng gói trang đọc được (chỉ tên trường an toàn và số lượng, core.shapeOf). Chỉ trả khi phần nền hỏi báo cáo kỹ thuật.
     const shapes = core.createShapeTable()
     const openedAt = performance.now()
     const noteShape = (source, value) => quiet(() => { core.noteShape(shapes, source, value, (performance.now() - openedAt) / 1000) })
-    /** Tên cơ sở dữ liệu IndexedDB của trang và số dòng mỗi kho: chỉ đếm, không đọc dòng nào. Đóng kết nối ngay, nhường khi trang cần nâng phiên bản. */
-    const storageCensus = async () => {
-      if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return []
+    /**
+     * Tên cơ sở dữ liệu IndexedDB của trang, số dòng mỗi kho, và (1.5.3) dạng bản ghi của bốn kho conversation/message/friend/group trong DB `zdb_#`:
+     * tối đa 5 bản ghi mỗi kho, 40 bản ghi cả lượt (getAll có giới hạn, cùng giao dịch readonly); chỉ tên khoá tầng 1 và kiểu, không giữ giá trị.
+     * Một hạn chót chung `ctl.deadline`: quá hạn thì đóng kết nối, huỷ giao dịch và bỏ mọi kết quả. Đóng kết nối ngay, nhường khi trang cần nâng phiên bản.
+     */
+    const storageCensus = async ctl => {
+      if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return { khoTrang: [], banGhiKho: [] }
+      const late = () => ctl.expired || performance.now() >= ctl.deadline
       const out = []
+      const merged = new Map() // (kho, dang) -> { kho, dang, n }: cộng sau khi từng kho vật lý đã ra dòng
+      let budget = core.RECORD_MAX_SAMPLES
       for (const info of (await indexedDB.databases()).slice(0, 20)) {
-        const stores = await new Promise(resolve => {
+        if (late()) return { khoTrang: [], banGhiKho: [] }
+        const wantRecords = core.storageName(info.name) === 'zdb_#'
+        const part = await new Promise(resolve => {
           let request
-          try { request = indexedDB.open(info.name) } catch { return resolve([]) }
+          let abandoned = false
+          try { request = indexedDB.open(info.name) } catch { return resolve(null) }
           request.onupgradeneeded = () => { try { request.transaction.abort() } catch {} } // không bao giờ tạo hay nâng cơ sở dữ liệu của trang
-          request.onerror = () => resolve([])
-          request.onblocked = () => resolve([])
+          request.onerror = () => resolve(null)
+          request.onblocked = () => { abandoned = true; resolve(null) } // onsuccess đến muộn chỉ đóng kết nối
           request.onsuccess = () => {
             const db = request.result
             db.onversionchange = () => db.close()
+            if (abandoned || late()) { db.close(); return resolve(null) }
+            const live = { db, tx: null }
+            ctl.live.add(live) // bộ xử lý hết hạn huỷ giao dịch và đóng kết nối này ngay
+            const settle = value => { ctl.live.delete(live); resolve(value) }
             try {
               const names = [...db.objectStoreNames].slice(0, 40)
-              if (!names.length) { db.close(); return resolve([]) }
+              if (!names.length) { db.close(); return settle({ rows: [], samples: [] }) }
               const tx = db.transaction(names, 'readonly')
+              live.tx = tx
               const rows = names.map(name => ({ name, count: 0 }))
-              rows.forEach((row, i) => { const q = tx.objectStore(names[i]).count(); q.onsuccess = () => { row.count = q.result } })
-              tx.oncomplete = () => { db.close(); resolve(rows) }
-              tx.onerror = tx.onabort = () => { db.close(); resolve(rows) }
-            } catch { db.close(); resolve([]) }
+              const samples = [] // { kho, keys, paths }
+              rows.forEach((row, i) => {
+                const store = tx.objectStore(names[i])
+                const q = store.count(); q.onsuccess = () => { row.count = q.result }
+                const kho = core.storageName(names[i])
+                if (!wantRecords || !core.RECORD_STORES.has(kho) || budget <= 0 || late()) return
+                const limit = Math.min(5, budget)
+                budget -= limit
+                const paths = []
+                try {
+                  if (typeof store.keyPath === 'string') paths.push(store.keyPath)
+                  for (const indexName of [...store.indexNames].slice(0, 20)) { const path = store.index(indexName).keyPath; if (typeof path === 'string') paths.push(path) }
+                } catch {}
+                const all = store.getAll(null, limit)
+                all.onsuccess = () => {
+                  if (late()) { try { tx.abort() } catch {} return }
+                  const records = (Array.isArray(all.result) ? all.result : []).slice(0, limit)
+                  samples.push({ kho, paths, keys: records.map(record => core.recordKeys(record)).filter(Boolean) })
+                  budget += limit - records.length // trả lại phần chưa dùng
+                }
+              })
+              tx.oncomplete = () => { db.close(); settle(late() ? null : { rows, samples }) }
+              tx.onerror = tx.onabort = () => { db.close(); settle(null) } // kết quả dở dang: không dùng
+            } catch { try { db.close() } catch {} settle(null) }
           }
         })
-        out.push({ name: core.storageName(info.name), stores: stores.map(store => ({ name: core.storageName(store.name), count: store.count })) })
+        if (!part) continue
+        out.push({ name: core.storageName(info.name), stores: part.rows.map(store => ({ name: core.storageName(store.name), count: store.count })) })
+        // Xác minh theo TỪNG kho vật lý (DB + kho): không gộp mẫu hay keyPath/index giữa các DB.
+        for (const sample of part.samples) for (const row of core.storeShapes({ samples: sample.keys, verified: core.verifiedKeys(sample.paths) })) {
+          const key = `${sample.kho}\u0000${row.dang}`
+          const old = merged.get(key)
+          if (old) old.n += row.n; else merged.set(key, { kho: sample.kho, dang: row.dang, n: row.n })
+        }
       }
-      return core.cleanStores(out)
+      if (late()) return { khoTrang: [], banGhiKho: [] }
+      return { khoTrang: core.cleanStores(out), banGhiKho: [...merged.values()].slice(0, 40) }
     }
     const shapeReport = async id => {
-      let khoTrang = []
-      try { khoTrang = await Promise.race([storageCensus(), new Promise(resolve => setTimeout(() => resolve([]), 3000))]) } catch { khoTrang = [] }
-      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang })
+      const ctl = { deadline: performance.now() + 3000, expired: false, live: new Set() }
+      const expire = () => { ctl.expired = true; for (const { db, tx } of [...ctl.live]) { try { tx?.abort() } catch {} try { db.close() } catch {} } ctl.live.clear() }
+      let found = { khoTrang: [], banGhiKho: [] }
+      let timer
+      try {
+        const got = await Promise.race([storageCensus(ctl), new Promise(resolve => { timer = setTimeout(() => { expire(); resolve(null) }, 3000) })])
+        if (got && !ctl.expired) found = got
+      } catch { /* mọi lỗi: để rỗng */ }
+      clearTimeout(timer)
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho })
+    }
+
+    /**
+     * Danh sách hội thoại đã có sẵn trong trình duyệt (1.6.0): chỉ đọc DB tên ĐÚNG `zdb_${uid}`, kho `conversation`, readonly, tối đa CONVERSATION_MAX bản ghi,
+     * và từ mỗi bản ghi chỉ lấy hai trường `userId`, `isGroup` (không tên, không ảnh, không trường nào khác). Không tạo/nâng/ghi DB của trang.
+     * Một hạn chót chung `ctl.deadline`: quá hạn thì huỷ giao dịch, đóng kết nối và bỏ kết quả. Trả null nếu không có kết quả dùng được.
+     */
+    const readConversations = async (uid, ctl) => {
+      if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return null
+      const late = () => ctl.expired || performance.now() >= ctl.deadline
+      const name = `zdb_${uid}`
+      const listed = await indexedDB.databases() // tìm tên đúng trong cả danh sách, không cắt
+      if (late()) return null
+      if (!listed.some(info => info?.name === name)) return { matched: false, records: [] }
+      return new Promise(resolve => {
+        let request
+        let abandoned = false
+        try { request = indexedDB.open(name) } catch { return resolve(null) }
+        request.onupgradeneeded = () => { try { request.transaction.abort() } catch {} } // DB biến mất giữa databases() và open(): không tạo lại
+        request.onerror = () => resolve(null)
+        request.onblocked = () => { abandoned = true; resolve(null) }
+        request.onsuccess = () => {
+          const db = request.result
+          if (abandoned || late()) { db.close(); return resolve(null) }
+          const live = { db, tx: null }
+          ctl.live.add(live)
+          const settle = value => { ctl.live.delete(live); resolve(value) }
+          db.onversionchange = () => { try { db.close() } catch {} settle(null) } // nhường cho trang nâng phiên bản, bỏ kết quả
+          try {
+            if (![...db.objectStoreNames].includes('conversation')) { db.close(); return settle({ matched: true, records: [] }) }
+            const tx = db.transaction(['conversation'], 'readonly')
+            live.tx = tx
+            let records = []
+            const all = tx.objectStore('conversation').getAll(null, core.CONVERSATION_MAX)
+            all.onsuccess = () => {
+              if (late()) { try { tx.abort() } catch {} return }
+              records = (Array.isArray(all.result) ? all.result : []).slice(0, core.CONVERSATION_MAX).map(record => ({ userId: record?.userId, isGroup: record?.isGroup }))
+            }
+            tx.oncomplete = () => { db.close(); settle(late() ? null : { matched: true, records }) }
+            tx.onerror = tx.onabort = () => { try { db.close() } catch {} settle(null) }
+          } catch { try { db.close() } catch {} settle(null) }
+        }
+      })
+    }
+    // Mỗi thế hệ ghép đọc đúng một lần (đặt lúc bắt đầu đọc); phần nền bỏ lần nhập thì không thử lại trong thế hệ đó.
+    let listedGen = 0
+    const emitConversations = async (gen, uid) => {
+      if (!uid || loginUid !== uid || gen <= listedGen) return // chỉ UID đăng nhập thật, không dùng hồ sơ
+      listedGen = gen
+      const ctl = { deadline: performance.now() + 3000, expired: false, live: new Set() }
+      const expire = () => { ctl.expired = true; for (const { db, tx } of [...ctl.live]) { try { tx?.abort() } catch {} try { db.close() } catch {} } ctl.live.clear() }
+      let found = null
+      let timer
+      try { found = await Promise.race([readConversations(uid, ctl), new Promise(resolve => { timer = setTimeout(() => { expire(); resolve(null) }, 3000) })]) } catch { /* mọi lỗi: không phát */ }
+      clearTimeout(timer)
+      if (!found || ctl.expired || loginUid !== uid) return // đổi tài khoản giữa lúc đọc và lúc phát: bỏ
+      const read = core.conversationChats(found.records)
+      emit({ kind: 'conversations', ownerUid: uid, replayGen: gen, matched: found.matched === true, read: read.read, bad: read.bad, chats: read.chats })
     }
 
     // Mã tài khoản nằm ở thông tin đăng nhập, tên nằm ở hồ sơ: hai gói về riêng, không theo thứ tự cố định.
     let loginUid = ''
+    let loginAt = null // performance.now() lúc thấy UID đăng nhập hiện tại (đặt lại khi đổi UID)
     let profile = null
     let groups = []
     // Ảnh và trạng thái số của chính chủ: chỉ phát khi UID của hồ sơ trùng UID đăng nhập. Không bao giờ giữ hay phát chữ số.
@@ -121,7 +231,7 @@
       }
       return changed
     }
-    const emitHidden = () => { if (hs.hidden && hs.hiddenOwner && hs.hiddenOwner === ownUid()) emit({ kind: 'hidden', ownerUid: hs.hiddenOwner, ids: hs.hidden }) }
+    const emitHidden = () => { if (hs.hidden && hs.hiddenOwner && hs.hiddenOwner === ownUid()) emit({ kind: 'hidden', ownerUid: hs.hiddenOwner, ids: hs.hidden, hookMs: Math.round(openedAt), ...(loginAt !== null ? { dangNhapMs: loginAt } : {}) }) }
     // Báo hook đã chạy và phát lại những gì đã biết: account trước, hidden sau. Gọi khi hook khởi động, khi cầu nối báo sẵn sàng và khi phần nền yêu cầu `replay`.
     const announce = () => {
       emit({ kind: 'hook-ready' })
@@ -165,6 +275,7 @@
         if (mine && mine.uid !== found.loginUid) mine = null // hồ sơ của tài khoản trước không bao giờ đi theo tài khoản mới
         if (!loginUid) { mine = early.get(found.loginUid) || mine; selfChanged = !!mine } // hồ sơ tới trước thông tin đăng nhập: giờ mới đủ điều kiện phát
         early.clear()
+        if (loginUid !== found.loginUid) loginAt = Math.round(performance.now())
         loginUid = found.loginUid
       }
       if (found.profile) { profile = { uid: found.profile.uid, name: found.profile.name }; if (noteSelf(found.profile)) selfChanged = true }
@@ -334,7 +445,7 @@
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'fire': fire(command, id); return
-        case 'replay': if (command.messages === true) replayRecent(command.gen, command.uid); else announce(); return
+        case 'replay': if (command.messages === true) { if (replayRecent(command.gen, command.uid)) emitConversations(command.gen, command.uid).catch(() => {}) } else announce(); return
         case 'shape-report': shapeReport(id).catch(() => {}); return
         case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run
           if (command.dryRun === true) dryRun(id)

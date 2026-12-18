@@ -215,7 +215,11 @@
     return found
   }
   const chatKey = chat => `${chat?.isGroup ? 'group' : 'direct'}:${String(chat?.threadId ?? '')}`
-  const filterSelected = (rows, selected, hidden) => rows.filter(row => row?.threadId && !hidden.has(row.threadId) && selected.has(chatKey(row)))
+  /** Mọi khoá tương đương của một chat: nhóm mã số có hoặc không có "g" là một nhóm; mã khác (không phải số/g-số) chỉ có đúng khoá của nó. */
+  const chatKeyForms = chat => { const id = chat?.isGroup ? canonicalGroupId(String(chat.threadId ?? '')) : ''; return id ? [chatKey({ isGroup: true, threadId: id }), chatKey({ isGroup: true, threadId: `g${id}` })] : [chatKey(chat)] }
+  /** Chat ẩn: nhóm theo mã chuẩn (có hoặc không có "g"), chat 1-1 theo mã đúng như danh sách ẩn. Mọi chỗ quyết định chat ẩn dùng hàm này. */
+  const isHiddenChat = (hidden, chat) => !!hidden && !!chat && (hidden.has(chat.threadId) || (!!chat.isGroup && isHiddenGroup(hidden, String(chat.threadId ?? ''))))
+  const filterSelected = (rows, selected, hidden) => rows.filter(row => row?.threadId && !isHiddenChat(hidden, row) && selected.has(chatKey(row)))
   /**
    * Lấy mọi chat: thêm chat vừa có tin vào danh sách, xếp theo giờ tin mới nhất (`lastAt`), quá `max` thì bỏ chat có tin cũ nhất.
    * Chưa biết tên thì tạm dùng mã chat: CRM coi tên trùng mã là chưa có tên và điền sau. Tên tạm của nhóm (bắt đầu bằng `unnamed`) không gửi lên.
@@ -238,6 +242,57 @@
     const changed = chats.length !== old.size || chats.some(chat => old.get(chatKey(chat))?.name !== chat.name)
     return { chats, changed }
   }
+  // ── Danh sách hội thoại có sẵn trong trình duyệt (1.6.0) ──
+  const CONVERSATION_MAX = 600
+  /**
+   * Từ bản ghi kho `conversation` của IndexedDB (chỉ hai trường userId, isGroup được đọc): nhóm (isGroup === true, userId dạng g<số> hoặc <số>) → mã đã bỏ "g";
+   * chat 1-1 (isGroup === false, userId chuỗi số 1-30 ký tự). Bỏ trùng, tối đa CONVERSATION_MAX. Không đọc, không trả trường nào khác.
+   * `read` = số bản ghi xét (trước bỏ trùng), `bad` = số bản ghi sai dạng.
+   */
+  const conversationChats = records => {
+    const input = Array.isArray(records) ? records.slice(0, CONVERSATION_MAX) : []
+    const seen = new Set()
+    const chats = []
+    let bad = 0
+    for (const record of input) {
+      const userId = record?.userId
+      const isGroup = record?.isGroup
+      let chat = null
+      if (isGroup === true) { const id = canonicalGroupId(userId); if (id) chat = { threadId: id, isGroup: true } }
+      else if (isGroup === false && typeof userId === 'string' && /^\d{1,30}$/.test(userId)) chat = { threadId: userId, isGroup: false }
+      if (!chat) { bad++; continue }
+      const key = chatKey(chat)
+      if (seen.has(key)) continue
+      seen.add(key)
+      chats.push(chat)
+    }
+    return { chats, read: input.length, bad }
+  }
+  /**
+   * Nối thêm chat chưa có vào `selected` cho tới khi đủ `max`; không bao giờ xoá, đổi thứ tự hay sửa chat có sẵn.
+   * Tên chat mới: tên đã biết trong `names` (Map khoá chat → tên, bỏ tên tạm bắt đầu bằng `unnamed`), không thì mã chat. lastAt = 0.
+   */
+  const fillChats = (selected, rows, max, names, unnamed = UNNAMED_PREFIX_DEFAULT) => {
+    const chats = [...selected]
+    // Nhóm có thể đã nằm trong danh sách với mã có hoặc không có "g": coi hai dạng là một.
+    const forms = chatKeyForms
+    const have = new Set(chats.flatMap(forms))
+    const added = []
+    for (const row of rows) {
+      if (chats.length >= max) break
+      const key = chatKey(row)
+      if (forms(row).some(form => have.has(form))) continue
+      forms(row).forEach(form => have.add(form))
+      const known = names?.get?.(key)
+      const chat = { threadId: row.threadId, isGroup: !!row.isGroup, name: known && known !== row.threadId && !String(known).startsWith(unnamed) ? known : row.threadId, lastAt: 0 }
+      chats.push(chat)
+      added.push(chat)
+    }
+    return { chats, added }
+  }
+  /** Báo cáo danh sách hội thoại: chỉ số nguyên ≥ 0 và khopKho (boolean hoặc null). */
+  const LIST_COUNTERS = ['soDoc', 'soHopLe', 'soAn', 'soMoi', 'soBoHong', 'boQuaNhieuTab', 'boQuaChuaBietAn', 'boQuaDangKhoiPhuc', 'boQuaSaiTheHe', 'boQuaSaiTaiLieu', 'hoanPutNhieuTab']
+  const cleanListReport = value => ({ khopKho: typeof value?.khopKho === 'boolean' ? value.khopKho : null, ...Object.fromEntries(LIST_COUNTERS.map(key => [key, Number.isSafeInteger(value?.[key]) && value[key] >= 0 ? value[key] : 0])) })
   // ── Đồng bộ ban đầu (17/12/2026): công cụ đo dạng gói. Chỉ tên trường an toàn và số lượng, không bao giờ có giá trị. ──
   // Tên trường có thật trong zca-js (commit 7d514b9, src/models và src/apis): khoá ở đầu dòng/sau { , ; trong khai báo type/interface và object literal,
   // bỏ chú thích, bỏ khoá bắt đầu bằng chữ hoa, khoá 1–2 ký tự, khoá > 40 ký tự hoặc > 3 chữ số. 767 tên. Trích bằng:
@@ -443,6 +498,113 @@
     name: storageName(db.name),
     stores: list(db.stores).filter(store => store && typeof store === 'object' && count(store.count)).slice(0, 40).map(store => ({ name: storageName(store.name), count: store.count })),
   }))
+  // ── Dạng bản ghi kho IndexedDB (1.5.3): chỉ tầng 1 của bản ghi (khoá trực tiếp = lược đồ của kho), chỉ tên đã xác minh và kiểu `{}` / `[]` / lá. ──
+  const RECORD_STORES = new Set(['conversation', 'message', 'friend', 'group'])
+  const RECORD_MAX_KEYS = 200
+  const RECORD_MAX_ROWS = 40
+  const RECORD_MAX_SAMPLES = 40
+  const RECORD_PART = /^(?:[A-Za-z_][A-Za-z0-9_]*|\?)(?:\{\}|\[\])?$/
+  const recordKind = value => {
+    if (!value || typeof value !== 'object') return ''
+    if (Array.isArray(value)) return '[]'
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || (typeof Blob !== 'undefined' && value instanceof Blob)) return ''
+    return '{}'
+  }
+  /**
+   * Bước 1 (trong trang): lấy tên khoá tầng 1 và kiểu giá trị của MỘT bản ghi; giá trị không bao giờ được giữ.
+   * Trả null (không phải object/mảng: bỏ), { array: true }, { map: true } (quá 200 khoá) hoặc { keys: [[khoá, '' | '{}' | '[]'], ...] }.
+   */
+  const recordKeys = value => {
+    try {
+      if (!value || typeof value !== 'object') return null
+      if (Array.isArray(value)) return { array: true }
+      if (recordKind(value) === '') return null
+      const keys = []
+      for (const key in value) {
+        if (!Object.prototype.hasOwnProperty.call(value, key)) continue
+        if (keys.length >= RECORD_MAX_KEYS) return { map: true }
+        keys.push([key, recordKind(value[key])])
+      }
+      return { keys }
+    } catch { return null }
+  }
+  /** Tên trường xác minh (a): đoạn đầu của keyPath của kho hoặc của index, chỉ khi thuộc FIELD_NAMES. */
+  const verifiedKeys = paths => new Set(list(paths).filter(path => typeof path === 'string').map(path => path.split('.')[0]).filter(name => FIELD_NAMES.has(name)))
+  /**
+   * Bước 2: từ các mẫu của một kho ra các dòng { dang, n }. Khoá được ghi tên chỉ khi đã xác minh: (a) keyPath của kho/index (`verified`),
+   * hoặc (b) thuộc FIELD_NAMES, có ở ≥2 mẫu và mỗi mẫu đó có ≥3 khoá thuộc FIELD_NAMES. Khoá khác là `?`. Bản ghi có <2 khoá xác minh,
+   * ≥2 khoá `?`, >40 khoá hoặc khoá dạng mã là `map`.
+   */
+  const storeShapes = ({ samples, verified }) => {
+    const rows = list(samples).filter(sample => sample && typeof sample === 'object').slice(0, RECORD_MAX_SAMPLES)
+    const proven = verified instanceof Set ? verified : new Set()
+    const fine = sample => Array.isArray(sample.keys) && sample.keys.length <= 40 && sample.keys.every(([key]) => typeof key === 'string' && shapeKey(key))
+    const seen = new Map()
+    for (const sample of rows) {
+      if (!fine(sample)) continue
+      const known = sample.keys.map(([key]) => key).filter(knownShapeKey)
+      if (known.length >= 3) for (const key of new Set(known)) seen.set(key, (seen.get(key) || 0) + 1)
+    }
+    const counts = new Map()
+    for (const sample of rows) {
+      let dang
+      if (sample.array) dang = '[]'
+      else if (sample.map || !fine(sample)) dang = 'map'
+      else {
+        const named = []
+        const unknown = []
+        for (const [key, kind] of sample.keys) {
+          if (knownShapeKey(key) && (proven.has(key) || (seen.get(key) || 0) >= 2)) named.push(key + kind)
+          else unknown.push(`?${kind}`)
+        }
+        dang = named.length < 2 || unknown.length >= 2 ? 'map' : `{${[...named.sort(), ...unknown].join(',')}}`
+      }
+      counts.set(dang, (counts.get(dang) || 0) + 1)
+    }
+    return [...counts].map(([dang, n]) => ({ dang, n })).sort((a, b) => a.dang < b.dang ? -1 : a.dang > b.dang ? 1 : 0)
+  }
+  /** Ngữ pháp dạng bản ghi: `map` | `[]` | `{` phần (`,` phần)* `}` với phần := (tên FIELD_NAMES | `?`) [`{}` | `[]`], tối đa 40 phần, tối đa một `?`, không trùng tên. */
+  const validRecordShape = dang => {
+    if (typeof dang !== 'string' || dang.length > 2000) return false
+    if (dang === 'map' || dang === '[]') return true
+    if (!dang.startsWith('{') || !dang.endsWith('}')) return false
+    const parts = dang.slice(1, -1).split(',')
+    if (parts.length > 40) return false
+    const names = new Set()
+    for (const part of parts) {
+      if (!RECORD_PART.test(part)) return false
+      const name = part.replace(/(\{\}|\[\])$/, '')
+      if (name !== '?' && !FIELD_NAMES.has(name)) return false
+      if (names.has(name)) return false
+      names.add(name)
+    }
+    // H2: dạng không phải `map` có ít nhất 2 tên trường đã biết và tối đa 1 `?`
+    return parts.filter(part => part.startsWith('?')).length <= 1 && names.size - (names.has('?') ? 1 : 0) >= 2
+  }
+  /** Phần nền dựng lại đúng { kho, dang, n } từ bản trang gửi; trường thừa bị bỏ. Trả { rows, dropped }. */
+  const cleanRecordRows = input => {
+    const all = list(input)
+    const rows = all.filter(row => row && typeof row === 'object' && typeof row.kho === 'string' && RECORD_STORES.has(row.kho)
+      && validRecordShape(row.dang) && Number.isSafeInteger(row.n) && row.n >= 1 && row.n <= 1000)
+      .slice(0, RECORD_MAX_ROWS).map(({ kho, dang, n }) => ({ kho, dang, n }))
+    return { rows, dropped: all.length - rows.length }
+  }
+  /**
+   * Mẫu chờ danh sách ẩn (1.5.3). Đầu vào từ sự kiện `hidden`: docId, uid, docOrigin (timeOrigin của tài liệu), hookMs (lúc hook nạp),
+   * dangNhapMs (lúc thấy đăng nhập, có thể thiếu), nhanLuc (Date.now() lúc phần nền nhận). Trả null khi thiếu/sai docId, uid hay docOrigin;
+   * ngược lại { key, waited, sauHook?, sauDangNhap? } với số ms nguyên 0 ≤ x < 1 giờ (bằng nhau khi làm tròn vẫn nhận). Số sai chỉ bỏ riêng số đó.
+   */
+  const hiddenWaitSample = ({ docId, uid, docOrigin, hookMs, dangNhapMs, nhanLuc }) => {
+    if (typeof docId !== 'string' || !UUID.test(docId) || typeof uid !== 'string' || !uid || !Number.isFinite(docOrigin) || !Number.isFinite(nhanLuc)) return null
+    const since = offset => {
+      if (!Number.isSafeInteger(offset) || offset < 0) return undefined
+      const ms = Math.round(nhanLuc - (docOrigin + offset)) + 0
+      return ms >= 0 && ms < 3600000 ? ms : undefined
+    }
+    const waited = since(0)
+    const sample = { key: `${docId}|${uid}`, waited, sauHook: since(hookMs), sauDangNhap: since(dangNhapMs) }
+    return sample.waited === undefined && sample.sauHook === undefined && sample.sauDangNhap === undefined ? null : sample
+  }
   /** Dung lượng một tin trong bộ giữ của trang: độ dài JSON (ký tự). */
   const recentSize = message => JSON.stringify(message).length
   /**
@@ -628,7 +790,7 @@
     }
     ;[...list(selected)].sort((a, b) => (Number(b?.lastAt) || 0) - (Number(a?.lastAt) || 0)).forEach(seen)
     ;[...list(directory)].reverse().forEach(seen)
-    return [...new Set(order)].filter(id => validGroupId(id) && !named.has(id) && !hidden.has(id) && !(now - (Number(asked?.[id]) || 0) < ASKED_TTL_MS)).slice(0, max)
+    return [...new Set(order)].filter(id => validGroupId(id) && !named.has(id) && !hidden.has(id) && !isHiddenGroup(hidden, id) && !(now - (Number(asked?.[id]) || 0) < ASKED_TTL_MS)).slice(0, max)
   }
   /** Bỏ mục hỏi quá 24 giờ, giữ tối đa MAX_ASKED mục mới nhất. */
   const pruneAsked = (asked, now, max = MAX_ASKED) => Object.fromEntries(Object.entries(asked || {})
@@ -1107,7 +1269,7 @@
     if (flow.step === 'hidden') {
       if (f.hiddenKnown) return { flow: { ...flow, step: 'done', stepAt: now }, actions: [] }
       if (now - flow.stepAt <= CONNECT_LIMITS.hiddenWaitMs) return { flow, actions: [] }
-      if (!flow.hiddenReloaded && tabs.length === 1 && !f.sending) return { flow: { ...flow, hiddenReloaded: true, stepAt: now }, actions: [{ type: 'reload-zalo', tabId: tabs[0].id }] }
+      if (!flow.hiddenReloaded && tabs.length === 1 && !f.sending) return { flow: { ...flow, hiddenReloaded: true, stepAt: now }, actions: [{ type: 'reload-zalo', tabId: tabs[0].id, why: 'hidden' }] }
       if (flow.hiddenReloaded || tabs.length !== 1) return { flow: { ...flow, step: 'done', stepAt: now, note: tabs.length > 1 ? 'many-zalo-tabs' : 'hidden-slow' }, actions: [] }
       return { flow, actions: [] }
     }
@@ -1191,7 +1353,7 @@
     }
   }
 
-  const api = { SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

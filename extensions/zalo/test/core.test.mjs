@@ -904,3 +904,178 @@ test('latencySummary và pushRecent: số lần, trung vị và lớn nhất; ch
   assert.deepEqual(core.pushRecent([1], -5, 3), [1], 'giá trị âm hoặc không phải số nguyên thì bỏ')
   assert.deepEqual(core.pushRecent([1], 1.5, 3), [1])
 })
+
+// ── 1.5.3: dạng bản ghi kho IndexedDB ──
+const recordRows = (records, verified = []) => core.storeShapes({ samples: records.map(r => core.recordKeys(r)).filter(Boolean), verified: core.verifiedKeys(verified) })
+
+test('recordKeys/storeShapes: chỉ tầng 1; giá trị object/mảng chỉ ghi kiểu, không liệt kê khoá con; không lộ tên người, số điện thoại, nội dung', () => {
+  const record = { uid: '0912345678', name: 'Mai Lan', avatar: 'u', data: { 'Tuấn Anh': 1, item: 2 }, items: ['bí mật'] }
+  // Một mẫu: data/items chưa xác minh → hai khoá `?` → map
+  const rows = recordRows([record])
+  assert.deepEqual(rows, [{ dang: 'map', n: 1 }])
+  // keyPath/index xác minh data, items → chỉ tên khoá và kiểu
+  const verified = recordRows([record, { ...record, uid: '0987654321', name: 'Tuấn Anh' }], ['data', 'items'])
+  assert.deepEqual(verified, [{ dang: '{avatar,data{},items[],name,uid}', n: 2 }])
+  const text = JSON.stringify([rows, verified])
+  for (const secret of ['0912345678', '0987654321', 'Mai Lan', 'Tuấn Anh', 'bí mật', 'item"', 'item:']) assert.ok(!text.includes(secret), `lộ ${secret}`)
+})
+
+test('recordKeys/storeShapes: khoá tên người, khoá mã, >200 khoá và khoá đơn lẻ đều thành map', () => {
+  assert.deepEqual(recordRows([{ MaiLan: 1, TuanAnh: 2 }]), [{ dang: 'map', n: 1 }])
+  assert.deepEqual(recordRows([{ 123456789: {} }]), [{ dang: 'map', n: 1 }])
+  assert.deepEqual(recordRows([Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`name${i % 3}k${i}`, i]))]), [{ dang: 'map', n: 1 }])
+  assert.deepEqual(core.recordKeys(Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`k${i}`, i]))), { map: true })
+  // {data:{item:1}}: một khoá → map; `item` không bao giờ xuất hiện
+  const single = recordRows([{ data: { item: 1 } }], ['data'])
+  assert.deepEqual(single, [{ dang: 'map', n: 1 }])
+  assert.ok(!JSON.stringify(single).includes('item'))
+  assert.deepEqual(recordRows([{ item: 1 }]), [{ dang: 'map', n: 1 }])
+  // mảng, lá, null
+  assert.deepEqual(recordRows([[1, 2], 'chuỗi', null, 7, new Uint8Array(4), new ArrayBuffer(2)]), [{ dang: '[]', n: 1 }])
+})
+
+test('storeShapes: khoá chỉ được ghi tên khi xác minh (a) keyPath/index hoặc (b) ở ≥2 mẫu mỗi mẫu ≥3 khoá thuộc từ điển', () => {
+  // (b) item chỉ có ở 1 mẫu → `?`; zalo cũng 1 mẫu → `?`; mỗi bản ghi chỉ có 1 khoá `?`
+  const rows = recordRows([{ uid: 1, name: 'a', avatar: 'b', item: 1 }, { uid: 2, name: 'c', avatar: 'd', zalo: 2 }])
+  assert.deepEqual(rows, [{ dang: '{avatar,name,uid,?}', n: 2 }])
+  assert.ok(!JSON.stringify(rows).includes('item') && !JSON.stringify(rows).includes('zalo'))
+  // (b) cần ≥3 khoá từ điển trong mỗi mẫu: hai mẫu chỉ có 2 khoá từ điển → không xác minh
+  assert.deepEqual(recordRows([{ uid: 1, name: 'a' }, { uid: 2, name: 'b' }]), [{ dang: 'map', n: 2 }])
+  // (a) keyPath thuộc từ điển được giữ dù chỉ một mẫu, miễn bản ghi có ≥2 khoá xác minh; keyPath ngoài từ điển và tên index lạ không ra
+  const keyed = core.storeShapes({ samples: [core.recordKeys({ userId: 9, uid: 8, other: 1 })], verified: core.verifiedKeys(['userId', 'uid.sub', 'khongCoTrongTuDien', ['x']]) })
+  assert.deepEqual(keyed, [{ dang: '{uid,userId,?}', n: 1 }])
+  assert.deepEqual([...core.verifiedKeys(['userId', 'uid.sub', 'khongCoTrongTuDien', 5, null])].sort(), ['uid', 'userId'])
+  // > 40 khoá → map; 2 khoá lạ → map
+  const wide = Object.fromEntries(Array.from({ length: 41 }, (_, i) => [`k${i % 1000}x`, i]))
+  assert.deepEqual(recordRows([wide]), [{ dang: 'map', n: 1 }])
+  assert.deepEqual(recordRows([{ uid: 1, name: 'a', avatar: 'b', lạ1: 1, la2: 2 }]), [{ dang: 'map', n: 1 }])
+  // giá trị kiểu object/mảng/lá của khoá đã xác minh
+  assert.deepEqual(recordRows([{ uid: 1, name: { first: 'x' }, avatar: [1] }], ['uid', 'name', 'avatar']), [{ dang: '{avatar[],name{},uid}', n: 1 }])
+})
+
+test('cleanRecordRows: phần nền dựng lại đúng { kho, dang, n }; kho ngoài 4 tên, dạng sai ngữ pháp/tên lạ, n sai, trường thừa → bỏ, cộng vào dropped; ≤40 dòng', () => {
+  const ok = { kho: 'conversation', dang: '{avatar,name,uid,?}', n: 3, noiDung: 'tin nhắn bí mật', ten: 'Mai Lan' }
+  const out = core.cleanRecordRows([ok, { kho: 'message', dang: 'map', n: 1 }, { kho: 'friend', dang: '[]', n: 2 }, { kho: 'group', dang: '{name,uid}', n: 1000 }])
+  assert.deepEqual(out.rows, [
+    { kho: 'conversation', dang: '{avatar,name,uid,?}', n: 3 }, { kho: 'message', dang: 'map', n: 1 }, { kho: 'friend', dang: '[]', n: 2 }, { kho: 'group', dang: '{name,uid}', n: 1000 },
+  ])
+  assert.equal(out.dropped, 0)
+  const bad = [
+    { kho: 'conversations', dang: 'map', n: 1 }, { kho: 'zdb_#', dang: 'map', n: 1 }, { kho: 'message', dang: '{MaiLan,uid}', n: 1 }, { kho: 'message', dang: '{name,uid{a}}', n: 1 },
+    { kho: 'message', dang: '{uid,uid}', n: 1 }, { kho: 'message', dang: '{?,?}', n: 1 }, { kho: 'message', dang: '{}', n: 1 }, { kho: 'message', dang: '{name,uid}', n: 0 }, { kho: 'message', dang: '{name,uid}', n: 1001 },
+    { kho: 'message', dang: '{name,uid}', n: 1.5 }, { kho: 'message', dang: '{name,uid}', n: '2' }, { kho: 'message', dang: 'Mai Lan', n: 1 }, { kho: 'message', dang: ':map', n: 1 }, { kho: 'message', dang: '{uid:1,name}', n: 1 },
+    null, 'x', { kho: 'message', n: 1 },
+  ]
+  const cleaned = core.cleanRecordRows(bad)
+  assert.deepEqual(cleaned.rows, [])
+  assert.equal(cleaned.dropped, bad.length)
+  const many = Array.from({ length: 55 }, () => ({ kho: 'group', dang: 'map', n: 1 }))
+  const cut = core.cleanRecordRows(many)
+  assert.equal(cut.rows.length, 40); assert.equal(cut.dropped, 15)
+  assert.deepEqual(core.cleanRecordRows(undefined), { rows: [], dropped: 0 })
+  // Dạng đầu ra của storeShapes luôn qua được bộ lọc nền
+  for (const row of recordRows([{ uid: 1, name: 'a', avatar: 'b', x: 1 }, { uid: 1, name: { a: 1 }, avatar: [], y: 1 }], ['name'])) assert.ok(core.validRecordShape(row.dang), row.dang)
+})
+
+test('hiddenWaitSample: số đo từ lúc tải, từ lúc hook nạp, từ lúc đăng nhập; số sai chỉ bỏ riêng số đó; bằng nhau khi làm tròn vẫn nhận; sai docId/uid/docOrigin → null', () => {
+  const docId = '12345678-1234-4234-8234-123456789abc'
+  const base = { docId, uid: 'u1', docOrigin: 1_000_000.4, hookMs: 20, dangNhapMs: 5000, nhanLuc: 1_000_000 + 7000 }
+  assert.deepEqual(core.hiddenWaitSample(base), { key: `${docId}|u1`, waited: 7000, sauHook: 6980, sauDangNhap: 2000 })
+  assert.equal(core.hiddenWaitSample({ ...base, nhanLuc: 1_000_000.4 + 5000 }).sauDangNhap, 0, 'bằng nhau')
+  assert.equal(core.hiddenWaitSample({ ...base, nhanLuc: 1_000_000.4 + 5000 - 0.4 }).sauDangNhap, 0, 'bằng nhau khi làm tròn')
+  const noLogin = core.hiddenWaitSample({ ...base, dangNhapMs: undefined })
+  assert.equal(noLogin.sauDangNhap, undefined); assert.equal(noLogin.sauHook, 6980)
+  assert.equal(core.hiddenWaitSample({ ...base, hookMs: -1 }).sauHook, undefined)
+  assert.equal(core.hiddenWaitSample({ ...base, hookMs: 1.5 }).sauHook, undefined)
+  assert.equal(core.hiddenWaitSample({ ...base, dangNhapMs: 9000 }).sauDangNhap, undefined, 'đăng nhập sau lúc nhận: âm → bỏ')
+  assert.equal(core.hiddenWaitSample({ ...base, nhanLuc: 1_000_000 + 3_700_000 }), null, 'quá 1 giờ: mọi số đều bỏ')
+  for (const bad of [{ docId: 'x' }, { docId: undefined }, { uid: '' }, { docOrigin: undefined }, { docOrigin: 'a' }, { nhanLuc: undefined }]) assert.equal(core.hiddenWaitSample({ ...base, ...bad }), null, JSON.stringify(bad))
+  assert.equal(core.hiddenWaitSample({ ...base, hookMs: undefined, dangNhapMs: undefined }).waited, 7000, 'thiếu hookMs/dangNhapMs vẫn có số `waited`')
+})
+
+test('validRecordShape/cleanRecordRows: ràng buộc H2 ở phần nền — cần ≥2 tên đã biết, ≤1 `?`, ≤40 khoá', () => {
+  const rows = dang => core.cleanRecordRows([{ kho: 'friend', dang, n: 1 }])
+  assert.equal(rows('{item}').rows.length, 0); assert.equal(rows('{item}').dropped, 1)
+  assert.equal(rows('{?,?,name,uid}').rows.length, 0)
+  assert.equal(rows('{?,name}').rows.length, 0, 'chỉ 1 tên đã biết')
+  assert.equal(rows('{name}').rows.length, 0)
+  assert.equal(rows('{item,name}').rows.length, 1)
+  assert.equal(rows('{name,uid,?}').rows.length, 1)
+  assert.equal(rows('map').rows.length, 1); assert.equal(rows('[]').rows.length, 1)
+  const many = names => `{${names.join(',')}}`
+  const known = [...core.FIELD_NAMES].slice(0, 41)
+  assert.equal(rows(many(known.slice(0, 40))).rows.length, 1)
+  assert.equal(rows(many(known)).rows.length, 0, '41 khoá')
+})
+
+// ── 1.6.0: danh sách hội thoại có sẵn trong trình duyệt ──
+test('conversationChats: chỉ lấy userId/isGroup hợp lệ, nhóm bỏ chữ g, bỏ trùng, sai dạng được đếm, không trả trường nào khác', () => {
+  const records = [
+    { userId: '111', isGroup: false, displayName: 'Tên bí mật', avatar: 'a', memberIds: ['1'], label: null },
+    { userId: 'g123', isGroup: true, displayName: 'Nhóm bí mật', topMember: 'x' },
+    { userId: '456', isGroup: true },
+    { userId: 'g123', isGroup: true }, // trùng
+    { userId: '111', isGroup: false }, // trùng
+    { userId: 'abc1', isGroup: false }, // chứa chữ
+    { userId: '777', isGroup: 'true' }, // sai kiểu
+    { userId: 888, isGroup: false }, // số, không phải chuỗi
+    { userId: 'g', isGroup: true }, { userId: 'gg1', isGroup: true }, { userId: '9'.repeat(31), isGroup: false }, null, 'x',
+  ]
+  const out = core.conversationChats(records)
+  assert.deepEqual(out.chats, [{ threadId: '111', isGroup: false }, { threadId: '123', isGroup: true }, { threadId: '456', isGroup: true }])
+  assert.equal(out.read, records.length)
+  assert.equal(out.bad, 8)
+  assert.ok(!JSON.stringify(out).includes('bí mật'))
+  for (const chat of out.chats) assert.deepEqual(Object.keys(chat).sort(), ['isGroup', 'threadId'])
+  assert.deepEqual(core.conversationChats(undefined), { chats: [], read: 0, bad: 0 })
+})
+
+test('conversationChats: tối đa 600 bản ghi', () => {
+  const records = Array.from({ length: 700 }, (_, i) => ({ userId: String(1000 + i), isGroup: false }))
+  const out = core.conversationChats(records)
+  assert.equal(out.chats.length, 600)
+  assert.equal(out.read, 600)
+})
+
+test('isHiddenChat: nhóm ẩn theo mã có hoặc không có g, chat 1-1 theo đúng mã', () => {
+  const hidden = new Set(['g123', '777'])
+  assert.equal(core.isHiddenChat(hidden, { threadId: '123', isGroup: true }), true)
+  assert.equal(core.isHiddenChat(hidden, { threadId: 'g123', isGroup: true }), true)
+  assert.equal(core.isHiddenChat(new Set(['123']), { threadId: 'g123', isGroup: true }), true)
+  assert.equal(core.isHiddenChat(hidden, { threadId: '123', isGroup: false }), false, 'chat 1-1 trùng số với nhóm ẩn thì không ẩn')
+  assert.equal(core.isHiddenChat(hidden, { threadId: '777', isGroup: false }), true)
+  assert.equal(core.isHiddenChat(hidden, { threadId: '777', isGroup: true }), true, 'nhóm: mã trần cũng tính là ẩn (an toàn)')
+  assert.equal(core.isHiddenChat(null, { threadId: '1', isGroup: false }), false)
+  const rows = [{ threadId: '123', isGroup: true }, { threadId: '5', isGroup: false }]
+  assert.deepEqual(core.filterSelected(rows, new Set(rows.map(core.chatKey)), hidden), [rows[1]], 'filterSelected cũng loại nhóm ẩn theo mã g')
+})
+
+test('fillChats: giữ nguyên chat có sẵn, chỉ nối thêm cho tới khi đủ max, không đổi tên chat có sẵn', () => {
+  const selected = [{ threadId: '1', isGroup: false, name: 'Mai', lastAt: 50 }, { threadId: '2', isGroup: true, name: 'Nhóm Hai', lastAt: 40 }]
+  const rows = [{ threadId: '1', isGroup: false }, { threadId: '3', isGroup: false }, { threadId: '4', isGroup: true }, { threadId: '5', isGroup: true }]
+  const names = new Map([['group:4', 'Nhóm Bốn'], ['group:5', 'Nhóm chưa rõ tên (có A)'], ['direct:1', '1']])
+  const out = core.fillChats(selected, rows, 4, names, 'Nhóm chưa rõ tên')
+  assert.deepEqual(out.chats.slice(0, 2), selected)
+  assert.deepEqual(out.chats.slice(2), [{ threadId: '3', isGroup: false, name: '3', lastAt: 0 }, { threadId: '4', isGroup: true, name: 'Nhóm Bốn', lastAt: 0 }])
+  assert.equal(out.added.length, 2)
+  const full = core.fillChats(selected, rows, 2, names)
+  assert.deepEqual([full.chats, full.added], [selected, []], 'đã đủ: không thêm, không bỏ')
+  assert.equal(selected.length, 2, 'không sửa mảng đầu vào')
+})
+
+test('cleanListReport: chỉ số nguyên không âm và boolean/null', () => {
+  const out = core.cleanListReport({ khopKho: 'có', soDoc: 3, soMoi: -1, soAn: 1.5, soHopLe: '2', hoanPutNhieuTab: 4, tenChat: 'x' })
+  assert.equal(out.khopKho, null)
+  assert.deepEqual([out.soDoc, out.soMoi, out.soAn, out.soHopLe, out.hoanPutNhieuTab], [3, 0, 0, 0, 4])
+  assert.ok(!('tenChat' in out))
+  assert.equal(core.cleanListReport({ khopKho: true }).khopKho, true)
+  for (const value of Object.values(core.cleanListReport(undefined))) assert.ok(value === null || Number.isSafeInteger(value))
+})
+
+test('chatKeyForms: nhóm số có/không g là cùng một nhóm; mã khác và chat 1-1 chỉ có khoá của mình', () => {
+  assert.deepEqual(core.chatKeyForms({ threadId: '123', isGroup: true }), ['group:123', 'group:g123'])
+  assert.deepEqual(core.chatKeyForms({ threadId: 'g123', isGroup: true }), ['group:123', 'group:g123'])
+  assert.deepEqual(core.chatKeyForms({ threadId: 'group-selected', isGroup: true }), ['group:group-selected'])
+  assert.deepEqual(core.chatKeyForms({ threadId: '123', isGroup: false }), ['direct:123'])
+  assert.equal(core.isHiddenChat(new Set(['g123']), { threadId: '123', isGroup: true }) && core.isHiddenChat(new Set(['123']), { threadId: 'g123', isGroup: true }), true)
+})
