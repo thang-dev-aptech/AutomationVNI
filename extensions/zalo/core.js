@@ -216,7 +216,7 @@
   }
   const chatKey = chat => `${chat?.isGroup ? 'group' : 'direct'}:${String(chat?.threadId ?? '')}`
   /** Chat ẩn: nhóm theo mã chuẩn (có hoặc không có "g"), chat 1-1 theo mã đúng như danh sách ẩn. Mọi chỗ quyết định chat ẩn dùng hàm này. */
-  const isHiddenChat = (hidden, chat) => !!hidden && !!chat && (chat.isGroup ? isHiddenGroup(hidden, String(chat.threadId ?? '')) : hidden.has(chat.threadId))
+  const isHiddenChat = (hidden, chat) => !!hidden && !!chat && (hidden.has(chat.threadId) || (!!chat.isGroup && isHiddenGroup(hidden, String(chat.threadId ?? ''))))
   const filterSelected = (rows, selected, hidden) => rows.filter(row => row?.threadId && !isHiddenChat(hidden, row) && selected.has(chatKey(row)))
   /**
    * Lấy mọi chat: thêm chat vừa có tin vào danh sách, xếp theo giờ tin mới nhất (`lastAt`), quá `max` thì bỏ chat có tin cũ nhất.

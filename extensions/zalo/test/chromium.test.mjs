@@ -1803,3 +1803,28 @@ test('Chromium 1.6.0: nâng cấp từ 1.5.3 — chỉ chat có lastAt > 0 đư�
     assert.deepEqual((await w.store('msgSeen'))['my-work-uid'], ['group:456'])
   } finally { await w.close() }
 })
+
+test('Chromium 1.6.0: sự kiện danh sách hội thoại của thế hệ ghép cũ, UID lạ hoặc tài liệu lạ bị bỏ trước mọi ghi; chat ẩn bị lọc lại ở phần nền', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.hiddenIds = ['5002']
+    await w.launch(); await loggedIn(w); await w.pair()
+    await sleep(3000) // lượt đọc thật (DB không có) đã qua
+    const gen = (await w.store('pairGen'))
+    const tabId = await w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(ts => ts[0].id)')
+    const send = (patch, uid = 'my-work-uid') => w.run(w.sw, `onConversations(${JSON.stringify(uid)}, ${JSON.stringify({ ownerUid: uid, replayGen: gen, matched: true, read: 2, bad: 0, docId: 'doc-la', chats: [{ threadId: '4242', isGroup: false }, { threadId: '5002', isGroup: false }], ...patch })}, ${tabId}).then(() => 1)`)
+    const counters = async () => (await w.report()).dongBo.dsHoiThoai
+    const base = await counters()
+    await send({ replayGen: gen - 1 }); await send({ replayGen: 'x' }); await send({}, 'uid-la')
+    await sleep(300)
+    let now = await counters()
+    assert.equal(now.boQuaSaiTheHe - base.boQuaSaiTheHe, 3)
+    await send({}) // đúng thế hệ nhưng docId không phải tài liệu đã báo danh sách ẩn
+    await sleep(300)
+    now = await counters()
+    assert.equal(now.boQuaSaiTaiLieu - base.boQuaSaiTaiLieu, 1)
+    assert.ok(!crm.channel('my-work-uid').chats.some(c => ['4242', '5002'].includes(c.threadId)))
+    assert.deepEqual(putBodies(crm).filter(r => JSON.stringify(r.body).includes('4242')), [])
+  } finally { await w.close() }
+})

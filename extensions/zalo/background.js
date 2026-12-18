@@ -524,6 +524,13 @@ const dropHiddenLocal = async (state, hidden) => {
   else if (chatDirectory.length !== (state.chatDirectory || []).length || serverChats.length !== (state.serverChats || []).length) await save({ chatDirectory, serverChats })
   const rows = (await queueRows()).filter(row => C.isHiddenChat(hidden, row))
   if (rows.length) await removeRows(rows)
+  // Bằng chứng tin và khoá chỉ-từ-danh-sách cũng là mã chat: chat ẩn thì không giữ lại.
+  const owner = ownerUid(state)
+  for (const field of ['msgSeen', 'listOnly']) {
+    const keys = (state[field] || {})[owner] || []
+    const kept = keys.filter(key => !C.isHiddenChat(hidden, { isGroup: key.startsWith('group:'), threadId: key.slice(key.indexOf(':') + 1) }))
+    if (kept.length !== keys.length) await save({ [field]: { ...(state[field] || {}), [owner]: kept } })
+  }
   // Mã nhóm đã hỏi tên cũng là mã chat: chat ẩn thì không giữ lại.
   const asked = Object.entries(state.groupAskedAt || {}).filter(([id]) => !hidden.has(id) && !C.isHiddenGroup(hidden, id))
   if (asked.length !== Object.keys(state.groupAskedAt || {}).length) await save({ groupAskedAt: Object.fromEntries(asked) })
