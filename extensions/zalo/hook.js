@@ -46,43 +46,91 @@
     const shapes = core.createShapeTable()
     const openedAt = performance.now()
     const noteShape = (source, value) => quiet(() => { core.noteShape(shapes, source, value, (performance.now() - openedAt) / 1000) })
-    /** Tên cơ sở dữ liệu IndexedDB của trang và số dòng mỗi kho: chỉ đếm, không đọc dòng nào. Đóng kết nối ngay, nhường khi trang cần nâng phiên bản. */
-    const storageCensus = async () => {
-      if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return []
+    /**
+     * Tên cơ sở dữ liệu IndexedDB của trang, số dòng mỗi kho, và (1.5.3) dạng bản ghi của bốn kho conversation/message/friend/group trong DB `zdb_#`:
+     * tối đa 5 bản ghi mỗi kho, 40 bản ghi cả lượt (getAll có giới hạn, cùng giao dịch readonly); chỉ tên khoá tầng 1 và kiểu, không giữ giá trị.
+     * Một hạn chót chung `ctl.deadline`: quá hạn thì đóng kết nối, huỷ giao dịch và bỏ mọi kết quả. Đóng kết nối ngay, nhường khi trang cần nâng phiên bản.
+     */
+    const storageCensus = async ctl => {
+      if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return { khoTrang: [], banGhiKho: [] }
+      const late = () => ctl.expired || performance.now() >= ctl.deadline
       const out = []
+      const pool = new Map() // kho -> { samples, verified }
+      let budget = core.RECORD_MAX_SAMPLES
       for (const info of (await indexedDB.databases()).slice(0, 20)) {
-        const stores = await new Promise(resolve => {
+        if (late()) return { khoTrang: [], banGhiKho: [] }
+        const wantRecords = core.storageName(info.name) === 'zdb_#'
+        const part = await new Promise(resolve => {
           let request
-          try { request = indexedDB.open(info.name) } catch { return resolve([]) }
+          let abandoned = false
+          try { request = indexedDB.open(info.name) } catch { return resolve(null) }
           request.onupgradeneeded = () => { try { request.transaction.abort() } catch {} } // không bao giờ tạo hay nâng cơ sở dữ liệu của trang
-          request.onerror = () => resolve([])
-          request.onblocked = () => resolve([])
+          request.onerror = () => resolve(null)
+          request.onblocked = () => { abandoned = true; resolve(null) } // onsuccess đến muộn chỉ đóng kết nối
           request.onsuccess = () => {
             const db = request.result
             db.onversionchange = () => db.close()
+            if (abandoned || late()) { db.close(); return resolve(null) }
             try {
               const names = [...db.objectStoreNames].slice(0, 40)
-              if (!names.length) { db.close(); return resolve([]) }
+              if (!names.length) { db.close(); return resolve({ rows: [], samples: [] }) }
               const tx = db.transaction(names, 'readonly')
               const rows = names.map(name => ({ name, count: 0 }))
-              rows.forEach((row, i) => { const q = tx.objectStore(names[i]).count(); q.onsuccess = () => { row.count = q.result } })
-              tx.oncomplete = () => { db.close(); resolve(rows) }
-              tx.onerror = tx.onabort = () => { db.close(); resolve(rows) }
-            } catch { db.close(); resolve([]) }
+              const samples = [] // { kho, keys, paths }
+              rows.forEach((row, i) => {
+                const store = tx.objectStore(names[i])
+                const q = store.count(); q.onsuccess = () => { row.count = q.result }
+                const kho = core.storageName(names[i])
+                if (!wantRecords || !core.RECORD_STORES.has(kho) || budget <= 0 || late()) return
+                const limit = Math.min(5, budget)
+                budget -= limit
+                const paths = []
+                try {
+                  if (typeof store.keyPath === 'string') paths.push(store.keyPath)
+                  for (const indexName of [...store.indexNames].slice(0, 20)) { const path = store.index(indexName).keyPath; if (typeof path === 'string') paths.push(path) }
+                } catch {}
+                const all = store.getAll(null, limit)
+                all.onsuccess = () => {
+                  if (late()) { try { tx.abort() } catch {} return }
+                  const records = (Array.isArray(all.result) ? all.result : []).slice(0, limit)
+                  samples.push({ kho, paths, keys: records.map(record => core.recordKeys(record)).filter(Boolean) })
+                  budget += limit - records.length // trả lại phần chưa dùng
+                }
+              })
+              tx.oncomplete = () => { db.close(); resolve(late() ? null : { rows, samples }) }
+              tx.onerror = tx.onabort = () => { db.close(); resolve(null) } // kết quả dở dang: không dùng
+            } catch { try { db.close() } catch {} resolve(null) }
           }
         })
-        out.push({ name: core.storageName(info.name), stores: stores.map(store => ({ name: core.storageName(store.name), count: store.count })) })
+        if (!part) continue
+        out.push({ name: core.storageName(info.name), stores: part.rows.map(store => ({ name: core.storageName(store.name), count: store.count })) })
+        for (const sample of part.samples) {
+          const slot = pool.get(sample.kho) || { samples: [], verified: new Set() }
+          slot.samples.push(...sample.keys)
+          for (const name of core.verifiedKeys(sample.paths)) slot.verified.add(name)
+          pool.set(sample.kho, slot)
+        }
       }
-      return core.cleanStores(out)
+      if (late()) return { khoTrang: [], banGhiKho: [] }
+      const merged = new Map()
+      for (const [kho, slot] of pool) for (const row of core.storeShapes(slot)) { const key = `${kho}\u0000${row.dang}`; const old = merged.get(key); if (old) old.n += row.n; else merged.set(key, { kho, dang: row.dang, n: row.n }) }
+      return { khoTrang: core.cleanStores(out), banGhiKho: [...merged.values()].slice(0, 40) }
     }
     const shapeReport = async id => {
-      let khoTrang = []
-      try { khoTrang = await Promise.race([storageCensus(), new Promise(resolve => setTimeout(() => resolve([]), 3000))]) } catch { khoTrang = [] }
-      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang })
+      const ctl = { deadline: performance.now() + 3000, expired: false }
+      let found = { khoTrang: [], banGhiKho: [] }
+      let timer
+      try {
+        const got = await Promise.race([storageCensus(ctl), new Promise(resolve => { timer = setTimeout(() => { ctl.expired = true; resolve(null) }, 3000) })])
+        if (got && !ctl.expired) found = got
+      } catch { /* mọi lỗi: để rỗng */ }
+      clearTimeout(timer)
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho })
     }
 
     // Mã tài khoản nằm ở thông tin đăng nhập, tên nằm ở hồ sơ: hai gói về riêng, không theo thứ tự cố định.
     let loginUid = ''
+    let loginAt = null // performance.now() lúc thấy UID đăng nhập hiện tại (đặt lại khi đổi UID)
     let profile = null
     let groups = []
     // Ảnh và trạng thái số của chính chủ: chỉ phát khi UID của hồ sơ trùng UID đăng nhập. Không bao giờ giữ hay phát chữ số.
@@ -121,7 +169,7 @@
       }
       return changed
     }
-    const emitHidden = () => { if (hs.hidden && hs.hiddenOwner && hs.hiddenOwner === ownUid()) emit({ kind: 'hidden', ownerUid: hs.hiddenOwner, ids: hs.hidden }) }
+    const emitHidden = () => { if (hs.hidden && hs.hiddenOwner && hs.hiddenOwner === ownUid()) emit({ kind: 'hidden', ownerUid: hs.hiddenOwner, ids: hs.hidden, hookMs: Math.round(openedAt), ...(loginAt !== null ? { dangNhapMs: loginAt } : {}) }) }
     // Báo hook đã chạy và phát lại những gì đã biết: account trước, hidden sau. Gọi khi hook khởi động, khi cầu nối báo sẵn sàng và khi phần nền yêu cầu `replay`.
     const announce = () => {
       emit({ kind: 'hook-ready' })
@@ -165,6 +213,7 @@
         if (mine && mine.uid !== found.loginUid) mine = null // hồ sơ của tài khoản trước không bao giờ đi theo tài khoản mới
         if (!loginUid) { mine = early.get(found.loginUid) || mine; selfChanged = !!mine } // hồ sơ tới trước thông tin đăng nhập: giờ mới đủ điều kiện phát
         early.clear()
+        if (loginUid !== found.loginUid) loginAt = Math.round(performance.now())
         loginUid = found.loginUid
       }
       if (found.profile) { profile = { uid: found.profile.uid, name: found.profile.name }; if (noteSelf(found.profile)) selfChanged = true }

@@ -1180,6 +1180,64 @@ test('Chromium: đồng bộ ban đầu — tin Zalo Web tải trước khi ghé
   } finally { await w.close() }
 })
 
+test('Chromium: 1.5.3 — banGhiKho chỉ dạng bản ghi (không tên/số/nội dung), DB không đổi; mẫu chờ danh sách ẩn chỉ ghi lần đầu; taiLaiAnCham chỉ tăng khi tải lại vì chờ ẩn thành công; báo cáo không thêm lời gọi Zalo/CRM', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    zalo.groupNames = { 1001: 'Nhóm A', 1003: 'Nhóm ẩn' }
+    await w.launch()
+    await loggedIn(w)
+    // Kho IndexedDB giả: bản ghi chứa tên người, số điện thoại, nội dung tin.
+    await w.run(w.zaloTab, `new Promise(r=>{const q=indexedDB.open('zdb_1234567890');q.onupgradeneeded=()=>{const d=q.result
+      const c=d.createObjectStore('conversation',{keyPath:'userId'});c.createIndex('byName','displayName')
+      c.put({userId:'u-0912345678',displayName:'Nguyễn Mai Lan',avatar:'a',lastMessage:{text:'bí-mật-1'},zzTuyChinh:1});c.put({userId:'u-0987654321',displayName:'Trần Tuấn Anh',avatar:'b',lastMessage:{text:'bí-mật-2'},zzKhac:2})
+      const m=d.createObjectStore('message',{autoIncrement:true});m.put({msgId:'7316203948576204123',content:'nội dung tin thật',uidFrom:'0912345678',ts:'1'});m.put({msgId:'7316203948576204124',content:'tin hai',uidFrom:'0987654321',ts:'2'})
+      d.createObjectStore('cache').put({secret:'khong-doc'},'k')};q.onsuccess=()=>{q.result.close();r(1)}})`)
+    await w.pair()
+    await w.waitFor(async () => ((await w.report()).dongBo.choDanhSachAnMs || []).length >= 1, 'chưa có mẫu chờ danh sách ẩn', 30000)
+    const idbState = () => w.run(w.zaloTab, `new Promise(r=>{const q=indexedDB.open('zdb_1234567890');q.onsuccess=()=>{const d=q.result;const tx=d.transaction(['conversation','message'],'readonly');const out={version:d.version,names:[...d.objectStoreNames]};let n=0;for(const s of ['conversation','message']){const a=tx.objectStore(s).count();a.onsuccess=()=>{out[s]=a.result;if(++n===2){d.close();r(JSON.stringify(out))}}}}})`)
+    const report = await w.report()
+    const d = report.dongBo
+    assert.equal(await idbState(), JSON.stringify({ version: 1, names: ['cache', 'conversation', 'message'], conversation: 2, message: 2 }), 'DB của trang không đổi')
+    const kho = Object.fromEntries(d.banGhiKho.map(row => [row.kho, row]))
+    assert.deepEqual(Object.keys(kho).sort(), ['conversation', 'message'], JSON.stringify(d.banGhiKho))
+    assert.equal(d.banGhiKhoKhac, 0)
+    // conversation: keyPath userId, index displayName, và avatar/lastMessage (≥2 mẫu, ≥3 khoá từ điển) xác minh; zz… là `?` (mỗi mẫu một khoá)
+    assert.deepEqual(kho.conversation, { kho: 'conversation', dang: '{avatar,displayName,lastMessage{},userId,?}', n: 2 })
+    assert.deepEqual(kho.message, { kho: 'message', dang: '{content,msgId,uidFrom,?}', n: 2 })
+    assert.ok(d.banGhiKho.every(row => Object.keys(row).sort().join() === 'dang,kho,n'))
+    // Mẫu chờ danh sách ẩn: một mẫu cho mỗi (tài liệu, UID), tách theo hook/đăng nhập, không lớn hơn mốc từ lúc tải trang.
+    for (const key of ['choAnSauHookMs', 'choAnSauDangNhapMs', 'choDanhSachAnMs']) assert.ok(d[key].length >= 1 && d[key].every(Number.isSafeInteger), `${key}: ${JSON.stringify(d[key])}`)
+    assert.ok(d.choAnSauHookMs[0] <= d.choDanhSachAnMs[0] && d.choAnSauDangNhapMs[0] <= d.choAnSauHookMs[0] + 1, JSON.stringify([d.choAnSauHookMs, d.choAnSauDangNhapMs, d.choDanhSachAnMs]))
+    const first = [d.choAnSauHookMs.length, d.choAnSauDangNhapMs.length, d.choDanhSachAnMs.length]
+    // Phát lại hidden (announce) không ghi thêm mẫu.
+    await w.run(w.zaloTab, "document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id: 'r1', kind: 'replay' }) })); 1")
+    await w.run(w.zaloTab, "window.pushHidden(['1003']); 1")
+    await sleep(800)
+    const again = (await w.report()).dongBo
+    assert.deepEqual([again.choAnSauHookMs.length, again.choAnSauDangNhapMs.length, again.choDanhSachAnMs.length], first, 'phát lại hidden không được thêm mẫu')
+    // taiLaiAnCham: chỉ tăng khi hành động tải lại do chờ ẩn (why:'hidden') VÀ tab.reload thành công.
+    assert.equal(again.taiLaiAnCham, 0)
+    const tabId = Number(await w.run(w.sw, "(async () => { const tabs = await chrome.tabs.query({}); return tabs.find(t => /127\\.0\\.0\\.1/.test(t.url || '') && !/chrome-extension/.test(t.url))?.id })()"))
+    assert.ok(tabId > 0, 'không tìm thấy tab Zalo giả')
+    await w.run(w.sw, `runAction({ type: 'reload-zalo', tabId: 999999, why: 'hidden' }, {}).then(() => 1)`) // tải lại thất bại
+    await w.run(w.sw, `runAction({ type: 'reload-zalo', tabId: ${tabId} }, {}).then(() => 1)`) // nhánh khác (tab mở trước khi cài): không tính
+    assert.equal((await w.report()).dongBo.taiLaiAnCham, 0, 'thất bại hoặc nhánh khác không được tăng')
+    await w.run(w.sw, `runAction({ type: 'reload-zalo', tabId: ${tabId}, why: 'hidden' }, {}).then(() => 1)`)
+    await w.waitFor(async () => (await w.report()).dongBo.taiLaiAnCham === 1, 'tải lại do chờ ẩn chưa được đếm', 20000)
+    // Báo cáo không thêm lời gọi Zalo giả và không có PUT/POST mới lên CRM giả.
+    await sleep(1500)
+    const crmBefore = crm.log.length
+    const activeBefore = JSON.stringify(zalo.active())
+    const logged = await w.report()
+    await w.report()
+    assert.equal(crm.log.length, crmBefore, 'báo cáo gửi thêm gì lên CRM')
+    assert.equal(JSON.stringify(zalo.active()), activeBefore)
+    const text = JSON.stringify(logged)
+    for (const secret of [...secretMarkers(), 'Mai Lan', 'Tuấn Anh', '0912345678', '0987654321', 'bí-mật', 'nội dung tin', 'tin hai', '7316203948576204123', 'khong-doc', 'zzTuyChinh', 'zzKhac', 'byName', 'my-work-uid']) assert.ok(!text.includes(secret), `báo cáo lộ ${secret}`)
+  } finally { await w.close() }
+})
+
 test('Chromium: đồng bộ ban đầu — lần phát lại đầu sau khi ghép bị từ chối vẫn thử lại, tin tải trước lên CRM trong 15 giây, mỗi tin một lần, chat ẩn không lọt', { timeout: 180000 }, async () => {
   const w = await createWorld()
   try {

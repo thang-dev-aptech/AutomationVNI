@@ -563,6 +563,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
   }
   // Chỉ nhận danh sách ẩn của tài liệu hiện hành và đúng UID đang ghép (chưa ghép thì UID đang quan sát); thiếu ownerUid thì bỏ.
   if (data.kind === 'hidden' && uid && tabId !== undefined && Array.isArray(data.ids) && data.ownerUid === uid) {
+    const nhanLuc = Date.now()
     const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, 5000)
     let held = []
     let heldLost = 0
@@ -583,9 +584,14 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       const state = await load()
       if (!(state.deviceToken && uid !== state.pairedUid)) await dropHiddenLocal(state, new Set(ids)) // danh sách của tài khoản khác thì không đụng dữ liệu
       await setHiddenTab(tabId, uid, data.docId) // mở gate và ghi tài liệu đã báo danh sách ẩn (cho lệnh phát lại tin)
-      // Công cụ đo: từ lúc trang bắt đầu tải (docOrigin) tới lúc nhận danh sách ẩn.
-      const waited = Date.now() - Math.trunc(Number(data.docOrigin) || 0)
-      if (waited >= 0 && waited < 3600000) noteSync(d => ({ ...d, an: C.pushRecent(d.an, waited, 5) }))
+      // Công cụ đo: từ lúc trang bắt đầu tải (docOrigin) tới lúc nhận danh sách ẩn, và (1.5.3) tách theo lúc hook nạp / lúc thấy đăng nhập.
+      // `nhanLuc` chụp trước khoá. Chỉ mẫu ĐẦU TIÊN được nhận cho mỗi cặp (tài liệu, UID); phát lại từ announce() không ghi thêm.
+      const sample = C.hiddenWaitSample({ docId: data.docId, uid, docOrigin: data.docOrigin, hookMs: data.hookMs, dangNhapMs: data.dangNhapMs, nhanLuc })
+      if (sample) noteSync(d => {
+        if ((d.anDa || []).includes(sample.key)) return null
+        return { ...d, anDa: [...(d.anDa || []), sample.key].slice(-10), an: C.pushRecent(d.an, sample.waited, 5),
+          anSauHook: C.pushRecent(d.anSauHook, sample.sauHook, 5), anSauDangNhap: C.pushRecent(d.anSauDangNhap, sample.sauDangNhap, 5) }
+      })
       // Khôi phục lựa chọn đã chờ danh sách ẩn: áp trong cùng lần giữ khoá, trước khi giải phóng tin đang giữ.
       await applyPairRestore(new Set(ids))
       ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid).catch(() => ({ events: [], lost: 0 })))
@@ -1510,10 +1516,13 @@ const syncReport = async state => {
   const tab = [...tabs].find(([, uid]) => uid && uid === owner)?.[0] ?? [...tabs.keys()][0]
   const shapes = tab === undefined ? null : await sendTab(tab, { type: 'shape-report' })
   const cleaned = C.cleanShapes(shapes?.hinhGoi)
+  const records = C.cleanRecordRows(shapes?.banGhiKho)
   return {
     ghepCachDayGiay: seconds(d.ghepLuc, Date.now()), chatDauSauGhepGiay: seconds(d.ghepLuc, d.chatDau), tinDauSauGhepGiay: seconds(d.ghepLuc, d.tinDau),
     choDanhSachAnMs: (d.an || []).filter(Number.isSafeInteger), treTinMoi: C.latencySummary(d.treGui), treTuZalo: C.latencySummary(d.treZalo),
     hinhGoi: cleaned.rows, hinhGoiKhac: (Number.isSafeInteger(shapes?.khac) && shapes.khac >= 0 ? shapes.khac : 0) + cleaned.dropped, khoTrang: C.cleanStores(shapes?.khoTrang),
+    banGhiKho: records.rows, banGhiKhoKhac: records.dropped,
+    choAnSauHookMs: (d.anSauHook || []).filter(Number.isSafeInteger), choAnSauDangNhapMs: (d.anSauDangNhap || []).filter(Number.isSafeInteger), taiLaiAnCham: Number.isSafeInteger(d.taiLaiAnCham) && d.taiLaiAnCham >= 0 ? d.taiLaiAnCham : 0,
   }
 }
 
@@ -1594,7 +1603,12 @@ const runAction = async (action, flow) => {
   if (action.type === 'open-zalo') await chrome.tabs.create({ url: ZALO_URLS[0].replace(/\*$/, '') }).catch(() => {})
   else if (action.type === 'reload-zalo') {
     // K5: không tải lại khi có lượt gọi ở pha sending (connectStep đã xét; xét lại ngay trước khi làm).
-    if ((await load()).activeRun?.phase !== 'sending') await chrome.tabs.reload(action.tabId).catch(() => {})
+    if ((await load()).activeRun?.phase !== 'sending') {
+      let reloaded = true
+      await chrome.tabs.reload(action.tabId).catch(() => { reloaded = false })
+      // Chỉ đếm lần tải lại do chờ danh sách ẩn quá hạn (core.connectStep, bước hidden) và đã tải lại thật.
+      if (reloaded && action.why === 'hidden') noteSync(d => ({ ...d, taiLaiAnCham: (Number.isSafeInteger(d.taiLaiAnCham) ? d.taiLaiAnCham : 0) + 1 }))
+    }
   } else if (action.type === 'open-crm') await openCrm(action.origin)
   else if (action.type === 'request-token') exchangeToken(flow.id, action.origin)
 }
