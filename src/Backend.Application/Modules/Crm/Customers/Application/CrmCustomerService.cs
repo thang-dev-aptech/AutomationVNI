@@ -483,6 +483,17 @@ public class CrmCustomerService(
         await store.SaveChangesAsync(ct);
     }
 
+    public async Task DetachTagAsync(Guid customerId, Guid tagId, CancellationToken ct = default)
+    {
+        var link = await store.FindActiveTagLinkAsync(customerId, tagId, ct);
+        if (link is null) return;
+        link.IsDeleted = true;
+        link.DeletedAt = DateTime.UtcNow;
+        link.DeletedBy = userContext.GetCurrentUserName();
+        StageLog(customerId, "DetachTag", tagId.ToString());
+        await store.SaveChangesAsync(ct);
+    }
+
     public async Task AddLogAsync(Guid? customerId, string action, string? payload, CancellationToken ct = default)
     {
         StageLog(customerId, action, payload);

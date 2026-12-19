@@ -140,6 +140,14 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("PUT", "api/Users/{id:guid}/lock", AdminOnly),
         ("PUT", "api/Users/{id:guid}/unlock", AdminOnly),
         ("PUT", "api/Users/{id:guid}/password", AdminOnly),
+
+        // Bảng bên Zalo (scheme ZaloPanel; ở đây dùng TestAuthHandler cho cùng tên scheme).
+        ("GET", "api/zalo-personal/panel/chat", Read),
+        ("POST", "api/zalo-personal/panel/customers/{id:guid}/notes", Care),
+        ("POST", "api/zalo-personal/panel/customers/{id:guid}/tags/{tagId:guid}", Care),
+        ("DELETE", "api/zalo-personal/panel/customers/{id:guid}/tags/{tagId:guid}", Care),
+        ("GET", "api/zalo-personal/panel/tags", Care),
+        ("GET", "api/zalo-personal/panel/quick-replies", Read),
     ];
 
     /// <summary>Endpoint chỉ đọc nhưng dùng POST (body là bộ lọc).</summary>
@@ -187,7 +195,9 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddLogging();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
-                        .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
+                        .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { })
+                        .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
+                            Backend.Modules.PageMessage.ZaloPersonal.Api.ZaloPanelAuthenticationHandler.SchemeName, _ => { });
                     services.AddAuthorization();
                     services.AddControllers().AddApplicationPart(typeof(CrmCustomerController).Assembly);
                 });

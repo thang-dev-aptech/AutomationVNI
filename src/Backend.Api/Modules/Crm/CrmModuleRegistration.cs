@@ -61,6 +61,10 @@ public static class CrmModuleRegistration
     public static IServiceCollection AddCrmScheduledMessages(this IServiceCollection services)
         => services.AddCrmScheduledMessageStore().AddScoped<CrmScheduledMessageService>();
 
+    /// <summary>Bảng bên Zalo: cần khách, ghi chú, nhắc việc, thẻ và tin mẫu đã được đăng ký.</summary>
+    public static IServiceCollection AddCrmZaloPanel(this IServiceCollection services)
+        => services.AddScoped<Backend.Modules.Crm.ZaloPanel.Application.CrmZaloPanelService>();
+
     public static IServiceCollection AddCrmReminders(this IServiceCollection services)
         => services.AddCrmReminderStore().AddScoped<CrmReminderService>();
 
@@ -76,6 +80,7 @@ public static class CrmModuleRegistration
         services.AddCrmAudit();
         services.AddCrmOpportunities();
         services.AddCrmQuickReplies();
+        services.AddCrmZaloPanel();
         services.Configure<CrmReminderWorkerOptions>(configuration.GetSection("CrmReminderWorker"));
         services.AddHostedService<CrmReminderWorker>();
         services.Configure<CrmScheduledMessageWorkerOptions>(configuration.GetSection("CrmScheduledMessageWorker"));

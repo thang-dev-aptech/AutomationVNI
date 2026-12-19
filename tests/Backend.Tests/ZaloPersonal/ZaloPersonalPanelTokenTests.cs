@@ -244,13 +244,13 @@ public sealed class ZaloPersonalPanelTokenTests
         return JsonDocument.Parse(body).RootElement.GetProperty("data").Clone();
     }
 
-    private sealed class Rig : IAsyncDisposable
+    internal sealed class Rig : IAsyncDisposable
     {
         private PostgresTestDatabase _database = null!;
         private IHost _host = null!;
         public MutableTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 16, 3, 0, 0, TimeSpan.Zero));
 
-        public static async Task<Rig> StartAsync(bool legacyCodes = true)
+        public static async Task<Rig> StartAsync(bool legacyCodes = true, bool panelApi = false)
         {
             var rig = new Rig { _database = await PostgresTestDatabase.CreateAsync() };
             var options = rig._database.Options;
@@ -274,6 +274,18 @@ public sealed class ZaloPersonalPanelTokenTests
                     services.AddAuthorization();
                     services.AddZaloPersonalPairerAuthorization();
                     services.AddRateLimiter(ZaloPersonalPairingRateLimit.Configure);
+                    if (panelApi)
+                    {
+                        services.AddScoped<Backend.Data.IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
+                        services.AddHttpContextAccessor();
+                        services.AddScoped<Backend.Shared.Repositories.IUserContext, Backend.Shared.Repositories.HttpUserContext>();
+                        Backend.Modules.Crm.CrmModuleRegistration.AddCrmCustomers(services);
+                        Backend.Modules.Crm.CrmModuleRegistration.AddCrmTags(services);
+                        Backend.Modules.Crm.CrmModuleRegistration.AddCrmReminders(services);
+                        Backend.Modules.Crm.CrmModuleRegistration.AddCrmQuickReplies(services);
+                        Backend.Modules.Crm.CrmModuleRegistration.AddCrmZaloPanel(services);
+                        services.AddScoped<Backend.Modules.Notification.NotificationService>();
+                    }
                     services.AddControllers().AddApplicationPart(typeof(ZaloPersonalController).Assembly);
                 });
                 web.Configure(app =>
@@ -387,7 +399,7 @@ public sealed class ZaloPersonalPanelTokenTests
         }
     }
 
-    private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
+    internal sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
     {
         private DateTimeOffset _now = now;
         public override DateTimeOffset GetUtcNow() => _now;
