@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Xunit;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel.Enums;
@@ -227,6 +228,39 @@ public sealed class ZaloPanelApiTests
         Assert.Equal(HttpStatusCode.OK, crmResponse.StatusCode);
         var crmBody = await crmResponse.Content.ReadAsStringAsync();
         Assert.Contains(sourceCustomerId.ToString(), crmBody);
+    }
+
+    [Fact]
+    public async Task ChatHidesOpportunityFieldsOnNotesAndReminders()
+    {
+        await using var rig = await ZaloPersonalPanelTokenTests.Rig.StartAsync(panelApi: true);
+        using var admin = rig.Client(await rig.CreateUserAsync("Admin"), "Admin");
+        var (client, customerId, _) = await PrepareAsync(rig, admin, admin, "uid-opportunity");
+        var otherCustomerId = Guid.NewGuid();
+        var opportunityId = Guid.NewGuid();
+        const string opportunityTitle = "private-opportunity-title";
+        await using (var db = rig.Db())
+        {
+            db.CrmCustomers.Add(new CrmCustomerModel { Id = otherCustomerId, DisplayName = "Other" });
+            db.CrmOpportunities.Add(new CrmOpportunityModel { Id = opportunityId, CrmCustomerId = otherCustomerId, Title = opportunityTitle, StageId = CrmOpportunityStageIds.Moi });
+            db.CrmCustomerNotes.Add(new CrmCustomerNoteModel { Id = Guid.NewGuid(), CrmCustomerId = customerId, CrmOpportunityId = opportunityId, Body = "visible-note", CreatedAt = DateTime.UtcNow });
+            db.CrmCustomerReminders.Add(new CrmCustomerReminderModel { Id = Guid.NewGuid(), CrmCustomerId = customerId, CrmOpportunityId = opportunityId, Title = "visible-reminder", DueAtUtc = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        using (client)
+        using (var response = await client.GetAsync("/api/zalo-personal/panel/chat?threadId=thread1"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain(opportunityId.ToString(), body);
+            Assert.DoesNotContain(opportunityTitle, body);
+            Assert.DoesNotContain("crmOpportunityId", body);
+            Assert.DoesNotContain("opportunityTitle", body);
+            using var json = JsonDocument.Parse(body);
+            var data = json.RootElement.GetProperty("data");
+            Assert.Equal("visible-note", data.GetProperty("notes")[0].GetProperty("body").GetString());
+            Assert.Equal("visible-reminder", data.GetProperty("reminders")[0].GetProperty("title").GetString());
+        }
     }
 
     [Fact]
