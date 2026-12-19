@@ -616,7 +616,7 @@ public class CrmCustomerCareService(
 
     /// <summary>
     /// Đọc CSV theo bản ghi, không theo dòng vật lý: xuống dòng nằm trong ô có ngoặc kép thuộc về ô đó (bug c3476984).
-    /// Dấu phân cách "," hoặc ";"; "" trong ngoặc kép là một dấu ". Xuống dòng chuẩn hoá thành \n. Bỏ bản ghi trống.
+    /// Dấu phân cách "," hoặc ";"; "" trong ngoặc kép là một dấu ". Xuống dòng chuẩn hoá thành \n, trừ khi <paramref name="preserveQuotedNewlines"/> là true: khi đó CR/CRLF trong ô có ngoặc kép được giữ nguyên. Bỏ bản ghi trống.
     /// LineNumber là dòng vật lý bắt đầu bản ghi.
     /// </summary>
     internal static List<(int LineNumber, string[] Cells)> ReadCsvRecords(string text, bool preserveQuotedNewlines = false)
