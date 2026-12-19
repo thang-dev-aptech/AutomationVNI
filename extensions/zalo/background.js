@@ -121,6 +121,19 @@ const clearPanelAuth = () => {
     .map(id => panelEvent(id, () => {}))
   return panelWrite(() => chrome.storage.session.remove('panelAuth')).then(() => Promise.all(pending))
 }
+// So sánh và xoá trong cùng hàng đợi ghi với việc cấp thẻ mới.
+const clearRejectedPanelAuth = token => panelWrite(async () => {
+  const { panelAuth } = await chrome.storage.session.get('panelAuth')
+  if (!token || panelAuth?.token !== token) return null
+  panelEpoch += 1
+  const before = new Map(tabSeq), after = new Map()
+  for (const id of new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys(), ...tabSeq.keys()])) {
+    panelEvent(id, () => {}).catch(() => {})
+    after.set(id, tabSeq.get(id))
+  }
+  await chrome.storage.session.remove('panelAuth')
+  return { before, after }
+})
 const lastView = new Map()
 const panelFetchChat = (state, auth, chat) => {
   const query = new URLSearchParams({ threadId: chat.threadId, isGroup: String(chat.isGroup) })
@@ -151,7 +164,7 @@ const panelView = async id => {
   if (view.show === 'group' || view.show === 'customer') {
     // Không nhường lượt giữa phép kiểm cuối và lúc phát yêu cầu.
     const request = panelFetchChat(state, session.panelAuth, chat)
-    return { request, seq0, view, name }
+    return { request, seq0, view, name, token: session.panelAuth.token }
   }
   return { tabId: id, seq: seq0, ...view, ...(name ? { zaloName: name } : {}) }
   })
@@ -161,9 +174,11 @@ const panelView = async id => {
     response = await step.request
     data = await response.json().catch(() => null)
   } catch { response = null }
-  if (response?.status === 401 && (tabSeq.get(id) || 0) === step.seq0) {
-    await clearPanelAuth()
-    return { tabId: id, seq: tabSeq.get(id) || 0, show: 'need-crm' }
+  if (response?.status === 401) {
+    const cleared = await clearRejectedPanelAuth(step.token)
+    const seq = tabSeq.get(id) || 0
+    if (cleared && (cleared.before.get(id) || 0) === step.seq0 && seq === cleared.after.get(id)) return { tabId: id, seq, show: 'need-crm' }
+    return { tabId: id, seq, show: 'reload' }
   }
   return runInTab(id, () => {
     const seq = tabSeq.get(id) || 0
@@ -215,7 +230,7 @@ const panelAction = async message => {
     const headers = { Authorization: `Bearer ${state.deviceToken}`, 'X-Zalo-Panel-Token': auth.token }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const request = fetch(`${state.crmOrigin}/api/zalo-personal/panel/${path}`, { method, headers, body, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' })
-    return { request, seq }
+    return { request, seq, token: auth.token }
   })
   if (step.openUrl) {
     if ((tabSeq.get(id) || 0) !== step.seq) return stale()
@@ -225,8 +240,13 @@ const panelAction = async message => {
   if (!step.request) return step
   let response, data
   try { response = await step.request; data = await response.json().catch(() => null) } catch { response = null }
+  if (response?.status === 401) {
+    const cleared = await clearRejectedPanelAuth(step.token)
+    const seq = tabSeq.get(id) || 0
+    return cleared && (cleared.before.get(id) || 0) === step.seq && seq === cleared.after.get(id)
+      ? { tabId: id, seq, error: 'need-crm' } : stale()
+  }
   if ((tabSeq.get(id) || 0) !== step.seq) return stale()
-  if (response?.status === 401) { await clearPanelAuth(); return { tabId: id, seq: tabSeq.get(id) || 0, error: 'need-crm' } }
   return runInTab(id, () => {
     if ((tabSeq.get(id) || 0) !== step.seq || (recvSeq.get(id) || 0) !== (appliedSeq.get(id) || 0)) return stale()
     if (!response?.ok) return { tabId: id, seq: step.seq, error: response?.status === 403 ? 'forbidden' : response?.status === 404 ? 'not-found' : 'network' }
@@ -252,11 +272,14 @@ const pushKeys = (list, keys, max) => { const set = new Set(list || []); for (co
 // `docId` chỉ truyền khi gate mở (uid thật) vì sự kiện `hidden` hợp lệ.
 const setHiddenTab = async (tabId, uid, docId) => {
   const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
+  const before = hiddenTabs[tabId]
   if (uid === undefined) delete hiddenTabs[tabId]
   else hiddenTabs[tabId] = uid
   if (uid && docId) hiddenDocs[tabId] = { uid, docId }
   else delete hiddenDocs[tabId]
   await chrome.storage.session.set({ hiddenTabs, hiddenDocs })
+  // Gate danh sách ẩn đổi thì kết quả panel-view đổi theo (blocked ↔ no-chat): báo bảng bên tải lại, không đổi seq.
+  if (before !== hiddenTabs[tabId]) chrome.runtime.sendMessage({ type: 'panel-changed', tabId, seq: tabSeq.get(tabId) || 0 }).catch(() => {})
 }
 /**
  * Chat có thể bị ẩn từ điện thoại lúc Zalo Web đóng, nên mỗi lần trang mở lại phải đợi danh sách chat ẩn mới rồi mới gửi về CRM.
@@ -656,6 +679,7 @@ const noteDoc = async (tabId, data) => {
   const docs = await loadTabDocs()
   const { doc, changed } = C.nextTabDoc(docs[tabId], { docId: data?.docId, docOrigin: data?.docOrigin })
   if (!changed) return
+  await panelEvent(tabId, () => setOpenChat(tabId, null))
   docs[tabId] = doc
   const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
   hiddenTabs[tabId] = ''
@@ -784,7 +808,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     await locked(() => noteDoc(tabId, data))
     if (!await isCurrentDoc(tabId, data)) return
   }
-  if (tabId !== undefined && !replay && (uid || data.kind === 'page-start')) {
+  if (tabId !== undefined && !replay && data.kind !== 'open-chat' && (uid || data.kind === 'page-start')) {
     await ensureTabs()
     const currentTab = await chrome.tabs.get(tabId).catch(() => null)
     if (C.tabEventIsCurrent(eventVersion, tabVersions.get(tabId) || 0, !!currentTab)) {
@@ -2113,7 +2137,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       }).catch(() => {})
     }
     if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids.slice(0, 5000), id)
-    touchTabVersion(sender.tab.id)
+    if (data?.kind !== 'open-chat') touchTabVersion(sender.tab.id)
     const version = tabVersions.get(sender.tab.id)
     work = onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0).then(() => {
       if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()

@@ -2405,3 +2405,151 @@ test('Chromium 1.7.0: đổi tab khi phản hồi cũ đang chờ, lưu vào kh�
     await w.waitFor(() => w.crm.log.some(x => x.path === `panel/customers/${customerB}/notes` && x.body.body === 'Ghi tab B'), 'ghi sai khách')
   } finally { if (release) release(); await w.close() }
 })
+
+test('Chromium 1.7.0: tải lại cùng tab không giữ chat đã chọn', { timeout: 180000 }, async () => {
+  const { w, id, uid, docId, open, view, stored } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    const panel = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await open({ threadId: 'panel-a', isGroup: false })
+    assert.equal((await view()).data.customer.displayName, 'Khách A')
+    await w.waitFor(async () => (await w.run(panel, 'document.body.textContent')).includes('Khách A'), 'bảng chưa hiện khách A')
+    const before = w.crm.log.length
+    await w.run(w.sw, `chrome.tabs.reload(${id})`)
+    await w.waitFor(async () => await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs?.[${id}]?.docId && x.tabDocs[${id}].docId !== ${JSON.stringify(docId)} && hiddenReady(${id}, ${JSON.stringify(uid)}))`), 'tài liệu mới chưa sẵn sàng')
+    await w.run(w.sw, `runInTab(${id}, () => 1)`)
+    assert.equal(await stored(), null)
+    assert.equal((await view()).show, 'no-chat')
+    await w.waitFor(async () => (await w.run(panel, 'document.body.textContent')).includes('Bấm vào một chat'), 'bảng chưa xóa khách cũ')
+    assert.ok(!(await w.run(panel, 'document.body.textContent')).includes('Khách A'))
+    assert.ok(!w.crm.log.slice(before).some(x => x.path.startsWith('panel/') && x.path.includes('panel-a')))
+    const newDoc = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs[${id}].docId)`)
+    await w.run(w.sw, `receivePanelOpen(${id}, ${JSON.stringify(uid)}, {docId:${JSON.stringify(newDoc)}, ownerUid:${JSON.stringify(uid)}, chat:{threadId:'panel-a',isGroup:false}})`)
+    assert.equal((await view()).data.customer.displayName, 'Khách A')
+    await w.waitFor(async () => (await w.run(panel, 'document.body.textContent')).includes('Khách A'), 'bảng chưa hiện lại khách A')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.7.0: 401 chat cũ thu hồi thẻ sau khi chuyển chat', { timeout: 180000 }, async () => {
+  const { w, open, view } = await setupPanelFoundation()
+  let release
+  try {
+    const token = await panelTestAuth(w)
+    await open({ threadId: 'panel-a', isGroup: false })
+    const hold = new Promise(r => { release = r })
+    w.crm.panelHoldFor = path => path.includes('threadId=panel-a') ? hold : null
+    const before = w.crm.log.length
+    const oldView = view()
+    await w.waitFor(() => w.crm.log.slice(before).some(x => x.path.includes('threadId=panel-a')), 'chưa gửi chat A')
+    await open({ threadId: 'panel-b', isGroup: false })
+    w.crm.panelTokens.delete(token)
+    release(); release = null
+    await oldView
+    assert.equal(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x => x.panelAuth || null)`), null)
+    const afterRejection = w.crm.log.length
+    assert.equal((await view()).show, 'need-crm')
+    assert.ok(!w.crm.log.slice(afterRejection).some(x => x.path.startsWith('panel/')))
+  } finally { if (release) release(); await w.close() }
+})
+
+test('Chromium 1.7.0: 401 cũ không xoá thẻ mới và xử lý cả panel action', { timeout: 180000 }, async () => {
+  const { w, id, open, view } = await setupPanelFoundation()
+  let release
+  try {
+    const token = await panelTestAuth(w)
+    await open({ threadId: 'panel-a', isGroup: false })
+    const current = await view()
+    const hold = new Promise(r => { release = r })
+    w.crm.panelHoldFor = path => path === 'panel/quick-replies' ? hold : null
+    const before = w.crm.log.length
+    const action = w.run(w.sw, `panelAction({type:'panel-quick-replies',tabId:${id},seq:${current.seq}})`)
+    await w.waitFor(() => w.crm.log.slice(before).some(x => x.path === 'panel/quick-replies'), 'chưa gửi thao tác')
+    await open({ threadId: 'panel-b', isGroup: false })
+    await w.run(w.sw, `panelWrite(async () => { const x = await chrome.storage.session.get('panelAuth'); await chrome.storage.session.set({panelAuth:{...x.panelAuth,token:'new-panel-token'}}) })`)
+    w.crm.panelTokens.delete(token)
+    release(); release = null
+    assert.equal((await action).error, 'stale')
+    assert.equal(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x => x.panelAuth?.token)`), 'new-panel-token')
+  } finally { if (release) release(); await w.close() }
+})
+
+test('Chromium 1.7.0: 401 action cũ vẫn xoá thẻ sau khi chuyển chat', { timeout: 180000 }, async () => {
+  const { w, id, open, view } = await setupPanelFoundation()
+  let release
+  try {
+    const token = await panelTestAuth(w)
+    await open({ threadId: 'panel-a', isGroup: false })
+    const current = await view()
+    const hold = new Promise(r => { release = r })
+    w.crm.panelHoldFor = path => path === 'panel/quick-replies' ? hold : null
+    const before = w.crm.log.length
+    const action = w.run(w.sw, `panelAction({type:'panel-quick-replies',tabId:${id},seq:${current.seq}})`)
+    await w.waitFor(() => w.crm.log.slice(before).some(x => x.path === 'panel/quick-replies'), 'chưa gửi thao tác')
+    await open({ threadId: 'panel-b', isGroup: false })
+    w.crm.panelTokens.delete(token)
+    release(); release = null
+    assert.equal((await action).error, 'stale')
+    assert.equal(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x => x.panelAuth || null)`), null)
+    assert.equal((await view()).show, 'need-crm')
+  } finally { if (release) release(); await w.close() }
+})
+
+test('Chromium 1.7.0: open-chat không làm cũ cập nhật account đang chờ', { timeout: 180000 }, async () => {
+  const { w, id, uid, docId } = await setupPanelFoundation()
+  try {
+    await w.run(w.sw, `globalThis.__oldTabsChecked = tabsChecked; tabsChecked = new Promise(r => globalThis.__releaseAccount = r); reportedAccounts.delete(${id}); tabs.delete(${id}); globalThis.__account = onPageEvent(${JSON.stringify(uid)}, {kind:'account',docId:${JSON.stringify(docId)}}, ${id}, false, tabVersions.get(${id}) || 0); 1`)
+    const before = await w.run(w.sw, `recvSeq.get(${id}) || 0`)
+    await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'open-chat',ownerUid:${JSON.stringify(uid)},chat:null})})); 1`)
+    await w.waitFor(async () => (await w.run(w.sw, `recvSeq.get(${id}) || 0`)) > before, 'chưa nhận open-chat')
+    await w.run(w.sw, `__releaseAccount(); __account`)
+    assert.equal(await w.run(w.sw, `tabs.get(${id})`), uid)
+    assert.equal(await w.run(w.sw, `reportedAccounts.get(${id})`), uid)
+  } finally {
+    await w.run(w.sw, `if (globalThis.__releaseAccount) __releaseAccount(); tabsChecked = globalThis.__oldTabsChecked`).catch(() => {})
+    await w.close()
+  }
+})
+
+test('Chromium 1.7.0: phản hồi chat đang chờ bị vô hiệu khi tab tải lại', { timeout: 180000 }, async () => {
+  const { w, id, uid, docId, open, view } = await setupPanelFoundation()
+  let release
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const hold = new Promise(r => { release = r })
+    w.crm.panelHoldFor = path => path.includes('threadId=panel-a') ? hold : null
+    const before = w.crm.log.length
+    const oldView = view()
+    await w.waitFor(() => w.crm.log.slice(before).some(x => x.path.includes('threadId=panel-a')), 'chưa gửi chat A')
+    await w.run(w.sw, `chrome.tabs.reload(${id})`)
+    await w.waitFor(async () => await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs?.[${id}]?.docId && x.tabDocs[${id}].docId !== ${JSON.stringify(docId)} && hiddenReady(${id}, ${JSON.stringify(uid)}))`), 'tài liệu mới chưa sẵn sàng')
+    await w.run(w.sw, `runInTab(${id}, () => 1)`)
+    release(); release = null
+    const result = await oldView
+    assert.equal(result.show, 'reload')
+    assert.ok(!JSON.stringify(result).includes('Khách A'))
+    assert.equal((await view()).show, 'no-chat')
+  } finally { if (release) release(); await w.close() }
+})
+
+test('Chromium 1.7.0: 401 panel-chat cũ không xoá thẻ vừa cấp', { timeout: 180000 }, async () => {
+  const { w, open, view } = await setupPanelFoundation()
+  let release
+  try {
+    const oldToken = await panelTestAuth(w)
+    await open({ threadId: 'panel-a', isGroup: false })
+    const hold = new Promise(r => { release = r })
+    w.crm.panelHoldFor = path => path.includes('threadId=panel-a') ? hold : null
+    const before = w.crm.log.length
+    const oldView = view()
+    await w.waitFor(() => w.crm.log.slice(before).some(x => x.path.includes('threadId=panel-a')), 'chưa gửi chat A')
+    await open({ threadId: 'panel-b', isGroup: false })
+    await w.run(w.sw, `panelWrite(async () => { const x = await chrome.storage.session.get('panelAuth'); await chrome.storage.session.set({panelAuth:{...x.panelAuth,token:'new-panel-token'}}) })`)
+    w.crm.panelTokens.delete(oldToken)
+    release(); release = null
+    assert.equal((await oldView).show, 'reload')
+    assert.equal(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x => x.panelAuth?.token)`), 'new-panel-token')
+  } finally { if (release) release(); await w.close() }
+})
