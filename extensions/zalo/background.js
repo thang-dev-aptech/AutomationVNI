@@ -41,6 +41,8 @@ const loadHidden = async uid => new Set(((await chrome.storage.session.get('hidd
 // đối tượng dùng chung được tuần tự hoá để không làm mất tab khác.
 const tabQueue = new Map(), tabSeq = new Map(), recvSeq = new Map(), appliedSeq = new Map()
 const hiddenLatest = new Map(), hiddenRevision = new Map(), panelUids = new Map()
+let panelEpoch = 0
+let panelRequesting = false
 let panelSeq = Date.now() * 1000
 let panelWrites = Promise.resolve()
 const panelWrite = fn => { const p = panelWrites.then(fn); panelWrites = p.catch(() => {}); return p }
@@ -112,8 +114,23 @@ const clearPanelChats = async () => {
   for (const key of Object.keys(openChats)) if (!ids.has(Number(key))) pending.push(panelEvent(Number(key), () => setOpenChat(Number(key), null)))
   await Promise.all(pending)
 }
-const panelFetchChat = (tabId, chat, seq0) => { /* phần B */ }
-const panelView = id => runInTab(id, async () => {
+// Thẻ chỉ được đọc và ghi trong phiên; thay đổi thẻ làm vô hiệu mọi lượt xem.
+const clearPanelAuth = () => {
+  panelEpoch += 1
+  const pending = [...new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys(), ...tabSeq.keys()])]
+    .map(id => panelEvent(id, () => {}))
+  return panelWrite(() => chrome.storage.session.remove('panelAuth')).then(() => Promise.all(pending))
+}
+const lastView = new Map()
+const panelFetchChat = (state, auth, chat) => {
+  const query = new URLSearchParams({ threadId: chat.threadId, isGroup: String(chat.isGroup) })
+  return fetch(`${state.crmOrigin}/api/zalo-personal/panel/chat?${query}`, {
+    headers: { Authorization: `Bearer ${state.deviceToken}`, 'X-Zalo-Panel-Token': auth.token },
+    credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+  })
+}
+const panelView = async id => {
+  const step = await runInTab(id, async () => {
   const seq0 = tabSeq.get(id) || 0
   const state = await load()
   const session = await chrome.storage.session.get(['openChats', 'panelAuth'])
@@ -130,10 +147,92 @@ const panelView = id => runInTab(id, async () => {
     if ((appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
     return { tabId: id, seq: tabSeq.get(id) || 0, show: 'blocked' }
   }
-  if (view.show === 'group' || view.show === 'customer') panelFetchChat(id, chat, seq0)
   const name = (state.chatDirectory || []).find(item => chat && C.chatKey(item) === C.chatKey(chat))?.name
+  if (view.show === 'group' || view.show === 'customer') {
+    // Không nhường lượt giữa phép kiểm cuối và lúc phát yêu cầu.
+    const request = panelFetchChat(state, session.panelAuth, chat)
+    return { request, seq0, view, name }
+  }
   return { tabId: id, seq: seq0, ...view, ...(name ? { zaloName: name } : {}) }
-})
+  })
+  if (!step.request) return step
+  let response, data
+  try {
+    response = await step.request
+    data = await response.json().catch(() => null)
+  } catch { response = null }
+  if (response?.status === 401 && (tabSeq.get(id) || 0) === step.seq0) {
+    await clearPanelAuth()
+    return { tabId: id, seq: tabSeq.get(id) || 0, show: 'need-crm' }
+  }
+  return runInTab(id, () => {
+    const seq = tabSeq.get(id) || 0
+    if (seq !== step.seq0 || (appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq, show: 'reload' }
+    if (!response?.ok) return { tabId: id, seq, error: response?.status === 403 ? 'forbidden' : response?.status === 404 ? 'not-found' : 'network' }
+    const payload = data?.success ? data.data : data
+    lastView.set(id, { seq, customerId: payload?.customer?.id || payload?.customerId || null })
+    return { tabId: id, seq, ...step.view, ...(step.name ? { zaloName: step.name } : {}), data: payload }
+  })
+}
+const panelAction = async message => {
+  const id = message.tabId
+  const stale = () => ({ tabId: id, seq: tabSeq.get(id) || 0, error: 'stale' })
+  const guid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+  const step = await runInTab(id, async () => {
+    const seq = tabSeq.get(id) || 0
+    const state = await load()
+    const session = await chrome.storage.session.get(['openChats', 'panelAuth'])
+    const uid = panelUids.get(id) || tabs.get(id) || ''
+    const chat = session.openChats?.[id]
+    const ready = await hiddenReady(id, uid)
+    const hidden = await loadHidden(uid)
+    const latest = hiddenLatest.get(uid)
+    const auth = session.panelAuth
+    const expiry = typeof auth?.expiresAt === 'string' ? Date.parse(auth.expiresAt) : auth?.expiresAt
+    const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: !!auth?.token && auth.origin === state.crmOrigin && expiry > Date.now() })
+    if (message.seq !== seq || (tabSeq.get(id) || 0) !== seq || (recvSeq.get(id) || 0) !== (appliedSeq.get(id) || 0)) return stale()
+    const write = message.type === 'panel-note' || message.type === 'panel-tag'
+    const hasCustomer = message.customerId !== undefined && message.customerId !== null && message.customerId !== ''
+    const prior = lastView.get(id)
+    if ((write || hasCustomer) && (!guid(message.customerId) || prior?.seq !== seq || prior.customerId !== message.customerId)) return stale()
+    if (message.type === 'panel-open-crm') {
+      if (hasCustomer && view.show !== 'customer') return stale()
+      if (!knownOrigin(state.crmOrigin)) return stale()
+      return { openUrl: hasCustomer ? `${state.crmOrigin}/customers/${message.customerId}` : state.crmOrigin, seq }
+    }
+    if (message.type === 'panel-quick-replies' ? !['group', 'customer'].includes(view.show) : view.show !== 'customer') return stale()
+    let path, method = 'GET', body
+    if (message.type === 'panel-tags') path = 'tags'
+    else if (message.type === 'panel-quick-replies') path = 'quick-replies'
+    else if (message.type === 'panel-note') {
+      body = typeof message.body === 'string' ? message.body.trim() : ''
+      if (!body || body.length > 4000) return stale()
+      path = `customers/${message.customerId}/notes`; method = 'POST'; body = JSON.stringify({ body })
+    } else if (message.type === 'panel-tag') {
+      if (!guid(message.tagId) || typeof message.on !== 'boolean') return stale()
+      path = `customers/${message.customerId}/tags/${message.tagId}`; method = message.on ? 'POST' : 'DELETE'
+    } else return stale()
+    const headers = { Authorization: `Bearer ${state.deviceToken}`, 'X-Zalo-Panel-Token': auth.token }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const request = fetch(`${state.crmOrigin}/api/zalo-personal/panel/${path}`, { method, headers, body, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' })
+    return { request, seq }
+  })
+  if (step.openUrl) {
+    if ((tabSeq.get(id) || 0) !== step.seq) return stale()
+    await chrome.tabs.create({ url: step.openUrl })
+    return (tabSeq.get(id) || 0) === step.seq ? { tabId: id, seq: step.seq, ok: true } : stale()
+  }
+  if (!step.request) return step
+  let response, data
+  try { response = await step.request; data = await response.json().catch(() => null) } catch { response = null }
+  if ((tabSeq.get(id) || 0) !== step.seq) return stale()
+  if (response?.status === 401) { await clearPanelAuth(); return { tabId: id, seq: tabSeq.get(id) || 0, error: 'need-crm' } }
+  return runInTab(id, () => {
+    if ((tabSeq.get(id) || 0) !== step.seq || (recvSeq.get(id) || 0) !== (appliedSeq.get(id) || 0)) return stale()
+    if (!response?.ok) return { tabId: id, seq: step.seq, error: response?.status === 403 ? 'forbidden' : response?.status === 404 ? 'not-found' : 'network' }
+    return { tabId: id, seq: step.seq, ok: true, data: data?.success ? data.data : data }
+  })
+}
 const ownerUid = state => state.deviceToken ? state.pairedUid : state.observed?.uid
 // Mốc thời gian của đồng bộ ban đầu (công cụ đo, 17/12/2026), trong storage.session: chỉ số mili giây, không mã hay nội dung.
 // Chuỗi riêng, không dùng `locked`, để gọi được cả trong và ngoài lúc giữ khoá. Lỗi ghi thì bỏ qua.
@@ -375,7 +474,7 @@ const acceptResponse = async (used, status) => {
   })
   if (kind === 'reauth' && !ok) {
     const current = await load()
-    if (!current.deviceToken) await clearPanelChats()
+    if (!current.deviceToken) { await clearPanelAuth(); await clearPanelChats() }
   }
   announce()
   return ok
@@ -1049,6 +1148,7 @@ const replayMessages = async () => {
   }
 }
 const disconnect = async () => {
+  await clearPanelAuth()
   await clearPanelChats()
   // Nút "Ngắt" chỉ xoá cục bộ: thử gửi bàn giao của liên kết hiện tại một lần (5 giây) trước khi xoá, thành công hay thất bại đều ngắt tiếp.
   try {
@@ -1758,6 +1858,11 @@ chrome.runtime.onConnectExternal.addListener(port => {
       entry.canPair = message.canPair
       announce()
       advanceSoon()
+      refreshPanelAuth(entry).catch(() => {})
+      return
+    }
+    if (message.type === 'panel-clear') {
+      load().then(state => { if (entry.origin === state.crmOrigin) return clearPanelAuth() }).catch(() => {})
       return
     }
     // Trả lời cho yêu cầu không do phần nền mở (requestId lạ) thì bỏ (T5).
@@ -1774,6 +1879,40 @@ chrome.runtime.onConnectExternal.addListener(port => {
   postPort(entry, C.portMessage('ready'))
 })
 const portsSeen = () => [...crmPorts].filter(entry => entry.hello)
+const refreshPanelAuth = async entry => {
+  if (panelRequesting || !entry?.hello) return
+  panelRequesting = true
+  const epoch = panelEpoch
+  try {
+    const state = await load()
+    if (!state.deviceToken || entry.origin !== state.crmOrigin) return
+    const { panelAuth } = await chrome.storage.session.get('panelAuth')
+    const expiry = typeof panelAuth?.expiresAt === 'string' ? Date.parse(panelAuth.expiresAt) : panelAuth?.expiresAt
+    const issued = typeof panelAuth?.issuedAt === 'string' ? Date.parse(panelAuth.issuedAt) : panelAuth?.issuedAt
+    if (panelAuth?.token && panelAuth.origin === entry.origin && issued > Date.now() - 55 * 60000 && expiry > Date.now() + 10 * 60000) return
+    const verifier = C.makeVerifier()
+    const challenge = await C.challengeOf(verifier)
+    if (epoch !== panelEpoch) return
+    const requestId = C.makeRequestId()
+    const answer = await new Promise(resolve => {
+      const timer = setTimeout(() => { entry.waits.delete(requestId); resolve(null) }, C.CONNECT_LIMITS.crmCallMs)
+      entry.waits.set(requestId, message => { clearTimeout(timer); resolve(message) })
+      if (!postPort(entry, C.portMessage('panel-request', { requestId, challenge }))) { clearTimeout(timer); entry.waits.delete(requestId); resolve(null) }
+    })
+    if (answer?.type !== 'panel-grant' || epoch !== panelEpoch) return
+    const result = await callCrm(state, 'POST', 'panel/token', { grant: answer.grant, verifier }, C.CONNECT_LIMITS.crmCallMs)
+    const data = result.data
+    if (result.status !== 200 || typeof data?.panelToken !== 'string' || !data.panelToken || !data.expiresAt || epoch !== panelEpoch) return
+    await panelWrite(async () => {
+      if (epoch !== panelEpoch) return
+      const current = await load()
+      if (epoch !== panelEpoch || !sameLink(current, state)) return
+      await chrome.storage.session.set({ panelAuth: { token: data.panelToken, expiresAt: data.expiresAt, issuedAt: Date.now(), origin: entry.origin } })
+      if (epoch !== panelEpoch) return
+      for (const id of new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys(), ...tabSeq.keys()])) panelEvent(id, () => {}).catch(() => {})
+    })
+  } finally { panelRequesting = false }
+}
 const crmPublic = () => {
   const seen = portsSeen()
   return {
@@ -1981,9 +2120,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
       return { ok: true }
     })
-  } else if (message?.type === 'panel-view') {
+  } else if (['panel-view', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) && Number.isInteger(message.tabId)
-      ? panelView(message.tabId) : Promise.resolve(undefined)
+      ? (message.type === 'panel-view' ? panelView(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
   work.then(reply, () => reply({ ok: false, code: 'unexpected' }))
   return true
@@ -2011,8 +2150,12 @@ load().then(async state => {
   replayTabs(); replayMessages().catch(() => {})
 }).catch(() => {})
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })
+chrome.alarms.create('panel-refresh', { periodInMinutes: 60 }).catch(() => {})
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === 'connect-flow') advanceConnect()
+  if (alarm.name === 'panel-refresh') {
+    load().then(state => { const entry = portsSeen().find(item => item.origin === state.crmOrigin); if (entry) return refreshPanelAuth(entry) }).catch(() => {})
+  }
+  else if (alarm.name === 'connect-flow') advanceConnect()
   else if (alarm.name === 'active') runActive()
   else if (alarm.name === 'tick') { tick().catch(() => {}); runActive() } // tick cũng đánh thức lượt chủ động nếu hẹn giờ bị mất lúc phần nền ngủ
   else drain()

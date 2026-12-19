@@ -1927,7 +1927,7 @@ test('Chromium 1.6.0: nhập danh sách bị bỏ khi đang khôi phục hoặc 
   } finally { await w.close() }
 })
 
-// Phần A chỉ dựng trạng thái bảng; CRM giả chưa triển khai API panel.
+// Dựng trạng thái bảng dùng chung cho các ca phần nền.
 const setupPanelFoundation = async () => {
   const w = await createWorld()
   w.zalo.hiddenIds = []
@@ -2032,5 +2032,44 @@ test('Chromium 1.7.0 nền: panel-view xếp trước xử lý danh sách ẩn t
     assert.deepEqual(await stored(), { ownerUid: uid, blocked: true })
     assert.equal((await view()).show, 'blocked')
     assert.ok(!JSON.stringify(w.crm.log).includes('panel-b'))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.7.0 nền: nhóm, ghi khách, lỗi 404 và xoá thẻ khi 401', { timeout: 180000 }, async () => {
+  const { w, id, open, view } = await setupPanelFoundation()
+  const customerId = '11111111-1111-4111-8111-111111111111'
+  const tagId = '22222222-2222-4222-8222-222222222222'
+  const token = 'panel-test-token'
+  const send = message => w.run(w.sw, `panelAction(${JSON.stringify({ tabId: id, ...message })})`)
+  try {
+    w.crm.panelTokens.add(token)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: customerId }, staffName: 'Nhân viên', channelName: 'Kênh' })
+    await w.run(w.sw, `chrome.storage.local.get('crmOrigin').then(x => chrome.storage.session.set({ panelAuth: { token: ${JSON.stringify(token)}, origin: x.crmOrigin, issuedAt: Date.now(), expiresAt: Date.now() + 3600000 } }))`)
+    await open({ threadId: '123', isGroup: true })
+    const group = await view()
+    assert.equal(group.show, 'group')
+    assert.equal(group.data.kind, 'group')
+    assert.ok(w.crm.log.some(x => x.path.startsWith('panel/chat?') && x.path.includes('isGroup=true')))
+    assert.equal((await send({ type: 'panel-tags', seq: group.seq })).error, 'stale')
+    await open({ threadId: 'panel-a', isGroup: false })
+    const customer = await view()
+    assert.equal(customer.show, 'customer')
+    const seq = customer.seq
+    assert.equal((await send({ type: 'panel-note', seq, customerId, body: ' ghi chú ' })).ok, true)
+    assert.equal((await send({ type: 'panel-tag', seq, customerId, tagId, on: true })).ok, true)
+    assert.equal((await send({ type: 'panel-tag', seq, customerId, tagId, on: false })).ok, true)
+    assert.ok(w.crm.log.some(x => x.method === 'POST' && x.path === `panel/customers/${customerId}/notes` && x.body.body === 'ghi chú'))
+    assert.ok(w.crm.log.some(x => x.method === 'POST' && x.path === `panel/customers/${customerId}/tags/${tagId}`))
+    assert.ok(w.crm.log.some(x => x.method === 'DELETE' && x.path === `panel/customers/${customerId}/tags/${tagId}`))
+    w.crm.panelStatus = 404
+    assert.equal((await send({ type: 'panel-tags', seq })).error, 'not-found')
+    w.crm.panelStatus = 401
+    assert.equal((await view()).show, 'need-crm')
+    assert.equal(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x => x.panelAuth || null)`), null)
+    // Bỏ danh sách giả có sẵn để chỉ kiểm dữ liệu do lượt mở bảng tạo ra.
+    await w.run(w.sw, `chrome.storage.local.set({ serverChats: [] })`)
+    const report = JSON.stringify(await w.report())
+    const local = JSON.stringify(await w.run(w.sw, 'chrome.storage.local.get(null)'))
+    for (const value of ['panel-a', token]) { assert.ok(!report.includes(value)); assert.ok(!local.includes(value)) }
   } finally { await w.close() }
 })

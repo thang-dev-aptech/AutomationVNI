@@ -72,6 +72,27 @@ const nameText = names => {
 const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
 const send = message => chrome.runtime.sendMessage(message)
 const notice = text => { $('notice').textContent = text }
+let panelTabId = null
+let panelTabQuery = 0
+const updatePanelButton = async () => {
+  const query = ++panelTabQuery
+  panelTabId = null
+  $('open-panel-button').hidden = true
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
+  if (query !== panelTabQuery) return
+  try {
+    const url = new URL(tab?.url)
+    if (url.protocol !== 'https:' || url.hostname !== 'chat.zalo.me' || !Number.isInteger(tab.id)) return
+    panelTabId = tab.id
+    $('open-panel-button').hidden = false
+  } catch { /* Tab chưa có địa chỉ hợp lệ. */ }
+}
+$('open-panel-button').addEventListener('click', () => {
+  if (panelTabId !== null) chrome.sidePanel.open({ tabId: panelTabId }).catch(() => notice('Không mở được bảng bên.'))
+})
+chrome.tabs.onActivated.addListener(updatePanelButton)
+chrome.tabs.onUpdated.addListener(updatePanelButton)
+updatePanelButton()
 const setText = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value }
 const keyOf = chat => `${chat.isGroup ? 'group' : 'direct'}:${chat.threadId}`
 let state = null
