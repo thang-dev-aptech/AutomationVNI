@@ -25,9 +25,9 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false } 
   doc.querySelector = selector => selector === 'title' && titlePresent ? {} : null
   doc.querySelectorAll = () => []
   const timers = new Map(); let timerId = 0
-  const later = (fn, ms, ...args) => { if (!panelClock || (ms !== 300 && ms !== 1500)) return setTimeout(fn, ms, ...args); const id = ++timerId; timers.set(id, { fn, at: fake.mono + ms }); return id }
+  const later = (fn, ms, ...args) => { if (!panelClock || (ms !== 300 && ms !== 1400 && ms !== 1500)) return setTimeout(fn, ms, ...args); const id = ++timerId; timers.set(id, { fn, at: fake.mono + ms }); return id }
   const cancel = id => { if (!timers.delete(id)) clearTimeout(id) }
-  const advance = ms => { const end = fake.mono + ms; while (true) { const next = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0]; if (!next || next[1].at > end) break; fake.mono = next[1].at; timers.delete(next[0]); next[1].fn() } fake.mono = end }
+  const advance = ms => { const end = fake.mono + ms; while (true) { const next = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0]; if (!next || next[1].at > end) break; fake.mono = Math.max(fake.mono, next[1].at); timers.delete(next[0]); next[1].fn() } fake.mono = end }
   const events = []
   const listeners = []
   const add = doc.addEventListener.bind(doc)
@@ -796,6 +796,27 @@ const panelReport = async p => (await p.run({ kind: 'shape-report' })).bangBen
 const panelParse = (p, value) => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, p.sandbox)
 const panelMessage = (p, id, msgId = '11') => panelParse(p, { data: { groupMsgs: [{ ...rec(msgId, p.fake.wall), idTo: id }] } })
 const A = () => panelEl({ 'data-id': '987654321' })
+
+test('panel: URL có chat đổi trước mốc quét 1400 vẫn được tính dù callback chốt chạy lúc 1.501 ms', async () => {
+  const p = await panelSetup(); p.sandbox.location = { href: 'https://chat.zalo.me/' }; p.click(A()); p.advance(300); p.fake.mono += 700; p.sandbox.location.href = 'https://chat.zalo.me/987654321'; p.advance(400); p.fake.mono += 101; p.advance(0)
+  const b = await panelReport(p); assert.equal(b.treUrl.truoc1500, 1); assert.equal(b.treUrlCoChat.truoc1500, 1)
+})
+test('panel: bấm lần hai hủy lượt quét 1400 của mẫu đầu', async () => {
+  const p = await panelSetup(); let scans = 0; p.doc.querySelectorAll = () => { scans++; return [] }; p.click(A()); p.advance(1000); p.click(A()); p.advance(300); const before = scans; p.advance(100)
+  assert.equal(scans, before); p.advance(1100); const b = await panelReport(p); assert.equal(b.bamBiThay, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treUrl, { truoc300: 0, truoc1500: 0 })
+})
+test('panel: chỉ tính tín hiệu trong hạn khi callback chạy muộn', async () => {
+  const p = await panelSetup(); p.click(A()); p.fake.mono += 1499; p.title('trong hạn'); p.fake.mono += 2; panelMessage(p, '987654321'); p.doc.querySelectorAll = () => [A()]; p.fake.mono += 1499; p.advance(0)
+  const b = await panelReport(p); assert.equal(b.soLanBam, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treTieuDe, { truoc300: 0, truoc1500: 1 }); assert.deepEqual(b.treTin, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.treChon, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.thuocTinhChon, [])
+})
+test('panel: URL đổi sau hạn không tính khi callback chạy muộn', async () => {
+  const p = await panelSetup(); p.sandbox.location = { href: 'https://chat.zalo.me/' }; p.click(A()); p.fake.mono += 2100; p.sandbox.location.href = 'https://chat.zalo.me/987654321'; p.fake.mono += 900; p.advance(0)
+  const b = await panelReport(p); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treUrl, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.treUrlCoChat, { truoc300: 0, truoc1500: 0 })
+})
+test('panel: tín hiệu đúng 1500 ms vẫn được tính', async () => {
+  const p = await panelSetup(); p.click(A()); p.fake.mono += 1500; p.title('đúng hạn'); p.fake.mono += 1500; p.advance(0)
+  assert.equal((await panelReport(p)).treTieuDe.truoc1500, 1)
+})
 
 test('panel: đọc hội thoại trước khi biết danh sách ẩn, rồi nhận lại cùng UID', async () => {
   const idb = fakeIdb({ zdb_me: convStore([{ userId: '987654321', isGroup: false }]) })

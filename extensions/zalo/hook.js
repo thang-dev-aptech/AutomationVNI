@@ -226,9 +226,10 @@
       for (const token of String(value || '').split(/[^A-Za-z0-9]+/)) for (const [key, chat] of knownTokens.get(token) || []) result.set(key, chat)
       return result
     }
-    const markPanel = key => { if (pendingPanel && !pendingPanel.signals[key]) pendingPanel.signals[key] = performance.now() - pendingPanel.start <= 300 ? 'truoc300' : 'truoc1500' }
+    const panelExpired = () => performance.now() - pendingPanel.start > 1500
+    const markPanel = key => { if (pendingPanel && !panelExpired() && !pendingPanel.signals[key]) pendingPanel.signals[key] = performance.now() - pendingPanel.start <= 300 ? 'truoc300' : 'truoc1500' }
     const checkPanel = () => {
-      if (!pendingPanel) return
+      if (!pendingPanel || panelExpired()) return
       const href = globalThis.location?.href || ''
       if (href !== pendingPanel.href) { markPanel('url'); if (matches(href).has(core.chatKey(pendingPanel.chat))) markPanel('urlHasChat') }
       const selected = document.querySelectorAll?.('[aria-selected="true"], [aria-current], [class*="selected"], [class*="active"]') || []
@@ -237,7 +238,7 @@
     quiet(() => document.addEventListener('click', event => quiet(() => {
       if (!event.isTrusted) return
       panel.soLanBam++
-      if (pendingPanel) { clearTimeout(pendingPanel.t300); clearTimeout(pendingPanel.t1500); pendingPanel = null; panel.bamBiThay++ }
+      if (pendingPanel) { clearTimeout(pendingPanel.t300); clearTimeout(pendingPanel.t1400); clearTimeout(pendingPanel.t1500); pendingPanel = null; panel.bamBiThay++ }
       if (!hs.hidden || hs.hiddenOwner !== ownUid()) { panel.bamChuaBietAn++; return }
       const attrs = []; let nearest = null; let depth = 0
       for (let el = event.target; el && depth <= 8; el = el.parentElement, depth++) for (const name of el.getAttributeNames?.() || []) {
@@ -253,6 +254,7 @@
       const sample = { owner: ownUid(), gen: hiddenGen, chat, start: performance.now(), href: globalThis.location?.href || '', attrs: attrs.filter(a => a.found.has(key)).map(({ name, depth }) => ({ name, depth })), selectedAttrs: [], signals: {}, paths: [] }
       pendingPanel = sample
       sample.t300 = setTimeout(() => quiet(checkPanel), 300)
+      sample.t1400 = setTimeout(() => quiet(checkPanel), 1400)
       sample.t1500 = setTimeout(() => quiet(() => {
         checkPanel(); pendingPanel = null
         if (ownUid() !== sample.owner || hiddenGen !== sample.gen || core.isHiddenChat(new Set(hs.hidden || []), chat)) { panel.bamBiHuy++; return }
