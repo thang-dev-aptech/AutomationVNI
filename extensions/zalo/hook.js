@@ -235,6 +235,37 @@
       const selected = document.querySelectorAll?.('[aria-selected="true"], [aria-current], [class*="selected"], [class*="active"]') || []
       for (const el of selected) for (const name of el.getAttributeNames()) if (matches(el.getAttribute(name)).has(core.chatKey(pendingPanel.chat))) { const now = performance.now(); if (!markPanel('selected', now)) return; if (!pendingPanel.selectedAttrs.includes(name)) pendingPanel.selectedAttrs.push(name) }
     }
+    const inComposer = target => !!target?.closest?.('[contenteditable=""],[contenteditable="true"],textarea')
+    const clearOpenChat = (blocked = false) => emit({ kind: 'open-chat', ownerUid: ownUid(), chat: null, ...(blocked ? { blocked: true } : {}) })
+    quiet(() => document.addEventListener('click', event => quiet(() => {
+      if (!event.isTrusted) return
+      let found = { kind: 'none' }; let row = null; let depth = 0
+      for (let el = event.target; el && depth <= 8; el = el.parentElement, depth++) {
+        found = core.matchChatAttr(el.getAttribute?.('anim-data-id'), knownTokens)
+        if (found.kind !== 'none') { row = el; break }
+      }
+      if (found.kind !== 'one') {
+        if (found.kind === 'none' && inComposer(event.target)) return
+        panel.moChat.chuaXacMinh++; clearOpenChat(); return
+      }
+      let valid = false; let parent = row.parentElement
+      for (let i = 0; parent && i < 3; i++, parent = parent.parentElement) {
+        const siblingKeys = Array.from(parent.children || []).slice(0, 60).map(child => {
+          const element = child.getAttribute?.('anim-data-id') != null ? child : child.querySelector?.('[anim-data-id]')
+          const match = core.matchChatAttr(element?.getAttribute?.('anim-data-id'), knownTokens)
+          return match.kind === 'one' ? core.chatKey({ ...match.chat, threadId: match.chat.isGroup ? core.canonicalGroupId(match.chat.threadId) : match.chat.threadId }) : null
+        })
+        if (core.chatRowOk({ width: row.getBoundingClientRect?.().width || 0, siblingKeys })) { valid = true; break }
+      }
+      if (!valid) { panel.moChat.khongPhaiHang++; clearOpenChat(); return }
+      const chat = found.chat; const ownerUid = ownUid()
+      if (!hs.hidden || hs.hiddenOwner !== ownerUid) { panel.moChat.chuaBietAn++; clearOpenChat(true); return }
+      if (core.isHiddenChat(new Set(hs.hidden), chat)) { panel.moChat.an++; clearOpenChat(true); return }
+      panel.moChat.mo++
+      emit({ kind: 'open-chat', ownerUid, chat: { threadId: chat.isGroup ? core.canonicalGroupId(chat.threadId) : chat.threadId, isGroup: chat.isGroup } })
+    }), { capture: true, passive: true }))
+    quiet(() => document.addEventListener('keydown', event => quiet(() => { if (event.isTrusted && !inComposer(event.target)) clearOpenChat() }), { capture: true, passive: true }))
+    quiet(() => document.addEventListener('visibilitychange', () => quiet(() => { if (document.visibilityState === 'visible') clearOpenChat() }), { capture: true, passive: true }))
     quiet(() => document.addEventListener('click', event => quiet(() => {
       if (!event.isTrusted) return
       panel.soLanBam++

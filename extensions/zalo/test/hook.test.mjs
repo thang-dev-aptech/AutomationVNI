@@ -30,8 +30,9 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false } 
   const advance = ms => { const end = fake.mono + ms; while (true) { const next = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0]; if (!next || next[1].at > end) break; fake.mono = Math.max(fake.mono, next[1].at); timers.delete(next[0]); next[1].fn() } fake.mono = end }
   const events = []
   const listeners = []
+  const keyListeners = []
   const add = doc.addEventListener.bind(doc)
-  doc.addEventListener = (type, fn, options) => { if (type === 'click') listeners.push({ fn, options }); else add(type, fn, options) }
+  doc.addEventListener = (type, fn, options) => { if (type === 'click') listeners.push({ fn, options }); else if (type === 'keydown') keyListeners.push({ fn, options }); else add(type, fn, options) }
   doc.addEventListener('crm-zalo-event', e => events.push(JSON.parse(e.detail)))
   const fetches = []
   const FakeDate = class extends Date { static now() { return fake.wall } }
@@ -57,7 +58,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false } 
   const run = async body => result(command(body))
   const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
-  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, addTitle: () => { titlePresent = true; doc.dispatchEvent(new Event('DOMContentLoaded')) }, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), listeners }
+  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, addTitle: () => { titlePresent = true; doc.dispatchEvent(new Event('DOMContentLoaded')) }, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), keydown: (target, isTrusted = true) => keyListeners.forEach(x => x.fn({ target, isTrusted })), listeners }
 }
 const prep = (nonce, extra = {}) => ({ kind: 'prepare', task: 'group-history', nonce, uid: 'me', groupId: '123', cursor: null, isOld: 0, ...extra })
 const cloud = async (core, groupMsgs, { outer = 0 } = {}) => {
@@ -788,7 +789,7 @@ const panelEl = (attrs = {}, parentElement = null, textContent = '', spies = nul
 const panelSetup = async (chats = [{ userId: '987654321', isGroup: false }], hidden = []) => {
   const idb = fakeIdb({ zdb_me: convStore(chats) })
   const p = makePage({ indexedDB: idb.idb, panelClock: true })
-  p.login('me'); p.hide(hidden); replayCmd(p, 1); await pause(40)
+  p.login('me'); p.hide(hidden); replayCmd(p, 1); for (let i = 0; i < 50 && !conversationEvents(p).length; i++) await pause(10)
   assert.ok(conversationEvents(p).length)
   return p
 }
@@ -898,10 +899,43 @@ test('panel 13: 600 lần bấm giữ trần bảng', async () => {
 test('panel 14: listener thụ động và không tác động trong cửa sổ đo', async () => {
   const p = await panelSetup(); const baseline = await panelSetup(); assert.equal(p.listeners[0].options.capture, true); assert.equal(p.listeners[0].options.passive, true)
   const el = panelEl({ 'data-id': '987654321' }, null, '', p.spies)
-  const before = { ...p.spies }; for (let i = 0; i < 600; i++) { p.click(el); p.advance(1501) } assert.deepEqual(p.spies, before)
+  const before = { ...p.spies }; for (let i = 0; i < 600; i++) { p.click(el); p.advance(1501) } assert.deepEqual({ ...p.spies, dispatchEvent: before.dispatchEvent }, before); assert.equal(p.spies.dispatchEvent - before.dispatchEvent, 600)
   const d1 = p.spies.dispatchEvent; await panelReport(p); const d2 = baseline.spies.dispatchEvent; await panelReport(baseline); assert.equal(p.spies.dispatchEvent - d1, baseline.spies.dispatchEvent - d2)
 })
 test('panel 15: JSON nhãn chỉ ghi hình dạng', async () => {
   const p = await panelSetup(); panelParse(p, { labelData: [{ id: 1, text: 'Khách VIP TEST-491', conversations: ['987654321'] }] }); const b = await panelReport(p)
   assert.equal(b.nhan.jsonNhan, 1); assert.equal(b.nhan.coTextChuoi, true); assert.equal(b.nhan.textCoVeMaHoa, false); assert.equal(b.nhan.coDanhSachChat, true); assert.doesNotMatch(JSON.stringify(b), /TEST-491|987654321/)
+})
+
+const openEvents = p => p.events.filter(e => e.kind === 'open-chat')
+const openRows = (ids, width = 300) => {
+  const parent = { parentElement: null, children: [] }
+  parent.children = ids.map(id => ({ parentElement: parent, children: [], getAttribute: name => name === 'anim-data-id' ? id : null, getAttributeNames: () => ['anim-data-id'], getBoundingClientRect: () => ({ width }), querySelector: () => null }))
+  return parent.children
+}
+test('open-chat: bấm hàng trong danh sách 4 chat phát đúng một sự kiện có ownerUid và chat', async () => {
+  const ids = ['111111111', '222222222', '333333333', '444444444']; const p = await panelSetup(ids.map(userId => ({ userId, isGroup: false })))
+  p.click(openRows(ids)[0]); assert.deepEqual(openEvents(p), [{ kind: 'open-chat', ownerUid: 'me', chat: { threadId: ids[0], isGroup: false } }])
+  assert.equal((await panelReport(p)).soLanBam, 1); assert.equal((await panelReport(p)).moChat.mo, 1)
+})
+test('open-chat: chat ẩn dạng g phát chat null, sự kiện không chứa mã chat ẩn', async () => {
+  const ids = ['111111111', '222222222', '333333333', '444444444']; const p = await panelSetup(ids.map((userId, i) => ({ userId: i ? userId : `g${userId}`, isGroup: !i })))
+  p.hide([ids[0]]); p.click(openRows(ids)[0]); assert.deepEqual(openEvents(p).at(-1), { kind: 'open-chat', ownerUid: 'me', chat: null, blocked: true }); assert.ok(!JSON.stringify(openEvents(p)).includes(ids[0])); assert.equal((await panelReport(p)).moChat.an, 1)
+})
+test('open-chat: ảnh đại diện, danh sách thiếu hàng, id và anim-data-id mơ hồ xoá lựa chọn', async () => {
+  const ids = ['111111111', '222222222', '333333333', '444444444']; const p = await panelSetup(ids.map(userId => ({ userId, isGroup: false })))
+  p.click(openRows(ids, 40)[0]); p.click(openRows(ids.slice(0, 2))[0]); p.click(panelEl({ id: ids[0] })); p.click(panelEl({ 'anim-data-id': ids.join(' ') })); p.click(panelEl({})); p.click(panelEl({ 'data-id': ids[0] })); p.click(openRows(ids)[0], false)
+  assert.equal(openEvents(p).length, 6); assert.ok(openEvents(p).every(e => e.chat === null)); const b = await panelReport(p); assert.equal(b.moChat.khongPhaiHang, 2); assert.equal(b.moChat.chuaXacMinh, 4)
+})
+test('open-chat: phần tử con mơ hồ không xét tổ tiên; ô soạn không phát', async () => {
+  const ids = ['111111111', '222222222', '333333333', '444444444']; const p = await panelSetup(ids.map(userId => ({ userId, isGroup: false }))); const row = openRows(ids)[0]
+  p.click(panelEl({ 'anim-data-id': `${ids[0]} ${ids[1]}` }, row)); p.click({ parentElement: null, closest: () => ({}) }); assert.equal(openEvents(p).length, 1); assert.equal(openEvents(p)[0].chat, null)
+})
+test('open-chat: chưa biết danh sách ẩn hoặc danh sách của UID khác thì phát chat null', async () => {
+  const ids = ['111111111', '222222222', '333333333', '444444444']; const idb = fakeIdb({ zdb_me: convStore(ids.map(userId => ({ userId, isGroup: false }))) }); const p = makePage({ indexedDB: idb.idb, panelClock: true }); p.login('me'); replayCmd(p, 1); for (let i = 0; i < 50 && !conversationEvents(p).length; i++) await pause(10); assert.ok(conversationEvents(p).length); p.click(openRows(ids)[0]); assert.deepEqual(openEvents(p).at(-1), { kind: 'open-chat', ownerUid: 'me', chat: null, blocked: true }); assert.equal((await panelReport(p)).moChat.chuaBietAn, 1)
+})
+test('open-chat: Enter trong input tìm kiếm phát chat null; tab hiện lại phát chat null', async () => {
+  const p = await panelSetup(); p.keydown({ closest: () => null }); p.keydown({ closest: () => ({}) }); p.keydown({ closest: () => null }, false)
+  Object.defineProperty(p.doc, 'visibilityState', { value: 'visible' }); p.doc.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(openEvents(p).length, 2); assert.ok(openEvents(p).every(e => e.chat === null))
 })

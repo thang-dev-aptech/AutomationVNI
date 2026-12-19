@@ -1160,3 +1160,31 @@ test('panel: FIELD_NAMES có labels, danh sách cố định đủ', () => {
   assert.ok(core.FIELD_NAMES.has('labels') && core.FIELD_NAMES.has('labelData'))
   assert.ok(core.PANEL_ATTRS.has('data-conv-id') && core.PANEL_PATH_WORDS.has('getmsg') && !core.PANEL_PATH_WORDS.has('v2'))
 })
+
+test('panel port: panel-request chỉ có type, requestId, challenge', () => {
+  assert.deepEqual(core.portMessage('panel-request', { requestId: 'abcdefgh', challenge: 'abc', extra: 1 }), { type: 'panel-request', requestId: 'abcdefgh', challenge: 'abc' })
+})
+test('panel port: đọc panel-grant/panel-error/panel-clear, sai dạng thì null', () => {
+  const requestId = 'abcdefgh'; const grant = 'a'.repeat(43)
+  assert.deepEqual(core.readPortMessage({ type: 'panel-grant', requestId, grant }), { type: 'panel-grant', requestId, grant })
+  assert.equal(core.readPortMessage({ type: 'panel-grant', requestId, grant: grant.slice(1) }), null)
+  assert.deepEqual(core.readPortMessage({ type: 'panel-error', requestId, reason: 'unknown' }), { type: 'panel-error', requestId, reason: 'crm-error' })
+  assert.deepEqual(core.readPortMessage({ type: 'panel-error', requestId, reason: 'busy' }), { type: 'panel-error', requestId, reason: 'busy' })
+  assert.deepEqual(core.readPortMessage({ type: 'panel-clear' }), { type: 'panel-clear' })
+})
+test('matchChatAttr: không token khớp → none; một chat → one kèm chat; hai chat → many; g123 và 123 cùng là một chat → one', () => {
+  const a = { threadId: '123', isGroup: true }, b = { threadId: '456', isGroup: false }
+  const known = new Map([['123', new Map([['group:123', a]])], ['g123', new Map([['group:g123', { ...a, threadId: 'g123' }]])], ['456', new Map([['direct:456', b]])]])
+  assert.equal(core.matchChatAttr('x', known).kind, 'none')
+  assert.deepEqual(core.matchChatAttr('123', known), { kind: 'one', chat: a })
+  assert.equal(core.matchChatAttr('123 456', known).kind, 'many')
+  assert.equal(core.matchChatAttr('123 g123', known).kind, 'one')
+})
+test('panelView: từng nhánh theo đúng thứ tự', () => {
+  const chat = { threadId: '123', isGroup: true }; const v = { paired: true, uid: 'a', pairedUid: 'a', hiddenKnown: true, hidden: new Set(), serverChats: new Set(['group:123']), chat, hasToken: true }
+  for (const [patch, expected] of [[{ paired: false }, 'not-paired'], [{ uid: 'b' }, 'blocked'], [{ hiddenKnown: false }, 'blocked'], [{ chat: null }, 'no-chat'], [{ chat: { blocked: true } }, 'blocked'], [{ hidden: new Set(['g123']) }, 'blocked'], [{ serverChats: new Set() }, 'blocked'], [{ hasToken: false }, 'need-crm'], [{}, 'group'], [{ chat: { threadId: '9', isGroup: false }, serverChats: new Set(['direct:9']) }, 'customer']]) assert.equal(core.panelView({ ...v, ...patch }).show, expected)
+})
+test('chatRowOk: rộng 200 và 3 khoá khác nhau thì true; rộng 199, hoặc 3 khoá trùng nhau, hoặc 2 khoá + null thì false', () => {
+  assert.equal(core.chatRowOk({ width: 200, siblingKeys: ['a', 'b', 'c'] }), true)
+  for (const [width, siblingKeys] of [[199, ['a', 'b', 'c']], [200, ['a', 'a', 'a']], [200, ['a', 'b', null]]]) assert.equal(core.chatRowOk({ width, siblingKeys }), false)
+})
