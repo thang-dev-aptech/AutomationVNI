@@ -24,6 +24,7 @@ public static class PersistenceRegistration
         AppDbContext.AddScopedAlias(services);
         services.AddScoped<IUserAdministrationStore, EfUserAdministrationStore>();
         services.AddScoped<IUserSessionStampReader, EfUserSessionStampReader>();
+        services.AddScoped<IPanelUserReader, EfPanelUserReader>();
 
         services
             .AddIdentity<ApplicationUser, ApplicationRole>(options =>
