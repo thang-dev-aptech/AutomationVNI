@@ -176,6 +176,7 @@ const InboxDetailBody = ({
   const [editingScheduleMessage, setEditingScheduleMessage] = useState(null)
   const [savingSchedule, setSavingSchedule] = useState(false)
 
+  const [exportOpen, setExportOpen] = useState(false)
   const auth = useAuth()
   const effectiveCanCare = canCare !== undefined ? canCare : auth.canCare
   const effectiveIsReadOnly = isReadOnly !== undefined ? isReadOnly : auth.isReadOnly
@@ -593,6 +594,31 @@ const InboxDetailBody = ({
     <div className="crm-chat-pane" data-testid="inbox-detail-pane">
       {/* Header */}
       <div className="crm-chat-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
+        {isMessage && auth.canCare && (
+          <div>
+            <button type="button" onClick={() => setExportOpen(!exportOpen)} aria-expanded={exportOpen}>Xuất</button>
+            {exportOpen && <div role="menu">
+              {[["html", "HTML (xem trên trình duyệt)"], ["txt", "TXT"], ["json", "JSON"]].map(([format, label]) => (
+                <button type="button" role="menuitem" key={format} onClick={async () => {
+                  setExportOpen(false)
+                  try {
+                    const { blob, fileName } = await inboxApi.exportMessage(item.id, format)
+                    const url = URL.createObjectURL(blob)
+                    const link = document.createElement('a')
+                    link.href = url
+                    link.download = fileName
+                    document.body.appendChild(link)
+                    link.click()
+                    link.remove()
+                    URL.revokeObjectURL(url)
+                  } catch (err) {
+                    toast.error('Không xuất được hội thoại: ' + (err?.response?.data?.message || err?.message))
+                  }
+                }}>{label}</button>
+              ))}
+            </div>}
+          </div>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           {/* Mobile Back Button */}
           {onBack && (
