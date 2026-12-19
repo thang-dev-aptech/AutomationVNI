@@ -1,4 +1,5 @@
 using Backend.Modules.Crm.Tags;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialComment;
 using Backend.Shared;
@@ -13,14 +14,16 @@ public class CrmInboxService
     private readonly ISocialCommentThreadReader _threadReader;
     private readonly IUserContext _userContext;
     private readonly IInboxSourceRegistry _sources;
+    private readonly CrmCustomerService? _customers;
 
     internal CrmInboxService(
         ICrmInboxQueries queries,
         PageMessageService pageMessageService,
         ISocialCommentThreadReader threadReader,
         IUserContext userContext,
-        IInboxSourceRegistry? sourceRegistry = null)
+        IInboxSourceRegistry? sourceRegistry = null, CrmCustomerService? customers = null)
     {
+        _customers = customers;
         _queries = queries;
         _pageMessageService = pageMessageService;
         _threadReader = threadReader;
@@ -89,6 +92,15 @@ public class CrmInboxService
             Tags = await _queries.LoadTagsAsync(CrmTagTargetType.PageConversation, id, ct),
             ReplyEndpoint = $"/api/PageMessage/{id}/send"
         };
+    }
+
+    public async Task<(byte[] Bytes, string ContentType, string FileName)?> ExportMessageAsync(Guid id, CrmConversationExportFormat format, CancellationToken ct = default)
+    {
+        var conversation = await _pageMessageService.GetAsync(id, ct);
+        if (conversation is null) return null;
+        var file = CrmConversationExporter.Build(conversation, format, CrmVietnamTime.Zone);
+        await _customers!.AddLogAsync(null, "ConversationExport", $"conversation={id};format={format.ToString().ToLowerInvariant()};count={conversation.Messages.Count}", ct);
+        return file;
     }
 
     public async Task<CrmInboxCommentDetailResponse?> GetCommentAsync(

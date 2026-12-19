@@ -76,6 +76,7 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("GET", "api/CrmInbox/sources", Read),
         ("GET", "api/CrmInbox/channel-activity", Read),
         ("GET", "api/CrmInbox/message/{id:guid}", Read),
+        ("GET", "api/CrmInbox/message/{id:guid}/export", Care),
         ("GET", "api/CrmInbox/comment/{id:guid}", Read),
         ("GET", "api/CrmInbox/{kind}/{id:guid}/customer", Read),
         ("POST", "api/CrmInbox/{kind}/{id:guid}/read", Care),

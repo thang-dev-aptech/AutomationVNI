@@ -78,7 +78,8 @@ public static class CrmPersistenceRegistration
             sp.GetRequiredService<PageMessageService>(),
             sp.GetRequiredService<ISocialCommentThreadReader>(),
             sp.GetRequiredService<IUserContext>(),
-            sp.GetService<IInboxSourceRegistry>()));
+            sp.GetService<IInboxSourceRegistry>(),
+            sp.GetRequiredService<CrmCustomerService>()));
         return services;
     }
 }
