@@ -191,6 +191,45 @@ public sealed class ZaloPanelApiTests
     }
 
     [Fact]
+    public async Task ChatHidesCustomerChangePayloadWhileCrmTimelineRetainsIt()
+    {
+        await using var rig = await ZaloPersonalPanelTokenTests.Rig.StartAsync(panelApi: true);
+        using var admin = rig.Client(await rig.CreateUserAsync("Admin"), "Admin");
+        var (client, customerId, _) = await PrepareAsync(rig, admin, admin, "uid-change-payload");
+        var sourceCustomerId = Guid.NewGuid();
+        var logId = Guid.NewGuid();
+        var payload = JsonSerializer.Serialize(new { sourceCustomerId, identityCount = 1 });
+        await using (var db = rig.Db())
+        {
+            db.CrmCustomerActionLogs.Add(new CrmCustomerActionLogModel
+            {
+                Id = logId, CrmCustomerId = customerId, ActionType = "Split",
+                PayloadJson = payload, ActorUserName = "actor", CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using (client)
+        using (var response = await client.GetAsync("/api/zalo-personal/panel/chat?threadId=thread1"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain(sourceCustomerId.ToString(), body);
+            using var json = JsonDocument.Parse(body);
+            var change = Assert.Single(json.RootElement.GetProperty("data").GetProperty("timeline").EnumerateArray(),
+                item => item.GetProperty("kind").GetString() == "customer-change");
+            Assert.Equal(JsonValueKind.Null, change.GetProperty("body").ValueKind);
+            Assert.Equal(logId, change.GetProperty("refId").GetGuid());
+            Assert.Equal("actor", change.GetProperty("actor").GetString());
+        }
+
+        using var crmResponse = await admin.GetAsync($"/api/CrmCustomer/{customerId}/timeline");
+        Assert.Equal(HttpStatusCode.OK, crmResponse.StatusCode);
+        var crmBody = await crmResponse.Content.ReadAsStringAsync();
+        Assert.Contains(sourceCustomerId.ToString(), crmBody);
+    }
+
+    [Fact]
     public async Task ChatReturnsCustomerWithTagsNotesTimelineAndOpenReminders()
     {
         await using var rig = await ZaloPersonalPanelTokenTests.Rig.StartAsync(panelApi: true);

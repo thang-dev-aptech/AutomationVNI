@@ -353,7 +353,7 @@ public class CrmCustomerCareService(
                 Kind = "customer-change",
                 At = log.CreatedAt,
                 Title = CustomerChangeTimelineTitle(log.ActionType),
-                Body = log.PayloadJson,
+                Body = channelId.HasValue ? null : log.PayloadJson,
                 RefId = log.Id,
                 Actor = log.ActorUserName
             });
