@@ -130,3 +130,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 - Lỗi ghi bộ nhớ của Chrome (hết hạn mức) hoặc phần nền bị dừng giữa chừng có thể để dữ liệu chat ẩn nằm tạm trên máy tới lần dọn kế tiếp (mỗi phút); không gửi lên CRM.
 - Heartbeat vẫn gửi khi CRM báo sai tài khoản, để thiết bị tự nối lại; heartbeat chỉ mang mã tài khoản Zalo.
 
+
+Bản đo bảng bên ghi nhận thụ động tín hiệu mở chat và cấu trúc nhãn.
+Bản đo không gửi mã chat, tên, nội dung hay dữ liệu chat ẩn.
+Mở popup tiện ích và chọn sao chép báo cáo kỹ thuật để lấy kết quả.

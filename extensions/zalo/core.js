@@ -1353,7 +1353,51 @@
     }
   }
 
-  const api = { chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const PANEL_ATTRS = new Set(`id class href title role name value src alt aria-label aria-labelledby aria-controls aria-describedby aria-selected aria-current data-id data-uid data-key data-index data-testid data-value data-conv-id data-convid data-thread-id data-threadid data-user-id data-userid data-group-id data-groupid data-item-id anim-data-id`.split(' '))
+  const PANEL_PATH_WORDS = new Set(`api message messages msg chat chats conversation conversations conv group groups label labels friend friends profile get list sync history recent getmsg getlist info user users setting settings file photo sticker reaction poll board note notes pin ws socket upload download media thread threads`.split(' '))
+  for (const name of 'label labels labelData text color emoji conversations offset version'.split(' ')) FIELD_NAMES.add(name)
+  const panelPathShape = url => {
+    if (typeof url !== 'string') return null
+    try {
+      const path = new URL(url, 'https://example.invalid').pathname.split('/').filter(Boolean).map(part => PANEL_PATH_WORDS.has(part.toLowerCase()) ? part.toLowerCase() : /^\d+$/.test(part) ? '#' : '*').join('/')
+      return path.length + 1 <= 80 ? '/' + path : null
+    } catch { return null }
+  }
+  const validPanelPath = path => typeof path === 'string' && path.length <= 80 && /^\/(?:[^/]+(?:\/[^/]+)*)?$/.test(path) && path.slice(1).split('/').every(x => x === '#' || x === '*' || PANEL_PATH_WORDS.has(x))
+  const createPanelProbe = () => ({ soLanBam: 0, soLanBamKhopChat: 0, bamChuaBietAn: 0, bamBiHuy: 0, bamBiThay: 0, bamMoHo: 0, thuocTinhLa: 0, thuocTinhKhop: [], thuocTinhChon: [], treUrl: { truoc300: 0, truoc1500: 0 }, treUrlCoChat: { truoc300: 0, truoc1500: 0 }, treTieuDe: { truoc300: 0, truoc1500: 0 }, treChon: { truoc300: 0, truoc1500: 0 }, treTin: { truoc300: 0, truoc1500: 0 }, duongDanSauBam: [], doiUrlKhongBam: 0, doiTieuDeKhongBam: 0, nhan: { soKhoNhan: 0, jsonNhan: 0, coTextChuoi: false, textCoVeMaHoa: false, coDanhSachChat: false, truongNhan: [], duongDanNhan: [] } })
+  const panelCount = (rows, row, limit) => { const found = rows.find(r => Object.keys(row).every(k => r[k] === row[k])); if (found) found.n++; else if (rows.length < limit) rows.push({ ...row, n: 1 }) }
+  const notePanelClick = (p, sample) => {
+    p.soLanBamKhopChat++
+    for (const a of sample.attrs || []) { if (!PANEL_ATTRS.has(a.name)) p.thuocTinhLa++; else if (Number.isInteger(a.depth) && a.depth >= 0 && a.depth <= 8) panelCount(p.thuocTinhKhop, { ten: a.name, doSau: a.depth }, 30) }
+    for (const name of sample.selectedAttrs || []) { if (!PANEL_ATTRS.has(name)) p.thuocTinhLa++; else panelCount(p.thuocTinhChon, { ten: name }, 30) }
+    for (const [key, dest] of Object.entries({ url: 'treUrl', urlHasChat: 'treUrlCoChat', title: 'treTieuDe', selected: 'treChon', messages: 'treTin' })) { const v = sample.signals?.[key]; if (v === 'truoc300' || v === 'truoc1500') p[dest][v]++ }
+    for (const path of sample.paths || []) if (validPanelPath(path)) { panelCount(p.duongDanSauBam, { mau: path }, 20); if (path.split('/').some(x => x === 'label' || x === 'labels')) panelCount(p.nhan.duongDanNhan, { mau: path }, 20) }
+  }
+  const notePanelLabels = (p, value) => {
+    const rows = Array.isArray(value?.labelData) ? value.labelData : Array.isArray(value) && value.some(x => x && typeof x === 'object' && 'id' in x && 'text' in x && 'conversations' in x) ? value : null
+    if (!rows) return
+    p.nhan.jsonNhan++
+    for (const row of rows) if (row && typeof row === 'object') { if (typeof row.text === 'string' && row.text.length) p.nhan.coTextChuoi = true; if (typeof row.text === 'string' && /^[A-Za-z0-9+/=]{24,}$/.test(row.text)) p.nhan.textCoVeMaHoa = true; if (Array.isArray(row.conversations)) p.nhan.coDanhSachChat = true }
+    if (rows[0] && typeof rows[0] === 'object') for (const key of Object.keys(rows[0])) if (FIELD_NAMES.has(key) && !p.nhan.truongNhan.includes(key) && p.nhan.truongNhan.length < 40) p.nhan.truongNhan.push(key)
+  }
+  const cleanPanelProbe = input => {
+    const value = createPanelProbe(); let dropped = 0
+    const num = n => Number.isSafeInteger(n) && n >= 0
+    const rows = (src, dest, valid, cap) => { if (!Array.isArray(src)) return; for (const row of src) { if (!valid(row)) { dropped++; continue } if (dest.length < cap) dest.push(row) } }
+    for (const key of Object.keys(value)) if (typeof value[key] === 'number' && num(input?.[key])) value[key] = input[key]
+    for (const key of ['treUrl', 'treUrlCoChat', 'treTieuDe', 'treChon', 'treTin']) for (const t of ['truoc300', 'truoc1500']) if (num(input?.[key]?.[t])) value[key][t] = input[key][t]
+    rows(input?.thuocTinhKhop, value.thuocTinhKhop, r => r && PANEL_ATTRS.has(r.ten) && Number.isInteger(r.doSau) && r.doSau >= 0 && r.doSau <= 8 && num(r.n), 30)
+    rows(input?.thuocTinhChon, value.thuocTinhChon, r => r && PANEL_ATTRS.has(r.ten) && num(r.n), 30)
+    const paths = (src, dst) => rows(src, dst, r => r && validPanelPath(r.mau) && num(r.n), 20)
+    paths(input?.duongDanSauBam, value.duongDanSauBam)
+    for (const k of ['soKhoNhan', 'jsonNhan']) if (num(input?.nhan?.[k])) value.nhan[k] = input.nhan[k]
+    for (const k of ['coTextChuoi', 'textCoVeMaHoa', 'coDanhSachChat']) if (typeof input?.nhan?.[k] === 'boolean') value.nhan[k] = input.nhan[k]
+    rows(input?.nhan?.truongNhan, value.nhan.truongNhan, r => FIELD_NAMES.has(r), 40)
+    paths(input?.nhan?.duongDanNhan, value.nhan.duongDanNhan)
+    value.thuocTinhKhop = value.thuocTinhKhop.map(({ten, doSau, n}) => ({ten, doSau, n})); value.thuocTinhChon = value.thuocTinhChon.map(({ten, n}) => ({ten, n})); for (const table of [value.duongDanSauBam, value.nhan.duongDanNhan]) for (let i = 0; i < table.length; i++) table[i] = { mau: table[i].mau, n: table[i].n }
+    return { value, dropped }
+  }
+  const api = { PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

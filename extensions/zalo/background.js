@@ -1615,7 +1615,9 @@ const syncReport = async state => {
   const shapes = tab === undefined ? null : await sendTab(tab, { type: 'shape-report' })
   const cleaned = C.cleanShapes(shapes?.hinhGoi)
   const records = C.cleanRecordRows(shapes?.banGhiKho)
+  const panel = C.cleanPanelProbe(shapes?.bangBen)
   return {
+    bangBen: panel.value, bangBenKhac: panel.dropped,
     ghepCachDayGiay: seconds(d.ghepLuc, Date.now()), chatDauSauGhepGiay: seconds(d.ghepLuc, d.chatDau), tinDauSauGhepGiay: seconds(d.ghepLuc, d.tinDau),
     choDanhSachAnMs: (d.an || []).filter(Number.isSafeInteger), treTinMoi: C.latencySummary(d.treGui), treTuZalo: C.latencySummary(d.treZalo),
     hinhGoi: cleaned.rows, hinhGoiKhac: (Number.isSafeInteger(shapes?.khac) && shapes.khac >= 0 ? shapes.khac : 0) + cleaned.dropped, khoTrang: C.cleanStores(shapes?.khoTrang),

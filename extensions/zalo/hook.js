@@ -20,6 +20,7 @@
     let replayedGen = 0
     const emitMessages = (messages, source, command, ownerUid) => {
       if (!messages.length) return
+      quiet(() => { messages.forEach(rememberChat); if (pendingPanel && ownerUid === pendingPanel.owner && ownUid() === pendingPanel.owner && !core.isHiddenChat(new Set(hs.hidden || []), pendingPanel.chat) && messages.some(m => core.chatKey(m) === core.chatKey(pendingPanel.chat))) markPanel('messages') })
       emit({ kind: 'messages', source, messages, ...(command ? { command } : {}), ...(ownerUid ? { ownerUid } : {}) })
       if (ownerUid) quiet(() => { recent = core.keepRecent(recent, { owner: ownerUid, source, ...(command ? { command } : {}), messages }, RECENT_MESSAGES, RECENT_CHARS) })
     }
@@ -45,6 +46,7 @@
     }
     // Công cụ đo (17/12/2026): đếm dạng gói trang đọc được (chỉ tên trường an toàn và số lượng, core.shapeOf). Chỉ trả khi phần nền hỏi báo cáo kỹ thuật.
     const shapes = core.createShapeTable()
+    const panel = core.createPanelProbe()
     const openedAt = performance.now()
     const noteShape = (source, value) => quiet(() => { core.noteShape(shapes, source, value, (performance.now() - openedAt) / 1000) })
     /**
@@ -77,6 +79,7 @@
             const settle = value => { ctl.live.delete(live); resolve(value) }
             try {
               const names = [...db.objectStoreNames].slice(0, 40)
+              panel.nhan.soKhoNhan += names.filter(name => /label|tag/i.test(name)).length
               if (!names.length) { db.close(); return settle({ rows: [], samples: [] }) }
               const tx = db.transaction(names, 'readonly')
               live.tx = tx
@@ -122,6 +125,7 @@
     const shapeReport = async id => {
       const ctl = { deadline: performance.now() + 3000, expired: false, live: new Set() }
       const expire = () => { ctl.expired = true; for (const { db, tx } of [...ctl.live]) { try { tx?.abort() } catch {} try { db.close() } catch {} } ctl.live.clear() }
+      panel.nhan.soKhoNhan = 0
       let found = { khoTrang: [], banGhiKho: [] }
       let timer
       try {
@@ -129,7 +133,7 @@
         if (got && !ctl.expired) found = got
       } catch { /* mọi lỗi: để rỗng */ }
       clearTimeout(timer)
-      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho })
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', bangBen: panel, hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho })
     }
 
     /**
@@ -187,6 +191,7 @@
       clearTimeout(timer)
       if (!found || ctl.expired || loginUid !== uid) return // đổi tài khoản giữa lúc đọc và lúc phát: bỏ
       const read = core.conversationChats(found.records)
+      read.chats.forEach(rememberChat)
       emit({ kind: 'conversations', ownerUid: uid, replayGen: gen, matched: found.matched === true, read: read.read, bad: read.bad, chats: read.chats })
     }
 
@@ -200,6 +205,63 @@
     let mine = null // { uid, avatar?: { url, observedAt }, phone?: { status, observedAt } }
     // Danh sách ẩn gắn với UID chủ (core.reduceHidden). Chưa biết chủ thì giữ ở pending, không phát.
     let hs = { uid: '', hidden: null, hiddenOwner: null, pending: null }
+    let hiddenGen = 0
+    const knownTokens = new Map()
+    const knownChats = new Set()
+    let pendingPanel = null
+    const rememberChat = chat => {
+      if (!chat || typeof chat.threadId !== 'string') return
+      const key = core.chatKey(chat)
+      if (!knownChats.has(key) && knownChats.size >= 5000) return
+      knownChats.add(key)
+      const id = chat.isGroup ? core.canonicalGroupId(chat.threadId) : ''
+      for (const token of new Set([chat.threadId, ...(id ? [id, `g${id}`] : [])])) {
+        if (token.length < 6) continue
+        if (!knownTokens.has(token)) knownTokens.set(token, new Map())
+        knownTokens.get(token).set(key, { isGroup: !!chat.isGroup, threadId: chat.threadId })
+      }
+    }
+    const matches = value => {
+      const result = new Map()
+      for (const token of String(value || '').split(/[^A-Za-z0-9]+/)) for (const [key, chat] of knownTokens.get(token) || []) result.set(key, chat)
+      return result
+    }
+    const markPanel = key => { if (pendingPanel && !pendingPanel.signals[key]) pendingPanel.signals[key] = performance.now() - pendingPanel.start <= 300 ? 'truoc300' : 'truoc1500' }
+    const checkPanel = () => {
+      if (!pendingPanel) return
+      const href = globalThis.location?.href || ''
+      if (href !== pendingPanel.href) { markPanel('url'); if (matches(href).has(core.chatKey(pendingPanel.chat))) markPanel('urlHasChat') }
+      const selected = document.querySelectorAll?.('[aria-selected="true"], [aria-current], [class*="selected"], [class*="active"]') || []
+      for (const el of selected) for (const name of el.getAttributeNames()) if (matches(el.getAttribute(name)).has(core.chatKey(pendingPanel.chat))) { markPanel('selected'); if (!pendingPanel.selectedAttrs.includes(name)) pendingPanel.selectedAttrs.push(name) }
+    }
+    quiet(() => document.addEventListener('click', event => quiet(() => {
+      if (!event.isTrusted) return
+      panel.soLanBam++
+      if (pendingPanel) { clearTimeout(pendingPanel.t300); clearTimeout(pendingPanel.t1500); pendingPanel = null; panel.bamBiThay++ }
+      if (!hs.hidden || hs.hiddenOwner !== ownUid()) { panel.bamChuaBietAn++; return }
+      const attrs = []; let nearest = null; let depth = 0
+      for (let el = event.target; el && depth <= 8; el = el.parentElement, depth++) for (const name of el.getAttributeNames?.() || []) {
+        const found = matches(el.getAttribute(name)); if (!found.size) continue
+        if (!nearest) nearest = { depth, found: new Map() }
+        if (nearest.depth === depth) for (const [key, chat] of found) nearest.found.set(key, chat)
+        attrs.push({ name, depth, found })
+      }
+      if (!nearest) return
+      if (nearest.found.size !== 1) { panel.bamMoHo++; return }
+      const [key, chat] = nearest.found.entries().next().value
+      if (core.isHiddenChat(new Set(hs.hidden), chat)) return
+      const sample = { owner: ownUid(), gen: hiddenGen, chat, start: performance.now(), href: globalThis.location?.href || '', attrs: attrs.filter(a => a.found.has(key)).map(({ name, depth }) => ({ name, depth })), selectedAttrs: [], signals: {}, paths: [] }
+      pendingPanel = sample
+      sample.t300 = setTimeout(() => quiet(checkPanel), 300)
+      sample.t1500 = setTimeout(() => quiet(() => {
+        checkPanel(); pendingPanel = null
+        if (ownUid() !== sample.owner || hiddenGen !== sample.gen || core.isHiddenChat(new Set(hs.hidden || []), chat)) { panel.bamBiHuy++; return }
+        sample.paths = performance.getEntriesByType('resource').filter(e => e.startTime >= sample.start && e.startTime <= sample.start + 1500).map(e => core.panelPathShape(e.name)).filter(Boolean)
+        core.notePanelClick(panel, sample)
+      }), 1500)
+    }), { capture: true, passive: true }))
+    quiet(() => { const title = document.querySelector('title'); if (title) new MutationObserver(() => { if (pendingPanel) markPanel('title'); else panel.doiTieuDeKhongBam++ }).observe(title, { childList: true, subtree: true, characterData: true }) })
+    quiet(() => { for (const type of ['popstate', 'hashchange']) globalThis.addEventListener(type, () => { if (pendingPanel) checkPanel(); else panel.doiUrlKhongBam++ }) })
     const account = () => {
       const uid = loginUid || profile?.uid || ''
       return uid ? { kind: 'account', uid, name: profile?.uid === uid ? profile.name : '', fromLogin: !!loginUid } : null
@@ -280,8 +342,9 @@
       }
       if (found.profile) { profile = { uid: found.profile.uid, name: found.profile.name }; if (noteSelf(found.profile)) selfChanged = true }
       const reduced = core.reduceHidden(hs, { uid: ownUid(), hidden: found.hidden || null })
+      if (hs.hidden !== reduced.state.hidden || hs.hiddenOwner !== reduced.state.hiddenOwner) hiddenGen++
       hs = reduced.state
-      if (reduced.resetGroups) { groups = []; prepared = null; recent = [] }
+      if (reduced.resetGroups) { groups = []; prepared = null; recent = []; knownTokens.clear(); knownChats.clear() }
       const accountChanged = stringify(account()) !== before
       if (accountChanged) emitAccount()
       if (reduced.emitHidden) emitHidden()
@@ -458,7 +521,7 @@
     JSON.parse = new Proxy(JSON.parse, {
       apply(target, self, args) {
         const result = Reflect.apply(target, self, args)
-        if (result && typeof result === 'object') { noteShape('json', result); quiet(() => { const read = readObject(result); emitMessages(read.messages, 'page', undefined, read.uid) }) }
+        if (result && typeof result === 'object') { noteShape('json', result); quiet(() => core.notePanelLabels(panel, result)); quiet(() => { const read = readObject(result); emitMessages(read.messages, 'page', undefined, read.uid) }) }
         return result
       },
     })

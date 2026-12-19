@@ -1079,3 +1079,84 @@ test('chatKeyForms: nhóm số có/không g là cùng một nhóm; mã khác và
   assert.deepEqual(core.chatKeyForms({ threadId: '123', isGroup: false }), ['direct:123'])
   assert.equal(core.isHiddenChat(new Set(['g123']), { threadId: '123', isGroup: true }) && core.isHiddenChat(new Set(['123']), { threadId: 'g123', isGroup: true }), true)
 })
+
+// ── Bản đo bảng bên cạnh 1.6.1 ──────────────────────────────────────────────
+const panelKeys = value => Object.keys(value).sort().map(key => value[key] && typeof value[key] === 'object' && !Array.isArray(value[key]) ? `${key}{${panelKeys(value[key]).join(',')}}` : key)
+
+test('panelPathShape: giữ từ trong danh sách, # cho số, * cho mọi thứ khác', () => {
+  assert.equal(core.panelPathShape('https://x.zalo.me/api/message/123456789/get?zpw_enk=abc'), '/api/message/#/get')
+  assert.equal(core.panelPathShape('/chat/lananh'), '/chat/*')
+  assert.equal(core.panelPathShape('/label/ab12cd34'), '/label/*')
+  assert.equal(core.panelPathShape('/api/v2/getmsg'), '/api/*/getmsg')
+  assert.equal(core.panelPathShape('/API/Labels#frag'), '/api/labels')
+  assert.equal(core.panelPathShape(`/api/${'a'.repeat(90)}`), '/api/*')
+  assert.equal(core.panelPathShape(`/${'api/'.repeat(30)}`), null, 'dài quá 80 ký tự')
+})
+
+test('cleanPanelProbe: dựng lại object, bỏ dòng bẩn, cắt theo trần, không lộ dữ liệu khách', () => {
+  const clean = core.createPanelProbe()
+  assert.deepEqual(core.cleanPanelProbe(clean), { value: clean, dropped: 0 })
+  const dirty = {
+    ...clean, soLanBam: 3, idChat: '987654321',
+    thuocTinhKhop: [{ ten: 'data-id', doSau: 1, n: 2 }, { ten: 'data-khach-test491', doSau: 0, n: 1 }, { ten: 'x'.repeat(41), doSau: 0, n: 1 }, { ten: 'id', doSau: 0, n: -1 }, { ten: 'id', doSau: 9, n: 1 }],
+    duongDanSauBam: [{ mau: '/chat/*', n: 1 }, { mau: '/chat/test491x', n: 1 }, { mau: '/a?b', n: 1 }],
+    nhan: { ...clean.nhan, truongNhan: ['text', 'tenKhach'], duongDanNhan: [{ mau: '/label/#', n: 2 }] },
+  }
+  const { value, dropped } = core.cleanPanelProbe(dirty)
+  assert.equal(dropped, 7)
+  assert.deepEqual(value.thuocTinhKhop, [{ ten: 'data-id', doSau: 1, n: 2 }])
+  assert.deepEqual(value.duongDanSauBam, [{ mau: '/chat/*', n: 1 }])
+  assert.deepEqual(value.nhan.truongNhan, ['text'])
+  assert.equal(value.soLanBam, 3)
+  const text = JSON.stringify(value)
+  assert.ok(!text.includes('987654321') && !text.includes('TEST-491') && !text.toLowerCase().includes('test491'))
+  assert.deepEqual(panelKeys(value), panelKeys(core.createPanelProbe()))
+  const many = core.cleanPanelProbe({ ...clean, thuocTinhKhop: Array.from({ length: 50 }, (_, i) => ({ ten: 'data-id', doSau: i % 9, n: 1, ...(i < 9 ? {} : { ten: 'class' }) })) })
+  assert.ok(many.value.thuocTinhKhop.length <= 30)
+  assert.deepEqual(core.cleanPanelProbe(null).value, clean)
+  assert.deepEqual(core.cleanPanelProbe('x').value, clean)
+})
+
+test('notePanelLabels: chỉ giữ cờ và tên trường an toàn', () => {
+  const probe = core.createPanelProbe()
+  core.notePanelLabels(probe, { labelData: [{ id: 1, text: 'Khách VIP TEST-491', conversations: ['987654321'] }] })
+  assert.equal(probe.nhan.jsonNhan, 1)
+  assert.equal(probe.nhan.coTextChuoi, true)
+  assert.equal(probe.nhan.textCoVeMaHoa, false)
+  assert.equal(probe.nhan.coDanhSachChat, true)
+  assert.ok(!JSON.stringify(probe).includes('TEST-491') && !JSON.stringify(probe).includes('987654321'))
+  const vip = core.createPanelProbe()
+  core.notePanelLabels(vip, [{ id: 2, text: 'VIP', conversations: [] }])
+  assert.deepEqual([vip.nhan.jsonNhan, vip.nhan.coTextChuoi, vip.nhan.textCoVeMaHoa], [1, true, false])
+  const coded = core.createPanelProbe()
+  core.notePanelLabels(coded, { labelData: [{ id: 3, text: 'QUJDREVGR0hJSktMTU5PUFFSU1RVVg==', conversations: 'x' }] })
+  assert.deepEqual([coded.nhan.textCoVeMaHoa, coded.nhan.coDanhSachChat], [true, false])
+  const other = core.createPanelProbe()
+  for (const value of [null, 5, 'x', {}, { labelData: 'x' }, [{ id: 1 }], [{ id: 1, text: 'a' }]]) core.notePanelLabels(other, value)
+  assert.equal(other.nhan.jsonNhan, 0)
+})
+
+test('notePanelClick: cộng dòng khớp, tên lạ chỉ tăng thuocTinhLa, bảng có trần', () => {
+  const probe = core.createPanelProbe()
+  core.notePanelClick(probe, {
+    attrs: [{ name: 'data-id', depth: 1 }, { name: 'data-khach-test491', depth: 0 }], selectedAttrs: ['aria-selected', 'data-khach-test491'],
+    signals: { url: 'truoc300', urlHasChat: null, title: 'truoc1500', selected: 'truoc300', messages: null },
+    paths: ['/api/message/#/get', '/label/*', '/labels', '/chat/test491x'],
+  })
+  assert.equal(probe.soLanBamKhopChat, 1)
+  assert.deepEqual(probe.thuocTinhKhop, [{ ten: 'data-id', doSau: 1, n: 1 }])
+  assert.deepEqual(probe.thuocTinhChon, [{ ten: 'aria-selected', n: 1 }])
+  assert.equal(probe.thuocTinhLa, 2)
+  assert.deepEqual([probe.treUrl, probe.treTieuDe, probe.treChon, probe.treTin], [{ truoc300: 1, truoc1500: 0 }, { truoc300: 0, truoc1500: 1 }, { truoc300: 1, truoc1500: 0 }, { truoc300: 0, truoc1500: 0 }])
+  assert.deepEqual(probe.duongDanSauBam.map(row => row.mau), ['/api/message/#/get', '/label/*', '/labels'])
+  assert.deepEqual(probe.nhan.duongDanNhan.map(row => row.mau), ['/label/*', '/labels'])
+  assert.ok(!JSON.stringify(probe).toLowerCase().includes('test491'))
+  for (let i = 0; i < 700; i++) core.notePanelClick(probe, { attrs: [{ name: PANEL_ATTR_SAMPLE[i % PANEL_ATTR_SAMPLE.length], depth: i % 9 }], paths: [`/${['api', 'chat', 'label', 'get', 'list'].map((_, j) => ['api', 'chat', 'label', 'get', 'list'][(i + j) % 5]).slice(0, 1 + (i % 5)).join('/')}/${i}/${i % 7 ? '*' : '#'}`] })
+  assert.ok(probe.thuocTinhKhop.length <= 30 && probe.duongDanSauBam.length <= 20 && probe.nhan.duongDanNhan.length <= 20)
+})
+const PANEL_ATTR_SAMPLE = ['id', 'class', 'href', 'title', 'role', 'data-id', 'data-uid', 'aria-label', 'name', 'value']
+
+test('panel: FIELD_NAMES có labels, danh sách cố định đủ', () => {
+  assert.ok(core.FIELD_NAMES.has('labels') && core.FIELD_NAMES.has('labelData'))
+  assert.ok(core.PANEL_ATTRS.has('data-conv-id') && core.PANEL_PATH_WORDS.has('getmsg') && !core.PANEL_PATH_WORDS.has('v2'))
+})

@@ -17,6 +17,9 @@ const makePage = ({ fetchImpl, indexedDB } = {}) => {
   const doc = new EventTarget()
   doc.dispatchEvent = doc.dispatchEvent.bind(doc)
   const events = []
+  const listeners = []
+  const add = doc.addEventListener.bind(doc)
+  doc.addEventListener = (type, fn, options) => { if (type === 'click') listeners.push({ fn, options }); else add(type, fn, options) }
   doc.addEventListener('crm-zalo-event', e => events.push(JSON.parse(e.detail)))
   const fetches = []
   const FakeDate = class extends Date { static now() { return fake.wall } }
@@ -40,7 +43,7 @@ const makePage = ({ fetchImpl, indexedDB } = {}) => {
   const run = async body => result(command(body))
   const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
-  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox }
+  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted })), listeners }
 }
 const prep = (nonce, extra = {}) => ({ kind: 'prepare', task: 'group-history', nonce, uid: 'me', groupId: '123', cursor: null, isOld: 0, ...extra })
 const cloud = async (core, groupMsgs, { outer = 0 } = {}) => {
@@ -750,4 +753,18 @@ test('hook: tên DB đúng nằm cuối danh sách 60 DB vẫn được tìm th�
   await pause(60)
   assert.deepEqual(idb.log.opens, ['zdb_me'])
   assert.deepEqual(conversationEvents(page).map(e => [e.matched, e.chats.length]), [[true, 2]])
+})
+
+
+test('panel: chỉ nghe click trusted, không đo khi chưa biết danh sách ẩn', async () => {
+  const page = makePage()
+  page.login('me')
+  const el = { parentElement: null, getAttributeNames: () => ['data-id'], getAttribute: () => '987654321' }
+  page.click(el, false)
+  page.click(el)
+  const result = await page.run({ kind: 'shape-report' })
+  assert.equal(result.bangBen.soLanBam, 1)
+  assert.equal(result.bangBen.bamChuaBietAn, 1)
+  assert.equal(page.listeners[0].options.capture, true); assert.equal(page.listeners[0].options.passive, true)
+  assert.ok(!JSON.stringify(result.bangBen).includes('987654321'))
 })
