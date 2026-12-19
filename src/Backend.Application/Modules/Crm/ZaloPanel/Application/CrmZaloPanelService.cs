@@ -20,7 +20,7 @@ public sealed class CrmZaloPanelService(ICrmZaloPanelQueries queries, ICrmCustom
         if (customer is null) return new { kind = "notFound", staffName, channelName };
         var customerTags = (await tags.ListAsync(ct)).Where(x => customer.TagIds.Contains(x.Id)).Select(x => new { x.Id, x.Name, x.Color }).ToArray();
         var notes = (await care.ListNotesAsync(customer.Id, ct)).OrderByDescending(x => x.CreatedAt).Take(5).ToArray();
-        var timeline = (await care.GetTimelineAsync(customer.Id, ct)).OrderByDescending(x => x.At).Take(10).ToArray();
+        var timeline = (await care.GetTimelineAsync(customer.Id, ct, channelId)).OrderByDescending(x => x.At).Take(10).ToArray();
         var openReminders = (await reminders.ListForCustomerAsync(customer.Id, ct)).Where(x => !x.IsCompleted).ToArray();
         return new { kind = "customer", staffName, channelName, canWrite, customer = new { customer.Id, customer.DisplayName, customer.PhoneE164, tags = customerTags }, notes, timeline, reminders = openReminders };
     }

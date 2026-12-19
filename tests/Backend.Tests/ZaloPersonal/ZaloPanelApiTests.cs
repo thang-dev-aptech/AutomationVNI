@@ -5,6 +5,7 @@ using System.Text.Json;
 using Xunit;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Tags;
+using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
 
@@ -148,6 +149,45 @@ public sealed class ZaloPanelApiTests
         Assert.NotNull(link.DeletedBy);
         Assert.True(await db.CrmCustomerActionLogs.AnyAsync(x => x.CrmCustomerId == id && x.ActionType == "AttachTag"));
         Assert.True(await db.CrmCustomerActionLogs.AnyAsync(x => x.CrmCustomerId == id && x.ActionType == "DetachTag"));
+    }
+
+    [Fact]
+    public async Task ChatTimelineExcludesOtherChannelsBeforeTakingTen()
+    {
+        await using var rig = await ZaloPersonalPanelTokenTests.Rig.StartAsync(panelApi: true);
+        using var admin = rig.Client(await rig.CreateUserAsync("Admin"), "Admin");
+        var (client, customerId, _) = await PrepareAsync(rig, admin, admin, "uid-channel-a");
+        await rig.DeviceAsync(admin, "uid-channel-b");
+        await using (var db = rig.Db())
+        {
+            var a = await db.SocialChannels.SingleAsync(x => x.ExternalPageId == "uid-channel-a");
+            var b = await db.SocialChannels.SingleAsync(x => x.ExternalPageId == "uid-channel-b");
+            db.CrmCustomerIdentities.Add(new CrmCustomerIdentityModel { Id = Guid.NewGuid(), CrmCustomerId = customerId, SocialChannelId = b.Id, Platform = SocialPlatform.Zalo, ExternalId = "thread-b" });
+            db.CrmCustomerNotes.Add(new CrmCustomerNoteModel { Id = Guid.NewGuid(), CrmCustomerId = customerId, Body = "shared-note", CreatedAt = DateTime.UtcNow });
+            var ca = Guid.NewGuid(); var cb = Guid.NewGuid(); var now = DateTime.UtcNow;
+            db.PageConversations.AddRange(
+                new PageConversationModel { Id = ca, SocialChannelId = a.Id, ParticipantExternalId = "thread1", ExternalConversationId = "conv-a", CreatedAt = now },
+                new PageConversationModel { Id = cb, SocialChannelId = b.Id, ParticipantExternalId = "thread-b", ExternalConversationId = "conv-b", CreatedAt = now });
+            db.PageMessages.Add(new PageMessageModel { Id = Guid.NewGuid(), PageConversationId = ca, SocialChannelId = a.Id, Platform = SocialPlatform.Zalo, ExternalMessageId = "a", Text = "channel-a-message", CreatedAt = now });
+            for (var i = 0; i < 10; i++)
+                db.PageMessages.Add(new PageMessageModel { Id = Guid.NewGuid(), PageConversationId = cb, SocialChannelId = b.Id, Platform = SocialPlatform.Zalo, ExternalMessageId = "b-" + i, Text = "channel-b-message-" + i, CreatedAt = now.AddMinutes(i + 1) });
+            await db.SaveChangesAsync();
+        }
+        using (client)
+        using (var response = await client.GetAsync("/api/zalo-personal/panel/chat?threadId=thread1"))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var timeline = json.RootElement.GetProperty("data").GetProperty("timeline").GetRawText();
+            Assert.Contains("channel-a-message", timeline);
+            Assert.DoesNotContain("channel-b-message", timeline);
+            Assert.Contains("shared-note", timeline);
+        }
+        using var crmResponse = await admin.GetAsync($"/api/CrmCustomer/{customerId}/timeline");
+        Assert.Equal(HttpStatusCode.OK, crmResponse.StatusCode);
+        var crmTimeline = await crmResponse.Content.ReadAsStringAsync();
+        Assert.Contains("channel-a-message", crmTimeline);
+        Assert.Contains("channel-b-message", crmTimeline);
     }
 
     [Fact]

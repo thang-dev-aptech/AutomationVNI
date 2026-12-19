@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using Backend.Shared;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Microsoft.EntityFrameworkCore;
@@ -68,11 +69,15 @@ public sealed partial class EfZaloPersonalStore
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await LockPanelUserAsync(userId, ct);
-        await db.ZaloPersonalPanelRevokedSessions.Where(x => x.ExpiresAt <= now).ExecuteDeleteAsync(ct);
+        // Older rows store the JWT expiration without skew. Retain those through the
+        // acceptance window too; newer rows may be kept for one extra skew interval.
+        var cleanupBefore = now.Subtract(JwtValidationPolicy.ClockSkew);
+        await db.ZaloPersonalPanelRevokedSessions.Where(x => x.ExpiresAt < cleanupBefore).ExecuteDeleteAsync(ct);
+        var retentionExpiresAt = jwtExpiresAt.Add(JwtValidationPolicy.ClockSkew);
         var session = await db.ZaloPersonalPanelRevokedSessions.SingleOrDefaultAsync(x => x.Jti == jti, ct);
         if (session is null)
-            db.ZaloPersonalPanelRevokedSessions.Add(new ZaloPersonalPanelRevokedSessionModel { Jti = jti, UserId = userId, ExpiresAt = jwtExpiresAt });
-        else { session.UserId = userId; session.ExpiresAt = jwtExpiresAt; }
+            db.ZaloPersonalPanelRevokedSessions.Add(new ZaloPersonalPanelRevokedSessionModel { Jti = jti, UserId = userId, ExpiresAt = retentionExpiresAt });
+        else { session.UserId = userId; session.ExpiresAt = retentionExpiresAt; }
         var revocation = await db.ZaloPersonalPanelRevocations.SingleOrDefaultAsync(x => x.UserId == userId, ct);
         if (revocation is null) db.ZaloPersonalPanelRevocations.Add(new ZaloPersonalPanelRevocationModel { UserId = userId, RevokedAt = now });
         else revocation.RevokedAt = now;

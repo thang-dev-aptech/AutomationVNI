@@ -245,10 +245,11 @@ public class CrmCustomerCareService(
     }
 
     public async Task<IReadOnlyList<CrmTimelineItemResponse>> GetTimelineAsync(
-        Guid customerId, CancellationToken ct = default)
+        Guid customerId, CancellationToken ct = default, Guid? channelId = null)
     {
         await EnsureCustomerAsync(customerId, ct);
         var identities = await timeline.ListIdentitiesAsync(customerId, ct);
+        if (channelId.HasValue) identities = identities.Where(x => x.SocialChannelId == channelId.Value).ToList();
 
         var items = new List<CrmTimelineItemResponse>();
         var channelIds = identities.Select(x => x.SocialChannelId).Distinct().ToList();
@@ -261,7 +262,7 @@ public class CrmCustomerCareService(
             if (conversations.Count > 0)
             {
                 var messages = await timeline.ListMessagesAsync(conversations, ct);
-                foreach (var m in messages)
+                foreach (var m in messages.Where(x => !channelId.HasValue || x.SocialChannelId == channelId.Value))
                 {
                     items.Add(new CrmTimelineItemResponse
                     {
@@ -295,7 +296,7 @@ public class CrmCustomerCareService(
             }
 
             var comments = await timeline.ListCommentsAsync(idn.SocialChannelId, idn.ExternalId, ct);
-            foreach (var c in comments)
+            foreach (var c in comments.Where(x => !channelId.HasValue || x.SocialChannelId == channelId.Value))
             {
                 items.Add(new CrmTimelineItemResponse
                 {

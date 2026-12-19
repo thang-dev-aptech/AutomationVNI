@@ -163,6 +163,50 @@ public sealed class ZaloPersonalPanelTokenTests
     }
 
     [Fact]
+    public async Task RevokedSessionSurvivesCleanupDuringJwtClockSkew()
+    {
+        await using var rig = await Rig.StartAsync();
+        var first = await rig.CreateUserAsync("Admin");
+        var second = await rig.CreateUserAsync("Viewer");
+        var now = rig.Clock.GetUtcNow().UtcDateTime;
+        await using (var db = rig.Db())
+        {
+            var store = new EfZaloPersonalStore(db, rig.Clock);
+            await store.RevokePanelTokensAsync(first, "first-session", now, now, CancellationToken.None);
+        }
+        await using (var db = rig.Db())
+        {
+            var store = new EfZaloPersonalStore(db, rig.Clock);
+            await store.RevokePanelTokensAsync(second, "second-session", now.AddHours(1), now.AddSeconds(30), CancellationToken.None);
+        }
+        await using var verify = rig.Db();
+        var revoked = await verify.ZaloPersonalPanelRevokedSessions.SingleAsync(x => x.Jti == "first-session");
+        Assert.Equal(now.Add(Backend.Shared.JwtValidationPolicy.ClockSkew), revoked.ExpiresAt);
+    }
+
+    [Fact]
+    public async Task CleanupPreservesLegacyRevocationThroughClockSkewBoundary()
+    {
+        await using var rig = await Rig.StartAsync();
+        var first = await rig.CreateUserAsync("Admin");
+        var second = await rig.CreateUserAsync("Viewer");
+        var now = rig.Clock.GetUtcNow().UtcDateTime;
+        await using (var db = rig.Db())
+        {
+            db.ZaloPersonalPanelRevokedSessions.Add(new ZaloPersonalPanelRevokedSessionModel
+                { Jti = "legacy-session", UserId = first, ExpiresAt = now });
+            await db.SaveChangesAsync();
+        }
+        await using (var db = rig.Db())
+        {
+            var store = new EfZaloPersonalStore(db, rig.Clock);
+            await store.RevokePanelTokensAsync(second, "other-session", now.AddHours(1), now.Add(Backend.Shared.JwtValidationPolicy.ClockSkew), CancellationToken.None);
+        }
+        await using var verify = rig.Db();
+        Assert.True(await verify.ZaloPersonalPanelRevokedSessions.AnyAsync(x => x.Jti == "legacy-session"));
+    }
+
+    [Fact]
     public async Task RevokeKillsTokensOnEveryDeviceOfUser()
     {
         await using var r = await Rig.StartAsync();
