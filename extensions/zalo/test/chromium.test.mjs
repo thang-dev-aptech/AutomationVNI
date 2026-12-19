@@ -2073,3 +2073,136 @@ test('Chromium 1.7.0 nền: nhóm, ghi khách, lỗi 404 và xoá thẻ khi 401'
     for (const value of ['panel-a', token]) { assert.ok(!report.includes(value)); assert.ok(!local.includes(value)) }
   } finally { await w.close() }
 })
+
+const panelTestAuth = async w => {
+  const token = 'panel-test-private-token'
+  w.crm.panelTokens.add(token)
+  await w.run(w.sw, `chrome.storage.local.get('crmOrigin').then(x => chrome.storage.session.set({panelAuth:{token:${JSON.stringify(token)},origin:x.crmOrigin,issuedAt:Date.now(),expiresAt:Date.now()+3600000}}))`)
+  return token
+}
+
+test('Chromium 1.7.0 nền: phản hồi chat cũ và thao tác sau khi ẩn hoặc mở nhóm', { timeout: 180000 }, async () => {
+  const { w, id, uid, open, view } = await setupPanelFoundation()
+  const customerId = '11111111-1111-4111-8111-111111111111'
+  const send = msg => w.run(w.sw, `panelAction(${JSON.stringify({tabId:id,...msg})})`)
+  let release
+  try {
+    await panelTestAuth(w)
+    for (const [thread, name] of [['panel-a', 'A'], ['panel-b', 'B']]) w.crm.panelChats.set(thread, {kind:'customer',customer:{id:customerId,name}})
+    await open({threadId:'panel-a',isGroup:false})
+    const a = await view()
+    w.crm.panelHold = new Promise(r => { release = r })
+    await w.run(w.sw, `globalThis.__oldPanelView = panelView(${id}); 1`)
+    await w.waitFor(() => w.crm.log.filter(x => x.path.includes('threadId=panel-a')).length >= 2, 'panel A chưa gửi')
+    await open({threadId:'panel-b',isGroup:false})
+    w.crm.panelHold = null
+    const b = await view()
+    assert.equal(b.data.customer.name, 'B')
+    release(); release = null
+    assert.equal((await w.run(w.sw, '__oldPanelView')).show, 'reload')
+    assert.equal((await view()).data.customer.name, 'B')
+    const beforeNote = w.crm.log.filter(r => r.path.startsWith('panel/')).length
+    assert.equal((await send({type:'panel-note',seq:a.seq,customerId,body:'cũ'})).error, 'stale')
+    assert.ok(!w.crm.log.slice(beforeNote).some(x => x.path.includes('/notes')))
+    await w.run(w.sw, `receivePanelHidden(${JSON.stringify(uid)}, ['panel-b'], ${id}); runInTab(${id}, () => 1)`)
+    const beforeHidden = w.crm.log.filter(r => r.path.startsWith('panel/')).length
+    assert.equal((await send({type:'panel-quick-replies',seq:b.seq})).error, 'stale')
+    assert.equal(w.crm.log.filter(r => r.path.startsWith('panel/')).length, beforeHidden)
+    await open({threadId:'123',isGroup:true})
+    const group = await view()
+    const beforeGroup = w.crm.log.filter(r => r.path.startsWith('panel/')).length
+    assert.equal((await send({type:'panel-tags',seq:group.seq})).error, 'stale')
+    assert.equal(w.crm.log.filter(r => r.path.startsWith('panel/')).length, beforeGroup)
+  } finally { release?.(); await w.close() }
+})
+
+test('Chromium 1.7.0 nền: blocked phát thông báo và giữ seq', { timeout: 180000 }, async () => {
+  const { w, id, open, view } = await setupPanelFoundation()
+  try {
+    await open({threadId:'panel-a',isGroup:false})
+    await w.run(w.popup, `globalThis.__panelEvents = []; chrome.runtime.onMessage.addListener(m => { if (m.type === 'panel-changed') __panelEvents.push(m) }); 1`)
+    const panelCalls = () => w.crm.log.filter(r => r.path.startsWith('panel/')).length
+    const before = panelCalls()
+    await open(null, {blocked:true})
+    await w.waitFor(async () => (await w.run(w.popup, '__panelEvents.length')) > 0, 'thiếu panel-changed')
+    const first = await view(), second = await view()
+    assert.equal(first.show, 'blocked'); assert.equal(second.show, 'blocked'); assert.equal(first.seq, second.seq)
+    assert.equal(panelCalls(), before)
+    assert.ok((await w.run(w.popup, '__panelEvents')).some(x => x.tabId === id))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.7.0 nền: seq riêng theo tab', { timeout: 180000 }, async () => {
+  const { w, id, uid, open, view } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    const customerId = '11111111-1111-4111-8111-111111111111'
+    w.crm.panelChats.set('panel-a', {kind:'customer',customer:{id:customerId}})
+    const target = await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, 'chrome.tabs.query({url:ZALO_URLS}).then(x=>x.length)')) >= 2, 'thiếu tab thứ hai')
+    const id2 = await w.run(w.sw, `chrome.tabs.query({url:ZALO_URLS}).then(x=>x.find(t=>t.id!==${id}).id)`)
+    await w.waitFor(async () => !!(await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x=>x.tabDocs?.[${id2}]?.docId || null)`)), 'thiếu docId tab hai')
+    const doc2 = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x=>x.tabDocs[${id2}].docId)`)
+    await w.run(w.sw, `(async()=>{panelUids.set(${id2},${JSON.stringify(uid)}); const x=await chrome.storage.session.get('hiddenTabs'); x.hiddenTabs[${id2}]=${JSON.stringify(uid)}; await chrome.storage.session.set({hiddenTabs:x.hiddenTabs})})()`)
+    await w.run(w.sw, `receivePanelOpen(${id2},${JSON.stringify(uid)},${JSON.stringify({docId:doc2,ownerUid:uid,chat:{threadId:'panel-a',isGroup:false}})})`)
+    const second = await w.run(w.sw, `panelView(${id2})`)
+    await open({threadId:'panel-a',isGroup:false})
+    const first = await view()
+    assert.equal(first.tabId, id); assert.ok(first.seq > second.seq)
+    const before = w.crm.log.filter(r => r.path.startsWith('panel/')).length
+    assert.equal((await w.run(w.sw, `panelAction(${JSON.stringify({type:'panel-note',tabId:id2,seq:first.seq,customerId,body:'x'})})`)).error, 'stale')
+    assert.equal(w.crm.log.filter(r => r.path.startsWith('panel/')).length, before)
+    await w.closeTab(target)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.7.0 nền: cổng CRM, đổi thẻ, xoá thẻ và dữ liệu riêng', { timeout: 180000 }, async () => {
+  const { w, open } = await setupPanelFoundation()
+  let release
+  try {
+    await w.run(w.sw, 'clearPanelAuth()')
+    const targets = (await w.call('Target.getTargets')).result.targetInfos
+    const crmTarget = targets.find(x => x.type === 'page' && x.url.startsWith(`http://127.0.0.1:${w.crm.port}/`))
+    assert.ok(crmTarget)
+    const page = await w.attach(crmTarget.targetId)
+    await w.run(page, `globalThis.__testMessages=[]; globalThis.__testPort=chrome.runtime.connect(${JSON.stringify(w.extId)},{name:'vni-crm/1'}); __testPort.onMessage.addListener(m=>{__testMessages.push(m); if(m.type==='ready') __testPort.postMessage({type:'hello',protocol:1,canPair:true})}); 1`)
+    await w.waitFor(async () => (await w.run(page, `__testMessages.some(m=>m.type==='panel-request')`)), 'thiếu panel-request')
+    const request = await w.run(page, `__testMessages.find(m=>m.type==='panel-request')`)
+    const grant = w.crm.panelGrants.issue(request.challenge)
+    const tokensBefore = w.crm.panelTokens.size
+    w.crm.panelHold = new Promise(r => { release = r })
+    await w.run(page, `__testPort.postMessage(${JSON.stringify({type:'panel-grant',requestId:request.requestId,grant})}); 1`)
+    await w.waitFor(() => w.crm.log.some(x => x.path === 'panel/token' && x.body?.grant === grant), 'thiếu POST panel/token')
+    const exchange = w.crm.log.find(x => x.path === 'panel/token' && x.body?.grant === grant)
+    assert.equal(createHash('sha256').update(exchange.body.verifier).digest('base64url'), request.challenge)
+    const epoch = await w.run(w.sw, 'panelEpoch')
+    await w.run(page, `__testPort.postMessage({type:'panel-clear'}); 1`)
+    await w.waitFor(async () => (await w.run(w.sw, 'panelEpoch')) > epoch, 'panel-clear chưa được xử lý')
+    w.crm.panelHold = null; release(); release = null
+    await w.waitFor(() => w.crm.panelTokens.size > tokensBefore, 'CRM chưa trả token')
+    await w.run(w.sw, `new Promise(r=>setTimeout(r,300))`)
+    assert.equal(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x=>x.panelAuth || null)`), null)
+    // Một hello mới sau khi lượt đổi cũ kết thúc yêu cầu thẻ mới.
+    await w.waitFor(async () => !(await w.run(w.sw, 'panelRequesting')), 'lượt đổi cũ chưa kết thúc')
+    await w.run(page, `__testPort.postMessage({type:'hello',protocol:1,canPair:true}); 1`)
+    await w.waitFor(async () => (await w.run(page, `__testMessages.filter(m=>m.type==='panel-request').length`)) >= 2, 'thiếu yêu cầu thẻ mới')
+    const next = await w.run(page, `__testMessages.filter(m=>m.type==='panel-request').at(-1)`)
+    const grant2 = w.crm.panelGrants.issue(next.challenge)
+    await w.run(page, `__testPort.postMessage(${JSON.stringify({type:'panel-grant',requestId:next.requestId,grant:grant2})}); 1`)
+    await w.waitFor(async () => !!(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x => x.panelAuth || null)`)), 'chưa lưu panelAuth')
+    const auth = await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x=>x.panelAuth)`)
+    const exchange2 = w.crm.log.find(x => x.path === 'panel/token' && x.body?.grant === grant2)
+    assert.equal(createHash('sha256').update(exchange2.body.verifier).digest('base64url'), next.challenge)
+    await open({threadId:'panel-a',isGroup:false})
+    await w.run(w.sw, `chrome.storage.local.set({serverChats:[]})`)
+    const report = JSON.stringify(await w.report()), local = await w.allStorage()
+    for (const secret of ['panel-a', auth.token, grant, grant2, exchange.body.verifier, exchange2.body.verifier]) {
+      assert.ok(!report.includes(secret), 'báo cáo chứa dữ liệu riêng')
+      assert.ok(!local.includes(secret), 'storage.local chứa dữ liệu riêng')
+    }
+    await w.run(page, `__testPort.postMessage({type:'panel-clear'}); 1`)
+    await w.waitFor(async () => !(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x=>x.panelAuth || null)`)), 'thẻ chưa bị xoá')
+    const wrong = await w.run(w.zaloTab, `(async()=>{const messages=[]; try { const p=chrome.runtime.connect(${JSON.stringify(w.extId)},{name:'vni-crm/1'}); p.onMessage.addListener(m=>messages.push(m)); p.onDisconnect.addListener(()=>void chrome.runtime.lastError); try { p.postMessage({type:'hello',protocol:1,canPair:true}) } catch {} } catch {} await new Promise(r=>setTimeout(r,500)); return messages})()`)
+    assert.ok(!wrong.some(m => m.type === 'panel-request'))
+  } finally { release?.(); await w.close() }
+})
