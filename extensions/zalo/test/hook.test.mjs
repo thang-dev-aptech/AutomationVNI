@@ -805,9 +805,17 @@ test('panel: bấm lần hai hủy lượt quét 1400 của mẫu đầu', async
   const p = await panelSetup(); let scans = 0; p.doc.querySelectorAll = () => { scans++; return [] }; p.click(A()); p.advance(1000); p.click(A()); p.advance(300); const before = scans; p.advance(100)
   assert.equal(scans, before); p.advance(1100); const b = await panelReport(p); assert.equal(b.bamBiThay, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treUrl, { truoc300: 0, truoc1500: 0 })
 })
-test('panel: chỉ tính tín hiệu trong hạn khi callback chạy muộn', async () => {
-  const p = await panelSetup(); p.click(A()); p.fake.mono += 1499; p.title('trong hạn'); p.fake.mono += 2; panelMessage(p, '987654321'); p.doc.querySelectorAll = () => [A()]; p.fake.mono += 1499; p.advance(0)
-  const b = await panelReport(p); assert.equal(b.soLanBam, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treTieuDe, { truoc300: 0, truoc1500: 1 }); assert.deepEqual(b.treTin, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.treChon, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.thuocTinhChon, [])
+test('panel: tín hiệu title trong hạn và selected sau hạn khi callback chạy muộn', async () => {
+  const p = await panelSetup(); p.click(A()); p.fake.mono += 1499; p.title('trong hạn'); p.fake.mono += 2; p.doc.querySelectorAll = () => [A()]; p.fake.mono += 1499; p.advance(0)
+  const b = await panelReport(p); assert.equal(b.soLanBam, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treTieuDe, { truoc300: 0, truoc1500: 1 }); assert.deepEqual(b.treChon, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.thuocTinhChon, [])
+})
+test('panel: tin nhóm lúc 1499 ms được tính khi callback chốt chạy muộn', async () => {
+  const p = await panelSetup([{ userId: 'g987654321', isGroup: true }]); p.click(A()); p.fake.mono += 1499; panelMessage(p, '987654321'); p.fake.mono += 1501; p.advance(0)
+  const b = await panelReport(p); assert.equal(b.soLanBam, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treTin, { truoc300: 0, truoc1500: 1 })
+})
+test('panel: tin nhóm lúc 1501 ms không được tính khi callback chốt chạy muộn', async () => {
+  const p = await panelSetup([{ userId: 'g987654321', isGroup: true }]); p.click(A()); p.fake.mono += 1501; panelMessage(p, '987654321'); p.fake.mono += 1499; p.advance(0)
+  const b = await panelReport(p); assert.equal(b.soLanBam, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treTin, { truoc300: 0, truoc1500: 0 })
 })
 test('panel: thuộc tính selected đọc sau hạn giữa lúc quét không được ghi', async () => {
   const p = await panelSetup(); p.click(A()); p.fake.mono += 1499
