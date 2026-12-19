@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { zaloPersonalApi } from '../features/settings/api/settingsApi'
 import { crmAuthApi } from '../api/crmAuthApi'
 import {
   getStoredToken,
@@ -50,6 +51,14 @@ export const useAuthStore = create((set) => ({
 
   logout: async () => {
     try {
+      let timeout
+      try {
+        await Promise.race([
+          zaloPersonalApi.revokePanelTokens(),
+          new Promise((resolve) => { timeout = setTimeout(resolve, 5000) }),
+        ])
+      } catch { /* Đăng xuất cục bộ ngay cả khi thu hồi thất bại. */ }
+      finally { clearTimeout(timeout) }
       await crmAuthApi.logout()
     } finally {
       clearStoredAuth()

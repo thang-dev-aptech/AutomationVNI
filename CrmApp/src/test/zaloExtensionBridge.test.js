@@ -217,3 +217,46 @@ describe('cổng nối CRM với tiện ích', () => {
     expect(a.ports[1].disconnected).toBe(true)
   })
 })
+
+describe('cổng bảng bên', () => {
+  it('panel-request gọi requestPanelGrant và trả panel-grant trên đúng cổng', async () => {
+    const requestPanelGrant = vi.fn(async () => ({ grant: TOKEN }))
+    const a = make({ requestPanelGrant, getCanPair: () => false }); a.bridge.start(); a.ports[0].emit({ type: 'ready', protocol: 1 })
+    a.ports[0].emit({ type: 'panel-request', requestId: 'req-00001', challenge: CHALLENGE }); await flush()
+    expect(requestPanelGrant).toHaveBeenCalledWith(CHALLENGE)
+    expect(a.ports[0].sent).toContainEqual({ type: 'panel-grant', requestId: 'req-00001', grant: TOKEN })
+    const invalid = make({ requestPanelGrant: async () => ({ grant: 'invalid' }) })
+    invalid.bridge.start(); invalid.ports[0].emit({ type: 'ready', protocol: 1 })
+    invalid.ports[0].emit({ type: 'panel-request', requestId: 'req-00001', challenge: CHALLENGE })
+    await flush()
+    expect(invalid.ports[0].sent).toContainEqual({ type: 'panel-error', requestId: 'req-00001', reason: 'crm-error' })
+    let release
+    const changing = make({ requestPanelGrant: () => new Promise((resolve) => { release = resolve }) })
+    changing.bridge.start(); changing.ports[0].emit({ type: 'ready', protocol: 1 })
+    changing.ports[0].emit({ type: 'panel-request', requestId: 'req-00001', challenge: CHALLENGE })
+    changing.ports[0].drop(); changing.t.run(); changing.ports[1].emit({ type: 'ready', protocol: 1 })
+    release({ grant: TOKEN }); await flush()
+    expect(changing.ports.flatMap((port) => port.sent).some((message) => message.type === 'panel-grant')).toBe(false)
+  })
+  it('panel-request lỗi 401/403/429 thành panel-error crm-signed-out/no-permission/rate-limited', async () => {
+    for (const [status, reason] of [[401, 'crm-signed-out'], [403, 'no-permission'], [429, 'rate-limited'], [500, 'crm-error']]) {
+      const a = make({ requestPanelGrant: async () => { throw { response: { status } } } }); a.bridge.start(); a.ports[0].emit({ type: 'ready', protocol: 1 })
+      a.ports[0].emit({ type: 'panel-request', requestId: 'req-00001', challenge: CHALLENGE }); await flush()
+      expect(a.ports[0].sent).toContainEqual({ type: 'panel-error', requestId: 'req-00001', reason })
+    }
+  })
+  it('panel-request sai requestId hoặc challenge thì bỏ qua', async () => {
+    const requestPanelGrant = vi.fn(); const a = make({ requestPanelGrant }); a.bridge.start(); a.ports[0].emit({ type: 'ready', protocol: 1 })
+    a.ports[0].emit({ type: 'panel-request', requestId: 'bad!', challenge: CHALLENGE }); a.ports[0].emit({ type: 'panel-request', requestId: 'req-00001', challenge: 'bad' })
+    await flush(); expect(requestPanelGrant).not.toHaveBeenCalled()
+  })
+  it('panel-request khi đang xin panel khác thì panel-error busy', async () => {
+    let release; const a = make({ requestPanelGrant: () => new Promise((resolve) => { release = resolve }) }); a.bridge.start(); a.ports[0].emit({ type: 'ready', protocol: 1 })
+    a.ports[0].emit({ type: 'panel-request', requestId: 'req-00001', challenge: CHALLENGE }); a.ports[0].emit({ type: 'panel-request', requestId: 'req-00002', challenge: CHALLENGE })
+    expect(a.ports[0].sent).toContainEqual({ type: 'panel-error', requestId: 'req-00002', reason: 'busy' }); release({ grant: TOKEN }); await flush()
+  })
+  it("clearPanel gửi đúng { type: 'panel-clear' } và không gửi khi chưa ready", () => {
+    const a = make(); a.bridge.start(); a.bridge.clearPanel(); expect(a.ports[0].sent.some((m) => m.type === 'panel-clear')).toBe(false)
+    a.ports[0].emit({ type: 'ready', protocol: 1 }); a.bridge.clearPanel(); expect(a.ports[0].sent.at(-1)).toEqual({ type: 'panel-clear' })
+  })
+})
