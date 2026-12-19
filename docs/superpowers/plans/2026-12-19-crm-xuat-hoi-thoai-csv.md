@@ -22,16 +22,18 @@
 - **CSV:**
   - giữ BOM UTF-8 như hiện có;
   - giữ 4 cột cũ đúng thứ tự: `Id,Tên,Số điện thoại,Ngày tạo`;
-  - cột mới nối sau: `Thẻ,Zalo,Lần nhắn cuối`.
-- **Chống chèn công thức Excel:** mọi ô bắt đầu bằng `=`, `+`, `-`, `@`, tab hoặc CR được thêm `'` ở đầu. Quy tắc này áp cho cả CSV khách lẫn TXT hội thoại.
-  - TXT không đi qua Excel, nên thực tế chỉ áp cho CSV.
+  - cột mới nối sau: `Thẻ,Kênh Zalo,Tên Zalo,Lần nhắn cuối`.
+- **Chống chèn công thức Excel, chỉ áp cho CSV khách** (TXT/HTML/JSON hội thoại không thêm gì):
+  - Khi xuất: ô khớp `^'*[=+\-@\t\r]` được thêm **một** `'` ở đầu. Ví dụ `=Lan` → `'=Lan`, `'=Lan` → `''=Lan`, `+8490…` → `'+8490…`, `'Lan` giữ nguyên.
+  - Khi nhập (cột tên và SĐT): ô khớp `^'+[=+\-@\t\r]` bị bỏ **một** `'` ở đầu. Nhờ vậy xuất rồi nhập lại trả đúng giá trị gốc, kể cả tên vốn có dấu nháy.
 - **Không đổi file mẫu nhập** (`GetCsvTemplateBytes`), không đổi cách nhập.
 
 ## Review Focus
 
+0. **Nút Xuất ở giao diện** dùng cờ `canCare` của `useAuth` (Admin, ContentManager, Reviewer), khớp quyền backend. Không dùng `canManage` vì cờ đó không có Reviewer.
 1. **Hội thoại rất dài (≥ 5.000 tin).** Phải xuất đủ, không cắt, và không lỗi bộ nhớ. Test gắn vào Task 1: 5.000 tin thì ra đủ 5.000 dòng.
 2. **Tin có ký tự HTML** (`<script>`, `&`, `"`). File HTML phải hiện đúng chữ, không chạy mã. Test gắn vào Task 1.
-3. **Tên hoặc nội dung bắt đầu bằng `=`** (ví dụ `=HYPERLINK(...)`). CSV phải có `'` ở đầu ô. Test gắn vào Task 2.
+3. **Tên bắt đầu bằng `=`** (ví dụ `=HYPERLINK(...)`), tên vốn có dấu nháy, và SĐT `+84…`. CSV có `'` đúng quy tắc, nhập lại ra đúng giá trị gốc. Test gắn vào Task 2.
 4. **Xuất CSV khách rồi nhập lại chính file đó.** Không lỗi, không tạo trùng khách đã có SĐT, cột thừa bị bỏ qua. Test gắn vào Task 2.
 5. **Hội thoại đã xoá hoặc id không tồn tại** thì trả 404, và không ghi log xuất. Test gắn vào Task 1.
 
@@ -64,13 +66,16 @@
   - `Txt_FormatsVietnamTime_AndSenderFallback`: tin `SentAt` = `2026-12-19T01:05:00Z`, `SenderName` = null, `IsFromPage` = false → dòng bắt đầu `[19/12/2026 08:05] Khách: `.
   - `Html_EncodesText_NoScript`: tin có text `<script>alert(1)</script> & "x"` → file chứa `&lt;script&gt;` và không chứa chuỗi `<script>`.
   - `Html_LinksOnlyHttps`: hai đính kèm `https://a/b.jpg` và `javascript:alert(1)` → có `href="https://a/b.jpg"`, không có `href="javascript:`.
+  - `Html_EncodesAttributeAndNames`:
+    - Dữ liệu: đính kèm `https://a/b"onmouseover="x`, người gửi `<b>Lan</b>`, tên tệp `<img src=x>.pdf`.
+    - Kỳ vọng: số lần xuất hiện `href=` đúng bằng số link `https`; không có chuỗi `onmouseover="`, `<b>`, `<img`; có `&quot;`, `&lt;b&gt;`.
   - `Json_RoundTripsFields`: parse lại JSON, `messages.Length` bằng số tin, `sentAtVietnam` = `19/12/2026 08:05`.
   - `Txt_FiveThousandMessages_AllPresent`: 5.000 tin → đúng 5.000 dòng bắt đầu bằng `[`.
 - [ ] **Step 2:** Chạy `dotnet test tests/Backend.Tests --filter CrmConversationExport`. Kỳ vọng: FAIL vì chưa có lớp.
 - [ ] **Step 3:** Viết `CrmConversationExporter.Build` như phần Interfaces.
 - [ ] **Step 4:** Chạy lại lệnh trên. Kỳ vọng: PASS.
 - [ ] **Step 5: Viết test pipeline (đang fail)**
-  - `Export_Reviewer_Ok_WritesLog`: GET `.../export?format=txt` với vai trò Reviewer → 200, `Content-Disposition` có tên file `.txt`, và có `CrmCustomerActionLogs.ActionType == "ConversationExport"`. Payload không chứa text của tin.
+  - `Export_Reviewer_Ok_WritesLog`: GET `.../export?format=txt` với vai trò Reviewer → 200, `Content-Disposition` có tên file `.txt`, và có đúng một `CrmCustomerActionLogs` với `ActionType == "ConversationExport"` và payload **bằng đúng** `conversation=<id>;format=txt;count=<số tin>`.
   - `Export_Viewer_Forbidden`: → 403, không có log.
   - `Export_UnknownOrDeleted_404_NoLog`.
   - `Export_BadFormat_400`: `format=pdf` → 400.
@@ -89,31 +94,33 @@
 - Test: `tests/Backend.Tests/Modules/Crm/CrmCustomerCsvExportTests.cs`, mới, theo mẫu pipeline.
 
 **Interfaces:**
-- Produces: `public sealed record CustomerCsvExportRow(Guid Id, string DisplayName, string? PhoneE164, DateTime CreatedAt, IReadOnlyList<string> Tags, IReadOnlyList<string> ZaloAccounts, DateTime? LastMessageAt)`.
+- Produces: `public sealed record CustomerCsvExportRow(Guid Id, string DisplayName, string? PhoneE164, DateTime CreatedAt, IReadOnlyList<string> Tags, IReadOnlyList<string> ZaloChannels, IReadOnlyList<string> ZaloNames, DateTime? LastMessageAt)`.
 - Cách tính từng cột:
   - **`Tags`:** tên các `CrmTag` gắn với khách qua `CrmCustomerTagLinks` (bỏ link và thẻ đã xoá), sắp theo tên.
-  - **`ZaloAccounts`:** với mỗi `CrmCustomerIdentities` có `Platform == SocialPlatform.Zalo`, lấy `"<SocialChannel.PageName>: <identity.DisplayName ?? "">"`.
-  - **`LastMessageAt`:** `max(PageConversations.LastMessageAt)` của các hội thoại có `SocialChannelId` và `ParticipantExternalId` khớp một identity bất kỳ của khách, bỏ hội thoại đã xoá. Không có thì null.
+  - **`ZaloChannels` / `ZaloNames`:** các `CrmCustomerIdentities` chưa xoá, có `Platform == SocialPlatform.Zalo`, kênh chưa xoá, sắp theo `CreatedAt` rồi `Id`. Hai danh sách cùng thứ tự: phần tử thứ i là `SocialChannel.PageName` và `identity.DisplayName ?? ""` của identity thứ i.
+  - **`LastMessageAt`:** `max(PageConversations.LastMessageAt)` của các hội thoại có `SocialChannelId` và `ParticipantExternalId` khớp một identity **chưa xoá** bất kỳ của khách, bỏ hội thoại đã xoá. Không có thì null.
   - Truy vấn phải làm theo lô, không gọi một truy vấn cho mỗi khách.
 - **Định dạng ô:**
-  - `Thẻ` và `Zalo` nối bằng `; `.
+  - `Thẻ`, `Kênh Zalo`, `Tên Zalo` nối bằng `; `.
   - `Lần nhắn cuối` theo giờ Việt Nam `dd/MM/yyyy HH:mm`, trống nếu null.
   - `Ngày tạo` giữ ISO `o` như cũ.
 - `Escape(string)` thêm 2 việc:
-  - thêm `'` ở đầu khi ô bắt đầu bằng `= + - @ \t \r`;
+  - thêm `'` theo quy tắc ở Global Constraints;
   - bọc ngoặc kép khi có `\r`.
-  - Lưu ý: SĐT E.164 bắt đầu bằng `+`. Để Excel không hiểu là công thức, SĐT cũng nhận `'` ở đầu. Bản nhập phải bỏ `'` ở đầu ô SĐT trước khi chuẩn hoá.
+- Bước parse nhập bỏ `'` theo quy tắc ở Global Constraints cho cột tên và SĐT, trước khi chuẩn hoá SĐT.
 
 - [ ] **Step 1: Viết test (đang fail)**
-  - `Export_HeaderKeepsOldColumnsFirst`: dòng đầu sau BOM = `Id,Tên,Số điện thoại,Ngày tạo,Thẻ,Zalo,Lần nhắn cuối`.
+  - `Export_HeaderKeepsOldColumnsFirst`: dòng đầu sau BOM = `Id,Tên,Số điện thoại,Ngày tạo,Thẻ,Kênh Zalo,Tên Zalo,Lần nhắn cuối`.
   - `Export_TagsZaloLastMessage`:
     - Dữ liệu: khách có 2 thẻ `B`, `A`; một identity Zalo trên kênh `Zalo VNI` với DisplayName `Lan`; một hội thoại `LastMessageAt` = `2026-12-19T01:05:00Z`.
-    - Kỳ vọng: các ô lần lượt là `A; B`, `Zalo VNI: Lan`, `19/12/2026 08:05`.
-  - `Export_FormulaCellsPrefixed`: khách tên `=HYPERLINK("x")` → ô bắt đầu `'=HYPERLINK`. SĐT `+84901234567` → ô `'+84901234567`.
+    - Kỳ vọng: các ô lần lượt là `A; B`, `Zalo VNI`, `Lan`, `19/12/2026 08:05`.
+  - `Export_TwoZaloIdentities_SameOrder_SkipsDeleted`: khách có 3 identity Zalo (kênh `K1`/tên `X` tạo trước, `K2`/`Y` tạo sau, một cái đã xoá với hội thoại mới hơn) → `K1; K2`, `X; Y`, và `Lần nhắn cuối` không lấy hội thoại của identity đã xoá.
+  - `Export_FormulaCellsPrefixed`: tên `=HYPERLINK("x")` → ô bắt đầu `'=HYPERLINK`; tên `'=a` → `''=a`; tên `'Lan` → `'Lan`; SĐT `+84901234567` → `'+84901234567`.
   - `Export_ThenImport_RoundTrip`:
     - Xuất 2 khách, một có SĐT và một không. Gọi `POST import/preview` với chính file đó.
-    - Kỳ vọng: không lỗi tiêu đề. Dòng có SĐT báo trùng (status trùng SĐT như hiện có). Tên đọc đúng, không có `'` thừa ở SĐT.
-  - `Export_NoQueryPerCustomer`: 200 khách xuất trong một lần gọi, đếm lệnh SQL bằng interceptor hoặc `LogTo` ≤ 6. Nếu dự án không có sẵn cách đếm thì bỏ test này và ghi lại lý do.
+    - Kỳ vọng: không lỗi tiêu đề. Dòng có SĐT báo trùng (status trùng SĐT như hiện có). SĐT đọc ra `+84901234567`.
+  - `Import_StripsFormulaQuote_RoundTrip`: xuất 3 khách tên `=Lan`, `'=Mai`, `'Hoa` (không SĐT), rồi `import/preview` chính file đó → tên đọc ra đúng `=Lan`, `'=Mai`, `'Hoa`.
+  - `Export_NoQueryPerCustomer`: dựng `AppDbContext` có `AddInterceptors(counter)` theo mẫu `CrmMessagingAdaptersTests.cs:36`. Tạo dữ liệu trước, đặt lại bộ đếm, rồi gọi `ListExportRowsAsync`. Số lệnh khi có 1 khách phải **bằng** số lệnh khi có 200 khách (mỗi khách có thẻ, identity và hội thoại).
 - [ ] **Step 2:** Chạy `dotnet test tests/Backend.Tests --filter CrmCustomerCsvExport`. Kỳ vọng: FAIL.
 - [ ] **Step 3:** Sửa record, truy vấn, `ExportCsvAsync` và `Escape`. Ở bước parse nhập, bỏ `'` ở đầu ô SĐT.
 - [ ] **Step 4:** Chạy lại lệnh trên, và chạy `--filter "CrmProfileCare|CrmAuthRoles"` để test CSV cũ vẫn xanh. Kỳ vọng: PASS.
@@ -128,17 +135,20 @@
 
 **Interfaces:**
 - Consumes: endpoint của Task 1.
-- Produces: `inboxApi.exportMessage(id: string, format: 'html'|'txt'|'json'): Promise<Blob>`.
+- Produces: `inboxApi.exportMessage(id: string, format: 'html'|'txt'|'json'): Promise<{ blob: Blob, fileName: string }>`.
+  - `fileName` đọc từ header `content-disposition` (ưu tiên `filename*=UTF-8''…`, rồi `filename=`). Thiếu header thì dùng `hoi-thoai.<format>`.
+  - `crmApi` gọi cùng origin (`baseURL: '/api'`, `CrmApp/src/api/crmApi.js:57`), nên đọc được header này mà không cần sửa CORS.
 
 **Giao diện:**
-- Nút `Xuất` chỉ hiện khi đang mở hội thoại tin nhắn (`kind = message`) và người dùng là Admin, ContentManager hoặc Reviewer. Lấy cờ quyền theo cách `CustomerList.jsx` tính `canManage`.
+- Nút `Xuất` chỉ hiện khi đang mở hội thoại tin nhắn (`kind = message`) và `useAuth().canCare` là true (Admin, ContentManager, Reviewer).
 - Bấm nút mở menu 3 mục: `HTML (xem trên trình duyệt)`, `TXT`, `JSON`.
-- Tải file theo đúng cách tạo link tải trong `CustomerList.handleExportCsv`, tên file lấy từ `Content-Disposition`.
+- Tải file theo cách tạo link tải trong `CustomerList.handleExportCsv`, nhưng tên file là `fileName` do `exportMessage` trả về.
 - Lỗi thì hiện `Không xuất được hội thoại: <message>`.
 
 - [ ] **Step 1: Viết test (đang fail)**
   - Viewer không thấy nút `Xuất`.
-  - Reviewer bấm `Xuất` → `TXT` thì `inboxApi.exportMessage` được gọi với `(id, 'txt')`.
+  - Reviewer bấm `Xuất` → `TXT` thì `inboxApi.exportMessage` được gọi với `(id, 'txt')`, và link tải có `download` bằng `fileName` mock trả về (`hoi-thoai-abcd1234-20261219.txt`).
+  - Test `exportMessage` riêng: header `content-disposition: attachment; filename=a.txt; filename*=UTF-8''b%20c.txt` → `fileName === 'b c.txt'`.
   - Hội thoại bình luận không có nút.
 - [ ] **Step 2:** Chạy `cd CrmApp && npx vitest run src/test/inboxExportConversation.test.jsx`. Kỳ vọng: FAIL.
 - [ ] **Step 3:** Viết `exportMessage` và nút cùng menu.
