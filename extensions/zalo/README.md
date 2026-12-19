@@ -123,6 +123,8 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 
 ## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
 
+- Danh sách ẩn vượt 5.000 ID khiến tab bị chặn bảng và không gửi dữ liệu thụ động cho đến khi nhận danh sách đầy đủ trong giới hạn.
+
 - Chỉ một tab Zalo: tab thứ hai mở đúng trong khoảng từ lần kiểm tab cuối của phần nền tới lúc gọi (tối đa vài giây) có thể không bị phát hiện kịp; lời gọi đó vẫn có giấy phép và vẫn kiểm chat ẩn (chủ dự án chấp nhận 2026-12-14).
 
 - Mở hai tab Zalo Web cùng một tài khoản, một tab đang tải lại đúng lúc tiện ích quét tab, còn tab kia báo danh sách chat ẩn cũ hơn: chat vừa ẩn có thể bị coi là không ẩn ở tab kia. Nên chỉ mở một tab Zalo Web cho mỗi tài khoản.

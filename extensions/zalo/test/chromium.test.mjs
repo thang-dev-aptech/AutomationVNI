@@ -2242,6 +2242,39 @@ test('Chromium 1.7.0: trang khách, chép tin mẫu, ghi chú, gỡ thẻ và qu
   } finally { await w.close() }
 })
 
+test('Chromium: danh sách ẩn vượt giới hạn khoá bảng đang mở', { timeout: 180000 }, async () => {
+  const { w, id, uid, open } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Khách A'), 'chưa hiện A')
+    const count = w.crm.log.filter(x => x.path.startsWith('panel/')).length
+    await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:[...Array.from({length:5000}, (_, i) => 'hidden-' + i), 'panel-a']})})); 1`)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Không hiện cho chat này'), 'bảng chưa bị khoá')
+    await sleep(1000)
+    assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, count)
+    assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách A'))
+    assert.notEqual((JSON.parse(await w.allSession()).hiddenTabs || {})[id], uid)
+  } finally { await w.close() }
+})
+
+test('Chromium: 404 panel chat hiển thị ổn định không lặp request', { timeout: 180000 }, async () => {
+  const { w, id, open } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    await open({ threadId: 'panel-a', isGroup: false })
+    w.crm.panelStatus = 404
+    const count = w.crm.log.filter(x => x.path.startsWith('panel/chat?')).length
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Chưa có trong CRM'), 'chưa hiện trạng thái 404')
+    await sleep(3000)
+    assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/chat?')).length - count, 1)
+    assert.ok((await w.run(page, 'document.body.textContent')).includes('Chưa có trong CRM'))
+  } finally { await w.close() }
+})
+
 test('Chromium 1.7.0: trạng thái thiếu thẻ, chat ẩn và nhóm', { timeout: 180000 }, async () => {
   const { w, id, open } = await setupPanelFoundation()
   try {

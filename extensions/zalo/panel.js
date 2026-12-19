@@ -25,11 +25,12 @@ async function load() {
   let r
   try { r = await chrome.runtime.sendMessage({ type: 'panel-view', tabId: current.tabId }) } catch { if (id === loadId) root.textContent = 'Không thể tải thông tin.'; return }
   if (id !== loadId || r?.tabId !== current.tabId) return
-  if (r.show === 'reload' || r.error === 'stale' || r.error === 'not-found') { load(); return }
+  if (r.show === 'reload' || r.error === 'stale') { load(); return }
   current.seq = r.seq; root.replaceChildren()
   if (r.zaloName) node('p', `Chat Zalo: ${r.zaloName}`, root, 'muted')
   const messages = { 'not-paired': 'Tiện ích chưa kết nối CRM.', 'no-chat': 'Bấm vào một chat cá nhân trong Zalo để xem khách.', blocked: 'Không hiện cho chat này', 'need-crm': 'Mở CRM và đăng nhập để xem thông tin khách' }
   if (messages[r.show]) { const s = section(); node('p', messages[r.show], s); if (r.show === 'need-crm') button(s, 'Mở CRM', () => send('panel-open-crm')); return }
+  if (r.error === 'not-found') { const s = section(); node('p', 'Chưa có trong CRM', s); button(s, 'Mở CRM', () => send('panel-open-crm')); return }
   const data = r.data || {}
   if (data.kind === 'notFound') { const s = section(); node('p', 'Chưa có trong CRM', s); button(s, 'Mở CRM', () => send('panel-open-crm')) }
   if (data.kind === 'customer' && data.customer) renderCustomer(data)

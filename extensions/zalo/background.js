@@ -8,6 +8,7 @@ const ZALO_URLS = chrome.runtime.getManifest().content_scripts?.[0]?.matches || 
 const knownOrigin = origin => ORIGINS.some(item => item.origin === origin)
 
 const MAX_QUEUE = 5000
+const MAX_HIDDEN_IDS = 5000
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000
 const MAX_REQUEST = 380 * 1024
 const MAX_BATCH = 50
@@ -95,6 +96,7 @@ const receivePanelOpen = (id, uid, data) => panelEvent(id, async () => {
   await setOpenChat(id, valid ? { ownerUid: uid, threadId: chat.threadId, isGroup: chat.isGroup } : { ownerUid: data.ownerUid, blocked: true })
 })
 const receivePanelHidden = (uid, ids, sourceId) => {
+  const incomplete = ids.length > MAX_HIDDEN_IDS
   // Một danh sách có thể đã cũ không bao giờ được mở lại chat trong lúc
   // danh sách vừa nhận còn chờ tới lượt xử lý.
   const latest = new Set([...(hiddenLatest.get(uid) || []), ...ids.filter(id => typeof id === 'string' && id)])
@@ -104,7 +106,7 @@ const receivePanelHidden = (uid, ids, sourceId) => {
   for (const id of affected) panelEvent(id, async () => {
     const { openChats = {} } = await chrome.storage.session.get('openChats')
     const chat = openChats[id]
-    if (chat?.ownerUid === uid && !chat.blocked && C.isHiddenChat(hiddenLatest.get(uid), chat)) await setOpenChat(id, { ownerUid: uid, blocked: true })
+    if (chat?.ownerUid === uid && !chat.blocked && ((incomplete && id === sourceId) || C.isHiddenChat(hiddenLatest.get(uid), chat))) await setOpenChat(id, { ownerUid: uid, blocked: true })
   }).catch(() => {})
 }
 const clearPanelChats = async () => {
@@ -865,7 +867,8 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
   if (data.kind === 'hidden' && uid && tabId !== undefined && Array.isArray(data.ids) && data.ownerUid === uid) {
     const revision = hiddenEventRevision
     const nhanLuc = Date.now()
-    const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, 5000)
+    const incomplete = data.ids.length > MAX_HIDDEN_IDS
+    const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, MAX_HIDDEN_IDS)
     let held = []
     let heldLost = 0
     let accepted = false
@@ -885,6 +888,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: { ...hiddenTabs, [tabId]: '' }, hiddenDocs: docsKept })
       const state = await load()
       if (!(state.deviceToken && uid !== state.pairedUid)) await dropHiddenLocal(state, new Set(ids)) // danh sách của tài khoản khác thì không đụng dữ liệu
+      if (incomplete) return // danh sách vượt giới hạn: không mở gate, tab bị chặn tới khi nhận danh sách đủ
       await setHiddenTab(tabId, uid, data.docId) // mở gate và ghi tài liệu đã báo danh sách ẩn (cho lệnh phát lại tin)
       // Công cụ đo: từ lúc trang bắt đầu tải (docOrigin) tới lúc nhận danh sách ẩn, và (1.5.3) tách theo lúc hook nạp / lúc thấy đăng nhập.
       // `nhanLuc` chụp trước khoá. Chỉ mẫu ĐẦU TIÊN được nhận cho mỗi cặp (tài liệu, UID); phát lại từ announce() không ghi thêm.
@@ -2136,7 +2140,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         if (openChats[id] && openChats[id].ownerUid !== uid) await setOpenChat(id, null)
       }).catch(() => {})
     }
-    if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids.slice(0, 5000), id)
+    if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids, id)
     if (data?.kind !== 'open-chat') touchTabVersion(sender.tab.id)
     const version = tabVersions.get(sender.tab.id)
     work = onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0).then(() => {
@@ -2152,7 +2156,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true
 })
 chrome.tabs.onRemoved.addListener(id => {
-  panelEvent(id, () => setOpenChat(id, null)).catch(() => {})
+  runInTab(id, async () => {
+    const { openChats = {} } = await chrome.storage.session.get('openChats')
+    if (openChats[id]) await setOpenChat(id, null)
+    await panelWrite(async () => {
+      tabSeq.delete(id); recvSeq.delete(id); appliedSeq.delete(id); tabQueue.delete(id); panelUids.delete(id); lastView.delete(id)
+      await chrome.storage.session.set({ panelSeq, panelTabSeq: Object.fromEntries(tabSeq) })
+    })
+  }).catch(() => {})
   panelUids.delete(id)
   touchTabVersion(id)
   tabs.delete(id)
