@@ -8,4 +8,4 @@ public interface ICrmCustomerCsvQueries
 
 public sealed record CustomerCsvPhone(Guid Id, string? PhoneE164);
 
-public sealed record CustomerCsvExportRow(Guid Id, string DisplayName, string? PhoneE164, DateTime CreatedAt);
+public sealed record CustomerCsvExportRow(Guid Id, string DisplayName, string? PhoneE164, DateTime CreatedAt, IReadOnlyList<string> Tags, IReadOnlyList<string> ZaloChannels, IReadOnlyList<string> ZaloNames, DateTime? LastMessageAt);

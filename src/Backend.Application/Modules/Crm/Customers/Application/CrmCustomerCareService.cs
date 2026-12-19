@@ -20,7 +20,7 @@ public class CrmCustomerCareService(
     ICrmOpportunityLinks opportunityLinks)
 {
     private static readonly UTF8Encoding Utf8Bom = new(encoderShouldEmitUTF8Identifier: true);
-    private static readonly TimeZoneInfo VietnamTz = ResolveVietnamTz();
+    private static readonly TimeZoneInfo VietnamTz = Backend.Modules.Crm.CrmVietnamTime.Zone;
 
     public async Task<CrmCustomerDetailResponse> CreateManualAsync(
         CreateCrmCustomerRequest request, CancellationToken ct = default)
@@ -425,13 +425,17 @@ public class CrmCustomerCareService(
         var rows = await csv.ListExportRowsAsync(ct);
 
         var sb = new StringBuilder();
-        sb.AppendLine("Id,Tên,Số điện thoại,Ngày tạo");
+        sb.AppendLine("Id,Tên,Số điện thoại,Ngày tạo,Thẻ,Kênh Zalo,Tên Zalo,Lần nhắn cuối");
         foreach (var c in rows)
         {
             sb.Append(Escape(c.Id.ToString())).Append(',')
                 .Append(Escape(c.DisplayName)).Append(',')
                 .Append(Escape(c.PhoneE164 ?? "")).Append(',')
-                .Append(Escape(c.CreatedAt.ToString("o", CultureInfo.InvariantCulture)))
+                .Append(Escape(c.CreatedAt.ToString("o", CultureInfo.InvariantCulture))).Append(',')
+                .Append(Escape(string.Join("; ", c.Tags))).Append(',')
+                .Append(Escape(string.Join("; ", c.ZaloChannels))).Append(',')
+                .Append(Escape(string.Join("; ", c.ZaloNames))).Append(',')
+                .Append(Escape(c.LastMessageAt is null ? "" : TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(c.LastMessageAt.Value, DateTimeKind.Utc), CrmVietnamTime.Zone).ToString("dd/MM/yyyy HH:mm")))
                 .AppendLine();
         }
 
@@ -489,8 +493,8 @@ public class CrmCustomerCareService(
         {
             var cells = records[i].Cells;
             var row = new CrmCsvPreviewRow { LineNumber = records[i].LineNumber };
-            row.DisplayName = GetCell(cells, nameIdx).Trim();
-            row.PhoneRaw = phoneIdx >= 0 ? GetCell(cells, phoneIdx).Trim() : null;
+            row.DisplayName = UnescapeFormula(GetCell(cells, nameIdx)).Trim();
+            row.PhoneRaw = phoneIdx >= 0 ? UnescapeFormula(GetCell(cells, phoneIdx)).Trim() : null;
             // Chỉ cắt khoảng trắng ngang; xuống dòng đầu/cuối trong ô có ngoặc kép là dữ liệu của ghi chú.
             row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim(' ', '\t') : null;
             if (string.IsNullOrWhiteSpace(row.Note)) row.Note = null;
@@ -556,18 +560,6 @@ public class CrmCustomerCareService(
         CreatedBy = n.CreatedBy,
         UpdatedAt = n.UpdatedAt
     };
-
-    private static TimeZoneInfo ResolveVietnamTz()
-    {
-        foreach (var id in new[] { "Asia/Ho_Chi_Minh", "SE Asia Standard Time" })
-        {
-            try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
-            catch (TimeZoneNotFoundException) { }
-            catch (InvalidTimeZoneException) { }
-        }
-
-        return TimeZoneInfo.CreateCustomTimeZone("VN", TimeSpan.FromHours(7), "VN", "VN");
-    }
 
     internal static DateTime ToVietnamLocal(DateTime utc)
         => TimeZoneInfo.ConvertTimeFromUtc(
@@ -691,9 +683,19 @@ public class CrmCustomerCareService(
         return records;
     }
 
+    private static bool FormulaAfterQuotes(string value, int start)
+    {
+        while (start < value.Length && value[start] == '\'') start++;
+        return start < value.Length && "=+-@\t\r".Contains(value[start]);
+    }
+
+    private static string UnescapeFormula(string value)
+        => value.StartsWith("'") && FormulaAfterQuotes(value, 0) ? value[1..] : value;
+
     private static string Escape(string value)
     {
-        if (value.Contains('"') || value.Contains(',') || value.Contains('\n'))
+        if (FormulaAfterQuotes(value, 0)) value = "'" + value;
+        if (value.Contains('"') || value.Contains(',') || value.Contains('\n') || value.Contains('\r'))
             return $"\"{value.Replace("\"", "\"\"")}\"";
         return value;
     }
