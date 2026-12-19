@@ -33,11 +33,14 @@
   - `FIELD_NAMES` có sẵn, dùng cho tên trường nhãn. Thêm `label`, `labels`, `labelData`, `text`, `color`, `emoji`, `conversations`, `offset`, `version` nếu chưa có.
 - Chat ẩn:
   - **Chỉ đo khi** danh sách ẩn đã biết và thuộc đúng UID đang đăng nhập (`hs.hidden` khác null và `hs.hiddenOwner === ownUid()`, như điều kiện ở `hook.js:234`).
-  - Mỗi lần bấm, bộ đo chụp `{ owner, hiddenGen }`, trong đó `hiddenGen` là bộ đếm tăng mỗi khi `hs.hidden` hoặc `hs.hiddenOwner` đổi.
+  - Mỗi lần bấm, bộ đo chụp `{ owner, hiddenGen, chat }`:
+    - `hiddenGen` là bộ đếm, tăng mỗi khi `hs.hidden` hoặc `hs.hiddenOwner` đổi;
+    - `chat` là `{ isGroup, threadId }` của chat được bấm.
   - Trước khi cộng kết quả ở mốc 1.500 ms, bộ đo **kiểm lại**. Huỷ mẫu và chỉ tăng `bamBiHuy` nếu một trong ba điều xảy ra:
     - UID đã đổi;
     - `hiddenGen` đã đổi;
-    - id đã khớp nay thuộc danh sách ẩn.
+    - `core.isHiddenChat(hs.hidden, chat)` nay đúng.
+  - **Mỗi lúc chỉ có một mẫu chờ.** Lần bấm mới **huỷ** mẫu đang chờ và các timer của nó, không cộng gì từ mẫu đó, và tăng `bamBiThay`.
 - Phiên bản `manifest.json` là `1.6.1`. Không đổi quyền hay CSP.
 - Kết quả đo chỉ ở trong bộ nhớ của hook. Không ghi `chrome.storage`.
 
@@ -77,10 +80,11 @@
       - `urlHasChat`: `location.href` mới chứa id đã biết.
       - `title`: `<title>` đã đổi.
       - `selected`: phần tử đang chọn chứa id đã biết.
-      - `messages`: hook đã emit `kind:'messages'`.
+      - `messages`: hook đã emit `kind:'messages'` **có tin thuộc đúng chat của mẫu**. Lô đó phải đúng `ownerUid` đã chụp và không phải lô phát lại (`replayed`). Chat của mẫu cũng phải chưa ẩn. Lô của chat khác, kể cả chat ẩn, không tính.
     - `paths: [string]`: kết quả `panelPathShape` của các mục `performance.getEntriesByType('resource')` có `startTime` trong 1.500 ms sau lần bấm.
   - `notePanelLabels(probe, value)`: nhận object vừa qua `JSON.parse`. Nhận diện object có mảng `labelData`, hoặc mảng object có đủ `id`, `text`, `conversations`. Khi khớp thì cộng `nhan.jsonNhan` và đặt cờ:
-    - `tenDocDuoc`: đúng khi có `text` là chuỗi chứa khoảng trắng hoặc chữ có dấu, và không khớp `/^[A-Za-z0-9+/=]{24,}$/`.
+    - `coTextChuoi`: đúng khi có mục nhãn mà `text` là chuỗi không rỗng.
+    - `textCoVeMaHoa`: đúng khi có `text` khớp `/^[A-Za-z0-9+/=]{24,}$/`.
     - `coDanhSachChat`: đúng khi `conversations` là mảng.
     - `truongNhan`: tên khoá của mục nhãn đầu tiên, chỉ giữ tên thuộc `FIELD_NAMES`.
   - `panelPathShape(url: string): string | null`. Bỏ origin, query và fragment, rồi đổi từng đoạn theo quy tắc `PANEL_PATH_WORDS`. Dài quá 80 ký tự thì trả `null`.
@@ -88,23 +92,30 @@
 - Dạng `bangBen`, trong đó mỗi `tre…` là `{ truoc300, truoc1500 }`:
   ```js
   {
-    soLanBam, soLanBamKhopChat, bamChuaBietAn, bamBiHuy, thuocTinhLa,
+    soLanBam, soLanBamKhopChat, bamChuaBietAn, bamBiHuy, bamBiThay, bamMoHo, thuocTinhLa,
     thuocTinhKhop: [{ ten, doSau, n }],          // ≤ 30 dòng, ten ∈ PANEL_ATTRS, doSau 0..8
     thuocTinhChon: [{ ten, n }],                 // ≤ 30 dòng
     treUrl, treUrlCoChat, treTieuDe, treChon, treTin,
     duongDanSauBam: [{ mau, n }],                // ≤ 20 dòng
     doiUrlKhongBam, doiTieuDeKhongBam,           // số lần đổi ngoài cửa sổ sau bấm
-    nhan: { soKhoNhan, jsonNhan, tenDocDuoc, coDanhSachChat, truongNhan: [ten], duongDanNhan: [{ mau, n }] }
+    nhan: { soKhoNhan, jsonNhan, coTextChuoi, textCoVeMaHoa, coDanhSachChat, truongNhan: [ten], duongDanNhan: [{ mau, n }] }
   }
   ```
   - `soKhoNhan`: số tên kho IndexedDB khớp `/label|tag/i`, lấy từ danh sách kho mà `shape-report` vốn đã liệt kê. Không đọc bản ghi.
   - `duongDanNhan`: các mẫu trong `duongDanSauBam` hoặc trong mục `resource` có đoạn `label`/`labels`.
-- `knownChats` trong hook:
-  - là `Set` các dạng khoá của `core.chatKeyForms`, tối đa 5.000;
-  - nạp từ `read.chats` của sự kiện `conversations` và từ `threadId` của `messages`;
-  - không chứa dạng khoá nào của id trong `hs.hidden`;
-  - chỉ khớp id dài ≥ 6;
-  - so theo token, bằng cách tách giá trị thuộc tính hoặc URL theo `/[^A-Za-z0-9]+/`.
+- `knownTokens` trong hook: một `Map<token, Map<chatKey, { isGroup, threadId }>>`, tối đa 5.000 chat.
+  - Hook nạp map từ `read.chats` của sự kiện `conversations` và từ chat của `messages`.
+  - Token của một chat:
+    - `threadId` nguyên văn;
+    - với nhóm có mã số thì thêm cả `canonicalGroupId` và dạng `g` + mã.
+  - Chỉ nhận token dài ≥ 6.
+  - Khoá trong map con là `core.chatKey(chat)`. Khoá này dùng để phân biệt chat; còn để kiểm ẩn thì dùng `core.isHiddenChat`.
+- Cách dò khi bấm:
+  - Tách giá trị từng thuộc tính (hoặc URL) theo `/[^A-Za-z0-9]+/` và tra từng token trong `knownTokens`.
+  - Chat của mẫu là chat khớp ở **độ sâu nhỏ nhất**.
+  - Mẫu **mơ hồ** khi ở độ sâu đó có hơn một chat khác nhau, hoặc một token ứng với hơn một chat. Gặp mẫu mơ hồ thì huỷ mẫu và tăng `bamMoHo`.
+  - Chat của mẫu đang ẩn thì huỷ, không đếm gì.
+  - `attrs` chỉ gồm thuộc tính khớp đúng chat của mẫu.
 
 - [ ] **Step 1: Viết test core (đang fail)**
   - `panelPathShape`:
@@ -113,13 +124,15 @@
     - `'/label/ab12cd34'` → `'/label/*'`;
     - `'/api/v2/getmsg'` → `'/api/*/getmsg'`.
   - `cleanPanelProbe`:
-    - bỏ `ten: 'data-khach-lan'`, `ten: 'x'.repeat(41)`, `n: -1`, `mau: '/chat/lananh'`, `mau: '/a?b'`, trường nhãn `tenKhach`, và khoá lạ ở gốc (`{ ..., idChat: '987654321' }`);
+    - bỏ `ten: 'data-khach-test491'`, `ten: 'x'.repeat(41)`, `n: -1`, `mau: '/chat/test491x'`, `mau: '/a?b'`, trường nhãn `tenKhach`, và khoá lạ ở gốc (`{ ..., idChat: '987654321' }`);
     - `dropped` tăng đúng bằng số dòng bị bỏ (khoá lạ ở gốc không tính vào `dropped`, chỉ bị bỏ qua);
     - 50 dòng `thuocTinhKhop` hợp lệ vào thì ra 30;
-    - `JSON.stringify(value)` không chứa `987654321`, `lan` hay `Lan`.
+    - `JSON.stringify(value)` không chứa `987654321` hay `TEST-491` (dữ liệu thử dùng tên `Lan Nguyễn TEST-491`, thuộc tính `data-khach-test491`, đường dẫn `/chat/test491x`);
+    - tập khoá của `value` (kể cả khoá lồng trong `nhan`) đúng bằng tập khoá của schema.
   - `notePanelLabels`:
-    - `{"labelData":[{"id":1,"text":"Khách VIP","conversations":["987654321"]}]}` → `jsonNhan 1`, `tenDocDuoc true`, `coDanhSachChat true`, và JSON của probe không chứa `Khách VIP` hay `987654321`;
-    - `text: 'QUJDREVGR0hJSktMTU5PUFFSU1RVVg=='` → `tenDocDuoc false`.
+    - `{"labelData":[{"id":1,"text":"Khách VIP TEST-491","conversations":["987654321"]}]}` → `jsonNhan 1`, `coTextChuoi true`, `textCoVeMaHoa false`, `coDanhSachChat true`, và JSON của probe không chứa `TEST-491` hay `987654321`;
+    - `text: 'VIP'` → `coTextChuoi true`, `textCoVeMaHoa false`;
+    - `text: 'QUJDREVGR0hJSktMTU5PUFFSU1RVVg=='` → `textCoVeMaHoa true`.
 - [ ] **Step 2:** Chạy `node --test extensions/zalo/test/core.test.mjs`. Kỳ vọng: FAIL.
 - [ ] **Step 3:** Viết phần core cho đúng Interfaces.
 - [ ] **Step 4: Viết test hook (đang fail) trên trang giả `world.mjs`**
@@ -129,11 +142,15 @@
     - hàm `userClick(el)` phát sự kiện `isTrusted: true`;
     - bộ đếm gián điệp cho `preventDefault`, `stopPropagation`, `dispatchEvent`, `click`, `fetch`, `XMLHttpRequest.prototype.open`, `WebSocket` (khởi tạo), và các lần ghi DOM.
   - Các ca chung đều làm trước bước sau: có danh sách ẩn rỗng đúng UID, rồi phát `conversations` chứa chat `987654321`.
-  - `<div data-id="conv_987654321"><span>Lan</span></div>`, `userClick(span)`, chờ qua 1.500 ms, rồi hỏi `shape-report`:
+  - `<div data-id="conv_987654321"><span>Lan Nguyễn TEST-491</span></div>`, `userClick(span)`, chờ qua 1.500 ms, rồi hỏi `shape-report`:
     - `thuocTinhKhop` = `[{ ten: 'data-id', doSau: 1, n: 1 }]`;
-    - JSON không chứa `987654321` hay `Lan`.
-  - `<div data-khach-lan="987654321">` → `thuocTinhLa` là 1, `thuocTinhKhop` rỗng.
-  - Đổi `document.title` thành `Lan Nguyễn - Zalo` 100 ms sau bấm → `treTieuDe.truoc300` là 1, JSON không chứa `Lan`.
+    - JSON không chứa `987654321` hay `TEST-491`.
+  - `<div data-khach-test491="987654321">` → `thuocTinhLa` là 1, `thuocTinhKhop` rỗng, JSON không chứa `test491`.
+  - Có chat 1-1 `123456789` và nhóm `123456789`. Bấm `<div data-id="123456789">` → `bamMoHo` là 1, `soLanBamKhopChat` là 0.
+  - Đổi `document.title` thành `Lan Nguyễn TEST-491 - Zalo` 100 ms sau bấm → `treTieuDe.truoc300` là 1, JSON không chứa `TEST-491`.
+  - Bấm chat A (0 ms), bấm chat B (200 ms), phát `hidden` chứa A (400 ms), chờ qua 1.700 ms → `bamBiThay` là 1, và không dòng đếm nào của A tăng. Chỉ B được cộng, nếu B qua bước kiểm lại.
+  - Đang đo chat A thì phát `messages` của chat B (không ẩn) và của chat ẩn C → `treTin` không tăng.
+  - Đang đo chat A thì phát `messages` của A với `replayed: true` → `treTin` không tăng. Phát lô mới của A → `treTin.truoc300` hoặc `treTin.truoc1500` là 1.
   - Chưa có danh sách ẩn mà bấm → `bamChuaBietAn` là 1, `soLanBamKhopChat` là 0.
   - Đổi UID trong cửa sổ 1.500 ms → `bamBiHuy` là 1, `soLanBamKhopChat` là 0.
   - Phát `hidden` chứa `987654321` trong cửa sổ → `bamBiHuy` là 1.
@@ -142,13 +159,14 @@
   - 600 lần bấm → `thuocTinhKhop.length ≤ 30`, `duongDanSauBam.length ≤ 20`.
   - Sau toàn bộ test:
     - listener đã gắn với `{ capture: true, passive: true }`;
-    - mọi bộ đếm gián điệp là 0, tính riêng các lời gọi do chính test tạo.
+    - trong mọi cửa sổ từ `userClick` tới mốc 1.500 ms, khi test không phát dữ liệu nào vào hook, mọi bộ đếm gián điệp đều tăng 0;
+    - gọi `shape-report` trên hook đã đo 600 lần bấm làm `dispatchEvent` tăng đúng bằng mức của một hook chưa có lần bấm nào cho cùng yêu cầu. Đó là các sự kiện giao thức trả báo cáo sẵn có (`hook.js:14`), không thêm sự kiện nào.
 - [ ] **Step 5:** Chạy `node --test extensions/zalo/test/hook.test.mjs`. Kỳ vọng: FAIL.
 - [ ] **Step 6:** Viết phần hook.
   - Hai mốc đo dùng `setTimeout(…, 300)` và `setTimeout(…, 1500)`.
   - Theo dõi `<title>` bằng `MutationObserver` (chỉ quan sát).
   - Theo dõi URL bằng cách so `location.href` tại các mốc, cộng `popstate` và `hashchange`.
-  - Mỗi lúc chỉ có tối đa 1 mẫu đang chờ. Lần bấm mới sẽ chốt mẫu cũ qua bước kiểm lại rồi mới mở mẫu mới.
+  - Mỗi lúc chỉ có tối đa 1 mẫu đang chờ. Lần bấm mới huỷ mẫu cũ cùng timer của nó, như ở Global Constraints.
 - [ ] **Step 7:** Chạy `node --test extensions/zalo/test/core.test.mjs extensions/zalo/test/hook.test.mjs`. Kỳ vọng: PASS, kể cả test cũ.
 - [ ] **Step 8:** Commit: `feat(zalo): bộ đo thụ động cho chat đang mở và nhãn Zalo`.
 
@@ -171,8 +189,8 @@
     - lấy báo cáo kỹ thuật từ popup;
     - kỳ vọng: `dongBo.bangBen.soLanBamKhopChat ≥ 1`, `phienBan === '1.6.1'`, và JSON báo cáo không chứa id chat thử, tên chat thử hay tiêu đề.
   - `Chromium 1.6.1: bangBen bẩn từ trang bị bỏ`:
-    - hook giả trả `bangBen` có `thuocTinhKhop: [{ ten: 'data-khach-lan', doSau: 0, n: 1 }]`, `duongDanSauBam: [{ mau: '/chat/lananh', n: 1 }]` và khoá lạ `idChat: '987654321'`;
-    - kỳ vọng: `bangBenKhac ≥ 2`, và JSON báo cáo không chứa `lan` hay `987654321`.
+    - hook giả trả `bangBen` có `thuocTinhKhop: [{ ten: 'data-khach-test491', doSau: 0, n: 1 }]`, `duongDanSauBam: [{ mau: '/chat/test491x', n: 1 }]` và khoá lạ `idChat: '987654321'`;
+    - kỳ vọng: `bangBenKhac ≥ 2`, và JSON báo cáo không chứa `test491` hay `987654321`.
 - [ ] **Step 2:** Chạy `~/.local/share/automationvni-review/ext.sh "$PWD"` từ gốc worktree. Kỳ vọng: 2 test mới FAIL. Các test lệch giờ đã biết thì không tính.
 - [ ] **Step 3:** Sửa bridge, background, manifest, README.
 - [ ] **Step 4:** Chạy lại `ext.sh`. Kỳ vọng: 2 test mới PASS. Chạy `node extensions/zalo/scripts/build-extension.mjs --check`. Kỳ vọng: PASS.

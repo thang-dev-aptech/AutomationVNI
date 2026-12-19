@@ -26,6 +26,7 @@
 - **Chống chèn công thức Excel, chỉ áp cho CSV khách** (TXT/HTML/JSON hội thoại không thêm gì):
   - Khi xuất: ô khớp `^'*[=+\-@\t\r]` được thêm **một** `'` ở đầu. Ví dụ `=Lan` → `'=Lan`, `'=Lan` → `''=Lan`, `+8490…` → `'+8490…`, `'Lan` giữ nguyên.
   - Khi nhập (cột tên và SĐT): ô khớp `^'+[=+\-@\t\r]` bị bỏ **một** `'` ở đầu. Nhờ vậy xuất rồi nhập lại trả đúng giá trị gốc, kể cả tên vốn có dấu nháy.
+  - Hệ quả đã chấp nhận: file nhập do người tự gõ có tên `'=Lan` sẽ được đọc thành `=Lan`. Đây là cách viết chuẩn để Excel hiện chữ `=Lan`.
 - **Không đổi file mẫu nhập** (`GetCsvTemplateBytes`), không đổi cách nhập.
 
 ## Review Focus
@@ -122,7 +123,7 @@
   - `Import_StripsFormulaQuote_RoundTrip`: xuất 3 khách tên `=Lan`, `'=Mai`, `'Hoa` (không SĐT), rồi `import/preview` chính file đó → tên đọc ra đúng `=Lan`, `'=Mai`, `'Hoa`.
   - `Export_NoQueryPerCustomer`: dựng `AppDbContext` có `AddInterceptors(counter)` theo mẫu `CrmMessagingAdaptersTests.cs:36`. Tạo dữ liệu trước, đặt lại bộ đếm, rồi gọi `ListExportRowsAsync`. Số lệnh khi có 1 khách phải **bằng** số lệnh khi có 200 khách (mỗi khách có thẻ, identity và hội thoại).
 - [ ] **Step 2:** Chạy `dotnet test tests/Backend.Tests --filter CrmCustomerCsvExport`. Kỳ vọng: FAIL.
-- [ ] **Step 3:** Sửa record, truy vấn, `ExportCsvAsync` và `Escape`. Ở bước parse nhập, bỏ `'` ở đầu ô SĐT.
+- [ ] **Step 3:** Sửa record, truy vấn, `ExportCsvAsync` và `Escape`. Ở bước parse nhập, áp quy tắc bỏ `'` của Global Constraints (regex `^'+[=+\-@\t\r]`, bỏ đúng một dấu) cho **cả cột tên và cột SĐT**.
 - [ ] **Step 4:** Chạy lại lệnh trên, và chạy `--filter "CrmProfileCare|CrmAuthRoles"` để test CSV cũ vẫn xanh. Kỳ vọng: PASS.
 - [ ] **Step 5:** Commit: `feat(crm): CSV khách thêm cột thẻ, Zalo, lần nhắn cuối; chống chèn công thức`.
 
