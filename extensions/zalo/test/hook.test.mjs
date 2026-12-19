@@ -809,6 +809,12 @@ test('panel: chỉ tính tín hiệu trong hạn khi callback chạy muộn', as
   const p = await panelSetup(); p.click(A()); p.fake.mono += 1499; p.title('trong hạn'); p.fake.mono += 2; panelMessage(p, '987654321'); p.doc.querySelectorAll = () => [A()]; p.fake.mono += 1499; p.advance(0)
   const b = await panelReport(p); assert.equal(b.soLanBam, 1); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treTieuDe, { truoc300: 0, truoc1500: 1 }); assert.deepEqual(b.treTin, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.treChon, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.thuocTinhChon, [])
 })
+test('panel: thuộc tính selected đọc sau hạn giữa lúc quét không được ghi', async () => {
+  const p = await panelSetup(); p.click(A()); p.fake.mono += 1499
+  p.doc.querySelectorAll = () => [{ getAttributeNames: () => ['data-id'], getAttribute: () => { p.fake.mono += 2; return '987654321' } }]
+  p.advance(0); p.fake.mono += 2; p.advance(0)
+  const b = await panelReport(p); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treChon, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.thuocTinhChon, [])
+})
 test('panel: URL đổi sau hạn không tính khi callback chạy muộn', async () => {
   const p = await panelSetup(); p.sandbox.location = { href: 'https://chat.zalo.me/' }; p.click(A()); p.fake.mono += 2100; p.sandbox.location.href = 'https://chat.zalo.me/987654321'; p.fake.mono += 900; p.advance(0)
   const b = await panelReport(p); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treUrl, { truoc300: 0, truoc1500: 0 }); assert.deepEqual(b.treUrlCoChat, { truoc300: 0, truoc1500: 0 })

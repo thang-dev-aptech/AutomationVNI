@@ -227,13 +227,13 @@
       return result
     }
     const panelExpired = () => performance.now() - pendingPanel.start > 1500
-    const markPanel = key => { if (pendingPanel && !panelExpired() && !pendingPanel.signals[key]) pendingPanel.signals[key] = performance.now() - pendingPanel.start <= 300 ? 'truoc300' : 'truoc1500' }
+    const markPanel = (key, now = performance.now()) => { if (!pendingPanel || now - pendingPanel.start > 1500) return false; if (!pendingPanel.signals[key]) pendingPanel.signals[key] = now - pendingPanel.start <= 300 ? 'truoc300' : 'truoc1500'; return true }
     const checkPanel = () => {
       if (!pendingPanel || panelExpired()) return
       const href = globalThis.location?.href || ''
-      if (href !== pendingPanel.href) { markPanel('url'); if (matches(href).has(core.chatKey(pendingPanel.chat))) markPanel('urlHasChat') }
+      if (href !== pendingPanel.href) { const now = performance.now(); markPanel('url', now); if (matches(href).has(core.chatKey(pendingPanel.chat))) markPanel('urlHasChat', now) }
       const selected = document.querySelectorAll?.('[aria-selected="true"], [aria-current], [class*="selected"], [class*="active"]') || []
-      for (const el of selected) for (const name of el.getAttributeNames()) if (matches(el.getAttribute(name)).has(core.chatKey(pendingPanel.chat))) { markPanel('selected'); if (!pendingPanel.selectedAttrs.includes(name)) pendingPanel.selectedAttrs.push(name) }
+      for (const el of selected) for (const name of el.getAttributeNames()) if (matches(el.getAttribute(name)).has(core.chatKey(pendingPanel.chat))) { const now = performance.now(); if (!markPanel('selected', now)) return; if (!pendingPanel.selectedAttrs.includes(name)) pendingPanel.selectedAttrs.push(name) }
     }
     quiet(() => document.addEventListener('click', event => quiet(() => {
       if (!event.isTrusted) return
