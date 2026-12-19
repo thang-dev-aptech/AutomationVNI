@@ -1,4 +1,4 @@
-namespace Backend.Modules.Crm;
+namespace Backend.Modules.Crm.Customers.Application;
 
 /// <summary>Múi giờ Việt Nam dùng chung cho CRM (một bản duy nhất).</summary>
 internal static class CrmVietnamTime

@@ -20,7 +20,7 @@ public class CrmCustomerCareService(
     ICrmOpportunityLinks opportunityLinks)
 {
     private static readonly UTF8Encoding Utf8Bom = new(encoderShouldEmitUTF8Identifier: true);
-    private static readonly TimeZoneInfo VietnamTz = Backend.Modules.Crm.CrmVietnamTime.Zone;
+    private static readonly TimeZoneInfo VietnamTz = CrmVietnamTime.Zone;
 
     public async Task<CrmCustomerDetailResponse> CreateManualAsync(
         CreateCrmCustomerRequest request, CancellationToken ct = default)
