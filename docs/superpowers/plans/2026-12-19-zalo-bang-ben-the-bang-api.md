@@ -22,7 +22,8 @@
 - Mọi `{id}` khách phải thuộc một identity `SocialPlatform.Zalo` trên đúng kênh của thiết bị.
 - API gọi lại dịch vụ CRM có sẵn (ghi chú, thẻ, dòng thời gian, nhắc việc, tin mẫu), không viết lại logic. Mỗi lần ghi đi qua audit.
 - Đăng xuất CRM: CRM gọi **một** API huỷ, API này trong cùng giao dịch huỷ mọi thẻ **và** mọi mã cấp chưa dùng của người dùng, và ghi mốc huỷ của người dùng. Thẻ chỉ hợp lệ khi mã cấp sinh ra nó được cấp **sau** mốc huỷ gần nhất, nên một lần đổi mã cấp chạy song song với lần huỷ cũng không để lại thẻ sống. Sau đó CRM báo tiện ích xoá thẻ qua cổng.
-- Lời gọi huỷ lỗi mạng: CRM vẫn đăng xuất (không chặn người dùng) và vẫn gửi `panel-clear`; thẻ trên server còn đến hết hạn 8 giờ nhưng tiện ích đã xoá bản duy nhất. Đây là rủi ro còn lại được chấp nhận, ghi trong README tiện ích. (Server `AuthController.Logout` hiện không trạng thái — JWT cũng sống đến hết hạn sau đăng xuất.)
+- JWT của phiên vừa đăng xuất không được xin mã cấp nữa: lời huỷ ghi `jti` của JWT gọi nó vào `ZaloPersonalPanelRevokedSessions`; `POST panel-grants` từ chối (401 `PANEL_SESSION_ENDED`) mọi JWT có `jti` trong bảng này. Đăng nhập lại sinh JWT mới (`jti` mới) nên xin được bình thường.
+- **Rủi ro còn lại (cần chủ dự án biết):** nếu chính lời huỷ lỗi mạng, CRM vẫn đăng xuất trên máy (không giữ người dùng lại) và tiện ích trên máy đó vẫn xoá thẻ qua `panel-clear`, nhưng server không biết: thẻ trên **thiết bị khác** của cùng người dùng sống tới hết hạn 8 giờ, và JWT đó xin được mã cấp tới khi hết hạn. Đây là cùng giới hạn của JWT CRM hiện nay (`AuthController.Logout` không trạng thái, JWT sống tới hết hạn sau đăng xuất); thẻ bảng không yếu hơn phiên CRM sinh ra nó. Muốn chặn triệt để phải làm đăng xuất phía server cho cả CRM — ngoài phạm vi, ghi trong README tiện ích.
 - Không ghi thẻ bảng, mã cấp, verifier, token thiết bị hay JWT vào log, audit hoặc response lỗi.
 - Không đọc `.env`, `appsettings.Production.json` hay tệp bí mật. Test dùng PostgreSQL Testcontainers cục bộ.
 
@@ -45,6 +46,7 @@
 - Create: `src/Backend.Core/Modules/PageMessage/Domain/ZaloPersonal/ZaloPersonalPanelTokenModel.cs`
 - Modify: `src/Backend.Application/Data/IAppDbContext.cs`, `src/Backend.Infrastructure/Data/AppDbContext.cs` (DbSet + cấu hình bảng, theo cách các bảng `ZaloPersonal*` khác được cấu hình)
 - Create: `src/Backend.Core/Modules/PageMessage/Domain/ZaloPersonal/ZaloPersonalPanelRevocationModel.cs`
+- Create: `src/Backend.Core/Modules/PageMessage/Domain/ZaloPersonal/ZaloPersonalPanelRevokedSessionModel.cs`
 - Create: migration `AddZaloPersonalPanelTokens` trong `src/Backend.Infrastructure/Migrations/` (**người giám sát tạo** bằng `dotnet-ef`; người làm chỉ viết model + cấu hình)
 
 **Interfaces:**
@@ -52,11 +54,12 @@
   - `ZaloPersonalPanelGrantModel { Guid Id; Guid UserId; string CodeHash; string Challenge; string SessionVersion; DateTime CreatedAt; DateTime ExpiresAt; DateTime? UsedAt }`
   - `ZaloPersonalPanelTokenModel { Guid Id; Guid UserId; Guid DeviceId; Guid ChannelId; string TokenHash; string SessionVersion; DateTime GrantIssuedAt; DateTime CreatedAt; DateTime ExpiresAt; DateTime? RevokedAt }`
   - `ZaloPersonalPanelRevocationModel { Guid UserId (khoá chính); DateTime RevokedAt }` — mốc huỷ gần nhất của người dùng.
-  - Bảng `ZaloPersonalPanelGrants` (unique index `CodeHash`), `ZaloPersonalPanelTokens` (unique index `TokenHash`; index `(UserId, DeviceId)`), `ZaloPersonalPanelRevocations`.
+  - `ZaloPersonalPanelRevokedSessionModel { string Jti (khoá chính, ≤64); Guid UserId; DateTime ExpiresAt }` — `ExpiresAt` lấy từ claim `exp` của JWT; dòng quá hạn được xoá khi ghi dòng mới.
+  - Bảng `ZaloPersonalPanelGrants` (unique index `CodeHash`), `ZaloPersonalPanelTokens` (unique index `TokenHash`; index `(UserId, DeviceId)`), `ZaloPersonalPanelRevocations`, `ZaloPersonalPanelRevokedSessions`.
   - `SessionVersion` = `Convert.ToHexString(SHA256(SecurityStamp))`, cùng công thức với claim `session_version` trong `JwtTokenService`.
 
 - [ ] **Step 1:** Viết hai model và cấu hình EF (độ dài: `CodeHash`/`TokenHash`/`SessionVersion` 64, `Challenge` 43).
-- [ ] **Step 2:** Người giám sát chạy `dotnet ef migrations add AddZaloPersonalPanelTokens` và kiểm migration chỉ tạo ba bảng + index.
+- [ ] **Step 2:** Người giám sát chạy `dotnet ef migrations add AddZaloPersonalPanelTokens` và kiểm migration chỉ tạo bốn bảng + index.
 - [ ] **Step 3:** `dotnet build` pass; `dotnet test --filter FullyQualifiedName~Architecture` pass.
 - [ ] **Step 4: Commit** `feat(zalo): bảng mã cấp và thẻ bảng bên`
 
@@ -73,9 +76,9 @@
 
 **Interfaces:**
 - Produces (HTTP):
-  - `POST api/zalo-personal/panel-grants` — `[Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]`, rate limit `ZaloPersonalPanelGrant` (cùng thông số `PairTokenPolicyName`), body `{ challenge }` (kiểm bằng `ZaloPersonalPairingRules.IsBase64Url32`) → `ApiResponse.Ok({ grant })`, `grant` là base64url 32 byte, hết hạn **2 phút**. Lưu `SessionVersion` của người dùng lúc cấp.
+  - `POST api/zalo-personal/panel-grants` — `[Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]`, rate limit `ZaloPersonalPanelGrant` (cùng thông số `PairTokenPolicyName`), body `{ challenge }` (kiểm bằng `ZaloPersonalPairingRules.IsBase64Url32`); JWT không có `jti` hoặc `jti` nằm trong `ZaloPersonalPanelRevokedSessions` → 401 `PANEL_SESSION_ENDED` → `ApiResponse.Ok({ grant })`, `grant` là base64url 32 byte, hết hạn **2 phút**. Lưu `SessionVersion` của người dùng lúc cấp.
   - `POST api/zalo-personal/panel/token` — `[Authorize(AuthenticationSchemes = DeviceScheme)]`, body `{ grant, verifier }` → `ApiResponse.Ok({ panelToken, expiresAt })`. Hợp lệ khi: mã cấp tồn tại, `UsedAt == null`, chưa hết hạn, `CreatedAt` của mã cấp **lớn hơn** `RevokedAt` của người dùng (nếu có), `challenge == base64url(SHA256(verifier))`, người dùng còn tồn tại, không khoá, `SessionVersion` hiện tại bằng lúc cấp, còn ít nhất một vai trò đọc khách. Đánh dấu `UsedAt`, huỷ (`RevokedAt`) mọi thẻ còn hiệu lực của cặp (người dùng, thiết bị), tạo thẻ mới `ExpiresAt = now + 8h`, `GrantIssuedAt` = `CreatedAt` của mã cấp, `ChannelId` = kênh của thiết bị. Sai bất kỳ điều gì → 401 `PANEL_GRANT_INVALID`, không tạo thẻ. Đổi đồng thời cùng một mã cấp chỉ tạo đúng một thẻ.
-  - `DELETE api/zalo-personal/panel-tokens/mine` — `[Authorize]` (JWT) → trong một giao dịch: ghi/cập nhật `ZaloPersonalPanelRevocations.RevokedAt = now`, đặt `RevokedAt` cho mọi thẻ còn hiệu lực và `UsedAt` cho mọi mã cấp chưa dùng của người gọi; trả `Ok` kể cả khi không có gì.
+  - `DELETE api/zalo-personal/panel-tokens/mine` — `[Authorize]` (JWT) → trong một giao dịch: ghi `jti` + `exp` của JWT đang gọi vào `ZaloPersonalPanelRevokedSessions`, ghi/cập nhật `ZaloPersonalPanelRevocations.RevokedAt = now`, đặt `RevokedAt` cho mọi thẻ còn hiệu lực và `UsedAt` cho mọi mã cấp chưa dùng của người gọi; trả `Ok` kể cả khi không có gì.
   - Audit `ZaloPersonalAuditActions.IssuePanelToken = "CapTheBang"` (ActorUserId = người dùng, DeviceId, SocialChannelId) và `RevokePanelTokens = "HuyTheBang"`. Không ghi giá trị thẻ/mã.
 - Produces (scheme): hằng `ZaloPanelAuthenticationHandler.SchemeName = "ZaloPanel"`. Đọc `Authorization: Bearer <token thiết bị>` và header `X-Zalo-Panel-Token`. Thành công khi: thiết bị xác thực được (`AuthenticateDeviceAsync`); thẻ tìm theo băm, `RevokedAt == null`, `ExpiresAt > now`, `GrantIssuedAt > RevokedAt` của người dùng (nếu có), `DeviceId` và `ChannelId` khớp thiết bị; `IPanelUserReader` trả người dùng tồn tại, không khoá, `SessionVersion` khớp. Principal có `ClaimTypes.NameIdentifier` = userId, `ClaimTypes.Name` = `UserName ?? Email` (giống JWT để `CreatedBy` như ghi từ CRM), một `ClaimTypes.Role` cho mỗi vai trò đọc từ DB, `channel_id`, `device_id`, `staff_name` = `FullName ?? UserName`. Lỗi → `AuthenticateResult.Fail`, response 401 có mã `PANEL_UNAUTHORIZED`.
 - Produces (C#): `Task<(bool Exists, bool Locked, string? SecurityStamp, string UserName, string? FullName, IReadOnlyList<string> Roles)?> IPanelUserReader.FindAsync(Guid userId, CancellationToken ct)`.
@@ -89,6 +92,8 @@
   - `LogoutRevokeKillsAllTokensOfUser` — `DELETE panel-tokens/mine` → mọi thẻ của người đó 401; thẻ của người khác vẫn 200.
   - `ParallelRedeemCreatesExactlyOneToken`.
   - `GrantIssuedBeforeRevokeCannotBeRedeemedAfter` — cấp mã cấp, gọi `DELETE panel-tokens/mine`, rồi đổi → 401, không tạo thẻ.
+  - `LoggedOutJwtCannotRequestGrantButNewLoginCan` — JWT1 gọi `DELETE panel-tokens/mine`; JWT1 xin mã cấp → 401 `PANEL_SESSION_ENDED`; JWT2 (đăng nhập mới) xin → 200.
+  - `RevokeKillsTokensOnEveryDeviceOfUser` — hai thiết bị cùng người dùng có thẻ; huỷ → cả hai 401.
   - `RedeemRacingRevokeLeavesNoLiveToken` — chạy song song 20 lần (đổi, huỷ) với mã cấp cấp trước; sau khi cả hai xong, mọi thẻ vừa tạo (nếu có) → 401 trên `panel/ping`.
   - `AuditHasIssueAndRevokeWithoutSecrets` — audit có `CapTheBang`/`HuyTheBang`; không chuỗi audit nào chứa giá trị thẻ, mã cấp hay verifier.
   Thêm endpoint nhỏ `GET api/zalo-personal/panel/ping` (scheme ZaloPanel, `Roles = "Admin,ContentManager,Reviewer,Viewer"`, trả `{ ok: true }`) để test dùng.
