@@ -37,6 +37,103 @@ const locked = fn => {
 }
 // Danh sách chat ẩn theo từng tài khoản; mỗi tab Zalo tự báo đã nhận danh sách mới của tài khoản nào hay chưa.
 const loadHidden = async uid => new Set(((await chrome.storage.session.get('hiddenIds')).hiddenIds || {})[uid] || [])
+// Trạng thái bảng chỉ nằm trong phiên. Mỗi tab có hàng đợi riêng; các lần ghi
+// đối tượng dùng chung được tuần tự hoá để không làm mất tab khác.
+const tabQueue = new Map(), tabSeq = new Map(), recvSeq = new Map(), appliedSeq = new Map()
+const hiddenLatest = new Map(), hiddenRevision = new Map(), panelUids = new Map()
+let panelSeq = Date.now() * 1000
+let panelWrites = Promise.resolve()
+const panelWrite = fn => { const p = panelWrites.then(fn); panelWrites = p.catch(() => {}); return p }
+const panelInit = chrome.storage.session.get(['panelSeq', 'panelTabSeq']).then(({ panelSeq: saved, panelTabSeq = {} }) => {
+  if (Number.isSafeInteger(saved) && saved >= panelSeq) {
+    const offset = saved + 1 - panelSeq
+    panelSeq += offset
+    for (const [id, seq] of tabSeq) tabSeq.set(id, seq + offset)
+  }
+  for (const [id, seq] of Object.entries(panelTabSeq)) if (!tabSeq.has(Number(id)) && Number.isSafeInteger(seq)) tabSeq.set(Number(id), seq)
+})
+const runInTab = (id, fn) => {
+  const p = (tabQueue.get(id) || Promise.resolve()).then(() => panelInit).then(fn)
+  tabQueue.set(id, p.catch(() => {}))
+  return p
+}
+const bumpPanel = id => {
+  const seq = ++panelSeq
+  tabSeq.set(id, seq)
+  panelWrite(async () => { await panelInit; await chrome.storage.session.set({ panelSeq, panelTabSeq: Object.fromEntries(tabSeq) }) }).catch(() => {})
+  chrome.runtime.sendMessage({ type: 'panel-changed', tabId: id, seq }).catch(() => {})
+}
+const panelEvent = (id, fn) => {
+  const received = (recvSeq.get(id) || 0) + 1
+  recvSeq.set(id, received)
+  bumpPanel(id)
+  return runInTab(id, async () => { try { await fn() } finally { appliedSeq.set(id, received) } })
+}
+const setOpenChat = (id, chat) => panelWrite(async () => {
+  const { openChats = {} } = await chrome.storage.session.get('openChats')
+  const previous = openChats[id]
+  const comparable = previous && !previous.blocked ? { ownerUid: previous.ownerUid, threadId: previous.threadId, isGroup: previous.isGroup } : previous
+  if (JSON.stringify(comparable || null) === JSON.stringify(chat || null)) return
+  bumpPanel(id)
+  if (chat) openChats[id] = chat.blocked ? chat : { ...chat, seq: tabSeq.get(id) }
+  else delete openChats[id]
+  await chrome.storage.session.set({ openChats })
+})
+const receivePanelOpen = (id, uid, data) => panelEvent(id, async () => {
+  if (!await isCurrentDoc(id, data)) return
+  if (data.chat == null) return setOpenChat(id, data.blocked ? { ownerUid: data.ownerUid, blocked: true } : null)
+  const chat = data.chat
+  const state = await load()
+  const ready = await hiddenReady(id, uid)
+  const hidden = await loadHidden(uid)
+  const latest = hiddenLatest.get(uid)
+  const valid = typeof chat.threadId === 'string' && chat.threadId.length > 0 && chat.threadId.length <= 200 && typeof chat.isGroup === 'boolean' &&
+    state.deviceToken && uid === state.pairedUid && data.ownerUid === uid && (panelUids.get(id) || tabs.get(id)) === uid && ready && latest &&
+    !C.isHiddenChat(hidden, chat) && !C.isHiddenChat(latest, chat) && (state.serverChats || []).includes(C.chatKey(chat))
+  await setOpenChat(id, valid ? { ownerUid: uid, threadId: chat.threadId, isGroup: chat.isGroup } : { ownerUid: data.ownerUid, blocked: true })
+})
+const receivePanelHidden = (uid, ids, sourceId) => {
+  // Một danh sách có thể đã cũ không bao giờ được mở lại chat trong lúc
+  // danh sách vừa nhận còn chờ tới lượt xử lý.
+  const latest = new Set([...(hiddenLatest.get(uid) || []), ...ids.filter(id => typeof id === 'string' && id)])
+  hiddenLatest.set(uid, latest)
+  hiddenRevision.set(uid, (hiddenRevision.get(uid) || 0) + 1)
+  const affected = new Set([sourceId, ...[...tabs].filter(([, owner]) => owner === uid).map(([id]) => id), ...[...panelUids].filter(([, owner]) => owner === uid).map(([id]) => id)])
+  for (const id of affected) panelEvent(id, async () => {
+    const { openChats = {} } = await chrome.storage.session.get('openChats')
+    const chat = openChats[id]
+    if (chat?.ownerUid === uid && !chat.blocked && C.isHiddenChat(hiddenLatest.get(uid), chat)) await setOpenChat(id, { ownerUid: uid, blocked: true })
+  }).catch(() => {})
+}
+const clearPanelChats = async () => {
+  const ids = new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys()])
+  const pending = [...ids].map(id => panelEvent(id, () => setOpenChat(id, null)))
+  const { openChats = {} } = await chrome.storage.session.get('openChats')
+  for (const key of Object.keys(openChats)) if (!ids.has(Number(key))) pending.push(panelEvent(Number(key), () => setOpenChat(Number(key), null)))
+  await Promise.all(pending)
+}
+const panelFetchChat = (tabId, chat, seq0) => { /* phần B */ }
+const panelView = id => runInTab(id, async () => {
+  const seq0 = tabSeq.get(id) || 0
+  const state = await load()
+  const session = await chrome.storage.session.get(['openChats', 'panelAuth'])
+  const uid = panelUids.get(id) || tabs.get(id) || ''
+  const chat = (session.openChats || {})[id]
+  const ready = await hiddenReady(id, uid)
+  const hidden = await loadHidden(uid)
+  if ((tabSeq.get(id) || 0) !== seq0 || (appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
+  const latest = hiddenLatest.get(uid)
+  const expiresAt = typeof session.panelAuth?.expiresAt === 'string' ? Date.parse(session.panelAuth.expiresAt) : session.panelAuth?.expiresAt
+  const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: !!session.panelAuth?.token && expiresAt > Date.now() && session.panelAuth.origin === state.crmOrigin })
+  if (chat && !chat.blocked && view.show === 'blocked') {
+    await setOpenChat(id, { ownerUid: chat.ownerUid, blocked: true })
+    if ((appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
+    return { tabId: id, seq: tabSeq.get(id) || 0, show: 'blocked' }
+  }
+  if (view.show === 'group' || view.show === 'customer') panelFetchChat(id, chat, seq0)
+  const name = (state.chatDirectory || []).find(item => chat && C.chatKey(item) === C.chatKey(chat))?.name
+  return { tabId: id, seq: seq0, ...view, ...(name ? { zaloName: name } : {}) }
+})
 const ownerUid = state => state.deviceToken ? state.pairedUid : state.observed?.uid
 // Mốc thời gian của đồng bộ ban đầu (công cụ đo, 17/12/2026), trong storage.session: chỉ số mili giây, không mã hay nội dung.
 // Chuỗi riêng, không dùng `locked`, để gọi được cả trong và ngoài lúc giữ khoá. Lỗi ghi thì bỏ qua.
@@ -276,6 +373,10 @@ const acceptResponse = async (used, status) => {
     await save({ blocked: false, netError: kind === 'retry' ? (status ? String(status) : 'NETWORK') : '' })
     return true
   })
+  if (kind === 'reauth' && !ok) {
+    const current = await load()
+    if (!current.deviceToken) await clearPanelChats()
+  }
   announce()
   return ok
 }
@@ -576,7 +677,7 @@ const onConversations = async (uid, data, tabId) => {
   if (apply) { await pushSelection(); drain() }
 }
 /** `replay`: sự kiện giữ lại được phát lại; tab có thể đã đóng nên không ghi lại tab. `gate` vẫn xét lại từng sự kiện. */
-const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabVersions.get(tabId) || 0) => {
+const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabVersions.get(tabId) || 0, hiddenEventRevision = 0) => {
   if (!data || typeof data !== 'object') return
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   if (tabId !== undefined && !replay) {
@@ -639,6 +740,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
   }
   // Chỉ nhận danh sách ẩn của tài liệu hiện hành và đúng UID đang ghép (chưa ghép thì UID đang quan sát); thiếu ownerUid thì bỏ.
   if (data.kind === 'hidden' && uid && tabId !== undefined && Array.isArray(data.ids) && data.ownerUid === uid) {
+    const revision = hiddenEventRevision
     const nhanLuc = Date.now()
     const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, 5000)
     let held = []
@@ -653,6 +755,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       // không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn. Chỉ khi đây là tab duy nhất mới thay hẳn.
       const alsoReported = [...tabs].some(([id, owner]) => id !== tabId && (hiddenTabs[id] === uid || owner === uid || !owner))
       const ids = alsoReported ? [...new Set([...received, ...(hiddenIds[uid] || [])])] : received
+      if (hiddenRevision.get(uid) === revision) hiddenLatest.set(uid, new Set(ids))
       // Một lần ghi: danh sách chat ẩn mới và tab về trạng thái chờ. Phần nền dừng ở đâu sau đó thì tin của tab này
       // vẫn bị giữ, còn chỗ dọn dở được `sweepHidden` làm lại khi phần nền thức dậy.
       const { [tabId]: _closed, ...docsKept } = hiddenDocs
@@ -946,6 +1049,7 @@ const replayMessages = async () => {
   }
 }
 const disconnect = async () => {
+  await clearPanelChats()
   // Nút "Ngắt" chỉ xoá cục bộ: thử gửi bàn giao của liên kết hiện tại một lần (5 giây) trước khi xoá, thành công hay thất bại đều ngắt tiếp.
   try {
     const state = await load()
@@ -963,6 +1067,7 @@ const disconnect = async () => {
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
   })
+  await clearPanelChats()
   // Luồng Kết nối đã xong hay lỗi thì bỏ, để popup về "Chưa nối"; luồng đang chạy giữ nguyên.
   const flow = await readFlow()
   if (flow && !C.connectActive(flow)) await writeFlow(null)
@@ -1811,7 +1916,23 @@ readFlow().then(flow => {
   if (connectLive) advanceConnect()
 }).catch(() => {})
 dropUnknownOrigin().catch(() => {})
-chrome.tabs.onUpdated.addListener((_id, change) => { if (change.status === 'complete' || change.url) advanceSoon() })
+const configurePanel = async () => {
+  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
+  await chrome.sidePanel.setOptions({ enabled: false })
+  const found = await chrome.tabs.query({ url: 'https://chat.zalo.me/*' })
+  await Promise.all(found.map(tab => chrome.sidePanel.setOptions({ tabId: tab.id, path: 'panel.html', enabled: true })))
+}
+configurePanel().catch(() => {})
+chrome.runtime.onInstalled.addListener(() => { configurePanel().catch(() => {}) })
+chrome.runtime.onStartup.addListener(() => { configurePanel().catch(() => {}) })
+chrome.tabs.onUpdated.addListener((id, change) => {
+  if (change.url) {
+    let isZalo = false
+    try { const url = new URL(change.url); isZalo = url.protocol === 'https:' && url.hostname === 'chat.zalo.me' } catch { /* URL chưa hợp lệ */ }
+    chrome.sidePanel.setOptions(isZalo ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false }).catch(() => {})
+  }
+  if (change.status === 'complete' || change.url) advanceSoon()
+})
 
 const handleOwnPage = async message => {
   switch (message?.type) {
@@ -1840,18 +1961,36 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối và báo cáo chỉ nhận từ trang của tiện ích.
   let work
   if (message?.type === 'page-event' && sender.tab) {
+    const id = sender.tab.id
+    const uid = typeof message.uid === 'string' ? message.uid.slice(0, 200) : ''
+    const data = message.data
+    if (data?.kind === 'open-chat') receivePanelOpen(id, uid, data).catch(() => {})
+    if (data?.kind === 'account' && uid) {
+      const previous = panelUids.get(id) || tabs.get(id) || ''
+      panelUids.set(id, uid)
+      if (previous !== uid) panelEvent(id, async () => {
+        const { openChats = {} } = await chrome.storage.session.get('openChats')
+        if (openChats[id] && openChats[id].ownerUid !== uid) await setOpenChat(id, null)
+      }).catch(() => {})
+    }
+    if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids.slice(0, 5000), id)
     touchTabVersion(sender.tab.id)
     const version = tabVersions.get(sender.tab.id)
-    work = onPageEvent(typeof message.uid === 'string' ? message.uid.slice(0, 200) : '', message.data, sender.tab.id, false, version).then(() => {
+    work = onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0).then(() => {
       if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
       if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
       return { ok: true }
     })
+  } else if (message?.type === 'panel-view') {
+    work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) && Number.isInteger(message.tabId)
+      ? panelView(message.tabId) : Promise.resolve(undefined)
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
   work.then(reply, () => reply({ ok: false, code: 'unexpected' }))
   return true
 })
 chrome.tabs.onRemoved.addListener(id => {
+  panelEvent(id, () => setOpenChat(id, null)).catch(() => {})
+  panelUids.delete(id)
   touchTabVersion(id)
   tabs.delete(id)
   reportedAccounts.delete(id)

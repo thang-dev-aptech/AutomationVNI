@@ -5,7 +5,8 @@
   "description": "Chuyển tin từ mọi chat Zalo (trừ chat ẩn) sang CRM. Không gửi tin vào Zalo.",
   "permissions": [
     "storage",
-    "alarms"
+    "alarms",
+    "sidePanel"
   ],
   "host_permissions": [
     "https://chat.zalo.me/*",

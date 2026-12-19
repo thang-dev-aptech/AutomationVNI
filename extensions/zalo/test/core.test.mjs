@@ -10,7 +10,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'))
   const origins = JSON.parse(readFileSync(new URL('../crm-origins.json', import.meta.url), 'utf8')).map(item => item.origin)
   assert.equal(manifest.manifest_version, 3)
-  assert.deepEqual(manifest.permissions, ['storage', 'alarms'])
+  assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'sidePanel'])
   assert.deepEqual(manifest.host_permissions, ['https://chat.zalo.me/*', ...origins.map(origin => `${origin}/*`)])
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
