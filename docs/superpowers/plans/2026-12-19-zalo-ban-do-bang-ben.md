@@ -62,7 +62,7 @@
   - đưa các hàm và danh sách đó vào `api`;
   - thêm tên trường nhãn vào `FIELD_NAMES`.
 - Modify: `extensions/zalo/hook.js`:
-  - giữ `knownChats` và `hiddenGen`;
+  - giữ `knownTokens` và `hiddenGen`;
   - gắn listener chỉ nghe;
   - gọi `notePanelLabels` trong proxy `JSON.parse` (cạnh `noteShape('json', …)`);
   - trả `bangBen` trong câu trả lời `shape-report` (cạnh `hinhGoi`, khoảng dòng 132).
