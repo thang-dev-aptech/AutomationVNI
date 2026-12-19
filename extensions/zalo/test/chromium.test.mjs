@@ -1642,6 +1642,55 @@ const conv = (userId, isGroup = false, extra = {}) => ({ userId, isGroup, label:
 const seedList = (w, uid, records) => w.run(w.zaloTab, `window.seedConversations(${JSON.stringify(uid)}, ${JSON.stringify(records)})`)
 const putBodies = crm => crm.log.filter(r => r.method === 'PUT' && r.path === 'chats')
 
+test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  const chatId = '987654321', chatName = 'Lan Nguyễn TEST-491', title = `${chatName} - Zalo`
+  try {
+    w.zalo.hiddenIds = []
+    await w.launch(); await loggedIn(w)
+    await seedList(w, w.zalo.uid, [conv(chatId)])
+    await w.pair()
+    await w.waitFor(async () => (await w.report()).dongBo.dsHoiThoai.soHopLe === 1, 'chưa đọc danh sách hội thoại', 20000)
+    const point = await w.run(w.zaloTab, `(() => {
+      const el = document.createElement('button'); el.setAttribute('data-id', ${JSON.stringify(chatId)}); el.textContent = ${JSON.stringify(chatName)}
+      document.body.appendChild(el); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })()`)
+    await w.call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }, w.zaloTab)
+    await w.call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 }, w.zaloTab)
+    await w.run(w.zaloTab, `document.title = ${JSON.stringify(title)}`)
+    // Tab chạy nền trong Chromium test bị trễ setTimeout (≥1 s): chờ mốc 1.500 ms của bộ đo thay vì ngủ cố định.
+    await w.waitFor(async () => (await w.report()).dongBo.bangBen.soLanBamKhopChat >= 1, 'bộ đo chưa chốt lần bấm', 15000)
+    const report = await w.report()
+    assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
+    assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
+    assert.equal(report.phienBan, '1.6.1')
+    for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.6.1: bangBen bẩn từ trang bị bỏ', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch(); await loggedIn(w)
+    await w.run(w.zaloTab, `(() => {
+      const original = document.dispatchEvent
+      document.dispatchEvent = function (event) {
+        if (event.type === 'crm-zalo-event') {
+          const data = JSON.parse(event.detail)
+          if (data.kind === 'request-result' && data.bangBen) {
+            data.bangBen = { ...data.bangBen, thuocTinhKhop: [{ ten: 'data-khach-test491', doSau: 0, n: 1 }], duongDanSauBam: [{ mau: '/chat/test491x', n: 1 }], idChat: '987654321' }
+            event = new CustomEvent(event.type, { detail: JSON.stringify(data) })
+          }
+        }
+        return original.call(this, event)
+      }
+    })()`)
+    const report = await w.report()
+    assert.ok(report.dongBo.bangBenKhac >= 2)
+    for (const secret of ['test491', '987654321']) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
+  } finally { await w.close() }
+})
+
 test('Chromium 1.6.0: danh sách hội thoại — sau ghép CRM nhận chat thường và nhóm thường, không có chat ẩn/nhóm ẩn/DB tài khoản khác; không POST tin, không gọi Zalo; báo cáo chỉ số nguyên', { timeout: 180000 }, async () => {
   const w = await createWorld()
   try {

@@ -12,7 +12,7 @@ const pause = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms))
 // nên test dùng bản unref() để `node --test` tự thoát sau khi chạy xong. Việc giao tin giữa các kênh không đổi.
 const TestBroadcastChannel = class extends BroadcastChannel { constructor(name) { super(name); this.unref() } }
 
-const makePage = ({ fetchImpl, indexedDB, panelClock = false } = {}) => {
+const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false } = {}) => {
   const fake = { mono: 100000, wall: 1_800_000_000_000 }
   const doc = new EventTarget()
   const spies = { preventDefault: 0, stopPropagation: 0, dispatchEvent: 0, click: 0, fetch: 0, xhr: 0, websocket: 0, dom: 0 }
@@ -20,8 +20,9 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false } = {}) => {
   doc.dispatchEvent = event => { spies.dispatchEvent++; return dispatch(event) }
   let observer
   let title = ''
+  let titlePresent = !noTitle
   Object.defineProperty(doc, 'title', { get: () => title, set: value => { spies.dom++; title = value } })
-  doc.querySelector = selector => selector === 'title' ? {} : null
+  doc.querySelector = selector => selector === 'title' && titlePresent ? {} : null
   doc.querySelectorAll = () => []
   const timers = new Map(); let timerId = 0
   const later = (fn, ms, ...args) => { if (!panelClock || (ms !== 300 && ms !== 1500)) return setTimeout(fn, ms, ...args); const id = ++timerId; timers.set(id, { fn, at: fake.mono + ms }); return id }
@@ -56,7 +57,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false } = {}) => {
   const run = async body => result(command(body))
   const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
-  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), listeners }
+  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, addTitle: () => { titlePresent = true; doc.dispatchEvent(new Event('DOMContentLoaded')) }, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), listeners }
 }
 const prep = (nonce, extra = {}) => ({ kind: 'prepare', task: 'group-history', nonce, uid: 'me', groupId: '123', cursor: null, isOld: 0, ...extra })
 const cloud = async (core, groupMsgs, { outer = 0 } = {}) => {
@@ -796,6 +797,22 @@ const panelParse = (p, value) => vm.runInContext(`JSON.parse(${JSON.stringify(JS
 const panelMessage = (p, id, msgId = '11') => panelParse(p, { data: { groupMsgs: [{ ...rec(msgId, p.fake.wall), idTo: id }] } })
 const A = () => panelEl({ 'data-id': '987654321' })
 
+test('panel: đọc hội thoại trước khi biết danh sách ẩn, rồi nhận lại cùng UID', async () => {
+  const idb = fakeIdb({ zdb_me: convStore([{ userId: '987654321', isGroup: false }]) })
+  const p = makePage({ indexedDB: idb.idb, panelClock: true })
+  p.login('me'); replayCmd(p, 1); await pause(40)
+  assert.equal(conversationEvents(p)[0].chats.length, 1)
+  p.login('me'); p.hide([]); p.click(A()); p.advance(1501)
+  assert.equal((await panelReport(p)).soLanBamKhopChat, 1)
+})
+test('panel: title xuất hiện sau khi hook nạp', async () => {
+  const idb = fakeIdb({ zdb_me: convStore([{ userId: '987654321', isGroup: false }]) })
+  const p = makePage({ indexedDB: idb.idb, panelClock: true, noTitle: true })
+  p.login('me'); p.hide([]); replayCmd(p, 1); await pause(40)
+  p.addTitle(); p.title('trang ban đầu'); p.click(A()); p.advance(100); p.title('TEST-491'); p.advance(1401)
+  const b = await panelReport(p)
+  assert.equal(b.treTieuDe.truoc300, 1); assert.doesNotMatch(JSON.stringify(b), /TEST-491/)
+})
 test('panel 01: thuộc tính tổ tiên và bảo mật tên chat', async () => {
   const p = await panelSetup(); p.click(panelEl({}, panelEl({ 'data-id': 'conv_987654321' }), 'Lan Nguyễn TEST-491')); p.advance(1501)
   const b = await panelReport(p); assert.deepEqual(b.thuocTinhKhop, [{ ten: 'data-id', doSau: 1, n: 1 }]); assert.doesNotMatch(JSON.stringify(b), /987654321|TEST-491/)

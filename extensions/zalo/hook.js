@@ -260,7 +260,9 @@
         core.notePanelClick(panel, sample)
       }), 1500)
     }), { capture: true, passive: true }))
-    quiet(() => { const title = document.querySelector('title'); if (title) new MutationObserver(() => { if (pendingPanel) markPanel('title'); else panel.doiTieuDeKhongBam++ }).observe(title, { childList: true, subtree: true, characterData: true }) })
+    const observeTitle = () => quiet(() => { const title = document.querySelector('title'); if (title) new MutationObserver(() => { if (pendingPanel) markPanel('title'); else panel.doiTieuDeKhongBam++ }).observe(title, { childList: true, subtree: true, characterData: true }) })
+    if (document.querySelector('title')) observeTitle()
+    else document.addEventListener('DOMContentLoaded', observeTitle, { once: true })
     quiet(() => { for (const type of ['popstate', 'hashchange']) globalThis.addEventListener(type, () => { if (pendingPanel) checkPanel(); else panel.doiUrlKhongBam++ }) })
     const account = () => {
       const uid = loginUid || profile?.uid || ''
