@@ -228,8 +228,9 @@ builder.Services.AddControllers(options =>
 });
 
 if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
-    builder.Services.AddAuthentication().AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions,
-        ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { });
+    builder.Services.AddAuthentication()
+        .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { })
+        .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ZaloPanelAuthenticationHandler>(ZaloPanelAuthenticationHandler.SchemeName, _ => { });
 
 builder.Services.AddOpenApi();
 
