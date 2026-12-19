@@ -796,6 +796,36 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Csv_ExportThenImport_RestoresSpecialCharactersAndSemicolonFields()
+    {
+        var names = new[] { "'\rLan", "\tLan", "=Lan", "'=Mai", "'Hoa", "Lan;Anh" };
+        var ids = new List<Guid>();
+        foreach (var name in names)
+            ids.Add(await CreateCustomerAsync("Temporary " + Guid.NewGuid(), name == "Lan;Anh" ? "+84901234567" : null));
+        await using (var db = new AppDbContext(_options))
+        {
+            for (var i = 0; i < names.Length; i++)
+                (await db.CrmCustomers.SingleAsync(x => x.Id == ids[i])).DisplayName = names[i];
+            foreach (var name in new[] { "A", "B" })
+            {
+                var tag = new CrmTagModel { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTime.UtcNow };
+                db.CrmTags.Add(tag);
+                db.CrmCustomerTagLinks.Add(new CrmCustomerTagLinkModel { Id = Guid.NewGuid(), CrmCustomerId = ids[^1], CrmTagId = tag.Id, CreatedAt = DateTime.UtcNow });
+            }
+            await db.SaveChangesAsync();
+        }
+        await using var scope = _host.Services.CreateAsyncScope();
+        var care = scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>();
+        var (bytes, _) = await care.ExportCsvAsync();
+        Assert.Contains("\"A; B\"", Encoding.UTF8.GetString(bytes));
+        using var stream = new MemoryStream(bytes);
+        var preview = await care.PreviewCsvAsync(stream, bytes.Length);
+        foreach (var name in names)
+            Assert.Contains(preview.Rows, row => row.DisplayName == name);
+        Assert.Contains(preview.Rows, row => row.DisplayName == "Lan;Anh" && row.PhoneRaw == "+84901234567");
+    }
+
+    [Fact]
     public async Task Csv_ExportIncludesSortedTagsAndZaloAndIgnoresDeletedIdentity()
     {
         var customer = await CreateCustomerAsync("Lan");
@@ -822,7 +852,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
         var care = scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>();
         var (bytes, _) = await care.ExportCsvAsync();
         var csv = Encoding.UTF8.GetString(bytes);
-        Assert.Contains("A; B,K1; K2,X; Y,19/12/2026 08:05", csv);
+        Assert.Contains("\"A; B\",\"K1; K2\",\"X; Y\",19/12/2026 08:05", csv);
     }
 
     private async Task<Guid> CreateCustomerAsync(string name, string? phone = null)

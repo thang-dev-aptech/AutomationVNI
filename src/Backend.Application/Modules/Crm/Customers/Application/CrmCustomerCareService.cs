@@ -470,7 +470,7 @@ public class CrmCustomerCareService(
         ValidateCsvLength(length);
         using var reader = new StreamReader(input, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var text = await reader.ReadToEndAsync(ct);
-        var records = ReadCsvRecords(text);
+        var records = ReadCsvRecords(text, preserveQuotedNewlines: true);
         if (records.Count < 2)
             throw new InvalidOperationException("CSV cần dòng tiêu đề và ít nhất một dòng dữ liệu");
 
@@ -493,10 +493,10 @@ public class CrmCustomerCareService(
         {
             var cells = records[i].Cells;
             var row = new CrmCsvPreviewRow { LineNumber = records[i].LineNumber };
-            row.DisplayName = UnescapeFormula(GetCell(cells, nameIdx)).Trim();
-            row.PhoneRaw = phoneIdx >= 0 ? UnescapeFormula(GetCell(cells, phoneIdx)).Trim() : null;
+            row.DisplayName = DecodeCsvIdentityCell(GetCell(cells, nameIdx));
+            row.PhoneRaw = phoneIdx >= 0 ? DecodeCsvIdentityCell(GetCell(cells, phoneIdx)) : null;
             // Chỉ cắt khoảng trắng ngang; xuống dòng đầu/cuối trong ô có ngoặc kép là dữ liệu của ghi chú.
-            row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim(' ', '\t') : null;
+            row.Note = noteIdx >= 0 ? NormalizeCsvNewlines(GetCell(cells, noteIdx)).Trim(' ', '\t') : null;
             if (string.IsNullOrWhiteSpace(row.Note)) row.Note = null;
 
             if (string.IsNullOrWhiteSpace(row.DisplayName))
@@ -619,7 +619,7 @@ public class CrmCustomerCareService(
     /// Dấu phân cách "," hoặc ";"; "" trong ngoặc kép là một dấu ". Xuống dòng chuẩn hoá thành \n. Bỏ bản ghi trống.
     /// LineNumber là dòng vật lý bắt đầu bản ghi.
     /// </summary>
-    internal static List<(int LineNumber, string[] Cells)> ReadCsvRecords(string text)
+    internal static List<(int LineNumber, string[] Cells)> ReadCsvRecords(string text, bool preserveQuotedNewlines = false)
     {
         var records = new List<(int, string[])>();
         var cells = new List<string>();
@@ -642,6 +642,13 @@ public class CrmCustomerCareService(
             var c = text[i];
             if (c == '\r')
             {
+                if (inQuotes && preserveQuotedNewlines)
+                {
+                    sb.Append('\r');
+                    if (i + 1 < text.Length && text[i + 1] == '\n') sb.Append(text[++i]);
+                    line++;
+                    continue;
+                }
                 if (i + 1 < text.Length && text[i + 1] == '\n') i++;
                 c = '\n';
             }
@@ -692,10 +699,20 @@ public class CrmCustomerCareService(
     private static string UnescapeFormula(string value)
         => value.StartsWith("'") && FormulaAfterQuotes(value, 0) ? value[1..] : value;
 
+    private static string NormalizeCsvNewlines(string value)
+        => value.Replace("\r\n", "\n").Replace('\r', '\n');
+
+    private static string DecodeCsvIdentityCell(string value)
+    {
+        var escaped = value.StartsWith("'") && FormulaAfterQuotes(value, 0);
+        var decoded = UnescapeFormula(value);
+        return escaped ? decoded.TrimEnd() : NormalizeCsvNewlines(decoded).Trim();
+    }
+
     private static string Escape(string value)
     {
         if (FormulaAfterQuotes(value, 0)) value = "'" + value;
-        if (value.Contains('"') || value.Contains(',') || value.Contains('\n') || value.Contains('\r'))
+        if (value.Contains('"') || value.Contains(',') || value.Contains(';') || value.Contains('\n') || value.Contains('\r'))
             return $"\"{value.Replace("\"", "\"\"")}\"";
         return value;
     }
