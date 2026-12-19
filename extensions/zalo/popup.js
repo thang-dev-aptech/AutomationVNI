@@ -80,12 +80,12 @@ const updatePanelButton = async () => {
   $('open-panel-button').hidden = true
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
   if (query !== panelTabQuery) return
-  try {
-    const url = new URL(tab?.url)
-    if (url.protocol !== 'https:' || url.hostname !== 'chat.zalo.me' || !Number.isInteger(tab.id)) return
-    panelTabId = tab.id
-    $('open-panel-button').hidden = false
-  } catch { /* Tab chưa có địa chỉ hợp lệ. */ }
+  // Cùng mẫu địa chỉ Zalo với content_scripts của manifest (bản thật: https://chat.zalo.me/*).
+  const patterns = chrome.runtime.getManifest().content_scripts?.[0]?.matches || ['https://chat.zalo.me/*']
+  const isZalo = typeof tab?.url === 'string' && patterns.some(pattern => tab.url.startsWith(pattern.replace(/\*$/, '')))
+  if (!isZalo || !Number.isInteger(tab.id)) return
+  panelTabId = tab.id
+  $('open-panel-button').hidden = false
 }
 $('open-panel-button').addEventListener('click', () => {
   if (panelTabId !== null) chrome.sidePanel.open({ tabId: panelTabId }).catch(() => notice('Không mở được bảng bên.'))

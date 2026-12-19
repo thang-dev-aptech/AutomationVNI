@@ -134,3 +134,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 Bản đo bảng bên ghi nhận thụ động tín hiệu mở chat và cấu trúc nhãn.
 Bản đo không gửi mã chat, tên, nội dung hay dữ liệu chat ẩn.
 Mở popup tiện ích và chọn sao chép báo cáo kỹ thuật để lấy kết quả.
+
+## Bảng bên
+
+Mở bằng nút “Mở bảng bên” trong popup hoặc biểu tượng side panel của Chrome. Mở CRM và đăng nhập để xem thông tin khách. Bảng chỉ nhận chat mở bằng cú bấm; chat ẩn không bao giờ hiện khách.

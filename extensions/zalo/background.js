@@ -2055,10 +2055,12 @@ readFlow().then(flow => {
   if (connectLive) advanceConnect()
 }).catch(() => {})
 dropUnknownOrigin().catch(() => {})
+// Địa chỉ có thuộc tab Zalo không: so tiền tố với các mẫu ZALO_URLS (bản thật: https://chat.zalo.me/).
+const isZaloUrl = url => typeof url === 'string' && ZALO_URLS.some(pattern => url.startsWith(pattern.replace(/\*$/, '')))
 const configurePanel = async () => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
   await chrome.sidePanel.setOptions({ enabled: false })
-  const found = await chrome.tabs.query({ url: 'https://chat.zalo.me/*' })
+  const found = await chrome.tabs.query({ url: ZALO_URLS })
   await Promise.all(found.map(tab => chrome.sidePanel.setOptions({ tabId: tab.id, path: 'panel.html', enabled: true })))
 }
 configurePanel().catch(() => {})
@@ -2066,9 +2068,7 @@ chrome.runtime.onInstalled.addListener(() => { configurePanel().catch(() => {}) 
 chrome.runtime.onStartup.addListener(() => { configurePanel().catch(() => {}) })
 chrome.tabs.onUpdated.addListener((id, change) => {
   if (change.url) {
-    let isZalo = false
-    try { const url = new URL(change.url); isZalo = url.protocol === 'https:' && url.hostname === 'chat.zalo.me' } catch { /* URL chưa hợp lệ */ }
-    chrome.sidePanel.setOptions(isZalo ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false }).catch(() => {})
+    chrome.sidePanel.setOptions(isZaloUrl(change.url) ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false }).catch(() => {})
   }
   if (change.status === 'complete' || change.url) advanceSoon()
 })

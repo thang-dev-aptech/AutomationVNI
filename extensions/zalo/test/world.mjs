@@ -25,7 +25,7 @@ const createCrm = () => {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
     down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0, pairTokens: createPairTokens(), panelGrants: createPairTokens(), panelTokens: new Set(), extId: '',
-    panelStatus: 200, panelHold: null, panelChats: new Map(), panelTags: [], panelReplies: [],
+    panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [],
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
@@ -65,7 +65,10 @@ const createCrm = () => {
         return send(res, 200, { panelToken, expiresAt: new Date(Date.now() + 8 * 3600000).toISOString() })
       }
       if (path.startsWith('panel/')) {
-        if (crm.panelHold) await crm.panelHold
+        // Chụp dữ liệu trước khi giữ phản hồi để mô phỏng phản hồi cũ.
+        const replies = crm.panelReplies
+        const hold = crm.panelHoldFor?.(path, req.method) || crm.panelHold
+        if (hold) await hold
         if (!crm.panelTokens.has(req.headers['x-zalo-panel-token'])) return send(res, 401, null, 'PANEL_UNAUTHORIZED')
         if (crm.panelStatus !== 200) return send(res, crm.panelStatus, null, 'PANEL_ERROR')
         const url = new URL(req.url, 'http://localhost')
@@ -74,7 +77,7 @@ const createCrm = () => {
           return send(res, 200, group ? { kind: 'group', staffName: 'Nhân viên', channelName: 'Kênh' } : crm.panelChats.get(url.searchParams.get('threadId')) || { kind: 'notFound', staffName: 'Nhân viên', channelName: 'Kênh' })
         }
         if (path === 'panel/tags' && req.method === 'GET') return send(res, 200, crm.panelTags)
-        if (path === 'panel/quick-replies' && req.method === 'GET') return send(res, 200, crm.panelReplies)
+        if (path === 'panel/quick-replies' && req.method === 'GET') return send(res, 200, replies)
         if (/^panel\/customers\/[^/]+\/notes$/.test(path) && req.method === 'POST') return send(res, 200, { body: body?.body })
         if (/^panel\/customers\/[^/]+\/tags\/[^/]+$/.test(path) && ['POST', 'DELETE'].includes(req.method)) return send(res, 200, {})
         return send(res, 404, null, 'NOT_FOUND')
@@ -332,7 +335,7 @@ export const createWorld = async (options = {}) => {
   const w = { crm, zalo, root, extension, profile, binary, options }
   w.extId = extId
   w.launch = async () => {
-    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', ...(options.initialUrl ? ['--host-resolver-rules=MAP example.com ~NOTFOUND'] : []), options.initialUrl || 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
     const debugUrl = await new Promise((resolve, reject) => {
       let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 20000)
       w.browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
