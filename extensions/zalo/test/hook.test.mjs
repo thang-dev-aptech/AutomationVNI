@@ -12,10 +12,21 @@ const pause = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms))
 // nên test dùng bản unref() để `node --test` tự thoát sau khi chạy xong. Việc giao tin giữa các kênh không đổi.
 const TestBroadcastChannel = class extends BroadcastChannel { constructor(name) { super(name); this.unref() } }
 
-const makePage = ({ fetchImpl, indexedDB } = {}) => {
+const makePage = ({ fetchImpl, indexedDB, panelClock = false } = {}) => {
   const fake = { mono: 100000, wall: 1_800_000_000_000 }
   const doc = new EventTarget()
-  doc.dispatchEvent = doc.dispatchEvent.bind(doc)
+  const spies = { preventDefault: 0, stopPropagation: 0, dispatchEvent: 0, click: 0, fetch: 0, xhr: 0, websocket: 0, dom: 0 }
+  const dispatch = doc.dispatchEvent.bind(doc)
+  doc.dispatchEvent = event => { spies.dispatchEvent++; return dispatch(event) }
+  let observer
+  let title = ''
+  Object.defineProperty(doc, 'title', { get: () => title, set: value => { spies.dom++; title = value } })
+  doc.querySelector = selector => selector === 'title' ? {} : null
+  doc.querySelectorAll = () => []
+  const timers = new Map(); let timerId = 0
+  const later = (fn, ms, ...args) => { if (!panelClock || (ms !== 300 && ms !== 1500)) return setTimeout(fn, ms, ...args); const id = ++timerId; timers.set(id, { fn, at: fake.mono + ms }); return id }
+  const cancel = id => { if (!timers.delete(id)) clearTimeout(id) }
+  const advance = ms => { const end = fake.mono + ms; while (true) { const next = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0]; if (!next || next[1].at > end) break; fake.mono = next[1].at; timers.delete(next[0]); next[1].fn() } fake.mono = end }
   const events = []
   const listeners = []
   const add = doc.addEventListener.bind(doc)
@@ -25,12 +36,14 @@ const makePage = ({ fetchImpl, indexedDB } = {}) => {
   const FakeDate = class extends Date { static now() { return fake.wall } }
   const sandbox = {
     document: doc, CustomEvent, Event, EventTarget, BroadcastChannel: TestBroadcastChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
-    setTimeout, clearTimeout, setInterval: () => 0, AbortController, atob, btoa, ArrayBuffer, Date: FakeDate, console,
+    setTimeout: later, clearTimeout: cancel, setInterval: () => 0, AbortController, atob, btoa, ArrayBuffer, Date: FakeDate, console,
+    MutationObserver: class { constructor(fn) { observer = fn } observe() {} },
+    XMLHttpRequest: class { open() { spies.xhr++ } }, WebSocket: class { constructor() { spies.websocket++ } },
     performance: { now: () => fake.mono, timeOrigin: 1, getEntriesByType: () => [
       { name: 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=IMEI-1234&zpw_ver=645&zpw_type=30' },
     ] },
     ...(indexedDB ? { indexedDB } : {}),
-    fetch: (url, init) => { fetches.push({ url, init }); return fetchImpl ? fetchImpl(url, init) : Promise.reject(new Error('no fetch')) },
+    fetch: (url, init) => { spies.fetch++; fetches.push({ url, init }); return fetchImpl ? fetchImpl(url, init) : Promise.reject(new Error('no fetch')) },
   }
   sandbox.globalThis = sandbox
   vm.createContext(sandbox)
@@ -43,7 +56,7 @@ const makePage = ({ fetchImpl, indexedDB } = {}) => {
   const run = async body => result(command(body))
   const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
-  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted })), listeners }
+  return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), listeners }
 }
 const prep = (nonce, extra = {}) => ({ kind: 'prepare', task: 'group-history', nonce, uid: 'me', groupId: '123', cursor: null, isOld: 0, ...extra })
 const cloud = async (core, groupMsgs, { outer = 0 } = {}) => {
@@ -767,4 +780,76 @@ test('panel: chỉ nghe click trusted, không đo khi chưa biết danh sách �
   assert.equal(result.bangBen.bamChuaBietAn, 1)
   assert.equal(page.listeners[0].options.capture, true); assert.equal(page.listeners[0].options.passive, true)
   assert.ok(!JSON.stringify(result.bangBen).includes('987654321'))
+})
+
+// Bộ đo bảng bên: dữ liệu đi qua các đường vào thật của hook.
+const panelEl = (attrs = {}, parentElement = null, textContent = '', spies = null) => new Proxy({ parentElement, textContent, getAttributeNames: () => Object.keys(attrs), getAttribute: name => attrs[name], setAttribute: () => { if (spies) spies.dom++ }, click() { if (spies) spies.click++ } }, { set(target, key, value) { if (spies) spies.dom++; target[key] = value; return true } })
+const panelSetup = async (chats = [{ userId: '987654321', isGroup: false }], hidden = []) => {
+  const idb = fakeIdb({ zdb_me: convStore(chats) })
+  const p = makePage({ indexedDB: idb.idb, panelClock: true })
+  p.login('me'); p.hide(hidden); replayCmd(p, 1); await pause(40)
+  assert.ok(conversationEvents(p).length)
+  return p
+}
+const panelReport = async p => (await p.run({ kind: 'shape-report' })).bangBen
+const panelParse = (p, value) => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify(value))})`, p.sandbox)
+const panelMessage = (p, id, msgId = '11') => panelParse(p, { data: { groupMsgs: [{ ...rec(msgId, p.fake.wall), idTo: id }] } })
+const A = () => panelEl({ 'data-id': '987654321' })
+
+test('panel 01: thuộc tính tổ tiên và bảo mật tên chat', async () => {
+  const p = await panelSetup(); p.click(panelEl({}, panelEl({ 'data-id': 'conv_987654321' }), 'Lan Nguyễn TEST-491')); p.advance(1501)
+  const b = await panelReport(p); assert.deepEqual(b.thuocTinhKhop, [{ ten: 'data-id', doSau: 1, n: 1 }]); assert.doesNotMatch(JSON.stringify(b), /987654321|TEST-491/)
+})
+test('panel 02: tên thuộc tính lạ được ẩn', async () => {
+  const p = await panelSetup(); p.click(panelEl({ 'data-khach-test491': '987654321' })); p.advance(1501)
+  const b = await panelReport(p); assert.equal(b.thuocTinhLa, 1); assert.deepEqual(b.thuocTinhKhop, []); assert.doesNotMatch(JSON.stringify(b), /test491/)
+})
+test('panel 03: mã trùng giữa chat cá nhân và nhóm là mơ hồ', async () => {
+  const p = await panelSetup([{ userId: '123456789', isGroup: false }, { userId: 'g123456789', isGroup: true }]); p.click(panelEl({ 'data-id': '123456789' })); p.advance(1501)
+  const b = await panelReport(p); assert.equal(b.bamMoHo, 1); assert.equal(b.soLanBamKhopChat, 0)
+})
+test('panel 04: đổi title trong 300 ms chỉ ghi số', async () => {
+  const p = await panelSetup(); p.click(A()); p.advance(100); p.title('Lan Nguyễn TEST-491 - Zalo'); p.advance(1401)
+  const b = await panelReport(p); assert.equal(b.treTieuDe.truoc300, 1); assert.doesNotMatch(JSON.stringify(b), /TEST-491/)
+})
+test('panel 05: mẫu A bị thay trước khi A bị ẩn', async () => {
+  const p = await panelSetup([{ userId: '987654321', isGroup: false }, { userId: '222222222', isGroup: false }]); p.click(A()); p.advance(200); p.click(panelEl({ title: '222222222' })); p.advance(200); p.hide(['987654321']); p.advance(1500)
+  const b = await panelReport(p); assert.equal(b.bamBiThay, 1); assert.ok(!b.thuocTinhKhop.some(x => x.ten === 'data-id')); assert.equal(b.soLanBamKhopChat, 0)
+})
+test('panel 06: tin chat khác và chat ẩn không tính', async () => {
+  const p = await panelSetup([{ userId: 'g987654321', isGroup: true }], ['g555555555']); p.click(A()); p.advance(100); panelMessage(p, '222222222'); panelMessage(p, '555555555'); p.advance(1500)
+  const b = await panelReport(p); assert.equal(b.soLanBamKhopChat, 1); assert.deepEqual(b.treTin, { truoc300: 0, truoc1500: 0 })
+})
+test('panel 07: tin replay bỏ qua, tin mới đúng chat được tính', async () => {
+  const p = await panelSetup([{ userId: 'g987654321', isGroup: true }]); panelMessage(p, '987654321'); p.click(A()); replayCmd(p, 2); await pause(30); assert.ok(p.events.some(e => e.kind === 'messages' && e.replayed)); p.advance(1501)
+  let b = await panelReport(p); assert.deepEqual(b.treTin, { truoc300: 0, truoc1500: 0 }); p.click(A()); p.advance(100); panelMessage(p, '987654321', '12'); p.advance(1500)
+  b = await panelReport(p); assert.equal(b.treTin.truoc300 + b.treTin.truoc1500, 1)
+})
+test('panel 08: chưa biết danh sách ẩn', async () => {
+  const p = makePage({ panelClock: true }); p.login('me'); p.click(A()); p.advance(1501); const b = await panelReport(p); assert.equal(b.bamChuaBietAn, 1); assert.equal(b.soLanBamKhopChat, 0)
+})
+test('panel 09: đổi UID huỷ mẫu', async () => {
+  const p = await panelSetup(); p.click(A()); p.advance(100); p.login('other'); p.advance(1500); const b = await panelReport(p); assert.equal(b.bamBiHuy, 1); assert.equal(b.soLanBamKhopChat, 0)
+})
+test('panel 10: danh sách ẩn mới huỷ mẫu', async () => {
+  const p = await panelSetup(); p.click(A()); p.advance(100); p.hide(['987654321']); p.advance(1500); const b = await panelReport(p); assert.equal(b.bamBiHuy, 1); assert.equal(b.soLanBamKhopChat, 0)
+})
+test('panel 11: chat đã ẩn không được đo', async () => {
+  const p = await panelSetup([{ userId: '555555555', isGroup: false }], ['555555555']); p.click(panelEl({ 'data-id': '555555555' })); p.advance(1501); const b = await panelReport(p); assert.equal(b.soLanBamKhopChat, 0)
+})
+test('panel 12: click không trusted bị bỏ qua', async () => {
+  const p = await panelSetup(); p.click(A(), false); p.advance(1501); assert.equal((await panelReport(p)).soLanBam, 0)
+})
+test('panel 13: 600 lần bấm giữ trần bảng', async () => {
+  const p = await panelSetup(); for (let i = 0; i < 600; i++) { p.click(A()); p.advance(1501) } const b = await panelReport(p); assert.equal(b.soLanBamKhopChat, 600); assert.ok(b.thuocTinhKhop.length <= 30); assert.ok(b.duongDanSauBam.length <= 20)
+})
+test('panel 14: listener thụ động và không tác động trong cửa sổ đo', async () => {
+  const p = await panelSetup(); const baseline = await panelSetup(); assert.equal(p.listeners[0].options.capture, true); assert.equal(p.listeners[0].options.passive, true)
+  const el = panelEl({ 'data-id': '987654321' }, null, '', p.spies)
+  const before = { ...p.spies }; for (let i = 0; i < 600; i++) { p.click(el); p.advance(1501) } assert.deepEqual(p.spies, before)
+  const d1 = p.spies.dispatchEvent; await panelReport(p); const d2 = baseline.spies.dispatchEvent; await panelReport(baseline); assert.equal(p.spies.dispatchEvent - d1, baseline.spies.dispatchEvent - d2)
+})
+test('panel 15: JSON nhãn chỉ ghi hình dạng', async () => {
+  const p = await panelSetup(); panelParse(p, { labelData: [{ id: 1, text: 'Khách VIP TEST-491', conversations: ['987654321'] }] }); const b = await panelReport(p)
+  assert.equal(b.nhan.jsonNhan, 1); assert.equal(b.nhan.coTextChuoi, true); assert.equal(b.nhan.textCoVeMaHoa, false); assert.equal(b.nhan.coDanhSachChat, true); assert.doesNotMatch(JSON.stringify(b), /TEST-491|987654321/)
 })
