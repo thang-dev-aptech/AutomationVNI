@@ -187,7 +187,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - `restoreFromCrm` **không** gọi `acceptResponse`. Sau `callCrm`, mọi nhánh dưới, **kể cả nhánh lỗi**, chạy trong **một** lần `locked`, theo thứ tự:
       1. `now = await load()`; nếu không đủ `now.deviceToken && now.pairGen === gen && sameLink(now, state)` thì không ghi gì, trả `'stale'`. Nhờ vậy phản hồi muộn của lần ghép A không ghi gì vào trạng thái kết nối hay khôi phục của lần ghép B, kể cả khi B dùng lại đúng token và origin.
       2. `r = await applyResponseState(now, state, chats.status)`. `r.reauth`: trả `'stale'` (token đã bị xoá như cũ); sau khi ra khỏi khoá, `restoreFromCrm` chạy đúng phần dọn `clearPanelAuth`/`clearPanelChats` như `:503-506`.
-      3. `!r.ok`, hoặc `data` không phải mảng: ghi `restoreFailedAt = now`, trả `'failed'`.
+      3. `!r.ok`, hoặc `chats.status` không thuộc 200–299, hoặc `chats.data` không phải mảng: ghi `restoreFailedAt: Date.now()` (số, không phải biến `now`), trả `'failed'`. Phải kiểm mã 2xx riêng vì `applyResponseState` trả `ok: true` cho 500 (chỉ ghi `netError`), còn `callCrm` (`:483`) vẫn lấy `data` khi phong bì JSON có `success: true` bất kể mã HTTP.
       4. Các nhánh còn lại như dưới.
 
       Ra khỏi khoá thì gọi `announce()` một lần.
@@ -316,7 +316,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - (c) danh sách khôi phục có một chat ẩn: có đúng một PUT, PUT đó không chứa chat ẩn, rồi `syncedAt > 0`.
     - cả (a), (b), (c): `restoreGen === pairGen`.
   - `Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang, chờ, hay từ 1.7.0`, mỗi trường hợp là một test con:
-    - **lỗi:** `GET chats` trả 500. Sau khi `pair()` xong: `pairSettled === true` nhưng `syncedAt === 0`, `restoreFailedAt > 0`, `steps.stopped === 'crm-chua-tra-ds'`. Dời đồng hồ thêm 60 giây, CRM giả trả danh sách rỗng, chạy alarm `active`: có đúng một `GET chats` mới, rồi `restoreGen === pairGen` và `syncedAt > 0`.
+    - **lỗi:** `GET chats` trả HTTP 500 với thân `{"success":true,"data":[]}`. Sau khi `pair()` xong: `restoreGen !== pairGen`, `pairSettled === true` nhưng `syncedAt === 0`, `restoreFailedAt > 0`, `steps.stopped === 'crm-chua-tra-ds'`. Dời đồng hồ thêm 60 giây, CRM giả trả danh sách rỗng, chạy alarm `active`: có đúng một `GET chats` mới, rồi `restoreGen === pairGen` và `syncedAt > 0`.
     - **lỗi rồi dời chưa đủ 60 giây:** alarm `active` chạy mà không có `GET chats` mới.
     - **dở dang:** dựng trạng thái như worker chết giữa `pair()` (`pairSettled: false`, `restoreGen: 0`, `selectedChats: []`, không có `pairRestore`), khởi động lại service worker: `pairSettled` thành `true`, có đúng một `GET chats`, rồi `restoreGen === pairGen`.
     - **chờ danh sách ẩn:** CRM trả 2 chat khi tab chưa gửi danh sách ẩn. Lúc đó `pairRestore` có, `restoreGen !== pairGen`, `syncedAt === 0`. Tab gửi danh sách ẩn rỗng: `pairRestore === null`, `restoreGen === pairGen`, `syncedAt > 0`, không có PUT.
