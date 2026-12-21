@@ -187,7 +187,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
     // --- (b) publishNow ---
 
     [Fact]
-    public async Task PublishNow_Viewer_AllDenied_NoPostBecomesPublishing()
+    public async Task PublishNow_NoRole_AllDenied_NoPostBecomesPublishing()
     {
         var a = await SeedPostAsync(ActorUserId, PostStatus.Approved);
         var b = await SeedPostAsync(OtherUserId, PostStatus.Scheduled);
@@ -213,7 +213,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
     /// bulk path vẫn chặn người không vai trò.
     /// </summary>
     [Fact]
-    public async Task PublishNow_RevertToProve_WithoutRoleCheck_ViewerCouldPublish()
+    public async Task PublishNow_RevertToProve_WithoutRoleCheck_NoRoleCouldPublish()
     {
         var postId = await SeedPostAsync(ActorUserId, PostStatus.Approved);
         await using var scope = _host.Services.CreateAsyncScope();

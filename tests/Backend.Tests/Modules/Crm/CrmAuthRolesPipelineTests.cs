@@ -141,7 +141,7 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Viewer_CanRead_CannotWriteOrExport()
+    public async Task Reviewer_CanRead_NoRole_CannotWriteOrExport()
     {
         var customerId = await SeedCustomerAsync();
         var beforeCount = await CountCustomersAsync();

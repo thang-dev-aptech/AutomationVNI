@@ -180,7 +180,7 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_ViewerWrite_Forbidden_AnonymousUnauthorized_ViewerReadOk_StageWriteForbidden()
+    public async Task A_NoRoleWrite_Forbidden_AnonymousUnauthorized_ReviewerReadOk_StageWriteForbidden()
     {
         var customerId = await SeedCustomerAsync("Role Gate", "+84901110002");
         var createOk = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity", "Admin", new

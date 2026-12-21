@@ -713,7 +713,7 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task L_Update_Viewer_IsForbidden_AndLeavesDbUnchanged()
+    public async Task L_Update_NoRole_IsForbidden_AndLeavesDbUnchanged()
     {
         var customerId = await SeedCustomerAsync("Role PUT", null);
         var oppId = await SeedOppDirectAsync(customerId, "NoRole", CrmOpportunityStageIds.Moi,

@@ -111,13 +111,13 @@ public sealed class InboxSuggestReplyPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Suggest_Viewer_403_Unauthenticated_401()
+    public async Task Suggest_NoRole_403_Unauthenticated_401()
     {
         var page = await SeedChannelAsync("P");
         var conv = await SeedConversationAsync(page, "C", "psid");
 
-        var (viewerStatus, _) = await SuggestAsync("message", conv, "NoRole");
-        Assert.Equal(HttpStatusCode.Forbidden, viewerStatus);
+        var (noRoleStatus, _) = await SuggestAsync("message", conv, "NoRole");
+        Assert.Equal(HttpStatusCode.Forbidden, noRoleStatus);
 
         using var anon = new HttpRequestMessage(
             HttpMethod.Post, $"/api/Inbox/message/{conv}/suggest-reply");

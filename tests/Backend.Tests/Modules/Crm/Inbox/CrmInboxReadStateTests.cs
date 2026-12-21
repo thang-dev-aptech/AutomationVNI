@@ -292,7 +292,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task D_ViewerForbidden_AnonUnauthorized_ReadPreservesStatusAssign_PageReplyClears()
+    public async Task D_NoRoleForbidden_AnonUnauthorized_ReadPreservesStatusAssign_PageReplyClears()
     {
         var page = await SeedChannelAsync("Auth Page");
         var assignee = Guid.Parse("11111111-2222-3333-4444-555555555555");
@@ -412,7 +412,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task G_CommentRead_ViewerForbidden_AnonUnauthorized_AndLeavesUnreadIntact()
+    public async Task G_CommentRead_NoRoleForbidden_AnonUnauthorized_AndLeavesUnreadIntact()
     {
         var page = await SeedChannelAsync("Cmt Auth Page");
         var rootId = await SeedRootCommentAsync(

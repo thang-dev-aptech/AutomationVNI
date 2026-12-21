@@ -301,7 +301,7 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task D_InvalidIdOrKind_404_ViewerOk_AnonymousUnauthorized()
+    public async Task D_InvalidIdOrKind_404_ReviewerOk_AnonymousUnauthorized()
     {
         var channelId = await SeedChannelAsync("Page D");
         var convId = await SeedConversationAsync(channelId, "psid-d", "D");

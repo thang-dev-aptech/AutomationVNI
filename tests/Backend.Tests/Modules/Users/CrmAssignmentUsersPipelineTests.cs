@@ -191,7 +191,7 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ListUsers_Viewer_Returns403()
+    public async Task ListUsers_NoRole_Returns403()
     {
         await SeedUserAsync("a@vni.test", "Admin");
 
