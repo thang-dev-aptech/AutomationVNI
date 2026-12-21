@@ -167,9 +167,9 @@ public sealed class CrmScheduledMessageTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
         }
 
-        var viewer = await PostAsync("/api/CrmScheduledMessage", "NoRole",
+        var noRole = await PostAsync("/api/CrmScheduledMessage", "NoRole",
             new { pageConversationId = conv, text = "hi", scheduledAtUtc = okAt });
-        Assert.Equal(HttpStatusCode.Forbidden, viewer.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, noRole.StatusCode);
         var anon = await PostAsync("/api/CrmScheduledMessage", null,
             new { pageConversationId = conv, text = "hi", scheduledAtUtc = okAt });
         Assert.Equal(HttpStatusCode.Unauthorized, anon.StatusCode);

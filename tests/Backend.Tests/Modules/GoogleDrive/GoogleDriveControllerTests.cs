@@ -49,7 +49,7 @@ public class GoogleDriveControllerTests
         using (var anonymous = await client.PostAsync("/api/GoogleDrive/scan-now", null))
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
 
-        using (var forbidden = ScanNowRequest("Reviewer", "viewer-user"))
+        using (var forbidden = ScanNowRequest("Reviewer", "reviewer-user"))
         using (var response = await client.SendAsync(forbidden))
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
 
@@ -117,7 +117,7 @@ public class GoogleDriveControllerTests
 
         using (var get = new HttpRequestMessage(HttpMethod.Get, "/api/GoogleDrive/pipeline-state"))
         {
-            Authorize(get, "Reviewer", "viewer-user");
+            Authorize(get, "Reviewer", "reviewer-user");
             using var response = await client.SendAsync(get);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
@@ -154,14 +154,14 @@ public class GoogleDriveControllerTests
         using (var anonymousGet = await client.GetAsync("/api/GoogleDrive/pipeline-state"))
             Assert.Equal(HttpStatusCode.Unauthorized, anonymousGet.StatusCode);
 
-        using (var viewerGet = new HttpRequestMessage(HttpMethod.Get, "/api/GoogleDrive/pipeline-state"))
+        using (var reviewerGet = new HttpRequestMessage(HttpMethod.Get, "/api/GoogleDrive/pipeline-state"))
         {
-            Authorize(viewerGet, "Reviewer", "viewer-user");
-            using var response = await client.SendAsync(viewerGet);
+            Authorize(reviewerGet, "Reviewer", "reviewer-user");
+            using var response = await client.SendAsync(reviewerGet);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
 
-        using (var forbidden = PipelineStateRequest(false, "Reviewer", "viewer-user"))
+        using (var forbidden = PipelineStateRequest(false, "Reviewer", "reviewer-user"))
         using (var response = await client.SendAsync(forbidden))
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.True(await GetEnabledAsync(dbOptions));

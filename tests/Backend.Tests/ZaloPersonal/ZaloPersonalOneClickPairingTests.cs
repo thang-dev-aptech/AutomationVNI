@@ -105,7 +105,7 @@ public sealed class ZaloPersonalOneClickPairingTests
         await using var rig = await Rig.StartAsync();
         var admin = await rig.CreateUserAsync("Admin");
         var staff = await rig.CreateUserAsync("ContentManager", "Nhân viên A");
-        var viewer = await rig.CreateUserAsync("NoRole");
+        var noRole = await rig.CreateUserAsync("NoRole");
         using var adminClient = rig.Client(admin, "Admin");
         using var staffClient = rig.Client(staff, "ContentManager");
         var (verifier, challenge) = Pkce();
@@ -117,11 +117,11 @@ public sealed class ZaloPersonalOneClickPairingTests
 
         // Chỉ Admin cấp; chỉ ContentManager và Reviewer được cấp.
         Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.PostAsJsonAsync("/api/zalo-personal/pairers", new { userId = staff })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/api/zalo-personal/pairers", new { userId = viewer })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await adminClient.PostAsJsonAsync("/api/zalo-personal/pairers", new { userId = noRole })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await adminClient.PostAsJsonAsync("/api/zalo-personal/pairers", new { userId = Guid.NewGuid() })).StatusCode);
         var view = await Data(await adminClient.GetAsync("/api/zalo-personal/pairers"));
         Assert.Contains(view.GetProperty("candidates").EnumerateArray(), x => x.GetProperty("userId").GetGuid() == staff);
-        Assert.DoesNotContain(view.GetProperty("candidates").EnumerateArray(), x => x.GetProperty("userId").GetGuid() == viewer);
+        Assert.DoesNotContain(view.GetProperty("candidates").EnumerateArray(), x => x.GetProperty("userId").GetGuid() == noRole);
         Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsJsonAsync("/api/zalo-personal/pairers", new { userId = staff })).StatusCode);
 
         // Cùng phiên đăng nhập (không đăng nhập lại) giờ xin được token.
@@ -292,10 +292,10 @@ public sealed class ZaloPersonalOneClickPairingTests
         await using var rig = await Rig.StartAsync();
         var admin = await rig.CreateUserAsync("Admin");
         var staff = await rig.CreateUserAsync("ContentManager", "Nhân viên B");
-        var viewer = await rig.CreateUserAsync("NoRole");
+        var noRole = await rig.CreateUserAsync("NoRole");
         using var adminClient = rig.Client(admin, "Admin");
         using var staffClient = rig.Client(staff, "ContentManager");
-        using var viewerClient = rig.Client(viewer, "NoRole");
+        using var noRoleClient = rig.Client(noRole, "NoRole");
         Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsJsonAsync("/api/zalo-personal/pairers", new { userId = staff })).StatusCode);
 
         // Nhân viên ghép một tài khoản; Admin ghép thêm máy vào một tài khoản khác của nhân viên đó.
@@ -309,7 +309,7 @@ public sealed class ZaloPersonalOneClickPairingTests
         Assert.Equal(HttpStatusCode.OK, (await rig.PairAsync(await rig.PairTokenAsync(adminClient, c3), v3, "uid-staff-b2")).StatusCode);
 
         // Người không vai trò không có quyền; kênh lạ thì 404; thiếu hoặc sai tên thì 400 và không xoá gì.
-        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{ownChannel}/purge", new { confirmName = "Zalo a1" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await noRoleClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{ownChannel}/purge", new { confirmName = "Zalo a1" })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await adminClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{Guid.NewGuid()}/purge", new { confirmName = "x" })).StatusCode);
         var missing = await staffClient.PostAsJsonAsync($"/api/zalo-personal/accounts/{ownChannel}/purge", new { });
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
