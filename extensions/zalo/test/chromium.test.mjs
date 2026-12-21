@@ -3323,8 +3323,16 @@ test('Chromium 1.8.0: màn khoá hiện 3 bước, chặn ô khách, vẫn có K
     assert.doesNotThrow(() => JSON.parse(report))
     await clickText180(w, page, 'Kết nối')
     await w.waitFor(async () => await w.run(page, `!!document.querySelector('iframe[src="popup.html?view=panel"]')`), 'chưa mở màn kết nối')
+    const frameBefore = await w.run(page, `(globalThis.__frame180 = document.querySelector('iframe'), 1)`)
     await w.run(w.sw, 'announce(); 1')
+    await sleep(800)
+    // Thông báo trạng thái không đẩy người dùng khỏi màn Kết nối, và không dựng lại iframe.
+    assert.equal(frameBefore, 1)
+    assert.equal(await w.run(page, `document.querySelector('iframe') === globalThis.__frame180`), true)
+    assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'))
+    await clickText180(w, page, '← Kết nối CRM')
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Ngắt kết nối'), 'chưa trở lại màn khoá')
+    assert.ok((await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'))
     await w.run(page, 'globalThis.confirm = () => true; 1')
     await clickText180(w, page, 'Ngắt kết nối')
     await w.waitFor(async () => !(await w.state()).connected, 'chưa ngắt kết nối')
@@ -3412,4 +3420,81 @@ test('Chromium 1.8.0: đang ở màn khách A rồi bấm chat ẩn', { timeout:
     assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách A'))
     assert.ok(!w.crm.log.slice(crmStart).some(x => x.path.startsWith('panel/')))
   } finally { release?.(); await w.close() }
+})
+
+test('Chromium 1.8.0: Xuất hội thoại và File khách mở đúng trang CRM', { timeout: 180000 }, async () => {
+  const { w, id, uid, open } = await setupPanelFoundation()
+  try {
+    await setupDone(w, uid); await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'An' } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const page = await tracedPanel180(w, id)
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="customer"]:not(.off)')`), 'chưa tải chat')
+    await w.run(w.sw, `globalThis.__opened180 = []; chrome.tabs.onCreated.addListener(tab => __opened180.push(tab.id)); 1`)
+    for (const path of ['inbox', 'customers']) {
+      const before = await w.run(w.sw, '__opened180.length')
+      await w.run(page, `document.querySelector('[data-tile="${path}"]').click(); 1`)
+      await w.waitFor(async () => (await w.run(w.sw, '__opened180.length')) > before, `chưa mở ${path}`)
+      await sleep(500)
+      const ids = await w.run(w.sw, '__opened180.slice()')
+      assert.equal(ids.length, before + 1, `phải mở đúng một tab ${path}`)
+      const url = await w.run(w.sw, `chrome.tabs.get(${ids[before]}).then(t => t.pendingUrl || t.url)`)
+      assert.ok(new URL(url).pathname.endsWith(`/${path}`), `sai URL: ${url}`)
+    }
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: chưa ghép thì bảng hiện màn kết nối trong iframe', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    w.zalo.hiddenIds = []
+    await w.launch(); await loggedIn(w)
+    const id = await w.run(w.sw, 'chrome.tabs.query({url: ZALO_URLS}).then(t => t[0].id)')
+    const uid = w.zalo.uid
+    await w.setStore({ setup: { [uid]: { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 } } })
+    w.crm.channel(uid).haltReason = 'chua-ban-giao'; w.crm.channel(uid).haltSeq = 7
+    const page = await tracedPanel180(w, id)
+    await w.waitFor(async () => await w.run(page, `(() => { const d = document.querySelector('iframe[src="popup.html?view=panel"]')?.contentDocument; const b = d?.querySelector('#connect-button'); return !!b && !b.disabled && b.getClientRects().length > 0 && b.textContent.includes('Kết nối') })()`), 'iframe chưa hiện nút Kết nối')
+    await w.waitFor(async () => await w.run(page, `document.querySelector('iframe').contentDocument.querySelector('#account-name')?.textContent.includes('Tài khoản công việc')`), 'iframe chưa nhận tài khoản')
+    await w.run(page, `globalThis.__states180 = []; chrome.runtime.onMessage.addListener(m => { if (m.type === 'state-changed') __states180.push(m.state) }); 1`)
+    await w.run(page, `document.querySelector('iframe').contentDocument.querySelector('#connect-button').click(); 1`, true)
+    await w.waitFor(async () => (await w.state()).connected, 'ghép nối qua iframe không thành công', 30000)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'), 'không tự chuyển sang màn khoá')
+    await w.waitFor(async () => (await w.run(page, '__states180')).some(s => s.connected && s.setup?.status === 'running'), 'chưa nhận state-changed đã ghép')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: thông báo trạng thái không đẩy người dùng khỏi màn Ghi chú', { timeout: 180000 }, async () => {
+  const { w, id, uid, open } = await setupPanelFoundation()
+  try {
+    await setupDone(w, uid); await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', canWrite: true, customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'An' } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const page = await tracedPanel180(w, id)
+    await panelScreen(w, page, 'notes')
+    await w.waitFor(async () => await w.run(page, '!!document.querySelector("textarea")'), 'chưa hiện ô ghi chú')
+    await w.run(page, `document.querySelector('textarea').value = 'Bản nháp chưa lưu'; globalThis.__states180 = []; chrome.runtime.onMessage.addListener(m => { if (m.type === 'state-changed') __states180.push(m.state) }); 1`)
+    await w.run(w.sw, 'announce(); 1')
+    await w.waitFor(async () => (await w.run(page, '__states180')).some(s => s.connected && s.pairedUid === uid), 'chưa nhận state-changed')
+    assert.ok((await w.run(page, 'document.body.textContent')).includes('← Ghi chú'))
+    assert.equal(await w.run(page, 'document.querySelector("textarea")?.value'), 'Bản nháp chưa lưu')
+    await w.run(w.sw, 'disconnect().then(() => 1)')
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('iframe[src="popup.html?view=panel"]')`), 'chưa chuyển sang kết nối')
+    await w.waitFor(async () => (await w.run(page, '__states180')).some(s => !s.connected), 'chưa nhận state-changed đã ngắt')
+    assert.equal(await w.run(page, '!!document.querySelector("textarea")'), false)
+    assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Ghi chú'))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: khoá tự mở khi setup xong', { timeout: 180000 }, async () => {
+  const { w, id, uid } = await setupPanelFoundation()
+  try {
+    await lockPanel180(w, uid)
+    const page = await tracedPanel180(w, id)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'), 'chưa hiện màn khoá')
+    await w.run(page, `globalThis.__states180 = []; chrome.runtime.onMessage.addListener(m => { if (m.type === 'state-changed') __states180.push(m.state) }); 1`)
+    await setupDone(w, uid)
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="notes"]')`), 'setup xong chưa tự mở màn ô')
+    assert.ok((await w.run(page, '__states180')).some(s => s.setup?.status === 'done'))
+  } finally { await w.close() }
 })

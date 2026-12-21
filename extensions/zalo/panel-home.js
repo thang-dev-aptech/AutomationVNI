@@ -30,12 +30,16 @@
     if (reason) node('p', core.stopText(reason), body, 'warnbox')
     if (state.halt) button(body, 'Gỡ dừng an toàn', clearHalt)
     if (state.setup?.steps?.stopped) button(body, 'Bỏ qua, dùng luôn', () => send({ type: 'setup-skip', uid: state.pairedUid }))
-    const bar = node('div', null, body, 'bar'); button(bar, 'Kết nối', () => { mode = 'screen:connect'; iframe() }); const b = button(bar, 'Chép báo cáo', () => report(b)); button(bar, 'Ngắt kết nối', disconnect)
+    const bar = node('div', null, body, 'bar'); button(bar, 'Kết nối', () => { mode = 'screen:connect'; screen('connect') }); const b = button(bar, 'Chép báo cáo', () => report(b)); button(bar, 'Ngắt kết nối', disconnect)
   }
   function applyState(next) {
     if (!next) return
     const previous = state, dest = target(next); state = next
     if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); return }
+    // iframe kết nối tự nghe state-changed: dựng lại sẽ làm mất bước ghép đang dở.
+    if (dest === 'connect' && mode === 'connect') return
+    // Đang ở màn Kết nối CRM mở từ màn khoá/màn ô: giữ nguyên khi vẫn cùng UID đã ghép.
+    if (mode === 'screen:connect' && next.connected && previous?.pairedUid === next.pairedUid) return
     invalidate(); mode = dest; if (dest === 'connect') iframe(); else if (dest === 'lock') lock(); else { home(); refreshView() }
   }
   async function refreshState() { const token = ++stateToken, next = await send({ type: 'get-state' }); if (token === stateToken) applyState(next) }
@@ -50,7 +54,7 @@
   globalThis.ZaloPanelRefresh = refresh
   function screen(id) {
     root.replaceChildren(); const title = ({customer:'Khách đang chat', tags:'Thẻ', notes:'Ghi chú', history:'Lịch sử', replies:'Tin mẫu', chat:'Chat', old:'Tin cũ', names:'Tên nhóm', hidden:'Chat ẩn', connect:'Kết nối CRM'})[id] || id
-    button(root, `← ${title}`, () => { mode = 'home'; home() }, 'head')
+    button(root, `← ${title}`, () => { if (open()) { mode = 'home'; home() } else { mode = ''; applyState(state) } }, 'head')
     if (id === 'connect') { const f = node('iframe', null, root); f.src = 'popup.html?view=panel'; f.title = title; return }
     const body = node('div', null, root, 'body')
     if (['customer','tags','notes','history'].includes(id)) panel.renderCustomerScreen(body, id, lastView)
