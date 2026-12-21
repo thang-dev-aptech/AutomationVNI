@@ -3422,6 +3422,25 @@ test('Chromium 1.8.0: Tin mẫu trả 404 không lặp yêu cầu', { timeout: 1
   } finally { await w.close() }
 })
 
+test('Chromium 1.8.0: hai lần gỡ thẻ bằng tay cùng chat đều trả 404 thì mỗi lần đều làm mới', { timeout: 180000 }, async () => {
+  const { w, id, uid, open } = await setupPanelFoundation()
+  try {
+    await setupDone(w, uid); await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', canWrite: true, customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A', tags: [{ id: '22222222-2222-4222-8222-222222222222', name: 'Thẻ 1' }, { id: '33333333-3333-4333-8333-333333333333', name: 'Thẻ 2' }] } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const page = await tracedPanel180(w, id)
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="customer"]:not(.off)')`), 'chưa hiện màn ô')
+    await panelScreen(w, page, 'tags')
+    w.crm.panelTagStatus = 404
+    for (const name of ['Thẻ 1', 'Thẻ 2']) {
+      await w.waitFor(async () => await w.run(page, `[...document.querySelectorAll('.chip')].some(c => c.textContent.startsWith(${JSON.stringify(name)}))`), `chưa hiện ${name}`)
+      const before = w.crm.log.filter(x => x.path.startsWith('panel/chat')).length
+      await w.run(page, `[...document.querySelectorAll('.chip')].find(c => c.textContent.startsWith(${JSON.stringify(name)})).querySelector('button').click(); 1`)
+      await w.waitFor(() => w.crm.log.filter(x => x.path.startsWith('panel/chat')).length > before, `404 khi gỡ ${name} chưa làm mới bảng`)
+    }
+  } finally { await w.close() }
+})
+
 test('Chromium 1.8.0: dừng an toàn trên màn khoá có Gỡ dừng an toàn và Bỏ qua, dùng luôn', { timeout: 180000 }, async () => {
   const { w, id, uid } = await setupPanelFoundation()
   try {

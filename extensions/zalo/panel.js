@@ -6,16 +6,15 @@ let loadId = 0
 const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; parent.append(e); return e }
 const button = (parent, label, action) => { const b = node('button', label, parent); b.type = 'button'; b.addEventListener('click', action); return b }
 const section = (title) => { const s = node('section', null, root); if (title) node('h2', title, s); return s }
-const notFoundOnce = new Set()
-const send = async (type, extra = {}) => {
+const send = async (type, extra = {}, { quiet404 = false } = {}) => {
   const tabId = current.tabId, seq = current.seq, id = loadId
   if (tabId == null || seq == null) return null
   let r
   try { r = await chrome.runtime.sendMessage({ type, tabId, seq, ...extra }) } catch { return null }
   if (id !== loadId || tabId !== current.tabId || seq !== current.seq || r?.tabId !== tabId) return null
-  // 404 của cùng thao tác trên cùng chat chỉ làm mới một lần: màn tự gửi lại thao tác đó sau khi vẽ (vd Tin mẫu) sẽ lặp mãi.
-  if (r.error === 'not-found') { const key = `${seq}|${type}`; if (notFoundOnce.has(key)) return null; notFoundOnce.add(key); globalThis.ZaloPanelRefresh?.(); return null }
   if (r.error === 'stale' || r.show === 'reload' || r.seq !== seq) { globalThis.ZaloPanelRefresh?.(); return null }
+  // Lượt tự tải khi vẽ màn (Tin mẫu) không làm mới khi 404: làm mới sẽ vẽ lại màn và tự gửi lại, lặp mãi. Thao tác bấm tay vẫn làm mới mỗi lần.
+  if (r.error === 'not-found') { if (quiet404) return r; globalThis.ZaloPanelRefresh?.(); return null }
   if (r.error === 'need-crm') { globalThis.ZaloPanelRefresh?.(); return null }
   return r
 }
@@ -64,7 +63,9 @@ function renderCustomer(data, screen) {
 async function renderReplies(data) {
   const s = section('Tin mẫu'), input = node('input', null, s); input.type = 'search'; input.placeholder = 'Tìm tin mẫu'
   const list = node('div', null, s), status = node('p', '', s, 'muted')
-  const r = await send('panel-quick-replies'); if (!r?.ok) return
+  const r = await send('panel-quick-replies', {}, { quiet404: true })
+  if (r?.error === 'not-found') { status.textContent = 'Không tải được tin mẫu.'; return }
+  if (!r?.ok) return
   const draw = () => { list.replaceChildren(); const q = core.normalizeQuickReplySearch(input.value)
     for (const reply of r.data || []) { if (!core.normalizeQuickReplySearch([reply.title, reply.shortcut, reply.content].join(' ')).includes(q)) continue
       const row = node('div', null, list, 'reply'); node('p', reply.title || reply.shortcut || '', row); node('p', reply.content || '', row)
