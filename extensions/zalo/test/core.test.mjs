@@ -401,7 +401,7 @@ test('preSendReason: danh sách đóng các lý do trước phát, đúng thứ 
   t({ hidden: null }, 'chua-biet-chat-an'); t({ hiddenOwner: 'other' }, 'chua-biet-chat-an'); t({ hiddenOwner: null }, 'chua-biet-chat-an')
   t({ otherDocAge: 19999 }, 'nhieu-tab'); t({ otherDocAge: 20001 }, null)
   t({ hidden: new Set(['g123']) }, 'chat-an'); t({ hidden: new Set(['123']) }, 'chat-an')
-  t({ sinceLastActive: 29999 }, 'qua-som'); t({ sinceLastActive: 30000 }, null)
+  t({ sinceLastActive: 14999 }, 'qua-som'); t({ sinceLastActive: 15000 }, null)
   t({ hasKey: false }, 'khong-co-khoa'); t({ hasBase: false }, 'khong-co-dia-chi'); t({ hasImei: false }, 'khong-co-imei'); t({ hasVersion: false }, 'khong-ro-phien-ban'); t({ busy: true }, 'dang-chay')
   // fire
   const fire = { mode: 'fire', preparedNonce: '11111111-2222-4333-8444-555555555555', ttlMs: 10000, monoAge: 100, wallAge: 100 }

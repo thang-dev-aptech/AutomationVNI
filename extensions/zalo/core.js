@@ -989,7 +989,7 @@
     if (!c.hidden || c.hiddenOwner !== c.ownUid) return 'chua-biet-chat-an'
     if (c.otherDocAge !== null && c.otherDocAge !== undefined && c.otherDocAge <= OTHER_DOC_MS) return 'nhieu-tab'
     if (c.task === 'group-history' ? isHiddenGroup(c.hidden, ids[0]) : ids.some(id => isHiddenGroup(c.hidden, id) || c.hidden.has(id))) return 'chat-an'
-    if (!(c.sinceLastActive >= 30000)) return 'qua-som'
+    if (!(c.sinceLastActive >= PACE.MIN_GAP_MS)) return 'qua-som' // cùng khoảng cách tối thiểu với phần nền (1.8.0: 15 giây)
     if (!c.hasKey) return 'khong-co-khoa'
     if (!c.hasBase) return 'khong-co-dia-chi'
     if (c.task === 'group-history' && !c.hasImei) return 'khong-co-imei'

@@ -554,6 +554,7 @@ for (const mode of [
     try {
       const { zalo, crm } = w
       mode.set(zalo)
+      await w.setStore({ setup: { 'my-work-uid': { status: 'done', groups: ['1001', '1002'], startedAt: Date.now(), syncedAt: Date.now() } } })
       await w.startHistory()
       await w.waitFor(() => haltOf(w).haltReason, 'CRM không ghi dừng an toàn', 60000)
       assert.equal(haltOf(w).haltReason, mode.halt)
@@ -1781,6 +1782,7 @@ test('Chromium 1.6.0: danh sách hội thoại — hai tab: không nhập; một
     // Tin thật trong nhóm: khoá listOnly bị xoá, nhóm đủ điều kiện như cũ.
     await w.touchGroups(['8001'])
     await w.waitFor(async () => !((await w.store('listOnly')) || {})['my-work-uid']?.includes('group:8001') && ((await w.store('msgSeen')) || {})['my-work-uid']?.includes('group:8001'), 'chưa ghi bằng chứng tin', 15000)
+    await w.setStore({ setup: { 'my-work-uid': { status: 'done', groups: ['8001'], startedAt: Date.now(), syncedAt: Date.now() } } })
     await w.startHistory()
     await w.waitFor(async () => { await w.run(w.sw, 'runActive().then(()=>1)'); return zalo.active().length > 0 }, 'nhóm có tin thật vẫn không được gọi', 120000)
   } finally { await w.close() }
@@ -2711,6 +2713,34 @@ test('Chromium 1.8.0 nền: nhóm chưa tên đang trong 24 giờ nghỉ không 
     const chat = { threadId: '123', isGroup: true, name: '123', lastAt: Date.now() }
     await w.setStore({ selectedChats: [chat], serverChats: ['group:123'], msgSeen: { 'my-work-uid': ['group:123'] }, groupAskedAt: { 123: Date.now() - 3600000 } })
     assert.equal((await w.state()).setup.steps.names.state, 'done')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0 nền: chụp 15 nhóm khi tới eligibleAt và không chọn nhóm thứ 16', { timeout: 180000 }, async () => {
+  const ids = Array.from({ length: 16 }, (_, i) => String(8100 + i))
+  const w = await setupGroups({ ids })
+  try {
+    const uid = 'my-work-uid'
+    const chats = (await w.store('selectedChats')).map(c => ({ ...c, lastAt: ids.indexOf(c.threadId) + 1 }))
+    await w.run(w.sw, "clearTimeout(activeTimer); activeTimer=null; clearTimeout(activeSoonTimer); activeSoonTimer=null; chrome.alarms.clear('active').then(()=>1)")
+    const eligibleAt = Date.now() + 5000
+    await w.setStore({ selectedChats: chats, history: { uid, status: 'idle', reason: '', eligibleAt }, setup: { [uid]: { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 } } })
+    await w.run(w.sw, `globalThis.__snapshotWrites = []; globalThis.__snapshotSet = chrome.storage.local.set.bind(chrome.storage.local); chrome.storage.local.set = async value => { __snapshotWrites.push(structuredClone(value)); return __snapshotSet(value) }; 1`)
+    const before = w.crm.grants.length
+    assert.equal((await w.store('setup'))[uid].groups, null)
+    assert.equal((await w.state()).setup.steps.history.state, 'waiting')
+    assert.equal(w.crm.grants.length, before)
+    assert.ok(Date.now() < eligibleAt, 'kiểm tra phải diễn ra trước eligibleAt')
+    await w.run(w.sw, `chrome.alarms.create('active', { when: ${eligibleAt + 200} }).then(() => 1)`)
+    await w.waitFor(async () => (await w.store('history')).status === 'running' && (await w.store('setup'))[uid].groups?.length === 15, 'alarm không chụp 15 nhóm', 60000)
+    assert.deepEqual((await w.store('setup'))[uid].groups, ids.slice(1).reverse())
+    const writes = await w.run(w.sw, 'JSON.stringify(__snapshotWrites)')
+    const recorded = JSON.parse(writes)
+    assert.ok(recorded.some(x => x.history?.status === 'running' && x.setup?.[uid]?.groups?.length === 15), 'history và nhóm phải được lưu cùng lần')
+    await w.waitFor(async () => (await w.store('activeRun'))?.task === 'group-history' || w.crm.grants.length > before, 'không có lượt lịch sử', 60000)
+    const runs = JSON.parse(await w.run(w.sw, 'JSON.stringify(__snapshotWrites.filter(x => x.activeRun?.task === "group-history").map(x => x.activeRun.groupId))'))
+    assert.ok(runs.length > 0)
+    assert.ok(runs.every(id => id !== ids[0]), 'không được giữ chỗ nhóm thứ 16')
   } finally { await w.close() }
 })
 
