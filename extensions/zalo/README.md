@@ -74,7 +74,7 @@ Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTT
 - **Trần 100 tin mỗi nhóm, tính theo lần cài.** Ngắt kênh, ghép lại hay đổi CRM không đặt lại bộ đếm (nằm trong IndexedDB); chỉ gỡ cài đặt tiện ích rồi cài lại mới xoá.
 - **Chat cá nhân không lấy thêm**: Zalo không có API tương tự. Chat cá nhân giữ phần tin cũ đã có từ bản 1.3.0.
 - Tiện ích không còn tự gửi lệnh 510/511. Nút "Thử lấy tin cũ" đã bỏ.
-- Mọi lời gọi cần **giấy phép của CRM** (`POST active-calls`, dùng một lần, hạn 10 giây): CRM quyết định máy chính, khoảng cách (30 giây cùng máy, 120 giây khác máy), 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Tên nhóm cũng đi qua giấy phép này. Trang Zalo kiểm lại hạn phát ngay trước khi gọi.
+- Mọi lời gọi cần **giấy phép của CRM** (`POST active-calls`, dùng một lần, hạn 10 giây): CRM quyết định máy chính, khoảng cách (15 giây cùng máy tính từ lúc cấp lượt trước, 120 giây khác máy), 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Tên nhóm cũng đi qua giấy phép này. Trang Zalo kiểm lại hạn phát ngay trước khi gọi.
 - **Dừng an toàn**: lời gọi không rõ kết quả, hoặc Zalo báo lỗi, thì CRM dừng mọi lời gọi của kênh. Popup hiện lý do; chỉ bấm "Gỡ dừng an toàn" mới chạy tiếp. "Tạm dừng"/"Tiếp tục" chỉ là lệnh cục bộ, không gỡ được dừng an toàn.
 - Không hỏi nhóm ẩn. Chỉ chạy khi **đúng một** tab Zalo đang mở: hãy chỉ mở một tab Zalo trong lúc lấy lịch sử.
 - Báo kỹ thuật có `lichSu` (chỉ số đếm và lý do, không có mã nhóm, tên hay nội dung) và hai cờ `coImei`, `coDiaChiLichSu`.
@@ -104,7 +104,7 @@ Trong CRM, Admin (hoặc nhân viên là người ghép duy nhất của tài kh
 
 ## Lấy tên nhóm (từ bản 1.3.0)
 
-Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ nhớ của trang, nên tiện ích ít khi thấy tên và hiện "Nhóm chưa rõ tên". Từ bản 1.3.0, khi có nhóm chưa tên, tiện ích nhờ chính trang Zalo hỏi tên giống `getGroupInfo` của zca-js: một lần POST `getmg-v2` tới dịch vụ nhóm của Zalo (chỉ chấp nhận https và `zalo.me` hoặc `*.zalo.me`), tối đa 20 nhóm mỗi lần, dùng cookie của trang. Đây là thêm một loại lời gọi Zalo: dùng chung nhật ký với lịch sử nhóm nên cùng giới hạn (cách nhau ít nhất 30 giây, 60 mỗi giờ, 200 mỗi ngày), mỗi lúc chỉ một lần gọi; từ bản 1.4.0 cũng cần giấy phép của CRM và đi qua cùng một ô chạy với lịch sử. Mã nhóm ẩn không bao giờ được gửi. Mỗi nhóm hỏi một lần rồi nghỉ 24 giờ.
+Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ nhớ của trang, nên tiện ích ít khi thấy tên và hiện "Nhóm chưa rõ tên". Từ bản 1.3.0, khi có nhóm chưa tên, tiện ích nhờ chính trang Zalo hỏi tên giống `getGroupInfo` của zca-js: một lần POST `getmg-v2` tới dịch vụ nhóm của Zalo (chỉ chấp nhận https và `zalo.me` hoặc `*.zalo.me`), tối đa 20 nhóm mỗi lần, dùng cookie của trang. Đây là thêm một loại lời gọi Zalo: dùng chung nhật ký với lịch sử nhóm nên cùng giới hạn (cách nhau ít nhất 15 giây, 60 mỗi giờ, 200 mỗi ngày), mỗi lúc chỉ một lần gọi; từ bản 1.4.0 cũng cần giấy phép của CRM và đi qua cùng một ô chạy với lịch sử. Mã nhóm ẩn không bao giờ được gửi. Mỗi nhóm hỏi một lần rồi nghỉ 24 giờ.
 
 - Khoá phiên (`zpw_enk`) chỉ nằm trong trang; phần nền chỉ gửi mã nhóm sang trang và nhận về tên cùng kết quả `{ok, reason, count}`.
 - `zpw_ver` và `zpw_type` lấy từ địa chỉ trang tự gọi (Performance API, chỉ đọc); chưa thấy thì không đoán, chờ lượt sau (`khong-ro-phien-ban`).

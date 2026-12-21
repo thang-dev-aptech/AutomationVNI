@@ -189,7 +189,7 @@ public sealed class ZaloPersonalActiveCallLedgerTests
     }
 
     [Fact]
-    public async Task Spacing_Is30SecondsSameDeviceAnd120OtherDevice_MeasuredFromNotAfterPlusSlack()
+    public async Task Spacing_Is15SecondsFromGrantSameDevice_And120OtherDevice_FromNotAfterPlusSlack()
     {
         await using var rig = await NewRigAsync();
         var first = await rig.ReadyDeviceAsync();
@@ -197,8 +197,8 @@ public sealed class ZaloPersonalActiveCallLedgerTests
         Assert.Equal(ZaloPersonalActiveCallStatus.Ok, (await rig.GrantAsync(first, nonce: firstNonce)).Status);
         Assert.Equal(ZaloPersonalActiveCallStatus.Ok, (await rig.Store.ReportActiveCallResultAsync(first, Uid, firstNonce, "done", null, default)).Status);
 
-        // NotAfter + SLACK = t0 + 15 s; cùng thiết bị cần thêm 30 s => mốc t0 + 45 s.
-        rig.Clock.Advance(TimeSpan.FromSeconds(44));
+        // Cùng thiết bị: mốc = max(GrantedAt + 15 s, NotAfter + SLACK) = t0 + 15 s.
+        rig.Clock.Advance(TimeSpan.FromSeconds(14));
         var early = await rig.GrantAsync(first);
         Assert.Equal("qua-som", early.Reason);
         Assert.Equal(1000, early.RetryAfterMs);
