@@ -2287,6 +2287,40 @@ test('Chromium: danh sách ẩn vượt giới hạn ở một tab khoá bảng 
   } finally { await w.close() }
 })
 
+test('Chromium: danh sách ẩn vượt giới hạn rồi đóng tab nguồn vẫn khoá bảng tab còn lại tới khi tải trang mới', { timeout: 180000 }, async () => {
+  const { w, id, uid } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    const target = await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, 'chrome.tabs.query({url:ZALO_URLS}).then(x=>x.length)')) >= 2, 'thiếu tab thứ hai')
+    const id2 = await w.run(w.sw, `chrome.tabs.query({url:ZALO_URLS}).then(x=>x.find(t=>t.id!==${id}).id)`)
+    await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id2}, ${JSON.stringify(uid)})`), 'tab hai chưa có danh sách ẩn')
+    const second = await w.attach(target)
+    // Tab hai báo danh sách vượt giới hạn có panel-a ở vị trí 5.001, rồi đóng.
+    await w.run(second, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:[...Array.from({length:5000}, (_, i) => 'hidden-' + i), 'panel-a']})})); 1`)
+    await w.waitFor(async () => !!(JSON.parse(await w.allSession()).hiddenIncomplete || {})[uid], 'chưa ghi dấu danh sách chưa đủ')
+    assert.notEqual((JSON.parse(await w.allSession()).hiddenTabs || {})[id], uid) // gate tab một cũng đóng
+    await w.closeTab(target)
+    await w.waitFor(async () => (await w.run(w.sw, 'chrome.tabs.query({url:ZALO_URLS}).then(x=>x.length)')) === 1, 'tab hai chưa đóng')
+    // Tab một phát lại danh sách cũ (cùng tài liệu, không có panel-a): gate vẫn đóng.
+    await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:[]})})); 1`)
+    await sleep(1000)
+    assert.notEqual((JSON.parse(await w.allSession()).hiddenTabs || {})[id], uid)
+    const docId = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs[${id}].docId)`)
+    const before = w.crm.log.filter(x => x.path.startsWith('panel/')).length
+    await w.run(w.sw, `receivePanelOpen(${id}, ${JSON.stringify(uid)}, ${JSON.stringify({ kind: 'open-chat', docId, ownerUid: uid, chat: { threadId: 'panel-a', isGroup: false } })}).then(() => 1)`)
+    const view = await w.run(w.sw, `panelView(${id})`)
+    assert.equal(view.show, 'blocked')
+    await sleep(1000)
+    assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, before)
+    // Tải lại tab một: tài liệu mới đọc lại danh sách ẩn (đủ), dấu được xoá và gate mở lại.
+    await w.run(w.zaloTab, 'location.reload(); 1')
+    await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${JSON.stringify(uid)})`), 'gate chưa mở lại sau khi tải trang mới')
+    assert.ok(!(JSON.parse(await w.allSession()).hiddenIncomplete || {})[uid])
+  } finally { await w.close() }
+})
+
 test('Chromium: 404 panel chat hiển thị ổn định không lặp request', { timeout: 180000 }, async () => {
   const { w, id, open } = await setupPanelFoundation()
   try {

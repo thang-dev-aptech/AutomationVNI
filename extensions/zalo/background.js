@@ -879,7 +879,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       const pre = await load()
       if (uid !== ownerUid(pre) || !await isCurrentDoc(tabId, data)) return
       accepted = true
-      const { hiddenIds = {}, hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenIds', 'hiddenTabs', 'hiddenDocs'])
+      const { hiddenIds = {}, hiddenTabs = {}, hiddenDocs = {}, hiddenIncomplete = {} } = await chrome.storage.session.get(['hiddenIds', 'hiddenTabs', 'hiddenDocs', 'hiddenIncomplete'])
       // Còn tab Zalo khác có thể của tài khoản này (cùng UID, đã báo cho UID này, hoặc đang tải lại nên chưa rõ UID):
       // không biết danh sách nào mới hơn nên coi mọi chat trong cả hai là ẩn. Chỉ khi đây là tab duy nhất mới thay hẳn.
       const alsoReported = [...tabs].some(([id, owner]) => id !== tabId && (hiddenTabs[id] === uid || owner === uid || !owner))
@@ -888,10 +888,21 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       // Một lần ghi: danh sách chat ẩn mới và tab về trạng thái chờ. Phần nền dừng ở đâu sau đó thì tin của tab này
       // vẫn bị giữ, còn chỗ dọn dở được `sweepHidden` làm lại khi phần nền thức dậy.
       const { [tabId]: _closed, ...docsKept } = hiddenDocs
-      await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: { ...hiddenTabs, [tabId]: '' }, hiddenDocs: docsKept })
+      const gates = { ...hiddenTabs, [tabId]: '' }
+      // Danh sách vượt giới hạn: danh sách cũ của mọi tab khác cùng UID có thể thiếu chat vừa ẩn, nên đóng gate của tất cả
+      // và ghi dấu theo UID (storage.session, còn qua đóng tab và phần nền khởi động lại). Gate của UID chỉ mở lại khi có
+      // danh sách đủ từ chính tài liệu đã báo vượt giới hạn, hoặc từ tài liệu bắt đầu tải sau lúc đó (trang mới đọc lại danh sách ẩn).
+      const flag = hiddenIncomplete[uid]
+      const stillIncomplete = incomplete || (!!flag && data.docId !== flag.docId && !(Number(data.docOrigin) > flag.at))
+      if (incomplete) {
+        hiddenIncomplete[uid] = { docId: data.docId, at: Date.now() }
+        for (const [id, gate] of Object.entries(gates)) if (gate === uid) { gates[id] = ''; delete docsKept[id] }
+      } else if (!stillIncomplete) delete hiddenIncomplete[uid]
+      await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: gates, hiddenDocs: docsKept, hiddenIncomplete })
+      if (incomplete) for (const id of Object.keys(hiddenTabs)) if (hiddenTabs[id] === uid && Number(id) !== tabId) chrome.runtime.sendMessage({ type: 'panel-changed', tabId: Number(id), seq: tabSeq.get(Number(id)) || 0 }).catch(() => {})
       const state = await load()
       if (!(state.deviceToken && uid !== state.pairedUid)) await dropHiddenLocal(state, new Set(ids)) // danh sách của tài khoản khác thì không đụng dữ liệu
-      if (incomplete) return // danh sách vượt giới hạn: không mở gate, tab bị chặn tới khi nhận danh sách đủ
+      if (stillIncomplete) return // danh sách vượt giới hạn (ở tab này hoặc tab khác cùng UID): không mở gate cho tới khi nhận danh sách đủ mới hơn
       await setHiddenTab(tabId, uid, data.docId) // mở gate và ghi tài liệu đã báo danh sách ẩn (cho lệnh phát lại tin)
       // Công cụ đo: từ lúc trang bắt đầu tải (docOrigin) tới lúc nhận danh sách ẩn, và (1.5.3) tách theo lúc hook nạp / lúc thấy đăng nhập.
       // `nhanLuc` chụp trước khoá. Chỉ mẫu ĐẦU TIÊN được nhận cho mỗi cặp (tài liệu, UID); phát lại từ announce() không ghi thêm.
