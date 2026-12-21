@@ -2938,11 +2938,13 @@ test('Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang
       assert.equal((await w.state()).setup.steps.stopped, 'crm-chua-tra-ds')
       const before = gets(w)
       w.crm.failChats = false
+      // Tab Zalo chưa báo tài khoản thì lần thử trả 'deferred' và hẹn 60 giây sau; đồng hồ bị đóng băng nên phải chờ trước khi tua.
+      await w.waitFor(async () => await w.run(w.sw, 'load().then(hiddenKnown)'), 'tab Zalo chưa báo danh sách ẩn')
       await w.run(w.sw, `(async () => { globalThis.__realNow = Date.now.bind(Date); globalThis.__clock = await chrome.storage.local.get('restoreTryAt').then(x => x.restoreTryAt + ${advance}); Date.now = () => globalThis.__clock; return 1 })()`)
       await w.run(w.sw, 'runActive().then(() => 1)')
       if (advance === 60000) {
         // syncedAt được ghi khi phần nền tính trạng thái (publicState): hỏi trạng thái mỗi lần chờ như bảng/popup làm.
-        await w.waitFor(async () => (await w.state(), true) && await w.store('restoreGen') === await w.store('pairGen') && (await w.store('setup'))['my-work-uid'].syncedAt > 0, 'chưa thử lại và đồng bộ')
+        await w.waitFor(async () => (await w.state(), true) && await w.store('restoreGen') === await w.store('pairGen') && (await w.store('setup'))['my-work-uid'].syncedAt > 0, async () => `chưa thử lại và đồng bộ (gets=${gets(w) - before} restoreGen=${await w.store('restoreGen')} pairGen=${await w.store('pairGen')} syncedAt=${(await w.store('setup'))['my-work-uid'].syncedAt})`)
         assert.equal(gets(w), before + 1)
       } else assert.equal(gets(w), before)
     } finally { await w.close() }
@@ -3482,9 +3484,11 @@ test('Chromium 1.8.0: màn Chat cập nhật số chờ khi nhận state-changed
   try {
     await panelScreen(w, page, 'chat')
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('← Chat'), 'chưa mở màn Chat')
+    await w.run(page, `document.querySelector('button.head').focus(); 1`)
     await w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, queueCount: 7 } }).catch(() => {})).then(() => 1)`)
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('· 7 chờ'), 'màn Chat chưa cập nhật số chờ')
     assert.ok((await w.run(page, 'document.body.textContent')).includes('← Chat'))
+    assert.equal(await w.run(page, 'document.activeElement?.textContent'), '← Chat', 'vẽ lại màn phải giữ nút đang được chọn')
   } finally { await w.close() }
 })
 
@@ -3495,6 +3499,10 @@ test('Chromium 1.8.0: tìm chức năng mở nhóm đang thu gọn nếu có k�
     assert.equal(await w.run(page, `document.querySelector('[data-tile="notes"]').closest('.grid').hidden`), true)
     await w.run(page, `(s => { s.value = 'ghi chu'; s.dispatchEvent(new Event('input')) })(document.querySelector('input.search')); 1`)
     assert.equal(await w.run(page, `(t => !t.hidden && !t.closest('.grid').hidden && !t.closest('.sec').hidden)(document.querySelector('[data-tile="notes"]'))`), true)
+    await w.run(page, `(s => { s.value = ''; s.dispatchEvent(new Event('input')) })(document.querySelector('input.search')); 1`)
+    assert.equal(await w.run(page, `document.querySelector('[data-tile="notes"]').closest('.grid').hidden`), true, 'xoá chữ tìm thì nhóm đã thu gọn phải thu gọn lại')
+    await w.run(page, `[...document.querySelectorAll('.sh')].find(b => b.textContent.startsWith('KHÁCH HÀNG')).click(); 1`)
+    assert.equal(await w.run(page, `document.querySelector('[data-tile="notes"]').closest('.grid').hidden`), false, 'bấm lại tên nhóm thì mở')
   } finally { await w.close() }
 })
 

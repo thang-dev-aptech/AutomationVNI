@@ -35,7 +35,7 @@
   function applyState(next) {
     if (!next) return
     const previous = state, dest = target(next); state = next
-    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (['screen:chat', 'screen:old', 'screen:names'].includes(mode)) screen(mode.slice(7)); return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
+    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (['screen:chat', 'screen:old', 'screen:names'].includes(mode)) { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
     // iframe kết nối tự nghe state-changed: dựng lại sẽ làm mất bước ghép đang dở.
     if (dest === 'connect' && mode === 'connect') return
     // Đang ở màn Kết nối CRM mở từ màn khoá/màn ô: giữ nguyên khi vẫn cùng UID đã ghép.
@@ -96,12 +96,12 @@
       ['ĐỒNG BỘ', [['🔄','Chat','chat',`${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`], ['📜','Tin cũ','old',oldSub()], ['👥','Tên nhóm','names',namesSub()], ['🙈','Chat ẩn','hidden','Đang lọc']]],
       ['HỆ THỐNG', [['🔗','Kết nối CRM','connect',state.crmName || ''], ['📄','Chép báo cáo','report',''], ...(state.halt ? [['🛡','Gỡ dừng an toàn','halt',core.stopText(state.halt.reason)]] : []), ['⏻','Ngắt kết nối','disconnect','']]]
     ]
-    for (const [name, items] of groups) { const section = node('section', null, body, 'sec'); const heading = button(section, name + ' ▴', () => { grid.hidden = !grid.hidden }, 'sh'); const grid = node('div', null, section, 'grid'); for (const [icon,label,id,sub] of items) {
+    for (const [name, items] of groups) { const section = node('section', null, body, 'sec'); const heading = button(section, name + ' ▴', () => { section.dataset.collapsed = section.dataset.collapsed ? '' : '1'; search.oninput() }, 'sh'); const grid = node('div', null, section, 'grid'); for (const [icon,label,id,sub] of items) {
       const off = id === 'disabled' || (name === 'KHÁCH HÀNG' && blocked); const tile = button(grid, '', () => { if (off) return; if (id === 'report') return report(tile); if (id === 'disconnect') return disconnect(); if (id === 'halt') return clearHalt(); if (id === 'inbox' || id === 'customers') return crm(id); mode = `screen:${id}`; screen(id) }, `tile${off ? ' off' : ''}${id === 'old' && state.halt ? ' warning' : ''}`)
       tile.dataset.tile = id; node('span', icon, tile, 'ic'); const content = node('span', null, tile); node('span', label, content, 'lb'); node('span', off && id !== 'disabled' ? 'Không hiện cho chat này' : sub, content, 'sub')
     } }
     // Đọc ô từ DOM mỗi lần lọc: ô Gỡ dừng an toàn có thể được updateHome() thêm sau lần vẽ này.
-    search.oninput = () => { for (const tile of body.querySelectorAll('.tile')) tile.hidden = !core.matchFeature(tile.querySelector('.lb')?.textContent || '', search.value); for (const section of body.querySelectorAll('.sec')) { section.hidden = ![...section.querySelectorAll('.tile')].some(t => !t.hidden); if (search.value.trim() && !section.hidden) section.querySelector('.grid').hidden = false } } // đang tìm thì mở nhóm có kết quả
+    search.oninput = () => { for (const tile of body.querySelectorAll('.tile')) tile.hidden = !core.matchFeature(tile.querySelector('.lb')?.textContent || '', search.value); for (const section of body.querySelectorAll('.sec')) { section.hidden = ![...section.querySelectorAll('.tile')].some(t => !t.hidden); section.querySelector('.grid').hidden = !!section.dataset.collapsed && !search.value.trim() } } // thu gọn là lựa chọn của người dùng (data-collapsed); đang tìm thì tạm mở, xoá chữ thì trả về
     const bar = node('div', null, root, 'bar'); button(bar, '↗ Mở CRM', () => crm()); button(bar, '⟳ Làm mới', refresh)
   }
   chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateToken; applyState(message.state) } else if (message?.type === 'panel-changed' && message.tabId === tabId) refresh() })
