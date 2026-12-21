@@ -26,7 +26,7 @@
   - 60 lời gọi mỗi giờ, 200 lời gọi mỗi ngày theo giờ Việt Nam;
   - 120 giây giữa hai máy khác nhau;
   - chờ 120 giây sau khi ghép rồi mới lấy tin cũ (`eligibleAt`).
-- Nhịp mới (chủ dự án chọn 2026-12-21: "Theo khoảng 15-20 giây", mỗi khoảng khác khoảng trước ít nhất 1 giây): tiện ích `PACE = { MIN_GAP_MS: 15000, JITTER_MS: 5000, MIN_CHANGE_MS: 1000, HOUR_CAP: 60, DAY_CAP: 200 }`. CRM cấp lượt cùng máy sớm nhất ở `max(GrantedAt + 15 s, NotAfter + Slack)`.
+- Nhịp mới (chủ dự án chọn 2026-12-21: "Theo khoảng 15-20 giây"): tiện ích `PACE = { MIN_GAP_MS: 15000, JITTER_MS: 5000, HOUR_CAP: 60, DAY_CAP: 200 }`; phần nền dùng `livePace()` = tối thiểu 15,5 giây, độ lệch 4,5 giây, nên mọi khoảng nằm trong 15,5–20 giây. Quy tắc "mỗi khoảng khác khoảng trước ít nhất 1 giây" (`MIN_CHANGE_MS`) **chưa được chủ dự án duyệt nên chưa làm**. CRM cấp lượt cùng máy sớm nhất ở `max(GrantedAt + 15 s, NotAfter + Slack)`.
 - Ranh giới người gửi giữ như 1.7.0: lệnh `panel-*` chỉ nhận từ `panel.html`; iframe `popup.html?view=panel` chỉ được lệnh của trang tiện ích (`get-state`, `connect-*`, `disconnect`, `technical-report`, `halt-clear`, `setup-skip`…).
 - Số nhóm lấy tin cũ: `SETUP_GROUPS = 15`, chọn theo `lastAt` giảm dần, trùng `lastAt` thì xếp theo mã nhóm tăng dần.
 - Phiên bản: `manifest.json` lên `1.8.0`. `permissions` giữ đúng `['storage', 'alarms', 'sidePanel', 'clipboardWrite']`, không thêm `tabs`.

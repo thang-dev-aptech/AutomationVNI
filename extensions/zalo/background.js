@@ -1359,7 +1359,7 @@ const tick = async () => {
 // Mọi lời gọi cần giấy phép của CRM (POST active-calls) và đi qua MỘT ô activeRun trong storage.local. Mọi bước đọc rồi ghi nằm trong locked().
 // __testPaceScale chỉ dùng cho test (chỉ phần nền đọc được): nhân độ ngẫu nhiên của khoảng cách giữa hai lần gọi (mặc định 1). Khoảng cách tối thiểu luôn thật.
 const paceScale = () => Number(globalThis.__testPaceScale) > 0 ? Number(globalThis.__testPaceScale) : 1
-const scaledPace = () => ({ ...C.PACE, MIN_GAP_MS: C.PACE.MIN_GAP_MS + 500, JITTER_MS: C.PACE.JITTER_MS * paceScale() })
+const scaledPace = () => C.livePace(paceScale())
 const IDLE_HISTORY = { uid: '', status: 'idle', reason: '', eligibleAt: 0 }
 const IDLE_NAMES = { status: 'idle', reason: '', asks: 0, names: 0 }
 const MIGRATED = '1.4.0'
