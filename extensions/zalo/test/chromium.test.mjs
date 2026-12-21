@@ -1948,6 +1948,8 @@ const setupPanelFoundation = async () => {
   })()`)
   const docId = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs[${id}].docId)`)
   const panel = await w.target(`chrome-extension://${w.extId}/panel.html`)
+  // Trang bảng vừa tạo có thể chưa có chrome.runtime: chờ trước khi hỏi.
+  await w.waitFor(async () => await w.run(panel, '!!globalThis.chrome?.runtime?.sendMessage'), 'trang bảng chưa tải')
   const open = (chat, extra = {}, owner = uid) => w.run(w.sw, `receivePanelOpen(${id}, ${JSON.stringify(owner)}, ${JSON.stringify({ kind: 'open-chat', docId, ownerUid: owner, chat, ...extra })}).then(() => 1)`)
   const view = () => w.run(panel, `chrome.runtime.sendMessage({ type: 'panel-view', tabId: ${id} })`)
   const stored = () => w.run(w.sw, `chrome.storage.session.get('openChats').then(x => x.openChats?.[${id}] || null)`)
