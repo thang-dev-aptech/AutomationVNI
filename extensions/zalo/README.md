@@ -123,6 +123,8 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 
 ## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
 
+- Danh sách ẩn vượt 5.000 ID khiến tab bị chặn bảng và không gửi dữ liệu thụ động cho đến khi nhận danh sách đầy đủ trong giới hạn.
+
 - Chỉ một tab Zalo: tab thứ hai mở đúng trong khoảng từ lần kiểm tab cuối của phần nền tới lúc gọi (tối đa vài giây) có thể không bị phát hiện kịp; lời gọi đó vẫn có giấy phép và vẫn kiểm chat ẩn (chủ dự án chấp nhận 2026-12-14).
 
 - Mở hai tab Zalo Web cùng một tài khoản, một tab đang tải lại đúng lúc tiện ích quét tab, còn tab kia báo danh sách chat ẩn cũ hơn: chat vừa ẩn có thể bị coi là không ẩn ở tab kia. Nên chỉ mở một tab Zalo Web cho mỗi tài khoản.
@@ -130,3 +132,11 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 - Lỗi ghi bộ nhớ của Chrome (hết hạn mức) hoặc phần nền bị dừng giữa chừng có thể để dữ liệu chat ẩn nằm tạm trên máy tới lần dọn kế tiếp (mỗi phút); không gửi lên CRM.
 - Heartbeat vẫn gửi khi CRM báo sai tài khoản, để thiết bị tự nối lại; heartbeat chỉ mang mã tài khoản Zalo.
 
+
+Bản đo bảng bên ghi nhận thụ động tín hiệu mở chat và cấu trúc nhãn.
+Bản đo không gửi mã chat, tên, nội dung hay dữ liệu chat ẩn.
+Mở popup tiện ích và chọn sao chép báo cáo kỹ thuật để lấy kết quả.
+
+## Bảng bên
+
+Mở bằng nút “Mở bảng bên” trong popup hoặc biểu tượng side panel của Chrome. Mở CRM và đăng nhập để xem thông tin khách. Bảng chỉ nhận chat mở bằng cú bấm; chat ẩn không bao giờ hiện khách.

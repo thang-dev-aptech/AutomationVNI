@@ -72,6 +72,27 @@ const nameText = names => {
 const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
 const send = message => chrome.runtime.sendMessage(message)
 const notice = text => { $('notice').textContent = text }
+let panelTabId = null
+let panelTabQuery = 0
+const updatePanelButton = async () => {
+  const query = ++panelTabQuery
+  panelTabId = null
+  $('open-panel-button').hidden = true
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
+  if (query !== panelTabQuery) return
+  // Cùng mẫu địa chỉ Zalo với content_scripts của manifest (bản thật: https://chat.zalo.me/*).
+  const patterns = chrome.runtime.getManifest().content_scripts?.[0]?.matches || ['https://chat.zalo.me/*']
+  const isZalo = typeof tab?.url === 'string' && patterns.some(pattern => tab.url.startsWith(pattern.replace(/\*$/, '')))
+  if (!isZalo || !Number.isInteger(tab.id)) return
+  panelTabId = tab.id
+  $('open-panel-button').hidden = false
+}
+$('open-panel-button').addEventListener('click', () => {
+  if (panelTabId !== null) chrome.sidePanel.open({ tabId: panelTabId }).catch(() => notice('Không mở được bảng bên.'))
+})
+chrome.tabs.onActivated.addListener(updatePanelButton)
+chrome.tabs.onUpdated.addListener(updatePanelButton)
+updatePanelButton()
 const setText = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value }
 const keyOf = chat => `${chat.isGroup ? 'group' : 'direct'}:${chat.threadId}`
 let state = null

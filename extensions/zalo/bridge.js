@@ -29,7 +29,7 @@
     chain = chain.then(() => deliver(stamped, sendUid))
   }
   forward({ kind: 'page-start' }) // trước mọi dữ liệu của trang này
-  const OWNED = ['messages', 'groups', 'hidden', 'profile', 'conversations']
+  const OWNED = ['open-chat', 'messages', 'groups', 'hidden', 'profile', 'conversations']
   const clean = data => {
     const phase = data.phase === 'sau-phat' ? 'sau-phat' : 'truoc-phat'
     const shaped = typeof data.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(data.reason) ? data.reason : null
@@ -48,6 +48,7 @@
     // Dòng bị cắt vì quá 150 được cộng vào `khac`.
     let khac = Number.isSafeInteger(data.khac) && data.khac >= 0 ? data.khac : null
     if (Array.isArray(data.hinhGoi)) { out.hinhGoi = data.hinhGoi.slice(0, 150); if (data.hinhGoi.length > 150) khac = (khac || 0) + data.hinhGoi.length - 150 }
+    if (data.bangBen && typeof data.bangBen === 'object' && !Array.isArray(data.bangBen)) out.bangBen = data.bangBen
     if (Array.isArray(data.khoTrang)) out.khoTrang = data.khoTrang.slice(0, 20)
     if (Array.isArray(data.banGhiKho)) out.banGhiKho = data.banGhiKho.slice(0, 100) // phần nền dựng lại đúng { kho, dang, n } bằng core.cleanRecordRows
     if (khac !== null) out.khac = khac

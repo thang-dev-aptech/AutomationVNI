@@ -17,14 +17,15 @@ export const secretMarkers = () => [KEY_TEXT, SECRETS.imei]
 
 const seal = (key, object) => { const c = createCipheriv('aes-256-cbc', key, Buffer.alloc(16)); return Buffer.concat([c.update(typeof object === 'string' ? object : JSON.stringify(object), 'utf8'), c.final()]).toString('base64') }
 const open = (key, text) => { const d = createDecipheriv('aes-256-cbc', key, Buffer.alloc(16)); return Buffer.concat([d.update(text, 'base64'), d.final()]).toString('utf8') }
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' }
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type,x-zalo-panel-token', 'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS' }
 
 /** CRM giả. Mô hình đủ để kiểm hành vi của tiện ích; các ràng buộc sâu (giờ, ngày, khoá hàng, migration) do test backend phủ. */
 const createCrm = () => {
   const crm = {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
     down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
-    server: null, port: 0, pairTokens: createPairTokens(), extId: '',
+    server: null, port: 0, pairTokens: createPairTokens(), panelGrants: createPairTokens(), panelTokens: new Set(), extId: '',
+    panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [],
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
@@ -44,6 +45,7 @@ const createCrm = () => {
       const token = (req.headers.authorization || '').replace('Bearer ', '')
       crm.log.push({ method: req.method, path, body, at: Date.now() })
       if (path === 'pair-tokens' && req.method === 'POST') return send(res, 200, { pairToken: crm.pairTokens.issue(body?.challenge), expiresAt: new Date(Date.now() + 60000).toISOString() })
+      if (path === 'panel-grants' && req.method === 'POST') return send(res, 200, { grant: crm.panelGrants.issue(body?.challenge) })
       if (path === 'pair' && req.method === 'POST') {
         if (!crm.pairTokens.claim(body?.pairToken, body?.verifier)) return send(res, 401, null, 'PAIRING_INVALID')
         const t = `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
@@ -55,6 +57,31 @@ const createCrm = () => {
       const dev = info && channelOf(info.uid).devices.get(token)
       if (!info || dev.revoked) return send(res, 401, null, 'UNAUTHORIZED')
       const ch = channelOf(info.uid)
+      if (path === 'panel/token' && req.method === 'POST') {
+        if (crm.panelHold) await crm.panelHold
+        if (!crm.panelGrants.claim(body?.grant, body?.verifier)) return send(res, 401, null, 'PANEL_GRANT_INVALID')
+        const panelToken = randomBytes(32).toString('base64url')
+        crm.panelTokens.add(panelToken)
+        return send(res, 200, { panelToken, expiresAt: new Date(Date.now() + 8 * 3600000).toISOString() })
+      }
+      if (path.startsWith('panel/')) {
+        // Chụp dữ liệu trước khi giữ phản hồi để mô phỏng phản hồi cũ.
+        const replies = crm.panelReplies
+        const hold = crm.panelHoldFor?.(path, req.method) || crm.panelHold
+        if (hold) await hold
+        if (!crm.panelTokens.has(req.headers['x-zalo-panel-token'])) return send(res, 401, null, 'PANEL_UNAUTHORIZED')
+        if (crm.panelStatus !== 200) return send(res, crm.panelStatus, null, 'PANEL_ERROR')
+        const url = new URL(req.url, 'http://localhost')
+        if (url.pathname.endsWith('/panel/chat') && req.method === 'GET') {
+          const group = url.searchParams.get('isGroup') === 'true'
+          return send(res, 200, group ? { kind: 'group', staffName: 'Nhân viên', channelName: 'Kênh' } : crm.panelChats.get(url.searchParams.get('threadId')) || { kind: 'notFound', staffName: 'Nhân viên', channelName: 'Kênh' })
+        }
+        if (path === 'panel/tags' && req.method === 'GET') return send(res, 200, crm.panelTags)
+        if (path === 'panel/quick-replies' && req.method === 'GET') return send(res, 200, replies)
+        if (/^panel\/customers\/[^/]+\/notes$/.test(path) && req.method === 'POST') return send(res, 200, { body: body?.body })
+        if (/^panel\/customers\/[^/]+\/tags\/[^/]+$/.test(path) && ['POST', 'DELETE'].includes(req.method)) return send(res, 200, {})
+        return send(res, 404, null, 'NOT_FOUND')
+      }
       if (path === 'heartbeat') return send(res, 200, { active: true })
       if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
       if (path === 'profile' && req.method === 'PUT') {
@@ -264,6 +291,11 @@ export const crmPage = extId => `<!doctype html><meta charset="utf-8"><title>CRM
         const json = await response.json()
         port.postMessage(json.success ? { type: 'pair-token', requestId: message.requestId, pairToken: json.data.pairToken } : { type: 'pair-error', requestId: message.requestId, reason: 'crm-error' })
       }
+      if (message.type === 'panel-request') {
+        const response = await fetch('/api/zalo-personal/panel-grants', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challenge: message.challenge }) })
+        const json = await response.json()
+        port.postMessage(json.success ? { type: 'panel-grant', requestId: message.requestId, grant: json.data.grant } : { type: 'panel-error', requestId: message.requestId, reason: 'crm-error' })
+      }
     })
     port.onDisconnect.addListener(() => setTimeout(connect, 500))
   }
@@ -303,7 +335,7 @@ export const createWorld = async (options = {}) => {
   const w = { crm, zalo, root, extension, profile, binary, options }
   w.extId = extId
   w.launch = async () => {
-    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', ...(options.initialUrl ? ['--host-resolver-rules=MAP example.com ~NOTFOUND'] : []), options.initialUrl || 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
     const debugUrl = await new Promise((resolve, reject) => {
       let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 20000)
       w.browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
