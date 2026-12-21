@@ -3451,6 +3451,9 @@ test('Chromium 1.8.0: đang ở màn khách A rồi bấm chat ẩn', { timeout:
     // Chờ chính lần tải A bị giữ trả về trang bảng, rồi mới kiểm DOM.
     await w.waitFor(async () => (await w.run(page, '__panelResults')).filter(r => r.type === 'panel-view').length > viewsBefore, 'lần tải A chưa trả về bảng')
     await sleep(500)
+    // Phần nền tự coi phản hồi A là cũ (seq đã đổi): không có dữ liệu khách A nào tới trang.
+    const late = (await w.run(page, '__panelResults')).filter(r => r.type === 'panel-view').slice(viewsBefore)
+    assert.ok(late.length > 0 && late.every(r => !r.value?.data?.customer), JSON.stringify(late))
     assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách A'))
     assert.ok(!w.crm.log.slice(crmStart).some(x => x.path.startsWith('panel/')))
   } finally { release?.(); await w.close() }
