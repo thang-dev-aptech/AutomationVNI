@@ -117,8 +117,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
 - Modify: `extensions/zalo/core.js:676-690` (`PACE`, `nextCallAt`), `:1060` (`pickHistoryGroup`), và `api` ở `:1437`.
 - Modify: `extensions/zalo/background.js`:
   - `historyPublic` `:424`, `publicState` `:433`;
-  - `pushSelectionOnce` `:535-575` (lưu `selectionPushedAt`);
-  - đặt lại khi ghép `:1111` (`selectionPushedAt: 0`);
+  - `autoStart` `:1738-1742` (chụp nhóm cùng lần chuyển lịch sử sang `running`);
   - `disconnect` `:1200-1222` (thêm `setup` vào `keep`);
   - `nameCandidates` `:1337`, `pickGroup` `:1350`, chỗ chọn lượt `:1595-1606`, chỗ chuyển lịch sử sang `running` `:1742`;
   - `historyReport` `:1827`, `technicalReport` `:1852`;
@@ -160,15 +159,18 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - `chrome.storage.local.setup = { [uid]: { status: 'running'|'done'|'skipped', groups: string[]|null, startedAt: number, syncedAt: number } }`.
     - Giữ khi ngắt kết nối.
     - Tối đa 20 UID. Vượt thì bỏ bản ghi có `startedAt` cũ nhất, nhưng không bỏ UID đang ghép.
-  - `chrome.storage.local.selectionPushedAt: number`:
-    - đặt `Date.now()` khi `pushSelectionOnce` lưu `selectionPending: false`;
-    - đặt `0` khi ghép mới (`:1111`);
-    - `undefined` nghĩa là máy lên từ 1.7.0, coi như đã đẩy.
   - `refreshSetup(state, hidden) -> Promise<publicSetup|null>`, chạy trong `locked`. Đây là chỗ duy nhất đổi `setup[uid]`:
     1. Chưa ghép (`!deviceToken` hoặc thiếu `pairedUid`): trả `null`.
     2. Chưa có `setup[uid]`: tạo `{ status: 'running', groups: null, startedAt: now, syncedAt: 0 }`.
-    3. Chụp nhóm khi `groups === null` và đã đủ điều kiện: `history.status` là `running`, `paused` hoặc `done`, hoặc `Date.now() >= history.eligibleAt`. Gán `groups = pickSetupGroups(sendableGroupChats(state), hidden)`. Cách này cũng áp cho máy 1.7.0 đã `done`/`het-nhom`.
-    4. `syncedAt === 0`, `selectionPushedAt !== 0`, `!selectionPending` và hàng đợi đếm được 0: đặt `syncedAt = now`.
+    3. Chụp nhóm khi `groups === null` và `history.status` là `running`, `paused` hoặc `done`. Gán `groups = pickSetupGroups(sendableGroupChats(state), hidden)`, có thể là mảng rỗng. Đây là đường cho máy lên từ 1.7.0. Máy mới được chụp ở `autoStart` (xem Step 4). **Không** chụp chỉ vì đã qua `eligibleAt`: lúc đó có thể vẫn đang chờ bàn giao, nên danh sách có thể còn rỗng.
+    4. `syncedAt === 0` và đủ cả 5 điều kiện sau thì đặt `syncedAt = now`:
+       - có `deviceToken`;
+       - `pairSettled === true`, tức việc khôi phục danh sách từ CRM đã quyết định xong (`:1137`, `:2206`);
+       - đã biết danh sách ẩn;
+       - `!selectionPending`;
+       - hàng đợi đếm được 0.
+
+       Không đòi phải có một lần PUT. Tài khoản chưa có chat, hoặc khôi phục danh sách cũ không đổi, thì không có gì để gửi. Khôi phục có chat ẩn thì `applySelection` đặt `selectionPending: true`, nên phải PUT xong bản đã lọc.
     5. Tính `historyPicked = C.pickHistoryGroup({ ..., only })` và `namesLeft = nameCandidates(state, hidden, Infinity).length`. Dùng `groupAskedAt` thật, không xoá như báo cáo.
     6. `setupSteps(...).done` và `status === 'running'`: đặt `status = 'done'`.
     7. Trả `{ uid, status, steps, etaMs }`.
@@ -190,6 +192,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
 - [ ] **Step 1: Viết test core FAIL**
 
   ```js
+  // Quy tắc MIN_CHANGE_MS (khác lần trước ≥ 1 giây) chờ chủ dự án duyệt. Chưa duyệt thì bỏ MIN_CHANGE_MS khỏi PACE và bỏ hai assert cuối; hai assert đầu đứng độc lập.
   test('1.8.0: PACE và khoảng 15–20 giây khác lần trước ít nhất 1 giây', () => {
     assert.deepEqual(core.PACE, { MIN_GAP_MS: 15000, JITTER_MS: 5000, MIN_CHANGE_MS: 1000, HOUR_CAP: 60, DAY_CAP: 200 })
     const T = 1_800_000_000_000
@@ -231,7 +234,8 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
 
 - [ ] **Step 4: Nối vào phần nền theo Interfaces (background)**
 
-  - Ở chỗ chọn lượt (`:1595-1606`): nếu `setup[pairedUid]` tồn tại và `groups === null`, trả `null`, không chọn nhóm nào. `refreshSetup` sẽ chụp nhóm trước.
+  - `autoStart` (`:1738-1742`, trong `locked`): ở **cùng một lần `save`** chuyển `history.status` sang `'running'`, nếu `setup[pairedUid]` thiếu hoặc `groups === null` thì ghi luôn `groups = pickSetupGroups(sendableGroupChats(state), hidden)`. `autoStart` chạy từ alarm qua `activeStep`, nên vẫn chụp đúng lúc qua `eligibleAt`, dù không có bảng mở hay hàng đợi xả. Nó cũng chỉ chạy khi bàn giao đã xong.
+  - Ở chỗ chọn lượt (`:1595-1606`), trước `pickGroup`: nếu `groups === null` mà `history.status` khác `'idle'`, gọi phần chụp của `refreshSetup` (bước 3) ngay trong khoá này rồi chọn tiếp. Không trả `null` mãi.
   - Điều kiện `finished > 0` ở `:1602` thay bằng: `picked.needed === 0 && !state.selectionPending && (picked.finished > 0 || onlyFor(state) !== null)`.
   - `activeRun` đang chạy không bị đụng tới. Lượt đó kết thúc và báo cáo như cũ; lần chọn kế tiếp mới áp `only`.
   - Gọi `refreshSetup` ở ba chỗ: trong `publicState`, sau mỗi lần hàng đợi rút xong (chỗ `announce()` sau khi gửi), và khi phần nền khởi động.
@@ -242,16 +246,22 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - `Chromium 1.8.0 nền: chụp 15 nhóm khi tới eligibleAt và không chọn nhóm thứ 16`:
     - 16 nhóm có tin thật;
     - trước `eligibleAt`: `groups === null`, `steps.history.state === 'waiting'`, và không có lượt nào được giữ chỗ;
-    - sau `eligibleAt`: `setup.groups` có độ dài 15;
+    - qua `eligibleAt` chỉ nhờ alarm `active`, không mở bảng và không xả hàng đợi: `history.status === 'running'` và `setup.groups` có độ dài 15, cùng được ghi ở một lần lưu;
     - kiểm qua mọi lần giữ chỗ (`reservation`): không lần nào chọn nhóm có `lastAt` nhỏ nhất.
   - `Chromium 1.8.0 nền: lên từ 1.7.0, lịch sử đang chạy nhóm ngoài 15`:
-    - dựng trạng thái 1.7.0 (không có `setup` hay `selectionPushedAt`, `history.status === 'running'`), với `activeRun` cho nhóm thứ 16;
+    - dựng trạng thái 1.7.0 (không có `setup`, `history.status === 'running'`), với `activeRun` cho nhóm thứ 16;
     - lượt đó vẫn kết thúc và báo kết quả bình thường;
     - **lần giữ chỗ kế tiếp** không phải nhóm 16.
   - `Chromium 1.8.0 nền: lên từ 1.7.0 đã het-nhom thì mở khoá`, với 3 trường hợp:
     - `history.status === 'done'` và 15 nhóm đã xong: `setup.status` thành `'done'` sau `refreshSetup`;
     - không có nhóm nào: `groups` là `[]`, bước tin cũ `'done'`;
     - mọi nhóm trong tập đã thành nhóm ẩn: bước tin cũ `'done'`.
+  - `Chromium 1.8.0 nền: qua eligibleAt khi bàn giao chưa xong thì chưa chụp`: `groups` vẫn `null`; bàn giao xong thì được chụp.
+  - `Chromium 1.8.0 nền: tài khoản rỗng và ghép lại danh sách không đổi vẫn mở bước đồng bộ`:
+    - (a) CRM trả danh sách rỗng, không có tin mới;
+    - (b) CRM trả danh sách cũ, không có chat ẩn, không có tin mới;
+    - cả hai trường hợp: `syncedAt > 0` mà không có PUT nào, và `serverChats` bằng danh sách đã lọc;
+    - (c) danh sách khôi phục có một chat ẩn: có đúng một PUT, PUT đó không chứa chat ẩn, rồi `syncedAt > 0`.
   - `Chromium 1.8.0 nền: đẩy chat khi hàng đợi còn tin, khởi động lại, rút hết thì synced`:
     - đẩy danh sách chat thành công khi `queue` còn 3 tin;
     - khởi động lại service worker;
@@ -303,7 +313,8 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - sau đó `openChats[id]` không còn, và `panel-view` của tab không trả `customer`;
     - `await chrome.sidePanel.getOptions({ tabId: id })` có `enabled === false`;
     - thứ tự: việc xoá chat được xếp hàng trước mọi lần đọc storage bất đồng bộ trong listener. Kiểm bằng cách ghi lại thứ tự gọi;
-    - một sự kiện `open-chat` của trang cũ đến trễ (gửi sau khi điều hướng) không làm `openChats[id]` có lại khách.
+    - một sự kiện `open-chat` mang **đúng `docId` cũ** gửi tới sau khi điều hướng: chờ handler của nó chạy xong (theo chuỗi `panelEvent`), rồi kiểm `openChats[id]` vẫn trống và `panel-view` không trả `customer`;
+    - sau đó một tài liệu Zalo mới (`docOrigin` lớn hơn) vẫn mở được chat khách như thường.
   - Test mới `Chromium 1.8.0: đăng ký listener bấm icon`: `chrome.action.onClicked.hasListeners() === true`.
 
 - [ ] **Step 2: Chạy, phải FAIL**
@@ -316,6 +327,11 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - không có thì `chrome.tabs.create({ url: 'https://chat.zalo.me/' })`.
   - `tabs.onUpdated`, khi `change.status === 'loading'`:
     - gọi ngay `panelEvent(id, () => setOpenChat(id, null))`, trước mọi `await`. `setOpenChat` với chat không có sẵn coi như không làm gì.
+    - Ngay sau đó, vẫn trước mọi `await`, gọi `locked(() => invalidateDoc(id))`. `invalidateDoc(tabId)` là hàm mới, đặt cạnh `noteDoc` (`:684`):
+      - giữ `tabDocs[tabId].docOrigin`, đặt `docId = ''`;
+      - đặt `hiddenTabs[tabId] = ''` và xoá `hiddenDocs[tabId]`, giống `noteDoc`.
+
+      Từ đó `isCurrentDoc` từ chối mọi sự kiện mang `docId` cũ. Tài liệu mới có `docOrigin` lớn hơn vẫn được `nextTabDoc` (`core.js:1174`) nhận. Hạn chế đã biết: khi Zalo quay lại từ bfcache với đúng tài liệu cũ, bảng bị chặn tới khi tải lại trang. Đây là hướng an toàn.
     - Nếu không có `change.url`, vì Chrome không cho biết URL của trang ngoài quyền host, thì xác định lại bằng `chrome.tabs.get(id)`. `tab.url` không có hoặc không phải Zalo thì `setOptions({ tabId: id, enabled: false })`.
     - Chỉ bật bảng cho tab được xác định rõ là Zalo.
 
@@ -346,6 +362,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - `panel-open-crm` nhận thêm `page: 'inbox' | 'customers'`. Có `page` thì mở `${crmOrigin}/inbox` hoặc `${crmOrigin}/customers` và bỏ qua `customerId`. Giá trị khác thì trả `stale`.
   - **Một bộ điều khiển duy nhất ở `panel-home.js` sở hữu `#panel` và mọi lần làm mới.**
     - Bỏ khỏi `panel.js` ba listener: `chrome.runtime.onMessage` (`panel-changed`), `chrome.tabs.onActivated` và `visibilitychange` (`panel.js:70-73`), cùng lệnh tự chạy `load()` ở cuối tệp.
+    - Bộ điều khiển nghe thêm `state-changed` (`background.js:457`, gửi kèm `state`). Mỗi lần nhận, nó chọn lại trạng thái `connect`, `lock` hoặc `home` từ `state` đi kèm. Kết quả của lần `get-state` nào bắt đầu trước thông báo đó thì bỏ (đếm bằng `stateToken`).
     - Bộ điều khiển đăng ký lại ba listener đó, giữ `current.tabId` và `?tab=N` như cũ.
     - Bộ điều khiển có 4 trạng thái:
       - `connect`: chưa ghép, hiện iframe `popup.html?view=panel`;
@@ -400,7 +417,10 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - `Chromium 1.8.0: đang ở màn khách A rồi bấm chat ẩn` (Review Focus 5):
     - CRM giả giữ treo phản hồi `panel/chat` của khách A;
     - bấm chat ẩn, rồi mới thả phản hồi của A;
-    - kết quả: màn riêng hiện `Không hiện cho chat này`, DOM không còn tên khách A, và không có `panel-*` nào gửi đi sau lần bấm (kiểm cả `sendMessage` lẫn yêu cầu CRM).
+    - tên khách A biến khỏi DOM ngay khi nhận `panel-changed`, trước khi thả phản hồi;
+    - màn riêng hiện `Không hiện cho chat này`;
+    - sau lần bấm, chỉ được có lần đọc `panel-view` cục bộ (trả `blocked`). Không có `panel-tags`, `panel-quick-replies`, `panel-note`, `panel-tag` hay `panel-open-crm`, và không có yêu cầu CRM nào cho chat ẩn;
+    - thả phản hồi của A xong, DOM vẫn không có tên A (không vẽ lại).
   - Sửa hai test cũ `Chromium 1.7.0: trang khách, chép tin mẫu, ghi chú, gỡ thẻ…` (`chromium.test.mjs:2214`) và `Chromium 1.7.0: phản hồi ghi chú và tin mẫu cũ không thay khách mới` (`:2425`):
     - đặt `setup` là `done` trước;
     - đi qua màn ô rồi vào màn riêng tương ứng;
@@ -409,7 +429,8 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - `Chromium 1.8.0: chưa ghép thì bảng hiện màn kết nối trong iframe`:
     - có iframe `popup.html?view=panel`, và trong iframe thấy nút `Kết nối`;
     - bấm `Kết nối` trong iframe thì chạy hết luồng ghép với CRM giả, như test ghép hiện có;
-    - sau khi ghép, bảng tự chuyển sang `lock`.
+    - sau khi ghép, bảng tự chuyển sang `lock`, chỉ nhờ `state-changed`: không đổi tab, không `visibilitychange`, không bấm chat.
+  - `Chromium 1.8.0: khoá tự mở khi setup xong`: phần nền đổi `setup.status` từ `running` sang `done` rồi `announce()`. Bảng chuyển sang màn ô mà không cần đổi tab, `visibilitychange` hay bấm chat.
 
 - [ ] **Step 3: Viết giao diện**
   - **Bố cục, chữ và màu** theo bản mẫu `mau-bang-ben-1.8.0.html` (màn 1–5) và bảng ô ở spec §3.4.
