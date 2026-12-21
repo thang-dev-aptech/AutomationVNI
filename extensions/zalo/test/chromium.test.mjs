@@ -2865,3 +2865,78 @@ test('Chromium 1.8.0 nền: ngắt rồi ghép lại cùng UID không khoá; UID
     assert.deepEqual((await w.store('setup'))[uid], entry)
   } finally { await w.close() }
 })
+
+test('Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang, chờ, hay từ 1.7.0', { timeout: 300000 }, async t => {
+  const gets = w => w.crm.log.filter(x => x.path === 'chats' && x.method === 'GET').length
+  const chats = [{ threadId: 'peer-1', isGroup: false, name: 'Một' }, { threadId: 'peer-2', isGroup: false, name: 'Hai' }]
+  for (const [name, advance] of [['lỗi', 60000], ['lỗi rồi dời chưa đủ 60 giây', 59000]]) await t.test(name, async () => {
+    const w = await createWorld()
+    try {
+      w.crm.failChats = true
+      await w.launch(); await w.pair()
+      await w.waitFor(async () => await w.store('pairSettled') === true && await w.store('restoreFailedAt') > 0, 'chưa ghi lỗi khôi phục')
+      assert.notEqual(await w.store('restoreGen'), await w.store('pairGen'))
+      assert.equal((await w.store('setup'))['my-work-uid'].syncedAt, 0)
+      assert.equal((await w.state()).setup.steps.stopped, 'crm-chua-tra-ds')
+      const before = gets(w)
+      w.crm.failChats = false
+      await w.run(w.sw, `(async () => { globalThis.__realNow = Date.now.bind(Date); globalThis.__clock = await chrome.storage.local.get('restoreTryAt').then(x => x.restoreTryAt + ${advance}); Date.now = () => globalThis.__clock; return 1 })()`)
+      await w.run(w.sw, 'runActive().then(() => 1)')
+      if (advance === 60000) {
+        await w.waitFor(async () => await w.store('restoreGen') === await w.store('pairGen') && (await w.store('setup'))['my-work-uid'].syncedAt > 0, 'chưa thử lại và đồng bộ')
+        assert.equal(gets(w), before + 1)
+      } else assert.equal(gets(w), before)
+    } finally { await w.close() }
+  })
+  await t.test('dở dang', async () => {
+    const w = await createWorld()
+    try {
+      await w.launch(); await w.pair()
+      await w.waitFor(async () => await w.store('pairSettled') === true, 'pair chưa xong')
+      await w.setStore({ pairSettled: false, restoreGen: 0, restoreTryAt: 0, selectedChats: [], pairRestore: null })
+      const before = gets(w)
+      await w.restartWorker()
+      await w.waitFor(async () => await w.store('pairSettled') === true && await w.store('restoreGen') === await w.store('pairGen'), 'chưa phục hồi sau khởi động')
+      assert.equal(gets(w), before + 1)
+    } finally { await w.close() }
+  })
+  await t.test('chờ danh sách ẩn', async () => {
+    const w = await createWorld(); let release
+    try {
+      w.zalo.holdHidden = new Promise(resolve => { release = resolve })
+      w.crm.channel('my-work-uid').chats = chats
+      await w.launch(); await w.pair()
+      await w.waitFor(async () => !!await w.store('pairRestore') && await w.store('pairSettled') === true, 'chưa chờ danh sách ẩn')
+      assert.notEqual(await w.store('restoreGen'), await w.store('pairGen'))
+      assert.equal((await w.store('setup'))['my-work-uid'].syncedAt, 0)
+      await w.run(w.zaloTab, 'window.pushHidden([]); 1')
+      await w.waitFor(async () => await w.store('pairRestore') === null && await w.store('restoreGen') === await w.store('pairGen') && (await w.store('setup'))['my-work-uid'].syncedAt > 0, 'chưa áp danh sách')
+      assert.equal(w.crm.log.filter(x => x.path === 'chats' && x.method === 'PUT').length, 0)
+    } finally { release?.(); await w.close() }
+  })
+  await t.test('chờ danh sách ẩn, ghi một lần', async () => {
+    const w = await createWorld(); let release
+    try {
+      w.zalo.holdHidden = new Promise(resolve => { release = resolve })
+      w.crm.channel('my-work-uid').chats = chats
+      await w.launch()
+      await w.run(w.sw, `globalThis.__restoreWrites = []; globalThis.__restoreSet = chrome.storage.local.set.bind(chrome.storage.local); chrome.storage.local.set = async value => { __restoreWrites.push(structuredClone(value)); return __restoreSet(value) }; 1`)
+      await w.pair()
+      await w.waitFor(async () => !!await w.store('pairRestore') && await w.store('pairSettled') === true, 'chưa chờ danh sách ẩn')
+      const gen = await w.store('pairGen')
+      await w.run(w.zaloTab, 'window.pushHidden([]); 1')
+      await w.waitFor(async () => await w.store('pairRestore') === null && await w.store('restoreGen') === gen, 'chưa áp danh sách')
+      const writes = await w.run(w.sw, '__restoreWrites')
+      const applied = writes.filter(x => x.pairRestore === null && x.restoreGen === gen)
+      assert.equal(applied.length, 1)
+      assert.deepEqual(applied[0].selectedChats, chats)
+      for (const write of writes.filter(x => x.restoreGen === gen)) assert.deepEqual(write.selectedChats, chats)
+      const restore = { link: 'different-link', revision: 0, chats }
+      await w.setStore({ pairRestore: restore, restoreGen: 0 })
+      await w.run(w.sw, '__restoreWrites.length = 0; 1')
+      await w.run(w.sw, 'applyPairRestore(new Set()).then(() => 1)')
+      assert.deepEqual(await w.run(w.sw, '__restoreWrites'), [{ pairRestore: null }])
+      assert.equal(await w.store('restoreGen'), 0)
+    } finally { release?.(); await w.close() }
+  })
+})

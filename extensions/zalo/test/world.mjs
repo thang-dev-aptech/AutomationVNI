@@ -83,7 +83,7 @@ const createCrm = () => {
         return send(res, 404, null, 'NOT_FOUND')
       }
       if (path === 'heartbeat') return send(res, 200, { active: true })
-      if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
+      if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; if (crm.failChats) { res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ success: true, data: [] })) } return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
       if (path === 'profile' && req.method === 'PUT') {
         crm.profiles.push({ uid: info.uid, body, raw, at: Date.now() })
         if (crm.profileStatus !== 200) return send(res, crm.profileStatus, null, `TEST_${crm.profileStatus}`)
