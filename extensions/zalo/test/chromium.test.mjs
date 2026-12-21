@@ -2215,25 +2215,45 @@ test('Chromium 1.7.0 nền: cổng CRM, đổi thẻ, xoá thẻ và dữ liệu
 })
 
 // Trang thật dùng tab đang hoạt động; tham số tab giúp kiểm tra trang như một tab tiện ích.
+const setupDone = async (w, uid) => {
+  await w.run(w.sw, `(async () => { const { setup = {} } = await chrome.storage.local.get('setup'); await chrome.storage.local.set({ setup: { ...setup, [${JSON.stringify(uid)}]: { status: 'done', groups: [], startedAt: Date.now(), syncedAt: Date.now() } } }); announce(); return 1 })()`)
+}
+
+const panelScreen = async (w, page, tile) => {
+  await w.waitFor(async () => await w.run(page, '!!globalThis.chrome?.runtime?.sendMessage'), 'trang bảng chưa tải')
+  await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="${tile}"]:not(.off)')`), `chưa hiện ô ${tile}`)
+  await w.run(page, `document.querySelector('[data-tile="${tile}"]').click(); 1`)
+}
+const panelHome = async (w, page) => {
+  await w.run(page, `[...document.querySelectorAll('button')].find(b => b.classList.contains('head')).click(); 1`)
+  await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="replies"]')`), 'chưa về màn ô')
+}
+
 test('Chromium 1.7.0: trang khách, chép tin mẫu, ghi chú, gỡ thẻ và quyền Viewer', { timeout: 180000 }, async () => {
   const { w, id, open } = await setupPanelFoundation()
   const customerId = '11111111-1111-4111-8111-111111111111'
   const tagId = '22222222-2222-4222-8222-222222222222'
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     w.crm.panelChats.set('panel-a', { kind: 'customer', canWrite: true, staffName: 'Lan', channelName: 'Trang', customer: { id: customerId, displayName: 'An', phoneE164: '+841234', tags: [{ id: tagId, name: 'Tư vấn' }] }, notes: Array.from({ length: 5 }, (_, i) => ({ body: `Ghi chú ${i}` })) })
     w.crm.panelReplies = [{ title: 'Chào', content: 'Chào {ten_khach} từ {ten_nhan_vien} tại {ten_trang}' }]
     await open({ threadId: 'panel-a', isGroup: false })
     const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await panelScreen(w, page, 'customer')
     await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Ghi chú 4'), 'chưa hiện khách')
     const text = await w.run(page, 'document.body?.textContent || ""')
     for (const expected of ['Khách CRM', 'An', '+841234', 'Tư vấn', 'Ghi chú 0', 'Ghi chú 1', 'Ghi chú 2', 'Ghi chú 3', 'Ghi chú 4', 'Ghi chú cho An']) assert.ok(text.includes(expected))
     // Ghi lại writeText vì trang kiểm thử không cần quyền đọc bộ nhớ tạm.
     await w.run(page, `navigator.clipboard.writeText = async text => { window.__copied = text }; 1`)
+    await panelHome(w, page)
+    await panelScreen(w, page, 'replies')
     await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Chép'), 'chưa hiện tin mẫu')
     await w.run(page, `[...document.querySelectorAll('button')].find(x => x.textContent === 'Chép').click(); 1`)
     await w.waitFor(async () => (await w.run(page, 'window.__copied')) === 'Chào An từ Lan tại Trang', 'chép sai')
     assert.ok((await w.run(page, 'document.body?.textContent || ""')).includes('Đã chép, dán vào Zalo để gửi'))
+    await panelHome(w, page)
+    await panelScreen(w, page, 'customer')
     await w.run(page, `document.querySelector('textarea').value='Mới'; [...document.querySelectorAll('button')].find(x=>x.textContent==='Lưu').click(); 1`)
     await w.waitFor(() => w.crm.log.some(x => x.path === `panel/customers/${customerId}/notes` && x.body.body === 'Mới'), 'thiếu ghi chú')
     await w.waitFor(async () => !!(await w.run(page, `[...document.querySelectorAll('button')].find(x=>x.textContent==='×')`)), 'chưa hiện thẻ')
@@ -2249,10 +2269,12 @@ test('Chromium 1.7.0: trang khách, chép tin mẫu, ghi chú, gỡ thẻ và qu
 test('Chromium: danh sách ẩn vượt giới hạn khoá bảng đang mở', { timeout: 180000 }, async () => {
   const { w, id, uid, open } = await setupPanelFoundation()
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
     await open({ threadId: 'panel-a', isGroup: false })
     const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await panelScreen(w, page, 'customer')
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Khách A'), 'chưa hiện A')
     const count = w.crm.log.filter(x => x.path.startsWith('panel/')).length
     await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:[...Array.from({length:5000}, (_, i) => 'hidden-' + i), 'panel-a']})})); 1`)
@@ -2267,6 +2289,7 @@ test('Chromium: danh sách ẩn vượt giới hạn khoá bảng đang mở', {
 test('Chromium: danh sách ẩn vượt giới hạn ở một tab khoá bảng của tab cùng UID khác', { timeout: 180000 }, async () => {
   const { w, id, uid } = await setupPanelFoundation()
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
     const target = await w.openZaloTab()
@@ -2294,6 +2317,7 @@ test('Chromium: danh sách ẩn vượt giới hạn ở một tab khoá bảng 
 test('Chromium: danh sách ẩn vượt giới hạn rồi đóng tab nguồn vẫn khoá bảng tab còn lại tới khi tải trang mới', { timeout: 180000 }, async () => {
   const { w, id, uid } = await setupPanelFoundation()
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
     const target = await w.openZaloTab()
@@ -2346,11 +2370,13 @@ test('Chromium: dọn tab đã đóng theo danh sách tab cũ không xoá tài l
 test('Chromium: 404 panel chat hiển thị ổn định không lặp request', { timeout: 180000 }, async () => {
   const { w, id, open } = await setupPanelFoundation()
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     await open({ threadId: 'panel-a', isGroup: false })
     w.crm.panelStatus = 404
     const count = w.crm.log.filter(x => x.path.startsWith('panel/chat?')).length
     const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await panelScreen(w, page, 'customer')
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Chưa có trong CRM'), 'chưa hiện trạng thái 404')
     await sleep(3000)
     assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/chat?')).length - count, 1)
@@ -2361,8 +2387,10 @@ test('Chromium: 404 panel chat hiển thị ổn định không lặp request', 
 test('Chromium 1.7.0: trạng thái thiếu thẻ, chat ẩn và nhóm', { timeout: 180000 }, async () => {
   const { w, id, open } = await setupPanelFoundation()
   try {
+    await setupDone(w, w.zalo.uid)
     await open({ threadId: 'panel-a', isGroup: false })
     const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await panelScreen(w, page, 'customer')
     await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Mở CRM và đăng nhập để xem thông tin khách'), 'chưa báo thiếu thẻ')
     assert.ok(!w.crm.log.some(x => x.path.startsWith('panel/chat')))
     await panelTestAuth(w)
@@ -2374,6 +2402,8 @@ test('Chromium 1.7.0: trạng thái thiếu thẻ, chat ẩn và nhóm', { timeo
     assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, count)
     w.crm.panelReplies = [{ title: 'Nhóm', content: 'Kênh {ten_trang}' }]
     await open({ threadId: '123', isGroup: true })
+    await panelHome(w, page)
+    await panelScreen(w, page, 'replies')
     await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Chép'), 'chưa hiện tin mẫu nhóm')
     await w.run(page, `navigator.clipboard.writeText=async text=>{window.__copied=text}; [...document.querySelectorAll('button')].find(b=>b.textContent==='Chép').click(); 1`)
     await w.waitFor(async () => await w.run(page, 'window.__copied') === 'Kênh Kênh', 'sai tên kênh nhóm')
@@ -2389,6 +2419,7 @@ test('Chromium 1.7.0: bấm hàng thật rồi bấm ảnh đại diện hoặc 
     await w.launch(); await loggedIn(w)
     await seedList(w, w.zalo.uid, ['100001', '100002', '100003', '100004'].map(x => conv(x)))
     await w.pair()
+    await setupDone(w, w.zalo.uid)
     await w.waitFor(async () => (await w.report()).dongBo.dsHoiThoai.soHopLe === 4, 'chưa đọc danh sách', 20000)
     await panelTestAuth(w)
     await w.waitFor(async () => (await w.store('serverChats'))?.includes('direct:100001'), 'chưa đồng bộ chat')
@@ -2402,8 +2433,10 @@ test('Chromium 1.7.0: bấm hàng thật rồi bấm ảnh đại diện hoặc 
       await w.call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 }, w.zaloTab)
     }
     const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    let enteredCustomer = false
     for (const selector of ['#panel-test-avatar', '#panel-test-blank']) {
       await click('#panel-test-list div:first-child')
+      if (!enteredCustomer) { await panelScreen(w, page, 'customer'); enteredCustomer = true }
       await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Khách thử'), 'chưa hiện khách sau cú bấm')
       const writes = w.crm.log.filter(x => x.path.startsWith('panel/customers/') && x.method !== 'GET').length
       await click(selector)
@@ -2431,6 +2464,7 @@ test('Chromium 1.7.0: phản hồi ghi chú và tin mẫu cũ không thay khách
   const customerId = '11111111-1111-4111-8111-111111111111'
   let release
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     for (const [thread, name] of [['panel-a', 'Khách A'], ['panel-b', 'Khách B']]) w.crm.panelChats.set(thread, { kind: 'customer', canWrite: true, customer: { id: customerId, displayName: name, tags: [] }, notes: [{ body: `Ghi ${name}` }] })
     w.crm.panelReplies = [{ title: 'Tin A', content: 'Tin A' }]
@@ -2438,16 +2472,27 @@ test('Chromium 1.7.0: phản hồi ghi chú và tin mẫu cũ không thay khách
     const held = new Promise(r => { release = r })
     w.crm.panelHoldFor = (path, method) => path === 'panel/quick-replies' || (method === 'POST' && path.endsWith('/notes')) ? held : null
     const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await panelScreen(w, page, 'customer')
     await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Khách A'), 'chưa hiện A')
+    await panelHome(w, page)
+    await panelScreen(w, page, 'replies')
     await w.waitFor(() => w.crm.log.some(x => x.path === 'panel/quick-replies'), 'chưa gửi lời tin mẫu A')
+    await panelHome(w, page)
+    await panelScreen(w, page, 'customer')
     const oldCalls = w.crm.log.length
     await w.run(page, `document.querySelector('textarea').value='Ghi cũ'; [...document.querySelectorAll('button')].find(b=>b.textContent==='Lưu').click(); 1`)
     await w.waitFor(() => w.crm.log.slice(oldCalls).some(x => x.path.endsWith('/notes')), 'chưa gửi ghi chú A')
     w.crm.panelHoldFor = null; w.crm.panelReplies = [{ title: 'Tin B', content: 'Tin B' }]
     await open({ threadId: 'panel-b', isGroup: false })
-    await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Tin B'), 'chưa hiện B')
+    await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Khách B'), 'chưa hiện B')
+    await panelHome(w, page)
+    await panelScreen(w, page, 'replies')
+    await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Tin B'), 'chưa hiện tin B')
     release(); release = null
     await sleep(500)
+    assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Tin A'))
+    await panelHome(w, page)
+    await panelScreen(w, page, 'customer')
     const text = await w.run(page, 'document.body?.textContent || ""')
     assert.ok(text.includes('Khách B')); assert.ok(text.includes('Ghi Khách B')); assert.ok(!text.includes('Khách A')); assert.ok(!text.includes('Tin A'))
   } finally { if (release) release(); await w.close() }
@@ -2487,6 +2532,7 @@ test('Chromium 1.7.0: đổi tab khi phản hồi cũ đang chờ, lưu vào kh�
   const customerA = '11111111-1111-4111-8111-111111111111', customerB = '22222222-2222-4222-8222-222222222222'
   let release
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     w.crm.panelChats.set('panel-a', { kind: 'customer', canWrite: true, customer: { id: customerA, displayName: 'Tab A', tags: [] } })
     w.crm.panelChats.set('panel-b', { kind: 'customer', canWrite: true, customer: { id: customerB, displayName: 'Tab B', tags: [] } })
@@ -2502,6 +2548,7 @@ test('Chromium 1.7.0: đổi tab khi phản hồi cũ đang chờ, lưu vào kh�
     await w.run(w.sw, `receivePanelOpen(${other},${JSON.stringify(uid)},${JSON.stringify({ kind:'open-chat', docId:doc, ownerUid:uid, chat:{threadId:'panel-b',isGroup:false} })})`)
     const page = await w.target(`chrome-extension://${w.extId}/panel.html`)
     const openB = () => w.run(w.sw, `receivePanelOpen(${other},${JSON.stringify(uid)},${JSON.stringify({ kind:'open-chat', docId:doc, ownerUid:uid, chat:{threadId:'panel-b',isGroup:false} })}).then(() => 1)`)
+    await w.waitFor(async () => await w.run(page, '!!globalThis.chrome?.runtime?.sendMessage'), 'trang bảng chưa tải')
     // Chỉ giữ chậm lời của tab A (panel-a); lời của tab B trả ngay.
     const holdA = new Promise(r => { release = r })
     w.crm.panelHoldFor = path => path.includes('threadId=panel-a') ? holdA : null
@@ -2516,6 +2563,7 @@ test('Chromium 1.7.0: đổi tab khi phản hồi cũ đang chờ, lưu vào kh�
     await openB()
     try { await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Tab B'), 'chưa hiện tab B') }
     catch (error) { throw new Error(`${error.message.slice(0, 40)} | bảng=${(await w.run(page, 'document.body?.textContent || ""')).slice(0, 300)} | crm=${JSON.stringify(w.crm.log.slice(before).map(x => x.path))} | open=${JSON.stringify(await w.run(w.sw, 'chrome.storage.session.get("openChats").then(x=>x.openChats)'))}`) }
+    await panelScreen(w, page, 'customer')
     release(); release = null
     await sleep(500)
     assert.ok(!(await w.run(page, 'document.body?.textContent || ""')).includes('Tab A'))
@@ -2527,10 +2575,12 @@ test('Chromium 1.7.0: đổi tab khi phản hồi cũ đang chờ, lưu vào kh�
 test('Chromium 1.7.0: tải lại cùng tab không giữ chat đã chọn', { timeout: 180000 }, async () => {
   const { w, id, uid, docId, open, view, stored } = await setupPanelFoundation()
   try {
+    await setupDone(w, w.zalo.uid)
     await panelTestAuth(w)
     w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
     const panel = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
     await open({ threadId: 'panel-a', isGroup: false })
+    await panelScreen(w, panel, 'customer')
     assert.equal((await view()).data.customer.displayName, 'Khách A')
     await w.waitFor(async () => (await w.run(panel, 'document.body.textContent')).includes('Khách A'), 'bảng chưa hiện khách A')
     const before = w.crm.log.length
@@ -2539,7 +2589,7 @@ test('Chromium 1.7.0: tải lại cùng tab không giữ chat đã chọn', { ti
     await w.run(w.sw, `runInTab(${id}, () => 1)`)
     assert.equal(await stored(), null)
     assert.equal((await view()).show, 'no-chat')
-    await w.waitFor(async () => (await w.run(panel, 'document.body.textContent')).includes('Bấm vào một chat'), 'bảng chưa xóa khách cũ')
+    await w.waitFor(async () => (await w.run(panel, 'document.body.textContent')).includes('Bấm vào một chat cá nhân trong Zalo'), 'bảng chưa xóa khách cũ')
     assert.ok(!(await w.run(panel, 'document.body.textContent')).includes('Khách A'))
     assert.ok(!w.crm.log.slice(before).some(x => x.path.startsWith('panel/') && x.path.includes('panel-a')))
     const newDoc = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs[${id}].docId)`)

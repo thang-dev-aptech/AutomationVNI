@@ -76,7 +76,7 @@
     root.replaceChildren(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
     const blocked = !lastView || ['blocked', 'no-chat', 'not-paired'].includes(lastView.show), data = lastView?.data || {}, c = data.customer
     const groups = [
-      ['KHÁCH HÀNG', [['👤','Khách đang chat','customer', c?.displayName || (data.kind === 'group' ? 'Nhóm' : 'Chưa có trong CRM')], ['🏷️','Thẻ','tags',`${c?.tags?.length || 0} thẻ`], ['📝','Ghi chú','notes',`${data.notes?.length || 0} ghi chú`], ['🕘','Lịch sử','history','']]],
+      ['KHÁCH HÀNG', [['👤','Khách đang chat','customer', c?.displayName || (data.kind === 'group' ? 'Nhóm' : (!lastView || lastView.show === 'no-chat') ? 'Chưa mở chat' : 'Chưa có trong CRM')], ['🏷️','Thẻ','tags',`${c?.tags?.length || 0} thẻ`], ['📝','Ghi chú','notes',`${data.notes?.length || 0} ghi chú`], ['🕘','Lịch sử','history','']]],
       ['TIN MẪU', [['💬','Tin mẫu','replies','Bấm để chép']]],
       ['DỮ LIỆU CRM', [['📤','Xuất hội thoại','inbox',''], ['📊','File khách','customers',''], ['🏷️','Nhãn Zalo','disabled','Sắp có']]],
       ['ĐỒNG BỘ', [['🔄','Chat','chat',`${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`], ['📜','Tin cũ','old',oldSub()], ['👥','Tên nhóm','names',namesSub()], ['🙈','Chat ẩn','hidden','Đang lọc']]],
