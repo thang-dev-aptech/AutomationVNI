@@ -2760,3 +2760,108 @@ test('Chromium 1.8.0 nền: qua eligibleAt khi bàn giao chưa xong thì chưa c
     assert.equal((await w.store('history')).status, 'running')
   } finally { await w.close() }
 })
+
+test('Chromium 1.8.0 nền: lên từ 1.7.0, lịch sử đang chạy nhóm ngoài 15', { timeout: 180000 }, async () => {
+  const ids = Array.from({ length: 16 }, (_, i) => String(8100 + i))
+  const uid = 'my-work-uid'
+  const w = await setupGroups({ ids })
+  let release
+  try {
+    const chats = (await w.store('selectedChats')).map(c => ({ ...c, lastAt: ids.indexOf(c.threadId) + 1 }))
+    w.crm.holdReserve = new Promise(r => { release = r })
+    await w.setStore({ selectedChats: chats, setup: { [uid]: { status: 'running', groups: [ids[0]], startedAt: Date.now(), syncedAt: Date.now() } }, history: { uid, status: 'running', reason: '', eligibleAt: 0 }, nextActiveAt: 0, callLog: { calls: [] } })
+    await w.run(w.sw, 'runActive().catch(()=>{}); 1')
+    await w.waitFor(async () => (await w.store('activeRun'))?.phase === 'reserving', 'chưa giữ chỗ nhóm 16')
+    const run = await w.store('activeRun')
+    assert.equal(run.groupId, ids[0])
+    await w.run(w.sw, "chrome.storage.local.remove('setup').then(()=>1)")
+    assert.equal(await w.store('setup'), null)
+    await w.run(w.sw, `globalThis.__upgradeWrites = []; globalThis.__upgradeSet = chrome.storage.local.set.bind(chrome.storage.local); chrome.storage.local.set = async value => { __upgradeWrites.push(structuredClone(value)); return __upgradeSet(value) }; 1`)
+    w.crm.holdReserve = null; release(); release = null
+    await w.waitFor(() => w.crm.results.some(r => r.nonce === run.nonce && r.outcome === 'done'), 'lượt cũ chưa báo xong', 60000)
+    await w.waitFor(async () => (await w.idb('historyGroups')).some(g => g.groupId === ids[0] && g.done), 'lượt cũ chưa chốt')
+    await w.waitFor(async () => JSON.parse(await w.run(w.sw, 'JSON.stringify(__upgradeWrites.filter(x => x.activeRun?.task === "group-history").map(x => x.activeRun.groupId))')).some(id => id !== ids[0]), 'chưa giữ chỗ lượt kế', 90000)
+    const runs = JSON.parse(await w.run(w.sw, 'JSON.stringify(__upgradeWrites.filter(x => x.activeRun?.task === "group-history" && x.activeRun.phase === "preparing").map(x => x.activeRun.groupId))'))
+    assert.ok(runs.length > 0); assert.notEqual(runs[0], ids[0])
+    assert.deepEqual((await w.store('setup'))[uid].groups, ids.slice(1).reverse())
+  } finally { if (release) release(); await w.close() }
+})
+
+test('Chromium 1.8.0 nền: lên từ 1.7.0 đã het-nhom thì mở khoá', { timeout: 180000 }, async t => {
+  for (const mode of ['15 nhóm đã xong', 'không có nhóm', 'các nhóm đã ẩn']) await t.test(mode, async () => {
+    const ids = mode === 'không có nhóm' ? [] : Array.from({ length: 15 }, (_, i) => String(8200 + i))
+    const uid = 'my-work-uid'
+    const w = ids.length ? await setupGroups({ ids }) : await createWorld()
+    try {
+      if (!ids.length) { await w.launch(); await w.pair() }
+      await w.waitFor(async () => (await w.idb('queue')).length === 0, 'hàng đợi chưa rút hết')
+      if (mode === '15 nhóm đã xong') await w.idbPut('historyGroups', ids.map(groupId => ({ uid, groupId, calls: 1, cursor: null, isOld: 0, done: true, doneReason: 'het-tin' })))
+      await w.setStore({ history: { uid, status: 'done', reason: 'het-nhom', eligibleAt: 0 } })
+      await w.run(w.sw, "chrome.storage.local.remove('setup').then(()=>1)")
+      if (mode === 'các nhóm đã ẩn') {
+        // Giữ ảnh chụp cũ, sau đó mọi nhóm trong ảnh trở thành chat ẩn.
+        await w.setStore({ setup: { [uid]: { status: 'running', groups: ids, startedAt: Date.now(), syncedAt: Date.now() } } })
+        await w.run(w.sw, `hiddenLatest.set(${JSON.stringify(uid)}, new Set(${JSON.stringify(ids)})); chrome.storage.session.set({hiddenIds:{[${JSON.stringify(uid)}]:${JSON.stringify(ids)}}}).then(()=>1)`)
+      }
+      const setup = (await w.state()).setup
+      assert.equal(setup.steps.history.state, 'done')
+      if (mode === '15 nhóm đã xong') assert.equal(setup.status, 'done')
+      if (mode === 'không có nhóm') assert.deepEqual((await w.store('setup'))[uid].groups, [])
+    } finally { await w.close() }
+  })
+})
+
+test('Chromium 1.8.0 nền: đẩy chat khi hàng đợi còn tin, khởi động lại, rút hết thì synced', { timeout: 180000 }, async () => {
+  const w = await setupGroups({ ids: ['8300'] })
+  try {
+    const uid = 'my-work-uid'
+    await w.waitFor(async () => (await w.idb('queue')).length === 0, 'hàng đợi ban đầu chưa rút hết')
+    w.crm.failMessages = 500
+    await w.touchGroups(['8300'])
+    await w.waitFor(async () => (await w.idb('queue')).length >= 1, 'chưa có tin chờ')
+    await fillQueue(w, 3)
+    await w.setStore({ setup: { [uid]: { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 } }, selectionPending: true })
+    const before = w.crm.log.filter(x => x.path === 'chats' && x.method === 'PUT').length
+    await w.run(w.sw, 'pushSelection().then(()=>1)')
+    await w.waitFor(() => w.crm.log.filter(x => x.path === 'chats' && x.method === 'PUT').length > before, 'chưa đẩy danh sách')
+    assert.equal((await w.idb('queue')).length, 3)
+    assert.equal((await w.store('setup'))[uid].syncedAt, 0)
+    const selected = await w.store('selectedChats')
+    await w.restartWorker()
+    w.crm.failMessages = 0
+    await w.idbPut('queue', (await w.idb('queue')).map(row => ({ ...row, nextAttempt: 0 })))
+    await w.setStore({ retryAt: 0, failures: 0 })
+    await w.run(w.sw, 'tick().then(()=>1)')
+    await w.waitFor(async () => (await w.idb('queue')).length === 0, 'hàng đợi chưa rút hết', 60000)
+    await w.waitFor(async () => (await w.store('setup'))[uid].syncedAt > 0, 'chưa ghi syncedAt')
+    assert.deepEqual(await w.store('selectedChats'), selected)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0 nền: ngắt rồi ghép lại cùng UID không khoá; UID khác thì khoá', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch(); await w.pair()
+    const uid = 'my-work-uid'
+    const entry = { status: 'done', groups: [], startedAt: Date.now(), syncedAt: Date.now() }
+    await w.setStore({ setup: { [uid]: entry } })
+    await w.run(w.sw, 'disconnect().then(()=>1)')
+    await w.sendMessage({ type: 'connect-cancel' }); await w.sendMessage({ type: 'connect-dismiss' }) // luồng Kết nối còn chờ danh sách ẩn: huỷ để ghép lại được
+    await w.waitFor(async () => (await w.run(w.popup, "(b => !b.hidden && !b.disabled)(document.querySelector('#connect-button'))")), async () => `nút Kết nối chưa bấm được: ${await w.run(w.popup, "JSON.stringify([document.querySelector('#connect-button').hidden, document.querySelector('#connect-button').disabled, document.querySelector('#connect-label').textContent, document.querySelector('#notice')?.textContent])")} flow=${JSON.stringify((await w.state()).connect)}`)
+    assert.deepEqual((await w.store('setup'))[uid], entry)
+    await w.pair()
+    assert.equal((await w.state()).setup.status, 'done')
+    await w.run(w.sw, 'disconnect().then(()=>1)')
+    await w.sendMessage({ type: 'connect-cancel' }); await w.sendMessage({ type: 'connect-dismiss' }) // luồng Kết nối còn chờ danh sách ẩn: huỷ để ghép lại được
+    await w.waitFor(async () => (await w.run(w.popup, "(b => !b.hidden && !b.disabled)(document.querySelector('#connect-button'))")), async () => `nút Kết nối chưa bấm được: ${await w.run(w.popup, "JSON.stringify([document.querySelector('#connect-button').hidden, document.querySelector('#connect-button').disabled, document.querySelector('#connect-label').textContent, document.querySelector('#notice')?.textContent])")} flow=${JSON.stringify((await w.state()).connect)}`)
+    w.zalo.uid = 'uid-b'; w.zalo.name = 'Tài khoản B'; w.zalo.hiddenIds = []
+    await w.run(w.zaloTab, "window.pushProfile('uid-b','Tài khoản B'); 1")
+    await w.waitFor(async () => (await w.state()).accountName === 'Tài khoản B', 'chưa thấy tài khoản B')
+    await w.run(w.zaloTab, 'window.pushHidden([]); 1')
+    await w.waitFor(async () => Object.values(JSON.parse(await w.allSession()).hiddenTabs || {}).includes('uid-b'), 'chưa biết danh sách ẩn B')
+    await w.pair('Tài khoản B')
+    const setup = (await w.state()).setup
+    assert.equal(setup.uid, 'uid-b'); assert.equal(setup.status, 'running')
+    assert.deepEqual((await w.store('setup'))[uid], entry)
+  } finally { await w.close() }
+})
