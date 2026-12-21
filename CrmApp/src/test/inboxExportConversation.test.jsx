@@ -15,11 +15,11 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const show = (role, kind = 1) => {
-  useAuthStore.getState().setAuth('t', { id: 'u', roles: [role] })
+  useAuthStore.getState().setAuth('t', { id: 'u', roles: role ? [role] : [] })
   return render(<MemoryRouter><InboxDetail item={{ id: 'one', kind, displayName: 'Lan' }} detail={{ conversation: { id: 'one', messages: [] } }} /></MemoryRouter>)
 }
-it('ẩn nút với Viewer và bình luận', () => {
-  const { unmount } = show('Viewer')
+it('ẩn nút với người không có vai trò và bình luận', () => {
+  const { unmount } = show(null)
   expect(screen.queryByRole('button', { name: 'Xuất' })).toBeNull()
   unmount()
   show('Reviewer', 2)

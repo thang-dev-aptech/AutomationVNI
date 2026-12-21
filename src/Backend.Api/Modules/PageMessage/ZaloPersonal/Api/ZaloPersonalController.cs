@@ -18,7 +18,7 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
     public sealed record PanelGrantRequest(string? Challenge);
 
     [HttpPost("panel-grants")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     [EnableRateLimiting(ZaloPersonalPairingRateLimit.PanelGrantPolicyName)]
     [RequestSizeLimit(4 * 1024)]
     public async Task<IActionResult> CreatePanelGrant([FromBody] PanelGrantRequest request, [FromServices] IZaloPersonalStore store, [FromServices] IUserSessionStampReader sessionReader, [FromServices] TimeProvider clock, CancellationToken ct)

@@ -11,7 +11,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Api;
 [Route("api/zalo-personal/panel")]
 public sealed class ZaloPanelController(IZaloPersonalStore store, IPanelUserReader users, TimeProvider clock) : ControllerBase
 {
-    private static readonly string[] ReaderRoles = ["Admin", "ContentManager", "Reviewer", "Viewer"];
+    private static readonly string[] ReaderRoles = ["Admin", "ContentManager", "Reviewer"];
     public sealed record TokenRequest(string? Grant, string? Verifier);
 
     [HttpPost("token")]
@@ -34,7 +34,7 @@ public sealed class ZaloPanelController(IZaloPersonalStore store, IPanelUserRead
     }
 
     [HttpGet("ping")]
-    [Authorize(AuthenticationSchemes = ZaloPanelAuthenticationHandler.SchemeName, Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(AuthenticationSchemes = ZaloPanelAuthenticationHandler.SchemeName, Roles = "Admin,ContentManager,Reviewer")]
     public IActionResult Ping() => Ok(ApiResponse.Ok(new { ok = true }));
 
     private UnauthorizedObjectResult Invalid() => Unauthorized(ApiResponse.Fail("PANEL_GRANT_INVALID", "Mã cấp không hợp lệ."));

@@ -132,10 +132,10 @@ public sealed class CrmConversationExportTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Export_Viewer_Forbidden()
+    public async Task Export_NoRole_Forbidden()
     {
         var id = await SeedConversationAsync(1);
-        using var response = await GetAsync($"/api/CrmInbox/message/{id}/export?format=txt", "Viewer");
+        using var response = await GetAsync($"/api/CrmInbox/message/{id}/export?format=txt", "NoRole");
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         await using var db = new AppDbContext(_options);
         Assert.False(await db.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "ConversationExport"));
@@ -224,7 +224,7 @@ public sealed class CrmConversationExportTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, Guid.ParseExact(parts[1], "N").ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName)), SchemeName)));

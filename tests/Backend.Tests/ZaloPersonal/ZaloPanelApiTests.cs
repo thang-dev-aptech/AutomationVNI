@@ -48,18 +48,27 @@ public sealed class ZaloPanelApiTests
             Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/zalo-personal/panel/chat?threadId=" + id)).StatusCode);
     }
     [Fact]
-    public async Task ViewerCanReadButCannotWrite()
+    public async Task ReviewerCanReadAndUserWithoutRoleIsForbidden()
     {
         await using var rig = await ZaloPersonalPanelTokenTests.Rig.StartAsync(panelApi: true);
         using var admin = rig.Client(await rig.CreateUserAsync("Admin"), "Admin");
-        using var viewer = rig.Client(await rig.CreateUserAsync("Viewer"), "Viewer");
-        var device = await rig.DeviceAsync(admin, "uid-viewer");
-        var token = await rig.TokenAsync(viewer, device);
+        var userId = await rig.CreateUserAsync("Reviewer");
+        using var reviewer = rig.Client(userId, "Reviewer");
+        var device = await rig.DeviceAsync(admin, "uid-role-change");
+        var token = await rig.TokenAsync(reviewer, device);
         using var client = rig.Anonymous;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", device);
         client.DefaultRequestHeaders.Add("X-Zalo-Panel-Token", token);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/zalo-personal/panel/chat?threadId=missing")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/zalo-personal/panel/quick-replies")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/zalo-personal/panel/tags")).StatusCode);
+        await using (var db = rig.Db())
+        {
+            db.UserRoles.RemoveRange(db.UserRoles.Where(x => x.UserId == userId));
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/zalo-personal/panel/chat?threadId=missing")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/zalo-personal/panel/quick-replies")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/zalo-personal/panel/tags")).StatusCode);
         var id = Guid.NewGuid();
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync($"/api/zalo-personal/panel/customers/{id}/notes", new { body = "note" })).StatusCode);

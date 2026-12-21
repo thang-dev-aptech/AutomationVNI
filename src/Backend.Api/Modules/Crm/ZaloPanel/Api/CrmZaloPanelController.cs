@@ -15,7 +15,7 @@ namespace Backend.Modules.Crm.ZaloPanel.Api;
 public sealed class CrmZaloPanelController : ControllerBase
 {
     private CrmZaloPanelService panel => HttpContext.RequestServices.GetRequiredService<CrmZaloPanelService>();
-    private const string Readers = "Admin,ContentManager,Reviewer,Viewer";
+    private const string Readers = "Admin,ContentManager,Reviewer";
     private const string Writers = "Admin,ContentManager,Reviewer";
     private Guid ChannelId => Guid.Parse(User.FindFirstValue("channel_id")!);
 

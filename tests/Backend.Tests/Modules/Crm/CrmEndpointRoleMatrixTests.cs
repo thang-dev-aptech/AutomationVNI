@@ -142,12 +142,12 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("PUT", "api/Users/{id:guid}/password", AdminOnly),
 
         // Bảng bên Zalo (scheme ZaloPanel; ở đây dùng TestAuthHandler cho cùng tên scheme).
-        ("GET", "api/zalo-personal/panel/chat", Read),
+        ("GET", "api/zalo-personal/panel/chat", Care),
         ("POST", "api/zalo-personal/panel/customers/{id:guid}/notes", Care),
         ("POST", "api/zalo-personal/panel/customers/{id:guid}/tags/{tagId:guid}", Care),
         ("DELETE", "api/zalo-personal/panel/customers/{id:guid}/tags/{tagId:guid}", Care),
         ("GET", "api/zalo-personal/panel/tags", Care),
-        ("GET", "api/zalo-personal/panel/quick-replies", Read),
+        ("GET", "api/zalo-personal/panel/quick-replies", Care),
     ];
 
     /// <summary>Endpoint chỉ đọc nhưng dùng POST (body là bộ lọc).</summary>

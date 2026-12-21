@@ -33,15 +33,26 @@ public sealed class ZaloPersonalPanelTokenTests
     {
         await using var r = await Rig.StartAsync();
         using var admin = r.Client(await r.CreateUserAsync("Admin"), "Admin");
-        using var viewer = r.Client(await r.CreateUserAsync("Viewer"), "Viewer");
+        using var reviewer = r.Client(await r.CreateUserAsync("Reviewer"), "Reviewer");
         var device = await r.DeviceAsync(admin, "uid-first");
-        var (grant, verifier) = await r.GrantAsync(viewer);
+        var (grant, verifier) = await r.GrantAsync(reviewer);
         var invalid = await r.RedeemAsync(device, grant, Pkce().Verifier);
         Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
         Assert.Contains("PANEL_GRANT_INVALID", await invalid.Content.ReadAsStringAsync());
         var token = (await Data(await r.RedeemAsync(device, grant, verifier))).GetProperty("panelToken").GetString()!;
         Assert.Equal(HttpStatusCode.OK, (await r.PingAsync(device, token)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await r.RedeemAsync(device, grant, verifier)).StatusCode);
+    }
+
+    [Fact]
+    public async Task NoRoleCannotRequestPanelGrant()
+    {
+        await using var r = await Rig.StartAsync();
+        using var user = r.Client(await r.CreateUserAsync("NoRole"), "NoRole");
+        using var response = await user.PostAsJsonAsync("/api/zalo-personal/panel-grants", new { challenge = Pkce().Challenge });
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await using var db = r.Db();
+        Assert.Empty(await db.ZaloPersonalPanelGrants.ToListAsync());
     }
 
     [Fact]
@@ -75,10 +86,10 @@ public sealed class ZaloPersonalPanelTokenTests
     {
         await using var r = await Rig.StartAsync();
         using var admin = r.Client(await r.CreateUserAsync("Admin"), "Admin");
-        var id = await r.CreateUserAsync("Viewer");
-        using var viewer = r.Client(id, "Viewer");
+        var id = await r.CreateUserAsync("Reviewer");
+        using var reviewer = r.Client(id, "Reviewer");
         var device = await r.DeviceAsync(admin, "uid-user");
-        var token = await r.TokenAsync(viewer, device);
+        var token = await r.TokenAsync(reviewer, device);
         string? stamp;
         await using (var db = r.Db()) { var u = await db.Users.SingleAsync(x => x.Id == id); stamp = u.SecurityStamp; u.LockoutEnd = DateTimeOffset.MaxValue; await db.SaveChangesAsync(); }
         Assert.Equal(HttpStatusCode.Unauthorized, (await r.PingAsync(device, token)).StatusCode);
@@ -111,7 +122,7 @@ public sealed class ZaloPersonalPanelTokenTests
     {
         await using var r = await Rig.StartAsync();
         using var admin = r.Client(await r.CreateUserAsync("Admin"), "Admin");
-        using var other = r.Client(await r.CreateUserAsync("Viewer"), "Viewer");
+        using var other = r.Client(await r.CreateUserAsync("Reviewer"), "Reviewer");
         var d1 = await r.DeviceAsync(admin, "uid-logout1");
         var d2 = await r.DeviceAsync(admin, "uid-logout2");
         var a = await r.TokenAsync(admin, d1); var b = await r.TokenAsync(admin, d2);
@@ -152,8 +163,8 @@ public sealed class ZaloPersonalPanelTokenTests
     public async Task LoggedOutJwtCannotRequestGrantButNewLoginCan()
     {
         await using var r = await Rig.StartAsync();
-        var id = await r.CreateUserAsync("Viewer");
-        using var old = r.Client(id, "Viewer"); using var fresh = r.Client(id, "Viewer");
+        var id = await r.CreateUserAsync("Reviewer");
+        using var old = r.Client(id, "Reviewer"); using var fresh = r.Client(id, "Reviewer");
         Assert.Equal(HttpStatusCode.OK, (await old.DeleteAsync("/api/zalo-personal/panel-tokens/mine")).StatusCode);
         r.Clock.Advance(TimeSpan.FromSeconds(1));
         var rejected = await old.PostAsJsonAsync("/api/zalo-personal/panel-grants", new { challenge = Pkce().Challenge });
@@ -167,7 +178,7 @@ public sealed class ZaloPersonalPanelTokenTests
     {
         await using var rig = await Rig.StartAsync();
         var first = await rig.CreateUserAsync("Admin");
-        var second = await rig.CreateUserAsync("Viewer");
+        var second = await rig.CreateUserAsync("Reviewer");
         var now = rig.Clock.GetUtcNow().UtcDateTime;
         await using (var db = rig.Db())
         {
@@ -189,7 +200,7 @@ public sealed class ZaloPersonalPanelTokenTests
     {
         await using var rig = await Rig.StartAsync();
         var first = await rig.CreateUserAsync("Admin");
-        var second = await rig.CreateUserAsync("Viewer");
+        var second = await rig.CreateUserAsync("Reviewer");
         var now = rig.Clock.GetUtcNow().UtcDateTime;
         await using (var db = rig.Db())
         {
@@ -371,7 +382,8 @@ public sealed class ZaloPersonalPanelTokenTests
             var email = $"{id:N}@vni.test";
             db.Users.Add(new ApplicationUser { Id = id, UserName = email, NormalizedUserName = email.ToUpperInvariant(), Email = email,
                 FullName = name ?? role, SecurityStamp = Guid.NewGuid().ToString() });
-            db.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<Guid> { UserId = id, RoleId = roleRow.Id });
+            if (role != "NoRole")
+                db.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<Guid> { UserId = id, RoleId = roleRow.Id });
             await db.SaveChangesAsync();
             return id;
         }
@@ -459,7 +471,7 @@ public sealed class ZaloPersonalPanelTokenTests
             var parts = Request.Headers.Authorization.ToString().Split(' ', 2);
             if (parts.Length != 2 || !parts[1].StartsWith("user.", StringComparison.Ordinal)) return Task.FromResult(AuthenticateResult.NoResult());
             var bits = parts[1].Split('.');
-            var claims = new[] { new Claim(ClaimTypes.NameIdentifier, bits[1]), new Claim(ClaimTypes.Role, bits[2]), new Claim("jti", bits[3]), new Claim("exp", new DateTimeOffset(2035, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds().ToString()) };
+            var claims = new[] { new Claim(ClaimTypes.NameIdentifier, bits[1]), new Claim(bits[2] == "NoRole" ? "test:no-role" : ClaimTypes.Role, bits[2]), new Claim("jti", bits[3]), new Claim("exp", new DateTimeOffset(2035, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds().ToString()) };
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
                 new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name)), Scheme.Name)));
         }
