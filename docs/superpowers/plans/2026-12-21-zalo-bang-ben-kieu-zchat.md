@@ -182,9 +182,15 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - `restoreTryAt: number`: lúc bắt đầu lần hỏi gần nhất, chỉ để giãn nhịp thử lại.
 
     `pair()` ghi cả bốn trường bằng 0 trong cùng lần lưu ở `:1109`. `const disconnect` (`:1200`) xoá cả bốn nhờ **không** thêm chúng vào `keep` (`:1216`).
-  - `restoreFromCrm(gen) -> Promise<'ok'|'mismatch'|'deferred'|'failed'|'stale'>`: tách khối `GET chats` ở `pair()` (`:1121-1134`) ra hàm này; `pair()` gọi nó, giữ nguyên `finally` đặt `pairSettled`. Ghi `restoreTryAt = now` trước khi gọi CRM. Sau khi có phản hồi:
-    - Mọi nhánh dưới, **kể cả nhánh lỗi**, chạy trong **một** lần `locked`, trước hết kiểm `now.deviceToken && now.pairGen === gen && sameLink(now, state)`; sai thì không ghi gì, trả `'stale'`. Nhờ vậy phản hồi muộn của lần ghép A không bao giờ ghi vào trạng thái của lần ghép B.
-    - `GET` lỗi mạng, `acceptResponse` từ chối, hoặc `data` không phải mảng: (sau phép kiểm trên) ghi `restoreFailedAt = now`, trả `'failed'`.
+  - `restoreFromCrm(gen) -> Promise<'ok'|'mismatch'|'deferred'|'failed'|'stale'>`: tách khối `GET chats` ở `pair()` (`:1121-1134`) ra hàm này; `pair()` gọi nó, giữ nguyên `finally` đặt `pairSettled`. Trước khi gọi CRM, trong `locked`: nếu vẫn `deviceToken && pairGen === gen` thì ghi `restoreTryAt = now` và giữ `state = await load()` làm mốc so sánh, không thì trả `'stale'`. Sau khi có phản hồi:
+    - **Tách `acceptResponse` (`:488`).** Thân trong `locked` ở `:491-501` thành hàm không khoá `applyResponseState(now, used, status) -> Promise<{ ok: boolean, reauth: boolean }>`: nhận `now` đã `load()`, giữ nguyên các nhánh `reauth` (xoá token, hàng đợi như `:495-497`), `wrong-account` và `netError`. `acceptResponse` gọi lại nó trong `locked` của chính mình, rồi giữ nguyên phần dọn sau khoá (`:503-507`), nên các chỗ gọi khác không đổi hành vi.
+    - `restoreFromCrm` **không** gọi `acceptResponse`. Sau `callCrm`, mọi nhánh dưới, **kể cả nhánh lỗi**, chạy trong **một** lần `locked`, theo thứ tự:
+      1. `now = await load()`; nếu không đủ `now.deviceToken && now.pairGen === gen && sameLink(now, state)` thì không ghi gì, trả `'stale'`. Nhờ vậy phản hồi muộn của lần ghép A không ghi gì vào trạng thái kết nối hay khôi phục của lần ghép B, kể cả khi B dùng lại đúng token và origin.
+      2. `r = await applyResponseState(now, state, chats.status)`. `r.reauth`: trả `'stale'` (token đã bị xoá như cũ); sau khi ra khỏi khoá, `restoreFromCrm` chạy đúng phần dọn `clearPanelAuth`/`clearPanelChats` như `:503-506`.
+      3. `!r.ok`, hoặc `data` không phải mảng: ghi `restoreFailedAt = now`, trả `'failed'`.
+      4. Các nhánh còn lại như dưới.
+
+      Ra khỏi khoá thì gọi `announce()` một lần.
     - Chưa biết danh sách ẩn (`!await hiddenKnown(now)`):
       - lần hỏi từ `pair()` mà `data` có chat: lưu `pairRestore` như cũ (`:1131`), trả `'deferred'`;
       - các trường hợp khác: không ghi gì, trả `'deferred'`; `ensureRestore` hỏi lại sau.
@@ -330,7 +336,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
       - `setup-skip` trả `{ ok: true }`.
     - **từ 1.7.0, CRM chỉ thiếu chat của máy hay chỉ thêm chat ẩn:** `restoreGen === pairGen`, không có PUT nào do việc đối chiếu.
     - **ghép lại trong lúc đang hỏi:** CRM giả giữ treo `GET chats` của lần ghép 1; ngắt rồi ghép lại (lần ghép 2); thả phản hồi của lần 1. `restoreGen` không bằng `pairGen` của lần 1, và không có thay đổi `selectedChats` nào từ phản hồi đó.
-    - **lỗi muộn của lần ghép cũ:** CRM giả giữ treo `GET chats` của lần ghép A; ngắt rồi ghép B, để B đối chiếu xong (`restoreGen` của B bằng `pairGen` của B); thả phản hồi của A dưới dạng 500. `restoreFailedAt`, `restoreGen`, `restoreMismatch` của B không đổi, `steps.stopped` của B vẫn rỗng, và `setup-skip` vẫn trả `{ ok: false }`.
+    - **lỗi muộn của lần ghép cũ:** CRM giả giữ treo `GET chats` của lần ghép A; ngắt rồi ghép B, để B đối chiếu xong (`restoreGen` của B bằng `pairGen` của B); thả phản hồi của A dưới dạng 500. B dùng lại đúng `deviceToken` và `crmOrigin` của A (CRM giả trả cùng token). `restoreFailedAt`, `restoreGen`, `restoreMismatch` và `netError` của B không đổi, `steps.stopped` của B vẫn rỗng, và `setup-skip` vẫn trả `{ ok: false }`.
   - `Chromium 1.8.0 nền: đẩy chat khi hàng đợi còn tin, khởi động lại, rút hết thì synced`:
     - đẩy danh sách chat thành công khi `queue` còn 3 tin;
     - khởi động lại service worker;
