@@ -2682,3 +2682,51 @@ test('Chromium 1.8.0 nền: setup-skip chỉ nhận khi có dừng đúng UID', 
     assert.equal((await w.state()).setup.status, 'skipped')
   } finally { await w.close() }
 })
+
+test('Chromium 1.8.0 nền: tài khoản rỗng và ghép lại danh sách không đổi vẫn mở bước đồng bộ', { timeout: 180000 }, async t => {
+  for (const [name, chats, hidden, expected] of [
+    ['a: tài khoản rỗng', [], [], []],
+    ['b: danh sách không đổi', [{ threadId: 'peer-9', isGroup: false, name: 'Mai' }], [], ['direct:peer-9']],
+    ['c: lọc chat ẩn', [{ threadId: '123', isGroup: true, name: 'Nhóm' }, { threadId: 'peer-9', isGroup: false, name: 'Mai' }], ['123'], ['direct:peer-9']],
+  ]) await t.test(name, async () => {
+    const w = await createWorld()
+    try {
+      w.zalo.hiddenIds = hidden
+      w.crm.channel('my-work-uid').chats = chats
+      await w.launch(); await w.pair()
+      await w.waitFor(async () => (await w.store('setup'))?.['my-work-uid']?.syncedAt > 0, 'chưa đồng bộ')
+      assert.equal(await w.store('restoreGen'), await w.store('pairGen'))
+      assert.deepEqual(await w.store('serverChats'), expected)
+      const puts = w.crm.log.filter(x => x.path === 'chats' && x.method === 'PUT')
+      assert.equal(puts.length, hidden.length ? 1 : 0)
+      if (hidden.length) assert.ok(puts[0].body.chats.every(c => c.threadId !== '123'))
+    } finally { await w.close() }
+  })
+})
+
+test('Chromium 1.8.0 nền: nhóm chưa tên đang trong 24 giờ nghỉ không giữ khoá', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch(); await w.pair()
+    const chat = { threadId: '123', isGroup: true, name: '123', lastAt: Date.now() }
+    await w.setStore({ selectedChats: [chat], serverChats: ['group:123'], msgSeen: { 'my-work-uid': ['group:123'] }, groupAskedAt: { 123: Date.now() - 3600000 } })
+    assert.equal((await w.state()).setup.steps.names.state, 'done')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0 nền: qua eligibleAt khi bàn giao chưa xong thì chưa chụp', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch(); await w.pair()
+    const link = await w.run(w.sw, 'load().then(linkOf)')
+    const handoffs = await w.store('handoffs')
+    const history = await w.store('history')
+    await w.setStore({ handoffs: { ...handoffs, [link]: { ...handoffs[link], done: false } }, history: { ...history, status: 'idle', eligibleAt: Date.now() - 1000 }, setup: { 'my-work-uid': { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 } } })
+    await w.run(w.sw, 'autoStart().then(()=>1)')
+    assert.equal((await w.store('setup'))['my-work-uid'].groups, null)
+    await w.setStore({ handoffs: { ...handoffs, [link]: { ...handoffs[link], done: true } } })
+    await w.run(w.sw, 'autoStart().then(()=>1)')
+    assert.deepEqual((await w.store('setup'))['my-work-uid'].groups, [])
+    assert.equal((await w.store('history')).status, 'running')
+  } finally { await w.close() }
+})
