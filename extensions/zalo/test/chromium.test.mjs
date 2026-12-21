@@ -206,6 +206,8 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     assert.equal((await getPopupState()).includes(secretMarker), false)
     assert.equal(await run(popupSession, "document.querySelector('#connect-label').textContent"), 'Kết nối')
     assert.equal(pairTokenBodies.length, 0, 'chưa bấm Kết nối thì không xin token (T5)')
+    // Tin của worker giả tới 1 giây sau khi trang tải: chờ nó tới thật sự trước khi ghép, nếu không nó có thể tới sau khi ghép (khi đó được lấy là đúng).
+    await waitFor(async () => (await run(zaloSession, 'window.workerCount')) >= 1, 'tin worker trước khi ghép chưa tới')
     // Một nút: phần nền mở tab CRM giả, trang nối cổng vni-crm/1, xin token; phần nền đổi token + verifier lấy mã thiết bị.
     await clickUi('#connect-button')
     assert.equal(await run(popupSession, "document.querySelector('#connect-button').getAttribute('aria-busy')"), 'true', 'nút quay ngay sau cú bấm')
@@ -224,7 +226,7 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     const portText = JSON.stringify(portLog)
     for (const secret of ['my-work-uid', 'fake-device-token', apiBodies[0].verifier, secretMarker]) assert.equal(portText.includes(secret), false, `cổng nối lộ ${secret}`)
     assert.doesNotMatch(portText, /\d{7}/, 'cổng nối không mang dãy số dài')
-    assert.deepEqual(JSON.parse(await getPopupState()).selectedChats, [], 'tin tới trước khi ghép nối không vào danh sách')
+    { const st = JSON.parse(await getPopupState()); assert.deepEqual(st.selectedChats, [], `tin tới trước khi ghép nối không vào danh sách: ${JSON.stringify({ selected: st.selectedChats, chats: st.chats?.length, status: st.status })}`) }
     assert.equal(messageRequests.length, 0, 'tin tới trước khi ghép nối không được gửi')
 
     const emit = async (cmd, messages, field = 'msgs') => {
@@ -3468,6 +3470,27 @@ test('Chromium 1.8.0: ô Gỡ dừng an toàn xuất hiện sau vẫn tìm đư�
     await w.run(page, `(s => { s.value = 'go dung an toan'; s.dispatchEvent(new Event('input')) })(document.querySelector('input.search')); 1`)
     assert.equal(await w.run(page, `(t => !t.hidden && !t.closest('.sec').hidden)(document.querySelector('[data-tile="halt"]'))`), true)
     assert.equal(await w.run(page, `document.querySelector('[data-tile="disconnect"]').hidden`), true)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: màn Chat cập nhật số chờ khi nhận state-changed mà không rời màn', { timeout: 180000 }, async () => {
+  const { w, page } = await homePanel180()
+  try {
+    await panelScreen(w, page, 'chat')
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('← Chat'), 'chưa mở màn Chat')
+    await w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, queueCount: 7 } }).catch(() => {})).then(() => 1)`)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('· 7 chờ'), 'màn Chat chưa cập nhật số chờ')
+    assert.ok((await w.run(page, 'document.body.textContent')).includes('← Chat'))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: tìm chức năng mở nhóm đang thu gọn nếu có kết quả', { timeout: 180000 }, async () => {
+  const { w, page } = await homePanel180()
+  try {
+    await w.run(page, `[...document.querySelectorAll('.sh')].find(b => b.textContent.startsWith('KHÁCH HÀNG')).click(); 1`)
+    assert.equal(await w.run(page, `document.querySelector('[data-tile="notes"]').closest('.grid').hidden`), true)
+    await w.run(page, `(s => { s.value = 'ghi chu'; s.dispatchEvent(new Event('input')) })(document.querySelector('input.search')); 1`)
+    assert.equal(await w.run(page, `(t => !t.hidden && !t.closest('.grid').hidden && !t.closest('.sec').hidden)(document.querySelector('[data-tile="notes"]'))`), true)
   } finally { await w.close() }
 })
 
