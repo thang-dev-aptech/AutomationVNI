@@ -25,7 +25,7 @@ const createCrm = () => {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
     down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0, pairTokens: createPairTokens(), panelGrants: createPairTokens(), panelTokens: new Set(), extId: '',
-    panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [],
+    panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [], panelRepliesStatus: 200,
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
@@ -77,7 +77,7 @@ const createCrm = () => {
           return send(res, 200, group ? { kind: 'group', staffName: 'Nhân viên', channelName: 'Kênh' } : crm.panelChats.get(url.searchParams.get('threadId')) || { kind: 'notFound', staffName: 'Nhân viên', channelName: 'Kênh' })
         }
         if (path === 'panel/tags' && req.method === 'GET') return send(res, 200, crm.panelTags)
-        if (path === 'panel/quick-replies' && req.method === 'GET') return send(res, 200, replies)
+        if (path === 'panel/quick-replies' && req.method === 'GET') return crm.panelRepliesStatus !== 200 ? send(res, crm.panelRepliesStatus, null, 'PANEL_ERROR') : send(res, 200, replies)
         if (/^panel\/customers\/[^/]+\/notes$/.test(path) && req.method === 'POST') return send(res, 200, { body: body?.body })
         if (/^panel\/customers\/[^/]+\/tags\/[^/]+$/.test(path) && ['POST', 'DELETE'].includes(req.method)) return send(res, 200, {})
         return send(res, 404, null, 'NOT_FOUND')

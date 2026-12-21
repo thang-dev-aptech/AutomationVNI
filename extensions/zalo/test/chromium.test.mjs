@@ -3369,6 +3369,58 @@ test('Chromium 1.8.0: làm mới bảng chờ trạng thái mới trước khi �
   } finally { await w.close() }
 })
 
+const homePanel180 = async () => {
+  const f = await setupPanelFoundation(); const { w, id, uid, open } = f
+  await setupDone(w, uid); await panelTestAuth(w)
+  w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+  await open({ threadId: 'panel-a', isGroup: false })
+  const page = await tracedPanel180(w, id)
+  await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="customer"]:not(.off)')`), 'chưa hiện màn ô')
+  return { ...f, page }
+}
+
+test('Chromium 1.8.0: get-state lỗi khi làm mới thì không đọc khách theo trạng thái cũ', { timeout: 180000 }, async () => {
+  const { w, id, uid, page } = await homePanel180()
+  try {
+    await w.setStore({ setup: { [uid]: { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 } } })
+    await w.run(page, `(() => { const s = chrome.runtime.sendMessage; chrome.runtime.sendMessage = function (m, ...r) { if (m?.type === 'get-state') { __panelMessages.push(structuredClone(m)); return Promise.reject(new Error('lỗi thử')) } return s.call(this, m, ...r) } })(); __panelMessages.length = 0; 1`)
+    const start = w.crm.log.length
+    await w.run(w.sw, `chrome.runtime.sendMessage({type:'panel-changed',tabId:${id}}).catch(()=>{}); 1`)
+    await w.waitFor(async () => (await w.run(page, '__panelMessages')).some(m => m.type === 'get-state'), 'chưa hỏi get-state')
+    await sleep(800)
+    const messages = await w.run(page, '__panelMessages')
+    assert.ok(!messages.some(m => m.type?.startsWith('panel-')), `không được đọc khách khi chưa biết trạng thái mới: ${JSON.stringify(messages.map(m => m.type))}`)
+    assert.ok(!w.crm.log.slice(start).some(x => x.path.startsWith('panel/')))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: màn Kết nối CRM mở từ màn ô không bị dựng lại khi tải khách xong', { timeout: 180000 }, async () => {
+  const { w, id, page } = await homePanel180()
+  try {
+    await w.run(page, `document.querySelector('[data-tile="connect"]').click(); 1`)
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('iframe[src="popup.html?view=panel"]')`), 'chưa mở màn kết nối')
+    await w.run(page, `globalThis.__frame180 = document.querySelector('iframe'); __panelResults.length = 0; 1`)
+    await w.run(w.sw, `chrome.runtime.sendMessage({type:'panel-changed',tabId:${id}}).catch(()=>{}); 1`)
+    await w.waitFor(async () => (await w.run(page, '__panelResults')).some(r => r.type === 'panel-view'), 'lượt tải khách chưa xong')
+    await sleep(500)
+    assert.equal(await w.run(page, `document.querySelector('iframe') === globalThis.__frame180 && globalThis.__frame180.isConnected`), true)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: Tin mẫu trả 404 không lặp yêu cầu', { timeout: 180000 }, async () => {
+  const { w, page } = await homePanel180()
+  try {
+    w.crm.panelRepliesStatus = 404
+    const start = w.crm.log.length
+    await panelScreen(w, page, 'replies')
+    await sleep(3000)
+    const calls = w.crm.log.slice(start).filter(x => x.path === 'panel/quick-replies').length
+    assert.ok(calls >= 1 && calls <= 2, `số lần đọc tin mẫu: ${calls}`)
+    const views = w.crm.log.slice(start).filter(x => x.path.startsWith('panel/chat')).length
+    assert.ok(views <= 2, `số lần đọc chat: ${views}`)
+  } finally { await w.close() }
+})
+
 test('Chromium 1.8.0: dừng an toàn trên màn khoá có Gỡ dừng an toàn và Bỏ qua, dùng luôn', { timeout: 180000 }, async () => {
   const { w, id, uid } = await setupPanelFoundation()
   try {

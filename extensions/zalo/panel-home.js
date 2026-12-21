@@ -42,17 +42,23 @@
     if (mode === 'screen:connect' && next.connected && previous?.pairedUid === next.pairedUid) return
     invalidate(); mode = dest; if (dest === 'connect') iframe(); else if (dest === 'lock') lock(); else { home(); refreshView() }
   }
-  async function refreshState() { const token = ++stateToken, next = await send({ type: 'get-state' }); if (token === stateToken) applyState(next) }
+  // true khi trạng thái hiện giữ là mới (vừa áp, hoặc state-changed mới hơn đã áp); false khi get-state lỗi.
+  async function refreshState() {
+    const token = ++stateToken, next = await send({ type: 'get-state' })
+    if (token !== stateToken) return true
+    if (!next) { if (!state) { root.replaceChildren(); node('p', 'Không đọc được trạng thái tiện ích.', root); button(root, 'Thử lại', refresh) } return false }
+    applyState(next); return true
+  }
   async function refreshView() {
     if (!open() || !(mode === 'home' || mode.startsWith('screen:'))) return
     const token = viewToken, result = await panel.load(tabId, token)
     if (token !== viewToken || !open()) return
     lastView = result
-    if (mode === 'home') home(); else if (mode.startsWith('screen:')) screen(mode.slice(7))
+    if (mode === 'home') home(); else if (mode.startsWith('screen:') && mode !== 'screen:connect') screen(mode.slice(7)) // không dựng lại iframe kết nối
   }
   // Chờ trạng thái mới rồi mới đọc khách: trạng thái cũ (vd UID khác đã xong) không được mở đường cho panel-view khi nền đang khoá.
   // Lần làm mới mới hơn (viewToken đổi) tự đọc khách; state-changed đến giữa chừng cũng mới hơn get-state này.
-  async function refresh() { invalidate(); const token = viewToken; if (mode === 'home') home(); else if (mode.startsWith('screen:') && mode !== 'screen:connect') screen(mode.slice(7)); await refreshState(); if (token === viewToken) refreshView() } // màn kết nối: không tải lại iframe giữa luồng ghép
+  async function refresh() { invalidate(); const token = viewToken; if (mode === 'home') home(); else if (mode.startsWith('screen:') && mode !== 'screen:connect') screen(mode.slice(7)); if (await refreshState() && token === viewToken) refreshView() } // màn kết nối: không tải lại iframe giữa luồng ghép
   globalThis.ZaloPanelRefresh = refresh
   function screen(id) {
     root.replaceChildren(); const title = ({customer:'Khách đang chat', tags:'Thẻ', notes:'Ghi chú', history:'Lịch sử', replies:'Tin mẫu', chat:'Chat', old:'Tin cũ', names:'Tên nhóm', hidden:'Chat ẩn', connect:'Kết nối CRM'})[id] || id

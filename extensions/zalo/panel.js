@@ -6,13 +6,16 @@ let loadId = 0
 const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; parent.append(e); return e }
 const button = (parent, label, action) => { const b = node('button', label, parent); b.type = 'button'; b.addEventListener('click', action); return b }
 const section = (title) => { const s = node('section', null, root); if (title) node('h2', title, s); return s }
+const notFoundOnce = new Set()
 const send = async (type, extra = {}) => {
   const tabId = current.tabId, seq = current.seq, id = loadId
   if (tabId == null || seq == null) return null
   let r
   try { r = await chrome.runtime.sendMessage({ type, tabId, seq, ...extra }) } catch { return null }
   if (id !== loadId || tabId !== current.tabId || seq !== current.seq || r?.tabId !== tabId) return null
-  if (r.error === 'stale' || r.error === 'not-found' || r.show === 'reload' || r.seq !== seq) { globalThis.ZaloPanelRefresh?.(); return null }
+  // 404 của cùng thao tác trên cùng chat chỉ làm mới một lần: màn tự gửi lại thao tác đó sau khi vẽ (vd Tin mẫu) sẽ lặp mãi.
+  if (r.error === 'not-found') { const key = `${seq}|${type}`; if (notFoundOnce.has(key)) return null; notFoundOnce.add(key); globalThis.ZaloPanelRefresh?.(); return null }
+  if (r.error === 'stale' || r.show === 'reload' || r.seq !== seq) { globalThis.ZaloPanelRefresh?.(); return null }
   if (r.error === 'need-crm') { globalThis.ZaloPanelRefresh?.(); return null }
   return r
 }
