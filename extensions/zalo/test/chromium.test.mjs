@@ -2303,6 +2303,8 @@ test('Chromium: danh sách ẩn vượt giới hạn rồi đóng tab nguồn v�
     assert.notEqual((JSON.parse(await w.allSession()).hiddenTabs || {})[id], uid) // gate tab một cũng đóng
     await w.closeTab(target)
     await w.waitFor(async () => (await w.run(w.sw, 'chrome.tabs.query({url:ZALO_URLS}).then(x=>x.length)')) === 1, 'tab hai chưa đóng')
+    // Giả lập đồng hồ hệ thống bị chỉnh lùi: lúc ghi dấu nhỏ hơn docOrigin của tài liệu cũ. Tài liệu cũ vẫn không mở được gate.
+    await w.run(w.sw, `chrome.storage.session.get('hiddenIncomplete').then(x => chrome.storage.session.set({ hiddenIncomplete: { ...x.hiddenIncomplete, [${JSON.stringify(uid)}]: { ...x.hiddenIncomplete[${JSON.stringify(uid)}], at: 0 } } })).then(() => 1)`)
     // Tab một phát lại danh sách cũ (cùng tài liệu, không có panel-a): gate vẫn đóng.
     await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:[]})})); 1`)
     await sleep(1000)

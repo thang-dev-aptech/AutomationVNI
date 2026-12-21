@@ -891,11 +891,15 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       const gates = { ...hiddenTabs, [tabId]: '' }
       // Danh sách vượt giới hạn: danh sách cũ của mọi tab khác cùng UID có thể thiếu chat vừa ẩn, nên đóng gate của tất cả
       // và ghi dấu theo UID (storage.session, còn qua đóng tab và phần nền khởi động lại). Gate của UID chỉ mở lại khi có
-      // danh sách đủ từ chính tài liệu đã báo vượt giới hạn, hoặc từ tài liệu bắt đầu tải sau lúc đó (trang mới đọc lại danh sách ẩn).
+      // danh sách đủ từ chính tài liệu đã báo vượt giới hạn, hoặc từ tài liệu mới (chưa có lúc ghi dấu và bắt đầu tải sau lúc đó).
       const flag = hiddenIncomplete[uid]
-      const stillIncomplete = incomplete || (!!flag && data.docId !== flag.docId && !(Number(data.docOrigin) > flag.at))
+      // Tài liệu đã có lúc ghi dấu (flag.docs) luôn là cũ, không dựa vào đồng hồ (đồng hồ hệ thống có thể bị chỉnh lùi).
+      // Chỉ tài liệu chưa từng thấy lúc đó mới so docOrigin với lúc ghi dấu.
+      const stillIncomplete = incomplete || (!!flag && data.docId !== flag.docId &&
+        ((flag.docs || []).includes(data.docId) || !(Number(data.docOrigin) > flag.at)))
       if (incomplete) {
-        hiddenIncomplete[uid] = { docId: data.docId, at: Date.now() }
+        const docs = Object.values(await loadTabDocs()).map(doc => doc?.docId).filter(id => typeof id === 'string')
+        hiddenIncomplete[uid] = { docId: data.docId, at: Date.now(), docs: [...new Set([...(flag?.docs || []), ...docs])].slice(-50) }
         for (const [id, gate] of Object.entries(gates)) if (gate === uid) { gates[id] = ''; delete docsKept[id] }
       } else if (!stillIncomplete) delete hiddenIncomplete[uid]
       await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: gates, hiddenDocs: docsKept, hiddenIncomplete })
