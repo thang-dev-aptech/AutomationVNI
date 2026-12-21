@@ -48,7 +48,7 @@ const createCrm = () => {
       if (path === 'panel-grants' && req.method === 'POST') return send(res, 200, { grant: crm.panelGrants.issue(body?.challenge) })
       if (path === 'pair' && req.method === 'POST') {
         if (!crm.pairTokens.claim(body?.pairToken, body?.verifier)) return send(res, 401, null, 'PAIRING_INVALID')
-        const t = `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
+        const t = crm.reuseToken || `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
         const ch = channelOf(body.zaloUserId)
         crm.tokens.set(t, { uid: body.zaloUserId }); ch.devices.set(t, { revoked: false, handoff: null, createdAt: Date.now() })
         return send(res, 200, { deviceToken: t, channelId: `channel-${body.zaloUserId}` })
@@ -92,6 +92,7 @@ const createCrm = () => {
       if (path === 'chats' && req.method === 'PUT') { ch.chats = body.chats; return send(res, 200, { count: body.chats.length }) }
       if (path === 'messages' && req.method === 'POST') {
         crm.messages.push(body)
+        if (crm.holdMessages) await crm.holdMessages
         if (crm.failMessages) return send(res, crm.failMessages, null, 'TEST_FAIL')
         const results = body.messages.map(m => {
           const selected = ch.chats.some(c => c.threadId === m.threadId)

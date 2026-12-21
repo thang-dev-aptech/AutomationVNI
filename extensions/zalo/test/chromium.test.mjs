@@ -2939,4 +2939,97 @@ test('Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang
       assert.equal(await w.store('restoreGen'), 0)
     } finally { release?.(); await w.close() }
   })
+  const uid = 'my-work-uid'
+  const puts = w => w.crm.log.filter(x => x.path === 'chats' && x.method === 'PUT').length
+  const groups = Array.from({ length: 16 }, (_, i) => ({ threadId: String(9100 + i), isGroup: true, name: i ? `Nhóm ${i}` : 'Tên 9100', lastAt: 1700000000000 + i })) // nhóm 9100 trùng tên Zalo giả đặt, để việc học tên không gây PUT
+  const keys = groups.map(x => `group:${x.threadId}`)
+  const seed = async (w, rows) => {
+    w.zalo.hiddenIds = ['9999']
+    await w.launch(); await w.pair()
+    w.crm.failMessages = 500
+    await w.touchGroups(['9100'])
+    await w.waitFor(async () => (await w.idb('queue')).length > 0, 'chưa có tin mẫu')
+    await w.waitFor(async () => w.crm.channel(uid).chats.some(c => c.threadId === '9100') && !await w.store('selectionPending'), 'chưa đồng bộ chat mẫu')
+    await fillQueue(w, 2)
+    w.crm.holdMessages = new Promise(resolve => { w.releaseMessages = resolve })
+    w.crm.failMessages = 0
+    await w.idbPut('queue', (await w.idb('queue')).map(row => ({ ...row, nextAttempt: 0 })))
+    w.crm.channel(uid).chats = rows
+    await w.setStore({ selectedChats: groups, serverChats: keys, msgSeen: { [uid]: keys }, selectionPending: false, pairSettled: true, restoreTryAt: 0, retryAt: 0, failures: 0, history: { ...(await w.store('history')), status: 'running' } })
+    await w.run(w.sw, "chrome.storage.local.remove(['restoreGen','setup']).then(() => 1)")
+    return await w.idb('queue')
+  }
+  const plain = groups.map(({ lastAt, ...row }) => row)
+  for (const [name, rows, mismatch] of [
+    ['từ 1.7.0, khớp', plain, false],
+    ['từ 1.7.0, CRM khác máy', [...plain, { threadId: '9998', isGroup: true, name: 'Khác' }, { threadId: '9999', isGroup: true, name: 'Ẩn' }], true],
+    ['từ 1.7.0, CRM chỉ thiếu chat của máy', plain.slice(1), false],
+    ['từ 1.7.0, CRM chỉ thêm chat ẩn', [...plain, { threadId: '9999', isGroup: true, name: 'Ẩn' }], false],
+  ]) await t.test(name, async () => {
+    const w = await createWorld()
+    try {
+      const queue = await seed(w, rows)
+      const beforeGets = gets(w), beforePuts = puts(w)
+      await w.restartWorker()
+      await w.waitFor(async () => await w.store(mismatch ? 'restoreMismatch' : 'restoreGen') === await w.store('pairGen'), 'chưa đối chiếu')
+      assert.equal(gets(w), beforeGets + 1)
+      assert.equal(puts(w), beforePuts)
+      assert.deepEqual(await w.store('selectedChats'), groups)
+      assert.deepEqual(await w.store('serverChats'), keys)
+      assert.deepEqual(await w.idb('queue'), queue)
+      if (mismatch) {
+        assert.equal((await w.state()).setup.steps.stopped, 'ds-crm-khac')
+        await w.run(w.sw, "(async () => { const x = await chrome.storage.local.get('restoreTryAt'); Date.now = () => x.restoreTryAt + 60000; return 1 })()")
+        await w.run(w.sw, 'runActive().then(() => 1)')
+        assert.equal(gets(w), beforeGets + 1)
+        assert.deepEqual(await w.sendMessage({ type: 'setup-skip', uid }), { ok: true })
+      } else if (name === 'từ 1.7.0, khớp') {
+        await w.state()
+        assert.deepEqual((await w.store('setup'))[uid].groups, keys.slice(1).reverse().map(k => k.slice(6)))
+        assert.equal((await w.store('setup'))[uid].syncedAt, 0)
+        w.releaseMessages(); w.releaseMessages = null
+        await w.run(w.sw, 'tick().then(() => 1)')
+        await w.waitFor(async () => (await w.idb('queue')).length === 0, 'hàng đợi chưa rút', 60000)
+        await w.waitFor(async () => (await w.store('setup'))[uid].syncedAt > 0, 'chưa ghi syncedAt')
+        assert.equal(puts(w), beforePuts)
+      }
+    } finally { w.releaseMessages?.(); await w.close() }
+  })
+  for (const lateError of [false, true]) await t.test(lateError ? 'lỗi muộn của lần ghép cũ' : 'ghép lại trong lúc đang hỏi', async () => {
+    const w = await createWorld(); let release
+    try {
+      await w.launch()
+      w.crm.holdChats = new Promise(resolve => { release = resolve })
+      const verifier = randomBytes(32).toString('base64url')
+      const pairToken = w.crm.pairTokens.issue(createHash('sha256').update(verifier).digest('base64url'))
+      await w.run(w.sw, `globalThis.__oldPairDone = false; pair({ origin: ${JSON.stringify(`http://127.0.0.1:${w.crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} }).finally(() => { __oldPairDone = true }); 1`)
+      await w.waitFor(async () => !!await w.store('deviceToken') && gets(w) === 1, 'lần ghép đầu chưa hỏi CRM')
+      const oldGen = await w.store('pairGen'), token = await w.store('deviceToken'), origin = await w.store('crmOrigin')
+      await w.run(w.sw, 'disconnect().then(() => 1)')
+      await w.sendMessage({ type: 'connect-cancel' }); await w.sendMessage({ type: 'connect-dismiss' })
+      await w.waitFor(async () => await w.run(w.popup, "(b => !b.hidden && !b.disabled)(document.querySelector('#connect-button'))"), 'nút kết nối chưa sẵn sàng')
+      w.crm.holdChats = null
+      if (lateError) w.crm.reuseToken = token
+      await w.pair()
+      await w.waitFor(async () => await w.store('restoreGen') === await w.store('pairGen'), 'lần ghép mới chưa đối chiếu')
+      const selected = await w.store('selectedChats')
+      const fields = ['restoreFailedAt', 'restoreGen', 'restoreMismatch', 'netError']
+      const before = await Promise.all(fields.map(k => w.store(k)))
+      if (lateError) {
+        assert.equal(await w.store('deviceToken'), token)
+        assert.equal(await w.store('crmOrigin'), origin)
+        w.crm.failChats = true
+      } else w.crm.channel(uid).chats = [{ threadId: '9200', isGroup: true, name: 'Chỉ có trong phản hồi cũ' }] // nếu phản hồi cũ bị áp, selectedChats sẽ đổi
+      release(); release = null
+      await w.waitFor(async () => await w.run(w.sw, '__oldPairDone'), 'lần ghép cũ chưa kết thúc')
+      assert.notEqual(await w.store('restoreGen'), oldGen)
+      assert.deepEqual(await w.store('selectedChats'), selected)
+      if (lateError) {
+        assert.deepEqual(await Promise.all(fields.map(k => w.store(k))), before)
+        assert.equal((await w.state()).setup.steps.stopped, '')
+        assert.deepEqual(await w.sendMessage({ type: 'setup-skip', uid }), { ok: false })
+      }
+    } finally { release?.(); await w.close() }
+  })
+
 })
