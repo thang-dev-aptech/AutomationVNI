@@ -1,3 +1,4 @@
+using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.Crm.Customers;
@@ -24,6 +25,10 @@ namespace Backend.Data;
 
 public interface IAppDbContext
 {
+    DbSet<ZaloPersonalPanelGrantModel> ZaloPersonalPanelGrants { get; }
+    DbSet<ZaloPersonalPanelTokenModel> ZaloPersonalPanelTokens { get; }
+    DbSet<ZaloPersonalPanelRevocationModel> ZaloPersonalPanelRevocations { get; }
+    DbSet<ZaloPersonalPanelRevokedSessionModel> ZaloPersonalPanelRevokedSessions { get; }
     DbSet<ApiLogModel> ApiLogs { get; }
     DbSet<ChannelMetricDailyModel> ChannelMetricDaily { get; }
     DbSet<CrmCustomerActionLogModel> CrmCustomerActionLogs { get; }

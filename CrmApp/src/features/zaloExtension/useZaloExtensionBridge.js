@@ -23,6 +23,7 @@ export function useZaloExtensionBridge(userId) {
           runtime: window.chrome?.runtime,
           chromeBrowser: Boolean(window.chrome),
           getCanPair: () => canPairRef.current,
+          requestPanelGrant: (challenge) => zaloPersonalApi.createPanelGrant(challenge),
           requestPairToken: (challenge) => zaloPersonalApi.createPairToken(challenge),
           onStatus: setStatus,
           onEvent: pushEvent,
@@ -33,6 +34,7 @@ export function useZaloExtensionBridge(userId) {
       .catch(() => { if (alive) setPermissions(null) })
     return () => {
       alive = false
+      bridgeRef.current?.clearPanel()
       bridgeRef.current?.stop()
       bridgeRef.current = null
       useZaloExtensionStore.getState().reset()

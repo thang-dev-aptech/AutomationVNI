@@ -74,8 +74,19 @@ public sealed class ZaloPersonalPurgeInProgressException : InvalidOperationExcep
     public ZaloPersonalPurgeInProgressException() : base("dang-xoa-lich-su") { }
 }
 
+public sealed record ZaloPersonalPanelTokenResult(string PanelToken, DateTime ExpiresAt);
+public sealed record ZaloPersonalPanelIdentity(Guid UserId, string SessionVersion);
+
 public interface IZaloPersonalStore
 {
+    Task<string?> CreatePanelGrantAsync(Guid userId, string jti, string challenge, string sessionVersion, DateTime now, CancellationToken ct)
+        => throw new NotSupportedException("Panel tokens are not configured.");
+    Task<ZaloPersonalPanelTokenResult?> RedeemPanelGrantAsync(Guid deviceId, Guid channelId, string grant, string verifier, DateTime now, Func<Guid, string, CancellationToken, Task<bool>> validateUser, CancellationToken ct)
+        => throw new NotSupportedException("Panel tokens are not configured.");
+    Task RevokePanelTokensAsync(Guid userId, string jti, DateTime jwtExpiresAt, DateTime now, CancellationToken ct)
+        => throw new NotSupportedException("Panel tokens are not configured.");
+    Task<ZaloPersonalPanelIdentity?> AuthenticatePanelTokenAsync(Guid deviceId, Guid channelId, string panelToken, DateTime now, CancellationToken ct)
+        => throw new NotSupportedException("Panel tokens are not configured.");
     Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct);
     Task<IReadOnlyList<ZaloPersonalAccount>> GetAccountsAsync(CancellationToken ct);
     Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct);

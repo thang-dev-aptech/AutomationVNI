@@ -10,6 +10,7 @@ public interface ICrmCustomerStore
     Task<bool> PhoneExistsAsync(string phone, Guid? exceptCustomerId, CancellationToken ct);
     Task<bool> TagExistsAsync(Guid id, CancellationToken ct);
     Task<bool> HasTagAsync(Guid customerId, Guid tagId, CancellationToken ct);
+    Task<CrmCustomerTagLinkModel?> FindActiveTagLinkAsync(Guid customerId, Guid tagId, CancellationToken ct);
     void StageTagLink(CrmCustomerTagLinkModel tagLink);
     void StageActionLog(CrmCustomerActionLogModel log);
     void StagePhoneSuggestion(CrmCustomerPhoneSuggestionModel suggestion);

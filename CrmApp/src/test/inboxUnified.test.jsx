@@ -373,6 +373,8 @@ describe('AC crm-inbox-list-test (56154ec6) — Unified Inbox Vitest', () => {
 
   // 6. Periodic refresh and focus refetch
   it('automatically refetches inbox periodically and when returning to window tab', async () => {
+    vi.spyOn(inboxApi, 'markRead').mockResolvedValue()
+    vi.spyOn(inboxApi, 'getMessage').mockResolvedValue(mockMessageDetailOpen)
     const filterSpy = vi.spyOn(inboxApi, 'filter').mockResolvedValue({
       items: [mockMessageItem],
     })

@@ -11,6 +11,7 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.Reminders.Application;
+using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.SocialChannel;
@@ -771,6 +772,87 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         await using var db = new AppDbContext(_options);
         Assert.True(await db.CrmCustomerActionLogs.AnyAsync(x => x.ActionType == "CsvExport"));
+    }
+
+    [Fact]
+    public async Task Csv_ExportThenImport_RestoresFormulaNamesAndPhone()
+    {
+        await CreateCustomerAsync("=Lan", "+84901234567");
+        await CreateCustomerAsync("'=Mai");
+        await CreateCustomerAsync("'Hoa");
+        await using var scope = _host.Services.CreateAsyncScope();
+        var care = scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>();
+        var (bytes, _) = await care.ExportCsvAsync();
+        var csv = Encoding.UTF8.GetString(bytes);
+        Assert.Contains("Id,Tên,Số điện thoại,Ngày tạo,Thẻ,Kênh Zalo,Tên Zalo,Lần nhắn cuối", csv);
+        Assert.Contains("'=Lan", csv);
+        Assert.Contains("''=Mai", csv);
+        Assert.Contains("'+84901234567", csv);
+        using var stream = new MemoryStream(bytes);
+        var preview = await care.PreviewCsvAsync(stream, bytes.Length);
+        Assert.Contains(preview.Rows, row => row.DisplayName == "=Lan" && row.PhoneRaw == "+84901234567" && row.Status != "create");
+        Assert.Contains(preview.Rows, row => row.DisplayName == "'=Mai");
+        Assert.Contains(preview.Rows, row => row.DisplayName == "'Hoa");
+    }
+
+    [Fact]
+    public async Task Csv_ExportThenImport_RestoresSpecialCharactersAndSemicolonFields()
+    {
+        var names = new[] { "'\rLan", "\tLan", "=Lan", "'=Mai", "'Hoa", "Lan;Anh" };
+        var ids = new List<Guid>();
+        foreach (var name in names)
+            ids.Add(await CreateCustomerAsync("Temporary " + Guid.NewGuid(), name == "Lan;Anh" ? "+84901234567" : null));
+        await using (var db = new AppDbContext(_options))
+        {
+            for (var i = 0; i < names.Length; i++)
+                (await db.CrmCustomers.SingleAsync(x => x.Id == ids[i])).DisplayName = names[i];
+            foreach (var name in new[] { "A", "B" })
+            {
+                var tag = new CrmTagModel { Id = Guid.NewGuid(), Name = name, CreatedAt = DateTime.UtcNow };
+                db.CrmTags.Add(tag);
+                db.CrmCustomerTagLinks.Add(new CrmCustomerTagLinkModel { Id = Guid.NewGuid(), CrmCustomerId = ids[^1], CrmTagId = tag.Id, CreatedAt = DateTime.UtcNow });
+            }
+            await db.SaveChangesAsync();
+        }
+        await using var scope = _host.Services.CreateAsyncScope();
+        var care = scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>();
+        var (bytes, _) = await care.ExportCsvAsync();
+        Assert.Contains("\"A; B\"", Encoding.UTF8.GetString(bytes));
+        using var stream = new MemoryStream(bytes);
+        var preview = await care.PreviewCsvAsync(stream, bytes.Length);
+        foreach (var name in names)
+            Assert.Contains(preview.Rows, row => row.DisplayName == name);
+        Assert.Contains(preview.Rows, row => row.DisplayName == "Lan;Anh" && row.PhoneRaw == "+84901234567");
+    }
+
+    [Fact]
+    public async Task Csv_ExportIncludesSortedTagsAndZaloAndIgnoresDeletedIdentity()
+    {
+        var customer = await CreateCustomerAsync("Lan");
+        var at = new DateTime(2026, 12, 19, 1, 5, 0, DateTimeKind.Utc);
+        await using (var db = new AppDbContext(_options))
+        {
+            foreach (var name in new[] { "B", "A" })
+            {
+                var tag = new CrmTagModel { Id = Guid.NewGuid(), Name = name, CreatedAt = at };
+                db.CrmTags.Add(tag);
+                db.CrmCustomerTagLinks.Add(new CrmCustomerTagLinkModel { Id = Guid.NewGuid(), CrmCustomerId = customer, CrmTagId = tag.Id, CreatedAt = at });
+            }
+            for (var i = 0; i < 3; i++)
+            {
+                var channel = Guid.NewGuid();
+                var external = $"csv-{i}-{customer}";
+                db.SocialChannels.Add(new SocialChannelModel { Id = channel, Platform = SocialPlatform.Zalo, PageName = $"K{i+1}", ExternalPageId = external, AccessToken = "test", CreatedAt = at });
+                db.CrmCustomerIdentities.Add(new CrmCustomerIdentityModel { Id = Guid.NewGuid(), CrmCustomerId = customer, SocialChannelId = channel, Platform = SocialPlatform.Zalo, ExternalId = external, DisplayName = new[] { "X", "Y", "Z" }[i], CreatedAt = at.AddMinutes(i), IsDeleted = i == 2 });
+                db.PageConversations.Add(new PageConversationModel { Id = Guid.NewGuid(), SocialChannelId = channel, ParticipantExternalId = external, ExternalConversationId = external, LastMessageAt = at.AddMinutes(i == 2 ? 300 : 0), CreatedAt = at });
+            }
+            await db.SaveChangesAsync();
+        }
+        await using var scope = _host.Services.CreateAsyncScope();
+        var care = scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>();
+        var (bytes, _) = await care.ExportCsvAsync();
+        var csv = Encoding.UTF8.GetString(bytes);
+        Assert.Contains("\"A; B\",\"K1; K2\",\"X; Y\",19/12/2026 08:05", csv);
     }
 
     private async Task<Guid> CreateCustomerAsync(string name, string? phone = null)

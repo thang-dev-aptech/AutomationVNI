@@ -17,6 +17,7 @@ using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Infrastructure;
+using Backend.Modules.PageMessage.ZaloPersonal.Api;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Modules.SocialComment;
@@ -63,6 +64,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     private readonly Dictionary<string, Guid> _actors = new();
     private Guid _watcherUserId;
     private Guid _channelId;
+    private readonly PanelChannel _panelChannel = new();
     private int _seq;
 
     public CrmEndpointRoleSuccessMatrixTests()
@@ -108,6 +110,8 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddCrmAudit();
                     services.AddCrmOpportunities();
                     services.AddCrmQuickReplies();
+                    services.AddCrmZaloPanel();
+                    services.AddSingleton(_panelChannel);
                     services.AddCrmScheduledMessages();
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
@@ -121,7 +125,8 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddCrmMockMessagingCore();
                     services.AddScoped<SocialCommentService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
-                        .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
+                        .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { })
+                        .AddScheme<AuthenticationSchemeOptions, PanelTestAuthHandler>(ZaloPanelAuthenticationHandler.SchemeName, _ => { });
                     services.AddAuthorization();
                     services.AddControllers(o => o.Filters.Add<GlobalExceptionFilter>())
                         .AddApplicationPart(typeof(CrmCustomerController).Assembly);
@@ -152,6 +157,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
             _actors[role] = await SeedUserAsync($"{role.ToLowerInvariant()}@matrix.test", role);
         _watcherUserId = await SeedUserAsync("watcher@matrix.test", "Reviewer");
         _channelId = await SeedChannelAsync();
+        _panelChannel.Id = await SeedChannelAsync(zalo: true);
     }
 
     public async Task DisposeAsync()
@@ -167,6 +173,27 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     /// <summary>Mỗi endpoint: hàm dựng request trên dữ liệu seed MỚI (thao tác ghi không ảnh hưởng lượt sau).</summary>
     private Dictionary<string, Func<Task<Call>>> Cases() => new()
     {
+        ["GET api/zalo-personal/panel/chat"] = () => Url("api/zalo-personal/panel/chat?threadId=matrix_thread"),
+        ["POST api/zalo-personal/panel/customers/{id:guid}/notes"] = async () =>
+            new Call($"api/zalo-personal/panel/customers/{await SeedZaloCustomerAsync()}/notes", Json(new { body = "ghi chú" })),
+        ["POST api/zalo-personal/panel/customers/{id:guid}/tags/{tagId:guid}"] = async () =>
+            new Call($"api/zalo-personal/panel/customers/{await SeedZaloCustomerAsync()}/tags/{await SeedTagAsync()}", Json(new { })),
+        ["DELETE api/zalo-personal/panel/customers/{id:guid}/tags/{tagId:guid}"] = async () =>
+        {
+            var customerId = await SeedZaloCustomerAsync();
+            var tagId = await SeedTagAsync();
+            await using var db = new AppDbContext(_options);
+            db.CrmCustomerTagLinks.Add(new CrmCustomerTagLinkModel
+            {
+                Id = Guid.NewGuid(), CrmCustomerId = customerId, CrmTagId = tagId,
+                CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+            });
+            await db.SaveChangesAsync();
+            return new Call($"api/zalo-personal/panel/customers/{customerId}/tags/{tagId}");
+        },
+        ["GET api/zalo-personal/panel/tags"] = () => Url("api/zalo-personal/panel/tags"),
+        ["GET api/zalo-personal/panel/quick-replies"] = () => Url("api/zalo-personal/panel/quick-replies"),
+
         ["GET api/CrmAutoAssign"] = () => Url("api/CrmAutoAssign"),
         ["PUT api/CrmAutoAssign"] = () => Url("api/CrmAutoAssign", new { isEnabled = false, assigneeUserIds = Array.Empty<Guid>() }),
 
@@ -230,6 +257,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         ["POST api/CrmInbox/filter"] = () => Url("api/CrmInbox/filter", new { index = 1, size = 10 }),
         ["GET api/CrmInbox/sources"] = () => Url("api/CrmInbox/sources"),
         ["GET api/CrmInbox/channel-activity"] = () => Url("api/CrmInbox/channel-activity"),
+        ["GET api/CrmInbox/message/{id:guid}/export"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}/export"),
         ["GET api/CrmInbox/message/{id:guid}"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}"),
         ["GET api/CrmInbox/comment/{id:guid}"] = async () => new Call($"api/CrmInbox/comment/{await SeedCommentAsync()}"),
         ["GET api/CrmInbox/{kind}/{id:guid}/customer"] = async () =>
@@ -584,13 +612,14 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         return user.Id;
     }
 
-    private async Task<Guid> SeedChannelAsync()
+    private async Task<Guid> SeedChannelAsync(bool zalo = false)
     {
         await using var db = new AppDbContext(_options);
         var id = Guid.NewGuid();
         db.SocialChannels.Add(new SocialChannelModel
         {
-            Id = id, Platform = SocialPlatform.Facebook, ChannelType = SocialChannelType.Page, PageName = "Matrix Page",
+            Id = id, Platform = zalo ? SocialPlatform.Zalo : SocialPlatform.Facebook,
+            ChannelType = zalo ? SocialChannelType.ZaloPersonal : SocialChannelType.Page, PageName = "Matrix Page",
             ExternalPageId = $"ext-{id:N}", AccessToken = "token", IsActive = true, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
         });
         await db.SaveChangesAsync();
@@ -607,6 +636,20 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         });
         await db.SaveChangesAsync();
         return id;
+    }
+
+    private async Task<Guid> SeedZaloCustomerAsync()
+    {
+        var customerId = await SeedCustomerAsync();
+        await using var db = new AppDbContext(_options);
+        db.CrmCustomerIdentities.Add(new CrmCustomerIdentityModel
+        {
+            Id = Guid.NewGuid(), CrmCustomerId = customerId, Platform = SocialPlatform.Zalo,
+            SocialChannelId = _panelChannel.Id, ExternalId = Guid.NewGuid().ToString("N"),
+            Source = CrmIdentitySource.Message, IsDeleted = false, CreatedAt = DateTime.UtcNow, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return customerId;
     }
 
     private async Task<(Guid CustomerId, Guid NoteId)> SeedNoteAsync()
@@ -746,6 +789,36 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         public Task<ProviderActionResult> ManagePendingAsync(
             string externalCommentId, string accessToken, bool approve, CancellationToken ct = default)
             => Task.FromResult(ProviderActionResult.Ok());
+    }
+
+    private sealed class PanelChannel
+    {
+        public Guid Id { get; set; }
+    }
+
+    private sealed class PanelTestAuthHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder,
+        PanelChannel channel) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var header = Request.Headers.Authorization.ToString();
+            if (string.IsNullOrWhiteSpace(header) || !header.StartsWith(TestAuthHandler.SchemeName, StringComparison.Ordinal))
+                return Task.FromResult(AuthenticateResult.NoResult());
+            var parts = header[(TestAuthHandler.SchemeName.Length + 1)..].Split(':', 2);
+            var identity = new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, $"{parts[0].ToLowerInvariant()}@matrix.test"),
+                new Claim(ClaimTypes.NameIdentifier, parts[1]),
+                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim("channel_id", channel.Id.ToString()),
+                new Claim("staff_name", "Matrix Staff")
+            ], ZaloPanelAuthenticationHandler.SchemeName);
+            return Task.FromResult(AuthenticateResult.Success(
+                new AuthenticationTicket(new ClaimsPrincipal(identity), ZaloPanelAuthenticationHandler.SchemeName)));
+        }
     }
 
     private sealed class TestAuthHandler(

@@ -20,7 +20,7 @@ public class CrmCustomerCareService(
     ICrmOpportunityLinks opportunityLinks)
 {
     private static readonly UTF8Encoding Utf8Bom = new(encoderShouldEmitUTF8Identifier: true);
-    private static readonly TimeZoneInfo VietnamTz = ResolveVietnamTz();
+    private static readonly TimeZoneInfo VietnamTz = CrmVietnamTime.Zone;
 
     public async Task<CrmCustomerDetailResponse> CreateManualAsync(
         CreateCrmCustomerRequest request, CancellationToken ct = default)
@@ -245,10 +245,11 @@ public class CrmCustomerCareService(
     }
 
     public async Task<IReadOnlyList<CrmTimelineItemResponse>> GetTimelineAsync(
-        Guid customerId, CancellationToken ct = default)
+        Guid customerId, CancellationToken ct = default, Guid? channelId = null)
     {
         await EnsureCustomerAsync(customerId, ct);
         var identities = await timeline.ListIdentitiesAsync(customerId, ct);
+        if (channelId.HasValue) identities = identities.Where(x => x.SocialChannelId == channelId.Value).ToList();
 
         var items = new List<CrmTimelineItemResponse>();
         var channelIds = identities.Select(x => x.SocialChannelId).Distinct().ToList();
@@ -261,7 +262,7 @@ public class CrmCustomerCareService(
             if (conversations.Count > 0)
             {
                 var messages = await timeline.ListMessagesAsync(conversations, ct);
-                foreach (var m in messages)
+                foreach (var m in messages.Where(x => !channelId.HasValue || x.SocialChannelId == channelId.Value))
                 {
                     items.Add(new CrmTimelineItemResponse
                     {
@@ -295,7 +296,7 @@ public class CrmCustomerCareService(
             }
 
             var comments = await timeline.ListCommentsAsync(idn.SocialChannelId, idn.ExternalId, ct);
-            foreach (var c in comments)
+            foreach (var c in comments.Where(x => !channelId.HasValue || x.SocialChannelId == channelId.Value))
             {
                 items.Add(new CrmTimelineItemResponse
                 {
@@ -352,7 +353,7 @@ public class CrmCustomerCareService(
                 Kind = "customer-change",
                 At = log.CreatedAt,
                 Title = CustomerChangeTimelineTitle(log.ActionType),
-                Body = log.PayloadJson,
+                Body = channelId.HasValue ? null : log.PayloadJson,
                 RefId = log.Id,
                 Actor = log.ActorUserName
             });
@@ -425,13 +426,17 @@ public class CrmCustomerCareService(
         var rows = await csv.ListExportRowsAsync(ct);
 
         var sb = new StringBuilder();
-        sb.AppendLine("Id,Tên,Số điện thoại,Ngày tạo");
+        sb.AppendLine("Id,Tên,Số điện thoại,Ngày tạo,Thẻ,Kênh Zalo,Tên Zalo,Lần nhắn cuối");
         foreach (var c in rows)
         {
             sb.Append(Escape(c.Id.ToString())).Append(',')
                 .Append(Escape(c.DisplayName)).Append(',')
                 .Append(Escape(c.PhoneE164 ?? "")).Append(',')
-                .Append(Escape(c.CreatedAt.ToString("o", CultureInfo.InvariantCulture)))
+                .Append(Escape(c.CreatedAt.ToString("o", CultureInfo.InvariantCulture))).Append(',')
+                .Append(Escape(string.Join("; ", c.Tags))).Append(',')
+                .Append(Escape(string.Join("; ", c.ZaloChannels))).Append(',')
+                .Append(Escape(string.Join("; ", c.ZaloNames))).Append(',')
+                .Append(Escape(c.LastMessageAt is null ? "" : TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(c.LastMessageAt.Value, DateTimeKind.Utc), CrmVietnamTime.Zone).ToString("dd/MM/yyyy HH:mm")))
                 .AppendLine();
         }
 
@@ -466,7 +471,7 @@ public class CrmCustomerCareService(
         ValidateCsvLength(length);
         using var reader = new StreamReader(input, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var text = await reader.ReadToEndAsync(ct);
-        var records = ReadCsvRecords(text);
+        var records = ReadCsvRecords(text, preserveQuotedNewlines: true);
         if (records.Count < 2)
             throw new InvalidOperationException("CSV cần dòng tiêu đề và ít nhất một dòng dữ liệu");
 
@@ -489,10 +494,10 @@ public class CrmCustomerCareService(
         {
             var cells = records[i].Cells;
             var row = new CrmCsvPreviewRow { LineNumber = records[i].LineNumber };
-            row.DisplayName = GetCell(cells, nameIdx).Trim();
-            row.PhoneRaw = phoneIdx >= 0 ? GetCell(cells, phoneIdx).Trim() : null;
+            row.DisplayName = DecodeCsvIdentityCell(GetCell(cells, nameIdx));
+            row.PhoneRaw = phoneIdx >= 0 ? DecodeCsvIdentityCell(GetCell(cells, phoneIdx)) : null;
             // Chỉ cắt khoảng trắng ngang; xuống dòng đầu/cuối trong ô có ngoặc kép là dữ liệu của ghi chú.
-            row.Note = noteIdx >= 0 ? GetCell(cells, noteIdx).Trim(' ', '\t') : null;
+            row.Note = noteIdx >= 0 ? NormalizeCsvNewlines(GetCell(cells, noteIdx)).Trim(' ', '\t') : null;
             if (string.IsNullOrWhiteSpace(row.Note)) row.Note = null;
 
             if (string.IsNullOrWhiteSpace(row.DisplayName))
@@ -557,18 +562,6 @@ public class CrmCustomerCareService(
         UpdatedAt = n.UpdatedAt
     };
 
-    private static TimeZoneInfo ResolveVietnamTz()
-    {
-        foreach (var id in new[] { "Asia/Ho_Chi_Minh", "SE Asia Standard Time" })
-        {
-            try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
-            catch (TimeZoneNotFoundException) { }
-            catch (InvalidTimeZoneException) { }
-        }
-
-        return TimeZoneInfo.CreateCustomTimeZone("VN", TimeSpan.FromHours(7), "VN", "VN");
-    }
-
     internal static DateTime ToVietnamLocal(DateTime utc)
         => TimeZoneInfo.ConvertTimeFromUtc(
             DateTime.SpecifyKind(utc, DateTimeKind.Utc), VietnamTz);
@@ -624,10 +617,10 @@ public class CrmCustomerCareService(
 
     /// <summary>
     /// Đọc CSV theo bản ghi, không theo dòng vật lý: xuống dòng nằm trong ô có ngoặc kép thuộc về ô đó (bug c3476984).
-    /// Dấu phân cách "," hoặc ";"; "" trong ngoặc kép là một dấu ". Xuống dòng chuẩn hoá thành \n. Bỏ bản ghi trống.
+    /// Dấu phân cách "," hoặc ";"; "" trong ngoặc kép là một dấu ". Xuống dòng chuẩn hoá thành \n, trừ khi <paramref name="preserveQuotedNewlines"/> là true: khi đó CR/CRLF trong ô có ngoặc kép được giữ nguyên. Bỏ bản ghi trống.
     /// LineNumber là dòng vật lý bắt đầu bản ghi.
     /// </summary>
-    internal static List<(int LineNumber, string[] Cells)> ReadCsvRecords(string text)
+    internal static List<(int LineNumber, string[] Cells)> ReadCsvRecords(string text, bool preserveQuotedNewlines = false)
     {
         var records = new List<(int, string[])>();
         var cells = new List<string>();
@@ -650,6 +643,13 @@ public class CrmCustomerCareService(
             var c = text[i];
             if (c == '\r')
             {
+                if (inQuotes && preserveQuotedNewlines)
+                {
+                    sb.Append('\r');
+                    if (i + 1 < text.Length && text[i + 1] == '\n') sb.Append(text[++i]);
+                    line++;
+                    continue;
+                }
                 if (i + 1 < text.Length && text[i + 1] == '\n') i++;
                 c = '\n';
             }
@@ -691,9 +691,29 @@ public class CrmCustomerCareService(
         return records;
     }
 
+    private static bool FormulaAfterQuotes(string value, int start)
+    {
+        while (start < value.Length && value[start] == '\'') start++;
+        return start < value.Length && "=+-@\t\r".Contains(value[start]);
+    }
+
+    private static string UnescapeFormula(string value)
+        => value.StartsWith("'") && FormulaAfterQuotes(value, 0) ? value[1..] : value;
+
+    private static string NormalizeCsvNewlines(string value)
+        => value.Replace("\r\n", "\n").Replace('\r', '\n');
+
+    private static string DecodeCsvIdentityCell(string value)
+    {
+        var escaped = value.StartsWith("'") && FormulaAfterQuotes(value, 0);
+        var decoded = UnescapeFormula(value);
+        return escaped ? decoded.TrimEnd() : NormalizeCsvNewlines(decoded).Trim();
+    }
+
     private static string Escape(string value)
     {
-        if (value.Contains('"') || value.Contains(',') || value.Contains('\n'))
+        if (FormulaAfterQuotes(value, 0)) value = "'" + value;
+        if (value.Contains('"') || value.Contains(',') || value.Contains(';') || value.Contains('\n') || value.Contains('\r'))
             return $"\"{value.Replace("\"", "\"\"")}\"";
         return value;
     }

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Backend.Application.Auth;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
@@ -13,6 +14,40 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
 {
     private const string DeviceScheme = "ZaloPersonalDevice";
     private const string PairerPolicy = ZaloPersonalPairerAuthorization.PolicyName;
+
+    public sealed record PanelGrantRequest(string? Challenge);
+
+    [HttpPost("panel-grants")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
+    [EnableRateLimiting(ZaloPersonalPairingRateLimit.PanelGrantPolicyName)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> CreatePanelGrant([FromBody] PanelGrantRequest request, [FromServices] IZaloPersonalStore store, [FromServices] IUserSessionStampReader sessionReader, [FromServices] TimeProvider clock, CancellationToken ct)
+    {
+        var jti = User.FindFirstValue("jti");
+        if (string.IsNullOrWhiteSpace(jti) || jti.Length > 64) return PanelSessionEnded();
+        if (!ZaloPersonalPairingRules.IsBase64Url32(request.Challenge))
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "challenge không hợp lệ."));
+        var state = await sessionReader.FindSessionStateAsync(UserId(), ct);
+        if (!state.Exists || state.Locked || string.IsNullOrWhiteSpace(state.SecurityStamp)) return PanelSessionEnded();
+        var grant = await store.CreatePanelGrantAsync(UserId(), jti, request.Challenge!,
+            ZaloPanelAuthenticationHandler.SessionVersion(state.SecurityStamp), clock.GetUtcNow().UtcDateTime, ct);
+        return grant is null ? PanelSessionEnded() : Ok(ApiResponse.Ok(new { grant }));
+    }
+
+    [HttpDelete("panel-tokens/mine")]
+    [Authorize]
+    public async Task<IActionResult> RevokeMyPanelTokens([FromServices] IZaloPersonalStore store, [FromServices] TimeProvider clock, CancellationToken ct)
+    {
+        var jti = User.FindFirstValue("jti");
+        if (string.IsNullOrWhiteSpace(jti) || jti.Length > 64 || !long.TryParse(User.FindFirstValue("exp"), out var exp)) return PanelSessionEnded();
+        DateTime expiresAt;
+        try { expiresAt = DateTimeOffset.FromUnixTimeSeconds(exp).UtcDateTime; }
+        catch (ArgumentOutOfRangeException) { return PanelSessionEnded(); }
+        await store.RevokePanelTokensAsync(UserId(), jti, expiresAt, clock.GetUtcNow().UtcDateTime, ct);
+        return Ok(ApiResponse.Ok(new { revoked = true }));
+    }
+
+    private UnauthorizedObjectResult PanelSessionEnded() => Unauthorized(ApiResponse.Fail("PANEL_SESSION_ENDED", "Phiên đăng nhập đã kết thúc."));
 
     [HttpPost("pairing-codes")]
     [Authorize(Roles = "Admin")]

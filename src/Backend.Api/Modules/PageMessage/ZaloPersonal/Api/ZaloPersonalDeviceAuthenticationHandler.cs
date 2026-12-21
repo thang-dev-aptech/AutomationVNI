@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Backend.Shared;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
@@ -24,5 +25,15 @@ public sealed class ZaloPersonalDeviceAuthenticationHandler(
         };
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
         return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
+    }
+    protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        if (!Request.Path.Equals("/api/zalo-personal/panel/token", StringComparison.OrdinalIgnoreCase))
+        {
+            await base.HandleChallengeAsync(properties);
+            return;
+        }
+        Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await Response.WriteAsJsonAsync(ApiResponse.Fail("PANEL_GRANT_INVALID", "Mã cấp không hợp lệ."), Context.RequestAborted);
     }
 }

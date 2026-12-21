@@ -18,6 +18,8 @@ public sealed class ZaloPersonalAuditEntryModel
 
 public static class ZaloPersonalAuditActions
 {
+    public const string IssuePanelToken = "CapTheBang";
+    public const string RevokePanelTokens = "HuyTheBang";
     public const string GrantPairer = "CapQuyen";
     public const string RevokePairer = "ThuHoiQuyen";
     public const string RequestToken = "XinToken";

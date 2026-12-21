@@ -55,7 +55,7 @@ const failureReason = (error) => {
  * @param {(event: {type: 'pairing'|'paired'|'failed', zaloName: string, reason?: string}) => void} [deps.onEvent]
  */
 export function createExtensionBridge({
-  extensionId, runtime, chromeBrowser, getCanPair, requestPairToken, onStatus = () => {}, onEvent = () => {},
+  extensionId, runtime, chromeBrowser, getCanPair, requestPairToken, requestPanelGrant, onStatus = () => {}, onEvent = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, doc = typeof document === 'undefined' ? null : document,
   logError = (code) => console.warn('[zalo-extension] lỗi xin token ghép:', code),
 }) {
@@ -64,6 +64,7 @@ export function createExtensionBridge({
   let everReady = false
   let stopped = true
   let timer = null
+  let panelBusy = false
   let busy = null
   let status = null
 
@@ -118,6 +119,27 @@ export function createExtensionBridge({
     }
   }
 
+  const handlePanelRequest = async (message) => {
+    const { requestId, challenge } = message
+    if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId) ||
+        typeof challenge !== 'string' || !CHALLENGE.test(challenge)) return
+    if (panelBusy) {
+      post({ type: 'panel-error', requestId, reason: 'busy' })
+      return
+    }
+    const sentOn = port
+    panelBusy = true
+    try {
+      const result = await requestPanelGrant(challenge)
+      if (typeof result?.grant !== 'string' || !CHALLENGE.test(result.grant)) throw new Error('bad-grant')
+      if (port === sentOn && ready) post({ type: 'panel-grant', requestId, grant: result.grant })
+    } catch (error) {
+      if (port === sentOn && ready) post({ type: 'panel-error', requestId, reason: failureReason(error) })
+    } finally {
+      panelBusy = false
+    }
+  }
+
   const onMessage = (message) => {
     if (!message || typeof message !== 'object') return
     if (message.type === 'ready' && message.protocol === BRIDGE_PROTOCOL) {
@@ -127,6 +149,8 @@ export function createExtensionBridge({
       sendHello()
     } else if (!ready) {
       return
+    } else if (message.type === 'panel-request') {
+      void handlePanelRequest(message)
     } else if (message.type === 'pair-request') {
       void handlePairRequest(message)
     } else if (message.type === 'paired' && typeof message.requestId === 'string' && REQUEST_ID.test(message.requestId)) {
@@ -186,6 +210,7 @@ export function createExtensionBridge({
       connect()
     },
     /** Quyền đổi (Admin vừa cấp) thì báo lại cho popup ngay. */
+    clearPanel() { if (ready && port) post({ type: 'panel-clear' }) },
     refreshHello() { if (ready) sendHello() },
     stop() {
       stopped = true

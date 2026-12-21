@@ -133,7 +133,7 @@ builder.Services.AddAuthentication(options =>
         ValidIssuer = jwtSettings.Issuer,
         ValidAudience = jwtSettings.Audience,
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSettings.SecretKey)),
-        ClockSkew = TimeSpan.FromMinutes(1)
+        ClockSkew = JwtValidationPolicy.ClockSkew
     };
 });
 
@@ -228,8 +228,9 @@ builder.Services.AddControllers(options =>
 });
 
 if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
-    builder.Services.AddAuthentication().AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions,
-        ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { });
+    builder.Services.AddAuthentication()
+        .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ZaloPersonalDeviceAuthenticationHandler>("ZaloPersonalDevice", _ => { })
+        .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ZaloPanelAuthenticationHandler>(ZaloPanelAuthenticationHandler.SchemeName, _ => { });
 
 builder.Services.AddOpenApi();
 

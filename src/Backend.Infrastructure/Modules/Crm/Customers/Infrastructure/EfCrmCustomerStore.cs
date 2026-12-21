@@ -39,6 +39,10 @@ internal sealed class EfCrmCustomerStore(AppDbContext db) : ICrmCustomerStore
         => db.CrmCustomerTagLinks.AnyAsync(x =>
             !x.IsDeleted && x.CrmCustomerId == customerId && x.CrmTagId == tagId, ct);
 
+    public Task<CrmCustomerTagLinkModel?> FindActiveTagLinkAsync(Guid customerId, Guid tagId, CancellationToken ct)
+        => db.CrmCustomerTagLinks.FirstOrDefaultAsync(x =>
+            !x.IsDeleted && x.CrmCustomerId == customerId && x.CrmTagId == tagId, ct);
+
     public void StageTagLink(CrmCustomerTagLinkModel tagLink) => db.CrmCustomerTagLinks.Add(tagLink);
 
     public void StageActionLog(CrmCustomerActionLogModel log) => db.CrmCustomerActionLogs.Add(log);

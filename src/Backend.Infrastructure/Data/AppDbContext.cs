@@ -134,6 +134,10 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloOaGroupMemberModel> ZaloOaGroupMembers => Set<ZaloOaGroupMemberModel>();
     public DbSet<ZaloOaVerifiedInteractionModel> ZaloOaVerifiedInteractions => Set<ZaloOaVerifiedInteractionModel>();
     public DbSet<ZaloPersonalDeviceModel> ZaloPersonalDevices => Set<ZaloPersonalDeviceModel>();
+    public DbSet<ZaloPersonalPanelGrantModel> ZaloPersonalPanelGrants => Set<ZaloPersonalPanelGrantModel>();
+    public DbSet<ZaloPersonalPanelTokenModel> ZaloPersonalPanelTokens => Set<ZaloPersonalPanelTokenModel>();
+    public DbSet<ZaloPersonalPanelRevocationModel> ZaloPersonalPanelRevocations => Set<ZaloPersonalPanelRevocationModel>();
+    public DbSet<ZaloPersonalPanelRevokedSessionModel> ZaloPersonalPanelRevokedSessions => Set<ZaloPersonalPanelRevokedSessionModel>();
     public DbSet<ZaloPersonalPairingCodeModel> ZaloPersonalPairingCodes => Set<ZaloPersonalPairingCodeModel>();
     public DbSet<ZaloPersonalSelectedChatModel> ZaloPersonalSelectedChats => Set<ZaloPersonalSelectedChatModel>();
     public DbSet<ZaloPersonalActiveCallStateModel> ZaloPersonalActiveCallStates => Set<ZaloPersonalActiveCallStateModel>();
@@ -148,6 +152,34 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<ZaloPersonalPanelGrantModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPanelGrants"); e.HasKey(x => x.Id);
+            e.HasIndex(x => x.CodeHash).IsUnique();
+            e.Property(x => x.CodeHash).HasMaxLength(64);
+            e.Property(x => x.Challenge).HasMaxLength(43);
+            e.Property(x => x.SessionVersion).HasMaxLength(64);
+            e.Property(x => x.Jti).HasMaxLength(64);
+        });
+        modelBuilder.Entity<ZaloPersonalPanelTokenModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPanelTokens"); e.HasKey(x => x.Id);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.UserId, x.DeviceId });
+            e.Property(x => x.TokenHash).HasMaxLength(64);
+            e.Property(x => x.SessionVersion).HasMaxLength(64);
+        });
+        modelBuilder.Entity<ZaloPersonalPanelRevocationModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPanelRevocations"); e.HasKey(x => x.UserId);
+        });
+        modelBuilder.Entity<ZaloPersonalPanelRevokedSessionModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPanelRevokedSessions"); e.HasKey(x => x.Jti);
+            e.Property(x => x.Jti).HasMaxLength(64);
+        });
+
         modelBuilder.Entity<UserManagementAuditModel>(e =>
         {
             e.ToTable("UserManagementAudits");

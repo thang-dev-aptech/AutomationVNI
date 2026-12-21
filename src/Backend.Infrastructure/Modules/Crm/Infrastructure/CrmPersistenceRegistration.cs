@@ -61,6 +61,7 @@ public static class CrmPersistenceRegistration
     public static IServiceCollection AddCrmCustomerStores(this IServiceCollection services)
         => services.AddScoped<ICrmCustomerQueries, EfCrmCustomerQueries>()
             .AddScoped<ICrmCustomerStore, EfCrmCustomerStore>()
+            .AddScoped<Backend.Modules.Crm.ZaloPanel.Application.ICrmZaloPanelQueries, Backend.Modules.Crm.ZaloPanel.Infrastructure.EfCrmZaloPanelQueries>()
             .AddScoped<ICrmCustomerMergeStore, EfCrmCustomerMergeStore>();
 
     public static IServiceCollection AddCrmCustomerCareStores(this IServiceCollection services)
@@ -78,7 +79,8 @@ public static class CrmPersistenceRegistration
             sp.GetRequiredService<PageMessageService>(),
             sp.GetRequiredService<ISocialCommentThreadReader>(),
             sp.GetRequiredService<IUserContext>(),
-            sp.GetService<IInboxSourceRegistry>()));
+            sp.GetService<IInboxSourceRegistry>(),
+            sp.GetRequiredService<CrmCustomerService>()));
         return services;
     }
 }

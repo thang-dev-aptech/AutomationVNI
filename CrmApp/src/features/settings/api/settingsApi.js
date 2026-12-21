@@ -54,6 +54,8 @@ const unwrap = (res) => res.data?.data ?? res.data
 export const zaloPersonalApi = {
   permissions: async () => unwrap(await crmApi.get('/zalo-personal/me/permissions')),
   /** Chỉ cổng tiện ích gọi, sau khi tiện ích gửi pair-request. Không ghi token ra đâu khác. */
+  createPanelGrant: async (challenge) => unwrap(await crmApi.post('/zalo-personal/panel-grants', { challenge })),
+  revokePanelTokens: async () => { await crmApi.delete('/zalo-personal/panel-tokens/mine', { timeout: 5000 }) },
   createPairToken: async (challenge) => unwrap(await crmApi.post('/zalo-personal/pair-tokens', { challenge })),
   myDevices: async () => {
     const res = await crmApi.get('/zalo-personal/my-devices')

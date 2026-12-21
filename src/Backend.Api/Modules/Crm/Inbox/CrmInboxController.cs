@@ -39,6 +39,22 @@ public class CrmInboxController(CrmInboxService service) : ControllerBase
             : Ok(ApiResponse.Ok(data));
     }
 
+    [HttpGet("message/{id:guid}/export")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
+    public async Task<IActionResult> ExportMessage(Guid id, [FromQuery] string? format, CancellationToken ct)
+    {
+        var parsed = (format ?? "html").ToLowerInvariant() switch
+        {
+            "html" => CrmConversationExportFormat.Html,
+            "txt" => CrmConversationExportFormat.Txt,
+            "json" => CrmConversationExportFormat.Json,
+            _ => (CrmConversationExportFormat?)null
+        };
+        if (parsed is null) return BadRequest();
+        var result = await service.ExportMessageAsync(id, parsed.Value, ct);
+        return result is null ? NotFound() : File(result.Value.Bytes, result.Value.ContentType, result.Value.FileName);
+    }
+
     [HttpGet("comment/{id:guid}")]
     [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> GetComment(Guid id, CancellationToken ct)

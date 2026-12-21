@@ -1,6 +1,18 @@
 import crmApi from '../../../api/crmApi'
 
 export const inboxApi = {
+  exportMessage: async (id, format) => {
+    const res = await crmApi.get(`/CrmInbox/message/${id}/export`, { params: { format }, responseType: 'blob' })
+    const disposition = res.headers?.['content-disposition'] || ''
+    const encoded = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i)?.[1]
+    const plain = disposition.match(/filename\s*=\s*(?:"([^"]*)"|([^;]*))/i)
+    let fileName = plain?.[1] || plain?.[2]?.trim() || `hoi-thoai.${format}`
+    if (encoded) {
+      try { fileName = decodeURIComponent(encoded.trim()) } catch { /* use fallback */ }
+    }
+    return { blob: res.data, fileName }
+  },
+
   filter: async (request = {}) => {
     const res = await crmApi.post('/CrmInbox/filter', request)
     return res.data?.data || res.data
