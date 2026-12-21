@@ -364,7 +364,7 @@ export const createWorld = async (options = {}) => {
     const info = (await w.call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
     assert.ok(info, 'không thấy service worker của tiện ích')
     w.sw = await w.attach(info.targetId)
-    await w.run(w.sw, `globalThis.__testPaceScale = ${options.paceScale ?? 0.01}`) // chỉ rút độ ngẫu nhiên; khoảng cách tối thiểu 30 giây luôn thật
+    await w.run(w.sw, `globalThis.__testPaceScale = ${options.paceScale ?? 0.01}`) // chỉ rút độ ngẫu nhiên; khoảng cách tối thiểu 15 giây luôn thật
   }
   /** Cho phần nền ngủ rồi đánh thức: bộ nhớ trong (liveRunId...) mất, storage và IndexedDB còn. */
   w.restartWorker = async () => {

@@ -421,18 +421,45 @@ const haltPublic = async state => {
   const link = await linkOf(state)
   return link && state.activeHalt?.link === link ? { link, reason: C.historyReason(state.activeHalt.reason), haltSeq: Number.isSafeInteger(state.activeHalt.haltSeq) ? state.activeHalt.haltSeq : null } : null
 }
+const onlyFor = state => {
+  const groups = state.setup?.[state.pairedUid]?.groups
+  return Array.isArray(groups) ? new Set(groups) : null
+}
+// Chỉ gọi trong locked để cập nhật trạng thái chuẩn bị theo từng UID.
+const refreshSetup = async (state, hidden) => {
+  const uid = state.pairedUid
+  if (!state.deviceToken || !uid) return null
+  const setup = { ...(state.setup || {}) }
+  let entry = { ...(setup[uid] || { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 }) }
+  if (entry.groups === null && ['running', 'paused', 'done'].includes(state.history?.status)) entry.groups = C.pickSetupGroups(sendableGroupChats(state), hidden)
+  if (!entry.syncedAt && state.restoreGen != null && state.restoreGen === state.pairGen && !state.pairRestore && await hiddenKnown(state) && !state.selectionPending && await readStore('queue', 'count') === 0) entry.syncedAt = Date.now()
+  setup[uid] = entry
+  for (const key of Object.keys(setup).filter(key => key !== uid).sort((a, b) => (setup[a].startedAt || 0) - (setup[b].startedAt || 0)).slice(0, Math.max(0, Object.keys(setup).length - 20))) delete setup[key]
+  const scoped = { ...state, setup }
+  const meta = await historyMeta(uid)
+  const picked = C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(scoped) })
+  const namesLeft = nameCandidates(state, hidden, Infinity).length
+  const halt = await haltPublic(state)
+  const restoreProblem = state.restoreMismatch != null && state.restoreMismatch === state.pairGen ? 'ds-crm-khac' : state.restoreFailedAt > 0 && state.restoreGen !== state.pairGen ? 'crm-chua-tra-ds' : ''
+  const steps = C.setupSteps({ connected: true, knowsHidden: await hiddenKnown(state), synced: !!entry.syncedAt, restoreProblem, groups: entry.groups, historyPicked: picked, namesLeft, halt, historyStatus: state.history?.status, historyReason: state.history?.reason, namesStatus: state.groupNames?.status, namesReason: state.groupNames?.reason })
+  if (steps.done && entry.status === 'running') entry.status = 'done'
+  if (JSON.stringify(setup) !== JSON.stringify(state.setup || {})) await save({ setup })
+  return { uid, status: entry.status, steps, etaMs: C.setupEtaMs({ historyLeft: picked.needed, namesLeft }) }
+}
 const historyPublic = async state => {
   const uid = state.pairedUid
   const meta = uid && state.deviceToken ? await historyMeta(uid).catch(() => ({ groups: {}, counts: {} })) : { groups: {}, counts: {} }
-  const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden: await loadHidden(uid), groups: meta.groups, counts: meta.counts }) : { needed: 0, finished: 0 }
+  const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden: await loadHidden(uid), groups: meta.groups, counts: meta.counts, only: onlyFor(state) }) : { needed: 0, finished: 0 }
   return {
     status: state.history?.status || 'idle', reason: C.historyReason(state.history?.reason || ''), groupsTotal: picked.needed + picked.finished, groupsDone: picked.finished,
-    messages: Object.values(meta.counts).reduce((sum, n) => sum + n, 0), cancelling: !!state.activeRun?.cancelled,
+    messages: Object.entries(meta.counts).filter(([id]) => !onlyFor(state) || onlyFor(state).has(id)).reduce((sum, [, n]) => sum + n, 0), cancelling: !!state.activeRun?.cancelled,
   }
 }
 const publicState = async () => {
   await ensureTabs()
-  const state = await load()
+  let state = await load()
+  const setup = await locked(async () => { const current = await load(); return refreshSetup(current, await loadHidden(ownerUid(current))) })
+  state = await load()
   const [hidden, knowsHidden, queueCount] = [await loadHidden(ownerUid(state)), await hiddenKnown(state), await readStore('queue', 'count').catch(() => 0)]
   const selected = state.selectedChats || []
   const chosen = new Set(selected.map(C.chatKey))
@@ -442,7 +469,7 @@ const publicState = async () => {
     // Trước khi ghép nối: tài khoản đang mở. Sau khi ghép nối: tài khoản đã ghép.
     accountName: state.deviceToken ? state.pairedName : state.observed?.name || '', accountKnown: !!state.observed?.uid,
     crmOrigin: state.crmOrigin || '', queueCount, lastSentAt: state.lastSentAt || null, dropped: state.dropped || 0,
-    history: await historyPublic(state), halt: await haltPublic(state), waitHandoff: !!state.waitHandoff,
+    setup, history: await historyPublic(state), halt: await haltPublic(state), waitHandoff: !!state.waitHandoff,
     groupNames: { status: state.groupNames?.status || 'idle', reason: state.groupNames?.reason || '' },
     netError: state.netError || '', selectionPending: !!state.selectionPending,
     chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
@@ -485,21 +512,23 @@ const callCrm = async (state, method, path, body, timeoutMs = 20000) => {
 }
 const sameLink = (a, b) => a.deviceToken === b.deviceToken && a.crmOrigin === b.crmOrigin
 /** Cập nhật trạng thái kết nối theo phản hồi. Trả về false khi phải ngừng. Phản hồi của lần ghép nối cũ bị bỏ qua. */
-const acceptResponse = async (used, status) => {
-  const kind = C.classifyHttp(status)
-  const ok = await locked(async () => {
-    const state = await load()
-    if (!sameLink(state, used)) return false
+const applyResponseState = async (state, used, status) => {
+    const kind = C.classifyHttp(status)
+    if (!sameLink(state, used)) return { ok: false, reauth: false }
     if (kind === 'reauth') {
       // C4b: 401 giữ ô activeRun ở pha sending (đợi kết quả fire), các pha khác thì giải phóng. pendingReports và bốn store lịch sử được giữ.
       await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, ...(state.activeRun && C.detachRunDecision(state.activeRun.phase) === 'release' ? { activeRun: null } : {}) })
       await transact((queue, seen) => { queue.clear(); seen.clear() })
-      return false
+      return { ok: false, reauth: true }
     }
-    if (kind === 'wrong-account') { await save({ blocked: true }); return false }
+    if (kind === 'wrong-account') { await save({ blocked: true }); return { ok: false, reauth: false } }
     await save({ blocked: false, netError: kind === 'retry' ? (status ? String(status) : 'NETWORK') : '' })
-    return true
-  })
+    return { ok: true, reauth: false }
+}
+const acceptResponse = async (used, status) => {
+  const result = await locked(async () => applyResponseState(await load(), used, status))
+  const ok = result.ok
+  const kind = C.classifyHttp(status)
   if (kind === 'reauth' && !ok) {
     const current = await load()
     if (!current.deviceToken) { await clearPanelAuth(); await clearPanelChats() }
@@ -1106,6 +1135,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     const pairGen = (Number.isSafeInteger(old.lastPairGen) ? old.lastPairGen : 0) + 1
     myGen = pairGen
     await save({
+      restoreGen: 0, restoreMismatch: 0, restoreFailedAt: 0, restoreTryAt: 0,
       pairGen, lastPairGen: pairGen, pairedAt: Date.now(), pairSettled: false, // pairSettled: chưa quyết định xong pairRestore; replayMessages chờ
       crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
       netError: '', selectedChats: [], serverChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0, pairRestore: null,
@@ -1116,22 +1146,8 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
       history: old.history?.uid === observed.uid ? old.history : { ...IDLE_HISTORY, uid: observed.uid, eligibleAt: Date.now() + 120000 },
     })
   })
-  // Ghép lại máy cũ: lấy lại danh sách chat đang lưu ở CRM. Chưa biết danh sách chat ẩn thì giữ kết quả ở pairRestore, không bỏ.
-  let state = null
   try {
-    state = await load()
-    const revisionBefore = state.selectionRevision || 0
-    const chats = await callCrm(state, 'GET', 'chats')
-    if (await acceptResponse(state, chats.status) && Array.isArray(chats.data) && chats.data.length) {
-      await locked(async () => {
-        const [now, hidden] = [await load(), await loadHidden(state.pairedUid)]
-        // Danh sách đã đổi ở máy này (đã có tin) trong lúc chờ thì bỏ phản hồi cũ.
-        if (!sameLink(now, state) || now.selectionPending || (now.selectionRevision || 0) !== revisionBefore) return
-        const all = chats.data.map(chat => ({ threadId: String(chat.threadId), isGroup: !!chat.isGroup, name: String(chat.name || '') }))
-        if (!await hiddenKnown(now)) { await save({ pairRestore: { link, revision: revisionBefore, chats: all } }); return }
-        await applyChatsRestore(now, all, hidden)
-      })
-    }
+    await restoreFromCrm(myGen, true)
   } finally {
     // Đã quyết định xong pairRestore (đặt, áp, không có dữ liệu hoặc lỗi): mở cho phát lại tin, chỉ khi vẫn là lần ghép này.
     await locked(async () => { const now = await load(); if (now.deviceToken && now.pairGen === myGen && now.pairSettled === false) await save({ pairSettled: true }) }).catch(() => {})
@@ -1148,19 +1164,65 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
   announce()
   return { ok: true, status }
 }
-const applyChatsRestore = async (now, all, hidden) => {
-  const allowed = all.filter(chat => !C.isHiddenChat(hidden, chat))
-  if (allowed.length === all.length) await save({ selectedChats: all, serverChats: all.map(C.chatKey) })
-  else await applySelection(allowed)
+const restoreComparison = (state, chats, hidden, gen, patch = {}) => {
+  const keys = new Set((state.selectedChats || []).map(C.chatKey))
+  const missing = chats.some(chat => !C.isHiddenChat(hidden, chat) && !keys.has(C.chatKey(chat)))
+  return { ...patch, ...(missing ? { restoreMismatch: gen } : { restoreGen: gen }), restoreFailedAt: 0 }
 }
-/** Gọi trong `locked`, khi danh sách ẩn hợp lệ vừa về: áp lựa chọn đã chờ (không PUT chats, giữ SelectedAt phía CRM). */
+const restoreFromCrm = async (gen, pairing = false) => {
+  const state = await locked(async () => {
+    const current = await load()
+    if (!current.deviceToken || current.pairGen !== gen) return null
+    await save({ restoreTryAt: Date.now() })
+    return current
+  })
+  if (!state) return 'stale'
+  const chats = await callCrm(state, 'GET', 'chats')
+  let reauth = false
+  const result = await locked(async () => {
+    const now = await load()
+    if (!now.deviceToken || now.pairGen !== gen || !sameLink(now, state)) return 'stale'
+    const response = await applyResponseState(now, state, chats.status)
+    if (response.reauth) { reauth = true; return 'stale' }
+    if (!response.ok || chats.status < 200 || chats.status >= 300 || !Array.isArray(chats.data)) {
+      await save({ restoreFailedAt: Date.now() }); return 'failed'
+    }
+    const all = chats.data.map(chat => ({ threadId: String(chat.threadId), isGroup: !!chat.isGroup, name: String(chat.name || '') }))
+    if (!await hiddenKnown(now)) {
+      if (pairing && all.length) await save({ pairRestore: { link: await linkOf(now), revision: state.selectionRevision || 0, chats: all } })
+      return 'deferred'
+    }
+    const hidden = await loadHidden(now.pairedUid)
+    if (!(now.selectedChats || []).length && !now.selectionPending && (now.selectionRevision || 0) === (state.selectionRevision || 0)) {
+      await applyChatsRestore(now, all, hidden, { restoreGen: gen, restoreFailedAt: 0 }); return 'ok'
+    }
+    const patch = restoreComparison(now, all, hidden, gen)
+    await save(patch)
+    return patch.restoreMismatch === gen ? 'mismatch' : 'ok'
+  })
+  if (reauth) { const current = await load(); if (!current.deviceToken) { await clearPanelAuth(); await clearPanelChats() } }
+  announce()
+  return result
+}
+const applyChatsRestore = async (now, all, hidden, patch = {}) => {
+  const allowed = all.filter(chat => !C.isHiddenChat(hidden, chat))
+  if (allowed.length === all.length) await save({ ...patch, selectedChats: all, serverChats: all.map(C.chatKey) })
+  else await applySelection(allowed, patch)
+}
 const applyPairRestore = async hidden => {
   const state = await load()
   const restore = state.pairRestore
   if (!restore) return
-  const same = state.deviceToken && restore.link === await linkOf(state) && !state.selectionPending && (state.selectionRevision || 0) === restore.revision
-  await save({ pairRestore: null })
-  if (same) await applyChatsRestore(state, restore.chats, hidden)
+  if (!state.deviceToken || restore.link !== await linkOf(state)) return save({ pairRestore: null })
+  if (!state.selectionPending && (state.selectionRevision || 0) === restore.revision) return applyChatsRestore(state, restore.chats, hidden, { pairRestore: null, restoreGen: state.pairGen, restoreFailedAt: 0 })
+  await save(restoreComparison(state, restore.chats, hidden, state.pairGen, { pairRestore: null }))
+}
+let restoreBusy = false
+const ensureRestore = async () => {
+  const state = await load()
+  if (!state.deviceToken || (state.restoreGen != null && state.restoreGen === state.pairGen) || (state.restoreMismatch != null && state.restoreMismatch === state.pairGen) || state.pairRestore || state.pairSettled === false || Date.now() - (state.restoreTryAt || 0) < 60000 || restoreBusy) return
+  restoreBusy = true
+  try { await restoreFromCrm(state.pairGen) } finally { restoreBusy = false }
 }
 /** Gửi lệnh `replay` (không tin) tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden. */
 const replayTabs = async () => {
@@ -1213,7 +1275,7 @@ const disconnect = async () => {
     const { activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
-    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated'])
+    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated', 'setup'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
   })
@@ -1349,7 +1411,7 @@ const historyMeta = async uid => {
 const sendableGroupChats = state => { const keys = sendableKeys(state); const seen = seenKeys(state); return (state.selectedChats || []).filter(chat => chat.isGroup && keys.has(C.chatKey(chat)) && seen.has(C.chatKey(chat))) }
 const pickGroup = async (state, uid, hidden) => {
   const meta = await historyMeta(uid)
-  return { ...C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts }), meta }
+  return { ...C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(state) }), meta }
 }
 const putGroupDone = (uid, groupId, reason, extra = {}) => new Promise((resolve, reject) => {
   openDb().then(db => {
@@ -1595,11 +1657,12 @@ const openRun = async () => {
   else if (state.history?.status === 'running' && state.history.uid === state.pairedUid) {
     const queue = await queueRows()
     if (queue.some(row => row.lane === 'history') || queue.length > C.QUEUE_ROOM) return null
+    if (onlyFor(state) === null) { await refreshSetup(state, hidden); state.setup = (await load()).setup }
     const picked = await pickGroup(state, state.pairedUid, hidden)
     for (const groupId of picked.duplicates) await putGroupDone(state.pairedUid, groupId, 'trung-ma')
     if (picked.duplicates.length) return { at: now + 1000 }
     if (!picked.next) {
-      if (picked.needed === 0 && picked.finished > 0 && !state.selectionPending) await save({ history: { ...state.history, status: 'done', reason: 'het-nhom' } })
+      if (picked.needed === 0 && !state.selectionPending && (picked.finished > 0 || onlyFor(state) !== null)) await save({ history: { ...state.history, status: 'done', reason: 'het-nhom' } })
       return null
     }
     const g = picked.meta.groups[picked.next.groupId]
@@ -1739,9 +1802,16 @@ const autoStart = () => locked(async () => {
   const state = await load()
   const link = await linkOf(state)
   if (!link || state.migratedTo !== MIGRATED || state.history?.status !== 'idle' || state.activeHalt?.link === link || !state.handoffs?.[link]?.done) return
-  if (Date.now() >= (state.history.eligibleAt || 0)) await save({ history: { ...state.history, uid: state.pairedUid, status: 'running', reason: '' } })
+  if (Date.now() >= (state.history.eligibleAt || 0)) {
+    const setup = { ...(state.setup || {}) }
+    const entry = { ...(setup[state.pairedUid] || { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 }) }
+    if (entry.groups === null) entry.groups = C.pickSetupGroups(sendableGroupChats(state), await loadHidden(state.pairedUid))
+    setup[state.pairedUid] = entry
+    await save({ setup, history: { ...state.history, uid: state.pairedUid, status: 'running', reason: '' } })
+  }
 })
 const activeStep = async () => {
+  await ensureRestore()
   await migrateSeen()
   await migrate()
   await wakeRun()
@@ -1829,7 +1899,7 @@ const historyReport = async state => {
   const link = await linkOf(state)
   const meta = uid ? await historyMeta(uid) : { groups: {}, counts: {} }
   const hidden = await loadHidden(ownerUid(state))
-  const picked = uid ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts }) : { needed: 0, finished: 0 }
+  const picked = uid ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(state) }) : { needed: 0, finished: 0 }
   const halt = link && state.activeHalt?.link === link ? state.activeHalt.reason : ''
   const history = state.history || IDLE_HISTORY
   await ensureTabs()
@@ -1856,6 +1926,7 @@ const technicalReport = async () => {
     phienBan: chrome.runtime.getManifest().version, trangThai: statusOf(state, await hiddenKnown(state)), daThayDangNhap: !!state.observed?.fromLogin, daThayTen: !!state.observed && state.observed.name !== 'Tài khoản Zalo',
     soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: (await loadHidden(ownerUid(state))).size,
     dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,
+    setup: state.deviceToken && state.setup?.[state.pairedUid] ? { status: state.setup[state.pairedUid].status, nhom: state.setup[state.pairedUid].groups?.length ?? null, xong: (await historyPublic(state)).groupsDone, synced: !!state.setup[state.pairedUid].syncedAt } : null,
     lichSu: await historyReport(state), tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
     soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
     dongBo: await syncReport(state),
@@ -2126,6 +2197,19 @@ chrome.tabs.onUpdated.addListener((id, change) => {
 const handleOwnPage = async message => {
   switch (message?.type) {
     case 'get-state': return publicState()
+    case 'setup-skip': {
+      const result = await locked(async () => {
+        const state = await load()
+        if (!state.deviceToken || message.uid !== state.pairedUid || state.setup?.[message.uid]?.status !== 'running') return { ok: false }
+        const current = await refreshSetup(state, await loadHidden(message.uid))
+        if (!current?.steps.stopped || current.status !== 'running') return { ok: false }
+        const fresh = await load()
+        await save({ setup: { ...fresh.setup, [message.uid]: { ...fresh.setup[message.uid], status: 'skipped' } } })
+        return { ok: true }
+      })
+      announce()
+      return result
+    }
     case 'connect-start': return connectStartAction()
     case 'connect-cancel': await flowEvent('', { type: 'cancel' }); return { ok: true }
     case 'connect-choose': await flowEvent('', { type: 'choose', origin: String(message.origin || '') }); return { ok: true }
@@ -2204,6 +2288,8 @@ load().then(async state => {
   if (!state.deviceToken) return
   const gen = state.pairGen
   if (state.pairSettled === false) await locked(async () => { const now = await load(); if (now.deviceToken && now.pairGen === gen && now.pairSettled === false) await save({ pairSettled: true }) })
+  await ensureRestore()
+  await locked(async () => { const current = await load(); await refreshSetup(current, await loadHidden(ownerUid(current))) })
   replayTabs(); replayMessages().catch(() => {})
 }).catch(() => {})
 chrome.alarms.get('tick').then(alarm => { if (!alarm) chrome.alarms.create('tick', { periodInMinutes: 1 }) })

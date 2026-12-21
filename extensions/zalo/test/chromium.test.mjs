@@ -455,7 +455,7 @@ test('Chromium giả: hook nạp sau cầu nối, phần nền ngủ dậy vẫn
 const LICH_SU_KEYS = ['trangThai', 'lyDo', 'dungChung', 'soNhomCan', 'soNhomXong', 'soLuot', 'tinDaNhan', 'tinVuotMuc', 'tinBoDoDay', 'baoCaoCho', 'coImei', 'coDiaChiLichSu']
 
 // AC2, AC2b, AC3, AC8: ba nhóm (A 120 tin, B 30 tin chưa có tên, C ẩn), hỏi từng nhóm với giấy phép CRM, trần 100, ghép lại không hỏi thêm.
-test('Chromium 1.4.0: lịch sử theo nhóm, hai trang, trần 100, khoảng cách 30 giây, riêng tư, ghép lại không hỏi thêm', { timeout: 420000 }, async t => {
+test('Chromium 1.4.0: lịch sử theo nhóm, hai trang, trần 100, khoảng cách 15 giây, riêng tư, ghép lại không hỏi thêm', { timeout: 420000 }, async t => {
   const w = await createWorld()
   try {
     const { crm, zalo } = w
@@ -483,7 +483,7 @@ test('Chromium 1.4.0: lịch sử theo nhóm, hai trang, trần 100, khoảng c�
     assert.equal(a2.path, '/api/cm/getoldv2', 'trang 2 dùng getoldv2 theo isOld'); assert.equal(a2.params.groupId, '1001'); assert.equal(a2.params.globalMsgId, lastOfFirst); assert.equal(a2.params.src, 3)
     assert.equal(b1.params.groupId, '1002'); assert.equal(b1.path, '/api/cm/getrecentv2')
     assert.equal(calls.some(c => c.params?.groupId === '1003' || c.ids?.includes('1003')), false, 'nhóm ẩn không được hỏi')
-    for (let i = 1; i < calls.length; i++) assert.ok(calls[i].at - calls[i - 1].at >= 30000, `hai lời gọi Zalo cách nhau ${calls[i].at - calls[i - 1].at} ms (< 30 giây)`)
+    for (let i = 1; i < calls.length; i++) assert.ok(calls[i].at - calls[i - 1].at >= 15000, `hai lời gọi Zalo cách nhau ${calls[i].at - calls[i - 1].at} ms (< 15 giây)`)
     // Mỗi lời gọi một giấy phép, mỗi giấy phép một kết quả.
     assert.equal(crm.grants.length, 4); assert.equal(crm.results.length, 4)
     assert.deepEqual(crm.grants.map(g => g.kind), ['group-names', 'group-history', 'group-history', 'group-history'])
@@ -2664,4 +2664,21 @@ test('Chromium 1.7.0: 401 panel-chat cũ không xoá thẻ vừa cấp', { timeo
     assert.equal((await oldView).show, 'reload')
     assert.equal(await w.run(w.sw, `chrome.storage.session.get('panelAuth').then(x => x.panelAuth?.token)`), 'new-panel-token')
   } finally { if (release) release(); await w.close() }
+})
+
+
+test('Chromium 1.8.0 nền: setup-skip chỉ nhận khi có dừng đúng UID', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    await w.pair()
+    const state = await w.state()
+    const uid = state.setup.uid
+    assert.equal((await w.sendMessage({ type: 'setup-skip', uid: 'uid-cu' })).ok, false)
+    assert.equal((await w.sendMessage({ type: 'setup-skip', uid })).ok, false)
+    const link = await w.run(w.sw, 'load().then(linkOf)')
+    await w.setStore({ activeHalt: { link, reason: 'chua-ban-giao', haltSeq: 1 } })
+    assert.equal((await w.sendMessage({ type: 'setup-skip', uid })).ok, true)
+    assert.equal((await w.state()).setup.status, 'skipped')
+  } finally { await w.close() }
 })
