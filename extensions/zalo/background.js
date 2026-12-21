@@ -2223,7 +2223,8 @@ const configurePanel = async () => {
 configurePanel().catch(() => {})
 chrome.runtime.onInstalled.addListener(() => { configurePanel().catch(() => {}) })
 chrome.runtime.onStartup.addListener(() => { configurePanel().catch(() => {}) })
-chrome.tabs.onUpdated.addListener((id, change) => {
+/** Listener `tabs.onUpdated`, đặt tên để test gọi trực tiếp được với tabId và `change` tự dựng. */
+const onTabUpdated = (id, change) => {
   if (change.status === 'loading') {
     for (const docId of seenDocs.get(id) || []) rememberDoc(goneDocs, id, docId)
     const current = docMem.get(id)
@@ -2240,7 +2241,8 @@ chrome.tabs.onUpdated.addListener((id, change) => {
     chrome.sidePanel.setOptions(isZaloUrl(change.url) ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false }).catch(() => {})
   }
   if (change.status === 'complete' || change.url) advanceSoon()
-})
+}
+chrome.tabs.onUpdated.addListener(onTabUpdated)
 
 const handleOwnPage = async message => {
   switch (message?.type) {
@@ -2277,34 +2279,37 @@ const handleOwnPage = async message => {
     default: return undefined
   }
 }
+/** Nhánh `page-event` của listener onMessage, đặt tên để test gửi sự kiện của một tài liệu tự dựng. Mọi câu lệnh trước `onPageEvent` đều đồng bộ. */
+const receivePageEvent = (message, sender) => {
+  const id = sender.tab.id
+  const uid = typeof message.uid === 'string' ? message.uid.slice(0, 200) : ''
+  const data = message.data
+  const recvNav = navSeq.get(id) || 0
+  if (typeof data?.docId === 'string' && data.docId) rememberDoc(seenDocs, id, data.docId)
+  if (data?.kind === 'open-chat') receivePanelOpen(id, uid, data).catch(() => {})
+  if (data?.kind === 'account' && uid) {
+    const previous = panelUids.get(id) || tabs.get(id) || ''
+    panelUids.set(id, uid)
+    if (previous !== uid) panelEvent(id, async () => {
+      const { openChats = {} } = await chrome.storage.session.get('openChats')
+      if (openChats[id] && openChats[id].ownerUid !== uid) await setOpenChat(id, null)
+    }).catch(() => {})
+  }
+  if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids, id)
+  if (data?.kind !== 'open-chat') touchTabVersion(sender.tab.id)
+  const version = tabVersions.get(sender.tab.id)
+  return onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0, recvNav).then(() => {
+    if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
+    if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
+    return { ok: true }
+  })
+}
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const ownPage = sender.url?.startsWith(chrome.runtime.getURL(''))
   // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối và báo cáo chỉ nhận từ trang của tiện ích.
   let work
-  if (message?.type === 'page-event' && sender.tab) {
-    const id = sender.tab.id
-    const uid = typeof message.uid === 'string' ? message.uid.slice(0, 200) : ''
-    const data = message.data
-    const recvNav = navSeq.get(id) || 0
-    if (typeof data?.docId === 'string' && data.docId) rememberDoc(seenDocs, id, data.docId)
-    if (data?.kind === 'open-chat') receivePanelOpen(id, uid, data).catch(() => {})
-    if (data?.kind === 'account' && uid) {
-      const previous = panelUids.get(id) || tabs.get(id) || ''
-      panelUids.set(id, uid)
-      if (previous !== uid) panelEvent(id, async () => {
-        const { openChats = {} } = await chrome.storage.session.get('openChats')
-        if (openChats[id] && openChats[id].ownerUid !== uid) await setOpenChat(id, null)
-      }).catch(() => {})
-    }
-    if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids, id)
-    if (data?.kind !== 'open-chat') touchTabVersion(sender.tab.id)
-    const version = tabVersions.get(sender.tab.id)
-    work = onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0, recvNav).then(() => {
-      if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
-      if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
-      return { ok: true }
-    })
-  } else if (['panel-view', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
+  if (message?.type === 'page-event' && sender.tab) work = receivePageEvent(message, sender)
+  else if (['panel-view', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) && Number.isInteger(message.tabId)
       ? (message.type === 'panel-view' ? panelView(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)

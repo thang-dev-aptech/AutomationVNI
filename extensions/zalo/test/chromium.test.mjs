@@ -3098,3 +3098,108 @@ test('Chromium 1.8.0: tab Zalo tải trang khác xoá chat đang mở', { timeou
     assert.equal((await view()).data.customer.displayName, 'Khách A')
   } finally { await w.close() }
 })
+
+// Các sự kiện tổng hợp đi thẳng vào worker để giữ nguyên danh tính tài liệu.
+const docGateEvent = (w, id, uid, kind, docId, docOrigin, extra = {}, wait = true) => {
+  const message = { type: 'page-event', uid, data: { kind, docId, docOrigin, ...extra } }
+  return w.run(w.sw, `receivePageEvent(${JSON.stringify(message)}, {tab:{id:${id}}})${wait ? '.then(() => 1)' : '; 1'}`)
+}
+const docGateDrainPanel = (w, id) => w.run(w.sw, `panelEvent(${id}, () => 1).then(() => 1)`)
+const docGateDrainLock = w => w.run(w.sw, 'locked(() => 1).then(() => 1)')
+const docGateHold = w => w.run(w.sw, 'globalThis.__lockRelease = null; locked(() => new Promise(r => { globalThis.__lockRelease = r })); 1')
+const docGateRelease = w => w.run(w.sw, '__lockRelease(); 1')
+const docGateChat = { ownerUid: '', chat: { threadId: 'panel-a', isGroup: false } }
+const docGateOrigin = (w, id) => w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => (x.tabDocs?.[${id}]?.docOrigin || 0) + 100000)`)
+const docGateReady = async (w, id, uid, docId, origin) => {
+  await docGateEvent(w, id, uid, 'hidden', docId, origin, { ownerUid: uid, ids: [] })
+  await docGateDrainLock(w)
+  await docGateDrainPanel(w, id)
+}
+
+test('Chromium 1.8.0: điều hướng khi locked đang bận vẫn chặn open-chat của tài liệu cũ', { timeout: 180000 }, async () => {
+  const { w, id, uid, docId, open, view, stored } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await open(docGateChat.chat)
+    assert.equal((await view()).show, 'customer')
+    const origin = await docGateOrigin(w, id)
+    await docGateHold(w)
+    await w.run(w.sw, `onTabUpdated(${id}, {status:'loading'}); 1`)
+    await docGateEvent(w, id, uid, 'open-chat', docId, origin, { ...docGateChat, ownerUid: uid }, false)
+    await docGateDrainPanel(w, id)
+    assert.equal(await stored(), null)
+    assert.notEqual((await view()).show, 'customer')
+    await docGateRelease(w); await docGateDrainLock(w)
+    assert.equal((JSON.parse(await w.allSession())).tabDocs[id].docId, '')
+    assert.equal(await stored(), null)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: tài liệu chưa kịp ghi mà đã rời trang không mở lại được', { timeout: 180000 }, async () => {
+  const { w, id, uid, view, stored } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    const origin = await docGateOrigin(w, id)
+    await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => { delete x.tabDocs[${id}]; return chrome.storage.session.set({tabDocs:x.tabDocs}) }).then(() => { docMem.delete(${id}); return 1 })`)
+    await docGateHold(w)
+    await docGateEvent(w, id, uid, 'page-start', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', origin, {}, false)
+    await w.run(w.sw, `onTabUpdated(${id}, {status:'loading'}); 1`)
+    await docGateEvent(w, id, uid, 'open-chat', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', origin, { ...docGateChat, ownerUid: uid }, false)
+    await docGateDrainPanel(w, id)
+    await docGateRelease(w); await docGateDrainLock(w)
+    assert.notEqual(await w.run(w.sw, `docMem.get(${id})`), 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    assert.notEqual((JSON.parse(await w.allSession())).tabDocs?.[id]?.docId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    assert.equal(await stored(), null)
+    assert.notEqual((await view()).show, 'customer')
+    await docGateEvent(w, id, uid, 'page-start', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', origin + 1)
+    await docGateReady(w, id, uid, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', origin + 1)
+    await docGateEvent(w, id, uid, 'open-chat', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', origin + 1, { ...docGateChat, ownerUid: uid })
+    await docGateDrainPanel(w, id); await docGateDrainLock(w)
+    assert.equal((JSON.parse(await w.allSession())).tabDocs[id].docId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
+    assert.equal((await view()).show, 'customer')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: sự kiện muộn của tài liệu cũ hơn không che tài liệu vừa rời', { timeout: 180000 }, async () => {
+  const { w, id, uid, open, view, stored } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await open(docGateChat.chat)
+    assert.equal((await view()).show, 'customer')
+    await open(null)
+    const origin = await docGateOrigin(w, id)
+    await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => { delete x.tabDocs[${id}]; return chrome.storage.session.set({tabDocs:x.tabDocs}) }).then(() => { docMem.delete(${id}); return 1 })`)
+    await docGateHold(w)
+    await docGateEvent(w, id, uid, 'page-start', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', origin, {}, false)
+    await docGateEvent(w, id, uid, 'page-start', '99999999-9999-4999-8999-999999999999', origin - 1, {}, false)
+    await w.run(w.sw, `onTabUpdated(${id}, {status:'loading'}); 1`)
+    await docGateRelease(w); await docGateDrainLock(w)
+    await docGateEvent(w, id, uid, 'open-chat', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', origin, { ...docGateChat, ownerUid: uid })
+    await docGateDrainPanel(w, id)
+    assert.equal(await stored(), null)
+    assert.notEqual((await view()).show, 'customer')
+    assert.notEqual((JSON.parse(await w.allSession())).tabDocs?.[id]?.docId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: tài liệu mới được nhận trong lúc chờ khoá thì không bị xoá', { timeout: 180000 }, async () => {
+  const { w, id, uid, view } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    const origin = await docGateOrigin(w, id)
+    await docGateHold(w)
+    await w.run(w.sw, `onTabUpdated(${id}, {status:'loading'}); 1`)
+    await docGateEvent(w, id, uid, 'page-start', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', origin, {}, false)
+    await docGateRelease(w); await docGateDrainLock(w)
+    assert.equal((JSON.parse(await w.allSession())).tabDocs[id].docId, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')
+    assert.equal(await w.run(w.sw, `docMem.get(${id})`), 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')
+    await docGateReady(w, id, uid, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', origin)
+    await docGateEvent(w, id, uid, 'open-chat', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', origin, { ...docGateChat, ownerUid: uid })
+    await docGateDrainPanel(w, id)
+    assert.equal((await view()).show, 'customer')
+  } finally { await w.close() }
+})
