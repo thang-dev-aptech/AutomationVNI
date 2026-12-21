@@ -3057,7 +3057,7 @@ test('Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang
       const verifier = randomBytes(32).toString('base64url')
       const pairToken = w.crm.pairTokens.issue(createHash('sha256').update(verifier).digest('base64url'))
       await w.run(w.sw, `globalThis.__oldPairDone = false; pair({ origin: ${JSON.stringify(`http://127.0.0.1:${w.crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} }).finally(() => { __oldPairDone = true }); 1`)
-      await w.waitFor(async () => !!await w.store('deviceToken') && gets(w) === 1, 'lần ghép đầu chưa hỏi CRM')
+      await w.waitFor(async () => !!await w.store('deviceToken') && gets(w) === 1, 'lần ghép đầu chưa hỏi CRM').catch(async e => { throw new Error(`${e.message} [gets=${gets(w)} token=${!!await w.store('deviceToken')} log=${JSON.stringify(w.crm.log.map(x => x.method + ' ' + x.path))}]`) })
       const oldGen = await w.store('pairGen'), token = await w.store('deviceToken'), origin = await w.store('crmOrigin')
       await w.run(w.sw, 'disconnect().then(() => 1)')
       await w.sendMessage({ type: 'connect-cancel' }); await w.sendMessage({ type: 'connect-dismiss' })
