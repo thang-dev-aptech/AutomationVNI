@@ -201,12 +201,12 @@ describe('AC fd9216b3 (e) & /inbox?kind=&id= — Tạo/Xem Cơ hội từ Inbox 
       })
     })
 
-    it('Viewer: KHÔNG thấy nút "+ Tạo cơ hội"', async () => {
+    it('NoRole: KHÔNG thấy nút "+ Tạo cơ hội"', async () => {
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer',
-        email: 'viewer@vni.local',
-        userName: 'Viewer Only',
-        roles: ['Viewer'],
+        id: 'u-norole',
+        email: 'norole@vni.local',
+        userName: 'NoRole Only',
+        roles: [],
       })
       vi.spyOn(opportunityApi, 'byConversation').mockResolvedValue(null)
 
@@ -222,7 +222,7 @@ describe('AC fd9216b3 (e) & /inbox?kind=&id= — Tạo/Xem Cơ hội từ Inbox 
         expect(screen.getByTestId('inbox-feature')).toBeInTheDocument()
       })
 
-      // Viewer không được thấy nút "Tạo cơ hội"
+      // NoRole không được thấy nút "Tạo cơ hội"
       expect(
         screen.queryByTestId('btn-create-opportunity')
       ).not.toBeInTheDocument()

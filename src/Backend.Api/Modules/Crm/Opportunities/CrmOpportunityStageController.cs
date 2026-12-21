@@ -11,7 +11,7 @@ namespace Backend.Modules.Crm.Opportunities;
 public class CrmOpportunityStageController(CrmOpportunityStageService service) : ControllerBase
 {
     [HttpGet]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> List(CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.ListAsync(ct)));
 

@@ -11,7 +11,7 @@ namespace Backend.Modules.Crm.QuickReplies;
 [Authorize]
 public sealed class CrmQuickReplyController(CrmQuickReplyService service) : ControllerBase
 {
-    private const string Readers = "Admin,ContentManager,Reviewer,Viewer";
+    private const string Readers = "Admin,ContentManager,Reviewer";
     private const string Managers = "Admin,ContentManager";
 
     [HttpGet]

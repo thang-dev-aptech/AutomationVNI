@@ -78,7 +78,7 @@ public class MediaFolderChildrenTests : IDisposable
     [Fact]
     public async Task GetChildren_PageAccess_AllowsOwnerAndHidesOtherPage()
     {
-        _userContext.Roles = ["Viewer"];
+        _userContext.Roles = ["Reviewer"];
         _userContext.UserName = "page-a-owner";
         var pageA = await _db.SocialChannels.FindAsync(_pageAId);
         var pageB = await _db.SocialChannels.FindAsync(_pageBId);
@@ -438,7 +438,7 @@ public class MediaFolderChildrenTests : IDisposable
         Assert.Contains("Admin", authAttr.Roles);
         Assert.Contains("ContentManager", authAttr.Roles);
         Assert.Contains("Reviewer", authAttr.Roles);
-        Assert.Contains("Viewer", authAttr.Roles);
+        Assert.DoesNotContain("Viewer", authAttr.Roles);
     }
 
     /// <summary>
@@ -546,7 +546,7 @@ public class MediaFolderChildrenTests : IDisposable
         {
             new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
             new Claim(ClaimTypes.Name, "tester"),
-            new Claim(ClaimTypes.Role, "Viewer")
+            new Claim(ClaimTypes.Role, "Reviewer")
         }, "TestAuth"));
 
         _controller.ControllerContext = new ControllerContext

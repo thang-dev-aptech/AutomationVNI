@@ -62,7 +62,7 @@ describe('API Zalo OA', () => {
     expect(p).toHaveBeenNthCalledWith(2, '/api/zalo-oa/connect', { socialChannelId: 'a' })
     expect(d).toHaveBeenCalledWith('/api/zalo-oa/channels/a')
   })
-  it.each(['ContentManager', 'Viewer'])('%s không gọi API dù có quyền quản lý kênh', async () => {
+  it('ContentManager không gọi API dù có quyền quản lý kênh', async () => {
     mocks.isAdmin = false; mocks.canManage = true
     show('/platforms?zaloOa=connected')
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/platforms'))

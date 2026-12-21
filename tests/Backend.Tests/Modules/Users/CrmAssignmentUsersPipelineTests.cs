@@ -120,7 +120,7 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        foreach (var role in new[] { "Admin", "ContentManager", "Reviewer", "Viewer" })
+        foreach (var role in new[] { "Admin", "ContentManager", "Reviewer" })
             await EnsureRoleAsync(role);
     }
 
@@ -196,7 +196,7 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
         await SeedUserAsync("a@vni.test", "Admin");
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/Users");
-        Authorize(request, "Viewer");
+        Authorize(request, "NoRole");
         using var response = await _client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -479,7 +479,7 @@ public sealed class CrmAssignmentUsersPipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, parts[1]),
                 new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(

@@ -212,7 +212,7 @@ describe('campaign-ui-test (e) lifecycle buttons + role gate + confirm', () => {
     await waitFor(() => expect(campaignApi.pause).toHaveBeenCalledWith(CAMP_ID))
   })
 
-  it('Reviewer/Viewer không thấy nút thao tác', async () => {
+  it('Reviewer không thấy nút thao tác', async () => {
     permissionsState.canManage = false
     renderDetail(1)
     await screen.findByTestId('campaign-pages-table')

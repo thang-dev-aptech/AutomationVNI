@@ -99,8 +99,8 @@ public sealed class CampaignLifecyclePipelineTests : IAsyncLifetime
     [Theory]
     [InlineData("Admin")]
     [InlineData("ContentManager")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
-    [InlineData("Viewer")]
     public async Task Get_AuthenticatedRoles_Return200(string role)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/Campaign");
@@ -118,7 +118,7 @@ public sealed class CampaignLifecyclePipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task Mutating_ForbiddenRoles_Return403_AndDoNotPersist(string role)
     {
@@ -405,7 +405,7 @@ public sealed class CampaignLifecyclePipelineTests : IAsyncLifetime
         Assert.False(await IsPostDeletedAsync(published));
 
         using var list = new HttpRequestMessage(HttpMethod.Get, "/api/Campaign");
-        Authorize(list, "Viewer");
+        Authorize(list, "Reviewer");
         using var listRes = await _client.SendAsync(list);
         var body = await listRes.Content.ReadFromJsonAsync<JsonElement>();
         var ids = body.GetProperty("data").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).ToList();
@@ -615,7 +615,7 @@ public sealed class CampaignLifecyclePipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, parts[1]),
                 new Claim(ClaimTypes.NameIdentifier, ActorUserId.ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(

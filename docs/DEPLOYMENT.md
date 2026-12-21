@@ -192,11 +192,6 @@ ASP.NET Core nested config dùng `__`:
 export Jwt__SecretKey="YOUR_PRODUCTION_JWT_SECRET"
 export ConnectionStrings__Default="Host=localhost;Port=5432;Database=vni_automation;Username=vni_app;Password=CHANGE_ME"
 
-# Tài khoản demo role Viewer, tuỳ chọn — đưa cho bên thứ 3 audit (vd. TikTok App Review) thay
-# vì chia sẻ tài khoản Admin thật. Để trống thì bỏ qua, không lỗi.
-export Seed__ReviewerEmail="reviewer@yourdomain.com"
-export Seed__ReviewerPassword="YOUR_REVIEWER_PASSWORD"
-
 # AI (optional)
 export AiProviders__DefaultProvider="9router"
 export AiProviders__Providers__9router__ApiKey="YOUR_KEY"
@@ -210,6 +205,14 @@ export Scheduler__Enabled="true"
 export Scheduler__IntervalSeconds="30"
 export Scheduler__BatchSize="10"
 ```
+
+### Chuyển đổi vai trò Viewer
+
+Vai trò Viewer đã được bỏ. Lần triển khai đầu tiên của phiên bản này phải giữ `Seed__ReviewerEmail` đúng email tài khoản demo cũ để seeder nhận diện và khoá tài khoản đó. Nếu bỏ email quá sớm, demo Viewer sẽ được chuyển thành Reviewer như tài khoản Viewer thông thường. Tài khoản demo không còn thuộc Viewer trước khi triển khai sẽ không được chuyển đổi hoặc khoá tự động; kiểm tra và xử lý thủ công nếu cần.
+
+Dừng phiên bản cũ trước khi chạy phiên bản mới. `Seed__ReviewerPassword` không còn được dùng; khuyến nghị xoá biến này ngay khi triển khai. Sau lần chuyển đổi đầu tiên có thể xoá cả email và mật khẩu. Trước khi quay lại bản cũ, phải xoá hoặc để trống `Seed__ReviewerPassword` trong cấu hình hiệu lực: nếu demo đã bị xoá và vẫn có cả email lẫn mật khẩu, bản cũ sẽ tạo lại demo Viewer. Có thể giữ email; khi thiếu mật khẩu, bản cũ chỉ tạo lại role Viewer rỗng và bản mới sẽ xoá role rỗng đó ở lần khởi động tiếp theo.
+
+Nếu bên ngoài cần kiểm tra, Admin tạo tài khoản tạm với vai trò cụ thể và khoá tài khoản sau khi kiểm tra xong. Người dùng được chuyển đổi cần đăng nhập lại.
 
 **Không** đặt token/password trong `appsettings.json` trên server.
 

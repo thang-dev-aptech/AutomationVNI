@@ -49,7 +49,7 @@ public class GoogleDriveControllerTests
         using (var anonymous = await client.PostAsync("/api/GoogleDrive/scan-now", null))
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
 
-        using (var forbidden = ScanNowRequest("Viewer", "viewer-user"))
+        using (var forbidden = ScanNowRequest("Reviewer", "viewer-user"))
         using (var response = await client.SendAsync(forbidden))
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
 
@@ -117,7 +117,7 @@ public class GoogleDriveControllerTests
 
         using (var get = new HttpRequestMessage(HttpMethod.Get, "/api/GoogleDrive/pipeline-state"))
         {
-            Authorize(get, "Viewer", "viewer-user");
+            Authorize(get, "Reviewer", "viewer-user");
             using var response = await client.SendAsync(get);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
@@ -156,12 +156,12 @@ public class GoogleDriveControllerTests
 
         using (var viewerGet = new HttpRequestMessage(HttpMethod.Get, "/api/GoogleDrive/pipeline-state"))
         {
-            Authorize(viewerGet, "Viewer", "viewer-user");
+            Authorize(viewerGet, "Reviewer", "viewer-user");
             using var response = await client.SendAsync(viewerGet);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
 
-        using (var forbidden = PipelineStateRequest(false, "Viewer", "viewer-user"))
+        using (var forbidden = PipelineStateRequest(false, "Reviewer", "viewer-user"))
         using (var response = await client.SendAsync(forbidden))
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.True(await GetEnabledAsync(dbOptions));

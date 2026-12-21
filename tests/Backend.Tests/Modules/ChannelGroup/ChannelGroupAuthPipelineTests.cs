@@ -90,8 +90,8 @@ public sealed class ChannelGroupAuthPipelineTests : IAsyncLifetime
     [Theory]
     [InlineData("Admin")]
     [InlineData("ContentManager")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
-    [InlineData("Viewer")]
     public async Task Get_AuthenticatedRoles_Return200(string role)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/ChannelGroup");
@@ -151,7 +151,7 @@ public sealed class ChannelGroupAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task Mutating_ForbiddenRoles_Return403_AndDoNotPersist(string role)
     {
@@ -284,7 +284,7 @@ public sealed class ChannelGroupAuthPipelineTests : IAsyncLifetime
         await SoftDeleteChannelAsync(drop);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/ChannelGroup/{groupId}");
-        Authorize(request, "Viewer");
+        Authorize(request, "Reviewer");
         using var response = await _client.SendAsync(request);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         var channels = body.GetProperty("data").GetProperty("channels");
@@ -504,7 +504,7 @@ public sealed class ChannelGroupAuthPipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, parts[1]),
                 new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(

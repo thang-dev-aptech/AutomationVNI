@@ -213,7 +213,7 @@ public class MediaCaptionPageContextPipelineTests : IAsyncLifetime
     // ── (e) vai trò ───────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task ForbiddenRoles_Return403(string role)
     {
@@ -351,7 +351,7 @@ file sealed class PipelineAuth(
             return Task.FromResult(AuthenticateResult.Fail("Invalid test auth payload."));
 
         var identity = new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, parts[1]), new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(ClaimTypes.Role, parts[0])],
+            [new Claim(ClaimTypes.Name, parts[1]), new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0])],
             SchemeName);
         return Task.FromResult(AuthenticateResult.Success(
             new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));

@@ -8,7 +8,7 @@ namespace Backend.Modules.MediaFolder;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+[Authorize(Roles = "Admin,ContentManager,Reviewer")]
 public class MediaFolderController
     : BaseController<MediaFolderModel, MediaFolderRepository,
         CreateMediaFolderRequest, UpdateMediaFolderRequest,

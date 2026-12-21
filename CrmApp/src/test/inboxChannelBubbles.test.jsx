@@ -20,8 +20,8 @@ const sources = [
   { key: 'instagram', label: 'Instagram', platform: 3, unread: 0 },
 ]
 
-function renderInbox(roles = ['Viewer']) {
-  useAuthStore.getState().setAuth('mock-token', { id: 'viewer', roles })
+function renderInbox(roles = []) {
+  useAuthStore.getState().setAuth('mock-token', { id: 'norole', roles })
   vi.spyOn(inboxApi, 'listChannels').mockResolvedValue([])
   vi.spyOn(inboxApi, 'listUsers').mockResolvedValue([])
   vi.spyOn(inboxApi, 'listTags').mockResolvedValue([])

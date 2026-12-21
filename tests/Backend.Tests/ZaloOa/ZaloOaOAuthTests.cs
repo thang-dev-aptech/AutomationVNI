@@ -36,7 +36,7 @@ public sealed class ZaloOaOAuthTests(PostgresTestDatabase database) : IClassFixt
     [InlineData("Admin", 200)]
     [InlineData("ContentManager", 403)]
     [InlineData("Reviewer", 403)]
-    [InlineData("Viewer", 403)]
+    [InlineData("NoRole", 403)]
     [InlineData("", 401)]
     public async Task AdminEndpoints_EnforceAdminRole(string role, int status)
     {
@@ -603,7 +603,7 @@ public sealed class ZaloOaOAuthTests(PostgresTestDatabase database) : IClassFixt
         {
             var role = Request.Headers.Authorization.ToString().Split(' ').LastOrDefault();
             if (string.IsNullOrEmpty(role)) return Task.FromResult(AuthenticateResult.NoResult());
-            var claims = new[] { new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(ClaimTypes.Role, role) };
+            var claims = new[] { new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role) };
             var identity = new ClaimsIdentity(claims, Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
         }

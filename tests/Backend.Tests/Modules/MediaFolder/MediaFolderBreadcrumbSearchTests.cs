@@ -76,7 +76,7 @@ public class MediaFolderBreadcrumbSearchTests : IDisposable
         {
             new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
             new Claim(ClaimTypes.Name, "tester"),
-            new Claim(ClaimTypes.Role, "Viewer")
+            new Claim(ClaimTypes.Role, "Reviewer")
         }, "TestAuth"));
 
         _controller.ControllerContext = new ControllerContext
@@ -94,7 +94,7 @@ public class MediaFolderBreadcrumbSearchTests : IDisposable
     [Fact]
     public async Task BreadcrumbAndSearch_PageAccess_HidesUnauthorizedMetadata()
     {
-        _userContext.Roles = ["Viewer"];
+        _userContext.Roles = ["Reviewer"];
         _userContext.UserName = "page-a-owner";
         var pageA = await _db.SocialChannels.FindAsync(_pageAId);
         var pageB = await _db.SocialChannels.FindAsync(_pageBId);

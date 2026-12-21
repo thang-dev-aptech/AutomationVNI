@@ -299,7 +299,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
   })
 
   // =========================================================================
-  // (d) AI gợi ý: Admin/ContentManager/Reviewer thấy nút; Viewer không thấy.
+  // (d) AI gợi ý: Admin/ContentManager/Reviewer thấy nút; NoRole không thấy.
   // =========================================================================
   describe('(d) AI suggest button role visibility', () => {
     const detail = {
@@ -346,20 +346,20 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
       expect(screen.getByTestId('btn-ai-suggest')).toBeInTheDocument()
     })
 
-    it('hides AI suggest button for Viewer (read-only)', () => {
+    it('hides AI suggest button for NoRole (read-only)', () => {
       useAuthStore.getState().setAuth('token', {
-        email: 'viewer@vni.local',
-        userName: 'Viewer',
-        roles: ['Viewer'],
+        email: 'norole@vni.local',
+        userName: 'NoRole',
+        roles: [],
       })
 
       renderInRouter(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
       expect(screen.queryByTestId('btn-ai-suggest')).not.toBeInTheDocument()
-      expect(screen.getByTestId('viewer-readonly-notice')).toBeInTheDocument()
+      expect(screen.getByTestId('readonly-notice')).toBeInTheDocument()
     })
 
-    // N-b: không dựa vào footer Viewer — user không role / canCare=false vẫn ẩn nút
-    it('N-b: hides AI suggest when user has no roles (canCare=false, isReadOnly=false)', () => {
+    // N-b: không dựa vào footer NoRole — user không role / canCare=false vẫn ẩn nút
+    it('N-b: hides AI suggest when user has no roles (canCare=false, isReadOnly=true)', () => {
       useAuthStore.getState().setAuth('token', {
         email: 'nobody@vni.local',
         userName: 'Nobody',
@@ -368,7 +368,7 @@ describe('AC 523b968c-e303-4f88-92c2-f7df13146095 — CrmApp Inbox Safety & AI S
 
       renderInRouter(<InboxDetail item={mockMessageItem} detail={detail} loading={false} />)
       expect(screen.queryByTestId('btn-ai-suggest')).not.toBeInTheDocument()
-      expect(screen.queryByTestId('viewer-readonly-notice')).not.toBeInTheDocument()
+      expect(screen.getByTestId('readonly-notice')).toBeInTheDocument()
     })
 
     it('N-b: hides AI suggest when canCare=false and isReadOnly=false are passed as props', () => {

@@ -162,7 +162,7 @@ describe('Requirement 47c67ee0, AC dc3224c7 (a)-(d) — Hẹn giờ gửi tin nh
     })
   })
 
-  // (a) Nút "Hẹn giờ gửi" có với Admin/Reviewer khi cửa sổ mở. Bị khoá khi đang tải, chi tiết lỗi hoặc cửa sổ đóng. Không có với Viewer. Không có cho bình luận.
+  // (a) Nút "Hẹn giờ gửi" có với Admin/Reviewer khi cửa sổ mở. Bị khoá khi đang tải, chi tiết lỗi hoặc cửa sổ đóng. Không có với NoRole. Không có cho bình luận.
   describe('AC dc3224c7 (a) — Điều kiện hiển thị và khoá nút "Hẹn giờ gửi"', () => {
     it('hiển thị và bật (enabled) với Reviewer/Admin khi cửa sổ 24h mở', () => {
       vi.spyOn(scheduledMessageApi, 'listByConversation').mockResolvedValue([])
@@ -228,11 +228,11 @@ describe('Requirement 47c67ee0, AC dc3224c7 (a)-(d) — Hẹn giờ gửi tin nh
       expect(btnSchedule).toBeDisabled()
     })
 
-    it('không hiển thị (not in document) với Viewer', () => {
+    it('không hiển thị (not in document) với NoRole', () => {
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer',
-        userName: 'Viewer User',
-        roles: ['Viewer'],
+        id: 'u-norole',
+        userName: 'NoRole User',
+        roles: [],
       })
 
       render(
@@ -444,15 +444,15 @@ describe('Requirement 47c67ee0, AC dc3224c7 (a)-(d) — Hẹn giờ gửi tin nh
       expect(screen.getByTestId(`scheduled-item-${mockFailedItem.id}`)).toBeInTheDocument()
     })
 
-    it('Viewer không thấy nút Sửa và Huỷ trong danh sách tin hẹn giờ', async () => {
+    it('NoRole không thấy nút Sửa và Huỷ trong danh sách tin hẹn giờ', async () => {
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer',
-        userName: 'Viewer ReadOnly',
-        roles: ['Viewer'],
+        id: 'u-norole',
+        userName: 'NoRole ReadOnly',
+        roles: [],
       })
 
       const mockPendingItem = {
-        id: 'sched-viewer-test',
+        id: 'sched-norole-test',
         pageConversationId: mockMessageItem.id,
         text: 'Nội dung tin chờ gửi',
         scheduledAtUtc: '2026-10-07T09:00:00Z',
@@ -469,7 +469,7 @@ describe('Requirement 47c67ee0, AC dc3224c7 (a)-(d) — Hẹn giờ gửi tin nh
         </MemoryRouter>,
       )
 
-      // Viewer should not see edit/cancel buttons
+      // NoRole should not see edit/cancel buttons
       expect(screen.queryByTestId(`btn-edit-scheduled-${mockPendingItem.id}`)).not.toBeInTheDocument()
       expect(screen.queryByTestId(`btn-cancel-scheduled-${mockPendingItem.id}`)).not.toBeInTheDocument()
     })

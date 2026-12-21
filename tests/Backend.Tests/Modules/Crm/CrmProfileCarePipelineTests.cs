@@ -427,7 +427,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
         {
             Content = JsonContent.Create(new { index = 1, size = 20 })
         };
-        Authorize(filterReq, "Viewer");
+        Authorize(filterReq, "Reviewer");
         using var filterRes = await _client.SendAsync(filterReq);
         var filterJson = await filterRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(0, filterJson.GetProperty("data").GetProperty("total").GetInt32());
@@ -491,30 +491,30 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
 
         var hidden = new[] { oppDeleted, oppOrphan };
 
-        var list = await PostJsonAsync("/api/CrmOpportunity/filter", "Viewer", new { index = 1, size = 50, isArchived = (bool?)null });
+        var list = await PostJsonAsync("/api/CrmOpportunity/filter", "Reviewer", new { index = 1, size = 50, isArchived = (bool?)null });
         var ids = list.GetProperty("data").GetProperty("items").EnumerateArray()
             .Select(x => x.GetProperty("id").GetGuid()).ToList();
         Assert.Equal([oppControl], ids);
         Assert.Equal(1, list.GetProperty("data").GetProperty("total").GetInt32());
 
-        var stats = await PostJsonAsync("/api/CrmOpportunity/stats", "Viewer", new { });
+        var stats = await PostJsonAsync("/api/CrmOpportunity/stats", "Reviewer", new { });
         Assert.Equal(1, stats.GetProperty("data").GetProperty("total").GetInt32());
 
-        var pipeline = await PostJsonAsync("/api/CrmOpportunity/pipeline", "Viewer", new { perStage = 50 });
+        var pipeline = await PostJsonAsync("/api/CrmOpportunity/pipeline", "Reviewer", new { perStage = 50 });
         var pipelineIds = pipeline.GetProperty("data").GetProperty("columns").EnumerateArray()
             .SelectMany(c => c.GetProperty("items").EnumerateArray()).Select(x => x.GetProperty("id").GetGuid()).ToList();
         Assert.Equal([oppControl], pipelineIds);
 
-        var stage = await PostJsonAsync($"/api/CrmOpportunity/pipeline/{CrmOpportunityStageIds.Moi}", "Viewer", new { index = 1, size = 50 });
+        var stage = await PostJsonAsync($"/api/CrmOpportunity/pipeline/{CrmOpportunityStageIds.Moi}", "Reviewer", new { index = 1, size = 50 });
         Assert.Equal(1, stage.GetProperty("data").GetProperty("total").GetInt32());
 
-        var keyword = await PostJsonAsync("/api/CrmOpportunity/filter", "Viewer", new { index = 1, size = 50, keyword = "Cơ hội" });
+        var keyword = await PostJsonAsync("/api/CrmOpportunity/filter", "Reviewer", new { index = 1, size = 50, keyword = "Cơ hội" });
         Assert.Equal(1, keyword.GetProperty("data").GetProperty("total").GetInt32());
 
         foreach (var (conv, _) in new[] { (convDeleted, oppDeleted), (convOrphan, oppOrphan) })
         {
             using var byConv = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmOpportunity/by-conversation/message/{conv}");
-            Authorize(byConv, "Viewer");
+            Authorize(byConv, "Reviewer");
             using var res = await _client.SendAsync(byConv);
             var json = await res.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal(JsonValueKind.Null, json.GetProperty("data").ValueKind);
@@ -565,7 +565,7 @@ public sealed class CrmProfileCarePipelineTests : IAsyncLifetime
 
         using (var ok = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmOpportunity/{oppControl}"))
         {
-            Authorize(ok, "Viewer");
+            Authorize(ok, "Reviewer");
             using var res = await _client.SendAsync(ok);
             Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         }

@@ -49,7 +49,7 @@ public sealed record ZaloPersonalAuditInfo(DateTime At, string Action, Guid Acto
 
 public static class ZaloPersonalPairingRules
 {
-    /// <summary>Vai trò được Admin cấp quyền Ghép Zalo cá nhân (Phat chốt 16/12/2026). Viewer chỉ đọc nên không cấp.</summary>
+    /// <summary>Vai trò được Admin cấp quyền Ghép Zalo cá nhân (Phat chốt 16/12/2026).</summary>
     public static readonly string[] PairerRoles = ["ContentManager", "Reviewer"];
     public static readonly TimeSpan PairTokenLifetime = TimeSpan.FromSeconds(60);
     public const int Base64Url32Length = 43;

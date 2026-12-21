@@ -81,7 +81,7 @@ export function buildStatCards(stats, roles) {
       hint: channels.expiredCount > 0 ? `${channels.expiredCount} kênh token hết hạn` : undefined,
       tone: 'success',
       to: '/platforms',
-      hidden: !hasRole(roles, [ROLES.ADMIN, ROLES.CONTENT_MANAGER, ROLES.VIEWER]),
+      hidden: !hasRole(roles, [ROLES.ADMIN, ROLES.CONTENT_MANAGER]),
     },
     {
       id: 'page-contexts',

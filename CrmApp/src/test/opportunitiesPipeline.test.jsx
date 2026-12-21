@@ -505,15 +505,15 @@ describe('AC fd9216b3 (c)(d) — Opportunities Pipeline Kanban', () => {
   })
 
   // =========================================================================
-  // AC fd9216b3 (d) — Viewer: draggable=false, không nút "+", không menu ghi
+  // AC fd9216b3 (d) — NoRole: draggable=false, không nút "+", không menu ghi
   // =========================================================================
-  describe('AC fd9216b3 (d) — Viewer Role Restrictions on Pipeline', () => {
-    it('Viewer: không kéo thả được, không nút tạo mới, không menu ghi', async () => {
+  describe('AC fd9216b3 (d) — NoRole Role Restrictions on Pipeline', () => {
+    it('NoRole: không kéo thả được, không nút tạo mới, không menu ghi', async () => {
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer',
-        email: 'viewer@vni.local',
-        userName: 'Viewer ReadOnly',
-        roles: ['Viewer'],
+        id: 'u-norole',
+        email: 'norole@vni.local',
+        userName: 'NoRole ReadOnly',
+        roles: [],
       })
 
       render(

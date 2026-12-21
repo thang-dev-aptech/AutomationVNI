@@ -11,25 +11,25 @@ namespace Backend.Modules.Crm.Opportunities;
 public class CrmOpportunityController(CrmOpportunityService service) : ControllerBase
 {
     [HttpPost("filter")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Filter(
         [FromBody] CrmOpportunityFilterRequest request, CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.FilterAsync(request, ct)));
 
     [HttpPost("stats")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Stats(
         [FromBody] CrmOpportunityFilterRequest request, CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.StatsAsync(request, ct)));
 
     [HttpPost("pipeline")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Pipeline(
         [FromBody] CrmOpportunityPipelineRequest request, CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.PipelineAsync(request, ct)));
 
     [HttpPost("pipeline/{stageId:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> PipelineStage(
         Guid stageId, [FromBody] CrmOpportunityPipelinePageRequest request, CancellationToken ct)
     {
@@ -44,7 +44,7 @@ public class CrmOpportunityController(CrmOpportunityService service) : Controlle
     }
 
     [HttpGet("{id:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
         var data = await service.GetAsync(id, ct);
@@ -227,7 +227,7 @@ public class CrmOpportunityController(CrmOpportunityService service) : Controlle
     }
 
     [HttpGet("by-conversation/{kind}/{id:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> ByConversation(string kind, Guid id, CancellationToken ct)
     {
         var data = await service.GetByConversationAsync(kind, id, ct);

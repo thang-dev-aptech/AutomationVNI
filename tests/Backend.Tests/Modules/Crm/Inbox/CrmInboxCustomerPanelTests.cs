@@ -312,7 +312,7 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
         var missing = await SendAsync(HttpMethod.Get, $"/api/CrmInbox/message/{Guid.NewGuid()}/customer", "Admin");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
 
-        var viewer = await SendAsync(HttpMethod.Get, $"/api/CrmInbox/message/{convId}/customer", "Viewer");
+        var viewer = await SendAsync(HttpMethod.Get, $"/api/CrmInbox/message/{convId}/customer", "Reviewer");
         Assert.Equal(HttpStatusCode.OK, viewer.StatusCode);
 
         using var anon = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmInbox/message/{convId}/customer");

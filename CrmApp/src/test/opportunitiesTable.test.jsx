@@ -7,7 +7,7 @@ import { opportunityApi } from '../features/opportunities/api/opportunityApi'
 import { customerApi } from '../features/customers/api/customerApi'
 import { useAuthStore } from '../auth/authStore'
 
-describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Customer Picker', () => {
+describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & NoRole & Customer Picker', () => {
   const mockStages = [
     { id: 'stg-1', name: 'Mới', kind: 1, sortOrder: 1, color: '#3b82f6' },
     { id: 'stg-2', name: 'Đủ điều kiện', kind: 1, sortOrder: 2, color: '#6366f1' },
@@ -519,16 +519,16 @@ describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Cust
   })
 
   // =========================================================================
-  // AC fd9216b3 (d) — Viewer: không có "+ Cơ hội", không menu ghi, drawer không nút sửa
+  // AC fd9216b3 (d) — NoRole: không có "+ Cơ hội", không menu ghi, drawer không nút sửa
   // =========================================================================
-  describe('AC fd9216b3 (d) — Viewer Role Permissions', () => {
-    it('Viewer: không có "+ Cơ hội", không có menu ghi ⋮, drawer không có nút sửa', async () => {
-      // Set Viewer role
+  describe('AC fd9216b3 (d) — NoRole Role Permissions', () => {
+    it('NoRole: không có "+ Cơ hội", không có menu ghi ⋮, drawer không có nút sửa', async () => {
+      // Set NoRole role
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer',
-        email: 'viewer@vni.local',
-        userName: 'Viewer ReadOnly',
-        roles: ['Viewer'],
+        id: 'u-norole',
+        email: 'norole@vni.local',
+        userName: 'NoRole ReadOnly',
+        roles: [],
       })
 
       render(
@@ -779,12 +779,12 @@ describe('AC fd9216b3 (a)(b)(d) — Opportunities Table & Header & Viewer & Cust
       expect(screen.getByTestId('stat-total-val')).toHaveTextContent('10')
     })
 
-    it('Viewer vẫn tải giai đoạn cho bộ lọc dù không gọi danh sách người dùng', async () => {
+    it('NoRole vẫn tải giai đoạn cho bộ lọc dù không gọi danh sách người dùng', async () => {
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer',
-        email: 'viewer@vni.local',
-        userName: 'Viewer ReadOnly',
-        roles: ['Viewer'],
+        id: 'u-norole',
+        email: 'norole@vni.local',
+        userName: 'NoRole ReadOnly',
+        roles: [],
       })
       opportunityApi.listUsers.mockRejectedValue(new Error('403'))
 

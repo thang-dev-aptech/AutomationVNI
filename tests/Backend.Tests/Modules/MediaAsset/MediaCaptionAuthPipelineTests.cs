@@ -28,7 +28,7 @@ namespace Backend.Tests.Modules.MediaAsset;
 
 /// <summary>
 /// MEDIA-CAPTION-01 AC 9653a663: Authorize pipeline thật cho POST api/MediaAsset/{id}/generate-caption —
-/// Viewer/Reviewer 403 + Caption không đổi, Admin/ContentManager 200, chưa đăng nhập 401.
+/// Người không vai trò/Reviewer 403 + Caption không đổi, Admin/ContentManager 200, chưa đăng nhập 401.
 /// </summary>
 public class MediaCaptionAuthPipelineTests : IAsyncLifetime
 {
@@ -111,7 +111,7 @@ public class MediaCaptionAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task ForbiddenRoles_Return403AndKeepCaption(string role)
     {
@@ -337,7 +337,7 @@ file sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOp
         {
             new(ClaimTypes.Name, userName),
             new(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, role)
+            new(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role)
         };
         var identity = new ClaimsIdentity(claims, SchemeName);
         var principal = new ClaimsPrincipal(identity);

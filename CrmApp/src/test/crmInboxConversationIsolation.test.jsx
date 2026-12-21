@@ -71,7 +71,7 @@ const settle = async (fn) => {
 }
 
 const loginAs = (role) =>
-  useAuthStore.getState().setAuth('mock-token', { id: 'u-1', email: 'u@vni.local', userName: 'U', roles: [role] })
+  useAuthStore.getState().setAuth('mock-token', { id: 'u-1', email: 'u@vni.local', userName: 'U', roles: role ? [role] : [] })
 
 const renderInbox = (url = '/inbox') =>
   render(
@@ -717,7 +717,7 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
     })
   })
 
-  describe('InboxDetail tự cô lập và quyền Viewer', () => {
+  describe('InboxDetail tự cô lập và quyền NoRole', () => {
     it('đổi item bằng rerender bỏ nháp, giữ nháp khi cùng khoá', () => {
       const ui = (item) => <InboxDetail item={item} detail={openMessage(item.id, 't')} canCare isReadOnly={false} />
       const { rerender } = render(ui(A), { wrapper: MemoryRouter })
@@ -739,14 +739,14 @@ describe('CRM-001 — cô lập hội thoại trong Inbox', () => {
       await waitFor(() => expect(onSendReply).toHaveBeenCalledWith('chào', A))
     })
 
-    it('Viewer đổi hội thoại vẫn chỉ đọc, không đánh dấu đã đọc', async () => {
-      loginAs('Viewer')
+    it('NoRole đổi hội thoại vẫn chỉ đọc, không đánh dấu đã đọc', async () => {
+      loginAs(null)
       vi.spyOn(inboxApi, 'getMessage').mockImplementation((id) => Promise.resolve(openMessage(id, `nội dung ${id}`)))
       renderInbox()
       expect(await screen.findByText('nội dung aaaa')).toBeInTheDocument()
       select('bbbb')
       expect(await screen.findByText('nội dung bbbb')).toBeInTheDocument()
-      expect(within(screen.getByTestId('inbox-detail-pane')).getByTestId('viewer-readonly-notice')).toBeInTheDocument()
+      expect(within(screen.getByTestId('inbox-detail-pane')).getByTestId('readonly-notice')).toBeInTheDocument()
       expect(screen.queryByTestId('reply-input')).not.toBeInTheDocument()
       expect(inboxApi.markRead).not.toHaveBeenCalled()
     })

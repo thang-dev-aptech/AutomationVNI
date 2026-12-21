@@ -304,7 +304,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
             lastReadAt: null);
         await SeedPageMessageAsync(convId, page, "c", fromPage: false, sentAt: DateTime.UtcNow.AddMinutes(-30));
 
-        var viewer = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/message/{convId}/read", "Viewer");
+        var viewer = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/message/{convId}/read", "NoRole");
         Assert.Equal(HttpStatusCode.Forbidden, viewer.StatusCode);
 
         var anon = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/message/{convId}/read", role: null);
@@ -422,7 +422,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
             commentedAt: DateTime.UtcNow.AddHours(-1),
             lastReadAt: null);
 
-        var viewer = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/comment/{rootId}/read", "Viewer");
+        var viewer = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/comment/{rootId}/read", "NoRole");
         Assert.Equal(HttpStatusCode.Forbidden, viewer.StatusCode);
         var anon = await SendAsync(HttpMethod.Post, $"/api/CrmInbox/comment/{rootId}/read", role: null);
         Assert.Equal(HttpStatusCode.Unauthorized, anon.StatusCode);
@@ -699,7 +699,7 @@ public sealed class CrmInboxReadStateTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             return Task.FromResult(
                 AuthenticateResult.Success(new AuthenticationTicket(

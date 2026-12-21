@@ -194,7 +194,7 @@ public sealed class CrmInboxSourceTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
-        var res = await SendAsync(HttpMethod.Get, "/api/CrmInbox/sources", "Viewer");
+        var res = await SendAsync(HttpMethod.Get, "/api/CrmInbox/sources", "Reviewer");
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var sources = await ReadSourcesAsync(res);
         Assert.Equal(["messenger", "facebook", "instagram"], sources.Select(s => s.Key));

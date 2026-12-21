@@ -27,6 +27,44 @@ public sealed class JwtSessionInvalidationPipelineTests(PostgresTestDatabase dat
     private const string Secret = "jwt-session-invalidation-test-secret-32";
 
     [Fact]
+    public async Task LegacyViewerTokensAreForbiddenThenInvalidatedWhenSeederRuns()
+    {
+        var root = Directory.CreateTempSubdirectory("jwt-viewer-test-");
+        try
+        {
+            const string viewerEmail = "legacy-viewer@example.test";
+            const string demoEmail = "legacy-demo@example.test";
+            const string password = "Testpass123";
+            await using var host = new SessionHost(root.FullName, database.ConnectionString, demoEmail);
+            using var client = host.CreateClient();
+            await using (var scope = host.Services.CreateAsyncScope())
+            {
+                var roles = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
+                Assert.True((await roles.CreateAsync(new ApplicationRole { Name = IdentitySeeder.LegacyViewerRole })).Succeeded);
+                var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+                foreach (var email in new[] { viewerEmail, demoEmail })
+                {
+                    var user = new ApplicationUser { UserName = email, Email = email, EmailConfirmed = true, LockoutEnabled = true };
+                    Assert.True((await users.CreateAsync(user, password)).Succeeded);
+                    Assert.True((await users.AddToRoleAsync(user, IdentitySeeder.LegacyViewerRole)).Succeeded);
+                }
+            }
+            var viewerToken = await LoginAsync(client, viewerEmail, password);
+            var demoToken = await LoginAsync(client, demoEmail, password);
+            const string path = "/api/CrmQuickReply";
+            Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, viewerToken, HttpMethod.Get, path));
+            Assert.Equal(HttpStatusCode.Forbidden, await SendAsync(client, demoToken, HttpMethod.Get, path));
+            await IdentitySeeder.SeedAsync(host.Services);
+            Assert.Equal(HttpStatusCode.Unauthorized, await SendAsync(client, viewerToken, HttpMethod.Get, path));
+            Assert.Equal(HttpStatusCode.Unauthorized, await SendAsync(client, demoToken, HttpMethod.Get, path));
+            Assert.Equal(HttpStatusCode.OK, await SendAsync(client, await LoginAsync(client, viewerEmail, password), HttpMethod.Get, path));
+            using var denied = await client.PostAsJsonAsync("/api/Auth/login", new { email = demoEmail, password });
+            Assert.NotEqual(HttpStatusCode.OK, denied.StatusCode);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task RealBearerToken_TracksRolePasswordAndLockChangesButNotNameChanges()
     {
         var root = Directory.CreateTempSubdirectory("jwt-session-test-");
@@ -140,7 +178,7 @@ public sealed class JwtSessionInvalidationPipelineTests(PostgresTestDatabase dat
         await store.SaveChangesAsync(default);
     }
 
-    private sealed class SessionHost(string root, string connection) : WebApplicationFactory<Program>
+    private sealed class SessionHost(string root, string connection, string demoEmail = "") : WebApplicationFactory<Program>
     {
         protected override IHost CreateHost(IHostBuilder builder)
         {
@@ -149,7 +187,7 @@ public sealed class JwtSessionInvalidationPipelineTests(PostgresTestDatabase dat
                 [HostDefaults.EnvironmentKey] = "Testing", [HostDefaults.ContentRootKey] = root,
                 ["ConnectionStrings:Default"] = connection, ["Jwt:SecretKey"] = Secret,
                 ["Jwt:Issuer"] = "test-issuer", ["Jwt:Audience"] = "test-audience",
-                ["DevSeed:Enabled"] = "false", ["Seed:AdminEmail"] = "", ["Seed:ReviewerEmail"] = ""
+                ["DevSeed:Enabled"] = "false", ["Seed:AdminEmail"] = "", ["Seed:ReviewerEmail"] = demoEmail
             }));
             return base.CreateHost(builder);
         }

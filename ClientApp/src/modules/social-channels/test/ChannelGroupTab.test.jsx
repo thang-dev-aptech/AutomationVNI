@@ -214,7 +214,7 @@ describe('ChannelGroupTab (channel-group-ui-test)', () => {
     })
   })
 
-  it('Viewer does not see create/edit/delete/import buttons', () => {
+  it('User without management permission does not see create/edit/delete/import buttons', () => {
     usePermissions.mockReturnValue({
       hasRole: () => false,
     })

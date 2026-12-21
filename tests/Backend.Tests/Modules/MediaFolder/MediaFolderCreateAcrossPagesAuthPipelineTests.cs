@@ -119,7 +119,7 @@ public class MediaFolderCreateAcrossPagesAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task ForbiddenRoles_Return403(string role)
     {
@@ -176,7 +176,7 @@ file sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOp
         {
             new(ClaimTypes.Name, parts[1]),
             new(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, parts[0]),
+            new(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
         };
         var identity = new ClaimsIdentity(claims, SchemeName);
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName);

@@ -359,7 +359,7 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
     })
   })
 
-  describe('Error handling & RBAC Viewer rules', () => {
+  describe('Error handling & RBAC NoRole rules', () => {
     it('markRead fails silently (logs warn) and does NOT block opening conversation detail', async () => {
       useAuthStore.getState().setAuth('mock-token', {
         id: 'u-admin',
@@ -410,11 +410,11 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       })
     })
 
-    it('Viewer never calls markRead, even after repeated clicks', async () => {
+    it('NoRole never calls markRead, even after repeated clicks', async () => {
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer-2',
-        userName: 'Viewer ReadOnly',
-        roles: ['Viewer'],
+        id: 'u-norole-2',
+        userName: 'NoRole ReadOnly',
+        roles: [],
       })
       vi.spyOn(inboxApi, 'filter').mockResolvedValue({ items: [leadItem, mockMessageItemWithBadge], total: 2 })
       const markReadSpy = vi.spyOn(inboxApi, 'markRead').mockResolvedValue({})
@@ -432,11 +432,11 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       expect(getUnreadBadge(convItem)?.textContent).toBe('3')
     })
 
-    it('Viewer clicks item with badge → does NOT call markRead, badge is NOT cleared', async () => {
+    it('NoRole clicks item with badge → does NOT call markRead, badge is NOT cleared', async () => {
       useAuthStore.getState().setAuth('mock-token', {
-        id: 'u-viewer',
-        userName: 'Viewer ReadOnly',
-        roles: ['Viewer'],
+        id: 'u-norole',
+        userName: 'NoRole ReadOnly',
+        roles: [],
       })
 
       vi.spyOn(inboxApi, 'filter').mockResolvedValue({
@@ -458,13 +458,13 @@ describe('AC a181718d (f) — Mark read on select, optimistic badge clear, preve
       const convItem = screen.getByTestId(`conv-item-${mockMessageItemWithBadge.id}`)
       expect(getUnreadBadge(convItem)?.textContent).toBe('3')
 
-      // Viewer clicks item
+      // NoRole clicks item
       fireEvent.click(convItem)
 
       // markRead is NOT called
       expect(markReadSpy).not.toHaveBeenCalled()
 
-      // Badge remains visible for Viewer
+      // Badge remains visible for NoRole
       expect(getUnreadBadge(convItem)?.textContent).toBe('3')
     })
   })

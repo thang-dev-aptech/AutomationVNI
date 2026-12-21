@@ -116,7 +116,7 @@ public sealed class InboxSuggestReplyPipelineTests : IAsyncLifetime
         var page = await SeedChannelAsync("P");
         var conv = await SeedConversationAsync(page, "C", "psid");
 
-        var (viewerStatus, _) = await SuggestAsync("message", conv, "Viewer");
+        var (viewerStatus, _) = await SuggestAsync("message", conv, "NoRole");
         Assert.Equal(HttpStatusCode.Forbidden, viewerStatus);
 
         using var anon = new HttpRequestMessage(
@@ -583,7 +583,7 @@ public sealed class InboxSuggestReplyPipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(

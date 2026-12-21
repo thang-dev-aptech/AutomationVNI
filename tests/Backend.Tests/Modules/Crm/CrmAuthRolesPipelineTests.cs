@@ -147,21 +147,21 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
         var beforeCount = await CountCustomersAsync();
 
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Post, "/api/CrmCustomer/filter",
-            "Viewer", new { index = 1, size = 10 }));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, $"/api/CrmCustomer/{customerId}", "Viewer"));
+            "Reviewer", new { index = 1, size = 10 }));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, $"/api/CrmCustomer/{customerId}", "Reviewer"));
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Post, "/api/CrmInbox/filter",
-            "Viewer", new { index = 1, size = 10 }));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, "/api/CrmReminder/buckets", "Viewer"));
+            "Reviewer", new { index = 1, size = 10 }));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, "/api/CrmReminder/buckets", "Reviewer"));
 
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Post, "/api/CrmCustomer",
-            "Viewer", new { displayName = "X" }));
-        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Get, "/api/CrmCustomer/export", "Viewer"));
+            "NoRole", new { displayName = "X" }));
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Get, "/api/CrmCustomer/export", "NoRole"));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Post, "/api/CrmTag",
-            "Viewer", new { name = "T", color = "#111111" }));
+            "NoRole", new { name = "T", color = "#111111" }));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Put, "/api/CrmAutoAssign",
-            "Viewer", new { isEnabled = true, assigneeUserIds = Array.Empty<Guid>() }));
+            "NoRole", new { isEnabled = true, assigneeUserIds = Array.Empty<Guid>() }));
         Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(HttpMethod.Post, "/api/CrmReminder",
-            "Viewer", new { crmCustomerId = customerId, title = "r", dueAtUtc = DateTime.UtcNow }));
+            "NoRole", new { crmCustomerId = customerId, title = "r", dueAtUtc = DateTime.UtcNow }));
 
         Assert.Equal(beforeCount, await CountCustomersAsync());
     }
@@ -319,12 +319,9 @@ public sealed class CrmAuthRolesPipelineTests : IAsyncLifetime
                 return Task.FromResult(AuthenticateResult.NoResult());
             var payload = header[(SchemeName.Length + 1)..];
             var parts = payload.Split(':', 2);
-            var identity = new ClaimsIdentity(new[]
-            {
-                new Claim(ClaimTypes.Name, parts.Length > 1 ? parts[1] : "actor"),
-                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim(ClaimTypes.Role, parts[0])
-            }, SchemeName);
+            var claims = new List<Claim> { new(ClaimTypes.Name, parts.Length > 1 ? parts[1] : "actor"), new(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()) };
+            if (parts[0] != "NoRole") claims.Add(new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]));
+            var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
         }

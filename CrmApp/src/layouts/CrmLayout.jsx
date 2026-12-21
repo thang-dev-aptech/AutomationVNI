@@ -51,7 +51,7 @@ const CrmLayoutContent = () => {
     navigate('/login')
   }
 
-  const primaryRole = roles[0] || 'Viewer'
+  const primaryRole = roles[0] || 'Chưa có vai trò'
   const getRoleBadgeVariant = (role) => {
     switch (role) {
       case 'Admin':
@@ -60,7 +60,6 @@ const CrmLayoutContent = () => {
         return 'primary'
       case 'Reviewer':
         return 'warning'
-      case 'Viewer':
       default:
         return 'default'
     }

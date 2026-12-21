@@ -12,7 +12,7 @@ describe('CRM return link to Auto', () => {
 
   it('uses the configured URL and keeps footer order above settings and logout', () => {
     vi.stubEnv('VITE_AUTO_URL', 'https://auto.example.test/')
-    useAuthStore.getState().setAuth('token', { email: 'viewer@example.test', roles: ['Viewer'] })
+    useAuthStore.getState().setAuth('token', { email: 'norole@example.test', roles: [] })
     mountLayout()
     const link = screen.getByRole('link', { name: 'Về trang Auto' })
     expect(link).toHaveAttribute('href', 'https://auto.example.test/')
@@ -23,14 +23,14 @@ describe('CRM return link to Auto', () => {
 
   it('hides the link when the build variable is missing', () => {
     vi.stubEnv('VITE_AUTO_URL', '')
-    useAuthStore.getState().setAuth('token', { email: 'viewer@example.test', roles: ['Viewer'] })
+    useAuthStore.getState().setAuth('token', { email: 'norole@example.test', roles: [] })
     mountLayout()
     expect(screen.queryByRole('link', { name: 'Về trang Auto' })).not.toBeInTheDocument()
   })
 
   it('hides the link when the configured URL is not HTTP or HTTPS', () => {
     vi.stubEnv('VITE_AUTO_URL', 'javascript:alert(1)')
-    useAuthStore.getState().setAuth('token', { email: 'viewer@example.test', roles: ['Viewer'] })
+    useAuthStore.getState().setAuth('token', { email: 'norole@example.test', roles: [] })
     mountLayout()
     expect(screen.queryByRole('link', { name: 'Về trang Auto' })).not.toBeInTheDocument()
   })

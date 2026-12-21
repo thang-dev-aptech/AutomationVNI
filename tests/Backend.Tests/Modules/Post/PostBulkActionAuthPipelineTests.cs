@@ -120,8 +120,8 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
-    [InlineData("Viewer")]
     public async Task CancelSchedule_NonPrivileged_OwnOk_OtherForbidden_StaysScheduled(string role)
     {
         var mine = await SeedPostAsync(ActorUserId, PostStatus.Scheduled);
@@ -193,7 +193,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
         var b = await SeedPostAsync(OtherUserId, PostStatus.Scheduled);
 
         using var response = await SendBulkAsync(
-            "Viewer", ActorUserId, PostBulkActions.PublishNow, [a, b]);
+            "NoRole", ActorUserId, PostBulkActions.PublishNow, [a, b]);
         var results = await ReadResultsAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -209,8 +209,8 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Revert-to-prove (b): bỏ check role → Viewer gọi PublishNowAsync được (status Publishing);
-    /// bulk path vẫn chặn Viewer.
+    /// Revert-to-prove (b): bỏ check role → Người không vai trò gọi PublishNowAsync được (status Publishing);
+    /// bulk path vẫn chặn người không vai trò.
     /// </summary>
     [Fact]
     public async Task PublishNow_RevertToProve_WithoutRoleCheck_ViewerCouldPublish()
@@ -219,16 +219,16 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
         await using var scope = _host.Services.CreateAsyncScope();
         var workflow = scope.ServiceProvider.GetRequiredService<PostWorkflowService>();
         var http = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
-        http.HttpContext = BuildHttpContext("Viewer", ActorUserId);
+        http.HttpContext = BuildHttpContext("NoRole", ActorUserId);
 
         // Không có role check → PublishNowAsync đổi sang Publishing.
         await workflow.PublishNowAsync(postId, CancellationToken.None);
         Assert.Equal(PostStatus.Publishing, await GetStatusAsync(postId));
 
-        // Restore Approved rồi chứng minh bulk từ chối Viewer.
+        // Restore Approved rồi chứng minh bulk từ chối người không vai trò.
         await SetStatusAsync(postId, PostStatus.Approved);
         using var response = await SendBulkAsync(
-            "Viewer", ActorUserId, PostBulkActions.PublishNow, [postId]);
+            "NoRole", ActorUserId, PostBulkActions.PublishNow, [postId]);
         var results = await ReadResultsAsync(response);
         Assert.False(results[0].Success);
         Assert.Equal("FORBIDDEN", results[0].ErrorCode);
@@ -278,7 +278,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
         var postId = await SeedPostAsync(ActorUserId, PostStatus.Approved);
 
         using var response = await SendBulkAsync(
-            "Viewer", ActorUserId, PostBulkActions.Delete, [postId]);
+            "Reviewer", ActorUserId, PostBulkActions.Delete, [postId]);
         var results = await ReadResultsAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -466,7 +466,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
         {
             new Claim(ClaimTypes.Name, "actor"),
             new Claim(ClaimTypes.NameIdentifier, userId.ToString("D")),
-            new Claim(ClaimTypes.Role, role),
+            new Claim(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role),
         };
         var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext
         {
@@ -551,7 +551,7 @@ public sealed class PostBulkActionAuthPipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString("D")),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(

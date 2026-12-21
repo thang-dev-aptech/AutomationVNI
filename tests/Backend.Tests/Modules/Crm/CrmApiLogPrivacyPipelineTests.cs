@@ -397,7 +397,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
-        using var res = await SendAsync(HttpMethod.Get, "/api/Notification?size=10", "Viewer");
+        using var res = await SendAsync(HttpMethod.Get, "/api/Notification?size=10", "Reviewer");
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Contains(Marker, await res.Content.ReadAsStringAsync());
 
@@ -458,7 +458,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
 
         using var response = await SendAsync(HttpMethod.Post, "/api/Users", "Admin", new
         {
-            fullName = "Tài khoản thử nghiệm", email = "account-create@vni.test", password = createSecret, role = "Viewer"
+            fullName = "Tài khoản thử nghiệm", email = "account-create@vni.test", password = createSecret, role = "Reviewer"
         });
         var responseBody = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.Created, $"{response.StatusCode}: {responseBody}");
@@ -467,12 +467,12 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
 
         using var weakCreate = await SendAsync(HttpMethod.Post, "/api/Users", "Admin", new
         {
-            fullName = "Yếu", email = "weak-password@vni.test", password = weakCreateSecret, role = "Viewer"
+            fullName = "Yếu", email = "weak-password@vni.test", password = weakCreateSecret, role = "Reviewer"
         });
         Assert.Equal(HttpStatusCode.BadRequest, weakCreate.StatusCode);
         using var duplicate = await SendAsync(HttpMethod.Post, "/api/Users", "Admin", new
         {
-            fullName = "Trùng", email = "ACCOUNT-CREATE@VNI.TEST", password = duplicateSecret, role = "Viewer"
+            fullName = "Trùng", email = "ACCOUNT-CREATE@VNI.TEST", password = duplicateSecret, role = "Reviewer"
         });
         Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
         Assert.Contains("đã được sử dụng", await duplicate.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
@@ -527,7 +527,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
 
     [Theory]
     [InlineData(null, HttpStatusCode.Unauthorized)]
-    [InlineData("Viewer", HttpStatusCode.Forbidden)]
+    [InlineData("NoRole", HttpStatusCode.Forbidden)]
     [InlineData("Reviewer", HttpStatusCode.Forbidden)]
     [InlineData("ContentManager", HttpStatusCode.Forbidden)]
     [InlineData("Admin", HttpStatusCode.OK)]
@@ -642,7 +642,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, parts[1]),
-                new Claim(ClaimTypes.Role, parts[0])
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0])
             }, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));

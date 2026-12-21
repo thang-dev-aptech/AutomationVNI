@@ -105,7 +105,7 @@ export const ScheduledMessageList = ({
                   <Icon name="clock" size={12} /> Gửi lúc: {formatVietnamDateTime(msg.scheduledAtUtc)}
                 </span>
 
-                {/* Sửa / Huỷ buttons only for pending and non-Viewer */}
+                {/* Sửa / Huỷ buttons only for pending and người có quyền chăm sóc */}
                 {isPending && !isReadOnly && (
                   <div style={{ display: 'flex', gap: '6px' }}>
                     <Button

@@ -13,7 +13,7 @@ public class CrmCustomerController(
     CrmCustomerCareService care) : ControllerBase
 {
     [HttpPost("filter")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Filter(
         [FromBody] CrmCustomerFilterRequest request, CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.FilterAsync(request, ct)));
@@ -90,7 +90,7 @@ public class CrmCustomerController(
     }
 
     [HttpGet("{id:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
         var data = await service.GetAsync(id, ct);
@@ -148,7 +148,7 @@ public class CrmCustomerController(
     }
 
     [HttpGet("{id:guid}/timeline")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Timeline(Guid id, CancellationToken ct)
     {
         try
@@ -162,7 +162,7 @@ public class CrmCustomerController(
     }
 
     [HttpGet("{id:guid}/notes")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> ListNotes(Guid id, CancellationToken ct)
     {
         try

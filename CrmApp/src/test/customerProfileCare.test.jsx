@@ -183,8 +183,8 @@ describe('AC crm-profile-care-test (925780ff) — CrmApp Vitest', () => {
       await waitFor(() => expect(screen.queryByTestId('phone-suggestion-sug-1')).not.toBeInTheDocument())
     })
 
-    it('does not show other-phone management actions to Viewer', async () => {
-      useAuthStore.getState().setAuth('mock-token', { email: 'viewer@vni.local', roles: ['Viewer'] })
+    it('does not show other-phone management actions to NoRole', async () => {
+      useAuthStore.getState().setAuth('mock-token', { email: 'norole@vni.local', roles: [] })
       render(<MemoryRouter><CustomerProfile customerId={mockCustomer.id} /></MemoryRouter>)
       await screen.findByTestId('phone-suggestions-box')
       expect(screen.queryByTestId('btn-delete-phone-sug-1')).not.toBeInTheDocument()

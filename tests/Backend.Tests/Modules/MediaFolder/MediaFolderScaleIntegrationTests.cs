@@ -214,7 +214,6 @@ public class MediaFolderScaleIntegrationTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
     [InlineData("Reviewer")]
     public async Task MEDIA_08_AC1_UnauthorizedActor_AtScale_GetsUniformNotFound_AcrossChildrenSearchBreadcrumb(string role)
     {
