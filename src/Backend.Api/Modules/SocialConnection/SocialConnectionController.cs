@@ -7,7 +7,7 @@ namespace Backend.Modules.SocialConnection;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Admin,ContentManager,Viewer")]
+[Authorize(Roles = "Admin,ContentManager")]
 public class SocialConnectionController(SocialConnectionRepository repository) : ControllerBase
 {
     [HttpGet]

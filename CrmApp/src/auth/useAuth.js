@@ -15,12 +15,11 @@ export const useAuth = () => {
 
   const roles = user?.roles || []
 
-  // Check roles: Admin, ContentManager, Reviewer, Viewer
+  // Check roles: Admin, ContentManager, Reviewer
   const isAdmin = roles.includes('Admin')
   const isContentManager = roles.includes('ContentManager')
   const isManager = isAdmin || isContentManager // Full management
   const isReviewer = roles.includes('Reviewer') // Customer care
-  const isViewer = roles.includes('Viewer') // Read-only
 
   // Business capabilities according to invariant crm-auth-roles:
   // Admin/ContentManager = Quản lý (Tag config, Tự chia, Nhập CSV, Xuất, Xoá)
@@ -30,8 +29,8 @@ export const useAuth = () => {
   // Admin/ContentManager also have all care rights
   const canCare = isManager || isReviewer
 
-  // Viewer = Chỉ đọc (mọi nút thao tác ghi/nhập/xuất bị ẩn)
-  const isReadOnly = isViewer && !canCare
+  // Không có quyền chăm sóc thì chỉ đọc.
+  const isReadOnly = !canCare
 
   const hasRole = (requiredRoles) => {
     if (!requiredRoles || requiredRoles.length === 0) return true
@@ -54,7 +53,6 @@ export const useAuth = () => {
     isContentManager,
     isManager,
     isReviewer,
-    isViewer,
     canManage,
     canCare,
     isReadOnly,

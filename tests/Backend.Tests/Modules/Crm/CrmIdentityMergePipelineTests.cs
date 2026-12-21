@@ -916,7 +916,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
         {
             Content = JsonContent.Create(new { keyword = "Searchable", index = 1, size = 20 })
         };
-        Authorize(req, "Viewer");
+        Authorize(req, "Reviewer");
         using var res = await _client.SendAsync(req);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var json = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -949,7 +949,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
             {
                 Content = JsonContent.Create(new { query.keyword, query.phoneE164, index = 1, size = 20 })
             };
-            Authorize(req, "Viewer");
+            Authorize(req, "Reviewer");
             using var res = await _client.SendAsync(req);
             Assert.Equal(HttpStatusCode.OK, res.StatusCode);
             var json = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -1274,7 +1274,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
     [InlineData("Admin", HttpStatusCode.OK)]
     [InlineData("ContentManager", HttpStatusCode.OK)]
     [InlineData("Reviewer", HttpStatusCode.OK)]
-    [InlineData("Viewer", HttpStatusCode.Forbidden)]
+    [InlineData("NoRole", HttpStatusCode.Forbidden)]
     [InlineData("anonymous", HttpStatusCode.Unauthorized)]
     public async Task DeleteOtherPhone_EnforcesRolesAndKeepsDeletedPhoneOptedOut(string role, HttpStatusCode expected)
     {
@@ -1335,7 +1335,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
             {
                 Content = JsonContent.Create(new { keyword = "0988776655", index = 1, size = 20 })
             };
-            Authorize(filter, "Viewer");
+            Authorize(filter, "Reviewer");
             using var filterResponse = await _client.SendAsync(filter);
             var json = await filterResponse.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal(0, json.GetProperty("data").GetProperty("total").GetInt32());
@@ -1385,7 +1385,7 @@ public sealed class CrmIdentityMergePipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, name),
                 new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim(ClaimTypes.Role, role)
+                new Claim(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role)
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(

@@ -301,7 +301,7 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task D_InvalidIdOrKind_404_ViewerOk_AnonymousUnauthorized()
+    public async Task D_InvalidIdOrKind_404_ReviewerOk_AnonymousUnauthorized()
     {
         var channelId = await SeedChannelAsync("Page D");
         var convId = await SeedConversationAsync(channelId, "psid-d", "D");
@@ -312,8 +312,8 @@ public sealed class CrmInboxCustomerPanelTests : IAsyncLifetime
         var missing = await SendAsync(HttpMethod.Get, $"/api/CrmInbox/message/{Guid.NewGuid()}/customer", "Admin");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
 
-        var viewer = await SendAsync(HttpMethod.Get, $"/api/CrmInbox/message/{convId}/customer", "Viewer");
-        Assert.Equal(HttpStatusCode.OK, viewer.StatusCode);
+        var reviewer = await SendAsync(HttpMethod.Get, $"/api/CrmInbox/message/{convId}/customer", "Reviewer");
+        Assert.Equal(HttpStatusCode.OK, reviewer.StatusCode);
 
         using var anon = new HttpRequestMessage(HttpMethod.Get, $"/api/CrmInbox/message/{convId}/customer");
         var anonRes = await _client.SendAsync(anon);

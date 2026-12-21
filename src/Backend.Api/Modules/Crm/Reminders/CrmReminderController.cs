@@ -12,7 +12,7 @@ public class CrmReminderController(CrmReminderService service) : ControllerBase
 {
     /// <summary>Hôm nay / Quá hạn / Sắp tới (giờ VN). Mặc định lọc theo người đăng nhập.</summary>
     [HttpGet("buckets")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Buckets(
         [FromQuery] Guid? assigneeUserId,
         [FromQuery] bool all = false,
@@ -23,7 +23,7 @@ public class CrmReminderController(CrmReminderService service) : ControllerBase
     }
 
     [HttpGet("by-customer/{customerId:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> ByCustomer(Guid customerId, CancellationToken ct)
     {
         try
@@ -37,7 +37,7 @@ public class CrmReminderController(CrmReminderService service) : ControllerBase
     }
 
     [HttpGet("by-opportunity/{opportunityId:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> ByOpportunity(Guid opportunityId, CancellationToken ct)
     {
         try

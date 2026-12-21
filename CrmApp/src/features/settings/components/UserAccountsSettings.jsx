@@ -7,10 +7,9 @@ const ROLE_INFO = {
   Admin: ['Admin', 'Quản lý tài khoản và toàn bộ chức năng CRM.'],
   ContentManager: ['Quản lý nội dung', 'Quản lý nội dung, thẻ, phân chia và nhập dữ liệu.'],
   Reviewer: ['Chăm sóc khách', 'Chăm sóc hội thoại và hồ sơ khách hàng.'],
-  Viewer: ['Chỉ xem', 'Chỉ xem danh sách và hội thoại.'],
 }
 const roles = Object.keys(ROLE_INFO)
-const ROLE_PRIORITY = ['Admin', 'ContentManager', 'Reviewer', 'Viewer']
+const ROLE_PRIORITY = ['Admin', 'ContentManager', 'Reviewer']
 const getError = (error) => error?.response?.data?.message || 'Có lỗi xảy ra. Vui lòng thử lại.'
 const matchesFieldError = (message, field) => {
   const text = message.toLocaleLowerCase('vi')
@@ -38,7 +37,7 @@ export default function UserAccountsSettings({ currentUser, onDirtyChange }) {
 
   const dirty = Boolean(form && (
     form.mode === 'create'
-      ? form.fullName !== '' || form.email !== '' || form.role !== 'Viewer' || secret !== ''
+      ? form.fullName !== '' || form.email !== '' || form.role !== 'Reviewer' || secret !== ''
       : form.mode === 'edit'
         ? form.fullName !== form.initialFullName || form.role !== form.initialRole
         : secret !== ''
@@ -77,7 +76,7 @@ export default function UserAccountsSettings({ currentUser, onDirtyChange }) {
     if (busy) return
     returnFocusRef.current = trigger
     formVersionRef.current++
-    setForm({ mode: 'create', fullName: '', email: '', role: 'Viewer' }); setSecret(''); setShowSecret(false); setFormError(''); setCopyFeedback(''); focusForm()
+    setForm({ mode: 'create', fullName: '', email: '', role: 'Reviewer' }); setSecret(''); setShowSecret(false); setFormError(''); setCopyFeedback(''); focusForm()
   }
   const openEdit = (row, trigger) => {
     if (busy) return

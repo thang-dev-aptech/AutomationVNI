@@ -6,7 +6,7 @@ import SettingsPage from '../modules/settings/SettingsPage'
 import { tagApi, autoAssignApi, usersApi } from '../features/settings/api/settingsApi'
 import { useAuthStore } from '../auth/authStore'
 
-describe('AC Settings Vitest (ẩn với Reviewer/Viewer, lưu đúng payload)', () => {
+describe('AC Settings Vitest (ẩn với Reviewer/NoRole, lưu đúng payload)', () => {
   const mockTags = [
     {
       id: 'tag-1',
@@ -83,13 +83,13 @@ describe('AC Settings Vitest (ẩn với Reviewer/Viewer, lưu đúng payload)',
     vi.restoreAllMocks()
   })
 
-  // 1. Phân quyền vai trò: Ẩn với Viewer và Reviewer
-  describe('1. Role-based access control (Ẩn với Reviewer/Viewer, cho phép Admin/ContentManager)', () => {
-    it('Viewer: ẩn form/nút quản lý tag và cấu hình tự chia, hiển thị thông báo từ chối quyền', () => {
+  // 1. Phân quyền vai trò: Ẩn với NoRole và Reviewer
+  describe('1. Role-based access control (Ẩn với Reviewer/NoRole, cho phép Admin/ContentManager)', () => {
+    it('NoRole: ẩn form/nút quản lý tag và cấu hình tự chia, hiển thị thông báo từ chối quyền', () => {
       useAuthStore.getState().setAuth('mock-token', {
-        email: 'viewer@vni.local',
-        userName: 'ViewerUser',
-        roles: ['Viewer'],
+        email: 'norole@vni.local',
+        userName: 'NoRoleUser',
+        roles: [],
       })
 
       render(

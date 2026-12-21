@@ -64,8 +64,8 @@ export const OpportunitiesFeature = () => {
     }
   }
 
-  // Giai đoạn luôn tải (Viewer vẫn cần để lọc/hiển thị); người dùng chỉ tải khi vai trò được phép
-  // (GET /Users từ chối Viewer). Hai lookup độc lập: một bên lỗi không chặn bên kia.
+  // Giai đoạn luôn tải (người dùng vẫn cần để lọc/hiển thị); người dùng chỉ tải khi vai trò được phép
+  // (GET /Users chỉ cho phép vai trò phù hợp). Hai lookup độc lập: một bên lỗi không chặn bên kia.
   useEffect(() => {
     let mounted = true
     opportunityApi

@@ -67,9 +67,9 @@ describe('CRM-UX-01 safe-delete-test', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Ghi chú học phí')
   })
 
-  it('viewer không thấy mục xoá', async () => {
+  it('norole không thấy mục xoá', async () => {
     useAuthStore.getState().setAuth('mock-token', {
-      id: 'u-viewer', email: 'viewer@vni.local', userName: 'Viewer', roles: ['Viewer'],
+      id: 'u-norole', email: 'norole@vni.local', userName: 'NoRole', roles: [],
     })
     render(<MemoryRouter><CustomerList onSelectCustomer={vi.fn()} /></MemoryRouter>)
     expect(await screen.findByText('Nguyễn Văn A')).toBeInTheDocument()

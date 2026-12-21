@@ -5,7 +5,7 @@ import { useAuthStore } from '../auth/authStore'
 import { usersApi } from '../features/settings/api/settingsApi'
 import SettingsFeature from '../features/settings/SettingsFeature'
 
-const row = { id: 'other-user', fullName: 'Nguyễn An', email: 'an@example.test', role: 'Viewer', isActive: true }
+const row = { id: 'other-user', fullName: 'Nguyễn An', email: 'an@example.test', role: 'Reviewer', isActive: true }
 
 describe('CRM user account settings', () => {
   beforeEach(() => {
@@ -27,6 +27,8 @@ describe('CRM user account settings', () => {
     fireEvent.click(createButton)
     await waitFor(() => expect(screen.getByLabelText('Họ tên')).toHaveFocus())
     expect(screen.getByLabelText('Email')).toHaveAttribute('autocomplete', 'off')
+    expect(screen.getByLabelText('Vai trò')).toHaveValue('Reviewer')
+    expect(within(screen.getByLabelText('Vai trò')).getAllByRole('option').map((option) => option.value)).toEqual(['Admin', 'ContentManager', 'Reviewer'])
     const formWrap = document.querySelector('.crm-account-form-wrap')
     const accountList = document.querySelector('.crm-account-list')
     expect(formWrap.compareDocumentPosition(accountList) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
@@ -43,10 +45,10 @@ describe('CRM user account settings', () => {
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'binh@example.test' } })
     fireEvent.change(screen.getByLabelText(/Mật khẩu ban đầu/), { target: { value: 'Initial123' } })
     fireEvent.click(screen.getByText('Lưu'))
-    await waitFor(() => expect(usersApi.create).toHaveBeenCalledWith({ fullName: 'Trần Bình', email: 'binh@example.test', password: 'Initial123', role: 'Viewer' }))
+    await waitFor(() => expect(usersApi.create).toHaveBeenCalledWith({ fullName: 'Trần Bình', email: 'binh@example.test', password: 'Initial123', role: 'Reviewer' }))
   })
 
-  it('asks before locking and Viewer cannot see account controls', async () => {
+  it('asks before locking and NoRole cannot see account controls', async () => {
     render(<SettingsFeature />)
     fireEvent.click(screen.getByTestId('tab-accounts'))
     await screen.findByText('an@example.test')
@@ -56,7 +58,7 @@ describe('CRM user account settings', () => {
     expect(usersApi.lock).not.toHaveBeenCalled()
 
     cleanup()
-    useAuthStore.getState().setAuth('viewer-token', { id: 'viewer-user', email: 'viewer@example.test', roles: ['Viewer'] })
+    useAuthStore.getState().setAuth('norole-token', { id: 'norole-user', email: 'norole@example.test', roles: [] })
     render(<SettingsFeature />)
     expect(screen.queryByTestId('tab-accounts')).not.toBeInTheDocument()
   })
@@ -132,7 +134,7 @@ describe('CRM user account settings', () => {
     expect(await screen.findByText('Chưa có tài khoản nào.')).toBeInTheDocument()
 
     cleanup()
-    usersApi.adminList.mockResolvedValueOnce([{ ...row, roles: ['Viewer', 'Reviewer', 'Admin'], role: 'Viewer' }])
+    usersApi.adminList.mockResolvedValueOnce([{ ...row, roles: ['Reviewer', 'Admin'], role: 'Reviewer' }])
     render(<SettingsFeature />)
     fireEvent.click(screen.getByTestId('tab-accounts'))
     await screen.findByText('an@example.test')

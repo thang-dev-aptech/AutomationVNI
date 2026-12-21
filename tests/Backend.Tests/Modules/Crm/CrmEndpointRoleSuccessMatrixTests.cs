@@ -49,7 +49,7 @@ namespace Backend.Tests.Modules.Crm;
 
 /// <summary>
 /// AC crm-auth-roles-test (42a67d24), nửa "được phép" của ma trận: với MỌI endpoint trong
-/// <see cref="CrmEndpointRoleMatrixTests.Matrix"/> và MỌI vai trò được phép (Viewer: GET; Reviewer: chăm sóc;
+/// <see cref="CrmEndpointRoleMatrixTests.Matrix"/> và MỌI vai trò được phép (Reviewer: chăm sóc;
 /// Admin/ContentManager: đủ quyền, xoá hẳn chỉ Admin), gọi HTTP thật trên dữ liệu seed mới và khẳng định 2xx.
 /// Nửa bị cấm (403/401, DB không đổi) nằm ở CrmEndpointRoleMatrixTests. Violation dc1e6b4b
 /// (CRM-AUDIT-REVIEW-297bea8-crm-auth-roles-test).
@@ -143,12 +143,12 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         await using (var scope = _host.Services.CreateAsyncScope())
         {
             var roles = scope.ServiceProvider.GetRequiredService<RoleManager<ApplicationRole>>();
-            foreach (var role in new[] { "Admin", "ContentManager", "Reviewer", "Viewer" })
+            foreach (var role in new[] { "Admin", "ContentManager", "Reviewer" })
                 if (!await roles.RoleExistsAsync(role))
                     await roles.CreateAsync(new ApplicationRole { Id = Guid.NewGuid(), Name = role });
         }
 
-        foreach (var role in new[] { "Admin", "ContentManager", "Reviewer", "Viewer" })
+        foreach (var role in new[] { "Admin", "ContentManager", "Reviewer" })
             _actors[role] = await SeedUserAsync($"{role.ToLowerInvariant()}@matrix.test", role);
         _watcherUserId = await SeedUserAsync("watcher@matrix.test", "Reviewer");
         _channelId = await SeedChannelAsync();
@@ -357,16 +357,16 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
 
         ["GET api/Users"] = () => Url("api/Users"),
         ["GET api/Users/admin"] = () => Url("api/Users/admin"),
-        ["POST api/Users"] = () => Url("api/Users", new { fullName = Name("Tài khoản"), email = $"new{_seq}@matrix.test", password = "Pass1234!", role = "Viewer" }),
-        ["PUT api/Users/{id:guid}"] = async () => new Call($"api/Users/{await SeedUserAsync($"edit{_seq}@matrix.test", "Viewer")}", Json(new { fullName = Name("Đổi tên"), role = "Reviewer" })),
-        ["PUT api/Users/{id:guid}/lock"] = async () => new Call($"api/Users/{await SeedUserAsync($"lock{_seq}@matrix.test", "Viewer")}/lock"),
+        ["POST api/Users"] = () => Url("api/Users", new { fullName = Name("Tài khoản"), email = $"new{_seq}@matrix.test", password = "Pass1234!", role = "Reviewer" }),
+        ["PUT api/Users/{id:guid}"] = async () => new Call($"api/Users/{await SeedUserAsync($"edit{_seq}@matrix.test", "Reviewer")}", Json(new { fullName = Name("Đổi tên"), role = "Reviewer" })),
+        ["PUT api/Users/{id:guid}/lock"] = async () => new Call($"api/Users/{await SeedUserAsync($"lock{_seq}@matrix.test", "Reviewer")}/lock"),
         ["PUT api/Users/{id:guid}/unlock"] = async () =>
         {
-            var id = await SeedUserAsync($"unlock{_seq}@matrix.test", "Viewer");
+            var id = await SeedUserAsync($"unlock{_seq}@matrix.test", "Reviewer");
             await AdminDataAsync(HttpMethod.Put, $"api/Users/{id}/lock", null);
             return new Call($"api/Users/{id}/unlock");
         },
-        ["PUT api/Users/{id:guid}/password"] = async () => new Call($"api/Users/{await SeedUserAsync($"reset{_seq}@matrix.test", "Viewer")}/password", Json(new { password = "Pass5678!" })),
+        ["PUT api/Users/{id:guid}/password"] = async () => new Call($"api/Users/{await SeedUserAsync($"reset{_seq}@matrix.test", "Reviewer")}/password", Json(new { password = "Pass5678!" })),
     };
 
     [Fact]
@@ -407,19 +407,25 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     public async Task AccountManagement_RejectsWeakOrDuplicateEmailAndProtectsLastAdmin()
     {
         using var weak = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"],
-            new { fullName = "Yếu", email = "weak@matrix.test", password = "weak", role = "Viewer" });
+            new { fullName = "Yếu", email = "weak@matrix.test", password = "weak", role = "Reviewer" });
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, weak.StatusCode);
+        using var removedRole = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"],
+            new { fullName = "Invalid", email = "removed-role@matrix.test", password = "Initial123", role = "Viewer" });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, removedRole.StatusCode);
+        using var removedRoleUpdate = await SendWithActorAsync(HttpMethod.Put, $"/api/Users/{_actors["Reviewer"]}", "Admin", _actors["Admin"],
+            new { fullName = "Invalid", role = "Viewer" });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, removedRoleUpdate.StatusCode);
         using var invalidRole = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"],
             new { fullName = "Sai quyền", email = "invalid-role@matrix.test", password = "Initial123", role = "Owner" });
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalidRole.StatusCode);
 
-        var payload = new { fullName = "Tài khoản mới", email = "duplicate@matrix.test", password = "Initial123", role = "Viewer" };
+        var payload = new { fullName = "Tài khoản mới", email = "duplicate@matrix.test", password = "Initial123", role = "Reviewer" };
         using var created = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], payload);
         Assert.Equal(System.Net.HttpStatusCode.Created, created.StatusCode);
         using var duplicate = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"],
-            new { fullName = "Trùng", email = "DUPLICATE@MATRIX.TEST", password = "Initial123", role = "Viewer" });
+            new { fullName = "Trùng", email = "DUPLICATE@MATRIX.TEST", password = "Initial123", role = "Reviewer" });
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, duplicate.StatusCode);
-        var concurrentPayload = new { fullName = "Song song", email = "parallel-email@matrix.test", password = "Initial123", role = "Viewer" };
+        var concurrentPayload = new { fullName = "Song song", email = "parallel-email@matrix.test", password = "Initial123", role = "Reviewer" };
         var parallel = await Task.WhenAll(
             SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], concurrentPayload),
             SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], concurrentPayload));
@@ -431,7 +437,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         using var selfLock = await SendWithActorAsync(HttpMethod.Put, $"/api/Users/{_actors["Admin"]}/lock", "Admin", _actors["Admin"], null);
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, selfLock.StatusCode);
         using var selfDemotion = await SendWithActorAsync(HttpMethod.Put, $"/api/Users/{_actors["Admin"]}", "Admin", _actors["Admin"],
-            new { fullName = "Admin", role = "Viewer" });
+            new { fullName = "Admin", role = "Reviewer" });
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, selfDemotion.StatusCode);
     }
 
@@ -441,7 +447,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         var secondAdmin = await SeedUserAsync("second-admin@matrix.test", "Admin");
         var adminA = _actors["Admin"];
         var demoteB = SendWithActorAsync(HttpMethod.Put, $"/api/Users/{secondAdmin}", "Admin", adminA,
-            new { fullName = "Admin B", role = "Viewer" });
+            new { fullName = "Admin B", role = "Reviewer" });
         var lockA = SendWithActorAsync(HttpMethod.Put, $"/api/Users/{adminA}/lock", "Admin", secondAdmin, null);
         using var first = await demoteB;
         using var second = await lockA;
@@ -462,8 +468,8 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         (HttpMethod Method, string Url, object? Body)[] staleRequests =
         [
             (HttpMethod.Get, "/api/Users/admin", null),
-            (HttpMethod.Post, "/api/Users", new { fullName = "No access", email = "stale-token@matrix.test", password = "Initial123", role = "Viewer" }),
-            (HttpMethod.Put, $"/api/Users/{adminA}", new { fullName = "No access", role = "Viewer" }),
+            (HttpMethod.Post, "/api/Users", new { fullName = "No access", email = "stale-token@matrix.test", password = "Initial123", role = "Reviewer" }),
+            (HttpMethod.Put, $"/api/Users/{adminA}", new { fullName = "No access", role = "Reviewer" }),
             (HttpMethod.Put, $"/api/Users/{adminA}/lock", null),
             (HttpMethod.Put, $"/api/Users/{adminA}/unlock", null),
             (HttpMethod.Put, $"/api/Users/{adminA}/password", new { password = "Replacement123" })
@@ -482,7 +488,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     {
         var created = await AdminDataAsync(HttpMethod.Post, "api/Users", new
         {
-            fullName = "Credential check", email = "credential-check@matrix.test", password = "OldPass123", role = "Viewer"
+            fullName = "Credential check", email = "credential-check@matrix.test", password = "OldPass123", role = "Reviewer"
         });
         var userId = created.GetProperty("id").GetGuid();
         await AdminDataAsync(HttpMethod.Put, $"api/Users/{userId}/password", new { password = "NewPass456" });
@@ -523,7 +529,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         }
         using var response = await SendWithActorAsync(HttpMethod.Post, "/api/Users", "Admin", _actors["Admin"], new
         {
-            fullName = "Rollback check", email = "role-failure@matrix.test", password = "Initial123", role = "Viewer"
+            fullName = "Rollback check", email = "role-failure@matrix.test", password = "Initial123", role = "Reviewer"
         });
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
         await using var scope = _host.Services.CreateAsyncScope();

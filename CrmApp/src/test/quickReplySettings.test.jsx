@@ -11,7 +11,7 @@ const camOn = { id: '2', title: 'Cảm ơn', shortcut: 'cam_on', content: 'Cảm
 const envelope = (data) => ({ data: { success: true, data } })
 
 async function openSettings(role) {
-  useAuthStore.getState().setAuth('token', { userName: 'Lan', roles: [role] })
+  useAuthStore.getState().setAuth('token', { userName: 'Lan', roles: role ? [role] : [] })
   render(<SettingsPage />)
   await click('Tin nhắn nhanh')
   expect(screen.getByText(chao.title)).toBeVisible()
@@ -93,7 +93,7 @@ describe('Cài đặt tin nhắn nhanh', () => {
     expect(remove).toHaveBeenCalledWith(endpoint + '/2')
   })
 
-  it.each(['Reviewer', 'Viewer'])('%s xem danh sách và xem trước nhưng không có nút ghi', async (role) => {
+  it.each(['Reviewer', null])('%s xem danh sách và xem trước nhưng không có nút ghi', async (role) => {
     const get = vi.spyOn(crmApi, 'get').mockResolvedValue(envelope([chao]))
     await openSettings(role)
     expect(get).toHaveBeenCalledWith(endpoint)

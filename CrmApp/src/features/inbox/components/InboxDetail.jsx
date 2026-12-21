@@ -1006,8 +1006,8 @@ const InboxDetailBody = ({
       {/* Footer / Reply Area */}
       <div className="crm-chat-footer">
         {effectiveIsReadOnly ? (
-          <div className="crm-readonly-notice" data-testid="viewer-readonly-notice">
-            <Icon name="lock" size={14} /> Chế độ Chỉ đọc (Viewer) — Thao tác trả lời và chỉnh sửa bị vô hiệu hoá
+          <div className="crm-readonly-notice" data-testid="readonly-notice">
+            <Icon name="lock" size={14} /> Chế độ Chỉ đọc — Thao tác trả lời và chỉnh sửa bị vô hiệu hoá
           </div>
         ) : zaloPersonal ? (
           <div className="crm-zalo-reply-notice crm-zalo-personal-guide" data-tone="info" data-testid="zalo-personal-reply-guide">

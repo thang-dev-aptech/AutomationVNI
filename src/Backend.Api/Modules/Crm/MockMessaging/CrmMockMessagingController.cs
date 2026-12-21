@@ -20,7 +20,7 @@ public class CrmMockMessagingController(
     CrmMockIncomingService incoming) : ControllerBase
 {
     [HttpGet("status")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public IActionResult Status() => Ok(ApiResponse.Ok(new { enabled = mock.Enabled }));
 
     /// <summary>Giả lập khách nhắn tin vào hội thoại (ngay lập tức).</summary>

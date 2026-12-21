@@ -232,7 +232,7 @@ public sealed class CrmCustomerListActivityTests : IAsyncLifetime
         {
             Content = JsonContent.Create(body)
         };
-        req.Headers.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "Viewer:actor");
+        req.Headers.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "Reviewer:actor");
         using var res = await _client.SendAsync(req);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var json = await res.Content.ReadFromJsonAsync<JsonElement>();

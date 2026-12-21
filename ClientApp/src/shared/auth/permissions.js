@@ -2,7 +2,6 @@ export const ROLES = {
   ADMIN: 'Admin',
   CONTENT_MANAGER: 'ContentManager',
   REVIEWER: 'Reviewer',
-  VIEWER: 'Viewer',
 }
 
 function normalizeRoles(userRoles) {
@@ -23,7 +22,7 @@ export function canManageChannels(userRoles) {
 
 /** Reviewer không truy cập Platforms */
 export function canViewPlatforms(userRoles) {
-  return hasRole(userRoles, [ROLES.ADMIN, ROLES.CONTENT_MANAGER, ROLES.VIEWER])
+  return hasRole(userRoles, [ROLES.ADMIN, ROLES.CONTENT_MANAGER])
 }
 
 export function canCreatePost(userRoles) {
@@ -85,7 +84,6 @@ export function canViewJobs(userRoles) {
     ROLES.ADMIN,
     ROLES.CONTENT_MANAGER,
     ROLES.REVIEWER,
-    ROLES.VIEWER,
   ])
 }
 
@@ -95,7 +93,6 @@ export function canViewPosts(userRoles) {
     ROLES.ADMIN,
     ROLES.CONTENT_MANAGER,
     ROLES.REVIEWER,
-    ROLES.VIEWER,
   ])
 }
 
@@ -104,7 +101,6 @@ export function canViewMedia(userRoles) {
     ROLES.ADMIN,
     ROLES.CONTENT_MANAGER,
     ROLES.REVIEWER,
-    ROLES.VIEWER,
   ])
 }
 
@@ -113,7 +109,6 @@ export function canViewDashboard(userRoles) {
     ROLES.ADMIN,
     ROLES.CONTENT_MANAGER,
     ROLES.REVIEWER,
-    ROLES.VIEWER,
   ])
 }
 
@@ -122,7 +117,6 @@ export function canViewComments(userRoles) {
     ROLES.ADMIN,
     ROLES.CONTENT_MANAGER,
     ROLES.REVIEWER,
-    ROLES.VIEWER,
   ])
 }
 

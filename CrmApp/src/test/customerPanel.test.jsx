@@ -371,8 +371,8 @@ describe('AC e2810e98 (f)-(i) & AC e68ba436 (b) — CrmApp Customer Panel', () =
     expect(getCustomer).toHaveBeenCalledTimes(2)
   })
 
-  describe('AC e2810e98 (h) — Viewer role has no edit or open buttons', () => {
-    it('does not render "Mở hồ sơ" button and has no edit controls when isReadOnly=true (Viewer)', async () => {
+  describe('AC e2810e98 (h) — NoRole role has no edit or open buttons', () => {
+    it('does not render "Mở hồ sơ" button and has no edit controls when isReadOnly=true (NoRole)', async () => {
       vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue(mockCustomerDataLinked)
 
       render(

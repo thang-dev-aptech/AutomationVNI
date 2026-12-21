@@ -103,13 +103,13 @@ describe('CRM-UX-01 opportunity-empty-state-test', () => {
     })
   })
 
-  it('khi rỗng không có nhãn Won/Lost và viewer không thấy Tạo cơ hội', async () => {
+  it('khi rỗng không có nhãn Won/Lost và norole không thấy Tạo cơ hội', async () => {
     opportunityApi.stats.mockResolvedValue({ total: 0, open: 0, won: 0, lost: 0, activity: 0, rev: 0 })
     useAuthStore.getState().setAuth('mock-token', {
-      id: 'u-viewer',
-      email: 'viewer@vni.local',
-      userName: 'Viewer',
-      roles: ['Viewer'],
+      id: 'u-norole',
+      email: 'norole@vni.local',
+      userName: 'NoRole',
+      roles: [],
     })
     render(
       <MemoryRouter>

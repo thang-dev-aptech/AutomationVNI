@@ -109,7 +109,6 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
 
     [Theory]
     [InlineData("Reviewer")]
-    [InlineData("Viewer")]
     public async Task ReadersSeeSharedRepliesAndCannotWrite(string role)
     {
         var reply = await CreateAsync(Valid);
@@ -134,7 +133,7 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
                 endpoint => endpoint.Metadata.GetRequiredMetadata<IAuthorizeData>().Roles);
 
         Assert.Equal(5, routes.Count);
-        Assert.Equal("Admin,ContentManager,Reviewer,Viewer", routes[$"GET {Route}"]);
+        Assert.Equal("Admin,ContentManager,Reviewer", routes[$"GET {Route}"]);
         Assert.Equal("Admin,ContentManager", routes[$"POST {Route}"]);
         Assert.Equal("Admin,ContentManager", routes[$"PUT {Route}/{{id:guid}}"]);
         Assert.Equal("Admin,ContentManager", routes[$"DELETE {Route}/{{id:guid}}"]);
@@ -236,7 +235,7 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
 
         var reused = await CreateAsync(Valid);
         Assert.NotEqual(first.Id, reused.Id);
-        Assert.DoesNotContain(await ListAsync("Viewer"), reply => reply.Id == first.Id);
+        Assert.DoesNotContain(await ListAsync("Reviewer"), reply => reply.Id == first.Id);
     }
 
     [Fact]
@@ -249,7 +248,7 @@ public sealed class CrmQuickReplyPipelineTests : IAsyncLifetime
         using var deletion = await SendAsync(HttpMethod.Delete, $"/{deleted.Id}", "Admin");
         deletion.EnsureSuccessStatusCode();
 
-        Assert.Equal(new[] { first.Id, middle.Id, last.Id }, (await ListAsync("Viewer")).Select(reply => reply.Id));
+        Assert.Equal(new[] { first.Id, middle.Id, last.Id }, (await ListAsync("Reviewer")).Select(reply => reply.Id));
     }
 
     private async Task<CrmQuickReplyResponse> CreateAsync(CrmQuickReplyRequest request, string role = "Admin")

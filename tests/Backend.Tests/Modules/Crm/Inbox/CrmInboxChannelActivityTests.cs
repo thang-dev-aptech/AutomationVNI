@@ -258,7 +258,7 @@ public sealed class CrmInboxChannelActivityTests : IAsyncLifetime
     }
 
     private async Task<HttpResponseMessage> SendAsync(
-        HttpMethod method, string url, string role = "Viewer", object? body = null)
+        HttpMethod method, string url, string role = "Reviewer", object? body = null)
     {
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, role);

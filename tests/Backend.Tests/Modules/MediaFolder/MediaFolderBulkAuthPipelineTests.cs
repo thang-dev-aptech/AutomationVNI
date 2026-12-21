@@ -119,7 +119,7 @@ public class MediaFolderBulkAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task BulkCreate_ForbiddenRoles_Return403AndDoNotPersist(string role)
     {
@@ -214,7 +214,7 @@ file sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOp
         {
             new(ClaimTypes.Name, userName),
             new(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, role)
+            new(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role)
         };
         var identity = new ClaimsIdentity(claims, SchemeName);
         var principal = new ClaimsPrincipal(identity);

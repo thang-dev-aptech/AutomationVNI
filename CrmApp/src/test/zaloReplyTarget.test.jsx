@@ -48,12 +48,12 @@ describe('Chọn tin gốc Zalo', () => {
     expect(screen.getByTestId('zalo-reply-target')).toHaveTextContent('Nhắc tên Lan')
     expect(screen.getByTestId('zalo-reply-target')).toHaveTextContent('Nhóm Zalo chưa hỗ trợ trích dẫn, tin sẽ bắt đầu bằng @Lan')
   })
-  it.each(['facebook', 'comment', 'viewer', 'blocked'])('không có nút với %s', mode => {
+  it.each(['facebook', 'comment', 'norole', 'blocked'])('không có nút với %s', mode => {
     const target = mode === 'facebook' ? { ...item, platform: 1 } : mode === 'comment' ? { ...item, kind: 2 } : item
     const value = mode === 'facebook' ? { conversation: { canReply: true, messages: [customer] } }
       : mode === 'comment' ? { thread: { message: 'Bình luận', capabilities: { canReply: true } } }
       : mode === 'blocked' ? detail({ canReply: false, replyPolicy: policy({ state: 'Blocked' }) }) : detail()
-    render(tree({ item: target, detail: value, isReadOnly: mode === 'viewer' }))
+    render(tree({ item: target, detail: value, isReadOnly: mode === 'norole' }))
     expect(screen.queryByRole('button', { name: /Trả lời tin của/ })).toBeNull()
   })
   it('Esc đóng mẫu nhanh trước, lần tiếp theo bỏ tin gốc', async () => {

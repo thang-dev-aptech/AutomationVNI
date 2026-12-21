@@ -103,7 +103,7 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        foreach (var role in new[] { "Admin", "ContentManager", "Reviewer", "Viewer" })
+        foreach (var role in new[] { "Admin", "ContentManager", "Reviewer" })
             await EnsureRoleAsync(role);
     }
 

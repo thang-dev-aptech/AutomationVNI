@@ -52,16 +52,16 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
     vi.restoreAllMocks()
   })
 
-  describe('Viewer (Chỉ đọc) role restrictions', () => {
+  describe('NoRole (Chỉ đọc) role restrictions', () => {
     beforeEach(() => {
       useAuthStore.getState().setAuth('mock-token', {
-        email: 'viewer@vni.local',
-        userName: 'ViewerUser',
-        roles: ['Viewer'],
+        email: 'norole@vni.local',
+        userName: 'NoRoleUser',
+        roles: [],
       })
     })
 
-    it('hides reply, notes and care action buttons in Inbox for Viewer', async () => {
+    it('hides reply, notes and care action buttons in Inbox for NoRole', async () => {
       mockInboxConversation()
       render(
         <MemoryRouter>
@@ -69,13 +69,13 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
         </MemoryRouter>,
       )
 
-      expect(await screen.findByTestId('viewer-readonly-notice')).toBeInTheDocument()
+      expect(await screen.findByTestId('readonly-notice')).toBeInTheDocument()
       expect(screen.queryByTestId('reply-form')).not.toBeInTheDocument()
       expect(screen.queryByTestId('btn-send-reply')).not.toBeInTheDocument()
       expect(screen.queryByTestId('btn-add-note')).not.toBeInTheDocument()
     })
 
-    it('hides all create, merge, import, export, delete buttons in Customers for Viewer', async () => {
+    it('hides all create, merge, import, export, delete buttons in Customers for NoRole', async () => {
       render(
         <MemoryRouter>
           <CustomersPage />
@@ -92,7 +92,7 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       expect(screen.queryByTestId('btn-delete-cust-1')).not.toBeInTheDocument()
     })
 
-    it('shows permission denied message in Settings tabs for Viewer', () => {
+    it('shows permission denied message in Settings tabs for NoRole', () => {
       render(
         <MemoryRouter>
           <SettingsPage />
@@ -129,7 +129,7 @@ describe('AC crm-auth-roles-test (42a67d24) - Role-based button visibility', () 
       expect(await screen.findByTestId('reply-form')).toBeInTheDocument()
       expect(screen.getByTestId('btn-send-reply')).toBeInTheDocument()
       expect(screen.getByTestId('btn-add-note')).toBeInTheDocument()
-      expect(screen.queryByTestId('viewer-readonly-notice')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('readonly-notice')).not.toBeInTheDocument()
     })
 
     it('shows care buttons (create, merge) but hides management buttons (import CSV, export, delete) in Customers for Reviewer', async () => {

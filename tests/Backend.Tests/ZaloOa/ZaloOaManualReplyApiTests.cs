@@ -44,7 +44,7 @@ public sealed partial class ZaloOaManualReplyApiTests(PostgresTestDatabase datab
     [InlineData(167, true, false, "Reviewer", true, "None", false, 200, "", 1)]
     [InlineData(169, true, false, "Admin", true, "None", false, 400, "REPLY_WINDOW_CLOSED", 0)]
     [InlineData(720, false, true, "Admin", true, "None", false, 200, "", 1)]
-    [InlineData(1, false, false, "Viewer", true, "None", false, 403, "", 0)]
+    [InlineData(1, false, false, "NoRole", true, "None", false, 403, "", 0)]
     [InlineData(1, false, false, "Admin", false, "None", false, 400, "ZALO_OA_DISABLED", 0)]
     [InlineData(1, false, false, "Admin", true, "Inactive", false, 400, "ZALO_RECONNECT_REQUIRED", 0)]
     [InlineData(1, false, false, "Admin", true, "Sending", false, 400, "ZALO_SEND_IN_PROGRESS", 0)]
@@ -176,7 +176,7 @@ public sealed partial class ZaloOaManualReplyApiTests(PostgresTestDatabase datab
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             var role = Request.Headers.Authorization.ToString().Replace("Test ", "");
-            var claims = new[] { new Claim(ClaimTypes.Name, "actor"), new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(ClaimTypes.Role, role) };
+            var claims = new[] { new Claim(ClaimTypes.Name, "actor"), new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role) };
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, "Test")), "Test")));
         }
     }

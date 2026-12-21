@@ -118,7 +118,7 @@ public class MediaFolderLifecycleAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task Create_ForbiddenRoles_Return403AndDoNotPersist(string role)
     {
@@ -160,7 +160,7 @@ public class MediaFolderLifecycleAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task Update_ForbiddenRoles_Return403AndDoNotPersist(string role)
     {
@@ -189,7 +189,7 @@ public class MediaFolderLifecycleAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task Delete_ForbiddenRoles_Return403AndDoNotDelete(string role)
     {
@@ -295,7 +295,7 @@ file sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOp
         {
             new(ClaimTypes.Name, userName),
             new(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, role)
+            new(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role)
         };
         var identity = new ClaimsIdentity(claims, SchemeName);
         var principal = new ClaimsPrincipal(identity);

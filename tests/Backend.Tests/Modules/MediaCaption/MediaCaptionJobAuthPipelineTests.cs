@@ -114,7 +114,7 @@ public sealed class MediaCaptionJobAuthPipelineTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task ForbiddenRoles_AllEndpointsReturn403AndDoNotMutate(string role)
     {
@@ -236,7 +236,7 @@ file sealed class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOp
         {
             new(ClaimTypes.Name, parts[1]),
             new(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-            new(ClaimTypes.Role, parts[0])
+            new(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0])
         };
         var identity = new ClaimsIdentity(claims, SchemeName);
         return Task.FromResult(AuthenticateResult.Success(

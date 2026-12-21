@@ -180,9 +180,9 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_ViewerWrite_Forbidden_AnonymousUnauthorized_ViewerReadOk_StageWriteForbidden()
+    public async Task A_NoRoleWrite_Forbidden_AnonymousUnauthorized_ReviewerReadOk_StageWriteForbidden()
     {
-        var customerId = await SeedCustomerAsync("Viewer Gate", "+84901110002");
+        var customerId = await SeedCustomerAsync("Role Gate", "+84901110002");
         var createOk = await SendAsync(HttpMethod.Post, "/api/CrmOpportunity", "Admin", new
         {
             crmCustomerId = customerId,
@@ -208,7 +208,7 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
 
         foreach (var (method, url, body) in writeBodies)
         {
-            Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(method, url, "Viewer", body)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(method, url, "NoRole", body)).StatusCode);
 
             using var anon = new HttpRequestMessage(method, url);
             if (body is not null)
@@ -216,16 +216,16 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Unauthorized, (await _client.SendAsync(anon)).StatusCode);
         }
 
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/filter", "Viewer",
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/filter", "Reviewer",
             new { index = 1, size = 20 })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/pipeline", "Viewer",
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/pipeline", "Reviewer",
             new { perStage = 5 })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, $"/api/CrmOpportunity/{oppId}", "Viewer")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, "/api/CrmOpportunityStage", "Viewer")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, $"/api/CrmOpportunity/{oppId}", "Reviewer")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, "/api/CrmOpportunityStage", "Reviewer")).StatusCode);
 
         var stageBody = new { name = "Extra", color = "#111111", kind = (int)CrmOpportunityStageKind.Open };
         Assert.Equal(HttpStatusCode.Forbidden,
-            (await SendAsync(HttpMethod.Post, "/api/CrmOpportunityStage", "Viewer", stageBody)).StatusCode);
+            (await SendAsync(HttpMethod.Post, "/api/CrmOpportunityStage", "Reviewer", stageBody)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await SendAsync(HttpMethod.Post, "/api/CrmOpportunityStage", "Reviewer", stageBody)).StatusCode);
     }
@@ -351,7 +351,7 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
 
         // by-conversation returns the open opp
         var byConv = await SendAsync(HttpMethod.Get,
-            $"/api/CrmOpportunity/by-conversation/message/{matchedConv}", "Viewer");
+            $"/api/CrmOpportunity/by-conversation/message/{matchedConv}", "Reviewer");
         Assert.Equal(HttpStatusCode.OK, byConv.StatusCode);
         Assert.Equal(matchedOppId, (await ReadDataAsync(byConv)).GetProperty("id").GetGuid());
     }
@@ -623,7 +623,7 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
 
-        var detail = await ReadDataAsync(await SendAsync(HttpMethod.Get, $"/api/CrmOpportunity/{oppId}", "Viewer"));
+        var detail = await ReadDataAsync(await SendAsync(HttpMethod.Get, $"/api/CrmOpportunity/{oppId}", "Reviewer"));
         Assert.Equal("revi…", detail.GetProperty("assignedTo").GetString());
 
         var list = await ReadDataAsync(await SendAsync(HttpMethod.Post, "/api/CrmOpportunity/filter", "Admin",
@@ -987,7 +987,7 @@ public sealed class CrmOpportunityAuthzPipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(

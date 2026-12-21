@@ -4,7 +4,7 @@ namespace Backend.Modules.Users.Application;
 
 public sealed class UserAdministrationService(IUserAdministrationStore store, IUserContext userContext)
 {
-    private static readonly string[] AccountRoles = ["Admin", "ContentManager", "Reviewer", "Viewer"];
+    private static readonly string[] AccountRoles = ["Admin", "ContentManager", "Reviewer"];
 
     public async Task<IReadOnlyList<AdminUserResponse>> ListAsync(CancellationToken ct)
     {

@@ -713,20 +713,20 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task L_Update_Viewer_IsForbidden_AndLeavesDbUnchanged()
+    public async Task L_Update_NoRole_IsForbidden_AndLeavesDbUnchanged()
     {
-        var customerId = await SeedCustomerAsync("Viewer PUT", null);
-        var oppId = await SeedOppDirectAsync(customerId, "Viewer", CrmOpportunityStageIds.Moi,
+        var customerId = await SeedCustomerAsync("Role PUT", null);
+        var oppId = await SeedOppDirectAsync(customerId, "NoRole", CrmOpportunityStageIds.Moi,
             CrmOpportunityStatus.Open, 10, null, false);
 
-        var res = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "Viewer", new
+        var res = await SendAsync(HttpMethod.Put, $"/api/CrmOpportunity/{oppId}", "NoRole", new
         {
             title = "Hack",
             expectedValue = 1,
             stageId = CrmOpportunityStageIds.DaMua
         });
         Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
-        await AssertOppUnchangedAsync(oppId, customerId, "Viewer", 10, null, CrmOpportunityStageIds.Moi);
+        await AssertOppUnchangedAsync(oppId, customerId, "NoRole", 10, null, CrmOpportunityStageIds.Moi);
     }
 
     [Fact]
@@ -960,7 +960,7 @@ public sealed class CrmOpportunityStagePipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(

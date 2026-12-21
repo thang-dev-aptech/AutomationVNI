@@ -321,7 +321,7 @@ export MetaOAuth__FrontendErrorUri="https://app.yourdomain.com/platforms?metaCon
 |----------|------|--------|
 | `GET /api/meta/connect-url` | Admin, ContentManager | Trả `{ url }` redirect Meta OAuth |
 | `GET /api/meta/callback` | Anonymous | `/me` + Pages + Groups → upsert connection/channels → redirect FE |
-| `GET /api/socialconnection` | Admin, ContentManager, Viewer | Tài khoản + kênh con (Page/IG/Group) |
+| `GET /api/socialconnection` | Admin, ContentManager | Tài khoản + kênh con (Page/IG/Group) |
 | `DELETE /api/socialconnection/{id}` | Admin, ContentManager | Soft disconnect account + tắt channels |
 
 Frontend: **+ Connect → Meta** trên `/platforms`. Re-sync = OAuth lại (làm mới token).

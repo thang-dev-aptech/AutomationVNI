@@ -95,7 +95,7 @@ public sealed class ChannelGroupImportAuthPipelineTests : IAsyncLifetime
     // --- (a) auth ---
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     public async Task Import_ForbiddenRoles_Return403_AndDoNotPersist(string role)
     {
@@ -510,7 +510,7 @@ public sealed class ChannelGroupImportAuthPipelineTests : IAsyncLifetime
         {
             new Claim(ClaimTypes.Name, "actor"),
             new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-            new Claim(ClaimTypes.Role, role),
+            new Claim(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role),
         };
         http.User = new ClaimsPrincipal(new ClaimsIdentity(claims, TestAuthHandler.SchemeName));
         return http;
@@ -675,7 +675,7 @@ public sealed class ChannelGroupImportAuthPipelineTests : IAsyncLifetime
             {
                 new Claim(ClaimTypes.Name, parts[1]),
                 new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim(ClaimTypes.Role, parts[0]),
+                new Claim(parts[0] == "NoRole" ? "test:no-role" : ClaimTypes.Role, parts[0]),
             };
             var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(

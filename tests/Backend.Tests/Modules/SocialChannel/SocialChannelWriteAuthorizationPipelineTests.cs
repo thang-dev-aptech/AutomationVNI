@@ -121,7 +121,7 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
     public static TheoryData<string?, HttpStatusCode> BlockedActors => new()
     {
         { null, HttpStatusCode.Unauthorized },
-        { "Viewer", HttpStatusCode.Forbidden },
+        { "NoRole", HttpStatusCode.Forbidden },
         { "Reviewer", HttpStatusCode.Forbidden },
         { "ContentManager", HttpStatusCode.Forbidden }
     };
@@ -203,8 +203,8 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
     [Theory]
     [InlineData("Admin", HttpStatusCode.Forbidden)]
     [InlineData("ContentManager", HttpStatusCode.Forbidden)]
+    [InlineData("NoRole", HttpStatusCode.Forbidden)]
     [InlineData("Reviewer", HttpStatusCode.Forbidden)]
-    [InlineData("Viewer", HttpStatusCode.Forbidden)]
     [InlineData(null, HttpStatusCode.Unauthorized)]
     public async Task CommonSocialChannelWrites_CannotCreateEditOrDeleteZalo(string? role, HttpStatusCode expected)
     {
@@ -221,6 +221,13 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
         Assert.Equal(expected, update.StatusCode);
         Assert.Equal(expected, delete.StatusCode);
         Assert.Equal(before, await SnapshotAsync());
+    }
+
+    [Fact]
+    public async Task SocialConnection_ReviewerCannotRead()
+    {
+        using var response = await SendAsync(HttpMethod.Get, "/api/SocialConnection", "Reviewer");
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     [Theory]
@@ -255,7 +262,7 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
     }
 
     [Theory]
-    [InlineData("Viewer")]
+    [InlineData("NoRole")]
     [InlineData("Reviewer")]
     [InlineData("ContentManager")]
     [InlineData("Admin")]
@@ -363,7 +370,7 @@ public sealed class SocialChannelWriteAuthorizationPipelineTests : IAsyncLifetim
             {
                 new Claim(ClaimTypes.Name, "actor"),
                 new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim(ClaimTypes.Role, header[(SchemeName.Length + 1)..])
+                new Claim(header[(SchemeName.Length + 1)..] == "NoRole" ? "test:no-role" : ClaimTypes.Role, header[(SchemeName.Length + 1)..])
             }, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));

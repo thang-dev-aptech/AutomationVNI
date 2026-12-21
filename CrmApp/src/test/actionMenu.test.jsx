@@ -212,7 +212,7 @@ describe('Requirement d39fd882, AC 0eeab67e — ActionMenu dùng chung (portal +
     })
   })
 
-  describe('AC 0eeab67e (c) — Thẻ pipeline dùng cùng ActionMenu module; các mục gọi đúng API; Viewer không thấy ⋮', () => {
+  describe('AC 0eeab67e (c) — Thẻ pipeline dùng cùng ActionMenu module; các mục gọi đúng API; NoRole không thấy ⋮', () => {
     it('OpportunityCard và OpportunityTable import cùng module ActionMenu', () => {
       const tableContent = fs.readFileSync(
         path.resolve(__dirname, '../features/opportunities/components/OpportunityTable.jsx'),
@@ -264,7 +264,7 @@ describe('Requirement d39fd882, AC 0eeab67e — ActionMenu dùng chung (portal +
       })
     })
 
-    it('Viewer role (isReadOnly = true): không hiển thị nút trigger ⋮ ở cả bảng và thẻ', () => {
+    it('NoRole role (isReadOnly = true): không hiển thị nút trigger ⋮ ở cả bảng và thẻ', () => {
       const { unmount } = render(
         <MemoryRouter>
           <OpportunityTable

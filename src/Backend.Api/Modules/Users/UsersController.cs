@@ -11,7 +11,7 @@ public class UsersController(UsersService usersService) : ControllerBase
 {
     /// <summary>
     /// Danh sách người dùng đang hoạt động cho gán phụ trách CRM.
-    /// Chỉ Admin/ContentManager/Reviewer — Viewer → 403.
+    /// Chỉ Admin/ContentManager/Reviewer.
     /// </summary>
     [HttpGet]
     [Authorize(Roles = "Admin,ContentManager,Reviewer")]

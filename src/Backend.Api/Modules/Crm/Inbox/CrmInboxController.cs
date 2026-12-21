@@ -10,9 +10,9 @@ namespace Backend.Modules.Crm.Inbox;
 [Authorize]
 public class CrmInboxController(CrmInboxService service) : ControllerBase
 {
-    /// <summary>Danh sách hợp nhất tin nhắn + bình luận. Viewer được đọc.</summary>
+    /// <summary>Danh sách hợp nhất tin nhắn + bình luận. Reviewer được đọc.</summary>
     [HttpPost("filter")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Filter(
         [FromBody] CrmInboxFilterRequest request,
         CancellationToken ct)
@@ -20,17 +20,17 @@ public class CrmInboxController(CrmInboxService service) : ControllerBase
 
     /// <summary>Các nguồn có kênh đang hoạt động + số chưa đọc (chip ở đầu danh sách).</summary>
     [HttpGet("sources")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> Sources(CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.GetSourcesAsync(ct)));
 
     [HttpGet("channel-activity")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> ChannelActivity([FromQuery] string? source, CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.GetChannelActivityAsync(source, ct)));
 
     [HttpGet("message/{id:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> GetMessage(Guid id, CancellationToken ct)
     {
         var data = await service.GetMessageAsync(id, ct);
@@ -40,7 +40,7 @@ public class CrmInboxController(CrmInboxService service) : ControllerBase
     }
 
     [HttpGet("comment/{id:guid}")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> GetComment(Guid id, CancellationToken ct)
     {
         var data = await service.GetCommentAsync(id, ct);
@@ -50,11 +50,11 @@ public class CrmInboxController(CrmInboxService service) : ControllerBase
     }
 
     /// <summary>
-    /// Hồ sơ khách cột phải. Viewer được đọc. GET không ghi DB.
+    /// Hồ sơ khách cột phải. Reviewer được đọc. GET không ghi DB.
     /// kind = message | comment.
     /// </summary>
     [HttpGet("{kind}/{id:guid}/customer")]
-    [Authorize(Roles = "Admin,ContentManager,Reviewer,Viewer")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
     public async Task<IActionResult> GetCustomer(string kind, Guid id, CancellationToken ct)
     {
         if (!TryParseKind(kind, out var parsed))
@@ -67,7 +67,7 @@ public class CrmInboxController(CrmInboxService service) : ControllerBase
     }
 
     /// <summary>
-    /// Đánh dấu đã đọc. Viewer 403. Không đổi InboxStatus / người phụ trách.
+    /// Đánh dấu đã đọc. Người không có vai trò chăm sóc nhận 403. Không đổi InboxStatus / người phụ trách.
     /// kind = message | comment.
     /// </summary>
     [HttpPost("{kind}/{id:guid}/read")]

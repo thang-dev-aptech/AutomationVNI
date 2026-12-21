@@ -34,9 +34,9 @@ namespace Backend.Tests.Modules.Crm;
 /// </summary>
 public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
 {
-    private const string A = "Admin", C = "ContentManager", R = "Reviewer", V = "Viewer";
-    private static readonly string[] AllRoles = [A, C, R, V];
-    private static readonly string[] Read = [A, C, R, V];
+    private const string A = "Admin", C = "ContentManager", R = "Reviewer";
+    private static readonly string[] AllRoles = [A, C, R];
+    private static readonly string[] Read = [A, C, R];
     private static readonly string[] Care = [A, C, R];
     private static readonly string[] Manage = [A, C];
     private static readonly string[] AdminOnly = [A];
@@ -241,8 +241,7 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
             var key = $"{method} {route}";
             var isRead = method == "GET" && !route.EndsWith("/export", StringComparison.Ordinal)
                          || method == "POST" && ReadOnlyPosts.Contains(route);
-            // Viewer: chỉ đọc; mọi thao tác ghi/xuất bị chặn.
-            if (!isRead) Assert.DoesNotContain(V, roles);
+            Assert.DoesNotContain("Viewer", roles);
             // Reviewer bị chặn thao tác quản lý; xoá hẳn chỉ Admin.
             if (ManagementOps.Contains(key)) Assert.DoesNotContain(R, roles);
             if (route.EndsWith("/hard", StringComparison.Ordinal)) Assert.Equal(AdminOnly, roles);
@@ -250,6 +249,15 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
             Assert.Contains(A, roles);
             if (!route.EndsWith("/hard", StringComparison.Ordinal) && !AdminOnlyOperations.Contains(key)) Assert.Contains(C, roles);
         }
+    }
+
+    [Fact]
+    public void NoApiAuthorizationAttributeContainsLegacyRole()
+    {
+        var types = typeof(CrmCustomerController).Assembly.GetTypes();
+        var attributes = types.SelectMany(type => type.GetCustomAttributes<AuthorizeAttribute>(true)
+            .Concat(type.GetMethods().SelectMany(method => method.GetCustomAttributes<AuthorizeAttribute>(true))));
+        Assert.All(attributes, attribute => Assert.DoesNotContain("Viewer", (attribute.Roles ?? "").Split(',')));
     }
 
     [Fact]
@@ -264,7 +272,7 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
                 .Replace("{kind}", "message", StringComparison.Ordinal);
             url = System.Text.RegularExpressions.Regex.Replace(url, @"\{[a-zA-Z]+:guid\}", _ => Guid.NewGuid().ToString());
 
-            foreach (var role in AllRoles.Except(roles))
+            foreach (var role in AllRoles.Except(roles).Append("NoRole"))
             {
                 using var res = await SendAsync(method, url, role);
                 Assert.True(res.StatusCode == HttpStatusCode.Forbidden, $"{role} {method} {url} → {(int)res.StatusCode}");
@@ -381,12 +389,9 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
             if (string.IsNullOrWhiteSpace(header) || !header.StartsWith(SchemeName, StringComparison.Ordinal))
                 return Task.FromResult(AuthenticateResult.NoResult());
             var role = header[(SchemeName.Length + 1)..];
-            var identity = new ClaimsIdentity(
-            [
-                new Claim(ClaimTypes.Name, "actor"),
-                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim(ClaimTypes.Role, role)
-            ], SchemeName);
+            var claims = new List<Claim> { new(ClaimTypes.Name, "actor"), new(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()) };
+            if (role != "NoRole") claims.Add(new Claim(role == "NoRole" ? "test:no-role" : ClaimTypes.Role, role));
+            var identity = new ClaimsIdentity(claims, SchemeName);
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
         }
