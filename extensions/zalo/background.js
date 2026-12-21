@@ -898,8 +898,9 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       const stillIncomplete = incomplete || (!!flag && data.docId !== flag.docId &&
         ((flag.docs || []).includes(data.docId) || !(Number(data.docOrigin) > flag.at)))
       if (incomplete) {
-        const docs = Object.values(await loadTabDocs()).map(doc => doc?.docId).filter(id => typeof id === 'string')
-        hiddenIncomplete[uid] = { docId: data.docId, at: Date.now(), docs: [...new Set([...(flag?.docs || []), ...docs])].slice(-50) }
+        // Mọi tài liệu hiện hành, không cắt bớt (tabDocs chỉ giữ tài liệu của tab đang mở; tài liệu đã đóng không gửi được sự kiện nữa).
+        const docs = [...new Set(Object.values(await loadTabDocs()).map(doc => doc?.docId).filter(id => typeof id === 'string'))]
+        hiddenIncomplete[uid] = { docId: data.docId, at: Date.now(), docs }
         for (const [id, gate] of Object.entries(gates)) if (gate === uid) { gates[id] = ''; delete docsKept[id] }
       } else if (!stillIncomplete) delete hiddenIncomplete[uid]
       await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: gates, hiddenDocs: docsKept, hiddenIncomplete })

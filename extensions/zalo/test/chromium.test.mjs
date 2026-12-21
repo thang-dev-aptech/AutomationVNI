@@ -2297,10 +2297,14 @@ test('Chromium: danh sách ẩn vượt giới hạn rồi đóng tab nguồn v�
     const id2 = await w.run(w.sw, `chrome.tabs.query({url:ZALO_URLS}).then(x=>x.find(t=>t.id!==${id}).id)`)
     await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id2}, ${JSON.stringify(uid)})`), 'tab hai chưa có danh sách ẩn')
     const second = await w.attach(target)
+    // Thêm 60 tài liệu giả xếp sau tài liệu thật trong tabDocs: dấu phải giữ đủ mọi tài liệu hiện hành, không cắt bớt.
+    await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => chrome.storage.session.set({ tabDocs: { ...x.tabDocs, ...Object.fromEntries(Array.from({ length: 60 }, (_, i) => [2000000000 + i, { docId: 'gia-' + i, docOrigin: 1 }])) } })).then(() => 1)`)
     // Tab hai báo danh sách vượt giới hạn có panel-a ở vị trí 5.001, rồi đóng.
     await w.run(second, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:[...Array.from({length:5000}, (_, i) => 'hidden-' + i), 'panel-a']})})); 1`)
     await w.waitFor(async () => !!(JSON.parse(await w.allSession()).hiddenIncomplete || {})[uid], 'chưa ghi dấu danh sách chưa đủ')
     assert.notEqual((JSON.parse(await w.allSession()).hiddenTabs || {})[id], uid) // gate tab một cũng đóng
+    const doc1 = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs[${id}].docId)`)
+    assert.ok(JSON.parse(await w.allSession()).hiddenIncomplete[uid].docs.includes(doc1), 'dấu thiếu tài liệu tab một')
     await w.closeTab(target)
     await w.waitFor(async () => (await w.run(w.sw, 'chrome.tabs.query({url:ZALO_URLS}).then(x=>x.length)')) === 1, 'tab hai chưa đóng')
     // Giả lập đồng hồ hệ thống bị chỉnh lùi: lúc ghi dấu nhỏ hơn docOrigin của tài liệu cũ. Tài liệu cũ vẫn không mở được gate.
