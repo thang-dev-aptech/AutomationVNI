@@ -3162,6 +3162,29 @@ test('Chromium 1.8.0: tài liệu chưa kịp ghi mà đã rời trang không m�
   } finally { await w.close() }
 })
 
+test('Chromium 1.8.0: tài liệu đã rời trang không chiếm lại tab sau khi phần nền khởi động lại', { timeout: 180000 }, async () => {
+  const { w, id, uid } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    const origin = await docGateOrigin(w, id)
+    const docs = async () => (JSON.parse(await w.allSession())).tabDocs?.[id]
+    await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => { delete x.tabDocs[${id}]; return chrome.storage.session.set({tabDocs:x.tabDocs}) }).then(() => { docMem.delete(${id}); return 1 })`)
+    await docGateHold(w)
+    await docGateEvent(w, id, uid, 'page-start', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', origin, {}, false)
+    await w.run(w.sw, `onTabUpdated(${id}, {status:'loading'}); 1`)
+    await docGateRelease(w); await docGateDrainLock(w)
+    assert.equal((await docs()).docId, '')
+    assert.ok((await docs()).docOrigin >= origin, 'mốc của tài liệu đã rời phải được ghi xuống storage')
+    await w.restartWorker()
+    await docGateEvent(w, id, uid, 'page-start', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', origin)
+    await docGateDrainLock(w)
+    assert.notEqual((await docs())?.docId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'worker mới nhận lại tài liệu đã rời')
+    await docGateEvent(w, id, uid, 'page-start', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', origin + 1)
+    await docGateDrainLock(w)
+    assert.equal((await docs()).docId, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
+  } finally { await w.close() }
+})
+
 test('Chromium 1.8.0: sự kiện muộn của tài liệu cũ hơn không che tài liệu vừa rời', { timeout: 180000 }, async () => {
   const { w, id, uid, open, view, stored } = await setupPanelFoundation()
   try {

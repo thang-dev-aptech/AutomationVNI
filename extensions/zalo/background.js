@@ -711,6 +711,9 @@ const panelHiddenReady = async (tabId, uid, state) => await hiddenReady(tabId, u
 // Tài liệu hiện hành của từng tab (storage.session): chỉ tiến theo docOrigin, tài liệu cũ tới muộn không đưa lại.
 const loadTabDocs = async () => (await chrome.storage.session.get('tabDocs')).tabDocs || {}
 const docMem = new Map(), navSeq = new Map(), goneDocs = new Map(), seenDocs = new Map()
+// seenOrigin: docOrigin lớn nhất nhận được từ lần tải trang gần nhất. goneOrigin: mốc chỉ tăng, docOrigin lớn nhất của mọi
+// tài liệu đã rời trang; invalidateDoc ghi mốc này xuống storage để worker mới (Map rỗng) cũng từ chối sự kiện muộn của chúng.
+const seenOrigin = new Map(), goneOrigin = new Map()
 const rememberDoc = (map, id, docId) => {
   const docs = map.get(id) || new Set()
   docs.delete(docId); docs.add(docId)
@@ -740,7 +743,7 @@ const invalidateDoc = async (tabId, seq) => {
   const docs = await loadTabDocs()
   const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
   if (navSeq.get(tabId) !== seq || docMem.get(tabId) !== '') return
-  docs[tabId] = { docOrigin: docs[tabId]?.docOrigin ?? 0, docId: '' }
+  docs[tabId] = { docOrigin: Math.max(docs[tabId]?.docOrigin ?? 0, goneOrigin.get(tabId) || 0), docId: '' }
   hiddenTabs[tabId] = ''
   delete hiddenDocs[tabId]
   await chrome.storage.session.set({ tabDocs: docs, hiddenTabs, hiddenDocs })
@@ -2230,6 +2233,8 @@ const onTabUpdated = (id, change) => {
     const current = docMem.get(id)
     if (current) rememberDoc(goneDocs, id, current)
     seenDocs.delete(id)
+    goneOrigin.set(id, Math.max(goneOrigin.get(id) || 0, seenOrigin.get(id) || 0))
+    seenOrigin.delete(id)
     docMem.set(id, '')
     const seq = (navSeq.get(id) || 0) + 1
     navSeq.set(id, seq)
@@ -2285,7 +2290,10 @@ const receivePageEvent = (message, sender) => {
   const uid = typeof message.uid === 'string' ? message.uid.slice(0, 200) : ''
   const data = message.data
   const recvNav = navSeq.get(id) || 0
-  if (typeof data?.docId === 'string' && data.docId) rememberDoc(seenDocs, id, data.docId)
+  if (typeof data?.docId === 'string' && data.docId) {
+    rememberDoc(seenDocs, id, data.docId)
+    if (Number.isFinite(data.docOrigin)) seenOrigin.set(id, Math.max(seenOrigin.get(id) || 0, data.docOrigin))
+  }
   if (data?.kind === 'open-chat') receivePanelOpen(id, uid, data).catch(() => {})
   if (data?.kind === 'account' && uid) {
     const previous = panelUids.get(id) || tabs.get(id) || ''
@@ -2332,6 +2340,8 @@ chrome.tabs.onRemoved.addListener(id => {
   locked(async () => {
     await setHiddenTab(id); await dropHeld(id)
     const docs = await loadTabDocs(); delete docs[id]; await chrome.storage.session.set({ tabDocs: docs })
+    // Trong khoá, sau mọi noteDoc đã xếp hàng của tab này, để chúng không ghi lại mục vừa xoá.
+    for (const map of [docMem, navSeq, goneDocs, seenDocs, seenOrigin, goneOrigin]) map.delete(id)
   }).catch(() => {})
   announce(); drain() // tab vừa đóng có thể là tab đang phải đợi
   advanceSoon()
