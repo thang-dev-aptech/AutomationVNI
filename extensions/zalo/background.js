@@ -87,7 +87,7 @@ const receivePanelOpen = (id, uid, data) => panelEvent(id, async () => {
   if (data.chat == null) return setOpenChat(id, data.blocked ? { ownerUid: data.ownerUid, blocked: true } : null)
   const chat = data.chat
   const state = await load()
-  const ready = await hiddenReady(id, uid)
+  const ready = await panelHiddenReady(id, uid, state)
   const hidden = await loadHidden(uid)
   const latest = hiddenLatest.get(uid)
   const valid = typeof chat.threadId === 'string' && chat.threadId.length > 0 && chat.threadId.length <= 200 && typeof chat.isGroup === 'boolean' &&
@@ -106,7 +106,7 @@ const receivePanelHidden = (uid, ids, sourceId) => {
   for (const id of affected) panelEvent(id, async () => {
     const { openChats = {} } = await chrome.storage.session.get('openChats')
     const chat = openChats[id]
-    if (chat?.ownerUid === uid && !chat.blocked && ((incomplete && id === sourceId) || C.isHiddenChat(hiddenLatest.get(uid), chat))) await setOpenChat(id, { ownerUid: uid, blocked: true })
+    if (chat?.ownerUid === uid && !chat.blocked && (incomplete || C.isHiddenChat(hiddenLatest.get(uid), chat))) await setOpenChat(id, { ownerUid: uid, blocked: true })
   }).catch(() => {})
 }
 const clearPanelChats = async () => {
@@ -151,7 +151,7 @@ const panelView = async id => {
   const session = await chrome.storage.session.get(['openChats', 'panelAuth'])
   const uid = panelUids.get(id) || tabs.get(id) || ''
   const chat = (session.openChats || {})[id]
-  const ready = await hiddenReady(id, uid)
+  const ready = await panelHiddenReady(id, uid, state)
   const hidden = await loadHidden(uid)
   if ((tabSeq.get(id) || 0) !== seq0 || (appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
   const latest = hiddenLatest.get(uid)
@@ -201,7 +201,7 @@ const panelAction = async message => {
     const session = await chrome.storage.session.get(['openChats', 'panelAuth'])
     const uid = panelUids.get(id) || tabs.get(id) || ''
     const chat = session.openChats?.[id]
-    const ready = await hiddenReady(id, uid)
+    const ready = await panelHiddenReady(id, uid, state)
     const hidden = await loadHidden(uid)
     const latest = hiddenLatest.get(uid)
     const auth = session.panelAuth
@@ -673,6 +673,9 @@ const MAX_HELD = 300
 // Bộ nhớ phiên của Chrome có hạn mức theo dung lượng: giữ tối đa chừng này ký tự cho mọi tab cộng lại.
 const MAX_HELD_CHARS = 3 * 1024 * 1024
 const hiddenReady = async (tabId, uid) => ((await chrome.storage.session.get('hiddenTabs')).hiddenTabs || {})[tabId] === uid
+// Bảng bên: tab này đã có danh sách ẩn đầy đủ VÀ mọi tab của tài khoản đã ghép cũng vậy. Một tab báo danh sách
+// vượt giới hạn (hay đang tải lại) thì mọi tab cùng tài khoản đều bị chặn bảng, vì danh sách cũ của tab khác có thể thiếu chat vừa ẩn.
+const panelHiddenReady = async (tabId, uid, state) => await hiddenReady(tabId, uid) && uid === state.pairedUid && await hiddenKnown(state)
 // Tài liệu hiện hành của từng tab (storage.session): chỉ tiến theo docOrigin, tài liệu cũ tới muộn không đưa lại.
 const loadTabDocs = async () => (await chrome.storage.session.get('tabDocs')).tabDocs || {}
 const isCurrentDoc = async (tabId, data) => typeof data?.docId === 'string' && (await loadTabDocs())[tabId]?.docId === data.docId

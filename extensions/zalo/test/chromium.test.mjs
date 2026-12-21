@@ -2260,6 +2260,33 @@ test('Chromium: danh sách ẩn vượt giới hạn khoá bảng đang mở', {
   } finally { await w.close() }
 })
 
+test('Chromium: danh sách ẩn vượt giới hạn ở một tab khoá bảng của tab cùng UID khác', { timeout: 180000 }, async () => {
+  const { w, id, uid } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    const target = await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, 'chrome.tabs.query({url:ZALO_URLS}).then(x=>x.length)')) >= 2, 'thiếu tab thứ hai')
+    const id2 = await w.run(w.sw, `chrome.tabs.query({url:ZALO_URLS}).then(x=>x.find(t=>t.id!==${id}).id)`)
+    await w.waitFor(async () => !!(await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x=>x.tabDocs?.[${id2}]?.docId || null)`)), 'thiếu docId tab hai')
+    await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id2}, ${JSON.stringify(uid)})`), 'tab hai chưa có danh sách ẩn')
+    const doc2 = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x=>x.tabDocs[${id2}].docId)`)
+    await w.run(w.sw, `panelUids.set(${id2}, ${JSON.stringify(uid)}); 1`)
+    // Tab một báo danh sách vượt giới hạn, chat panel-a ở vị trí 5.001 (bị cắt khỏi danh sách lưu).
+    await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:[...Array.from({length:5000}, (_, i) => 'hidden-' + i), 'panel-a']})})); 1`)
+    await w.waitFor(async () => (JSON.parse(await w.allSession()).hiddenTabs || {})[id] !== uid, 'tab một chưa về trạng thái chờ')
+    await w.run(w.sw, 'hiddenLatest.delete(' + JSON.stringify(uid) + '); hiddenLatest.set(' + JSON.stringify(uid) + ', new Set()); 1') // giả lập background chỉ còn tập đã cắt, không có panel-a
+    const before = w.crm.log.filter(x => x.path.startsWith('panel/')).length
+    await w.run(w.sw, `receivePanelOpen(${id2},${JSON.stringify(uid)},${JSON.stringify({kind:'open-chat',docId:doc2,ownerUid:uid,chat:{threadId:'panel-a',isGroup:false}})}).then(() => 1)`)
+    const view = await w.run(w.sw, `panelView(${id2})`)
+    assert.equal(view.show, 'blocked')
+    await sleep(1000)
+    assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, before)
+    assert.ok(!JSON.stringify(view).includes('Khách A'))
+    await w.closeTab(target)
+  } finally { await w.close() }
+})
+
 test('Chromium: 404 panel chat hiển thị ổn định không lặp request', { timeout: 180000 }, async () => {
   const { w, id, open } = await setupPanelFoundation()
   try {
