@@ -2327,6 +2327,18 @@ test('Chromium: danh sách ẩn vượt giới hạn rồi đóng tab nguồn v�
   } finally { await w.close() }
 })
 
+test('Chromium: dọn tab đã đóng theo danh sách tab cũ không xoá tài liệu của tab vừa mở', { timeout: 180000 }, async () => {
+  const { w, id } = await setupPanelFoundation()
+  try {
+    await w.waitFor(async () => !!(await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x=>x.tabDocs?.[${id}]?.docId || null)`)), 'thiếu docId tab')
+    // Hai lần tabs.query đầu của checkTabs trả ảnh chụp cũ chưa có tab này (tab mở sau lúc Chrome chụp danh sách).
+    await w.run(w.sw, `(() => { const query = chrome.tabs.query.bind(chrome.tabs); let stale = 2; chrome.tabs.query = (...args) => stale-- > 0 ? Promise.resolve([]) : query(...args); return 1 })()`)
+    await w.run(w.sw, 'checkTabs().then(() => locked(async () => 1))')
+    const session = JSON.parse(await w.allSession())
+    assert.ok(session.tabDocs?.[id]?.docId, 'việc dọn đã xoá tài liệu của tab còn mở')
+  } finally { await w.close() }
+})
+
 test('Chromium: 404 panel chat hiển thị ổn định không lặp request', { timeout: 180000 }, async () => {
   const { w, id, open } = await setupPanelFoundation()
   try {

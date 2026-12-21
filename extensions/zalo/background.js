@@ -388,14 +388,17 @@ const checkTabs = async () => {
   // để không ghi đè bản mới (vd. noteDoc vừa đặt hiddenTabs[tab] = '' sau khi tải lại) bằng ảnh chụp cũ.
   // Không chờ ở đây: checkTabs có thể chạy từ bên trong locked() (openRun → ensureTabs), chờ sẽ tự khoá.
   // hiddenTabsKnown chỉ xét tab đang mở, nên hàng thừa của tab đã đóng không ảnh hưởng cổng gửi.
+  // Danh sách `current` có thể cũ hơn sự kiện đầu của một tab vừa mở (noteDoc vào hàng đợi trước việc dọn này):
+  // hỏi lại Chrome ngay trong locked() và chỉ xoá hàng của tab thật sự không còn.
   locked(async () => {
+    const live = new Set((await chrome.tabs.query({ url: ZALO_URLS })).map(tab => tab.id))
     const session = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs', 'tabDocs'])
     let sessionChanged = false
     for (const field of ['hiddenTabs', 'hiddenDocs', 'tabDocs']) {
       const rows = session[field] || {}
       for (const key of Object.keys(rows)) {
         const id = Number(key)
-        if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) {
+        if (!live.has(id) && !current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) {
           delete rows[key]
           sessionChanged = true
         }
