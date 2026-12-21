@@ -3314,8 +3314,10 @@ test('Chromium 1.8.0: màn khoá hiện 3 bước, chặn ô khách, vẫn có K
     await w.run(w.sw, `chrome.runtime.sendMessage({type:'panel-changed',tabId:${id}}).catch(()=>{}); 1`)
     await w.run(page, `document.dispatchEvent(new Event('visibilitychange')); 1`)
     await sleep(500)
-    assert.ok(!(await w.run(page, '__panelMessages')).some(m => m.type?.startsWith('panel-')))
-    assert.ok(!w.crm.log.slice(start).some(x => x.path.startsWith('panel/chat')))
+    const lockMessages = await w.run(page, '__panelMessages')
+    assert.ok(lockMessages.some(m => m.type === 'get-state'), 'bộ ghi phải bắt được get-state của lần mở này')
+    assert.ok(!lockMessages.some(m => m.type?.startsWith('panel-')))
+    assert.ok(!w.crm.log.slice(start).some(x => x.path.startsWith('panel/')))
     await w.run(page, `navigator.clipboard.writeText = async text => { globalThis.__copied = text }; 1`)
     await clickText180(w, page, 'Chép báo cáo')
     await w.waitFor(async () => !!(await w.run(page, 'globalThis.__copied')), 'chưa chép báo cáo')
@@ -3330,12 +3332,40 @@ test('Chromium 1.8.0: màn khoá hiện 3 bước, chặn ô khách, vẫn có K
     assert.equal(frameBefore, 1)
     assert.equal(await w.run(page, `document.querySelector('iframe') === globalThis.__frame180`), true)
     assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'))
+    // panel-changed của tab và visibilitychange cũng không làm trắng hay dựng lại màn Kết nối.
+    await w.run(w.sw, `chrome.runtime.sendMessage({type:'panel-changed',tabId:${id}}).catch(()=>{}); 1`)
+    await w.run(page, `document.dispatchEvent(new Event('visibilitychange')); 1`)
+    await sleep(800)
+    assert.equal(await w.run(page, `document.querySelector('iframe') === globalThis.__frame180 && globalThis.__frame180.isConnected`), true)
+    assert.ok((await w.run(page, 'document.body.textContent')).includes('← Kết nối CRM'))
     await clickText180(w, page, '← Kết nối CRM')
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Ngắt kết nối'), 'chưa trở lại màn khoá')
     assert.ok((await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'))
     await w.run(page, 'globalThis.confirm = () => true; 1')
     await clickText180(w, page, 'Ngắt kết nối')
     await w.waitFor(async () => !(await w.state()).connected, 'chưa ngắt kết nối')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: làm mới bảng chờ trạng thái mới trước khi đọc khách', { timeout: 180000 }, async () => {
+  const { w, id, uid, open } = await setupPanelFoundation()
+  try {
+    await setupDone(w, uid); await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const page = await tracedPanel180(w, id)
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="customer"]:not(.off)')`), 'chưa hiện màn ô')
+    // Phần nền chuyển sang khoá mà bảng chưa nhận state-changed; rồi panel-changed của tab tới trước.
+    await w.setStore({ setup: { [uid]: { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 } } })
+    await w.run(page, '__panelMessages.length = 0; 1')
+    const start = w.crm.log.length
+    await w.run(w.sw, `chrome.runtime.sendMessage({type:'panel-changed',tabId:${id}}).catch(()=>{}); 1`)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'), 'chưa chuyển sang màn khoá')
+    await sleep(500)
+    const messages = await w.run(page, '__panelMessages')
+    assert.ok(messages.some(m => m.type === 'get-state'))
+    assert.ok(!messages.some(m => m.type?.startsWith('panel-')), `không được đọc khách khi đã khoá: ${JSON.stringify(messages.map(m => m.type))}`)
+    assert.ok(!w.crm.log.slice(start).some(x => x.path.startsWith('panel/')))
   } finally { await w.close() }
 })
 
@@ -3401,7 +3431,8 @@ test('Chromium 1.8.0: đang ở màn khách A rồi bấm chat ẩn', { timeout:
     const held = new Promise(resolve => { release = resolve })
     w.crm.panelHoldFor = path => path.startsWith('panel/chat?') && path.includes('threadId=panel-a') ? held : null
     const beforeHold = w.crm.log.length
-    await w.run(page, `chrome.runtime.sendMessage({type:'panel-view', tabId:${id}}); 1`)
+    // Tải A qua đường làm mới thật của bảng (panel-changed từ phần nền), không tự gửi panel-view.
+    await w.run(w.sw, `chrome.runtime.sendMessage({type:'panel-changed', tabId:${id}}).catch(()=>{}); 1`)
     await w.waitFor(() => w.crm.log.slice(beforeHold).some(x => x.path.startsWith('panel/chat?') && x.path.includes('panel-a')), 'chưa giữ phản hồi A')
     await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:['panel-b']})})); 1`)
     await w.waitFor(async () => await w.run(w.sw, `hiddenLatest.get(${JSON.stringify(uid)})?.has('panel-b')`), 'chưa nhận danh sách ẩn')
@@ -3415,7 +3446,10 @@ test('Chromium 1.8.0: đang ở màn khách A rồi bấm chat ẩn', { timeout:
     assert.ok(messages.some(m => m.type === 'panel-view'))
     assert.ok(messages.filter(m => m.type?.startsWith('panel-')).every(m => m.type === 'panel-view'))
     assert.ok(!w.crm.log.slice(crmStart).some(x => x.path.startsWith('panel/')))
+    const viewsBefore = (await w.run(page, '__panelResults')).filter(r => r.type === 'panel-view').length
     release(); release = null
+    // Chờ chính lần tải A bị giữ trả về trang bảng, rồi mới kiểm DOM.
+    await w.waitFor(async () => (await w.run(page, '__panelResults')).filter(r => r.type === 'panel-view').length > viewsBefore, 'lần tải A chưa trả về bảng')
     await sleep(500)
     assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách A'))
     assert.ok(!w.crm.log.slice(crmStart).some(x => x.path.startsWith('panel/')))

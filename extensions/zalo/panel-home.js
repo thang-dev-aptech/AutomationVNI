@@ -9,7 +9,7 @@
   const send = msg => chrome.runtime.sendMessage(msg).catch(() => null)
   const open = () => state?.connected && ['done', 'skipped'].includes(state.setup?.status)
   const target = s => !s?.connected ? 'connect' : s.setup?.status === 'running' ? 'lock' : ['done', 'skipped'].includes(s.setup?.status) ? 'home' : 'lock'
-  const invalidate = () => { ++viewToken; lastView = null; panel.load(null, viewToken); if (mode.startsWith('screen:')) root.replaceChildren() }
+  const invalidate = () => { ++viewToken; lastView = null; panel.load(null, viewToken); if (mode.startsWith('screen:') && mode !== 'screen:connect') root.replaceChildren() } // màn kết nối không có dữ liệu khách: giữ iframe
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép' } }
   const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
@@ -50,7 +50,9 @@
     lastView = result
     if (mode === 'home') home(); else if (mode.startsWith('screen:')) screen(mode.slice(7))
   }
-  function refresh() { invalidate(); if (mode === 'home') home(); else if (mode.startsWith('screen:') && mode !== 'screen:connect') screen(mode.slice(7)); refreshState(); refreshView() } // màn kết nối: không tải lại iframe giữa luồng ghép
+  // Chờ trạng thái mới rồi mới đọc khách: trạng thái cũ (vd UID khác đã xong) không được mở đường cho panel-view khi nền đang khoá.
+  // Lần làm mới mới hơn (viewToken đổi) tự đọc khách; state-changed đến giữa chừng cũng mới hơn get-state này.
+  async function refresh() { invalidate(); const token = viewToken; if (mode === 'home') home(); else if (mode.startsWith('screen:') && mode !== 'screen:connect') screen(mode.slice(7)); await refreshState(); if (token === viewToken) refreshView() } // màn kết nối: không tải lại iframe giữa luồng ghép
   globalThis.ZaloPanelRefresh = refresh
   function screen(id) {
     root.replaceChildren(); const title = ({customer:'Khách đang chat', tags:'Thẻ', notes:'Ghi chú', history:'Lịch sử', replies:'Tin mẫu', chat:'Chat', old:'Tin cũ', names:'Tên nhóm', hidden:'Chat ẩn', connect:'Kết nối CRM'})[id] || id
