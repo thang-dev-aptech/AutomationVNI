@@ -3278,3 +3278,138 @@ test('Chromium 1.8.0: tài liệu mới được nhận trong lúc chờ khoá t
     assert.equal((await view()).show, 'customer')
   } finally { await w.close() }
 })
+
+// Gắn bộ ghi trước các script của panel.html, bao gồm cả lần get-state đầu tiên.
+const tracedPanel180 = async (w, id, pinned = true) => {
+  const page = await w.target('about:blank')
+  const source = `globalThis.__panelMessages = []; globalThis.__panelResults = []; (() => { const send = chrome.runtime.sendMessage; chrome.runtime.sendMessage = function (...args) { __panelMessages.push(structuredClone(args[0])); const result = send.apply(this, args); if (result && typeof result.then === 'function') result.then(value => __panelResults.push({ type: args[0]?.type, value }), () => {}); return result } })()`
+  await w.call('Page.enable', {}, page)
+  const added = await w.call('Page.addScriptToEvaluateOnNewDocument', { source }, page)
+  assert.ok(added.result?.identifier, 'không cài được bộ ghi trước khi tải trang')
+  const nav = await w.call('Page.navigate', { url: `chrome-extension://${w.extId}/panel.html${pinned ? `?tab=${id}` : ''}` }, page)
+  assert.ok(!nav.error && !nav.result?.errorText, 'không mở được bảng')
+  await w.waitFor(async () => await w.run(page, '!!globalThis.__panelMessages'), 'bộ ghi chưa sẵn sàng')
+  return page
+}
+const lockPanel180 = async (w, uid) => {
+  const link = await w.run(w.sw, 'load().then(linkOf)')
+  w.crm.channel(uid).haltReason = 'chua-ban-giao'
+  w.crm.channel(uid).haltSeq = 7
+  await w.setStore({ setup: { [uid]: { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 } }, activeHalt: { link, reason: 'chua-ban-giao', haltSeq: 7 } })
+  return { link, haltSeq: 7 }
+}
+const clickText180 = (w, page, text) => w.run(page, `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)}).click(); 1`)
+
+test('Chromium 1.8.0: màn khoá hiện 3 bước, chặn ô khách, vẫn có Kết nối, Chép báo cáo, Ngắt', { timeout: 180000 }, async () => {
+  const { w, id, uid } = await setupPanelFoundation()
+  try {
+    await lockPanel180(w, uid)
+    const start = w.crm.log.length
+    const page = await tracedPanel180(w, id, false)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Đang chuẩn bị dữ liệu'), 'chưa hiện màn khoá')
+    const body = await w.run(page, 'document.body.textContent')
+    for (const text of ['1. Đồng bộ chat', '2. Tin cũ', '3. Tên nhóm']) assert.ok(body.includes(text))
+    assert.equal(await w.run(page, `!!document.querySelector('[data-tile="customer"]')`), false)
+    await w.run(w.sw, `chrome.tabs.update(${id}, {active:true})`)
+    await w.run(w.sw, `chrome.runtime.sendMessage({type:'panel-changed',tabId:${id}}).catch(()=>{}); 1`)
+    await w.run(page, `document.dispatchEvent(new Event('visibilitychange')); 1`)
+    await sleep(500)
+    assert.ok(!(await w.run(page, '__panelMessages')).some(m => m.type?.startsWith('panel-')))
+    assert.ok(!w.crm.log.slice(start).some(x => x.path.startsWith('panel/chat')))
+    await w.run(page, `navigator.clipboard.writeText = async text => { globalThis.__copied = text }; 1`)
+    await clickText180(w, page, 'Chép báo cáo')
+    await w.waitFor(async () => !!(await w.run(page, 'globalThis.__copied')), 'chưa chép báo cáo')
+    const report = await w.run(page, 'globalThis.__copied')
+    assert.doesNotThrow(() => JSON.parse(report))
+    await clickText180(w, page, 'Kết nối')
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('iframe[src="popup.html?view=panel"]')`), 'chưa mở màn kết nối')
+    await w.run(w.sw, 'announce(); 1')
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Ngắt kết nối'), 'chưa trở lại màn khoá')
+    await w.run(page, 'globalThis.confirm = () => true; 1')
+    await clickText180(w, page, 'Ngắt kết nối')
+    await w.waitFor(async () => !(await w.state()).connected, 'chưa ngắt kết nối')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: dừng an toàn trên màn khoá có Gỡ dừng an toàn và Bỏ qua, dùng luôn', { timeout: 180000 }, async () => {
+  const { w, id, uid } = await setupPanelFoundation()
+  try {
+    const halt = await lockPanel180(w, uid)
+    const page = await tracedPanel180(w, id)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Gỡ dừng an toàn'), 'chưa hiện dừng')
+    await clickText180(w, page, 'Gỡ dừng an toàn')
+    await w.waitFor(async () => (await w.run(page, '__panelMessages')).some(m => m.type === 'halt-clear'), 'chưa gửi gỡ dừng')
+    assert.deepEqual((await w.run(page, '__panelMessages')).find(m => m.type === 'halt-clear'), { type: 'halt-clear', ...halt })
+    await w.waitFor(async () => !(await w.store('activeHalt')), 'chưa gỡ dừng')
+    await lockPanel180(w, uid)
+    await w.run(w.sw, 'announce(); 1')
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Bỏ qua, dùng luôn'), 'chưa hiện bỏ qua')
+    await clickText180(w, page, 'Bỏ qua, dùng luôn')
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="old"]')`), 'chưa hiện màn ô')
+    assert.equal(await w.run(page, `document.querySelector('[data-tile="old"]').classList.contains('warning')`), true)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: hết khoá thì hiện 5 nhóm ô và ô tìm lọc theo tên', { timeout: 180000 }, async () => {
+  const { w, id, uid } = await setupPanelFoundation()
+  try {
+    await setupDone(w, uid)
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="notes"]')`), 'chưa hiện màn ô')
+    const headings = await w.run(page, `[...document.querySelectorAll('.sh')].map(x => x.textContent)`)
+    for (const title of ['KHÁCH HÀNG', 'TIN MẪU', 'DỮ LIỆU CRM', 'ĐỒNG BỘ', 'HỆ THỐNG']) assert.ok(headings.some(x => x.includes(title)))
+    await w.run(page, `const s = document.querySelector('input[type=search]'); s.value = 'ghi chu'; s.dispatchEvent(new Event('input')); 1`)
+    assert.deepEqual(await w.run(page, `[...document.querySelectorAll('[data-tile]')].filter(x => !x.hidden).map(x => x.querySelector('.lb').textContent)`), ['Ghi chú'])
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: ô Khách đang chat mở màn riêng, quay lại về màn ô', { timeout: 180000 }, async () => {
+  const { w, id, uid, open } = await setupPanelFoundation()
+  try {
+    await setupDone(w, uid); await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', canWrite: true, customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A', phoneE164: '+841234', tags: [{ id: '22222222-2222-4222-8222-222222222222', name: 'Tư vấn' }] } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await w.waitFor(async () => (await w.run(page, `document.querySelector('[data-tile="customer"] .sub')?.textContent`)) === 'Khách A', 'chưa hiện tên khách trên ô')
+    await panelScreen(w, page, 'customer')
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('+841234'), 'chưa hiện khách')
+    const body = await w.run(page, 'document.body.textContent')
+    for (const text of ['← Khách đang chat', 'Khách A', '+841234', 'Tư vấn', 'Mở trong CRM']) assert.ok(body.includes(text))
+    await panelHome(w, page)
+    assert.ok(await w.run(page, `!!document.querySelector('[data-tile="customer"]')`))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: đang ở màn khách A rồi bấm chat ẩn', { timeout: 180000 }, async () => {
+  const { w, id, uid, open } = await setupPanelFoundation()
+  let release
+  try {
+    await setupDone(w, uid); await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    const page = await tracedPanel180(w, id)
+    await panelScreen(w, page, 'customer')
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Khách A'), 'chưa hiện khách A')
+    const held = new Promise(resolve => { release = resolve })
+    w.crm.panelHoldFor = path => path.startsWith('panel/chat?') && path.includes('threadId=panel-a') ? held : null
+    const beforeHold = w.crm.log.length
+    await w.run(page, `chrome.runtime.sendMessage({type:'panel-view', tabId:${id}}); 1`)
+    await w.waitFor(() => w.crm.log.slice(beforeHold).some(x => x.path.startsWith('panel/chat?') && x.path.includes('panel-a')), 'chưa giữ phản hồi A')
+    await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:['panel-b']})})); 1`)
+    await w.waitFor(async () => await w.run(w.sw, `hiddenLatest.get(${JSON.stringify(uid)})?.has('panel-b')`), 'chưa nhận danh sách ẩn')
+    const crmStart = w.crm.log.length
+    await w.run(page, '__panelMessages.length = 0; __panelResults.length = 0; 1')
+    await open({ threadId: 'panel-b', isGroup: false })
+    await w.waitFor(async () => !(await w.run(page, 'document.body.textContent')).includes('Khách A'), 'tên A chưa bị xoá trước khi thả')
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Không hiện cho chat này'), 'chưa hiện chat bị chặn')
+    await w.waitFor(async () => (await w.run(page, '__panelResults')).some(r => r.type === 'panel-view' && r.value?.show === 'blocked'), 'panel-view chưa trả blocked')
+    const messages = await w.run(page, '__panelMessages')
+    assert.ok(messages.some(m => m.type === 'panel-view'))
+    assert.ok(messages.filter(m => m.type?.startsWith('panel-')).every(m => m.type === 'panel-view'))
+    assert.ok(!w.crm.log.slice(crmStart).some(x => x.path.startsWith('panel/')))
+    release(); release = null
+    await sleep(500)
+    assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách A'))
+    assert.ok(!w.crm.log.slice(crmStart).some(x => x.path.startsWith('panel/')))
+  } finally { release?.(); await w.close() }
+})
