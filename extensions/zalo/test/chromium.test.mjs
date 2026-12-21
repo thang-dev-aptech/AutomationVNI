@@ -3441,6 +3441,36 @@ test('Chromium 1.8.0: hai lần gỡ thẻ bằng tay cùng chat đều trả 40
   } finally { await w.close() }
 })
 
+test('Chromium 1.8.0: bấm Xuất hội thoại khi seq đã cũ thì không mở tab và bảng tự làm mới', { timeout: 180000 }, async () => {
+  const { w, id, page } = await homePanel180()
+  try {
+    await w.run(w.sw, `globalThis.__opened180 = []; chrome.tabs.onCreated.addListener(tab => __opened180.push(tab.id)); tabSeq.set(${id}, (tabSeq.get(${id}) || 0) + 1); 1`)
+    await w.run(page, '__panelMessages.length = 0; __panelResults.length = 0; 1')
+    await w.run(page, `document.querySelector('[data-tile="inbox"]').click(); 1`)
+    await w.waitFor(async () => (await w.run(page, '__panelResults')).some(r => r.type === 'panel-open-crm'), 'chưa có phản hồi mở CRM')
+    const opened = (await w.run(page, '__panelResults')).find(r => r.type === 'panel-open-crm').value
+    assert.equal(opened?.error, 'stale', JSON.stringify(opened))
+    await w.waitFor(async () => (await w.run(page, '__panelMessages')).some(m => m.type === 'get-state' || m.type === 'panel-view'), 'bảng chưa tự làm mới sau phản hồi cũ')
+    await sleep(500)
+    assert.equal(await w.run(w.sw, '__opened180.length'), 0)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: ô Gỡ dừng an toàn xuất hiện sau vẫn tìm được', { timeout: 180000 }, async () => {
+  const { w, uid, page } = await homePanel180()
+  try {
+    assert.equal(await w.run(page, `!!document.querySelector('[data-tile="halt"]')`), false)
+    const link = await w.run(w.sw, 'load().then(linkOf)')
+    w.crm.channel(uid).haltReason = 'chua-ban-giao'; w.crm.channel(uid).haltSeq = 7
+    await w.setStore({ activeHalt: { link, reason: 'chua-ban-giao', haltSeq: 7 } })
+    await w.run(w.sw, 'announce(); 1')
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="halt"]')`), 'chưa thêm ô Gỡ dừng an toàn')
+    await w.run(page, `(s => { s.value = 'go dung an toan'; s.dispatchEvent(new Event('input')) })(document.querySelector('input.search')); 1`)
+    assert.equal(await w.run(page, `(t => !t.hidden && !t.closest('.sec').hidden)(document.querySelector('[data-tile="halt"]'))`), true)
+    assert.equal(await w.run(page, `document.querySelector('[data-tile="disconnect"]').hidden`), true)
+  } finally { await w.close() }
+})
+
 test('Chromium 1.8.0: dừng an toàn trên màn khoá có Gỡ dừng an toàn và Bỏ qua, dùng luôn', { timeout: 180000 }, async () => {
   const { w, id, uid } = await setupPanelFoundation()
   try {

@@ -72,7 +72,8 @@
     else if (id === 'old') { node('p', `${oldSub()} nhóm đã lấy tin cũ`, body); button(body, 'Tạm dừng', () => send({ type: 'history-pause' })); button(body, 'Tiếp tục', () => send({ type: 'history-resume' })) }
     else if (id === 'names') { node('p', namesSub() === 'xong' ? 'Đã có tên mọi nhóm' : `Nhóm chưa có tên: ${namesSub()}`, body); button(body, 'Thử lấy tên nhóm', () => send({ type: 'group-names-retry' })) }
   }
-  async function crm(page) { if (!lastView || lastView.show === 'blocked') return; await send({ type: 'panel-open-crm', tabId, seq: lastView.seq, ...(page ? { page } : {}) }) }
+  // Nền chặn mở khi seq cũ; bảng làm mới như các thao tác trong panel.js.
+  async function crm(page) { if (!lastView || lastView.show === 'blocked') return; const r = await send({ type: 'panel-open-crm', tabId, seq: lastView.seq, ...(page ? { page } : {}) }); if (r?.error === 'stale' || r?.error === 'not-found' || r?.show === 'reload') refresh() }
   const oldSub = () => `${state.history?.groupsDone || 0}/${state.history?.groupsTotal || 0}`
   const namesSub = () => { const n = state.setup?.steps?.names; return n ? (n.state === 'done' ? 'xong' : `còn ${n.left}`) : (state.groupNames?.status === 'done' ? 'xong' : '') }
   function updateHome() {
@@ -83,6 +84,7 @@
     if (!state.halt) existing?.remove()
     else if (existing) existing.querySelector('.sub').textContent = core.stopText(state.halt.reason)
     else { const grid = root.querySelector('[data-tile="disconnect"]')?.parentElement; if (grid) { const tile = button(grid, '', clearHalt, 'tile'); tile.dataset.tile = 'halt'; node('span', '🛡', tile, 'ic'); const content = node('span', null, tile); node('span', 'Gỡ dừng an toàn', content, 'lb'); node('span', core.stopText(state.halt.reason), content, 'sub') } }
+    root.querySelector('input.search')?.oninput?.() // ô vừa thêm/bớt cũng theo bộ lọc đang gõ
   }
   function home() {
     root.replaceChildren(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
@@ -94,12 +96,12 @@
       ['ĐỒNG BỘ', [['🔄','Chat','chat',`${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`], ['📜','Tin cũ','old',oldSub()], ['👥','Tên nhóm','names',namesSub()], ['🙈','Chat ẩn','hidden','Đang lọc']]],
       ['HỆ THỐNG', [['🔗','Kết nối CRM','connect',state.crmName || ''], ['📄','Chép báo cáo','report',''], ...(state.halt ? [['🛡','Gỡ dừng an toàn','halt',core.stopText(state.halt.reason)]] : []), ['⏻','Ngắt kết nối','disconnect','']]]
     ]
-    const tiles = []
     for (const [name, items] of groups) { const section = node('section', null, body, 'sec'); const heading = button(section, name + ' ▴', () => { grid.hidden = !grid.hidden }, 'sh'); const grid = node('div', null, section, 'grid'); for (const [icon,label,id,sub] of items) {
       const off = id === 'disabled' || (name === 'KHÁCH HÀNG' && blocked); const tile = button(grid, '', () => { if (off) return; if (id === 'report') return report(tile); if (id === 'disconnect') return disconnect(); if (id === 'halt') return clearHalt(); if (id === 'inbox' || id === 'customers') return crm(id); mode = `screen:${id}`; screen(id) }, `tile${off ? ' off' : ''}${id === 'old' && state.halt ? ' warning' : ''}`)
-      tile.dataset.tile = id; node('span', icon, tile, 'ic'); const content = node('span', null, tile); node('span', label, content, 'lb'); node('span', off && id !== 'disabled' ? 'Không hiện cho chat này' : sub, content, 'sub'); tiles.push({ tile, label, section })
+      tile.dataset.tile = id; node('span', icon, tile, 'ic'); const content = node('span', null, tile); node('span', label, content, 'lb'); node('span', off && id !== 'disabled' ? 'Không hiện cho chat này' : sub, content, 'sub')
     } }
-    search.oninput = () => { for (const t of tiles) t.tile.hidden = !core.matchFeature(t.label, search.value); for (const section of body.querySelectorAll('.sec')) section.hidden = !tiles.some(t => t.section === section && !t.tile.hidden) }
+    // Đọc ô từ DOM mỗi lần lọc: ô Gỡ dừng an toàn có thể được updateHome() thêm sau lần vẽ này.
+    search.oninput = () => { for (const tile of body.querySelectorAll('.tile')) tile.hidden = !core.matchFeature(tile.querySelector('.lb')?.textContent || '', search.value); for (const section of body.querySelectorAll('.sec')) section.hidden = ![...section.querySelectorAll('.tile')].some(t => !t.hidden) }
     const bar = node('div', null, root, 'bar'); button(bar, '↗ Mở CRM', () => crm()); button(bar, '⟳ Làm mới', refresh)
   }
   chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateToken; applyState(message.state) } else if (message?.type === 'panel-changed' && message.tabId === tabId) refresh() })
