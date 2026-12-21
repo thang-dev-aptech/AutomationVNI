@@ -139,7 +139,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - `lastAt` không phải số hữu hạn thì coi là 0;
     - xếp `lastAt` giảm dần, trùng thì theo mã tăng dần; lấy tối đa `max`.
   - `pickHistoryGroup({ ..., only })`: `only` là `Set<string>` các mã chuẩn, hoặc `null`/`undefined` (giữ hành vi cũ). Khi có `only`, nhóm ngoài tập bị bỏ **trước** mọi bước: không vào `byId`, `duplicates`, `needed`, `finished`, `next`.
-  - `setupSteps({ connected, knowsHidden, synced, groups, historyPicked, namesLeft, halt, historyStatus, historyReason, namesStatus, namesReason }) -> { sync, history, names, done, stopped }`:
+  - `setupSteps({ connected, knowsHidden, synced, restoreFailed, groups, historyPicked, namesLeft, halt, historyStatus, historyReason, namesStatus, namesReason }) -> { sync, history, names, done, stopped }`:
     - `sync`: `'done'` khi `connected && knowsHidden && synced`, không thì `'running'`;
     - `history`: `{ state, done, total }`, trong đó `done` = `historyPicked.finished`, `total` = `needed + finished`:
       - `state = 'waiting'` khi `groups == null`;
@@ -149,9 +149,10 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - `done`: cả 3 bước là `'done'`;
     - `stopped`: lấy lý do đầu tiên có giá trị trong thứ tự sau:
       1. `halt?.reason`;
-      2. `historyReason` nếu `historyStatus === 'paused'`;
-      3. `namesReason` nếu `namesStatus === 'paused'`;
-      4. không có thì `''`.
+      2. `'crm-chua-tra-ds'` nếu `restoreFailed`;
+      3. `historyReason` nếu `historyStatus === 'paused'`;
+      4. `namesReason` nếu `namesStatus === 'paused'`;
+      5. không có thì `''`.
   - `setupEtaMs({ historyLeft, namesLeft, pace = PACE }) -> number`:
     - số lời gọi = `historyLeft * HISTORY_MAX_CALLS + Math.ceil(namesLeft / NAME_BATCH)`;
     - kết quả = số lời gọi × `(pace.MIN_GAP_MS + pace.JITTER_MS / 2)`.
@@ -165,7 +166,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     3. Chụp nhóm khi `groups === null` và `history.status` là `running`, `paused` hoặc `done`. Gán `groups = pickSetupGroups(sendableGroupChats(state), hidden)`, có thể là mảng rỗng. Đây là đường cho máy lên từ 1.7.0. Máy mới được chụp ở `autoStart` (xem Step 4). **Không** chụp chỉ vì đã qua `eligibleAt`: lúc đó có thể vẫn đang chờ bàn giao, nên danh sách có thể còn rỗng.
     4. `syncedAt === 0` và đủ cả 5 điều kiện sau thì đặt `syncedAt = now`:
        - có `deviceToken`;
-       - `pairSettled === true`, tức việc khôi phục danh sách từ CRM đã quyết định xong (`:1137`, `:2206`);
+       - `restoreGen === pairGen && !pairRestore`, tức lần ghép **này** đã đối chiếu xong danh sách chat với CRM (xem `restoreFromCrm` dưới). **Không** dùng `pairSettled`: cờ đó chỉ mở cửa phát lại tin, nó thành `true` cả khi `GET chats` lỗi (`:1137`) hay khi worker mới dọn cờ sót (`:2206`);
        - đã biết danh sách ẩn;
        - `!selectionPending`;
        - hàng đợi đếm được 0.
@@ -174,6 +175,19 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     5. Tính `historyPicked = C.pickHistoryGroup({ ..., only })` và `namesLeft = nameCandidates(state, hidden, Infinity).length`. Dùng `groupAskedAt` thật, không xoá như báo cáo.
     6. `setupSteps(...).done` và `status === 'running'`: đặt `status = 'done'`.
     7. Trả `{ uid, status, steps, etaMs }`.
+  - **Bằng chứng đã đối chiếu danh sách chat với CRM.** Hai trường mới trong `chrome.storage.local`: `restoreGen: number` (bằng `pairGen` của lần ghép đã đối chiếu xong) và `restoreFailedAt: number` (0 khi chưa lỗi). `pair()` ghi `restoreGen: 0, restoreFailedAt: 0` cùng lần lưu ở `:1109`; `disconnect` xoá cả hai.
+    - `restoreFromCrm(gen) -> Promise<'ok'|'deferred'|'failed'|'stale'>`: tách nguyên khối `GET chats` ở `pair()` (`:1121-1134`) ra hàm này; `pair()` gọi nó, giữ nguyên `finally` đặt `pairSettled`. Kết quả:
+      - `GET` lỗi mạng, `acceptResponse` từ chối, hoặc `data` không phải mảng: ghi `restoreFailedAt = now`, trả `'failed'`.
+      - `data` là mảng rỗng: trong `locked`, nếu vẫn `pairGen === gen` và có `deviceToken` thì ghi `restoreGen = gen, restoreFailedAt = 0`, trả `'ok'`.
+      - Mảng có chat, bị bỏ vì danh sách ở máy đã đổi (`selectionPending` hay `selectionRevision` khác, `:1129`): lựa chọn ở máy thắng và sẽ được PUT; ghi `restoreGen = gen` như trên, trả `'ok'`.
+      - Mảng có chat, áp xong bằng `applyChatsRestore`: ghi `restoreGen = gen` **trong cùng lần `locked`**, trả `'ok'`.
+      - Mảng có chat mà chưa biết danh sách ẩn: chỉ lưu `pairRestore` như cũ, trả `'deferred'`. `applyPairRestore` (`:1157`) ghi `restoreGen = state.pairGen` trong cùng lần lưu `pairRestore: null`, dù áp hay bỏ (bỏ là vì danh sách ở máy đã thắng).
+      - `pairGen !== gen` hoặc mất `deviceToken`: không ghi gì, trả `'stale'`.
+    - `ensureRestore()`: chạy ở alarm `active` (qua `activeStep`) và một lần khi phần nền khởi động, **sau** đoạn dọn `pairSettled` ở `:2206`. Gọi `restoreFromCrm(pairGen)` khi đủ cả 5 điều kiện: có `deviceToken`; `restoreGen !== pairGen`; không có `pairRestore`; `pairSettled !== false` (tức `pair()` không còn đang chạy trong worker này); `now - restoreFailedAt >= 60000`. Một biến trong bộ nhớ `restoreBusy` chặn hai lần chạy chồng nhau. Cách này phủ 3 trường hợp:
+      - `GET` lần đầu lỗi: thử lại mỗi phút;
+      - worker chết giữa lúc `pair()` đang hỏi CRM: worker mới dọn `pairSettled` rồi hỏi lại;
+      - máy lên từ 1.7.0 (không có `restoreGen`): hỏi lại một lần. Khi `!selectionPending`, danh sách ở CRM đã bằng danh sách ở máy (lần PUT cuối thay trọn danh sách), nên áp lại không đổi gì và không sinh PUT.
+    - `setupSteps` nhận thêm `restoreFailed` (`restoreFailedAt > 0 && restoreGen !== pairGen`). Khi đúng, `stopped = 'crm-chua-tra-ds'`, xếp ngay sau `halt?.reason`. Nhờ vậy màn khoá có `Bỏ qua, dùng luôn` thay vì khoá mãi.
   - `onlyFor(state) -> Set<string>|null`: trả `new Set(setup[pairedUid].groups)` khi `groups` là mảng, còn lại `null`. `pickGroup`, `historyPublic`, `historyReport` và `refreshSetup` đều dùng hàm này.
   - `publicState().setup` là kết quả `refreshSetup`. `publicState().history` tính trong phạm vi `onlyFor`: `groupsTotal`, `groupsDone`, và `messages` chỉ cộng `counts` của nhóm trong tập.
   - `technicalReport`:
@@ -216,6 +230,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     // groups [] và needed 0 → history 'done'
     // connected+knowsHidden+synced, needed 0, namesLeft 0 → done true, stopped ''
     // halt {reason:'chua-ban-giao'} → stopped 'chua-ban-giao'; historyStatus 'paused' reason 'nhieu-tab' → 'nhieu-tab'
+    // restoreFailed true, không halt, history paused 'nhieu-tab' → 'crm-chua-tra-ds'; có halt → vẫn là lý do của halt
   })
   test('1.8.0: setupEtaMs', () => {
     assert.equal(core.setupEtaMs({ historyLeft: 2, namesLeft: 21 }), (2 * 2 + 2) * 17500)
@@ -238,6 +253,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - Ở chỗ chọn lượt (`:1595-1606`), trước `pickGroup`: nếu `groups === null` mà `history.status` khác `'idle'`, gọi phần chụp của `refreshSetup` (bước 3) ngay trong khoá này rồi chọn tiếp. Không trả `null` mãi.
   - Điều kiện `finished > 0` ở `:1602` thay bằng: `picked.needed === 0 && !state.selectionPending && (picked.finished > 0 || onlyFor(state) !== null)`.
   - `activeRun` đang chạy không bị đụng tới. Lượt đó kết thúc và báo cáo như cũ; lần chọn kế tiếp mới áp `only`.
+  - Tách `restoreFromCrm` khỏi `pair()`, ghi `restoreGen` ở `applyPairRestore`, gọi `ensureRestore` ở `activeStep` và lúc khởi động như phần Interfaces.
   - Gọi `refreshSetup` ở ba chỗ: trong `publicState`, sau mỗi lần hàng đợi rút xong (chỗ `announce()` sau khi gửi), và khi phần nền khởi động.
 
 - [ ] **Step 5: Test Chromium FAIL rồi PASS**
@@ -262,6 +278,14 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - (b) CRM trả danh sách cũ, không có chat ẩn, không có tin mới;
     - cả hai trường hợp: `syncedAt > 0` mà không có PUT nào, và `serverChats` bằng danh sách đã lọc;
     - (c) danh sách khôi phục có một chat ẩn: có đúng một PUT, PUT đó không chứa chat ẩn, rồi `syncedAt > 0`.
+    - cả (a), (b), (c): `restoreGen === pairGen`.
+  - `Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang, chờ, hay từ 1.7.0`, mỗi trường hợp là một test con:
+    - **lỗi:** `GET chats` trả 500. Sau khi `pair()` xong: `pairSettled === true` nhưng `syncedAt === 0`, `restoreFailedAt > 0`, `steps.stopped === 'crm-chua-tra-ds'`. Dời đồng hồ thêm 60 giây, CRM giả trả danh sách rỗng, chạy alarm `active`: có đúng một `GET chats` mới, rồi `restoreGen === pairGen` và `syncedAt > 0`.
+    - **lỗi rồi dời chưa đủ 60 giây:** alarm `active` chạy mà không có `GET chats` mới.
+    - **dở dang:** dựng trạng thái như worker chết giữa `pair()` (`pairSettled: false`, `restoreGen: 0`, không có `pairRestore`), khởi động lại service worker: `pairSettled` thành `true`, có đúng một `GET chats`, rồi `restoreGen === pairGen`.
+    - **chờ danh sách ẩn:** CRM trả 2 chat khi tab chưa gửi danh sách ẩn. Lúc đó `pairRestore` có, `restoreGen !== pairGen`, `syncedAt === 0`. Tab gửi danh sách ẩn rỗng: `pairRestore === null`, `restoreGen === pairGen`, `syncedAt > 0`, không có PUT.
+    - **từ 1.7.0:** dựng trạng thái 1.7.0 đã ghép (không có `restoreGen`, `pairSettled` là `true` hoặc không có, `selectionPending: false`, `serverChats` bằng `selectedChats`), CRM giả trả đúng danh sách đó. Khởi động lại service worker: có đúng một `GET chats`, không có PUT, `selectedChats` không đổi, `restoreGen === pairGen`, `syncedAt > 0`.
+    - **ghép lại trong lúc đang hỏi:** CRM giả giữ treo `GET chats` của lần ghép 1; ngắt rồi ghép lại (lần ghép 2); thả phản hồi của lần 1. `restoreGen` không bằng `pairGen` của lần 1, và không có thay đổi `selectedChats` nào từ phản hồi đó.
   - `Chromium 1.8.0 nền: đẩy chat khi hàng đợi còn tin, khởi động lại, rút hết thì synced`:
     - đẩy danh sách chat thành công khi `queue` còn 3 tin;
     - khởi động lại service worker;
@@ -291,6 +315,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
 **Files:**
 - Modify: `extensions/zalo/manifest.json`: bỏ `action.default_popup`, `version` lên `"1.8.0"`.
 - Modify: `extensions/zalo/background.js:2110-2125`: thêm `chrome.action.onClicked`, mở rộng `tabs.onUpdated`.
+- Modify: `extensions/zalo/background.js:683-696`: `docMem`, `navSeq`, `isCurrentDoc`, `noteDoc`, thêm `invalidateDoc`.
 - Test: `test/core.test.mjs:17`, test `Chromium 1.7.0: manifest và cấu hình bảng bên mặc định` (`chromium.test.mjs:2452`), và test mới.
 
 **Interfaces:**
@@ -315,6 +340,15 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - thứ tự: việc xoá chat được xếp hàng trước mọi lần đọc storage bất đồng bộ trong listener. Kiểm bằng cách ghi lại thứ tự gọi;
     - một sự kiện `open-chat` mang **đúng `docId` cũ** gửi tới sau khi điều hướng: chờ handler của nó chạy xong (theo chuỗi `panelEvent`), rồi kiểm `openChats[id]` vẫn trống và `panel-view` không trả `customer`;
     - sau đó một tài liệu Zalo mới (`docOrigin` lớn hơn) vẫn mở được chat khách như thường.
+  - Test mới `Chromium 1.8.0: điều hướng khi locked đang bận vẫn chặn open-chat của tài liệu cũ`:
+    - mở chat khách trên tab Zalo;
+    - đưa vào `locked` một tác vụ treo (promise chỉ thả khi test gọi), qua cách test gọi hàm nền;
+    - phát sự kiện `loading` cho tab, rồi gửi `open-chat` mang **đúng `docId` cũ** và chat khách;
+    - chờ chuỗi `panelEvent` của tab xả hết, **trong lúc `locked` vẫn treo**: `openChats[id]` không có, và `panel-view` của tab không trả `customer`;
+    - thả `locked`: sau khi khoá xả hết, `tabDocs[id].docId === ''`, và `openChats[id]` vẫn không có.
+  - Test mới `Chromium 1.8.0: tài liệu mới được nhận trong lúc chờ khoá thì không bị xoá`:
+    - giữ `locked` treo, phát `loading`, rồi gửi sự kiện của tài liệu mới (`docOrigin` lớn hơn) để `noteDoc` vào hàng chờ khoá;
+    - thả `locked`: `tabDocs[id].docId` là `docId` mới, và `open-chat` của tài liệu mới vẫn mở được chat khách.
   - Test mới `Chromium 1.8.0: đăng ký listener bấm icon`: `chrome.action.onClicked.hasListeners() === true`.
 
 - [ ] **Step 2: Chạy, phải FAIL**
@@ -325,13 +359,18 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - `chrome.tabs.query({ url: ZALO_URLS })`;
     - có tab thì `chrome.tabs.update(found.id, { active: true })` và `chrome.windows.update(found.windowId, { focused: true })`;
     - không có thì `chrome.tabs.create({ url: 'https://chat.zalo.me/' })`.
-  - `tabs.onUpdated`, khi `change.status === 'loading'`:
-    - gọi ngay `panelEvent(id, () => setOpenChat(id, null))`, trước mọi `await`. `setOpenChat` với chat không có sẵn coi như không làm gì.
-    - Ngay sau đó, vẫn trước mọi `await`, gọi `locked(() => invalidateDoc(id))`. `invalidateDoc(tabId)` là hàm mới, đặt cạnh `noteDoc` (`:684`):
-      - giữ `tabDocs[tabId].docOrigin`, đặt `docId = ''`;
+  - **Bản sao tài liệu hiện hành trong bộ nhớ.** Thêm `docMem = new Map()` (tabId → docId) cạnh `loadTabDocs` (`:683`):
+    - `noteDoc` (`:686`) gán `docMem.set(tabId, doc.docId)` ngay khi `changed`, trước `await` đầu tiên sau đó;
+    - `isCurrentDoc(tabId, data)`: nếu `docMem.has(tabId)` thì trả `docMem.get(tabId) !== '' && docMem.get(tabId) === data.docId`, **không** đọc storage; nếu không có thì đọc storage như cũ. Worker mới có `docMem` rỗng nên dùng storage, mà storage đã được ghi bởi bước dưới trước khi worker cũ chết.
+  - `tabs.onUpdated`, khi `change.status === 'loading'`, theo đúng thứ tự, trước mọi `await`:
+    1. `docMem.set(id, '')` và `navSeq.set(id, (navSeq.get(id) || 0) + 1)` (`navSeq` là `Map` mới trong bộ nhớ). Từ câu lệnh này, mọi handler `open-chat` đang chờ trong chuỗi `panelEvent` mà chạy sau đó đều bị `isCurrentDoc` từ chối, dù `locked` có đang bận.
+    2. `panelEvent(id, () => setOpenChat(id, null))`. `setOpenChat` với chat không có sẵn coi như không làm gì. Handler `open-chat` nào đã vào chuỗi trước bước 1 thì chạy trước lệnh xoá này, nên kết quả của nó cũng bị xoá.
+    3. `locked(() => invalidateDoc(id, navSeq.get(id)))`. `invalidateDoc(tabId, seq)` là hàm mới, đặt cạnh `noteDoc`, chỉ để ghi xuống storage:
+      - nếu `navSeq.get(tabId) !== seq` (đã có lần điều hướng mới hơn) hoặc `docMem.get(tabId) !== ''` (một tài liệu mới đã được `noteDoc` nhận trong lúc chờ khoá) thì không làm gì, để không đè tài liệu mới;
+      - không thì giữ `tabDocs[tabId].docOrigin`, đặt `docId = ''`;
       - đặt `hiddenTabs[tabId] = ''` và xoá `hiddenDocs[tabId]`, giống `noteDoc`.
 
-      Từ đó `isCurrentDoc` từ chối mọi sự kiện mang `docId` cũ. Tài liệu mới có `docOrigin` lớn hơn vẫn được `nextTabDoc` (`core.js:1174`) nhận. Hạn chế đã biết: khi Zalo quay lại từ bfcache với đúng tài liệu cũ, bảng bị chặn tới khi tải lại trang. Đây là hướng an toàn.
+      Từ đó `isCurrentDoc` từ chối mọi sự kiện mang `docId` cũ, cả trong worker này (nhờ `docMem`) lẫn worker sau (nhờ storage). Tài liệu mới có `docOrigin` lớn hơn vẫn được `nextTabDoc` (`core.js:1174`) nhận. Hạn chế đã biết: khi Zalo quay lại từ bfcache với đúng tài liệu cũ, bảng bị chặn tới khi tải lại trang. Đây là hướng an toàn.
     - Nếu không có `change.url`, vì Chrome không cho biết URL của trang ngoài quyền host, thì xác định lại bằng `chrome.tabs.get(id)`. `tab.url` không có hoặc không phải Zalo thì `setOptions({ tabId: id, enabled: false })`.
     - Chỉ bật bảng cho tab được xác định rõ là Zalo.
 
@@ -362,7 +401,9 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - `panel-open-crm` nhận thêm `page: 'inbox' | 'customers'`. Có `page` thì mở `${crmOrigin}/inbox` hoặc `${crmOrigin}/customers` và bỏ qua `customerId`. Giá trị khác thì trả `stale`.
   - **Một bộ điều khiển duy nhất ở `panel-home.js` sở hữu `#panel` và mọi lần làm mới.**
     - Bỏ khỏi `panel.js` ba listener: `chrome.runtime.onMessage` (`panel-changed`), `chrome.tabs.onActivated` và `visibilitychange` (`panel.js:70-73`), cùng lệnh tự chạy `load()` ở cuối tệp.
-    - Bộ điều khiển nghe thêm `state-changed` (`background.js:457`, gửi kèm `state`). Mỗi lần nhận, nó chọn lại trạng thái `connect`, `lock` hoặc `home` từ `state` đi kèm. Kết quả của lần `get-state` nào bắt đầu trước thông báo đó thì bỏ (đếm bằng `stateToken`).
+    - Bộ điều khiển nghe thêm `state-changed` (`background.js:457`, gửi kèm `state`). Kết quả của lần `get-state` nào bắt đầu trước thông báo đó thì bỏ (đếm bằng `stateToken`). Mỗi lần nhận, nó tính trạng thái đích từ `state` đi kèm: `connect` (chưa ghép), `lock` (`setup.status === 'running'`) hoặc "mở" (`done`/`skipped`).
+      - Đích là "mở", bảng đang ở `home` hoặc `screen:*`, và `pairedUid` không đổi so với lần trước: **giữ nguyên màn đang mở**. Không tăng `viewToken`, không xoá DOM; chỉ cập nhật dòng phụ của ô và trạng thái đầu bảng. Bản nháp ghi chú đang gõ còn nguyên.
+      - Các trường hợp còn lại (đổi sang `connect` hay `lock`, đổi `pairedUid`, hay đang ở `connect`/`lock` mà nay mở): chuyển trạng thái, tăng `viewToken`, xoá DOM màn riêng ngay. Đích "mở" từ `connect`/`lock` thì vào `home`.
     - Bộ điều khiển đăng ký lại ba listener đó, giữ `current.tabId` và `?tab=N` như cũ.
     - Bộ điều khiển có 4 trạng thái:
       - `connect`: chưa ghép, hiện iframe `popup.html?view=panel`;
@@ -383,7 +424,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - Ranh giới gửi lệnh giữ nguyên:
     - iframe `popup.html?view=panel` chỉ gửi lệnh trang riêng (`get-state`, `connect-*`, `disconnect`, `technical-report`, `halt-clear`, `setup-skip`);
     - `panel-*` chỉ nhận từ `panel.html` (`background.js:2170-2175`).
-  - `stopText` chuyển sang `core.js`, kèm bảng chữ hiển thị đặt tên mới là `NAME_REASON_TEXT`. Giữ nguyên `NAME_REASONS` của core, vì đó là tập kiểm hợp lệ (`core.js:776`).
+  - `stopText` chuyển sang `core.js`, kèm bảng chữ hiển thị đặt tên mới là `NAME_REASON_TEXT`. Giữ nguyên `NAME_REASONS` của core, vì đó là tập kiểm hợp lệ (`core.js:776`). `stopText('crm-chua-tra-ds')` trả đúng chữ `Chưa lấy được danh sách chat từ CRM. Tiện ích tự thử lại mỗi phút.`
 
 - [ ] **Step 1: Test core FAIL**
 
@@ -430,6 +471,10 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - có iframe `popup.html?view=panel`, và trong iframe thấy nút `Kết nối`;
     - bấm `Kết nối` trong iframe thì chạy hết luồng ghép với CRM giả, như test ghép hiện có;
     - sau khi ghép, bảng tự chuyển sang `lock`, chỉ nhờ `state-changed`: không đổi tab, không `visibilitychange`, không bấm chat.
+  - `Chromium 1.8.0: thông báo trạng thái không đẩy người dùng khỏi màn Ghi chú`:
+    - `setup` là `done`, vào màn `Ghi chú`, gõ một bản nháp;
+    - phần nền `announce()` vì một việc không liên quan (ví dụ hàng đợi rút xong), UID không đổi: vẫn ở màn `Ghi chú`, ô nhập còn đúng bản nháp;
+    - sau đó ngắt kết nối: ngay khi nhận `state-changed`, bảng sang `connect`, màn `Ghi chú` và bản nháp biến khỏi DOM.
   - `Chromium 1.8.0: khoá tự mở khi setup xong`: phần nền đổi `setup.status` từ `running` sang `done` rồi `announce()`. Bảng chuyển sang màn ô mà không cần đổi tab, `visibilitychange` hay bấm chat.
 
 - [ ] **Step 3: Viết giao diện**
