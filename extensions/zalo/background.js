@@ -710,15 +710,37 @@ const hiddenReady = async (tabId, uid) => ((await chrome.storage.session.get('hi
 const panelHiddenReady = async (tabId, uid, state) => await hiddenReady(tabId, uid) && uid === state.pairedUid && await hiddenKnown(state)
 // Tài liệu hiện hành của từng tab (storage.session): chỉ tiến theo docOrigin, tài liệu cũ tới muộn không đưa lại.
 const loadTabDocs = async () => (await chrome.storage.session.get('tabDocs')).tabDocs || {}
-const isCurrentDoc = async (tabId, data) => typeof data?.docId === 'string' && (await loadTabDocs())[tabId]?.docId === data.docId
+const docMem = new Map(), navSeq = new Map(), goneDocs = new Map(), seenDocs = new Map()
+const rememberDoc = (map, id, docId) => {
+  const docs = map.get(id) || new Set()
+  docs.delete(docId); docs.add(docId)
+  if (docs.size > 20) docs.delete(docs.values().next().value)
+  map.set(id, docs)
+}
+const isCurrentDoc = async (tabId, data) => {
+  if (typeof data?.docId !== 'string' || goneDocs.get(tabId)?.has(data.docId)) return false
+  if (docMem.has(tabId)) return docMem.get(tabId) !== '' && docMem.get(tabId) === data.docId
+  return (await loadTabDocs())[tabId]?.docId === data.docId
+}
 /** Gọi trong `locked`. Tài liệu mới của tab thì trạng thái "đã biết danh sách ẩn" của tab bị xoá cho tới khi tài liệu mới gửi hidden. */
-const noteDoc = async (tabId, data) => {
+const noteDoc = async (tabId, data, recvNav) => {
   const docs = await loadTabDocs()
   const { doc, changed } = C.nextTabDoc(docs[tabId], { docId: data?.docId, docOrigin: data?.docOrigin })
+  if ((navSeq.get(tabId) || 0) !== recvNav || goneDocs.get(tabId)?.has(data?.docId)) return
   if (!changed) return
+  docMem.set(tabId, doc.docId)
   await panelEvent(tabId, () => setOpenChat(tabId, null))
   docs[tabId] = doc
   const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
+  hiddenTabs[tabId] = ''
+  delete hiddenDocs[tabId]
+  await chrome.storage.session.set({ tabDocs: docs, hiddenTabs, hiddenDocs })
+}
+const invalidateDoc = async (tabId, seq) => {
+  const docs = await loadTabDocs()
+  const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
+  if (navSeq.get(tabId) !== seq || docMem.get(tabId) !== '') return
+  docs[tabId] = { docOrigin: docs[tabId]?.docOrigin ?? 0, docId: '' }
   hiddenTabs[tabId] = ''
   delete hiddenDocs[tabId]
   await chrome.storage.session.set({ tabDocs: docs, hiddenTabs, hiddenDocs })
@@ -837,12 +859,12 @@ const onConversations = async (uid, data, tabId) => {
   if (apply) { await pushSelection(); drain() }
 }
 /** `replay`: sự kiện giữ lại được phát lại; tab có thể đã đóng nên không ghi lại tab. `gate` vẫn xét lại từng sự kiện. */
-const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabVersions.get(tabId) || 0, hiddenEventRevision = 0) => {
+const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabVersions.get(tabId) || 0, hiddenEventRevision = 0, recvNav = navSeq.get(tabId) || 0) => {
   if (!data || typeof data !== 'object') return
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   if (tabId !== undefined && !replay) {
     // Mỗi sự kiện mang docId và docOrigin của tài liệu gửi nó. Tài liệu cũ tới muộn thì bỏ; tài liệu mới hơn thì thay và tab về trạng thái chưa biết danh sách ẩn.
-    await locked(() => noteDoc(tabId, data))
+    await locked(() => noteDoc(tabId, data, recvNav))
     if (!await isCurrentDoc(tabId, data)) return
   }
   if (tabId !== undefined && !replay && data.kind !== 'open-chat' && (uid || data.kind === 'page-start')) {
@@ -2178,6 +2200,20 @@ readFlow().then(flow => {
 dropUnknownOrigin().catch(() => {})
 // Địa chỉ có thuộc tab Zalo không: so tiền tố với các mẫu ZALO_URLS (bản thật: https://chat.zalo.me/).
 const isZaloUrl = url => typeof url === 'string' && ZALO_URLS.some(pattern => url.startsWith(pattern.replace(/\*$/, '')))
+let openingZalo = null
+const onActionClick = tab => {
+  if (isZaloUrl(tab.url)) return chrome.sidePanel.open({ tabId: tab.id }).catch(() => {})
+  openingZalo ??= (async () => {
+    const [found] = await chrome.tabs.query({ url: ZALO_URLS })
+    if (found) {
+      await chrome.tabs.update(found.id, { active: true })
+      await chrome.windows.update(found.windowId, { focused: true })
+    } else await chrome.tabs.create({ url: 'https://chat.zalo.me/' })
+  })().finally(() => { openingZalo = null })
+  return openingZalo
+}
+globalThis.onActionClick = onActionClick
+chrome.action.onClicked.addListener(onActionClick)
 const configurePanel = async () => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
   await chrome.sidePanel.setOptions({ enabled: false })
@@ -2188,6 +2224,18 @@ configurePanel().catch(() => {})
 chrome.runtime.onInstalled.addListener(() => { configurePanel().catch(() => {}) })
 chrome.runtime.onStartup.addListener(() => { configurePanel().catch(() => {}) })
 chrome.tabs.onUpdated.addListener((id, change) => {
+  if (change.status === 'loading') {
+    for (const docId of seenDocs.get(id) || []) rememberDoc(goneDocs, id, docId)
+    const current = docMem.get(id)
+    if (current) rememberDoc(goneDocs, id, current)
+    seenDocs.delete(id)
+    docMem.set(id, '')
+    const seq = (navSeq.get(id) || 0) + 1
+    navSeq.set(id, seq)
+    panelEvent(id, () => setOpenChat(id, null)).catch(() => {})
+    locked(() => invalidateDoc(id, seq)).catch(() => {})
+    if (!change.url) chrome.tabs.get(id).then(tab => chrome.sidePanel.setOptions(isZaloUrl(tab.url) ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false })).catch(() => {})
+  }
   if (change.url) {
     chrome.sidePanel.setOptions(isZaloUrl(change.url) ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false }).catch(() => {})
   }
@@ -2237,6 +2285,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const id = sender.tab.id
     const uid = typeof message.uid === 'string' ? message.uid.slice(0, 200) : ''
     const data = message.data
+    const recvNav = navSeq.get(id) || 0
+    if (typeof data?.docId === 'string' && data.docId) rememberDoc(seenDocs, id, data.docId)
     if (data?.kind === 'open-chat') receivePanelOpen(id, uid, data).catch(() => {})
     if (data?.kind === 'account' && uid) {
       const previous = panelUids.get(id) || tabs.get(id) || ''
@@ -2249,7 +2299,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids, id)
     if (data?.kind !== 'open-chat') touchTabVersion(sender.tab.id)
     const version = tabVersions.get(sender.tab.id)
-    work = onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0).then(() => {
+    work = onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0, recvNav).then(() => {
       if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
       if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
       return { ok: true }

@@ -2456,7 +2456,9 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.7.0')
+    assert.equal(manifest.version, '1.8.0')
+    assert.equal(manifest.action.default_popup, undefined)
+    assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
     assert.equal(manifest.side_panel, undefined)
     const original = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'))
@@ -3032,4 +3034,67 @@ test('Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang
     } finally { release?.(); await w.close() }
   })
 
+})
+
+test('Chromium 1.8.0: bấm icon trên tab Zalo mở bảng ngay', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    const result = await w.run(w.sw, `(() => { const original = chrome.sidePanel.open; let call; chrome.sidePanel.open = x => { call = x; return Promise.resolve() }; try { onActionClick({id:42,url:ZALO_URLS[0].replace('*',''),windowId:1}); return call } finally { chrome.sidePanel.open = original } })()`)
+    assert.deepEqual(result, { tabId: 42 })
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: bấm icon trên tab khác chuyển sang tab Zalo, không có thì mở một tab', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    const result = await w.run(w.sw, `(async () => {
+      const tabs = await chrome.tabs.query({url:ZALO_URLS}); const before = (await chrome.tabs.query({})).length
+      await onActionClick({url:'https://example.com/'})
+      const active = (await chrome.tabs.get(tabs[0].id)).active, after = (await chrome.tabs.query({})).length
+      const query = chrome.tabs.query, create = chrome.tabs.create
+      let created = []; chrome.tabs.query = async () => []; chrome.tabs.create = async x => { created.push(x); await new Promise(r => setTimeout(r, 20)); return {} }
+      try { await Promise.all([onActionClick({url:'https://example.com/'}), onActionClick({url:'https://example.com/'})]) } finally { chrome.tabs.query = query; chrome.tabs.create = create }
+      return {active,before,after,created}
+    })()`)
+    assert.equal(result.active, true); assert.equal(result.before, result.after)
+    assert.deepEqual(result.created, [{ url: 'https://chat.zalo.me/' }])
+  } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: đăng ký listener bấm icon', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try { await w.launch(); assert.equal(await w.run(w.sw, 'chrome.action.onClicked.hasListeners()'), true) } finally { await w.close() }
+})
+
+test('Chromium 1.8.0: tab Zalo tải trang khác xoá chat đang mở', { timeout: 180000 }, async () => {
+  const { w, id, uid, docId, open, view, stored } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await open({ threadId: 'panel-a', isGroup: false })
+    assert.equal((await view()).data.customer.displayName, 'Khách A')
+    await w.run(w.sw, `(() => {
+      const get = chrome.storage.session.get; globalThis.__navReads = []
+      globalThis.__restoreNavGet = () => { chrome.storage.session.get = get }
+      chrome.storage.session.get = (...args) => { if (docMem.get(${id}) === '') __navReads.push({ received: recvSeq.get(${id}) || 0, before: globalThis.__navBefore }); return get.apply(chrome.storage.session, args) }
+      globalThis.__navBefore = recvSeq.get(${id}) || 0
+    })()`)
+    await w.run(w.sw, `chrome.tabs.update(${id}, {url:'http://example.com/'})`)
+    await w.waitFor(async () => await stored() === null, 'chat chưa bị xoá')
+    const reads = await w.run(w.sw, `(() => { __restoreNavGet(); return __navReads })()`)
+    assert.ok(reads.length > 0)
+    assert.ok(reads.every(x => x.received > x.before), 'panelEvent phải xếp hàng trước khi đọc storage')
+    await w.waitFor(async () => (await w.run(w.sw, `chrome.sidePanel.getOptions({tabId:${id}})`)).enabled === false, 'bảng chưa tắt')
+    await open({ threadId: 'panel-a', isGroup: false })
+    await w.run(w.sw, `runInTab(${id}, () => 1)`)
+    assert.equal(await stored(), null)
+    assert.notEqual((await view()).show, 'customer')
+    await w.run(w.sw, `chrome.tabs.update(${id}, {url:ZALO_URLS[0].replace('*','')})`)
+    await w.waitFor(async () => await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs?.[${id}]?.docId && x.tabDocs[${id}].docId !== ${JSON.stringify(docId)} && hiddenReady(${id}, ${JSON.stringify(uid)}))`), 'tài liệu mới chưa sẵn sàng')
+    const newDoc = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs[${id}].docId)`)
+    await w.run(w.sw, `receivePanelOpen(${id}, ${JSON.stringify(uid)}, {docId:${JSON.stringify(newDoc)}, ownerUid:${JSON.stringify(uid)}, chat:{threadId:'panel-a',isGroup:false}})`)
+    assert.equal((await view()).data.customer.displayName, 'Khách A')
+  } finally { await w.close() }
 })
