@@ -438,12 +438,14 @@ test('Chromium giả: hook nạp sau cầu nối, phần nền ngủ dậy vẫn
     const popupSession = await target(`chrome-extension://${extId}/popup.html`)
     await delay(800)
     const tabCount = async () => JSON.parse(await run(popupSession, "chrome.runtime.sendMessage({type:'technical-report'}).then(JSON.stringify)")).soTabZalo
-    assert.ok(await tabCount() >= 1, 'trước khi phần nền ngủ phải thấy tab Zalo')
+    // Chờ theo điều kiện thay vì nghỉ cố định: máy bận thì trang/popup nạp chậm hơn 1-2 giây.
+    const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { try { if (await fn()) return true } catch {} if (Date.now() > end) return false; await delay(300) } }
+    assert.ok(await until(async () => await tabCount() >= 1), 'trước khi phần nền ngủ phải thấy tab Zalo')
     const worker = (await call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
     assert.ok(worker, 'không thấy service worker của tiện ích')
     await call('Target.closeTarget', { targetId: worker.targetId })
     await delay(3000)
-    assert.ok(await tabCount() >= 1, 'phần nền ngủ dậy phải vẫn thấy tab Zalo')
+    assert.ok(await until(async () => await tabCount() >= 1), 'phần nền ngủ dậy phải vẫn thấy tab Zalo')
   } finally {
     try { cdp?.close() } catch {}
     try { browser.kill('SIGKILL') } catch {}
@@ -3059,8 +3061,10 @@ test('Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang
       w.crm.holdChats = new Promise(resolve => { release = resolve })
       const verifier = randomBytes(32).toString('base64url')
       const pairToken = w.crm.pairTokens.issue(createHash('sha256').update(verifier).digest('base64url'))
-      await w.run(w.sw, `globalThis.__oldPairDone = false; pair({ origin: ${JSON.stringify(`http://127.0.0.1:${w.crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} }).finally(() => { __oldPairDone = true }); 1`)
-      await w.waitFor(async () => !!await w.store('deviceToken') && gets(w) === 1, 'lần ghép đầu chưa hỏi CRM').catch(async e => { throw new Error(`${e.message} [gets=${gets(w)} token=${!!await w.store('deviceToken')} log=${JSON.stringify(w.crm.log.map(x => x.method + ' ' + x.path))}]`) })
+      // pair() trả 'account-unknown' nếu phần nền chưa thấy tài khoản: máy chậm thì phải chờ trước khi gọi thẳng.
+      await w.waitFor(async () => (await w.store('observed'))?.uid === uid, 'phần nền chưa nhận ra tài khoản')
+      await w.run(w.sw, `globalThis.__oldPairDone = false; globalThis.__oldPairResult = null; pair({ origin: ${JSON.stringify(`http://127.0.0.1:${w.crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} }).then(r => { __oldPairResult = r }, e => { __oldPairResult = String(e) }).finally(() => { __oldPairDone = true }); 1`)
+      await w.waitFor(async () => !!await w.store('deviceToken') && gets(w) === 1, 'lần ghép đầu chưa hỏi CRM').catch(async e => { throw new Error(`${e.message} [gets=${gets(w)} token=${!!await w.store('deviceToken')} pair=${JSON.stringify(await w.run(w.sw, '__oldPairResult'))} log=${JSON.stringify(w.crm.log.map(x => x.method + ' ' + x.path))}]`) })
       const oldGen = await w.store('pairGen'), token = await w.store('deviceToken'), origin = await w.store('crmOrigin')
       await w.run(w.sw, 'disconnect().then(() => 1)')
       await w.sendMessage({ type: 'connect-cancel' }); await w.sendMessage({ type: 'connect-dismiss' })
