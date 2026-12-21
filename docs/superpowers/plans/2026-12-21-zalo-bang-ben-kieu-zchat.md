@@ -26,7 +26,8 @@
   - 60 lời gọi mỗi giờ, 200 lời gọi mỗi ngày theo giờ Việt Nam;
   - 120 giây giữa hai máy khác nhau;
   - chờ 120 giây sau khi ghép rồi mới lấy tin cũ (`eligibleAt`).
-- Nhịp mới: tiện ích `PACE = { MIN_GAP_MS: 15000, JITTER_MS: 5000, HOUR_CAP: 60, DAY_CAP: 200 }`. CRM cấp lượt cùng máy sớm nhất ở `max(GrantedAt + 15 s, NotAfter + Slack)`.
+- Nhịp mới (chủ dự án chọn 2026-12-21: "Theo khoảng 15-20 giây", mỗi khoảng khác khoảng trước ít nhất 1 giây): tiện ích `PACE = { MIN_GAP_MS: 15000, JITTER_MS: 5000, MIN_CHANGE_MS: 1000, HOUR_CAP: 60, DAY_CAP: 200 }`. CRM cấp lượt cùng máy sớm nhất ở `max(GrantedAt + 15 s, NotAfter + Slack)`.
+- Ranh giới người gửi giữ như 1.7.0: lệnh `panel-*` chỉ nhận từ `panel.html`; iframe `popup.html?view=panel` chỉ được lệnh của trang tiện ích (`get-state`, `connect-*`, `disconnect`, `technical-report`, `halt-clear`, `setup-skip`…).
 - Số nhóm lấy tin cũ: `SETUP_GROUPS = 15`, chọn theo `lastAt` giảm dần, trùng `lastAt` thì xếp theo mã nhóm tăng dần.
 - Phiên bản: `manifest.json` lên `1.8.0`. `permissions` giữ đúng `['storage', 'alarms', 'sidePanel', 'clipboardWrite']`, không thêm `tabs`.
 - Màu lấy từ `CrmApp/src/index.css`:
@@ -110,111 +111,168 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
 
 ---
 
-### Task 2: Tiện ích: nhịp 15 giây, 15 nhóm, trạng thái khoá lần đầu
+### Task 2: Tiện ích: nhịp 15–20 giây, 15 nhóm, trạng thái khoá lần đầu
 
 **Files:**
-- Modify: `extensions/zalo/core.js:676` (`PACE`), `:1060` (`pickHistoryGroup`), và `api` ở `:1437`.
+- Modify: `extensions/zalo/core.js:676-690` (`PACE`, `nextCallAt`), `:1060` (`pickHistoryGroup`), và `api` ở `:1437`.
 - Modify: `extensions/zalo/background.js`:
-  - `historyPublic` `:424`;
-  - `publicState` `:433`;
-  - `pickGroup` `:1350`;
-  - chỗ chuyển lịch sử sang `running` `:1742`;
-  - `technicalReport` `:1832`;
-  - `handleOwnPage` `:2128`.
-- Test: `extensions/zalo/test/core.test.mjs` (sửa dòng 167, thêm test mới), `extensions/zalo/test/chromium.test.mjs`.
+  - `historyPublic` `:424`, `publicState` `:433`;
+  - `pushSelectionOnce` `:535-575` (lưu `selectionPushedAt`);
+  - đặt lại khi ghép `:1111` (`selectionPushedAt: 0`);
+  - `disconnect` `:1200-1222` (thêm `setup` vào `keep`);
+  - `nameCandidates` `:1337`, `pickGroup` `:1350`, chỗ chọn lượt `:1595-1606`, chỗ chuyển lịch sử sang `running` `:1742`;
+  - `historyReport` `:1827`, `technicalReport` `:1852`;
+  - `handleOwnPage` `:2128` (lệnh `setup-skip`).
+- Test: `extensions/zalo/test/core.test.mjs` (sửa test `PACE`/`nextCallAt` ở `:165-175`, thêm test mới), `extensions/zalo/test/chromium.test.mjs`.
 
 **Interfaces:**
 - Produces (core):
+  - `PACE = { MIN_GAP_MS: 15000, JITTER_MS: 5000, MIN_CHANGE_MS: 1000, HOUR_CAP: 60, DAY_CAP: 200 }`.
+  - `nextCallAt(log, now, rand, pace = PACE)`: khoảng `gap = pace.MIN_GAP_MS + Math.floor(rand * pace.JITTER_MS)`. Nếu nhật ký có ít nhất 2 lời gọi, `prev = calls[n-1] - calls[n-2]`. Khi `Math.abs(gap - prev) < pace.MIN_CHANGE_MS` thì dời `gap`:
+    - ưu tiên `prev + MIN_CHANGE_MS` nếu giá trị này không vượt `MIN_GAP_MS + JITTER_MS`;
+    - không thì `prev - MIN_CHANGE_MS`, nhưng không dưới `MIN_GAP_MS`.
+
+    Trần giờ và ngày giữ như cũ. `pace` không có `MIN_CHANGE_MS` thì coi là 0, để các test cũ dùng `pace` tự đặt vẫn đúng.
   - `SETUP_GROUPS = 15`.
-  - `pickSetupGroups(chats: {threadId,isGroup,lastAt}[], hidden, max = SETUP_GROUPS) -> string[]`:
-    - trả mã nhóm chuẩn (`canonicalGroupId`), không trùng;
+  - `pickSetupGroups(chats, hidden, max = SETUP_GROUPS) -> string[]`:
+    - chỉ lấy hàng `isGroup`, đổi sang mã `canonicalGroupId`, bỏ mã rỗng và trùng;
     - bỏ nhóm ẩn (`isHiddenGroup`);
-    - xếp `lastAt` giảm dần, trùng thì theo mã tăng dần;
-    - lấy tối đa `max` nhóm.
-  - `pickHistoryGroup({ ..., only })`: `only` là `Set<string>` hoặc `null`/`undefined`. Khi có `only`, nhóm ngoài tập này bị bỏ hẳn: không tính vào `needed` hay `finished`, không vào `next`, không vào `duplicates`.
+    - `lastAt` không phải số hữu hạn thì coi là 0;
+    - xếp `lastAt` giảm dần, trùng thì theo mã tăng dần; lấy tối đa `max`.
+  - `pickHistoryGroup({ ..., only })`: `only` là `Set<string>` các mã chuẩn, hoặc `null`/`undefined` (giữ hành vi cũ). Khi có `only`, nhóm ngoài tập bị bỏ **trước** mọi bước: không vào `byId`, `duplicates`, `needed`, `finished`, `next`.
   - `setupSteps({ connected, knowsHidden, synced, groups, historyPicked, namesLeft, halt, historyStatus, historyReason, namesStatus, namesReason }) -> { sync, history, names, done, stopped }`:
-    - `sync`: `'done'` khi `connected && knowsHidden && synced`, không thì `'running'`.
-    - `history`: `{ state: 'waiting'|'running'|'done', done, total }`. `waiting` khi `groups == null`. `done` khi `groups` đã có và `historyPicked.needed === 0`.
-    - `names`: `{ state: 'running'|'done', left }`. `done` khi `namesLeft === 0`.
-    - `done`: `true` khi cả 3 bước là `'done'`.
-    - `stopped`: lý do dừng (`string`, rỗng nếu không dừng). Lấy lần lượt: `halt?.reason`; `historyReason` nếu `historyStatus === 'paused'`; `namesReason` nếu `namesStatus === 'paused'`.
-  - `setupEtaMs({ historyLeft, namesLeft, pace = PACE }) -> number`: số lời gọi còn lại là `historyLeft * HISTORY_MAX_CALLS + Math.ceil(namesLeft / NAME_BATCH)`, nhân `pace.MIN_GAP_MS + pace.JITTER_MS / 2`.
+    - `sync`: `'done'` khi `connected && knowsHidden && synced`, không thì `'running'`;
+    - `history`: `{ state, done, total }`, trong đó `done` = `historyPicked.finished`, `total` = `needed + finished`:
+      - `state = 'waiting'` khi `groups == null`;
+      - `state = 'done'` khi `groups` là mảng (kể cả rỗng) và `historyPicked.needed === 0`;
+      - các trường hợp còn lại `state = 'running'`;
+    - `names`: `{ state, left }`, `state = 'done'` khi `namesLeft === 0`, không thì `'running'`;
+    - `done`: cả 3 bước là `'done'`;
+    - `stopped`: lấy lý do đầu tiên có giá trị trong thứ tự sau:
+      1. `halt?.reason`;
+      2. `historyReason` nếu `historyStatus === 'paused'`;
+      3. `namesReason` nếu `namesStatus === 'paused'`;
+      4. không có thì `''`.
+  - `setupEtaMs({ historyLeft, namesLeft, pace = PACE }) -> number`:
+    - số lời gọi = `historyLeft * HISTORY_MAX_CALLS + Math.ceil(namesLeft / NAME_BATCH)`;
+    - kết quả = số lời gọi × `(pace.MIN_GAP_MS + pace.JITTER_MS / 2)`.
 - Produces (background):
   - `chrome.storage.local.setup = { [uid]: { status: 'running'|'done'|'skipped', groups: string[]|null, startedAt: number, syncedAt: number } }`.
-  - `publicState().setup = { status, steps: setupSteps(...), etaMs }`, hoặc `null` khi chưa ghép.
-  - Lệnh mới `{ type: 'setup-skip' }` (chỉ từ trang của tiện ích). Nhận khi `steps.stopped !== ''`; khi đó đặt `status = 'skipped'` và trả `{ ok: true }`. Không dừng thì trả `{ ok: false }`.
+    - Giữ khi ngắt kết nối.
+    - Tối đa 20 UID. Vượt thì bỏ bản ghi có `startedAt` cũ nhất, nhưng không bỏ UID đang ghép.
+  - `chrome.storage.local.selectionPushedAt: number`:
+    - đặt `Date.now()` khi `pushSelectionOnce` lưu `selectionPending: false`;
+    - đặt `0` khi ghép mới (`:1111`);
+    - `undefined` nghĩa là máy lên từ 1.7.0, coi như đã đẩy.
+  - `refreshSetup(state, hidden) -> Promise<publicSetup|null>`, chạy trong `locked`. Đây là chỗ duy nhất đổi `setup[uid]`:
+    1. Chưa ghép (`!deviceToken` hoặc thiếu `pairedUid`): trả `null`.
+    2. Chưa có `setup[uid]`: tạo `{ status: 'running', groups: null, startedAt: now, syncedAt: 0 }`.
+    3. Chụp nhóm khi `groups === null` và đã đủ điều kiện: `history.status` là `running`, `paused` hoặc `done`, hoặc `Date.now() >= history.eligibleAt`. Gán `groups = pickSetupGroups(sendableGroupChats(state), hidden)`. Cách này cũng áp cho máy 1.7.0 đã `done`/`het-nhom`.
+    4. `syncedAt === 0`, `selectionPushedAt !== 0`, `!selectionPending` và hàng đợi đếm được 0: đặt `syncedAt = now`.
+    5. Tính `historyPicked = C.pickHistoryGroup({ ..., only })` và `namesLeft = nameCandidates(state, hidden, Infinity).length`. Dùng `groupAskedAt` thật, không xoá như báo cáo.
+    6. `setupSteps(...).done` và `status === 'running'`: đặt `status = 'done'`.
+    7. Trả `{ uid, status, steps, etaMs }`.
+  - `onlyFor(state) -> Set<string>|null`: trả `new Set(setup[pairedUid].groups)` khi `groups` là mảng, còn lại `null`. `pickGroup`, `historyPublic`, `historyReport` và `refreshSetup` đều dùng hàm này.
+  - `publicState().setup` là kết quả `refreshSetup`. `publicState().history` tính trong phạm vi `onlyFor`: `groupsTotal`, `groupsDone`, và `messages` chỉ cộng `counts` của nhóm trong tập.
+  - `technicalReport`:
+    - giữ các tổng trọn đời hiện có;
+    - thêm `setup: { status, nhom: groups?.length ?? null, xong: historyPicked.finished, synced: !!syncedAt }`;
+    - `soNhomCan`/`soNhomXong` tính theo `onlyFor`;
+    - không ghi mã nhóm.
+  - Lệnh `{ type: 'setup-skip', uid }`, chỉ từ trang của tiện ích. Chạy trong `locked`. Trả `{ ok: true }` và đặt `status = 'skipped'` chỉ khi đủ cả 4 điều kiện:
+    - `uid === pairedUid`;
+    - có `deviceToken`;
+    - `setup[uid].status === 'running'`;
+    - `refreshSetup` cho `steps.stopped !== ''`.
+
+    Thiếu điều kiện nào thì trả `{ ok: false }`.
 
 - [ ] **Step 1: Viết test core FAIL**
 
-  Thêm vào `test/core.test.mjs`:
-
   ```js
-  test('1.8.0: nhịp 15 giây', () => {
-    assert.deepEqual(core.PACE, { MIN_GAP_MS: 15000, JITTER_MS: 5000, HOUR_CAP: 60, DAY_CAP: 200 })
+  test('1.8.0: PACE và khoảng 15–20 giây khác lần trước ít nhất 1 giây', () => {
+    assert.deepEqual(core.PACE, { MIN_GAP_MS: 15000, JITTER_MS: 5000, MIN_CHANGE_MS: 1000, HOUR_CAP: 60, DAY_CAP: 200 })
+    const T = 1_800_000_000_000
+    assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0), T + 15000)
+    assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0.9999), T + 19999)
+    // lần trước cách 17 000: rand cho 17 400 → dời thành 18 000
+    assert.equal(core.nextCallAt({ calls: [T - 17000, T] }, T + 1, 0.48), T + 18000)
+    // lần trước cách 19 500: 19 900 → không lên được 20 500 → 18 500
+    assert.equal(core.nextCallAt({ calls: [T - 19500, T] }, T + 1, 0.98), T + 18500)
   })
-  test('1.8.0: chọn 15 nhóm có tin gần nhất, bỏ nhóm ẩn và cá nhân', () => {
-    const chats = Array.from({ length: 20 }, (_, i) => ({ threadId: `g${100 + i}`, isGroup: true, lastAt: i }))
-    chats.push({ threadId: 'u1', isGroup: false, lastAt: 999 })
-    const hidden = new Set(['g119'])
-    const ids = core.pickSetupGroups(chats, hidden)
-    assert.equal(ids.length, 15)
-    assert.ok(!ids.includes(core.canonicalGroupId('g119')))
-    assert.equal(ids[0], core.canonicalGroupId('g118'))
+  test('1.8.0: chọn 15 nhóm theo lastAt, bỏ nhóm ẩn, cá nhân, thiếu lastAt về cuối', () => {
+    // 20 nhóm lastAt 0..19, một nhóm không có lastAt, một nhóm trùng lastAt với nhóm khác; nhóm 19 ẩn
+    // khẳng định danh sách 15 mã đúng thứ tự đầy đủ (deepEqual), nhóm ẩn và chat cá nhân không có mặt
   })
-  test('1.8.0: pickHistoryGroup chỉ xét nhóm trong only', () => { /* 3 nhóm, only = 1 nhóm: needed + finished === 1, next.groupId là nhóm đó; only rỗng: next null, needed 0 */ })
-  test('1.8.0: setupSteps', () => { /* groups null → history.state 'waiting', done false; đủ 3 điều kiện → done true; halt {reason:'chua-ban-giao'} → stopped 'chua-ban-giao' */ })
+  test('1.8.0: pickHistoryGroup chỉ xét nhóm trong only', () => {
+    // 3 nhóm A, B, C; C trùng mã với một hàng khác; only = {A}: needed + finished === 1, next là A, duplicates rỗng
+    // only = new Set(): next null, needed 0, finished 0; only = null: như cũ
+  })
+  test('1.8.0: setupSteps', () => {
+    // groups null → history.state 'waiting', done false
+    // groups [] và needed 0 → history 'done'
+    // connected+knowsHidden+synced, needed 0, namesLeft 0 → done true, stopped ''
+    // halt {reason:'chua-ban-giao'} → stopped 'chua-ban-giao'; historyStatus 'paused' reason 'nhieu-tab' → 'nhieu-tab'
+  })
   test('1.8.0: setupEtaMs', () => {
     assert.equal(core.setupEtaMs({ historyLeft: 2, namesLeft: 21 }), (2 * 2 + 2) * 17500)
   })
   ```
 
-  Sửa dòng 167 theo `PACE` mới.
+  Sửa các test cũ của `PACE` và `nextCallAt` ở `core.test.mjs:165-175` cho khớp `PACE` mới. Test dùng `pace` tự đặt thì giữ nguyên.
 
-  Viết đúng cú pháp trong `test/core.test.mjs`: dùng biến `core` và hàm `canonicalGroupId` như test có sẵn trong tệp. Nếu mã nhóm thử cần tiền tố khác để `canonicalGroupId` nhận, thì sửa mã nhóm thử, không đổi ý của phép kiểm.
+  Viết đúng cú pháp của `test/core.test.mjs`: dùng biến `core` như các test có sẵn. Nếu `canonicalGroupId` cần tiền tố khác cho mã nhóm thử, sửa mã nhóm thử nhưng giữ ý của phép kiểm. Phần chú thích trong khối trên phải được viết thành assertion đầy đủ.
 
 - [ ] **Step 2: Chạy, phải FAIL**
 
-  Run: `cd extensions/zalo && node --test test/core.test.mjs`
-
-  Expected: FAIL vì các hàm chưa có và `PACE` cũ.
+  Run: `cd extensions/zalo && node --test test/core.test.mjs`. Expected: FAIL.
 
 - [ ] **Step 3: Viết các hàm core theo Interfaces, thêm vào `api`**
 
-- [ ] **Step 4: Nối vào phần nền**
+- [ ] **Step 4: Nối vào phần nền theo Interfaces (background)**
 
-  - `pickGroup` và `historyPublic` truyền `only`. Giá trị là `new Set(setup[uid].groups)` khi `setup[uid]?.groups` là mảng; còn lại là `null`.
-  - Tạo `setup[uid] = { status: 'running', groups: null, startedAt: now, syncedAt: 0 }` khi đã ghép mà `setup[uid]` chưa có. Đặt lời gọi trong `publicState` (qua `locked`). Máy lên từ 1.7.0 vì vậy cũng có `setup`.
-  - Lúc lịch sử chuyển sang `running` (`:1742`), hoặc ở lần `pickGroup` đầu tiên khi `groups === null`, chụp `groups = pickSetupGroups(sendableGroupChats(state), hidden)`.
-  - Chỉ đặt `syncedAt = Date.now()` khi hai điều kiện cùng đúng: `pushSelectionOnce` vừa lưu `selectionPending: false`, và hàng đợi `queue` đếm được 0 ngay sau đó. Đã có `syncedAt` thì không đổi.
-  - Khi `setupSteps(...).done` và `status === 'running'`, đặt `status = 'done'`.
-  - `technicalReport`: thêm `setup: { status, nhom: groups?.length ?? null, synced: !!syncedAt }`. Không ghi mã nhóm.
+  - Ở chỗ chọn lượt (`:1595-1606`): nếu `setup[pairedUid]` tồn tại và `groups === null`, trả `null`, không chọn nhóm nào. `refreshSetup` sẽ chụp nhóm trước.
+  - Điều kiện `finished > 0` ở `:1602` thay bằng: `picked.needed === 0 && !state.selectionPending && (picked.finished > 0 || onlyFor(state) !== null)`.
+  - `activeRun` đang chạy không bị đụng tới. Lượt đó kết thúc và báo cáo như cũ; lần chọn kế tiếp mới áp `only`.
+  - Gọi `refreshSetup` ở ba chỗ: trong `publicState`, sau mỗi lần hàng đợi rút xong (chỗ `announce()` sau khi gửi), và khi phần nền khởi động.
 
 - [ ] **Step 5: Test Chromium FAIL rồi PASS**
 
-  Thêm vào `test/chromium.test.mjs`, theo mẫu các test `Chromium 1.7.0 nền:` có sẵn:
-  - `Chromium 1.8.0 nền: setup chụp 15 nhóm khi lịch sử bắt đầu và bỏ nhóm thứ 16`:
-    - tạo 16 nhóm có tin thật;
-    - `setup.groups` có độ dài 15;
-    - `pickGroup` không bao giờ trả nhóm có `lastAt` nhỏ nhất.
-  - `Chromium 1.8.0 nền: lên từ 1.7.0 khi lịch sử đang chạy nhóm ngoài 15`:
-    - lịch sử đang `running` với nhóm thứ 16 đang có `activeRun`;
-    - lần chọn kế tiếp không chọn nhóm 16;
-    - `activeRun` đang chạy không bị xoá giữa chừng.
-  - `Chromium 1.8.0 nền: setup chưa chụp trước eligibleAt`: trước `eligibleAt`, `groups === null` và `steps.history.state === 'waiting'`.
-  - `Chromium 1.8.0 nền: ghép lại cùng UID không khoá lại, UID khác thì khoá`.
-  - `Chromium 1.8.0 nền: setup-skip chỉ nhận khi đang dừng`:
-    - không dừng thì trả `{ok:false}`;
-    - có `activeHalt` khớp link thì trả `{ok:true}` và `status === 'skipped'`.
+  Thêm theo mẫu các test `Chromium 1.7.0 nền:`:
+  - `Chromium 1.8.0 nền: chụp 15 nhóm khi tới eligibleAt và không chọn nhóm thứ 16`:
+    - 16 nhóm có tin thật;
+    - trước `eligibleAt`: `groups === null`, `steps.history.state === 'waiting'`, và không có lượt nào được giữ chỗ;
+    - sau `eligibleAt`: `setup.groups` có độ dài 15;
+    - kiểm qua mọi lần giữ chỗ (`reservation`): không lần nào chọn nhóm có `lastAt` nhỏ nhất.
+  - `Chromium 1.8.0 nền: lên từ 1.7.0, lịch sử đang chạy nhóm ngoài 15`:
+    - dựng trạng thái 1.7.0 (không có `setup` hay `selectionPushedAt`, `history.status === 'running'`), với `activeRun` cho nhóm thứ 16;
+    - lượt đó vẫn kết thúc và báo kết quả bình thường;
+    - **lần giữ chỗ kế tiếp** không phải nhóm 16.
+  - `Chromium 1.8.0 nền: lên từ 1.7.0 đã het-nhom thì mở khoá`, với 3 trường hợp:
+    - `history.status === 'done'` và 15 nhóm đã xong: `setup.status` thành `'done'` sau `refreshSetup`;
+    - không có nhóm nào: `groups` là `[]`, bước tin cũ `'done'`;
+    - mọi nhóm trong tập đã thành nhóm ẩn: bước tin cũ `'done'`.
+  - `Chromium 1.8.0 nền: đẩy chat khi hàng đợi còn tin, khởi động lại, rút hết thì synced`:
+    - đẩy danh sách chat thành công khi `queue` còn 3 tin;
+    - khởi động lại service worker;
+    - rút hết hàng đợi mà không đổi lựa chọn chat;
+    - kết quả: `setup[uid].syncedAt > 0`.
+  - `Chromium 1.8.0 nền: ngắt rồi ghép lại cùng UID không khoá; UID khác thì khoá`. Sau khi ngắt, `setup` của UID cũ vẫn còn.
+  - `Chromium 1.8.0 nền: nhóm chưa tên đang trong 24 giờ nghỉ không giữ khoá`: `groupAskedAt[id] = now - 1h`, nên `steps.names.state === 'done'`.
+  - `Chromium 1.8.0 nền: setup-skip`:
+    - không dừng: trả `{ok:false}`;
+    - `uid` của UID trước đó: trả `{ok:false}`;
+    - có `activeHalt` khớp link và đúng UID: trả `{ok:true}` và `status === 'skipped'`.
 
-  Run: `$S/ext-full.sh <snapdir> '1\.8\.0 nền'`. Snapdir là bản `git archive` của commit đang làm. Chạy một container mỗi lần.
-
-  Expected: PASS.
+  Run: `$S/ext-full.sh <snapdir> '1\.8\.0 nền'`, một container mỗi lần. Expected: PASS.
 
 - [ ] **Step 6: Chạy toàn bộ test Node, kiểm build, rồi commit**
 
   Run: `cd extensions/zalo && node --test test/core.test.mjs test/connect.test.mjs test/hook.test.mjs test/quickreply-parity.test.mjs && node scripts/build-extension.mjs --check`
 
-  Commit: `feat(zalo-ext): lấy tin cũ 15 nhóm, nhịp 15 giây, trạng thái khoá lần đầu`.
+  Chạy thêm các test Chromium `1\.4\.0|lịch sử|tên nhóm`, vì các test này dựa vào nhịp cũ. Mốc thời gian trong test sửa theo nhịp mới, không nới phép kiểm.
+
+  Commit: `feat(zalo-ext): lấy tin cũ 15 nhóm, nhịp 15–20 giây, trạng thái khoá lần đầu`.
 
 ---
 
@@ -242,7 +300,11 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - Test mới `Chromium 1.8.0: tab Zalo tải trang khác xoá chat đang mở`:
     - mở chat khách trên tab Zalo;
     - `page.goto('https://example.com/')`, hoặc một URL thử mà world có phục vụ;
-    - sau đó `openChats[id]` không còn, và `panel-view` của tab không trả `customer`.
+    - sau đó `openChats[id]` không còn, và `panel-view` của tab không trả `customer`;
+    - `await chrome.sidePanel.getOptions({ tabId: id })` có `enabled === false`;
+    - thứ tự: việc xoá chat được xếp hàng trước mọi lần đọc storage bất đồng bộ trong listener. Kiểm bằng cách ghi lại thứ tự gọi;
+    - một sự kiện `open-chat` của trang cũ đến trễ (gửi sau khi điều hướng) không làm `openChats[id]` có lại khách.
+  - Test mới `Chromium 1.8.0: đăng ký listener bấm icon`: `chrome.action.onClicked.hasListeners() === true`.
 
 - [ ] **Step 2: Chạy, phải FAIL**
 
@@ -252,7 +314,10 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - `chrome.tabs.query({ url: ZALO_URLS })`;
     - có tab thì `chrome.tabs.update(found.id, { active: true })` và `chrome.windows.update(found.windowId, { focused: true })`;
     - không có thì `chrome.tabs.create({ url: 'https://chat.zalo.me/' })`.
-  - `tabs.onUpdated`: khi `change.status === 'loading'` và có `openChats[id]` trong `chrome.storage.session`, gọi `panelEvent(id, () => setOpenChat(id, null))` trước nhánh bật/tắt bảng.
+  - `tabs.onUpdated`, khi `change.status === 'loading'`:
+    - gọi ngay `panelEvent(id, () => setOpenChat(id, null))`, trước mọi `await`. `setOpenChat` với chat không có sẵn coi như không làm gì.
+    - Nếu không có `change.url`, vì Chrome không cho biết URL của trang ngoài quyền host, thì xác định lại bằng `chrome.tabs.get(id)`. `tab.url` không có hoặc không phải Zalo thì `setOptions({ tabId: id, enabled: false })`.
+    - Chỉ bật bảng cho tab được xác định rõ là Zalo.
 
 - [ ] **Step 4: Chạy lại Task 3 cùng các test `1\.7\.0` cũ của bảng, phải PASS**
 
@@ -279,12 +344,29 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
 - Produces:
   - `core.matchFeature(label: string, query: string) -> boolean`: dùng `normalizeQuickReplySearch` cho cả hai vế; `query` rỗng thì trả `true`.
   - `panel-open-crm` nhận thêm `page: 'inbox' | 'customers'`. Có `page` thì mở `${crmOrigin}/inbox` hoặc `${crmOrigin}/customers` và bỏ qua `customerId`. Giá trị khác thì trả `stale`.
-  - `panel.js` xuất `globalThis.ZaloPanel = { renderCustomerScreen(el, screen), renderRepliesScreen(el) }`. `screen` thuộc tập `'customer' | 'tags' | 'notes' | 'history'`. Các hàm này vẽ vào `el` thay vì `#panel`, và giữ nguyên `seq`, `send`, `load`, cách bám theo tab đang mở.
-  - `panel-home.js` sở hữu `#panel`. Bảng bên có 4 trạng thái:
-    - `connect`: chưa ghép, hiện iframe `popup.html?view=panel`;
-    - `lock`: `setup.status === 'running'`;
-    - `home`;
-    - `screen:<id>`.
+  - **Một bộ điều khiển duy nhất ở `panel-home.js` sở hữu `#panel` và mọi lần làm mới.**
+    - Bỏ khỏi `panel.js` ba listener: `chrome.runtime.onMessage` (`panel-changed`), `chrome.tabs.onActivated` và `visibilitychange` (`panel.js:70-73`), cùng lệnh tự chạy `load()` ở cuối tệp.
+    - Bộ điều khiển đăng ký lại ba listener đó, giữ `current.tabId` và `?tab=N` như cũ.
+    - Bộ điều khiển có 4 trạng thái:
+      - `connect`: chưa ghép, hiện iframe `popup.html?view=panel`;
+      - `lock`: `setup.status === 'running'`;
+      - `home`;
+      - `screen:<id>`.
+  - **Điều kiện được hỏi khách (local).** Bộ điều khiển chỉ gửi `panel-view` khi đủ cả hai điều kiện:
+    - trạng thái là `home` hoặc `screen:*`;
+    - `get-state` cho thấy đã ghép và `setup.status` là `done` hoặc `skipped`.
+
+    Ở `connect` và `lock`, mọi sự kiện làm mới chỉ cập nhật `get-state`, không gửi `panel-view` hay `panel-*`.
+  - **Huỷ dữ liệu khách cũ.** Mỗi lần nhận `panel-changed`, đổi tab, hay đổi trạng thái:
+    - tăng `viewToken`, xoá bộ nhớ đệm khách (`lastView`) và DOM của màn riêng ngay lập tức, trước khi hỏi lại;
+    - phản hồi `panel-view` hoặc `panel-*` mang `viewToken` cũ thì bỏ, không vẽ. Việc này làm thêm, cơ chế `seq` của 1.7.0 vẫn giữ.
+  - `panel.js` xuất `globalThis.ZaloPanel = { load(tabId, viewToken) -> Promise<view|null>, renderCustomerScreen(el, screen, view), renderRepliesScreen(el, view) }`.
+    - `screen` thuộc tập `'customer' | 'tags' | 'notes' | 'history'`.
+    - Các hàm vẽ vào `el` thay vì `#panel`, giữ `seq`, `send` và các phép kiểm stale như cũ.
+  - Ranh giới gửi lệnh giữ nguyên:
+    - iframe `popup.html?view=panel` chỉ gửi lệnh trang riêng (`get-state`, `connect-*`, `disconnect`, `technical-report`, `halt-clear`, `setup-skip`);
+    - `panel-*` chỉ nhận từ `panel.html` (`background.js:2170-2175`).
+  - `stopText` chuyển sang `core.js`, kèm bảng chữ hiển thị đặt tên mới là `NAME_REASON_TEXT`. Giữ nguyên `NAME_REASONS` của core, vì đó là tập kiểm hợp lệ (`core.js:776`).
 
 - [ ] **Step 1: Test core FAIL**
 
@@ -303,8 +385,10 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - `setup.status = 'running'`;
     - thấy chữ `Đang chuẩn bị dữ liệu`, `1. Đồng bộ chat`, `2. Tin cũ`, `3. Tên nhóm`;
     - không có ô `Khách đang chat`;
-    - không có yêu cầu `panel/chat` nào tới CRM giả.
+    - ghi lại mọi `chrome.runtime.sendMessage` của trang bảng bằng cách bọc hàm trong trang trước khi nạp script, và mọi yêu cầu tới CRM giả: không có `panel-view`, `panel-*` hay `panel/chat`, kể cả sau khi đổi tab, phát `panel-changed` và `visibilitychange`;
+    - từ màn khoá, bấm được `Kết nối` (mở màn iframe), `Chép báo cáo` (bộ nhớ tạm có báo cáo) và `Ngắt kết nối` (sau `confirm`, trạng thái chưa ghép).
   - `Chromium 1.8.0: dừng an toàn trên màn khoá có Gỡ dừng an toàn và Bỏ qua, dùng luôn` (AC8):
+    - bấm `Gỡ dừng an toàn` thì gửi đúng `{ type: 'halt-clear', link, haltSeq }`;
     - bấm `Bỏ qua, dùng luôn` thì thấy màn ô;
     - ô `Tin cũ` có lớp cảnh báo.
   - `Chromium 1.8.0: hết khoá thì hiện 5 nhóm ô và ô tìm lọc theo tên` (AC7, AC11):
@@ -314,11 +398,18 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
     - dòng phụ của ô là tên khách;
     - màn riêng có `← Khách đang chat`, tên, SĐT, thẻ, nút `Mở trong CRM`.
   - `Chromium 1.8.0: đang ở màn khách A rồi bấm chat ẩn` (Review Focus 5):
-    - màn riêng hiện `Không hiện cho chat này`;
-    - DOM không còn tên khách A;
-    - không có `panel-*` nào sau lần bấm.
+    - CRM giả giữ treo phản hồi `panel/chat` của khách A;
+    - bấm chat ẩn, rồi mới thả phản hồi của A;
+    - kết quả: màn riêng hiện `Không hiện cho chat này`, DOM không còn tên khách A, và không có `panel-*` nào gửi đi sau lần bấm (kiểm cả `sendMessage` lẫn yêu cầu CRM).
+  - Sửa hai test cũ `Chromium 1.7.0: trang khách, chép tin mẫu, ghi chú, gỡ thẻ…` (`chromium.test.mjs:2214`) và `Chromium 1.7.0: phản hồi ghi chú và tin mẫu cũ không thay khách mới` (`:2425`):
+    - đặt `setup` là `done` trước;
+    - đi qua màn ô rồi vào màn riêng tương ứng;
+    - giữ nguyên mọi phép kiểm phản hồi cũ và stale.
   - `Chromium 1.8.0: Xuất hội thoại và File khách mở đúng trang CRM`: mở đúng 1 tab, URL kết thúc bằng `/inbox` hoặc `/customers`.
-  - `Chromium 1.8.0: chưa ghép thì bảng hiện màn kết nối trong iframe`: có iframe `popup.html?view=panel`, và trong iframe thấy nút `Kết nối`.
+  - `Chromium 1.8.0: chưa ghép thì bảng hiện màn kết nối trong iframe`:
+    - có iframe `popup.html?view=panel`, và trong iframe thấy nút `Kết nối`;
+    - bấm `Kết nối` trong iframe thì chạy hết luồng ghép với CRM giả, như test ghép hiện có;
+    - sau khi ghép, bảng tự chuyển sang `lock`.
 
 - [ ] **Step 3: Viết giao diện**
   - **Bố cục, chữ và màu** theo bản mẫu `mau-bang-ben-1.8.0.html` (màn 1–5) và bảng ô ở spec §3.4.
@@ -330,7 +421,7 @@ Task 1 làm trên nhánh mới `claude/zalo-nhip-15s` tách từ `main`, trong w
   - **Ô `Chép báo cáo`** gửi `technical-report` rồi chép vào bộ nhớ tạm như popup, báo `Đã chép`.
   - **Màn khoá:**
     - thời gian còn lại lấy từ `setup.etaMs`, làm tròn lên theo phút: `Còn khoảng N phút`;
-    - lý do dừng dùng `stopText` của popup. Chuyển `stopText` và `NAME_REASONS` từ `popup.js` sang `core.js` để hai trang dùng chung, và giữ test parity nếu có.
+    - lý do dừng dùng `core.stopText`. Chuyển từ `popup.js` sang cùng mọi bảng tra mà nó dùng, rồi cho popup gọi bản trong core.
   - **`popup.js` với `?view=panel`:**
     - thêm lớp `panel-view` cho `body`;
     - `popup.css` giấu `#menu-button`, `#open-panel-button`, `#chat-section`, `#history-section`, `#metrics` và `.top`;
