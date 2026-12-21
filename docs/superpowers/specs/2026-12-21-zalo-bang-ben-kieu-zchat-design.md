@@ -111,7 +111,7 @@ Bảng rộng mặc định khoảng 360 px, nên ô xếp 2 cột.
 | Ghi chú | ô nhập + danh sách ghi chú (`panel-note`), nút dưới "Lưu" | số ghi chú |
 | Lịch sử | dòng thời gian khách | ngày hoạt động gần nhất |
 | Tin mẫu | tìm + danh sách + "Chép" (`panel-quick-replies`) | số tin mẫu |
-| Xuất hội thoại | mở hội thoại trong Inbox CRM (nút "Xuất" ở đó); chưa biết hội thoại thì mở Inbox | — |
+| Xuất hội thoại | mở `/inbox` của CRM (nút "Xuất" ở từng hội thoại) | — |
 | File khách | mở trang khách của CRM (xuất CSV cho Excel) | — |
 | Nhãn Zalo | không bấm được | "Sắp có" |
 | Chat | số chat đã đưa về, tin đang chờ, gửi gần nhất, danh sách chat như popup cũ | số chat |
@@ -137,13 +137,13 @@ Bảng rộng mặc định khoảng 360 px, nên ô xếp 2 cột.
 **Chọn nhóm:** chỉ lấy tin cũ cho các nhóm trong `setup[uid].groups`. Hết 15 nhóm thì việc lấy tin cũ dừng hẳn; nhóm khác chỉ có tin Zalo Web tự tải, như trước 1.4.0. Hỏi tên nhóm vẫn áp cho mọi nhóm chưa tên, vì một lời gọi hỏi được 20 nhóm.
 
 **CRM (`EfZaloPersonalStore.ActiveCalls.cs`):**
-- `SameDeviceGap` 30 → 15 giây;
+- Cùng máy: lượt kế được cấp sớm nhất ở `max(GrantedAt + 15 giây, NotAfter + Slack)`, tức 15 giây tính từ lúc cấp lượt trước. Hiện nay là `NotAfter + Slack + 30 giây`, tức 45 giây sau lúc cấp; cộng độ lệch của tiện ích thì thực tế khoảng 45–60 giây một lời gọi;
 - `OtherDeviceGap`, `HourLimit` và `DayLimit` giữ nguyên.
 - Sửa test CRM đang ghi số 30 giây.
 
 **Ước tính:** 120 giây chờ sau khi ghép (giữ như cũ), cộng tối đa 15 nhóm × 2 lời gọi × khoảng 17 giây, cộng vài lời gọi tên nhóm. Tổng khoảng 10–11 phút trong trường hợp xấu nhất.
 
-**Rủi ro:** nhịp nhanh gấp đôi làm tăng khả năng Zalo để ý. Chủ dự án đã chọn đổi tốc độ lấy ít nhóm hơn (15 thay vì mọi nhóm).
+**Rủi ro:** nhịp nhanh hơn khoảng 3 lần so với hiện nay (45–60 giây xuống 15–20 giây), nên khả năng Zalo để ý tăng lên. Chủ dự án đã chọn đổi tốc độ lấy ít nhóm hơn (15 thay vì mọi nhóm).
 
 ### 3.6 Lên bản 1.8.0 từ 1.7.0
 
@@ -175,7 +175,7 @@ Còn phải thử tay trên Zalo thật trước khi phát hành:
 
 ## 5. Thứ tự giao hàng
 
-1. **CRM:** đổi nhịp 15 giây. Nhánh nhỏ tách từ `main`, kèm test backend.
+1. **CRM:** đổi nhịp 15 giây tính từ lúc cấp. Nhánh nhỏ tách từ `main`, kèm test backend.
 2. **Tiện ích 1.8.0** trên `claude/zalo-ban-do` (PR #39):
    1. bấm icon và tab rời Zalo;
    2. chọn 15 nhóm, nhịp mới, trạng thái `setup`;
@@ -189,4 +189,4 @@ Tiện ích 1.8.0 vẫn chạy với CRM chưa đổi nhịp: CRM từ chối gi
 - Nhịp 15 giây (§3.5).
 - Nút "Bỏ qua, dùng luôn" làm việc khoá không tuyệt đối (§3.3).
 - Màn kết nối dùng iframe: chiều cao và menu ⋯ của popup phải chỉnh cho vừa (`?view=panel`).
-- Ô "Xuất hội thoại" cần biết mã hội thoại CRM. Nếu `panel-view` chưa trả mã này, ô mở Inbox, và cần thêm trường vào API của PR #38 (sẽ nêu trong kế hoạch).
+- Ô "Xuất hội thoại": API bảng bên (PR #38) chưa trả mã hội thoại CRM, nên bản 1.8.0 mở `/inbox`. Nhân viên tự chọn hội thoại rồi bấm "Xuất". Muốn mở thẳng hội thoại (`/inbox?id=…`) thì phải thêm trường vào API, để sau.
