@@ -2937,7 +2937,8 @@ test('Chromium 1.8.0 nền: đối chiếu danh sách với CRM lỗi, dở dang
       await w.run(w.sw, `(async () => { globalThis.__realNow = Date.now.bind(Date); globalThis.__clock = await chrome.storage.local.get('restoreTryAt').then(x => x.restoreTryAt + ${advance}); Date.now = () => globalThis.__clock; return 1 })()`)
       await w.run(w.sw, 'runActive().then(() => 1)')
       if (advance === 60000) {
-        await w.waitFor(async () => await w.store('restoreGen') === await w.store('pairGen') && (await w.store('setup'))['my-work-uid'].syncedAt > 0, 'chưa thử lại và đồng bộ')
+        // syncedAt được ghi khi phần nền tính trạng thái (publicState): hỏi trạng thái mỗi lần chờ như bảng/popup làm.
+        await w.waitFor(async () => (await w.state(), true) && await w.store('restoreGen') === await w.store('pairGen') && (await w.store('setup'))['my-work-uid'].syncedAt > 0, 'chưa thử lại và đồng bộ')
         assert.equal(gets(w), before + 1)
       } else assert.equal(gets(w), before)
     } finally { await w.close() }
