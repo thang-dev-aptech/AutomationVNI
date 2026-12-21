@@ -209,13 +209,14 @@ const panelAction = async message => {
     const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: !!auth?.token && auth.origin === state.crmOrigin && expiry > Date.now() })
     if (message.seq !== seq || (tabSeq.get(id) || 0) !== seq || (recvSeq.get(id) || 0) !== (appliedSeq.get(id) || 0)) return stale()
     const write = message.type === 'panel-note' || message.type === 'panel-tag'
-    const hasCustomer = message.customerId !== undefined && message.customerId !== null && message.customerId !== ''
+    const hasCustomer = !(message.type === 'panel-open-crm' && message.page !== undefined) && message.customerId !== undefined && message.customerId !== null && message.customerId !== ''
     const prior = lastView.get(id)
     if ((write || hasCustomer) && (!guid(message.customerId) || prior?.seq !== seq || prior.customerId !== message.customerId)) return stale()
     if (message.type === 'panel-open-crm') {
+      if (message.page !== undefined && !['inbox', 'customers'].includes(message.page)) return stale()
       if (hasCustomer && view.show !== 'customer') return stale()
       if (!knownOrigin(state.crmOrigin)) return stale()
-      return { openUrl: hasCustomer ? `${state.crmOrigin}/customers/${message.customerId}` : state.crmOrigin, seq }
+      return { openUrl: message.page !== undefined ? `${state.crmOrigin}/${message.page}` : hasCustomer ? `${state.crmOrigin}/customers/${message.customerId}` : state.crmOrigin, seq }
     }
     if (message.type === 'panel-quick-replies' ? !['group', 'customer'].includes(view.show) : view.show !== 'customer') return stale()
     let path, method = 'GET', body
@@ -465,7 +466,7 @@ const publicState = async () => {
   const chosen = new Set(selected.map(C.chatKey))
   const directory = (state.chatDirectory || []).filter(chat => !C.isHiddenChat(hidden, chat) && !chosen.has(C.chatKey(chat)))
   return {
-    status: statusOf(state, knowsHidden), connected: !!state.deviceToken,
+    status: statusOf(state, knowsHidden), connected: !!state.deviceToken, pairedUid: state.deviceToken ? state.pairedUid : '',
     // Trước khi ghép nối: tài khoản đang mở. Sau khi ghép nối: tài khoản đã ghép.
     accountName: state.deviceToken ? state.pairedName : state.observed?.name || '', accountKnown: !!state.observed?.uid,
     crmOrigin: state.crmOrigin || '', queueCount, lastSentAt: state.lastSentAt || null, dropped: state.dropped || 0,

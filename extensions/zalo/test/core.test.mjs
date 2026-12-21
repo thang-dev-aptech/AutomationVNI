@@ -1224,3 +1224,11 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac', halt: { reason: 'chua-ban-giao' } }).stopped, 'chua-ban-giao')
   assert.equal(core.setupEtaMs({ historyLeft: 2, namesLeft: 21 }), 6 * 17500)
 })
+
+test('1.8.0: tìm chức năng không phân biệt dấu', () => {
+  assert.equal(core.matchFeature('Ghi chú', 'ghi chu'), true)
+  assert.equal(core.matchFeature('Tin mẫu', 'ghi chu'), false)
+  assert.equal(core.matchFeature('Thẻ', ''), true)
+  assert.equal(core.stopText('crm-chua-tra-ds'), 'Chưa lấy được danh sách chat từ CRM. Tiện ích tự thử lại mỗi phút.')
+  assert.equal(core.stopText('ds-crm-khac'), 'Danh sách chat trên CRM có chat chưa có ở máy này. Bấm Bỏ qua, dùng luôn để dùng tiếp.')
+})

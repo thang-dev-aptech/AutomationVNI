@@ -33,21 +33,7 @@ const ERRORS = { 'already-paired': 'Tiện ích đã được ghép nối.' }
 const STEP_INDEX = { 'zalo-tab': 0, 'zalo-account': 1, crm: 2, 'choose-crm': 2, pairing: 3, 'confirm-new': 3, hidden: 4, done: 5 }
 const ACTIVE_STEPS = new Set(['zalo-tab', 'zalo-account', 'crm', 'choose-crm', 'pairing', 'confirm-new', 'hidden'])
 // Lý do dừng hoặc tạm dừng lịch sử: giải thích bằng tiếng Việt, kèm mã gốc trong ngoặc để chủ dự án còn báo lại.
-const STOP_REASONS = {
-  'nguoi-dung': 'Bạn đã tạm dừng', 'may-khac-dang-chay': 'Máy khác của tài khoản này đang lấy lịch sử', 'het-nhom': 'Đã lấy xong mọi nhóm',
-  'nhieu-tab': 'Đang mở nhiều hơn một tab Zalo: hãy đóng bớt, chỉ để một tab', 'chua-biet-chat-an': 'Chưa biết danh sách chat ẩn', 'chat-an': 'Nhóm vừa bị ẩn',
-  'khac-tai-khoan': 'Tab Zalo không phải tài khoản đã ghép', 'chua-co-hook': 'Tiện ích chưa gắn được vào tab Zalo (hãy tải lại tab Zalo)',
-  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ lịch sử của Zalo', 'khong-co-imei': 'Chưa thấy mã thiết bị của trang Zalo (hãy tải lại tab Zalo)',
-  'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'het-han': 'Giấy phép hết hạn trước khi gửi', 'da-dung': 'Giấy phép đã dùng', 'sai-lenh': 'Lệnh không hợp lệ', 'khac-ban-chuan-bi': 'Lệnh không khớp bản chuẩn bị',
-  'khong-ro-ket-qua': 'Không rõ kết quả lần gọi trước (tiện ích bị tạm dừng hoặc Zalo không trả lời đúng)', 'chua-ban-giao': 'Có máy cũ bị thu hồi khi chưa cập nhật tiện ích',
-  'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo', 'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng',
-}
-const stopText = reason => {
-  const code = String(reason || '')
-  const loi = /^loi-zalo-(-?\d+)$/.exec(code)
-  const tru = code.startsWith('di-tru-')
-  return `${loi ? `Zalo báo lỗi ${loi[1]}` : tru ? 'Máy này từng gặp lỗi khi chạy bản 1.3' : STOP_REASONS[code] || 'Lỗi khác'} (${code})`
-}
+const { stopText, NAME_REASON_TEXT } = globalThis.ZaloExtensionCore
 const historyText = (history, halt) => {
   if (!history) return ''
   const progress = `Lịch sử nhóm: ${history.groupsDone}/${history.groupsTotal} nhóm xong · ${history.messages} tin`
@@ -58,15 +44,10 @@ const historyText = (history, halt) => {
   return history.groupsTotal ? `${progress}. Sắp bắt đầu` : ''
 }
 // Hỏi tên nhóm: lý do chờ hoặc dừng, kèm mã gốc trong ngoặc.
-const NAME_REASONS = {
-  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ nhóm của Zalo',
-  'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo',
-  'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng', 'dang-chay': 'Trang đang bận', 'khong-ro-ket-qua': 'Tiện ích bị Chrome tạm dừng giữa lúc hỏi, không rõ kết quả', 'khong-co-hook': 'Tiện ích chưa gắn được vào trang Zalo (hãy tải lại tab Zalo)',
-}
 const nameText = names => {
   const code = String(names?.reason || '')
   const loi = /^loi-zalo-(-?\d+)$/.exec(code)
-  const why = `${loi ? `Zalo báo lỗi ${loi[1]}` : NAME_REASONS[code] || 'Lỗi khác'} (${code})`
+  const why = `${loi ? `Zalo báo lỗi ${loi[1]}` : NAME_REASON_TEXT[code] || 'Lỗi khác'} (${code})`
   return names?.status === 'running' ? 'Tên nhóm: đang lấy…' : names?.status === 'paused' ? `Tên nhóm: đã dừng: ${why}` : names?.status === 'waiting' ? `Tên nhóm: chưa lấy được, sẽ thử lại: ${why}` : ''
 }
 const explain = code => ERRORS[code] || 'Chưa thực hiện được. Hãy thử lại.'
@@ -303,6 +284,7 @@ const render = next => {
 }
 const refresh = async () => { try { render(await send({ type: 'get-state' })) } catch { notice('Không đọc được trạng thái tiện ích.') } }
 
+if (new URLSearchParams(location.search).get('view') === 'panel') document.body.classList.add('panel-view')
 if (new URLSearchParams(location.search).get('view') === 'tab') document.body.classList.add('tab-view')
 // Nút Kết nối là bước đồng ý (T5): chỉ cú bấm này mới mở luồng ghép. Nút quay ngay, rồi mới hỏi phần nền.
 $('connect-button').addEventListener('click', async () => {
