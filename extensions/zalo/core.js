@@ -673,7 +673,11 @@
   const classifyHttp = status => status >= 200 && status < 300 ? 'success' : status === 401 ? 'reauth' : status === 403 ? 'wrong-account' : status === 400 || status === 413 ? 'split' : 'retry'
   const retryDelay = (attempt, retryAfter = 0) => Math.min(300000, Math.max(Math.max(1000, Number(retryAfter) || 0), 1000 * (2 ** Math.min(8, Math.max(0, attempt)))))
   // Giới hạn tốc độ gọi Zalo (hàm thuần: phần nền giữ nhật ký trong chrome.storage.local). Ngày tính theo giờ Việt Nam (UTC+7).
-  const PACE = { MIN_GAP_MS: 30000, JITTER_MS: 30000, HOUR_CAP: 60, DAY_CAP: 200 }
+  const PACE = { MIN_GAP_MS: 15000, JITTER_MS: 5000, HOUR_CAP: 60, DAY_CAP: 200 }
+  // Phần nền chờ thêm 0,5 giây để chắc chắn qua mốc 15 giây CRM tính từ lúc cấp, và bớt đúng 0,5 giây độ lệch
+  // để khoảng cách vẫn nằm trong 15–20 giây (15,5–20). `scale` chỉ để test rút ngắn độ lệch.
+  const PACE_BUFFER_MS = 500
+  const livePace = (scale = 1) => ({ ...PACE, MIN_GAP_MS: PACE.MIN_GAP_MS + PACE_BUFFER_MS, JITTER_MS: (PACE.JITTER_MS - PACE_BUFFER_MS) * scale })
   const VN_OFFSET = 7 * 3600000, HOUR_MS = 3600000, DAY_MS = 86400000
   const vnDay = ms => new Date(ms + VN_OFFSET).toISOString().slice(0, 10)
   // `pace` chỉ để test rút ngắn thời gian chờ; mặc định là PACE.
@@ -989,7 +993,7 @@
     if (!c.hidden || c.hiddenOwner !== c.ownUid) return 'chua-biet-chat-an'
     if (c.otherDocAge !== null && c.otherDocAge !== undefined && c.otherDocAge <= OTHER_DOC_MS) return 'nhieu-tab'
     if (c.task === 'group-history' ? isHiddenGroup(c.hidden, ids[0]) : ids.some(id => isHiddenGroup(c.hidden, id) || c.hidden.has(id))) return 'chat-an'
-    if (!(c.sinceLastActive >= 30000)) return 'qua-som'
+    if (!(c.sinceLastActive >= PACE.MIN_GAP_MS)) return 'qua-som' // cùng khoảng cách tối thiểu với phần nền (1.8.0: 15 giây)
     if (!c.hasKey) return 'khong-co-khoa'
     if (!c.hasBase) return 'khong-co-dia-chi'
     if (c.task === 'group-history' && !c.hasImei) return 'khong-co-imei'
@@ -1057,13 +1061,32 @@
    * `chats`: các lựa chọn nhóm đã được CRM xác nhận ({ threadId, isGroup }). `groups`: { [groupId]: { calls, done } }, `counts`: { [groupId]: số tin }.
    * Trả { next: { crmThreadId, groupId } | null, duplicates: [groupId], needed, finished }.
    */
-  const pickHistoryGroup = ({ chats, hidden, groups = {}, counts = {}, cap = HISTORY_CAP, maxCalls = HISTORY_MAX_CALLS }) => {
+  const SETUP_GROUPS = 15
+  const pickSetupGroups = (chats, hidden, max = SETUP_GROUPS) => {
+    const rows = new Map()
+    for (const chat of list(chats)) {
+      if (!chat?.isGroup) continue
+      const id = canonicalGroupId(String(chat.threadId ?? ''))
+      if (!id || isHiddenGroup(hidden, id)) continue
+      const at = Number.isFinite(chat.lastAt) ? chat.lastAt : 0
+      if (!rows.has(id) || at > rows.get(id)) rows.set(id, at)
+    }
+    return [...rows].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, max).map(([id]) => id)
+  }
+  const setupSteps = ({ connected, knowsHidden, synced, restoreProblem, groups, historyPicked, namesLeft, halt, historyStatus, historyReason, namesStatus, namesReason }) => {
+    const sync = connected && knowsHidden && synced ? 'done' : 'running'
+    const history = { state: groups == null ? 'waiting' : historyPicked.needed === 0 ? 'done' : 'running', done: historyPicked.finished, total: historyPicked.needed + historyPicked.finished }
+    const names = { state: namesLeft === 0 ? 'done' : 'running', left: namesLeft }
+    return { sync, history, names, done: sync === 'done' && history.state === 'done' && names.state === 'done', stopped: halt?.reason || restoreProblem || (historyStatus === 'paused' && historyReason) || (namesStatus === 'paused' && namesReason) || '' }
+  }
+  const setupEtaMs = ({ historyLeft, namesLeft, pace = PACE }) => (historyLeft * HISTORY_MAX_CALLS + Math.ceil(namesLeft / NAME_BATCH)) * (pace.MIN_GAP_MS + pace.JITTER_MS / 2)
+  const pickHistoryGroup = ({ chats, hidden, groups = {}, counts = {}, cap = HISTORY_CAP, maxCalls = HISTORY_MAX_CALLS, only }) => {
     const byId = new Map()
     const dup = new Set()
     for (const chat of list(chats)) {
       if (!chat?.isGroup) continue
       const groupId = canonicalGroupId(String(chat.threadId ?? ''))
-      if (!groupId) continue
+      if (!groupId || (only != null && !only.has(groupId))) continue
       if (byId.has(groupId)) dup.add(groupId)
       else byId.set(groupId, String(chat.threadId))
     }
@@ -1411,6 +1434,29 @@ function expandQuickReply(content, { customerName, employeeName, channelName } =
   return content.replace(/\{([^{}]+)\}/g, (token, name) => values.has(name) ? (values.get(name) ?? '') : token)
 }
 
+const STOP_REASONS = {
+  'nguoi-dung': 'Bạn đã tạm dừng', 'may-khac-dang-chay': 'Máy khác của tài khoản này đang lấy lịch sử', 'het-nhom': 'Đã lấy xong mọi nhóm',
+  'nhieu-tab': 'Đang mở nhiều hơn một tab Zalo: hãy đóng bớt, chỉ để một tab', 'chua-biet-chat-an': 'Chưa biết danh sách chat ẩn', 'chat-an': 'Nhóm vừa bị ẩn',
+  'khac-tai-khoan': 'Tab Zalo không phải tài khoản đã ghép', 'chua-co-hook': 'Tiện ích chưa gắn được vào tab Zalo (hãy tải lại tab Zalo)',
+  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ lịch sử của Zalo', 'khong-co-imei': 'Chưa thấy mã thiết bị của trang Zalo (hãy tải lại tab Zalo)',
+  'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'het-han': 'Giấy phép hết hạn trước khi gửi', 'da-dung': 'Giấy phép đã dùng', 'sai-lenh': 'Lệnh không hợp lệ', 'khac-ban-chuan-bi': 'Lệnh không khớp bản chuẩn bị',
+  'khong-ro-ket-qua': 'Không rõ kết quả lần gọi trước (tiện ích bị tạm dừng hoặc Zalo không trả lời đúng)', 'chua-ban-giao': 'Có máy cũ bị thu hồi khi chưa cập nhật tiện ích',
+  'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo', 'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng',
+}
+const stopText = reason => {
+  if (reason === 'crm-chua-tra-ds') return 'Chưa lấy được danh sách chat từ CRM. Tiện ích tự thử lại mỗi phút.'
+  if (reason === 'ds-crm-khac') return 'Danh sách chat trên CRM có chat chưa có ở máy này. Bấm Bỏ qua, dùng luôn để dùng tiếp.'
+  const code = String(reason || '')
+  const loi = /^loi-zalo-(-?\d+)$/.exec(code)
+  const tru = code.startsWith('di-tru-')
+  return `${loi ? `Zalo báo lỗi ${loi[1]}` : tru ? 'Máy này từng gặp lỗi khi chạy bản 1.3' : STOP_REASONS[code] || 'Lỗi khác'} (${code})`
+}
+const NAME_REASON_TEXT = {
+  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ nhóm của Zalo',
+  'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo',
+  'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng', 'dang-chay': 'Trang đang bận', 'khong-ro-ket-qua': 'Tiện ích bị Chrome tạm dừng giữa lúc hỏi, không rõ kết quả', 'khong-co-hook': 'Tiện ích chưa gắn được vào trang Zalo (hãy tải lại tab Zalo)',
+}
+const matchFeature = (label, query) => normalizeQuickReplySearch(label).includes(normalizeQuickReplySearch(query))
 function normalizeQuickReplySearch(text) {
   return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
 }
@@ -1434,7 +1480,7 @@ function normalizeQuickReplySearch(text) {
     if (!hasToken) return { show: 'need-crm' }
     return { show: chat.isGroup ? 'group' : 'customer' }
   }
-  const api = { expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { stopText, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

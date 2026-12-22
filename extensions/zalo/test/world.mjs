@@ -25,7 +25,7 @@ const createCrm = () => {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
     down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0, pairTokens: createPairTokens(), panelGrants: createPairTokens(), panelTokens: new Set(), extId: '',
-    panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [],
+    panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [], panelRepliesStatus: 200, panelTagStatus: 200,
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
@@ -48,7 +48,7 @@ const createCrm = () => {
       if (path === 'panel-grants' && req.method === 'POST') return send(res, 200, { grant: crm.panelGrants.issue(body?.challenge) })
       if (path === 'pair' && req.method === 'POST') {
         if (!crm.pairTokens.claim(body?.pairToken, body?.verifier)) return send(res, 401, null, 'PAIRING_INVALID')
-        const t = `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
+        const t = crm.reuseToken || `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
         const ch = channelOf(body.zaloUserId)
         crm.tokens.set(t, { uid: body.zaloUserId }); ch.devices.set(t, { revoked: false, handoff: null, createdAt: Date.now() })
         return send(res, 200, { deviceToken: t, channelId: `channel-${body.zaloUserId}` })
@@ -77,13 +77,13 @@ const createCrm = () => {
           return send(res, 200, group ? { kind: 'group', staffName: 'Nhân viên', channelName: 'Kênh' } : crm.panelChats.get(url.searchParams.get('threadId')) || { kind: 'notFound', staffName: 'Nhân viên', channelName: 'Kênh' })
         }
         if (path === 'panel/tags' && req.method === 'GET') return send(res, 200, crm.panelTags)
-        if (path === 'panel/quick-replies' && req.method === 'GET') return send(res, 200, replies)
+        if (path === 'panel/quick-replies' && req.method === 'GET') return crm.panelRepliesStatus !== 200 ? send(res, crm.panelRepliesStatus, null, 'PANEL_ERROR') : send(res, 200, replies)
         if (/^panel\/customers\/[^/]+\/notes$/.test(path) && req.method === 'POST') return send(res, 200, { body: body?.body })
-        if (/^panel\/customers\/[^/]+\/tags\/[^/]+$/.test(path) && ['POST', 'DELETE'].includes(req.method)) return send(res, 200, {})
+        if (/^panel\/customers\/[^/]+\/tags\/[^/]+$/.test(path) && ['POST', 'DELETE'].includes(req.method)) return crm.panelTagStatus !== 200 ? send(res, crm.panelTagStatus, null, 'PANEL_ERROR') : send(res, 200, {})
         return send(res, 404, null, 'NOT_FOUND')
       }
       if (path === 'heartbeat') return send(res, 200, { active: true })
-      if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
+      if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; if (crm.failChats) { res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ success: true, data: [] })) } return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
       if (path === 'profile' && req.method === 'PUT') {
         crm.profiles.push({ uid: info.uid, body, raw, at: Date.now() })
         if (crm.profileStatus !== 200) return send(res, crm.profileStatus, null, `TEST_${crm.profileStatus}`)
@@ -92,6 +92,7 @@ const createCrm = () => {
       if (path === 'chats' && req.method === 'PUT') { ch.chats = body.chats; return send(res, 200, { count: body.chats.length }) }
       if (path === 'messages' && req.method === 'POST') {
         crm.messages.push(body)
+        if (crm.holdMessages) await crm.holdMessages
         if (crm.failMessages) return send(res, crm.failMessages, null, 'TEST_FAIL')
         const results = body.messages.map(m => {
           const selected = ch.chats.some(c => c.threadId === m.threadId)
@@ -364,7 +365,7 @@ export const createWorld = async (options = {}) => {
     const info = (await w.call('Target.getTargets')).result.targetInfos.find(x => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${extId}/`))
     assert.ok(info, 'không thấy service worker của tiện ích')
     w.sw = await w.attach(info.targetId)
-    await w.run(w.sw, `globalThis.__testPaceScale = ${options.paceScale ?? 0.01}`) // chỉ rút độ ngẫu nhiên; khoảng cách tối thiểu 30 giây luôn thật
+    await w.run(w.sw, `globalThis.__testPaceScale = ${options.paceScale ?? 0.01}`) // chỉ rút độ ngẫu nhiên; khoảng cách tối thiểu 15 giây luôn thật
   }
   /** Cho phần nền ngủ rồi đánh thức: bộ nhớ trong (liveRunId...) mất, storage và IndexedDB còn. */
   w.restartWorker = async () => {

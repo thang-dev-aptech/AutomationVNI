@@ -137,6 +137,13 @@ Bản đo bảng bên ghi nhận thụ động tín hiệu mở chat và cấu t
 Bản đo không gửi mã chat, tên, nội dung hay dữ liệu chat ẩn.
 Mở popup tiện ích và chọn sao chép báo cáo kỹ thuật để lấy kết quả.
 
-## Bảng bên
+## Bảng bên (bản 1.8.0)
 
-Mở bằng nút “Mở bảng bên” trong popup hoặc biểu tượng side panel của Chrome. Mở CRM và đăng nhập để xem thông tin khách. Bảng chỉ nhận chat mở bằng cú bấm; chat ẩn không bao giờ hiện khách.
+- **Bấm icon tiện ích là mở bảng bên**, không còn popup. Đang ở tab khác thì tiện ích chuyển sang tab Zalo (không có thì mở một tab `https://chat.zalo.me/`). Bảng chỉ có trên tab Zalo; tab rời Zalo hoặc tải trang khác thì bảng của tab đó tắt và chat đang mở bị xoá.
+- **Lần đầu sau khi ghép, bảng bị khoá** cho tới khi xong 3 bước: đồng bộ danh sách chat, lấy tin cũ, lấy tên nhóm. Màn khoá hiện tiến độ; trong lúc khoá vẫn bấm được Kết nối CRM, Chép báo cáo, Ngắt kết nối. Ghép lại cùng tài khoản không khoá lại. Nếu bị dừng an toàn trong lúc khoá, màn khoá hiện lý do kèm "Gỡ dừng an toàn" và "Bỏ qua, dùng luôn" (bỏ qua thì mở khoá, ô Tin cũ có cảnh báo).
+- **Màn ô chức năng** chia 5 nhóm: Khách hàng (Khách đang chat, Thẻ, Ghi chú, Lịch sử), Tin mẫu, Dữ liệu CRM (Xuất hội thoại, File khách), Đồng bộ (Chat, Tin cũ, Tên nhóm, Chat ẩn), Hệ thống (Kết nối CRM, Chép báo cáo, Ngắt kết nối). Ô tìm lọc theo tên, không phân biệt dấu. Bấm tên nhóm để thu gọn.
+- **Tin cũ chỉ lấy cho 15 nhóm** có tin gần nhất lúc bắt đầu; nhóm khác chỉ có tin mà Zalo Web tự tải, như trước 1.4.0. Hỏi tên nhóm vẫn áp cho mọi nhóm chưa tên.
+- **Nhịp lời gọi Zalo khoảng 15–20 giây** một lần cùng máy (trước đây khoảng 45–60 giây). CRM cấp lượt kế sớm nhất 15 giây sau lượt trước; giới hạn 60 mỗi giờ, 200 mỗi ngày giữ nguyên. Thời gian khoá xấu nhất ước khoảng 10–11 phút (120 giây chờ sau ghép, cộng 15 nhóm × 2 lời gọi).
+- Mở CRM và đăng nhập để xem thông tin khách. Bảng chỉ nhận chat mở bằng cú bấm; chat ẩn không bao giờ hiện khách (mọi ô khách hiện "Không hiện cho chat này").
+
+**Cần thử tay trên Zalo thật trước khi phát hành:** 4 phép thử của 1.7.0; bấm icon trên tab Zalo và tab khác; lên bản từ 1.7.0 (không bị khoá lại nếu đã đồng bộ); thời gian khoá thực tế khi có 15 nhóm.

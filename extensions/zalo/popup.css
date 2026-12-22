@@ -115,3 +115,5 @@ body.tab-view .chat-list { max-height: none; }
 .notice { font-size: 13px; }
 .notice:empty { display: none; }
 footer { text-align: center; }
+
+body.panel-view #menu-button, body.panel-view #open-panel-button, body.panel-view #chat-section, body.panel-view #history-section, body.panel-view #metrics, body.panel-view .top { display: none !important; }

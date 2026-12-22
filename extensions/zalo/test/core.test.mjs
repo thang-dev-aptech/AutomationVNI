@@ -14,7 +14,8 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.deepEqual(manifest.host_permissions, ['https://chat.zalo.me/*', ...origins.map(origin => `${origin}/*`)])
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
-  assert.equal(manifest.action.default_popup, 'popup.html')
+  assert.equal(manifest.action.default_popup, undefined)
+  assert.equal(manifest.version, '1.8.0')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -164,15 +165,21 @@ test('includeChats: lấy mọi chat có tin, tên tạm là mã chat, quá gi�
 
 test('giới hạn tốc độ gọi Zalo', () => {
   const T = Date.UTC(2026, 11, 12, 1, 0)
-  assert.deepEqual(core.PACE, { MIN_GAP_MS: 30000, JITTER_MS: 30000, HOUR_CAP: 60, DAY_CAP: 200 })
+  assert.deepEqual(core.PACE, { MIN_GAP_MS: 15000, JITTER_MS: 5000, HOUR_CAP: 60, DAY_CAP: 200 })
   assert.equal(core.nextCallAt({ calls: [] }, T, 0), T)
-  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0), T + 30000)
-  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0.5), T + 45000)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0), T + 15000)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1000, 0.5), T + 17500)
   assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0.5, { ...core.PACE, MIN_GAP_MS: 300, JITTER_MS: 300 }), T + 450)
+  // Nhịp phần nền thật: 15,5 giây tới dưới 20 giây, không bao giờ vượt 20 giây
+  assert.deepEqual(core.livePace(), { ...core.PACE, MIN_GAP_MS: 15500, JITTER_MS: 4500 })
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0, core.livePace()), T + 15500)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0.9999, core.livePace()), T + 19999)
+  assert.ok(core.nextCallAt({ calls: [T] }, T + 1, 0.99999999, core.livePace()) <= T + 20000)
+  assert.equal(core.livePace(0.01).JITTER_MS, 45)
   // Mô phỏng 100 lần gọi liên tiếp.
   let log = { calls: [] }; let t = T; const times = []
   for (let i = 0; i < 100; i++) { t = core.nextCallAt(log, t, Math.random()); log = core.recordCall(log, t); times.push(t) }
-  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 30000)
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 15000)
   for (let i = 0; i < times.length; i++) assert.ok(times.filter(x => x >= times[i] && x < times[i] + 3600000).length <= 60)
   const perDay = {}; for (const x of times) perDay[core.vnDay(x)] = (perDay[core.vnDay(x)] || 0) + 1
   assert.ok(Object.values(perDay).every(n => n <= 200))
@@ -401,7 +408,7 @@ test('preSendReason: danh sách đóng các lý do trước phát, đúng thứ 
   t({ hidden: null }, 'chua-biet-chat-an'); t({ hiddenOwner: 'other' }, 'chua-biet-chat-an'); t({ hiddenOwner: null }, 'chua-biet-chat-an')
   t({ otherDocAge: 19999 }, 'nhieu-tab'); t({ otherDocAge: 20001 }, null)
   t({ hidden: new Set(['g123']) }, 'chat-an'); t({ hidden: new Set(['123']) }, 'chat-an')
-  t({ sinceLastActive: 29999 }, 'qua-som'); t({ sinceLastActive: 30000 }, null)
+  t({ sinceLastActive: 14999 }, 'qua-som'); t({ sinceLastActive: 15000 }, null)
   t({ hasKey: false }, 'khong-co-khoa'); t({ hasBase: false }, 'khong-co-dia-chi'); t({ hasImei: false }, 'khong-co-imei'); t({ hasVersion: false }, 'khong-ro-phien-ban'); t({ busy: true }, 'dang-chay')
   // fire
   const fire = { mode: 'fire', preparedNonce: '11111111-2222-4333-8444-555555555555', ttlMs: 10000, monoAge: 100, wallAge: 100 }
@@ -1187,4 +1194,41 @@ test('panelView: từng nhánh theo đúng thứ tự', () => {
 test('chatRowOk: rộng 200 và 3 khoá khác nhau thì true; rộng 199, hoặc 3 khoá trùng nhau, hoặc 2 khoá + null thì false', () => {
   assert.equal(core.chatRowOk({ width: 200, siblingKeys: ['a', 'b', 'c'] }), true)
   for (const [width, siblingKeys] of [[199, ['a', 'b', 'c']], [200, ['a', 'a', 'a']], [200, ['a', 'b', null]]]) assert.equal(core.chatRowOk({ width, siblingKeys }), false)
+})
+
+
+test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
+  const T = 1_800_000_000_000
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0), T + 15000)
+  assert.equal(core.nextCallAt({ calls: [T] }, T + 1, 0.9999), T + 19999)
+  const chats = Array.from({ length: 20 }, (_, i) => ({ threadId: String(i), isGroup: true, lastAt: i }))
+  chats.push({ threadId: '20', isGroup: true }, { threadId: '21', isGroup: true, lastAt: 18 }, { threadId: '99', isGroup: false, lastAt: 100 })
+  assert.deepEqual(core.pickSetupGroups(chats, new Set(['19'])), ['18', '21', ...Array.from({ length: 13 }, (_, i) => String(17 - i))])
+  const rows = [1, 2, 3].map(i => ({ threadId: String(i), isGroup: true })).concat({ threadId: 'g3', isGroup: true })
+  const pick = only => core.pickHistoryGroup({ chats: rows, hidden: new Set(), only })
+  assert.deepEqual(pick(new Set(['1'])), { next: { crmThreadId: '1', groupId: '1' }, duplicates: [], needed: 1, finished: 0 })
+  assert.deepEqual(pick(new Set()), { next: null, duplicates: [], needed: 0, finished: 0 })
+  assert.equal(pick(null).needed + pick(null).finished, 3)
+  assert.deepEqual(pick(null).duplicates, ['3'])
+  const args = { connected: true, knowsHidden: true, synced: true, groups: null, historyPicked: { needed: 0, finished: 0 }, namesLeft: 0 }
+  assert.equal(core.setupSteps(args).history.state, 'waiting')
+  assert.equal(core.setupSteps(args).done, false)
+  args.groups = []
+  assert.equal(core.setupSteps(args).history.state, 'done')
+  assert.equal(core.setupSteps(args).done, true)
+  assert.equal(core.setupSteps(args).stopped, '')
+  assert.equal(core.setupSteps({ ...args, halt: { reason: 'chua-ban-giao' } }).stopped, 'chua-ban-giao')
+  assert.equal(core.setupSteps({ ...args, historyStatus: 'paused', historyReason: 'nhieu-tab' }).stopped, 'nhieu-tab')
+  assert.equal(core.setupSteps({ ...args, restoreProblem: 'crm-chua-tra-ds', historyStatus: 'paused', historyReason: 'nhieu-tab' }).stopped, 'crm-chua-tra-ds')
+  assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac' }).stopped, 'ds-crm-khac')
+  assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac', halt: { reason: 'chua-ban-giao' } }).stopped, 'chua-ban-giao')
+  assert.equal(core.setupEtaMs({ historyLeft: 2, namesLeft: 21 }), 6 * 17500)
+})
+
+test('1.8.0: tìm chức năng không phân biệt dấu', () => {
+  assert.equal(core.matchFeature('Ghi chú', 'ghi chu'), true)
+  assert.equal(core.matchFeature('Tin mẫu', 'ghi chu'), false)
+  assert.equal(core.matchFeature('Thẻ', ''), true)
+  assert.equal(core.stopText('crm-chua-tra-ds'), 'Chưa lấy được danh sách chat từ CRM. Tiện ích tự thử lại mỗi phút.')
+  assert.equal(core.stopText('ds-crm-khac'), 'Danh sách chat trên CRM có chat chưa có ở máy này. Bấm Bỏ qua, dùng luôn để dùng tiếp.')
 })

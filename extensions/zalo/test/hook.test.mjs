@@ -181,7 +181,7 @@ test('hook: hai lời gọi liền nhau bị chặn qua-som theo thời điểm 
   page.login('me'); page.hide([])
   await page.run(prep(NONCE(11)))
   assert.equal((await page.run({ kind: 'fire', nonce: NONCE(11), ttlMs: 10000 })).reason, 'da-gui')
-  page.fake.mono += 29000
+  page.fake.mono += 14000
   assert.equal((await page.run(prep(NONCE(12)))).reason, 'qua-som')
   page.fake.mono += 2000
   assert.equal((await page.run(prep(NONCE(12)))).reason, 'san-sang')
