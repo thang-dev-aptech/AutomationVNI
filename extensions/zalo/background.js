@@ -121,7 +121,7 @@ const clearPanelAuth = () => {
   panelEpoch += 1
   const pending = [...new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys(), ...tabSeq.keys()])]
     .map(id => panelEvent(id, () => {}))
-  return panelWrite(() => chrome.storage.session.remove('panelAuth')).then(() => Promise.all(pending))
+  return panelWrite(() => chrome.storage.session.remove('panelAuth')).then(() => { noteFriends(); return Promise.all(pending) })
 }
 // So sánh và xoá trong cùng hàng đợi ghi với việc cấp thẻ mới.
 const clearRejectedPanelAuth = token => panelWrite(async () => {
@@ -134,6 +134,7 @@ const clearRejectedPanelAuth = token => panelWrite(async () => {
     after.set(id, tabSeq.get(id))
   }
   await chrome.storage.session.remove('panelAuth')
+  noteFriends()
   return { before, after }
 })
 const lastView = new Map()
@@ -453,8 +454,16 @@ const historyPublic = async state => {
   const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden: await loadHidden(uid), groups: meta.groups, counts: meta.counts, only: onlyFor(state) }) : { needed: 0, finished: 0 }
   return {
     status: state.history?.status || 'idle', reason: C.historyReason(state.history?.reason || ''), groupsTotal: picked.needed + picked.finished, groupsDone: picked.finished,
-    messages: Object.entries(meta.counts).filter(([id]) => !onlyFor(state) || onlyFor(state).has(id)).reduce((sum, [, n]) => sum + n, 0), cancelling: !!state.activeRun?.cancelled,
+    messages: Object.entries(meta.counts).filter(([id]) => !onlyFor(state) || onlyFor(state).has(id)).reduce((sum, [, n]) => sum + n, 0), cancelling: !!state.activeRun?.cancelled && !C.isFriendTask(state.activeRun.task),
   }
+}
+/** Vì sao lượt gửi đang đứng yên, để màn Kết bạn nói cho nhân viên; '' khi không có gì cản. Cùng các điều kiện của `openRun`. */
+const friendWaitReason = async (state, knowsHidden) => {
+  if (!state.deviceToken || !friendRunning) return ''
+  const found = await zaloTabs()
+  if (found.length !== 1) return found.length ? 'nhieu-tab' : 'khong-co-tab'
+  const uid = tabs.get(found[0].id)
+  return !uid ? 'chua-co-hook' : uid !== state.pairedUid ? 'khac-tai-khoan' : knowsHidden ? '' : 'chua-biet-chat-an'
 }
 const publicState = async () => {
   await ensureTabs()
@@ -472,6 +481,8 @@ const publicState = async () => {
     crmOrigin: state.crmOrigin || '', queueCount, lastSentAt: state.lastSentAt || null, dropped: state.dropped || 0,
     setup, history: await historyPublic(state), halt: await haltPublic(state), waitHandoff: !!state.waitHandoff,
     groupNames: { status: state.groupNames?.status || 'idle', reason: state.groupNames?.reason || '' },
+    friends: { running: !!state.deviceToken && friendRunning, seq: friendSeq, wait: await friendWaitReason(state, knowsHidden),
+      login: (await chrome.storage.session.get('panelAuth')).panelAuth?.issuedAt ?? null }, // lần đăng nhập CRM đang dùng: đổi thì màn Kết bạn phải ẩn tới khi CRM xác nhận lại là ai
     netError: state.netError || '', selectionPending: !!state.selectionPending,
     chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
     connect: flowPublic(await readFlow()), crm: crmPublic(), originRemoved: !!state.originRemoved,
@@ -520,6 +531,7 @@ const applyResponseState = async (state, used, status) => {
       // C4b: 401 giữ ô activeRun ở pha sending (đợi kết quả fire), các pha khác thì giải phóng. pendingReports và bốn store lịch sử được giữ.
       await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, ...(state.activeRun && C.detachRunDecision(state.activeRun.phase) === 'release' ? { activeRun: null } : {}) })
       await transact((queue, seen) => { queue.clear(); seen.clear() })
+      await clearFriendUids()
       return { ok: false, reauth: true }
     }
     if (kind === 'wrong-account') { await save({ blocked: true }); return { ok: false, reauth: false } }
@@ -818,6 +830,10 @@ const dropHiddenLocal = async (state, hidden) => {
     const kept = keys.filter(key => !C.isHiddenChat(hidden, { isGroup: key.startsWith('group:'), threadId: key.slice(key.indexOf(':') + 1) }))
     if (kept.length !== keys.length) await save({ [field]: { ...(state[field] || {}), [owner]: kept } })
   }
+  // Mã Zalo của người vừa tìm thấy: vào danh sách ẩn thì không giữ lại.
+  const friendUids = await loadFriendUids()
+  const friendKept = Object.entries(friendUids).filter(([, row]) => !hidden.has(row.peerUid) && !C.isHiddenGroup(hidden, row.peerUid))
+  if (friendKept.length !== Object.keys(friendUids).length) await chrome.storage.session.set({ friendUids: Object.fromEntries(friendKept) })
   // Mã nhóm đã hỏi tên cũng là mã chat: chat ẩn thì không giữ lại.
   const asked = Object.entries(state.groupAskedAt || {}).filter(([id]) => !hidden.has(id) && !C.isHiddenGroup(hidden, id))
   if (asked.length !== Object.keys(state.groupAskedAt || {}).length) await save({ groupAskedAt: Object.fromEntries(asked) })
@@ -898,6 +914,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       const state = await load()
       const name = text(data.name, 200).trim() || (state.observed?.uid === uid ? state.observed.name : '') || 'Tài khoản Zalo'
       const other = state.observed && state.observed.uid !== uid
+      if (state.deviceToken && state.pairedUid !== uid) await clearFriendUids()
       await save({
         observed: { uid, name, fromLogin: !!data.fromLogin },
         ...(state.deviceToken && state.pairedUid === uid && name !== 'Tài khoản Zalo' ? { pairedName: name } : {}),
@@ -1154,6 +1171,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
   let myGen = null // thế hệ của lần ghép này (để chỉ settle đúng lần này)
   await locked(async () => {
     await transact((queue, seen) => { queue.clear(); seen.clear() })
+    await clearFriendUids()
     const old = await load()
     // Bằng chứng 1.3 chỉ dùng cho liên kết ghép đầu tiên trên cùng UID với tài khoản cũ.
     const legacy = old.legacyPending?.uid === observed.uid ? old.legacyPending : null
@@ -1165,7 +1183,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
       pairGen, lastPairGen: pairGen, pairedAt: Date.now(), pairSettled: false, // pairSettled: chưa quyết định xong pairRestore; replayMessages chờ
       crmOrigin: origin, deviceToken: data.deviceToken, pairedUid: observed.uid, pairedName: observed.name, needsPair: false, blocked: false,
       netError: '', selectedChats: [], serverChats: [], selectionPending: false, failures: 0, retryAt: 0, lastSentAt: null, dropped: 0, pairRestore: null,
-      handoffRetryAt: 0, profilePending: null, profileRetryAt: 0, profileFailures: 0, profileUnsupported: null,
+      handoffRetryAt: 0, friendRetryAt: 0, profilePending: null, profileRetryAt: 0, profileFailures: 0, profileUnsupported: null,
       handoffs: { [link]: { hadLegacy: !!legacy?.hadLegacy, haltReason: legacy?.haltReason ?? null, done: false } },
       activeHalt: legacy?.haltReason ? { link, reason: legacy.haltReason, haltSeq: null } : null,
       ...(legacy ? { legacyPending: null } : {}),
@@ -1300,8 +1318,9 @@ const disconnect = async () => {
   await locked(async () => {
     const { activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
+    await clearFriendUids()
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
-    const keep = new Set(['observed', 'stats', 'callLog', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated', 'setup'])
+    const keep = new Set(['observed', 'stats', 'callLog', 'friendPace', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated', 'setup'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
   })
@@ -1393,6 +1412,32 @@ let liveRunId = null // chỉ trong bộ nhớ: ô activeRun có runId khác là
 let activeBusy = false
 let activeTimer = null
 let activeSoonTimer = null
+let friendRunning = false // CRM vừa trả `friend` cho liên kết này; phần nền không tự đếm người còn lại
+let friendSeq = Date.now() // tăng khi một bước kết bạn kết thúc hoặc lượt đổi trạng thái; bắt đầu từ đồng hồ để không lùi khi phần nền ngủ dậy
+let friendWake = false
+const noteFriends = () => { friendSeq += 1; announce() }
+const setFriendRunning = on => { if (friendRunning !== on) { friendRunning = on; noteFriends() } }
+// Mã Zalo của người vừa tìm thấy: { [itemId]: { link, uid, peerUid } }, chỉ trong storage.session, mọi lần ghi nằm trong `locked`.
+const loadFriendUids = async () => (await chrome.storage.session.get('friendUids')).friendUids || {}
+const clearFriendUids = () => chrome.storage.session.remove('friendUids')
+const dropFriendUid = async itemId => {
+  const { [itemId]: gone, ...rest } = await loadFriendUids()
+  if (gone) await chrome.storage.session.set({ friendUids: rest })
+}
+/** Danh sách ẩn dùng cho kết bạn, gồm cả bản vừa nhận còn chờ xử lý. null = chưa biết, khác với danh sách rỗng. */
+const friendHidden = async state => {
+  if (!await hiddenKnown(state)) return null
+  const stored = await loadHidden(state.pairedUid)
+  return new Set([...stored, ...(hiddenLatest.get(state.pairedUid) || [])])
+}
+/** Mã Zalo của một dòng nếu còn dùng được ngay lúc này (H4), không thì null. */
+const friendPeerOf = async (state, itemId, link, uid) => {
+  const entry = (await loadFriendUids())[itemId]
+  return C.friendPeer(entry, { link, uid, hidden: await friendHidden(state) })
+}
+/** Chỉ hoãn kết bạn, không đụng lịch của tên nhóm và tin cũ. Luôn chờ ít nhất 1 giây để không quay vòng. */
+const friendWait = (state, ms) => ({ friendRetryAt: Math.max(state.friendRetryAt || 0, Date.now() + Math.max(1000, ms || 0)) })
+const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
 
 const fingerprints = new Map()
 const tokenFingerprint = async token => {
@@ -1547,13 +1592,13 @@ const setHaltFrom = async (link, data) => {
     else if (!reason && state.activeHalt?.link === link && seq !== null && state.activeHalt.haltSeq !== null && seq !== state.activeHalt.haltSeq) { /* CRM không còn dừng: để người dùng gỡ hoặc `state` quyết định */ }
   })
 }
-/** Lấy `handoffDone` và dừng hiện hành của kênh qua GET state (sau ghép, hoặc khi phản hồi trước bị mất). */
+/** Lấy `handoffDone`, dừng hiện hành và việc kết bạn kế của kênh qua GET state. Trả { link, itemId, step } hoặc null. */
 const learnActiveState = async () => {
   const state = await load()
   const link = await linkOf(state)
-  if (!link) return
+  if (!link) { setFriendRunning(false); return null }
   const { status, data } = await callCrm(state, 'GET', 'active-calls/state')
-  if (!await acceptResponse(state, status) || !data) return
+  if (!await acceptResponse(state, status) || !data) return null
   await locked(async () => {
     const now = await load()
     if (await linkOf(now) !== link) return
@@ -1580,6 +1625,10 @@ const learnActiveState = async () => {
     if (Object.keys(patch).length) await save(patch)
   })
   await setHaltFrom(link, data)
+  if (await linkOf(await load()) !== link) return null
+  const step = C.friendStepOf(data)
+  setFriendRunning(!!step)
+  return step ? { ...step, link } : null
 }
 /** C3.0: gửi lại handoff và báo cáo chờ của liên kết hiện tại. Trả true khi không còn gì chờ. */
 const flushPending = async () => {
@@ -1612,12 +1661,24 @@ const flushPending = async () => {
   for (const report of mine) {
     const fresh = await load()
     if (await linkOf(fresh) !== link) return true
-    const { status, data, raw } = await callCrm(fresh, 'POST', 'active-calls/result', { nonce: report.nonce, outcome: report.outcome, ...(Number.isSafeInteger(report.errorCode) ? { errorCode: report.errorCode } : {}) })
+    // Mã Zalo không nằm trong báo cáo đã lưu: xét lại ngay trước MỖI lần gửi, kể cả gửi lại (H4). Thiếu mã thì CRM đưa dòng về chờ.
+    const peerId = report.itemId && report.friendResult === 'found' ? await friendPeerOf(fresh, report.itemId, link, report.uid) : null
+    const { status, data, raw } = await callCrm(fresh, 'POST', 'active-calls/result', {
+      nonce: report.nonce, outcome: report.outcome, ...(Number.isSafeInteger(report.errorCode) ? { errorCode: report.errorCode } : {}),
+      ...(report.friendResult ? { friendResult: report.friendResult } : {}), ...(peerId ? { peerId } : {}),
+    })
     if (!await acceptResponse(fresh, status)) return false
     const reason = raw?.reason
-    if (status === 200 || status === 404 || (status === 409 && reason === 'da-co-ket-qua')) {
-      await locked(async () => { const now = await load(); await save({ pendingReports: (now.pendingReports || []).filter(r => !(r.link === link && r.nonce === report.nonce)) }) })
-      await setHaltFrom(link, status === 404 ? null : (data || raw))
+    // 400 cho báo cáo kết bạn: gửi lại cũng không được nhận, giữ lại thì chặn mọi việc khác. CRM tự chốt khi giấy phép hết hạn.
+    if (status === 200 || status === 404 || (status === 409 && reason === 'da-co-ket-qua') || (status === 400 && report.itemId)) {
+      await locked(async () => {
+        const now = await load()
+        await save({ pendingReports: (now.pendingReports || []).filter(r => !(r.link === link && r.nonce === report.nonce)) })
+        // Còn dùng mã cho bước mời kế tiếp: vừa tìm thấy và CRM đã có mã, hoặc lời mời chưa phát. Còn lại thì bỏ mã.
+        if (report.itemId && !(status === 200 && (peerId || report.outcome === 'not-sent'))) await dropFriendUid(report.itemId)
+      })
+      if (report.itemId) noteFriends()
+      await setHaltFrom(link, status === 404 || status === 400 ? null : (data || raw))
     } else return false
   }
   return ((await load()).pendingReports || []).length === 0 && !((await load()).handoffs?.[link] && !(await load()).handoffs[link].done)
@@ -1633,20 +1694,21 @@ const wakeRun = () => locked(async () => {
   const historyDone = same && run.phase === 'sending' && run.task === 'group-history' && await hasHistoryDone(run.uid, run.nonce)
   const decision = C.wakeRunDecision({ phase: run.phase, sameLink: same, historyDone })
   if (decision === 'release') return save({ activeRun: null })
-  if (decision === 'not-sent' || decision === 'done') return save({ activeRun: null, pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: decision }] })
-  await save({ activeRun: null, activeHalt: { link, reason: 'khong-ro-ket-qua', haltSeq: null }, pendingReports: [...(state.pendingReports || []), { link, nonce: run.nonce, outcome: 'unknown' }] })
+  if (decision === 'not-sent' || decision === 'done') return save({ activeRun: null, pendingReports: pushReport(state, run, decision) })
+  await save({ activeRun: null, activeHalt: { link, reason: 'khong-ro-ket-qua', haltSeq: null }, pendingReports: pushReport(state, run, 'unknown') })
 })
 
 // ── C3. Một lượt chủ động ─────────────────────────────────────────────────────
 const stillOwn = (state, run, phase) => state.activeRun?.runId === run.runId && state.activeRun.nonce === run.nonce && state.activeRun.phase === phase
 /** Q1: được phát tiếp không? Gọi trong locked. `before` là số lượt (calls) trước khi tăng. */
-const q1 = async (state, run, phase) => {
+const q1 = async (state, run, phase, peerUid = null) => {
   if (!stillOwn(state, run, phase) || state.activeRun.cancelled) return false
   if (!state.deviceToken || await linkOf(state) !== run.link || state.pairedUid !== run.uid || state.blocked) return false
   if (state.activeHalt?.link === run.link) return false
   const found = await zaloTabs()
   const docs = await loadTabDocs()
   if (found.length !== 1 || found[0].id !== run.tabId || docs[run.tabId]?.docId !== run.docId) return false
+  if (C.isFriendTask(run.task)) return friendReady(state, run, peerUid)
   const hidden = await loadHidden(run.uid)
   if (run.task === 'group-history') {
     if (state.history?.status !== 'running') return false
@@ -1657,9 +1719,18 @@ const q1 = async (state, run, phase) => {
   }
   return run.ids.every(id => !hidden.has(id) && !C.isHiddenGroup(hidden, id))
 }
-const pushReport = (state, run, outcome, errorCode) => [...(state.pendingReports || []), { link: run.link, nonce: run.nonce, outcome, ...(Number.isSafeInteger(errorCode) ? { errorCode } : {}) }]
-/** Quyết định mở lượt. Trả { run } hoặc { at } (chờ tới) hoặc null. Gọi trong locked. */
-const openRun = async () => {
+/** Phần riêng của kết bạn: đã biết danh sách ẩn; bước mời thì mã phải đúng là mã đã đưa cho trang ở `prepare`. */
+const friendReady = async (state, run, peerUid) => {
+  if (run.task === 'friend-request') return !!peerUid && await friendPeerOf(state, run.itemId, run.link, run.uid) === peerUid
+  return !!await friendHidden(state)
+}
+/** Báo cáo kết bạn chỉ thêm mã dòng, UID đang ghép và kết quả; không có số, lời chào hay mã Zalo của khách. */
+const pushReport = (state, run, outcome, errorCode, friendResult) => [...(state.pendingReports || []), {
+  link: run.link, nonce: run.nonce, outcome, ...(Number.isSafeInteger(errorCode) ? { errorCode } : {}),
+  ...(run.itemId ? { itemId: run.itemId, uid: run.uid, ...(friendResult ? { friendResult } : {}) } : {}),
+}]
+/** Quyết định mở lượt. `friend` là việc kết bạn CRM vừa trả. Trả { run, peerUid } hoặc { at } (chờ tới) hoặc null. Gọi trong locked. */
+const openRun = async friend => {
   const state = await load()
   const now = Date.now()
   if (!state.deviceToken || state.blocked || state.migratedTo !== MIGRATED || state.activeRun) return null
@@ -1678,7 +1749,7 @@ const openRun = async () => {
   const hidden = await loadHidden(state.pairedUid)
   const base = { runId: crypto.randomUUID(), phase: 'preparing', cancelled: false, nonce: crypto.randomUUID(), link, uid: state.pairedUid, tabId, docId, startedAt: now }
   const ids = state.groupNames?.status === 'paused' ? [] : nameCandidates(state, hidden)
-  let run = null
+  let run = null, peerUid = null
   if (ids.length) run = { ...base, task: 'group-names', ids }
   else if (state.history?.status === 'running' && state.history.uid === state.pairedUid) {
     const queue = await queueRows()
@@ -1689,21 +1760,28 @@ const openRun = async () => {
     if (picked.duplicates.length) return { at: now + 1000 }
     if (!picked.next) {
       if (picked.needed === 0 && !state.selectionPending && (picked.finished > 0 || onlyFor(state) !== null)) await save({ history: { ...state.history, status: 'done', reason: 'het-nhom' } })
-      return null
+    } else {
+      const g = picked.meta.groups[picked.next.groupId]
+      run = { ...base, task: 'group-history', groupId: picked.next.groupId, crmThreadId: picked.next.crmThreadId, cursor: g?.cursor ?? null, isOld: g?.isOld ?? 0 }
     }
-    const g = picked.meta.groups[picked.next.groupId]
-    run = { ...base, task: 'group-history', groupId: picked.next.groupId, crmThreadId: picked.next.crmThreadId, cursor: g?.cursor ?? null, isOld: g?.isOld ?? 0 }
+  }
+  // Kết bạn chỉ khi tên nhóm và tin cũ không còn việc. Bước mời mà máy này không còn mã Zalo thì tìm lại đúng người đó.
+  if (!run && friend?.link === link) {
+    peerUid = friend.step === 'request' ? await friendPeerOf(state, friend.itemId, link, state.pairedUid) : null
+    run = { ...base, task: peerUid ? 'friend-request' : 'friend-lookup', itemId: friend.itemId, batchId: friend.batchId }
   }
   if (!run) return null
   // Decide whether any work remains before applying the call gap. In
   // particular, the last completed group should move history to `done`
   // immediately; a rate limit applies to the next Zalo request, not to local
   // bookkeeping that confirms there is no next request.
-  const gapAt = Math.max(state.nextActiveAt || 0, C.nextCallAt(state.callLog, now, 0, scaledPace()))
+  const gapAt = C.isFriendTask(run.task)
+    ? Math.max(C.friendNextAt({ task: run.task, pace: state.friendPace, callLog: state.callLog, retryAt: state.friendRetryAt, now }), state.waitHandoff ? state.nextActiveAt || 0 : 0)
+    : C.groupNextAt({ pace: state.friendPace, callLog: state.callLog, nextActiveAt: state.nextActiveAt, now, live: scaledPace() })
   if (gapAt > now) return { at: gapAt }
   liveRunId = run.runId
   await save({ activeRun: run })
-  return { run }
+  return { run, peerUid }
 }
 const releaseRun = async (patch = {}) => save({ activeRun: null, ...patch })
 const softDelay = (state, ms) => ({ nextActiveAt: Math.max(state.nextActiveAt || 0, Date.now() + ms) })
@@ -1713,27 +1791,33 @@ const preSendPatch = (state, run, verdict, reason) => {
   const waiting = ['khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'dang-chay', 'qua-som'].includes(reason)
   return { ...softDelay(state, 60000), groupNames: { ...IDLE_NAMES, ...state.groupNames, status: waiting ? 'waiting' : 'paused', reason: C.nameReason(reason) } }
 }
-const driveRun = async run => {
+/** `peerUid` và nội dung CRM trả (`payload`) chỉ là biến cục bộ, không vào ô activeRun. Trả false khi ô không còn là của lượt này. */
+const driveRun = async (run, peerUid = null) => {
+  const friend = C.isFriendTask(run.task)
   const common = { type: 'prepare', task: run.task, nonce: run.nonce, uid: run.uid }
-  const answer = pageResult(await sendTab(run.tabId, run.task === 'group-history' ? { ...common, groupId: run.groupId, cursor: run.cursor, isOld: run.isOld } : { ...common, ids: run.ids }))
+  const answer = pageResult(await sendTab(run.tabId, run.task === 'group-history' ? { ...common, groupId: run.groupId, cursor: run.cursor, isOld: run.isOld }
+    : friend ? { ...common, itemId: run.itemId, ...(run.task === 'friend-request' ? { peerUid } : {}) } : { ...common, ids: run.ids }))
   const reason = answer && answer.phase === 'truoc-phat' ? answer.reason : 'chua-co-hook'
+  let state0 = null // liên kết đã kiểm trong khoá; giữ chỗ phải dùng đúng bản này, vì có thể vừa ghép sang CRM khác
   const next = await locked(async () => {
     const state = await load()
     if (!stillOwn(state, run, 'preparing') || await linkOf(state) !== run.link) return 'stale' // không sửa gì
     if (answer?.ok !== true || reason !== 'san-sang') {
       const verdict = C.classifyFire({ phase: 'truoc-phat', reason: C.preReason(reason) })
-      await releaseRun(preSendPatch(state, run, verdict, C.preReason(reason)))
+      await releaseRun(friend ? friendWait(state, C.friendDelay(C.preReason(reason))) : preSendPatch(state, run, verdict, C.preReason(reason)))
       return 'stop'
     }
-    if (!await q1(state, run, 'preparing')) { await releaseRun(); return 'stop' }
+    if (!await q1(state, run, 'preparing', peerUid)) { await releaseRun(friend ? friendWait(state, C.friendDelay('qua-som')) : {}); return 'stop' }
     await save({ activeRun: { ...state.activeRun, phase: 'reserving' } })
+    state0 = state
     return 'reserve'
   })
-  if (next !== 'reserve') return
+  if (next !== 'reserve') return next !== 'stale'
   // Giữ chỗ ngoài khoá; phản hồi xử lý trong khoá theo bảng C4.
-  const state0 = await load()
-  const reply = await callCrm(state0, 'POST', 'active-calls', { kind: run.task, nonce: run.nonce })
+  const reply = await callCrm(state0, 'POST', 'active-calls', { kind: run.task, nonce: run.nonce, ...(friend ? { itemId: run.itemId } : {}) })
   const body = reply.status === 200 ? reply.data : reply.raw
+  let before = 0 // mốc nhịp trước lượt này, trả lại nếu cuối cùng không phát
+  let rejected = false
   const fire = await locked(async () => {
     const state = await load()
     if (!stillOwn(state, run, 'reserving') || await linkOf(state) !== run.link) {
@@ -1741,13 +1825,18 @@ const driveRun = async run => {
       if (reply.status === 200 && validReserve(body) && state.deviceToken && await linkOf(state) === run.link) await save({ pendingReports: pushReport(state, run, 'not-sent') })
       return null
     }
-    const decision = C.reserveDecision(reply.status, body, { cancelled: state.activeRun.cancelled, q1: reply.status === 200 ? await q1(state, run, 'reserving') : false })
-    if (decision.kind === 'reauth') { await acceptResponse(state0, 401); return null }
-    if (decision.kind === 'not-sent') { await releaseRun({ pendingReports: pushReport(state, run, 'not-sent') }); return null }
+    const ready = reply.status === 200 ? await q1(state, run, 'reserving', peerUid) : false
+    const decision = C.reserveDecision(reply.status, body, { task: run.task, cancelled: state.activeRun.cancelled, q1: ready })
+    if (decision.kind === 'reauth') { rejected = true; return null }
+    if (decision.kind === 'not-sent') {
+      // `ready` mà vẫn không phát: CRM trả số hoặc lời chào sai dạng, chờ lâu hơn vì thử lại ngay cũng vậy.
+      await releaseRun({ pendingReports: pushReport(state, run, 'not-sent'), ...(friend ? friendWait(state, ready ? 60000 : C.friendDelay('qua-som')) : {}) })
+      return null
+    }
     if (decision.kind === 'release') {
-      const patch = softDelay(state, decision.delayMs || 0)
+      const patch = friend ? friendWait(state, decision.pause ? 60000 : decision.delayMs) : softDelay(state, decision.delayMs || 0)
       if (decision.waitHandoff) patch.nextActiveAt = Date.now() + decision.delayMs
-      if (decision.pause) patch.history = { ...state.history, status: 'paused', reason: decision.pause }
+      if (decision.pause && !friend) patch.history = { ...state.history, status: 'paused', reason: decision.pause }
       if (decision.halt) patch.activeHalt = { link: run.link, reason: decision.halt.reason, haltSeq: decision.halt.haltSeq }
       if (reply.status === 200) patch.pendingReports = pushReport(state, run, 'not-sent') // 200 sai dạng: nonce đã được cấp, fire chưa bao giờ gửi
       if (decision.waitHandoff) patch.waitHandoff = true
@@ -1758,7 +1847,8 @@ const driveRun = async run => {
     const at = Date.now()
     if (run.task === 'group-history') await incrementCalls(run.uid, run.groupId, run.cursor, run.isOld)
     const log = C.recordCall(state.callLog, at)
-    const patch = { callLog: log, nextActiveAt: C.nextCallAt(log, at, Math.random(), scaledPace()), activeRun: { ...state.activeRun, phase: 'sending', ttlMs: decision.ttlMs }, waitHandoff: false }
+    before = state.friendPace?.[C.paceKey(run.task)] || 0
+    const patch = { callLog: log, nextActiveAt: C.nextCallAt(log, at, Math.random(), scaledPace()), friendPace: { ...state.friendPace, [C.paceKey(run.task)]: at }, activeRun: { ...state.activeRun, phase: 'sending', ttlMs: decision.ttlMs }, waitHandoff: false }
     if (run.task === 'group-names') {
       patch.groupAskedAt = { ...C.pruneAsked(state.groupAskedAt, at, C.MAX_ASKED - run.ids.length), ...Object.fromEntries(run.ids.map(id => [id, at])) }
       patch.groupNames = { ...IDLE_NAMES, ...state.groupNames, status: 'running', reason: '' }
@@ -1767,30 +1857,43 @@ const driveRun = async run => {
     // Xác nhận tab lần cuối, ngay trước khi gửi fire.
     const tabsNow = await zaloTabs()
     const docs = await loadTabDocs()
-    if (tabsNow.length !== 1 || tabsNow[0].id !== run.tabId || docs[run.tabId]?.docId !== run.docId) {
+    if (tabsNow.length !== 1 || tabsNow[0].id !== run.tabId || docs[run.tabId]?.docId !== run.docId || (friend && !await friendReady(await load(), run, peerUid))) {
       const cur = await load()
-      await releaseRun({ pendingReports: pushReport(cur, run, 'not-sent'), ...(run.task === 'group-names' ? { groupNames: { ...IDLE_NAMES, ...cur.groupNames, status: 'idle' } } : {}) })
+      await releaseRun({ pendingReports: pushReport(cur, run, 'not-sent'), friendPace: C.paceAfter(cur.friendPace, run.task, before, { phase: 'truoc-phat' }, 0), ...(friend ? friendWait(cur, C.friendDelay('qua-som')) : {}), ...(run.task === 'group-names' ? { groupNames: { ...IDLE_NAMES, ...cur.groupNames, status: 'idle' } } : {}) })
       return null
     }
-    return decision.ttlMs
+    return { ttlMs: decision.ttlMs, ...decision.payload }
   })
+  if (rejected) await acceptResponse(state0, 401) // hàm này tự xếp hàng vào `locked`, gọi bên trong thì hai bên chờ nhau mãi
   announce()
-  if (!fire) { flushPending().catch(() => {}); return }
-  const result = pageResult(await sendTab(run.tabId, { type: 'fire', nonce: run.nonce, ttlMs: fire, expectDocId: run.docId }))
-  await finalizeRun(run, result)
+  // Kết bạn chạy tiếp ngay trong vòng của runActive, vòng đó tự gửi báo cáo chờ; gửi thêm ở đây sẽ thành hai lần.
+  if (!fire) { if (!friend) flushPending().catch(() => {}); return true }
+  const result = pageResult(await sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ...fire }))
+  await finalizeRun(run, result, before)
+  return true
 }
 const validReserve = body => C.validTtl(body?.ttlMs)
 /** Q2, Q3 và bảng C3.5. */
-const finalizeRun = async (run, answer) => {
-  const verdict = C.classifyFire(answer)
+const finalizeRun = async (run, answer, before = 0) => {
+  const receivedAt = Date.now()
+  const friend = C.isFriendTask(run.task)
+  const verdict = friend ? C.classifyFriend(run.task, answer) : C.classifyFire(answer)
   await locked(async () => {
     const state = await load()
     if (!stillOwn(state, run, 'sending')) return // Q2: không thuộc lượt đang chờ
     const link = await linkOf(state)
-    if (!link || link !== run.link) { await releaseRun(); return } // liên kết đã đổi: không ghi gì, CRM cũ tự expired
-    const patch = { pendingReports: pushReport(state, run, verdict.outcome, verdict.errorCode) }
+    const friendPace = C.paceAfter(state.friendPace, run.task, before, answer, receivedAt)
+    if (!link || link !== run.link) { await releaseRun({ friendPace }); return } // liên kết đã đổi: chỉ giữ nhịp của trình duyệt, CRM cũ tự expired
+    const patch = { friendPace, pendingReports: pushReport(state, run, verdict.outcome, verdict.errorCode, verdict.friendResult) }
     if (verdict.halt) patch.activeHalt = { link, reason: verdict.halt, haltSeq: null }
-    if (run.task === 'group-history') {
+    if (friend) {
+      if (verdict.outcome === 'not-sent') Object.assign(patch, friendWait(state, C.friendDelay(answer?.reason)))
+      // Trang chỉ kèm mã khi đã biết danh sách ẩn. Mã đang ẩn thì không giữ; `friendPeerOf` xét lại ở mỗi lần dùng.
+      const entry = { link, uid: run.uid, peerUid: answer?.peerUid }
+      if (verdict.friendResult === 'found' && C.friendPeer(entry, { link, uid: run.uid, hidden: new Set([...await loadHidden(run.uid), ...(hiddenLatest.get(run.uid) || [])]) })) {
+        await chrome.storage.session.set({ friendUids: { ...await loadFriendUids(), [run.itemId]: entry } })
+      }
+    } else if (run.task === 'group-history') {
       if (verdict.outcome === 'done') {
         const hidden = await loadHidden(run.uid)
         const chosen = sendableGroupChats(state).some(chat => String(chat.threadId) === run.crmThreadId)
@@ -1821,7 +1924,7 @@ const finalizeRun = async (run, answer) => {
   // Wake the passive sender now; `activeSoon()` only schedules the next active
   // call and must not leave history rows waiting for the next heartbeat.
   if (run.task === 'group-history' && verdict.outcome === 'done') sendSoon()
-  activeSoon()
+  if (!friend) activeSoon()
 }
 
 const autoStart = () => locked(async () => {
@@ -1836,6 +1939,7 @@ const autoStart = () => locked(async () => {
     await save({ setup, history: { ...state.history, uid: state.pairedUid, status: 'running', reason: '' } })
   }
 })
+/** Trả true khi nên chọn việc tiếp ngay (vừa xong một bước kết bạn): bước mời đi liền sau bước tìm, không chờ 3 giây. */
 const activeStep = async () => {
   await ensureRestore()
   await migrateSeen()
@@ -1846,12 +1950,17 @@ const activeStep = async () => {
   // State có thể đổi do admin thu hồi máy cũ hoặc một thiết bị khác đặt dừng.
   // Đồng bộ trước khi mở lượt để quietUntil/haltReason chặn cục bộ, không chờ xin permit.
   const linked = await load()
-  if (linked.deviceToken) await learnActiveState()
-  if (!pending) return false
-  const plan = await locked(openRun)
+  const next = linked.deviceToken ? await learnActiveState() : null
+  if (!pending) {
+    // Kết quả kết bạn chưa tới được CRM: thử lại sớm, vì quá hạn thì CRM coi là không rõ và dừng cả lượt.
+    if ((await load()).pendingReports?.some(report => report.itemId)) scheduleActive(Date.now() + 10000)
+    return false
+  }
+  const plan = await locked(() => openRun(next))
   if (!plan) return false
   if (plan.at) { scheduleActive(plan.at); return false }
-  await driveRun(plan.run)
+  const own = await driveRun(plan.run, plan.peerUid)
+  if (C.isFriendTask(plan.run.task)) return own
   const state = await load()
   if (state.nextActiveAt) scheduleActive(state.nextActiveAt)
   return false
@@ -1859,14 +1968,15 @@ const activeStep = async () => {
 const runActive = async () => {
   if (activeBusy) return
   activeBusy = true
-  try { await activeStep() } catch { /* nhịp sau thử lại */ } finally { activeBusy = false; announce() }
+  // Mỗi vòng kết bạn đều kết thúc bằng một lời gọi thật hoặc một mốc chờ ít nhất 1 giây, nên vòng lặp luôn dừng ở `plan.at`.
+  try { do friendWake = false; while (await activeStep() || friendWake) } catch { /* nhịp sau thử lại */ } finally { activeBusy = false; announce() }
 }
 
 // ── Lệnh của popup ────────────────────────────────────────────────────────────
 const historyPause = () => locked(async () => {
   const state = await load()
   const patch = { history: { ...(state.history || IDLE_HISTORY), status: 'paused', reason: 'nguoi-dung' } }
-  if (state.activeRun && ['preparing', 'reserving'].includes(state.activeRun.phase)) patch.activeRun = { ...state.activeRun, cancelled: true }
+  if (state.activeRun && !C.isFriendTask(state.activeRun.task) && ['preparing', 'reserving'].includes(state.activeRun.phase)) patch.activeRun = { ...state.activeRun, cancelled: true }
   await save(patch)
   announce()
   return { ok: true }
@@ -2057,6 +2167,7 @@ const refreshPanelAuth = async entry => {
       await chrome.storage.session.set({ panelAuth: { token: data.panelToken, expiresAt: data.expiresAt, issuedAt: Date.now(), origin: entry.origin } })
       if (epoch !== panelEpoch) return
       for (const id of new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys(), ...tabSeq.keys()])) panelEvent(id, () => {}).catch(() => {})
+      noteFriends() // có thể là người khác đăng nhập: màn Kết bạn đọc lại
     })
   } finally { panelRequesting = false }
 }
@@ -2250,6 +2361,83 @@ const onTabUpdated = (id, change) => {
 }
 chrome.tabs.onUpdated.addListener(onTabUpdated)
 
+// ── Màn "Kết bạn" của bảng bên ──────────────────────────────────────────────────
+const FRIEND_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const friendGuid = value => typeof value === 'string' && FRIEND_GUID.test(value)
+const FRIEND_TYPES = ['friends-replies', 'friends-candidates', 'friends-import-preview', 'friends-import-commit', 'friends-create', 'friends-current', 'friends-batch']
+const friendText = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
+/** Ô trong tệp Excel: dài quá thì rút ngắn nhưng luôn còn hơn `max` ký tự, để CRM báo dòng sai thay vì lưu thiếu chữ.
+ * U+0085 là dấu xuống dòng mà .NET cắt ở hai đầu còn `trim()` thì không, nên đổi thành \n trước. */
+const friendCell = (value, max) => {
+  const text = typeof value === 'string' ? value.replaceAll('\0', '').replaceAll('\u0085', '\n').trim() : ''
+  return text.length > max ? text.slice(0, max).toWellFormed() + '…' : text
+}
+/** Chỉ chép trường đã biết; sai dạng thì null. CRM kiểm lại toàn bộ. */
+const friendRequestOf = message => {
+  const ids = value => Array.isArray(value) && value.length <= 1000 && value.every(id => friendGuid(id)) ? value : null
+  switch (message.type) {
+    case 'friends-candidates': {
+      if (message.ids !== undefined) return ids(message.ids) && { method: 'POST', path: 'candidates', body: { ids: message.ids } }
+      if (message.all === true) return { method: 'POST', path: 'candidates', body: { search: friendText(message.search, 200), all: true } }
+      if (message.tagId != null && !friendGuid(message.tagId)) return null
+      return { method: 'POST', path: 'candidates', body: { search: friendText(message.search, 200), tagId: message.tagId ?? null, page: Number.isSafeInteger(message.page) && message.page > 0 ? message.page : 1 } }
+    }
+    case 'friends-import-preview': case 'friends-import-commit': {
+      if (!Array.isArray(message.rows) || !message.rows.length || message.rows.length > 1000) return null
+      const rows = message.rows.map(row => ({ line: Number.isSafeInteger(row?.line) ? row.line : 0, name: friendCell(row?.name, 1000), phone: friendCell(row?.phone, 1000), note: friendCell(row?.note, 5000) }))
+      return { method: 'POST', path: message.type === 'friends-import-commit' ? 'import/commit' : 'import/preview', body: { rows } }
+    }
+    case 'friends-create':
+      if (!friendGuid(message.clientRequestId) || !friendGuid(message.staffId) || !ids(message.customerIds)) return null
+      return { method: 'POST', path: 'batches', body: { clientRequestId: message.clientRequestId, customerIds: message.customerIds, template: friendText(message.template, 2000), consent: message.consent === true, staffId: message.staffId } }
+    case 'friends-replies': return { method: 'GET', root: true, path: 'quick-replies' } // Tin mẫu không thuộc chat nào nên không cần chat đang mở
+    case 'friends-current': return { method: 'GET', path: 'batches/current' }
+    case 'friends-batch':
+      return friendGuid(message.id) && ['pause', 'resume', 'cancel'].includes(message.action) ? { method: 'POST', path: `batches/${message.id}/${message.action}` } : null
+    default: return null
+  }
+}
+const friendsAction = async message => {
+  const request = friendRequestOf(message)
+  if (!request) return { error: 'invalid' }
+  const state = await load()
+  if (!state.deviceToken || !knownOrigin(state.crmOrigin)) return { error: 'need-crm' }
+  if (state.blocked) return { error: 'forbidden' }
+  if (!['done', 'skipped'].includes(state.setup?.[state.pairedUid]?.status)) return { error: 'locked' }
+  const { panelAuth: auth } = await chrome.storage.session.get('panelAuth')
+  const expiry = typeof auth?.expiresAt === 'string' ? Date.parse(auth.expiresAt) : auth?.expiresAt
+  if (!auth?.token || auth.origin !== state.crmOrigin || !(expiry > Date.now())) return { error: 'need-crm' }
+  if ('login' in message && message.login !== auth.issuedAt) return { error: 'need-crm' } // màn đang hiện cho lần đăng nhập khác
+  // Tạm dừng, huỷ: chặn ngay bước chưa phát của đúng lượt đó ở máy này, không đợi CRM trả lời.
+  if (message.type === 'friends-batch' && message.action !== 'resume') await locked(async () => {
+    const { activeRun } = await load()
+    if (C.isFriendTask(activeRun?.task) && activeRun.batchId.toLowerCase() === message.id.toLowerCase() && ['preparing', 'reserving'].includes(activeRun.phase)) await save({ activeRun: { ...activeRun, cancelled: true } })
+  })
+  let response, json
+  try {
+    response = await fetch(`${state.crmOrigin}/api/zalo-personal/panel/${request.root ? '' : 'friend-invites/'}${request.path}`, {
+      method: request.method, body: request.body === undefined ? undefined : JSON.stringify(request.body),
+      headers: { Authorization: `Bearer ${state.deviceToken}`, 'X-Zalo-Panel-Token': auth.token, ...(request.body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(30000),
+    })
+    json = await response.json().catch(() => null)
+  } catch { response = null }
+  if (response?.status === 401) { await clearRejectedPanelAuth(auth.token); return { error: 'need-crm' } }
+  if (!sameLink(await load(), state)) return { error: 'need-crm' } // đã ngắt hay ghép lại trong lúc chờ: kết quả không thuộc liên kết này
+  if (response?.ok && json?.success) {
+    if (message.type === 'friends-create' || message.type === 'friends-batch') {
+      if (message.type === 'friends-create' || message.action === 'resume') await locked(() => save({ friendRetryAt: 0 }))
+      noteFriends()
+      wakeFriends()
+    }
+    return { ok: true, data: json.data }
+  }
+  const code = typeof json?.errorCode === 'string' && /^[A-Z_]{1,40}$/.test(json.errorCode) ? json.errorCode : ''
+  const customerIds = Array.isArray(json?.data?.customerIds) ? json.data.customerIds.filter(id => friendGuid(id)).slice(0, 1000) : undefined
+  const error = response?.status === 403 ? 'forbidden' : response?.status === 409 ? 'conflict' : response?.status >= 400 && response.status < 500 ? 'invalid' : 'network'
+  return { error, data: { code, ...(customerIds ? { customerIds } : {}) } }
+}
+
 const handleOwnPage = async message => {
   switch (message?.type) {
     case 'get-state': return publicState()
@@ -2321,6 +2509,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   else if (['panel-view', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) && Number.isInteger(message.tabId)
       ? (message.type === 'panel-view' ? panelView(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
+  } else if (FRIEND_TYPES.includes(message?.type)) {
+    work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) ? friendsAction(message) : Promise.resolve(undefined)
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
   work.then(reply, () => reply({ ok: false, code: 'unexpected' }))
   return true
@@ -2344,6 +2534,7 @@ chrome.tabs.onRemoved.addListener(id => {
     // Trong khoá, sau mọi noteDoc đã xếp hàng của tab này, để chúng không ghi lại mục vừa xoá.
     for (const map of [docMem, navSeq, goneDocs, seenDocs, seenOrigin, goneOrigin]) map.delete(id)
   }).catch(() => {})
+  if (friendRunning) activeSoon() // đang chờ vì mở hai tab Zalo: đóng bớt thì gửi tiếp, không đợi nhịp 1 phút
   announce(); drain() // tab vừa đóng có thể là tab đang phải đợi
   advanceSoon()
 })

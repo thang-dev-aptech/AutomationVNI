@@ -335,10 +335,17 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
     [RequestSizeLimit(4 * 1024)]
     public async Task<IActionResult> GrantActiveCall([FromBody] ActiveCallGrantRequest request, CancellationToken ct)
     {
-        if (request.Kind is not ("group-history" or "group-names") || request.Nonce is not { } nonce || nonce == Guid.Empty)
+        var friend = FriendCalls.IsFriend(request.Kind);
+        if ((!friend && request.Kind is not ("group-history" or "group-names")) || request.Nonce is not { } nonce || nonce == Guid.Empty
+            || friend != request.ItemId.HasValue || request.ItemId == Guid.Empty)
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Yêu cầu giấy phép không hợp lệ."));
-        var reply = await service.GrantActiveCallAsync(DeviceId(), Uid(), request.Kind, nonce, ct);
-        return ActiveCallResponse(reply, r => new { ttlMs = r.TtlMs });
+        var reply = await service.GrantActiveCallAsync(DeviceId(), Uid(), request.Kind!, nonce, ct, request.ItemId);
+        return ActiveCallResponse(reply, r => request.Kind switch
+        {
+            FriendCalls.Lookup => new { ttlMs = r.TtlMs, phone = r.Friend!.Phone },
+            FriendCalls.Request => new { ttlMs = r.TtlMs, message = r.Friend!.Message },
+            _ => new { ttlMs = r.TtlMs }
+        });
     }
 
     [HttpPost("active-calls/result")]
@@ -349,7 +356,8 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
         if (request.Nonce is not { } nonce || nonce == Guid.Empty
             || request.Outcome is not ("not-sent" or "done" or "zalo-error" or "unknown"))
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Kết quả lời gọi không hợp lệ."));
-        var reply = await service.ReportActiveCallResultAsync(DeviceId(), Uid(), nonce, request.Outcome, request.ErrorCode, ct);
+        var reply = await service.ReportActiveCallResultAsync(DeviceId(), Uid(), nonce, request.Outcome, request.ErrorCode, ct,
+            request.FriendResult, request.PeerId);
         return ActiveCallResponse(reply, HaltData);
     }
 
@@ -394,6 +402,7 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
         => reply.Status switch
         {
             ZaloPersonalActiveCallStatus.Ok => Ok(ApiResponse.Ok(okData(reply))),
+            ZaloPersonalActiveCallStatus.Invalid => BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Kết quả không khớp loại lời gọi.")),
             ZaloPersonalActiveCallStatus.NotFound => NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy lời gọi.")),
             ZaloPersonalActiveCallStatus.Conflict => Conflict(new ApiResponse<object>
             {
@@ -408,8 +417,9 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
         && value.Length <= max && !value.Contains('\0');
 }
 
-public sealed record ActiveCallGrantRequest(string? Kind, Guid? Nonce);
-public sealed record ActiveCallResultRequest(Guid? Nonce, string? Outcome, int? ErrorCode);
+public sealed record ActiveCallGrantRequest(string? Kind, Guid? Nonce, Guid? ItemId = null);
+public sealed record ActiveCallResultRequest(Guid? Nonce, string? Outcome, int? ErrorCode,
+    string? FriendResult = null, string? PeerId = null);
 public sealed record ActiveCallHandoffRequest(bool? HadLegacy, string? HaltReason);
 public sealed record ActiveCallClearRequest(int? HaltSeq);
 public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName,

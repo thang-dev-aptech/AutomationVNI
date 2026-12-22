@@ -36,6 +36,9 @@
     const reason = shaped ?? (phase === 'sau-phat' ? 'khong-ro' : 'sai-lenh')
     const ok = data.ok === true && (phase === 'sau-phat' ? reason === 'da-gui' : reason === 'san-sang')
     const out = { ok, phase, reason, docId, count: Number.isSafeInteger(data.count) && data.count >= 0 ? Math.min(data.count, 50) : 0 }
+    if (Number.isSafeInteger(data.ageMs) && data.ageMs >= 0) out.ageMs = data.ageMs
+    if (['found', 'not_found', 'unavailable', 'friend', 'invited'].includes(data.friendResult)) out.friendResult = data.friendResult
+    if (data.friendResult === 'found' && typeof data.peerUid === 'string' && /^\d{1,30}$/.test(data.peerUid)) out.peerUid = data.peerUid
     if (Number.isSafeInteger(data.errorCode) && data.errorCode !== 0) out.errorCode = data.errorCode
     if (ok && phase === 'sau-phat' && Array.isArray(data.messages)) {
       out.messages = data.messages.slice(0, MAX_RESULT_MESSAGES).filter(m => m && typeof m === 'object')
@@ -112,12 +115,17 @@
         kind: 'prepare', task: text(message.task, 20), nonce: text(message.nonce, 40), uid: text(message.uid, 200), groupId: text(message.groupId, 40), ids,
         cursor: message.cursor === null || message.cursor === undefined ? null : text(message.cursor, 40), isOld: message.isOld,
       }
+      if (typeof message.itemId === 'string' && message.itemId.length <= 40) body.itemId = message.itemId
+      if (typeof message.peerUid === 'string' && /^\d{1,30}$/.test(message.peerUid)) body.peerUid = message.peerUid
       command(reply, body, 5000, before('chua-co-hook')) // prepare không bao giờ phát ra mạng
       return true
     }
     if (message?.type === 'fire') {
       if (!hookReady || (message.expectDocId !== undefined && message.expectDocId !== docId)) { reply(before(hookReady ? 'khac-ban-chuan-bi' : 'chua-co-hook')); return }
-      command(reply, { kind: 'fire', nonce: text(message.nonce, 40), ttlMs: message.ttlMs }, 20000, { ok: false, phase: 'sau-phat', reason: 'khong-ro', docId, count: 0 })
+      const body = { kind: 'fire', nonce: text(message.nonce, 40), ttlMs: message.ttlMs }
+      if (message.phone !== undefined) body.phone = typeof message.phone === 'string' && message.phone.length <= 20 ? message.phone : null
+      if (message.message !== undefined) body.message = typeof message.message === 'string' && message.message.length <= 150 ? message.message : null
+      command(reply, body, 20000, { ok: false, phase: 'sau-phat', reason: 'khong-ro', docId, count: 0 })
       return true
     }
     if (message?.type === 'request-group-names') { // kiểu 1.3 (không có giấy phép): chỉ còn dry run để đọc cờ sẵn sàng

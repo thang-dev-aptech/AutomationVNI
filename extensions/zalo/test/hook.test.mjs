@@ -12,7 +12,10 @@ const pause = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms))
 // nên test dùng bản unref() để `node --test` tự thoát sau khi chạy xong. Việc giao tin giữa các kênh không đổi.
 const TestBroadcastChannel = class extends BroadcastChannel { constructor(name) { super(name); this.unref() } }
 
-const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false } = {}) => {
+let pageCount = 0
+// Mỗi trang giả một kênh riêng, trừ khi `browser` đặt chung (nhiều tab của một trình duyệt).
+const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, browser = `rieng-${++pageCount}` } = {}) => {
+  const PageChannel = class extends TestBroadcastChannel { constructor(name) { super(browser ? `${name}|${browser}` : name) } }
   const fake = { mono: 100000, wall: 1_800_000_000_000 }
   const doc = new EventTarget()
   const spies = { preventDefault: 0, stopPropagation: 0, dispatchEvent: 0, click: 0, fetch: 0, xhr: 0, websocket: 0, dom: 0 }
@@ -37,7 +40,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false } 
   const fetches = []
   const FakeDate = class extends Date { static now() { return fake.wall } }
   const sandbox = {
-    document: doc, CustomEvent, Event, EventTarget, BroadcastChannel: TestBroadcastChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
+    document: doc, CustomEvent, Event, EventTarget, BroadcastChannel: PageChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
     setTimeout: later, clearTimeout: cancel, setInterval: () => 0, AbortController, atob, btoa, ArrayBuffer, Date: FakeDate, console,
     MutationObserver: class { constructor(fn) { observer = fn } observe() {} },
     XMLHttpRequest: class { open() { spies.xhr++ } }, WebSocket: class { constructor() { spies.websocket++ } },
@@ -56,7 +59,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false } 
   const command = body => { const id = `c${++n}`; doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id, ...body }) })); return id }
   const result = async id => { for (let i = 0; i < 200; i++) { const hit = events.find(e => e.kind === 'request-result' && e.id === id); if (hit) return hit; await pause(2) } throw new Error('no result') }
   const run = async body => result(command(body))
-  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'] } } }))})`, sandbox)
+  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'], friend: ['https://f.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
   return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, addTitle: () => { titlePresent = true; doc.dispatchEvent(new Event('DOMContentLoaded')) }, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), keydown: (target, isTrusted = true) => keyListeners.forEach(x => x.fn({ target, isTrusted })), listeners }
 }
@@ -140,7 +143,7 @@ test('hook: hạn phát đo trong trang bằng hai đồng hồ; ttl ngoài kho�
 })
 
 test('hook: tài liệu thứ hai hiện diện thì nhiều-tab, cả lúc prepare lẫn lúc fire', async () => {
-  const page = makePage({ fetchImpl: () => Promise.reject(new Error('x')) })
+  const page = makePage({ browser: '', fetchImpl: () => Promise.reject(new Error('x')) })
   page.login('me'); page.hide([])
   await page.run(prep(NONCE(8)))
   const other = new BroadcastChannel('crm-zalo-hook-v1')
@@ -346,8 +349,8 @@ test('hook: bộ giữ 1000 tin văn bản toàn dấu " — bỏ tin cũ nhất
 })
 
 // ── Cầu nối (bridge.js) trong vm với chrome giả ──
-const makeBridge = () => {
-  const doc = new EventTarget()
+const makeBridge = (page = null) => {
+  const doc = page?.doc ?? new EventTarget()
   doc.dispatchEvent = doc.dispatchEvent.bind(doc)
   const toHook = [] // lệnh cầu nối chuyển cho hook
   doc.addEventListener('crm-zalo-command', e => toHook.push(JSON.parse(e.detail)))
@@ -938,4 +941,144 @@ test('open-chat: Enter trong input tìm kiếm phát chat null; tab hiện lại
   const p = await panelSetup(); p.keydown({ closest: () => null }); p.keydown({ closest: () => ({}) }); p.keydown({ closest: () => null }, false)
   Object.defineProperty(p.doc, 'visibilityState', { value: 'visible' }); p.doc.dispatchEvent(new Event('visibilitychange'))
   assert.equal(openEvents(p).length, 2); assert.ok(openEvents(p).every(e => e.chat === null))
+})
+
+test('friend: không có prepare hợp lệ thì fire không phát', async () => {
+  const p = makePage(); p.login('me'); p.hide([])
+  for (const extra of [{ phone: '+84901234567' }, { message: 'xin chào' }]) {
+    const result = await p.run({ kind: 'fire', nonce: NONCE(999), ttlMs: 10000, ...extra })
+    assert.equal(result.phase, 'truoc-phat')
+  }
+  assert.equal(p.fetches.length, 0)
+})
+
+test('friend: prepare rồi fire chỉ phát một lần và không lộ số khi lỗi mạng', async () => {
+  const p = makePage(); p.fake.wall = Date.parse('2026-12-22T03:00:00Z'); p.login('me'); p.hide([])
+  vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { zpw_enk: KEY, zpw_service_map_v3: { friend: ['https://f.zalo.me'] } } }))})`, p.sandbox)
+  const nonce = NONCE(998)
+  assert.equal((await p.run({ kind: 'prepare', task: 'friend-lookup', nonce, uid: 'me', itemId: NONCE(997) })).reason, 'san-sang')
+  assert.equal((await p.run({ kind: 'fire', nonce, ttlMs: 10000, phone: '+84901234567' })).reason, 'loi-mang')
+  await p.run({ kind: 'fire', nonce, ttlMs: 10000, phone: '+84901234567' })
+  assert.equal(p.fetches.length, 1)
+  assert.doesNotMatch(JSON.stringify(p.events), /84901234567|IMEI-1234/)
+})
+
+const friendPage = fetchImpl => {
+  const p = makePage({ fetchImpl }); p.fake.wall = Date.parse('2026-12-22T03:00:00Z'); p.login('me'); p.hide([])
+  return p
+}
+test('friend: hết giờ hoặc chưa biết chat ẩn không phát', async () => {
+  const p = friendPage()
+  const prepare = { kind: 'prepare', task: 'friend-request', nonce: NONCE(991), uid: 'me', itemId: NONCE(992), peerUid: '123' }
+  assert.equal((await p.run(prepare)).reason, 'san-sang')
+  p.fake.wall = Date.parse('2026-12-22T13:00:00Z')
+  assert.equal((await p.run({ kind: 'fire', nonce: prepare.nonce, ttlMs: 10000, message: 'xin chào' })).phase, 'truoc-phat')
+  assert.equal(p.fetches.length, 0)
+  const q = friendPage(); q.login('other')
+  assert.notEqual((await q.run({ ...prepare, uid: 'other' })).reason, 'san-sang')
+  assert.equal(q.fetches.length, 0)
+})
+
+test('friend: chat ẩn trong lúc mã hoá chặn phát', async () => {
+  const p = friendPage(); const nonce = NONCE(993)
+  assert.equal((await p.run({ kind: 'prepare', task: 'friend-request', nonce, uid: 'me', itemId: NONCE(994), peerUid: '123' })).reason, 'san-sang')
+  const id = p.command({ kind: 'fire', nonce, ttlMs: 10000, message: 'xin chào' }); p.hide(['123'])
+  assert.equal((await p.result(id)).reason, 'chat-an'); assert.equal(p.fetches.length, 0)
+})
+
+// Zalo giả cho hai lời gọi kết bạn: `reply(kind)` trả lớp trong đã giải mã.
+const friendWorld = inner => {
+  const hold = { wait: null }
+  const p = friendPage(async url => { await hold.wait; return new Response(JSON.stringify({ error_code: 0, data: await p.core.aesEncode(KEY, JSON.stringify(inner(String(url)))) })) })
+  const b = makeBridge(p); b.ready()
+  let n = 0
+  const call = async (task, extra = {}, fire = task === 'friend-lookup' ? { phone: '+84901234567' } : { message: 'Chào Lan' }) => {
+    const nonce = NONCE(7000 + ++n), { docId } = await b.probe()
+    const ready = await b.ask({ type: 'prepare', task, nonce, uid: 'me', itemId: NONCE(8000 + n), la: 'x', ...(task === 'friend-request' ? { peerUid: '9001' } : {}), ...extra })
+    return ready.reason === 'san-sang' ? b.ask({ type: 'fire', nonce, ttlMs: 10000, expectDocId: docId, la: 'x', ...fire }) : ready
+  }
+  return { p, b, hold, call }
+}
+const FOUND = { error_code: 0, data: { uid: '9001' } }
+
+test('friend qua cầu nối thật: đủ trường hợp đồng, bỏ trường lạ, đúng địa chỉ và tham số', async () => {
+  const w = friendWorld(url => url.includes('sendreq') ? { error_code: 0, data: '' } : FOUND)
+  const found = await w.call('friend-lookup')
+  assert.deepEqual({ ...found, docId: '', ageMs: 0 }, { ok: true, phase: 'sau-phat', reason: 'da-gui', docId: '', count: 0, ageMs: 0, friendResult: 'found', peerUid: '9001' })
+  assert.ok(Number.isSafeInteger(found.ageMs))
+  const invited = await w.call('friend-request')
+  assert.equal(invited.friendResult, 'invited'); assert.ok(!('peerUid' in invited))
+  assert.ok(w.b.toHook.every(c => !('la' in c)))
+  assert.deepEqual(w.b.toHook.map(c => [c.kind, 'phone' in c, 'message' in c, 'peerUid' in c]), [['prepare', false, false, false], ['fire', true, false, false], ['prepare', false, false, true], ['fire', false, true, false]])
+  const [get, post] = w.p.fetches, url = new URL(get.url), sent = new URL(post.url)
+  assert.equal(url.origin + url.pathname, 'https://f.zalo.me/api/friend/profile/get'); assert.equal(get.init.method, 'GET')
+  assert.deepEqual(JSON.parse(await w.p.core.aesDecode(KEY, url.searchParams.get('params'))), { phone: '84901234567', avatar_size: 240, language: 'vi', imei: 'IMEI-1234', reqSrc: 40 })
+  assert.equal(sent.origin + sent.pathname, 'https://f.zalo.me/api/friend/sendreq'); assert.equal(post.init.method, 'POST'); assert.ok(!sent.searchParams.has('params'))
+  assert.deepEqual(JSON.parse(await w.p.core.aesDecode(KEY, post.init.body.get('params'))), { toid: '9001', msg: 'Chào Lan', reqsrc: 30, imei: 'IMEI-1234', language: 'vi', srcParams: '{"uidTo":"9001"}' })
+  assert.doesNotMatch(JSON.stringify(w.p.events), /901234567|IMEI-1234|Chào Lan/)
+})
+
+test('friend: sai trường ở fire thì không phát; việc cũ kèm số hoặc lời chào bị từ chối', async () => {
+  const w = friendWorld(() => FOUND)
+  for (const fire of [{}, { phone: '0901234567' }, { phone: '+84901234567', message: 'x' }, { phone: 5 }]) assert.equal((await w.call('friend-lookup', {}, fire)).reason, 'sai-lenh')
+  for (const fire of [{}, { message: '' }, { message: 'x'.repeat(151) }, { message: 'x', phone: '+84901234567' }]) assert.equal((await w.call('friend-request', {}, fire)).reason, 'sai-lenh')
+  assert.equal((await w.call('group-history', { groupId: '123', isOld: 0 }, { phone: '+84901234567' })).reason, 'sai-lenh')
+  assert.equal(w.p.fetches.length, 0)
+})
+
+test('friend: đổi tài khoản lúc mã hoá thì không phát; lúc chờ phản hồi tìm thì không trả mã', async () => {
+  const early = friendWorld(() => FOUND), { docId } = await early.b.probe()
+  await early.b.ask({ type: 'prepare', task: 'friend-lookup', nonce: NONCE(1), uid: 'me', itemId: NONCE(2) })
+  const pending = early.b.ask({ type: 'fire', nonce: NONCE(1), ttlMs: 10000, expectDocId: docId, phone: '+84901234567' })
+  early.p.login('other')
+  assert.equal((await pending).reason, 'khac-tai-khoan'); assert.equal(early.p.fetches.length, 0)
+  for (const change of [p => p.login('other'), p => { p.login('other'); p.login('me') }]) {
+    const w = friendWorld(() => FOUND); let release
+    w.hold.wait = new Promise(resolve => { release = resolve })
+    const answer = w.call('friend-lookup')
+    for (let i = 0; i < 200 && !w.p.fetches.length; i++) await pause(2)
+    assert.equal(w.p.fetches.length, 1)
+    change(w.p); release()
+    const result = await answer
+    assert.equal(result.friendResult, 'found'); assert.ok(!('peerUid' in result))
+    assert.doesNotMatch(JSON.stringify(w.p.events), /9001/)
+  }
+})
+
+test('friend: mã tìm được là chat ẩn, chính mình hoặc thiếu mã thì không gửi được; mã dạng số là sai dữ liệu', async () => {
+  for (const uid of ['9001', 'me', undefined]) {
+    const w = friendWorld(() => ({ error_code: 0, data: { uid } })); w.p.hide(['9001'])
+    const result = await w.call('friend-lookup')
+    assert.equal(result.friendResult, 'unavailable'); assert.ok(!('peerUid' in result))
+    assert.doesNotMatch(JSON.stringify(w.p.events.filter(e => e.kind === 'request-result')), /9001/)
+  }
+  const w = friendWorld(() => ({ error_code: 0, data: { uid: 9001 } }))
+  assert.equal((await w.call('friend-lookup')).reason, 'sai-du-lieu')
+})
+
+test('friend: nhịp trong trang 5 giây cùng loại, tìm rồi mời ngay, việc nhóm sau đó chờ 15 giây', async () => {
+  const w = friendWorld(url => url.includes('sendreq') ? { error_code: 0 } : FOUND)
+  assert.equal((await w.call('friend-lookup')).ok, true)
+  assert.equal((await w.call('friend-request')).ok, true)
+  w.p.fake.mono += 4999
+  assert.equal((await w.call('friend-lookup')).reason, 'qua-som')
+  assert.equal((await w.call('friend-request')).reason, 'qua-som')
+  w.p.fake.mono += 1
+  assert.equal((await w.call('friend-lookup')).ok, true)
+  w.p.fake.mono += 14999
+  assert.equal((await w.b.ask({ type: 'prepare', task: 'group-names', nonce: NONCE(3), uid: 'me', ids: ['123'] })).reason, 'qua-som')
+  w.p.fake.mono += 1
+  assert.equal((await w.b.ask({ type: 'prepare', task: 'group-names', nonce: NONCE(3), uid: 'me', ids: ['123'] })).reason, 'san-sang')
+})
+
+test('hook: tab mới mở biết ngay có tab cũ, không đợi nhịp báo 5 giây; không trả lời qua lại', async () => {
+  const seen = [], ear = new TestBroadcastChannel('crm-zalo-hook-v1|hai-tab'); ear.onmessage = e => seen.push(e.data)
+  const first = makePage({ browser: 'hai-tab' }); first.login('me'); first.hide([])
+  await pause(30)
+  assert.equal((await first.run(prep(NONCE(8)))).reason, 'san-sang', 'một tab thì chạy được')
+  const second = makePage({ browser: 'hai-tab' }); second.login('me'); second.hide([])
+  await pause(30)
+  for (const page of [first, second]) assert.equal((await page.run(prep(NONCE(9)))).reason, 'nhieu-tab')
+  assert.equal(seen.length, 3, 'hai lời chào và một trả lời')
+  ear.close()
 })

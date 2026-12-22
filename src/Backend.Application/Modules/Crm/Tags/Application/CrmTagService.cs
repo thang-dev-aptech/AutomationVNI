@@ -55,6 +55,9 @@ public partial class CrmTagService(ICrmTagStore store, IUserContext userContext)
         var entity = await store.FindActiveTagAsync(id, ct);
         if (entity is null) return false;
 
+        if (entity.SystemKey is not null)
+            throw new InvalidOperationException("Không thể xoá tag hệ thống");
+
         entity.IsDeleted = true;
         entity.DeletedAt = DateTime.UtcNow;
         entity.DeletedBy = userContext.GetCurrentUserName();

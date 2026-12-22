@@ -16,5 +16,7 @@ public interface ICrmCustomerStore
     void StagePhoneSuggestion(CrmCustomerPhoneSuggestionModel suggestion);
     void StageCustomer(CrmCustomerModel customer);
     Task<ICrmCustomerTransaction> BeginTransactionAsync(CancellationToken ct);
+    /// <summary>Chỉ một lượt nhập theo dòng chạy tại một thời điểm; khoá nhả khi giao dịch kết thúc.</summary>
+    Task LockRowImportAsync(CancellationToken ct);
     Task SaveChangesAsync(CancellationToken ct);
 }

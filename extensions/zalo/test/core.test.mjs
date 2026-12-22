@@ -6,6 +6,73 @@ import { readFileSync } from 'node:fs'
 const require = createRequire(import.meta.url)
 const core = require('../core.js')
 
+test('nhịp kết bạn: từng ô của bảng H2, sàn cùng loại khi có loại khác xen giữa, và mức giờ, ngày', () => {
+  const now = Date.UTC(2026, 0, 1, 4)
+  const next = (step, pace, extra = {}) => core.friendNextAt({ task: `friend-${step}`, pace, callLog: { calls: [] }, now, ...extra })
+  assert.equal(next('lookup', { lookupAt: now, requestAt: now + 1 }), now + 6500)
+  assert.equal(next('request', { lookupAt: now, requestAt: now }), now + 5500)
+  assert.equal(next('request', { lookupAt: now }), now, 'tìm rồi mời cùng người: không chờ')
+  assert.equal(next('lookup', { requestAt: now }), now, 'mời rồi tìm người kế: chỉ chịu nhịp tìm')
+  assert.equal(next('lookup', { lookupAt: now - 4000, requestAt: now - 100 }), now + 2500, 'có lời mời xen giữa vẫn tính từ lần tìm trước')
+  assert.equal(next('lookup', { otherAt: now }), now + 15500)
+  assert.equal(next('request', undefined), now)
+  assert.equal(next('request', {}, { retryAt: now + 30000 }), now + 30000)
+  assert.equal(next('lookup', {}, { callLog: { calls: Array(60).fill(now - 1000) } }), now - 1000 + 3600000)
+  assert.equal(next('lookup', {}, { callLog: { calls: Array.from({ length: 200 }, (_, i) => now - 7200000 - i) } }), Date.UTC(2026, 0, 1, 17))
+})
+test('lời gọi nhóm sau kết bạn cách 15 giây kể từ lúc phát thật', () => {
+  const now = Date.UTC(2026, 0, 1, 4), live = core.livePace(0)
+  const next = (pace, extra = {}) => core.groupNextAt({ pace, callLog: { calls: [] }, now, live, ...extra })
+  assert.equal(next({}), now)
+  assert.equal(next({ lookupAt: now - 5000, requestAt: now }), now + 15500)
+  assert.equal(next({ lookupAt: now, requestAt: now - 5000 }), now + 15500)
+  assert.equal(next({ otherAt: now }), now, 'hai lời gọi nhóm theo luật cũ (nhật ký và nextActiveAt)')
+  // Lịch cũ ghi trước khi phát 2 giây: mốc phát thật thắng.
+  assert.equal(next({ requestAt: now }, { callLog: { calls: [now - 2000] }, nextActiveAt: now + 13500 }), now + 15500)
+  assert.equal(next({ requestAt: now }, { nextActiveAt: now + 20000 }), now + 20000)
+})
+test('mốc nhịp sau khi có kết quả: phát thật thì lấy tuổi, chưa phát thì trả mốc cũ, không có kết quả thì giữ mốc tạm', () => {
+  const pace = { lookupAt: 100000, requestAt: 5000, otherAt: 1 }
+  assert.deepEqual(core.paceAfter(pace, 'friend-lookup', 90000, { phase: 'sau-phat', ageMs: 300 }, 102300), { ...pace, lookupAt: 102000 })
+  assert.deepEqual(core.paceAfter(pace, 'friend-lookup', 90000, { phase: 'truoc-phat', reason: 'het-han' }, 102300), { ...pace, lookupAt: 90000 })
+  assert.deepEqual(core.paceAfter(pace, 'friend-lookup', 0, { phase: 'truoc-phat', reason: 'het-han' }, 102300), { requestAt: 5000, otherAt: 1 })
+  assert.deepEqual(core.paceAfter(pace, 'friend-lookup', 90000, null, 102300), pace)
+  assert.deepEqual(core.paceAfter(pace, 'friend-lookup', 90000, { phase: 'sau-phat' }, 102300), pace)
+  assert.deepEqual(core.paceAfter({}, 'group-names', 0, { phase: 'sau-phat', ageMs: 0 }, 7), { otherAt: 7 })
+})
+test('kết quả kết bạn phải thuộc đúng bước, sai bước coi là không rõ và dừng', () => {
+  const done = friendResult => ({ phase: 'sau-phat', reason: 'da-gui', friendResult })
+  for (const [task, good] of [['friend-lookup', ['found', 'not_found', 'unavailable']], ['friend-request', ['invited', 'friend', 'unavailable']]]) {
+    for (const result of ['found', 'not_found', 'unavailable', 'invited', 'friend', undefined, 'x']) {
+      const verdict = core.classifyFriend(task, done(result))
+      if (good.includes(result)) assert.deepEqual([verdict.outcome, verdict.friendResult, verdict.halt], ['done', result, null])
+      else assert.deepEqual([verdict.outcome, verdict.halt], ['unknown', 'khong-ro-ket-qua'])
+    }
+  }
+  assert.equal(core.classifyFriend('friend-request', { phase: 'sau-phat', reason: 'loi-zalo', errorCode: 216 }).halt, 'loi-zalo-216')
+  assert.equal(core.classifyFriend('friend-request', { phase: 'truoc-phat', reason: 'het-han' }).outcome, 'not-sent')
+  assert.equal(core.classifyFriend('friend-request', null).outcome, 'unknown')
+})
+test('mã Zalo chỉ dùng tiếp khi đúng liên kết, đúng tài khoản, đã biết danh sách ẩn và không ẩn', () => {
+  const entry = { link: 'L', uid: 'me', peerUid: '123' }
+  const peer = (over = {}, row = entry) => core.friendPeer(row, { link: 'L', uid: 'me', hidden: new Set(), ...over })
+  assert.equal(peer(), '123')
+  assert.equal(peer({ link: 'M' }), null)
+  assert.equal(peer({ link: null }), null)
+  assert.equal(peer({ uid: 'other' }), null)
+  assert.equal(peer({ hidden: null }), null, 'chưa biết danh sách ẩn')
+  assert.equal(peer({ hidden: new Set(['123']) }), null)
+  assert.equal(peer({}, null), null)
+  assert.equal(peer({}, { ...entry, peerUid: 123 }), null)
+  assert.equal(peer({ uid: '123' }, { ...entry, uid: '123' }), null, 'chính mình')
+})
+test('việc kế CRM trả: sai dạng thì không làm gì; chờ thử lại luôn lớn hơn 0', () => {
+  const itemId = '0f8fad5b-d9cb-469f-a165-70867728950e'
+  assert.deepEqual(core.friendStepOf({ friend: { itemId, batchId: itemId, step: 'lookup', phone: 'x' } }), { itemId, batchId: itemId, step: 'lookup' })
+  for (const bad of [null, {}, { friend: null }, { friend: { itemId: 'x', batchId: itemId, step: 'lookup' } }, { friend: { itemId, step: 'lookup' } }, { friend: { itemId, batchId: itemId, step: 'send' } }]) assert.equal(core.friendStepOf(bad), null)
+  for (const reason of ['qua-som', 'nhieu-tab', 'khong-co-imei', 'la', undefined]) assert.ok(core.friendDelay(reason) >= 5000)
+})
+
 test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong danh sách, CSP không nạp mã từ xa', () => {
   const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'))
   const origins = JSON.parse(readFileSync(new URL('../crm-origins.json', import.meta.url), 'utf8')).map(item => item.origin)
@@ -15,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.8.0')
+  assert.equal(manifest.version, '1.9.0')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -1231,4 +1298,43 @@ test('1.8.0: tìm chức năng không phân biệt dấu', () => {
   assert.equal(core.matchFeature('Thẻ', ''), true)
   assert.equal(core.stopText('crm-chua-tra-ds'), 'Chưa lấy được danh sách chat từ CRM. Tiện ích tự thử lại mỗi phút.')
   assert.equal(core.stopText('ds-crm-khac'), 'Danh sách chat trên CRM có chat chưa có ở máy này. Bấm Bỏ qua, dùng luôn để dùng tiếp.')
+})
+
+test('friend: địa chỉ, tham số và mã định danh', () => {
+  assert.equal(core.friendBase({ friend: ['https://api.zalo.me/path'] }), 'https://api.zalo.me')
+  for (const url of ['http://zalo.me', 'https://evilzalo.me', 'https://zalo.me.evil.test']) assert.equal(core.friendBase({ friend: [url] }), '')
+  assert.deepEqual(core.friendLookupParams({ phone: '+84901234567', imei: 'i' }), { phone: '84901234567', avatar_size: 240, language: 'vi', imei: 'i', reqSrc: 40 })
+  assert.deepEqual(core.friendRequestParams({ peerUid: '123', message: 'hi', imei: 'i' }), { toid: '123', msg: 'hi', reqsrc: 30, imei: 'i', language: 'vi', srcParams: '{"uidTo":"123"}' })
+  assert.equal(core.validPeerUid('123'), true); assert.equal(core.validPeerUid('1'.repeat(31)), false); assert.equal(core.validPeerUid(123), false)
+})
+
+test('friend: giấy phép và lý do từ chối', () => {
+  assert.deepEqual(core.reserveDecision(200, { ttlMs: 10000, phone: '+84901234567' }, { q1: true, task: 'friend-lookup' }), { kind: 'proceed', ttlMs: 10000, payload: { phone: '+84901234567' } })
+  assert.notEqual(core.reserveDecision(200, { ttlMs: 10000 }, { q1: true, task: 'friend-request' }).kind, 'proceed')
+  for (const reason of ['khong-con-hop-le', 'da-moi']) assert.equal(core.reserveDecision(409, { reason }, {}).delayMs, 0)
+  assert.equal(core.reserveDecision(409, { reason: 'tam-dung' }, {}).delayMs, 60000)
+  assert.equal(core.reserveDecision(409, { reason: 'ngoai-gio', retryAfterMs: 3000 }, {}).delayMs, 3000)
+})
+
+test('friend: mã Zalo phân loại theo từng bước', async () => {
+  for (const [step, codes] of [['lookup', { 216: 'not_found' }], ['request', { 0: 'invited', 215: 'unavailable', 222: 'friend', 225: 'friend' }]]) {
+    for (const code of [0, 216, 225, 222, 215]) {
+      const text = JSON.stringify(code ? { error_code: code } : { error_code: 0, data: {} })
+      const result = await core.readFriendReply('', text, step)
+      if (codes[code]) assert.equal(result.friendResult, codes[code])
+      else if (code) assert.deepEqual(result, { reason: 'loi-zalo', errorCode: code })
+      else assert.equal(result.friendResult, 'unavailable')
+    }
+  }
+})
+
+test('friend: nhịp cùng loại 5 giây và khác nhóm 15 giây', () => {
+  const base = { mode: 'prepare', task: 'friend-lookup', nonce: '00000000-0000-4000-8000-000000000001', itemId: '00000000-0000-4000-8000-000000000002', uid: 'me', ownUid: 'me', hidden: new Set(), hiddenOwner: 'me', otherDocAge: null, usedNonces: new Set(), hasKey: true, hasBase: true, hasImei: true, hasVersion: true, busy: false }
+  for (const task of ['friend-lookup', 'friend-request']) {
+    const c = { ...base, task, peerUid: '123', lastWasFriend: true, sinceLastActive: 0 }
+    assert.equal(core.preSendReason({ ...c, sinceSameKind: 4999 }), 'qua-som')
+    assert.equal(core.preSendReason({ ...c, sinceSameKind: 5000 }), null)
+    assert.equal(core.preSendReason({ ...c, lastWasFriend: false, sinceLastActive: 14999, sinceSameKind: 5000 }), 'qua-som')
+    assert.equal(core.preSendReason({ ...c, lastWasFriend: false, sinceLastActive: 15000, sinceSameKind: 5000 }), null)
+  }
 })

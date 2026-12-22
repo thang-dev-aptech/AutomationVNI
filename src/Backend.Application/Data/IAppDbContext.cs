@@ -2,6 +2,7 @@ using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.ApiLog;
 using Backend.Modules.Campaign.FullMedia;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.FriendInvites;
 using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
@@ -44,6 +45,9 @@ public interface IAppDbContext
     DbSet<CrmScheduledMessageModel> CrmScheduledMessages { get; }
     DbSet<CrmTagLinkModel> CrmTagLinks { get; }
     DbSet<CrmTagModel> CrmTags { get; }
+    DbSet<FriendInviteBatchModel> FriendInviteBatches { get; }
+    DbSet<FriendInviteItemModel> FriendInviteItems { get; }
+    DbSet<FriendInviteMarkModel> FriendInviteMarks { get; }
     DbSet<GenerationJobModel> GenerationJobs { get; }
     DbSet<MediaAssetModel> MediaAssets { get; }
     DbSet<MediaCaptionJobItemModel> MediaCaptionJobItems { get; }

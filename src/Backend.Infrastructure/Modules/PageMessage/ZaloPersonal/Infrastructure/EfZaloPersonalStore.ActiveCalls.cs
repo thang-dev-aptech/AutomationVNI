@@ -22,6 +22,12 @@ public sealed partial class EfZaloPersonalStore
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private const int HourLimit = 60;
     private const int DayLimit = 200;
+    /// <summary>Sàn giữa hai lần tìm, và giữa hai lời mời kết bạn.</summary>
+    private static readonly TimeSpan FriendSpacing = TimeSpan.FromSeconds(5);
+    /// <summary>Chờ khoá lâu hơn mức này thì bỏ giấy phép, để máy xin lại với đồng hồ mới.</summary>
+    private static readonly TimeSpan MaxGrantWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan FriendOpens = TimeSpan.FromHours(8);
+    private static readonly TimeSpan FriendCloses = TimeSpan.FromHours(20);
 
     private sealed record LockedDevice(IDbContextTransaction Tx, ZaloPersonalDeviceIdentity Identity);
 
@@ -72,6 +78,34 @@ public sealed partial class EfZaloPersonalStore
         state.UpdatedAt = now;
     }
 
+    /// <summary>Đặt dừng và tạm dừng luôn lượt kết bạn: gỡ dừng không tự gửi tiếp, nhân viên phải bấm Tiếp tục.</summary>
+    private async Task HaltAsync(ZaloPersonalActiveCallStateModel state, string reason, DateTime now, bool keepExisting, CancellationToken ct)
+    {
+        SetHalt(state, reason, now, keepExisting);
+        await PauseFriendsAsync(state.SocialChannelId, FriendCalls.HaltPause, now, ct);
+    }
+
+    private Task PauseFriendsAsync(Guid channelId, string reason, DateTime now, CancellationToken ct)
+        => friendCalls?.PauseForHaltAsync(channelId, reason, now, ct) ?? Task.CompletedTask;
+
+    /// <summary>Chốt lời gọi, và nếu là lời gọi kết bạn thì chốt luôn dòng chờ của nó trong cùng giao dịch.</summary>
+    private async Task SettleAsync(ZaloPersonalActiveCallModel call, string outcome, string? friendResult, string? peerId, DateTime now, CancellationToken ct)
+    {
+        call.Outcome = outcome;
+        call.ResultAt = now;
+        if (call.ItemId is { } itemId && friendCalls is not null)
+            await friendCalls.CompleteAsync(call.SocialChannelId, itemId, call.Kind, call.Nonce, outcome, friendResult, peerId, now, ct);
+    }
+
+    /// <summary>Quá mốc này mà chưa có báo cáo thì coi như không rõ kết quả.</summary>
+    private static DateTime OpenUntil(ZaloPersonalActiveCallModel open) => open.NotAfter + Slack + Reply + Margin;
+
+    private async Task ExpireAsync(ZaloPersonalActiveCallModel open, ZaloPersonalActiveCallStateModel state, DateTime now, CancellationToken ct)
+    {
+        await SettleAsync(open, "expired", null, null, now, ct);
+        await HaltAsync(state, "khong-ro-ket-qua", now, keepExisting: false, ct);
+    }
+
     /// <summary>Máy từng chạy 1.3: chờ trọn một giờ và sang ngày Việt Nam mới, theo đồng hồ CRM.</summary>
     private static void ExtendLegacyQuiet(ZaloPersonalActiveCallStateModel state, DateTime now)
     {
@@ -88,7 +122,7 @@ public sealed partial class EfZaloPersonalStore
             .Select(x => x.DeviceId).ToListAsync(ct);
         if (revokedDeviceIds.All(handed.Contains)) return;
         var state = await GetOrCreateStateAsync(channelId, now, ct);
-        SetHalt(state, "chua-ban-giao", now, keepExisting: true);
+        await HaltAsync(state, "chua-ban-giao", now, keepExisting: true, ct);
         ExtendLegacyQuiet(state, now);
         await db.SaveChangesAsync(ct);
     }
@@ -112,21 +146,41 @@ public sealed partial class EfZaloPersonalStore
         return (main.Id, devices.Select(x => x.Id).ToList());
     }
 
-    public async Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid deviceId, string zaloUserId, string kind, Guid nonce, CancellationToken ct)
+    public async Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid deviceId, string zaloUserId, string kind, Guid nonce, CancellationToken ct,
+        Guid? itemId = null)
     {
-        if (kind is not ("group-history" or "group-names")) throw new ArgumentOutOfRangeException(nameof(kind));
+        if (kind is not ("group-history" or "group-names") && !FriendCalls.IsFriend(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
+        if (FriendCalls.IsFriend(kind) != itemId.HasValue) throw new ArgumentException("Mã dòng chờ chỉ đi cùng lời gọi kết bạn.", nameof(itemId));
         if (await LockDeviceAsync(deviceId, zaloUserId, ct) is not { } locked) return Unauthorized;
         await using var tx = locked.Tx;
         var channelId = locked.Identity.ChannelId;
         var now = clock.GetUtcNow().UtcDateTime;
         var state = await GetOrCreateStateAsync(channelId, now, ct);
-        var reply = await DecideGrantAsync(deviceId, channelId, kind, nonce, state, now, ct);
+        var reply = await DecideGrantAsync(deviceId, channelId, kind, nonce, itemId, state, now, ct);
+        await db.SaveChangesAsync(ct);
+        if (reply.Status != ZaloPersonalActiveCallStatus.Ok || itemId is null)
+        {
+            await tx.CommitAsync(ct);
+            return reply;
+        }
+
+        // Các bước trên có thể phải chờ giao dịch khác giữ lượt, khách hoặc số này. Hạn vẫn tính từ lúc xét luật (nên không
+        // vượt 20:00), còn mốc cấp là lúc này; chờ quá lâu thì bỏ cả giao dịch, dấu và dòng trở lại như chưa xin.
+        var granted = clock.GetUtcNow().UtcDateTime;
+        if (granted - now > MaxGrantWait)
+        {
+            await tx.RollbackAsync(ct);
+            return Conflict("qua-som", retryAfterMs: 1000);
+        }
+        var call = db.ZaloPersonalActiveCalls.Local.Single(x => x.SocialChannelId == channelId && x.Nonce == nonce);
+        call.GrantedAt = granted;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return reply;
+        // Tính hạn còn lại sau khi chốt, vì ghi đĩa cũng có thể chậm. Dưới 1 giây thì tiện ích không phát và báo not-sent, dấu được gỡ.
+        return reply with { TtlMs = Millis(call.NotAfter - clock.GetUtcNow().UtcDateTime) };
     }
 
-    private async Task<ZaloPersonalActiveCallReply> DecideGrantAsync(Guid deviceId, Guid channelId, string kind, Guid nonce,
+    private async Task<ZaloPersonalActiveCallReply> DecideGrantAsync(Guid deviceId, Guid channelId, string kind, Guid nonce, Guid? itemId,
         ZaloPersonalActiveCallStateModel state, DateTime now, CancellationToken ct)
     {
         // 0. Bàn giao: mọi thiết bị chưa thu hồi phải đã bàn giao, và đã qua LegacyQuietUntil.
@@ -144,18 +198,24 @@ public sealed partial class EfZaloPersonalStore
             .OrderByDescending(x => x.GrantedAt).FirstOrDefaultAsync(ct);
         if (open is not null)
         {
-            var openUntil = open.NotAfter + Slack + Reply + Margin;
+            var openUntil = OpenUntil(open);
             if (now < openUntil) return Conflict("dang-co-luot", retryAfterMs: Millis(openUntil - now));
-            open.Outcome = "expired";
-            open.ResultAt = now;
-            SetHalt(state, "khong-ro-ket-qua", now, keepExisting: false);
+            await ExpireAsync(open, state, now, ct);
             return Conflict("dung-an-toan", state, withHalt: true);
         }
         // 4. Khoảng cách tới lời gọi gần nhất. Cùng máy: 15 s kể từ lúc cấp lượt trước, nhưng không sớm hơn NotAfter + SLACK.
-        //    Khác máy: 120 s kể từ NotAfter + SLACK.
+        //    Khác máy: 120 s kể từ NotAfter + SLACK. Riêng hai lời gọi kết bạn liền nhau trên cùng máy, khi lượt trước đã có
+        //    kết quả, chỉ cần cách lần cùng loại gần nhất 5 s.
+        var friend = FriendCalls.IsFriend(kind);
         var latest = await db.ZaloPersonalActiveCalls.AsNoTracking().Where(x => x.SocialChannelId == channelId)
-            .OrderByDescending(x => x.GrantedAt).Select(x => new { x.DeviceId, x.GrantedAt, x.NotAfter }).FirstOrDefaultAsync(ct);
-        if (latest is not null)
+            .OrderByDescending(x => x.GrantedAt).Select(x => new { x.DeviceId, x.GrantedAt, x.NotAfter, x.Kind, x.ResultAt }).FirstOrDefaultAsync(ct);
+        if (friend && latest is { ResultAt: not null } && FriendCalls.IsFriend(latest.Kind) && latest.DeviceId == deviceId)
+        {
+            var sameKind = await db.ZaloPersonalActiveCalls.AsNoTracking().Where(x => x.SocialChannelId == channelId && x.Kind == kind)
+                .OrderByDescending(x => x.GrantedAt).Select(x => (DateTime?)x.GrantedAt).FirstOrDefaultAsync(ct);
+            if (sameKind + FriendSpacing is { } next && now < next) return Conflict("qua-som", retryAfterMs: Millis(next - now));
+        }
+        else if (latest is not null)
         {
             var settled = latest.NotAfter + Slack;
             var spaced = latest.GrantedAt + SameDeviceSpacing;
@@ -180,22 +240,42 @@ public sealed partial class EfZaloPersonalStore
         var inDay = await db.ZaloPersonalActiveCalls.AsNoTracking()
             .CountAsync(x => x.SocialChannelId == channelId && x.NotAfter >= dayFloor, ct);
         if (inDay >= DayLimit) return Conflict("het-han-ngay", retryAfterMs: afterMidnight);
+        // Kết bạn: trần riêng theo loại, và chỉ trong 8:00–20:00 giờ Việt Nam (giấy phép phải hết hạn trước 20:00).
+        if (friend)
+        {
+            var ofKind = await db.ZaloPersonalActiveCalls.AsNoTracking()
+                .CountAsync(x => x.SocialChannelId == channelId && x.Kind == kind && x.NotAfter >= dayFloor, ct);
+            if (ofKind >= (kind == FriendCalls.Request ? FriendCalls.RequestsPerDay : FriendCalls.LookupsPerDay))
+                return Conflict("het-han-ngay", retryAfterMs: Millis(nextMidnight + FriendOpens - now));
+            var today = VietnamMidnightOnOrBefore(now);
+            if (now < today + FriendOpens) return Conflict("ngoai-gio", retryAfterMs: Millis(today + FriendOpens - now));
+            if (now + Ttl > today + FriendCloses) return Conflict("ngoai-gio", retryAfterMs: Millis(nextMidnight + FriendOpens - now));
+        }
         // 7. Nonce đã dùng.
         if (await db.ZaloPersonalActiveCalls.AsNoTracking().AnyAsync(x => x.SocialChannelId == channelId && x.Nonce == nonce, ct))
             return Conflict("da-dung");
+        FriendCallPayload? payload = null;
+        if (friend)
+        {
+            // Từ chối ở đây vẫn được lưu: dòng không còn hợp lệ bị huỷ để không xin lại mãi.
+            if (friendCalls is null) return Conflict("tam-dung");
+            var decision = await friendCalls.ReserveAsync(channelId, itemId!.Value, kind, nonce, now, ct);
+            if (decision.Refusal is { } refusal) return Conflict(refusal);
+            payload = decision.Payload;
+        }
         // 8. Ghi giấy phép, dọn dòng cũ hơn 48 giờ.
         db.ZaloPersonalActiveCalls.Add(new ZaloPersonalActiveCallModel
         {
-            Id = Guid.NewGuid(), SocialChannelId = channelId, DeviceId = deviceId, Nonce = nonce, Kind = kind,
+            Id = Guid.NewGuid(), SocialChannelId = channelId, DeviceId = deviceId, Nonce = nonce, Kind = kind, ItemId = itemId,
             GrantedAt = now, NotAfter = now + Ttl
         });
         var cutoff = now - TimeSpan.FromHours(48);
         await db.ZaloPersonalActiveCalls.Where(x => x.SocialChannelId == channelId && x.GrantedAt < cutoff).ExecuteDeleteAsync(ct);
-        return new ZaloPersonalActiveCallReply(ZaloPersonalActiveCallStatus.Ok, TtlMs: Millis(Ttl));
+        return new ZaloPersonalActiveCallReply(ZaloPersonalActiveCallStatus.Ok, TtlMs: Millis(Ttl), Friend: payload);
     }
 
     public async Task<ZaloPersonalActiveCallReply> ReportActiveCallResultAsync(Guid deviceId, string zaloUserId, Guid nonce,
-        string outcome, int? errorCode, CancellationToken ct)
+        string outcome, int? errorCode, CancellationToken ct, string? friendResult = null, string? peerId = null)
     {
         if (outcome is not ("not-sent" or "done" or "zalo-error" or "unknown")) throw new ArgumentOutOfRangeException(nameof(outcome));
         if (await LockDeviceAsync(deviceId, zaloUserId, ct) is not { } locked) return Unauthorized;
@@ -207,18 +287,19 @@ public sealed partial class EfZaloPersonalStore
         ZaloPersonalActiveCallReply reply;
         if (call is null || call.DeviceId != deviceId)
             reply = new(ZaloPersonalActiveCallStatus.NotFound, HaltReason: state.HaltReason, HaltSeq: state.HaltSeq);
+        else if (!FriendCalls.ValidResult(call.Kind, outcome, friendResult, peerId))
+            reply = new(ZaloPersonalActiveCallStatus.Invalid);
         else if (call.Outcome is not null)
             reply = call.Outcome == outcome ? OkWithHalt(state) : Conflict("da-co-ket-qua", state, withHalt: true);
         else
         {
-            call.Outcome = outcome;
             call.ErrorCode = errorCode;
-            call.ResultAt = now;
+            await SettleAsync(call, outcome, friendResult, peerId, now, ct);
             // Kết quả lỗi luôn đặt lần dừng mới (đổi lý do, tăng HaltSeq) để người dùng thấy lỗi mới nhất khi gỡ.
             if (outcome == "zalo-error")
-                SetHalt(state, errorCode is { } code ? $"loi-zalo-{code}" : "loi-zalo", now, keepExisting: false);
+                await HaltAsync(state, errorCode is { } code ? $"loi-zalo-{code}" : "loi-zalo", now, keepExisting: false, ct);
             else if (outcome == "unknown")
-                SetHalt(state, "khong-ro-ket-qua", now, keepExisting: false);
+                await HaltAsync(state, "khong-ro-ket-qua", now, keepExisting: false, ct);
             reply = OkWithHalt(state);
         }
         await db.SaveChangesAsync(ct);
@@ -238,7 +319,7 @@ public sealed partial class EfZaloPersonalStore
         {
             db.ZaloPersonalHandoffs.Add(new ZaloPersonalHandoffModel
             { DeviceId = deviceId, HadLegacy = hadLegacy, HaltReason = haltReason, CompletedAt = now });
-            if (haltReason is not null) SetHalt(state, haltReason, now, keepExisting: true);
+            if (haltReason is not null) await HaltAsync(state, haltReason, now, keepExisting: true, ct);
             if (hadLegacy) ExtendLegacyQuiet(state, now);
         }
         await db.SaveChangesAsync(ct);
@@ -262,11 +343,11 @@ public sealed partial class EfZaloPersonalStore
         {
             var open = await db.ZaloPersonalActiveCalls.Where(x => x.SocialChannelId == channelId && x.Outcome == null)
                 .OrderByDescending(x => x.GrantedAt).FirstOrDefaultAsync(ct);
-            if (open is not null && now < open.NotAfter + Slack + Reply + Margin)
-                reply = Conflict("dang-co-luot", state, Millis(open.NotAfter + Slack + Reply + Margin - now), withHalt: true);
+            if (open is not null && now < OpenUntil(open))
+                reply = Conflict("dang-co-luot", state, Millis(OpenUntil(open) - now), withHalt: true);
             else
             {
-                if (open is not null) { open.Outcome = "user-cleared"; open.ResultAt = now; }
+                if (open is not null) await SettleAsync(open, "user-cleared", null, null, now, ct);
                 state.HaltReason = null;
                 state.UpdatedAt = now;
                 reply = OkWithHalt(state);
@@ -284,6 +365,13 @@ public sealed partial class EfZaloPersonalStore
         var channelId = locked.Identity.ChannelId;
         var now = clock.GetUtcNow().UtcDateTime;
         var state = await GetOrCreateStateAsync(channelId, now, ct);
+        // Người cuối của lượt không còn ai để xin phép tiếp, nên lời gọi kết bạn đã quá hạn phải được chốt ngay ở đây.
+        if (state.HaltReason is null)
+        {
+            var lost = await db.ZaloPersonalActiveCalls.Where(x => x.SocialChannelId == channelId && x.Outcome == null && x.ItemId != null)
+                .OrderByDescending(x => x.GrantedAt).FirstOrDefaultAsync(ct);
+            if (lost is not null && now >= OpenUntil(lost)) await ExpireAsync(lost, state, now, ct);
+        }
         DateTime? effective = null;
         if (state.HaltReason is not null)
         {
@@ -292,9 +380,10 @@ public sealed partial class EfZaloPersonalStore
                 .OrderByDescending(x => x.GrantedAt).Select(x => (DateTime?)x.NotAfter).FirstOrDefaultAsync(ct);
             if (open is { } notAfter && notAfter + Slack > effective) effective = notAfter + Slack;
         }
+        var nextFriend = friendCalls is null ? null : await friendCalls.NextAsync(channelId, ct);
         var handoffDone = await db.ZaloPersonalHandoffs.AsNoTracking().AnyAsync(x => x.DeviceId == deviceId, ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new ZaloPersonalActiveCallState(channelId, deviceId, state.HaltReason, state.HaltSeq, effective, handoffDone, state.LegacyQuietUntil);
+        return new ZaloPersonalActiveCallState(channelId, deviceId, state.HaltReason, state.HaltSeq, effective, handoffDone, state.LegacyQuietUntil, nextFriend);
     }
 }

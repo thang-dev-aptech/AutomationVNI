@@ -6,6 +6,8 @@ namespace Backend.Modules.Crm.Customers.Application;
 public interface ICustomerIdentityStore
 {
     Task<CrmCustomerIdentityModel?> FindIdentityAsync(SocialPlatform platform, Guid socialChannelId, string externalId, CancellationToken ct);
+    /// <summary>Gắn mã vào khách nếu mã chưa thuộc ai, rồi trả khách đang giữ mã. Không làm hỏng giao dịch đang mở khi trùng.</summary>
+    Task<Guid?> ClaimIdentityAsync(Guid customerId, SocialPlatform platform, Guid socialChannelId, string externalId, CancellationToken ct);
     Task<CrmCustomerModel?> FindCustomerAsync(Guid id, CancellationToken ct);
     Task<bool> CustomerExistsAsync(Guid id, CancellationToken ct);
     /// <summary>Atomically stores new message/comment phones as primary or active other phones.</summary>
@@ -85,6 +87,10 @@ public class CustomerIdentityLinking(ICustomerIdentityStore store)
         await store.SaveChangesAsync(ct);
         return customerEntity.Id;
     }
+
+    /// <summary>Gắn mã vào đúng khách cho trước. <c>false</c>: mã đang thuộc khách khác, không đổi gì.</summary>
+    public async Task<bool> AttachAsync(Guid customerId, SocialPlatform platform, Guid channelId, string externalId, CancellationToken ct)
+        => await store.ClaimIdentityAsync(customerId, platform, channelId, externalId, ct) == customerId;
 
     public async Task SuggestPhonesFromTextAsync(Guid customerId, string? text, Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct)
     {

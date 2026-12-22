@@ -148,13 +148,21 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("DELETE", "api/zalo-personal/panel/customers/{id:guid}/tags/{tagId:guid}", Care),
         ("GET", "api/zalo-personal/panel/tags", Care),
         ("GET", "api/zalo-personal/panel/quick-replies", Care),
+        ("POST", "api/zalo-personal/panel/friend-invites/candidates", Care),
+        ("POST", "api/zalo-personal/panel/friend-invites/import/preview", Manage),
+        ("POST", "api/zalo-personal/panel/friend-invites/import/commit", Manage),
+        ("POST", "api/zalo-personal/panel/friend-invites/batches", Care),
+        ("GET", "api/zalo-personal/panel/friend-invites/batches/current", Care),
+        ("POST", "api/zalo-personal/panel/friend-invites/batches/{id:guid}/pause", Care),
+        ("POST", "api/zalo-personal/panel/friend-invites/batches/{id:guid}/resume", Care),
+        ("POST", "api/zalo-personal/panel/friend-invites/batches/{id:guid}/cancel", Care),
     ];
 
     /// <summary>Endpoint chỉ đọc nhưng dùng POST (body là bộ lọc).</summary>
     private static readonly HashSet<string> ReadOnlyPosts =
     [
         "api/CrmCustomer/filter", "api/CrmInbox/filter", "api/CrmOpportunity/filter",
-        "api/CrmOpportunity/stats", "api/CrmOpportunity/pipeline", "api/CrmOpportunity/pipeline/{stageId:guid}"
+        "api/zalo-personal/panel/friend-invites/candidates", "api/CrmOpportunity/stats", "api/CrmOpportunity/pipeline", "api/CrmOpportunity/pipeline/{stageId:guid}"
     ];
 
     /// <summary>Thao tác quản lý mà Reviewer phải bị chặn theo AC (cấu hình tag, tự chia, CSV, xoá hẳn).</summary>
@@ -163,6 +171,7 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         "POST api/CrmTag", "PUT api/CrmTag/{id:guid}", "DELETE api/CrmTag/{id:guid}",
         "GET api/CrmAutoAssign", "PUT api/CrmAutoAssign",
         "GET api/CrmCustomer/import/template", "POST api/CrmCustomer/import/preview",
+        "POST api/zalo-personal/panel/friend-invites/import/preview", "POST api/zalo-personal/panel/friend-invites/import/commit",
         "POST api/CrmCustomer/import/commit", "DELETE api/CrmCustomer/{id:guid}/hard",
         "GET api/Users/admin", "POST api/Users", "PUT api/Users/{id:guid}",
         "PUT api/Users/{id:guid}/lock", "PUT api/Users/{id:guid}/unlock", "PUT api/Users/{id:guid}/password"

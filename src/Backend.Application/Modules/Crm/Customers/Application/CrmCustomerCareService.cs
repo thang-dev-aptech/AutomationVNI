@@ -9,7 +9,7 @@ using Backend.Shared.Repositories;
 namespace Backend.Modules.Crm.Customers.Application;
 
 /// <summary>Timeline, ghi chú, tạo tay, CSV, xoá — phần care của CRM-CUSTOMER-01.</summary>
-public class CrmCustomerCareService(
+public partial class CrmCustomerCareService(
     ICrmCustomerStore store,
     ICrmCustomerTimelineQueries timeline,
     ICrmCustomerNotesStore notesStore,
@@ -389,28 +389,7 @@ public class CrmCustomerCareService(
         await using var tx = await store.BeginTransactionAsync(ct);
         foreach (var row in rows.Where(r => r.Status == "create"))
         {
-            var entity = new CrmCustomerModel
-            {
-                Id = Guid.NewGuid(),
-                DisplayName = row.DisplayName,
-                PhoneE164 = row.PhoneE164,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = userContext.GetCurrentUserName()
-            };
-            store.StageCustomer(entity);
-            if (!string.IsNullOrWhiteSpace(row.Note))
-            {
-                notesStore.StageNote(new CrmCustomerNoteModel
-                {
-                    Id = Guid.NewGuid(),
-                    CrmCustomerId = entity.Id,
-                    Body = row.Note!,
-                    CreatedAt = DateTime.UtcNow,
-                    CreatedBy = userContext.GetCurrentUserName()
-                });
-            }
-
-            result.CreatedCustomerIds.Add(entity.Id);
+            result.CreatedCustomerIds.Add(StageImportedCustomer(row));
             result.Created++;
         }
 
@@ -482,14 +461,8 @@ public class CrmCustomerCareService(
         if (nameIdx < 0)
             throw new InvalidOperationException("CSV thiếu cột Tên");
 
-        var existingPhones = await csv.ListExistingPhonesAsync(ct);
-        var phoneMap = existingPhones
-            .Where(x => !string.IsNullOrWhiteSpace(x.PhoneE164))
-            .GroupBy(x => x.PhoneE164!)
-            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
-
+        var phones = await LoadImportPhonesAsync(ct);
         var rows = new List<CrmCsvPreviewRow>();
-        var seenInFile = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 1; i < records.Count; i++)
         {
             var cells = records[i].Cells;
@@ -508,37 +481,7 @@ public class CrmCustomerCareService(
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(row.PhoneRaw))
-            {
-                var e164 = VietnamesePhoneNormalizer.TryNormalize(row.PhoneRaw);
-                if (e164 is null)
-                {
-                    row.Status = "invalid";
-                    row.Message = "Số điện thoại không hợp lệ";
-                    rows.Add(row);
-                    continue;
-                }
-
-                row.PhoneE164 = e164;
-                if (!seenInFile.Add(e164))
-                {
-                    row.Status = "invalid";
-                    row.Message = "Trùng số trong file";
-                    rows.Add(row);
-                    continue;
-                }
-
-                if (phoneMap.TryGetValue(e164, out var existingId))
-                {
-                    row.Status = "duplicate_phone";
-                    row.ExistingCustomerId = existingId;
-                    row.Message = "Số đã có — gợi ý gộp, không ghi đè";
-                    rows.Add(row);
-                    continue;
-                }
-            }
-
-            row.Status = "create";
+            phones.Classify(row);
             rows.Add(row);
         }
 
