@@ -62,6 +62,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     private readonly IHost _host;
     private readonly HttpClient _client;
     private readonly Dictionary<string, Guid> _actors = new();
+    private string _role = "Admin"; // vai trò của ca đang dựng, cho body phải mang đúng mã người gọi
     private Guid _watcherUserId;
     private Guid _channelId;
     private readonly PanelChannel _panelChannel = new();
@@ -112,6 +113,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                     services.AddCrmQuickReplies();
                     services.AddCrmZaloPanel();
                     services.AddSingleton(_panelChannel);
+                    services.Configure<Backend.Modules.Crm.FriendInvites.Application.FriendInviteOptions>(o => o.Mode = "On");
                     services.AddCrmScheduledMessages();
                     services.AddScoped<NotificationService>();
                     services.AddSingleton(Options.Create(new SocialPublishOptions()));
@@ -193,6 +195,20 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         },
         ["GET api/zalo-personal/panel/tags"] = () => Url("api/zalo-personal/panel/tags"),
         ["GET api/zalo-personal/panel/quick-replies"] = () => Url("api/zalo-personal/panel/quick-replies"),
+        ["POST api/zalo-personal/panel/friend-invites/candidates"] = () => Url("api/zalo-personal/panel/friend-invites/candidates", new { }),
+        ["POST api/zalo-personal/panel/friend-invites/import/preview"] = () => Url("api/zalo-personal/panel/friend-invites/import/preview", FriendRows()),
+        ["POST api/zalo-personal/panel/friend-invites/import/commit"] = () => Url("api/zalo-personal/panel/friend-invites/import/commit", FriendRows()),
+        ["POST api/zalo-personal/panel/friend-invites/batches"] = async () => new Call("api/zalo-personal/panel/friend-invites/batches", Json(new
+        {
+            clientRequestId = Guid.NewGuid(), customerIds = new[] { await SeedFriendCustomerAsync() }, template = "Chào {ten_khach}", consent = true, staffId = _actors[_role]
+        })),
+        ["GET api/zalo-personal/panel/friend-invites/batches/current"] = () => Url("api/zalo-personal/panel/friend-invites/batches/current"),
+        ["POST api/zalo-personal/panel/friend-invites/batches/{id:guid}/pause"] = async () =>
+            new Call($"api/zalo-personal/panel/friend-invites/batches/{await SeedFriendBatchAsync("running")}/pause", Json(new { })),
+        ["POST api/zalo-personal/panel/friend-invites/batches/{id:guid}/resume"] = async () =>
+            new Call($"api/zalo-personal/panel/friend-invites/batches/{await SeedFriendBatchAsync("paused")}/resume", Json(new { })),
+        ["POST api/zalo-personal/panel/friend-invites/batches/{id:guid}/cancel"] = async () =>
+            new Call($"api/zalo-personal/panel/friend-invites/batches/{await SeedFriendBatchAsync("running")}/cancel", Json(new { })),
 
         ["GET api/CrmAutoAssign"] = () => Url("api/CrmAutoAssign"),
         ["PUT api/CrmAutoAssign"] = () => Url("api/CrmAutoAssign", new { isEnabled = false, assigneeUserIds = Array.Empty<Guid>() }),
@@ -397,6 +413,34 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         ["PUT api/Users/{id:guid}/password"] = async () => new Call($"api/Users/{await SeedUserAsync($"reset{_seq}@matrix.test", "Reviewer")}/password", Json(new { password = "Pass5678!" })),
     };
 
+    private string NextMobile() => $"09{Interlocked.Increment(ref _seq):00000000}";
+
+    private object FriendRows() => new { rows = new[] { new { line = 2, name = "Khách Excel", phone = NextMobile(), note = "ghi chú" } } };
+
+    /// <summary>Mỗi kênh chỉ có một lượt mở, nên đóng lượt của ca trước.</summary>
+    private async Task<Guid> SeedFriendCustomerAsync()
+    {
+        await using var db = new AppDbContext(_options);
+        await db.FriendInviteBatches.ExecuteUpdateAsync(x => x.SetProperty(b => b.Status, "done"));
+        var customer = new CrmCustomerModel { Id = Guid.NewGuid(), DisplayName = "Khách mời", PhoneE164 = "+84" + NextMobile()[1..], CreatedAt = DateTime.UtcNow };
+        db.CrmCustomers.Add(customer);
+        await db.SaveChangesAsync();
+        return customer.Id;
+    }
+
+    private async Task<Guid> SeedFriendBatchAsync(string status)
+    {
+        await SeedFriendCustomerAsync();
+        await using var db = new AppDbContext(_options);
+        var batch = new Backend.Modules.Crm.FriendInvites.FriendInviteBatchModel
+        {
+            Id = Guid.NewGuid(), SocialChannelId = _panelChannel.Id, ClientRequestId = Guid.NewGuid(), Status = status, CreatedAt = DateTime.UtcNow
+        };
+        db.FriendInviteBatches.Add(batch);
+        await db.SaveChangesAsync();
+        return batch.Id;
+    }
+
     [Fact]
     public void SuccessCases_CoverEveryEndpointOfTheMatrix()
     {
@@ -417,6 +461,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         {
             foreach (var role in roles)
             {
+                _role = role;
                 var call = await cases[$"{method} {route}"]();
                 using var req = new HttpRequestMessage(new HttpMethod(method), "/" + call.Url) { Content = call.Body };
                 Authorize(req, role);

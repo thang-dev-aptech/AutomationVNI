@@ -115,6 +115,32 @@ public sealed class CrmAssignmentTagsAutoAssignTests : IAsyncLifetime
         await _database.DisposeAsync();
     }
 
+    [Fact]
+    public async Task SystemTag_CannotBeDeleted_ButCanBeRenamed()
+    {
+        Guid id;
+        await using (var db = new AppDbContext(_options)) // migration đã tạo sẵn thẻ này
+        {
+            var tag = await db.CrmTags.SingleAsync(x => x.SystemKey == CrmTagSystemKeys.ZaloNoContact);
+            Assert.Equal("Không liên hệ Zalo", tag.Name);
+            id = tag.Id;
+        }
+        using var update = new HttpRequestMessage(HttpMethod.Put, $"/api/CrmTag/{id}")
+        { Content = JsonContent.Create(new { name = "Tên mới", color = "#ABCDEF" }) };
+        Authorize(update, "Admin");
+        using var updated = await _client.SendAsync(update);
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        using var delete = new HttpRequestMessage(HttpMethod.Delete, $"/api/CrmTag/{id}");
+        Authorize(delete, "Admin");
+        using var deleted = await _client.SendAsync(delete);
+        Assert.Equal(HttpStatusCode.Conflict, deleted.StatusCode);
+        await using var check = new AppDbContext(_options);
+        var result = await check.CrmTags.SingleAsync(x => x.Id == id);
+        Assert.False(result.IsDeleted);
+        Assert.Equal("Tên mới", result.Name);
+        Assert.Equal("#ABCDEF", result.Color);
+    }
+
     // --- (d) tags ---
 
     [Fact]

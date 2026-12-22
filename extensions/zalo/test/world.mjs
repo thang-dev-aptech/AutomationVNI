@@ -26,15 +26,102 @@ const createCrm = () => {
     down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0, pairTokens: createPairTokens(), panelGrants: createPairTokens(), panelTokens: new Set(), extId: '',
     panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [], panelRepliesStatus: 200, panelTagStatus: 200,
+    // Lượt kết bạn: batch { id, uid, status, items: [{ id, phone, status, peer, tries }] }; marks: người đã nhận hoặc có thể đã nhận lời mời.
+    batch: null, marks: [], friendPanel: [], friendPanelReply: null, friendPanelAfter: null, staffId: randomUUID(), requestsPerDay: 30, holdResult: null, holdGrant: null, nextPhones: [], friendPeople: [], friendMode: 'On', canImport: true, friendRequests: new Map(),
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
   const send = (res, status, data, errorCode = null) => { res.writeHead(status, { 'content-type': 'application/json', ...CORS }); res.end(JSON.stringify({ success: status >= 200 && status < 300, data, message: '', errorCode })) }
   const reserveReply = (res, status, data, errorCode = null) => { crm.reserveResponses.push({ status, data }); return send(res, status, data, errorCode) }
-  const setHalt = (ch, reason) => { if (ch.haltReason) return; ch.haltReason = reason; ch.haltSeq += 1 }
+  const setHalt = (ch, reason) => { if (crm.batch?.uid === ch.uid && crm.batch.status === 'running') { crm.batch.status = 'paused'; crm.batch.pauseReason = reason } if (ch.haltReason) return; ch.haltReason = reason; ch.haltSeq += 1 }
   crm.setHalt = (uid, reason) => setHalt(channelOf(uid), reason)
   crm.revoke = token => { const info = crm.tokens.get(token); if (info) { const dev = channelOf(info.uid).devices.get(token); dev.revoked = true; if (!dev.handoff) { setHalt(channelOf(info.uid), 'chua-ban-giao'); channelOf(info.uid).quietUntil = Date.now() + 65 * 60000 } } }
-  const expireOpen = ch => { const open = ch.calls.find(c => !c.outcome); if (open && Date.now() > open.grantedAt + 10000 + 5000 + 30000 + 30000) { open.outcome = 'expired'; setHalt(ch, 'khong-ro-ket-qua') } }
+  const expireOpen = ch => { const open = ch.calls.find(c => !c.outcome); if (open && Date.now() > open.grantedAt + 10000 + 5000 + 30000 + 30000) { open.outcome = 'expired'; settleFriend(open, 'expired'); setHalt(ch, 'khong-ro-ket-qua') } }
+  // ── Kết bạn: bảng kết quả và nhịp H2 như backend (kế hoạch 22/12/2026, Task 2) ──
+  const DONE = ['invited', 'friend', 'not_found', 'unavailable', 'unknown', 'cancelled']
+  /** Nhân viên bấm Gửi cho các số này; dòng giữ đúng thứ tự. */
+  crm.startFriends = (uid, phones, template = 'Chào bạn, trung tâm VNI đây ạ', people = []) => {
+    crm.batch = { id: randomUUID(), uid, status: 'running', pauseReason: null, template, items: phones.map((phone, i) => ({ id: randomUUID(), customerId: people[i]?.customerId ?? randomUUID(), name: people[i]?.name ?? `Người ${i}`, phone, status: 'queued', peer: null, tries: 0 })) }
+    return crm.batch
+  }
+  const friendStep = ch => {
+    const batch = crm.batch
+    if (batch?.uid !== ch.uid || batch.status !== 'running' || ch.haltReason) return null
+    const item = batch.items.find(row => !DONE.includes(row.status))
+    return item ? { itemId: item.id, batchId: crm.batch.id, step: item.status === 'found' ? 'request' : 'lookup' } : null
+  }
+  const settleFriend = (call, outcome, result, peerId) => {
+    const item = call.itemId && crm.batch?.items.find(row => row.id === call.itemId)
+    if (!item) return
+    if (call.kind === 'friend-lookup') {
+      item.status = outcome === 'zalo-error' ? 'unavailable' : outcome !== 'done' ? 'queued' : result !== 'found' ? result : peerId ? 'found' : 'queued'
+      item.peer = item.status === 'found' ? peerId : null
+    } else if (outcome === 'not-sent') { item.status = 'found'; crm.marks = crm.marks.filter(mark => mark.nonce !== call.nonce) }
+    else item.status = outcome === 'done' ? result : outcome === 'zalo-error' ? 'unavailable' : 'unknown'
+    finishFriends()
+  }
+  const finishFriends = () => { if (crm.batch.status === 'running' && crm.batch.items.every(row => DONE.includes(row.status))) crm.batch.status = 'done' }
+  // Đúng hình dạng FriendBatchDto, FriendCandidateDto và CrmRowImportResult của CRM: không có số điện thoại trong lượt gửi.
+  const batchView = batch => batch && { id: batch.id, status: batch.status, pauseReason: batch.pauseReason ?? null, total: batch.items.length,
+    counts: batch.items.reduce((sum, row) => ({ ...sum, [row.status]: (sum[row.status] || 0) + 1 }), {}),
+    items: batch.items.map(row => ({ id: row.id, customerId: row.customerId, name: row.name, status: row.status, statusAt: null, possibleDuplicate: false })) }
+  const candidate = person => {
+    const mark = crm.marks.find(x => x.phone === person.phone), state = person.state || (mark ? 'invited' : 'none')
+    return { customerId: person.customerId, name: person.name, phone: person.phone, state, stateAt: null, canInvite: !mark && !['no_contact', 'in_batch', 'friend'].includes(state) }
+  }
+  const importRows = rows => rows.map(row => {
+    const digits = row.phone.replace(/\D/g, '').replace(/^0/, '84'), phone = `+${digits}`
+    const status = !/^84[35789]\d{8}$/.test(digits) ? 'invalid' : crm.friendPeople.some(x => x.phone === phone) ? 'existing' : 'create'
+    return { ...row, phone, status, message: status === 'invalid' ? 'Số điện thoại không hợp lệ' : null }
+  })
+  const friendPanelRoute = (ch, uid, action, body, reply) => {
+    if (action === 'candidates') {
+      const text = (body.search || '').toLowerCase(), digits = !/^[0-9\s+().-]+$/.test(text) ? '' : text.replace(/\D/g, '').replace(/^0/, '84')
+      const rows = body.ids ? body.ids.map(id => crm.friendPeople.find(x => x.customerId === id)).filter(Boolean) : crm.friendPeople.filter(x => x.name.toLowerCase().includes(text) || (digits && x.phone.includes(digits)))
+      if (body.all) return reply(200, { items: rows.map(candidate).filter(x => x.canInvite).slice(0, 200), total: rows.length })
+      return reply(200, { items: (body.ids ? rows : rows.slice((body.page - 1) * 50, body.page * 50)).map(candidate), total: rows.length })
+    }
+    if (action === 'import/preview' || action === 'import/commit') {
+      if (!crm.canImport) return reply(403, null)
+      const rows = [], ids = new Set()
+      for (const raw of body.rows) {
+        const row = importRows([raw])[0]
+        if (row.status === 'create' && rows.some(x => x.phone === row.phone)) row.status = 'existing'
+        rows.push(row)
+        if (action === 'import/commit' && row.status === 'create') crm.friendPeople.push({ customerId: randomUUID(), name: row.name, phone: row.phone })
+        const person = crm.friendPeople.find(x => x.phone === row.phone); if (person) ids.add(person.customerId)
+      }
+      const count = status => rows.filter(x => x.status === status).length
+      if (action === 'import/preview') return reply(200, { rows: rows.map(x => ({ line: x.line, status: x.status, message: x.message })), create: count('create'), existing: count('existing'), invalid: count('invalid') })
+      return reply(200, { created: count('create'), existing: count('existing'), invalid: count('invalid'), customerIds: [...ids] })
+    }
+    if (action === 'batches/current') return reply(200, { mode: crm.friendMode, remainingToday: Math.max(0, crm.requestsPerDay - ch.calls.filter(c => c.kind === 'friend-request' && c.outcome !== 'not-sent').length), batch: batchView(crm.batch?.uid === uid ? crm.batch : null), canImport: crm.canImport, staffId: crm.staffId, staffName: 'Cô Lan', channelName: 'Trung tâm VNI' })
+    if (action === 'batches') {
+      if (body.staffId !== crm.staffId) return reply(409, null, 'STAFF_CHANGED')
+      if (!body.consent) return reply(400, null, 'CONSENT_REQUIRED')
+      if (crm.friendMode === 'Off') return reply(409, null, 'FRIEND_INVITE_OFF')
+      const again = crm.friendRequests.get(body.clientRequestId)
+      if (again) return reply(200, batchView(again))
+      if (['running', 'paused'].includes(crm.batch?.status)) return reply(409, null, 'BATCH_OPEN')
+      const people = body.customerIds.map(id => crm.friendPeople.find(x => x.customerId === id)).filter(x => x && candidate(x).canInvite)
+      if (crm.friendPeople.length && !people.length) return reply(400, null, 'NO_RECIPIENT')
+      const batch = crm.startFriends(uid, people.length ? people.map(x => x.phone) : crm.nextPhones, body.template, people)
+      crm.friendRequests.set(body.clientRequestId, batch)
+      return reply(200, batchView(batch))
+    }
+    const change = action.match(/^batches\/([^/]+)\/(pause|resume|cancel)$/)
+    if (!change || crm.batch?.id !== change[1].toLowerCase()) return reply(404, null, 'NOT_FOUND')
+    if (change[2] === 'cancel') { for (const row of crm.batch.items) if (['queued', 'found'].includes(row.status)) row.status = 'cancelled' }
+    crm.batch.status = { pause: 'paused', resume: 'running', cancel: 'cancelled' }[change[2]]
+    crm.batch.pauseReason = change[2] === 'pause' ? 'nhan-vien' : null
+    return reply(200, batchView(crm.batch))
+  }
+  /** Lý do từ chối theo nhịp, hoặc null. Đo từ lúc cấp, như CRM thật. */
+  const friendGap = (ch, kind) => {
+    const last = ch.calls.at(-1), same = ch.calls.findLast(call => call.kind === kind)
+    const wait = Math.max(last && !last.itemId ? last.grantedAt + 15000 - Date.now() : 0, same ? same.grantedAt + 5000 - Date.now() : 0)
+    return wait > 0 ? { reason: 'qua-som', retryAfterMs: wait } : null
+  }
   crm.server = http.createServer((req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end() }
     if (crm.down) return req.socket.destroy()
@@ -78,6 +165,16 @@ const createCrm = () => {
         }
         if (path === 'panel/tags' && req.method === 'GET') return send(res, 200, crm.panelTags)
         if (path === 'panel/quick-replies' && req.method === 'GET') return crm.panelRepliesStatus !== 200 ? send(res, crm.panelRepliesStatus, null, 'PANEL_ERROR') : send(res, 200, replies)
+        if (path.startsWith('panel/friend-invites/')) {
+          const action = path.slice('panel/friend-invites/'.length)
+          crm.friendPanel.push({ action, method: req.method, body, uid: info.uid })
+          if (crm.friendPanelReply) return send(res, crm.friendPanelReply.status, crm.friendPanelReply.data ?? null, crm.friendPanelReply.errorCode ?? null)
+          // `friendPanelAfter`: chen vào sau khi CRM đã xử lý, để giữ phản hồi lại hoặc làm mất nó (trả { status }).
+          return friendPanelRoute(ch, info.uid, action, body, async (status, data, code = null) => {
+            const lost = await crm.friendPanelAfter?.(action)
+            return lost ? send(res, lost.status, null) : send(res, status, data, code)
+          })
+        }
         if (/^panel\/customers\/[^/]+\/notes$/.test(path) && req.method === 'POST') return send(res, 200, { body: body?.body })
         if (/^panel\/customers\/[^/]+\/tags\/[^/]+$/.test(path) && ['POST', 'DELETE'].includes(req.method)) return crm.panelTagStatus !== 200 ? send(res, crm.panelTagStatus, null, 'PANEL_ERROR') : send(res, 200, {})
         return send(res, 404, null, 'NOT_FOUND')
@@ -104,7 +201,7 @@ const createCrm = () => {
         })
         return send(res, 200, results)
       }
-      if (path === 'active-calls/state') return send(res, 200, { channelId: `channel-${info.uid}`, deviceId: token, haltReason: ch.haltReason, haltSeq: ch.haltSeq, haltEffectiveAt: null, handoffDone: !!dev.handoff, quietUntil: ch.quietUntil || null })
+      if (path === 'active-calls/state') return send(res, 200, { channelId: `channel-${info.uid}`, deviceId: token, haltReason: ch.haltReason, haltSeq: ch.haltSeq, haltEffectiveAt: null, handoffDone: !!dev.handoff, quietUntil: ch.quietUntil || null, friend: (expireOpen(ch), friendStep(ch)) })
       if (path === 'active-calls/handoff' && req.method === 'POST') {
         if (crm.failHandoff) return send(res, 503, null, 'TEST_503')
         crm.handoffBodies.push({ uid: info.uid, token, body })
@@ -124,17 +221,37 @@ const createCrm = () => {
         if (ch.haltReason) return reserveReply(res, 409, { reason: 'dung-an-toan', haltReason: ch.haltReason, haltSeq: ch.haltSeq }, 'ACTIVE_CALL_DUNG_AN_TOAN')
         if (ch.calls.some(c => !c.outcome)) return reserveReply(res, 409, { reason: 'dang-co-luot', retryAfterMs: 5000 }, 'ACTIVE_CALL_DANG_CO_LUOT')
         if (ch.calls.some(c => c.nonce === body.nonce)) return reserveReply(res, 409, { reason: 'da-dung' }, 'ACTIVE_CALL_DA_DUNG')
-        const call = { nonce: body.nonce, kind: body.kind, token, grantedAt: Date.now(), outcome: null }
+        const friend = String(body.kind).startsWith('friend-')
+        const refuse = data => reserveReply(res, 409, data, 'ACTIVE_CALL_REFUSED')
+        if (!friend && ch.calls.at(-1)?.itemId && Date.now() < ch.calls.at(-1).grantedAt + 15000) return refuse({ reason: 'qua-som', retryAfterMs: ch.calls.at(-1).grantedAt + 15000 - Date.now() })
+        const item = friend ? crm.batch?.items.find(row => row.id === body.itemId) : null
+        if (friend) {
+          const step = body.kind === 'friend-lookup' ? ['queued', 'found'] : ['found']
+          if (crm.batch?.uid !== ch.uid || crm.batch.status !== 'running' || !step.includes(item?.status)) return refuse({ reason: 'khong-con-hop-le' })
+          const early = friendGap(ch, body.kind)
+          if (early) return refuse(early)
+          if (body.kind === 'friend-request') {
+            if (ch.calls.filter(c => c.kind === body.kind && c.outcome !== 'not-sent').length >= crm.requestsPerDay) return refuse({ reason: 'het-han-ngay', retryAfterMs: 3600000 })
+            if (crm.marks.some(mark => mark.phone === item.phone || mark.peer === item.peer)) { item.status = 'cancelled'; finishFriends(); return refuse({ reason: 'da-moi' }) }
+            crm.marks.push({ nonce: body.nonce, phone: item.phone, peer: item.peer })
+          }
+          item.status = body.kind === 'friend-lookup' ? 'looking' : 'sending'; item.tries += 1
+        }
+        const call = { nonce: body.nonce, kind: body.kind, token, grantedAt: Date.now(), outcome: null, ...(friend ? { itemId: body.itemId } : {}) }
         ch.calls.push(call); crm.grants.push({ uid: info.uid, ...call })
-        return reserveReply(res, 200, { ttlMs: crm.ttlMs })
+        if (friend && crm.holdGrant) await crm.holdGrant(body.kind)
+        return reserveReply(res, 200, { ttlMs: crm.ttlMs, ...(friend ? (body.kind === 'friend-lookup' ? { phone: item.phone } : { message: crm.batch.template }) : {}) })
       }
       if (path === 'active-calls/result' && req.method === 'POST') {
         if (crm.forceResult) return send(res, crm.forceResult.status, crm.forceResult.data, crm.forceResult.errorCode || null)
+        if (crm.holdResult) await crm.holdResult
         const call = ch.calls.find(c => c.nonce === body.nonce && c.token === token)
         if (!call) return send(res, 404, null, 'NOT_FOUND')
+        if (call.itemId && body.outcome === 'done' && !body.friendResult) return send(res, 400, null, 'VALIDATION')
         if (call.outcome && call.outcome !== body.outcome) return send(res, 409, { reason: 'da-co-ket-qua' }, 'ACTIVE_CALL_DA_CO_KET_QUA')
         if (!call.outcome) {
-          call.outcome = body.outcome; crm.results.push({ uid: info.uid, nonce: body.nonce, outcome: body.outcome, errorCode: body.errorCode ?? null })
+          call.outcome = body.outcome; crm.results.push({ uid: info.uid, nonce: body.nonce, outcome: body.outcome, errorCode: body.errorCode ?? null, ...(call.itemId ? { itemId: call.itemId, friendResult: body.friendResult ?? null, peerId: body.peerId ?? null } : {}) })
+          settleFriend(call, body.outcome, body.friendResult, body.peerId)
           if (body.outcome === 'zalo-error') setHalt(ch, `loi-zalo-${body.errorCode}`)
           if (body.outcome === 'unknown') setHalt(ch, 'khong-ro-ket-qua')
         }
@@ -183,14 +300,15 @@ const createZalo = () => {
     requests: [], names: {}, // names: id -> tên thật của getmg-v2
     cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
-    holdHidden: null, sockets: new Set(), // holdHidden: một promise để trả danh sách chat ẩn chậm
+    holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
+    sockets: new Set(), // holdHidden: một promise để trả danh sách chat ẩn chậm
   }
   const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
   zalo.server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x')
     const origin = `http://127.0.0.1:${zalo.port}`
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
-    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin] } } } })
+    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin], friend: [origin] } } } })
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
     if (url.pathname === '/hidden') { if (zalo.holdHidden) await zalo.holdHidden; return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } }) }
@@ -216,6 +334,21 @@ const createZalo = () => {
       } else if (zalo.pageOverride) return reply(zalo.pageOverride)
       const hasMore = rest.length > page.length ? 1 : 0
       return reply({ error: 0, groupMsgs: page, lastMsgId: page.length ? String(page[page.length - 1].msgId) : '0', hasMore, isOld: hasMore, isFiltered: 0 })
+    }
+    if (url.pathname === '/api/friend/profile/get' || url.pathname === '/api/friend/sendreq') {
+      const lookup = url.pathname.endsWith('get')
+      let raw = ''; for await (const chunk of req) raw += chunk
+      const params = JSON.parse(open(SECRETS.sessionKey, lookup ? url.searchParams.get('params') : new URLSearchParams(raw).get('params')))
+      const kind = lookup ? 'friend-lookup' : 'friend-request'
+      const person = lookup ? zalo.people[params.phone] : Object.values(zalo.people).find(row => row.uid === params.toid)
+      zalo.requests.push({ kind, at: Date.now(), uid: zalo.uid, ...(lookup ? { phone: params.phone } : { peer: params.toid, message: params.msg }) })
+      const nth = zalo.requests.filter(row => row.kind === kind).length
+      if (zalo.friendDelay(kind, nth)) await delay(zalo.friendDelay(kind, nth))
+      if (zalo.holdFriend) await zalo.holdFriend(kind)
+      if (person?.drop === (lookup ? 'lookup' : 'request')) { res.writeHead(200, { 'content-length': '999', 'access-control-allow-origin': '*' }); res.write('{'); return setTimeout(() => req.socket.destroy(), 50) } // đã có đầu trả lời: nếu ngắt trước đó, chính Chrome phát lại ngay ở tầng mạng (đo được hai yêu cầu cùng mili giây)
+      const code = lookup ? (person ? person.lookup || 0 : 216) : person?.request || 0
+      if (code) return json(res, { error_code: code, error_message: 'x', data: null })
+      return json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, { error_code: 0, data: lookup ? { uid: person.uid, display_name: 'TEN-ZALO-KHONG-GUI' } : '' }) })
     }
     if (url.pathname === '/api/other/path') { zalo.requests.push({ kind: 'redirect-target', path: url.pathname, at: Date.now() }); return json(res, { error_code: 0 }) }
     if (url.pathname === '/api/group/getmg-v2' && req.method === 'POST') {
@@ -248,6 +381,7 @@ const createZalo = () => {
   /** Gửi một gói mã hoá tới mọi socket đang mở (vd. cmd 501 với { data: { msgs: [...] } }). */
   zalo.pushSocket = async (cmd, value) => { const frame = wsFrame(packet(cmd, await sealSocket(value))); for (const socket of zalo.sockets) if (!socket.destroyed) socket.write(frame) }
   zalo.cloud = () => zalo.requests.filter(r => r.kind === 'cloud')
+  zalo.friend = kind => zalo.requests.filter(r => kind ? r.kind === `friend-${kind}` : r.kind.startsWith('friend-'))
   zalo.active = () => zalo.requests.filter(r => r.kind === 'cloud' || r.kind === 'names')
   return zalo
 }
@@ -330,6 +464,11 @@ export const createWorld = async (options = {}) => {
   const relaxed = coreText.replace(/^ {2}const groupHostOk = .*$/m, "  const groupHostOk = url => url.protocol === 'http:' && url.hostname === '127.0.0.1'")
   assert.notEqual(relaxed, coreText, 'không thay được dòng groupHostOk')
   if (options.relax !== false) writeFileSync(corePath, relaxed)
+  // Chỉ test, trên bản chép: giờ Việt Nam mà trang kiểm trước khi kết bạn lấy từ __testHour (mặc định 10 giờ), để test chạy được cả ban đêm.
+  const hookPath = join(extension, 'hook.js'); const hookText = readFileSync(hookPath, 'utf8')
+  const daytime = hookText.replace('new Date(Date.now() + 7 * 3600000).getUTCHours()', '(globalThis.__testHour ?? 10)')
+  assert.notEqual(daytime, hookText, 'không thay được dòng kiểm giờ kết bạn')
+  writeFileSync(hookPath, daytime)
   const extId = prepareCopy({ extension, zaloPort: zalo.port, crmPort: crm.port })
   crm.extId = extId
   const binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
@@ -354,10 +493,16 @@ export const createWorld = async (options = {}) => {
       if (result.result?.exceptionDetails) throw new Error(`${expression.slice(0, 80)} -> ${result.result.exceptionDetails.exception?.description || result.result.exceptionDetails.text}`)
       return result.result?.result?.value
     }
-    w.zaloTab = await w.target(`http://127.0.0.1:${zalo.port}/`)
+    // Mở lại cùng hồ sơ: Chrome có lúc tự khôi phục tab Zalo cũ. Dùng tab đó, vì hai tab Zalo thì tiện ích đứng chờ.
+    const zaloUrl = `http://127.0.0.1:${zalo.port}/`, restored = async () => (await w.call('Target.getTargets')).result.targetInfos.filter(t => t.type === 'page' && t.url.startsWith(zaloUrl))
+    if (w.launched) await delay(1500)
+    const old = w.launched ? await restored() : []
+    w.launched = true
+    w.zaloTab = old.length ? await w.attach(old[0].targetId) : await w.target(zaloUrl)
+    for (const extra of old.slice(1)) await w.call('Target.closeTarget', { targetId: extra.targetId })
     await delay(1500)
     w.popup = await w.target(`chrome-extension://${extId}/popup.html`)
-    await delay(300)
+    for (let i = 0; i < 50; i++) { await delay(200); if (await w.run(w.popup, '!!globalThis.chrome?.runtime?.sendMessage').catch(() => false)) break }
     await w.attachWorker()
   }
   w.attachWorker = async () => {
@@ -382,6 +527,9 @@ export const createWorld = async (options = {}) => {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   }
   w.relaunch = async () => { try { w.cdp?.close() } catch {}; try { w.browser?.kill('SIGKILL') } catch {}; await delay(800); await w.launch() }
+  /** Tắt hẳn Chromium rồi mở lại cùng hồ sơ: mất storage.session và bộ nhớ, còn storage.local và IndexedDB. */
+  w.killBrowser = async () => { try { w.cdp?.close() } catch {}; try { w.browser?.kill('SIGKILL') } catch {}; await delay(800) }
+  w.restartBrowser = async () => { await w.killBrowser(); await w.launch() }
   w.waitFor = async (fn, message, timeout = 15000) => {
     const until = Date.now() + timeout
     while (Date.now() < until) { if (await fn()) return; await delay(200) }

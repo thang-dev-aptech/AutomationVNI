@@ -38,12 +38,12 @@ public static class ZaloPersonalHaltReasons
     public static bool IsValidMigrationReason(string? reason) => reason is not null && Migration.IsMatch(reason);
 }
 
-public enum ZaloPersonalActiveCallStatus { Ok, Unauthorized, NotFound, Conflict }
+public enum ZaloPersonalActiveCallStatus { Ok, Unauthorized, NotFound, Conflict, Invalid }
 /// <summary>Kết quả của các endpoint sổ lời gọi. Conflict mang <c>Reason</c> (mã 409), các trường còn lại tuỳ endpoint.</summary>
 public sealed record ZaloPersonalActiveCallReply(ZaloPersonalActiveCallStatus Status, string? Reason = null,
-    int? RetryAfterMs = null, string? HaltReason = null, int? HaltSeq = null, int? TtlMs = null);
+    int? RetryAfterMs = null, string? HaltReason = null, int? HaltSeq = null, int? TtlMs = null, FriendCallPayload? Friend = null);
 public sealed record ZaloPersonalActiveCallState(Guid ChannelId, Guid DeviceId, string? HaltReason, int HaltSeq,
-    DateTime? HaltEffectiveAt, bool HandoffDone, DateTime? QuietUntil);
+    DateTime? HaltEffectiveAt, bool HandoffDone, DateTime? QuietUntil, FriendCallNext? Friend = null);
 public sealed class ZaloPersonalDeviceRevokedException : UnauthorizedAccessException { }
 
 /// <summary>Lần xoá lịch sử chat mới nhất của một kênh. Chỉ số đếm và mã kỹ thuật (K4).</summary>
@@ -102,10 +102,10 @@ public interface IZaloPersonalStore
         => throw new NotSupportedException("Message ingestion is not configured.");
     Task<ZaloPersonalProfileWriteResult?> UpdateProfileAsync(Guid deviceId, string zaloUserId, ZaloPersonalProfileUpdate update, CancellationToken ct)
         => throw new NotSupportedException("Profile sync is not configured.");
-    Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid deviceId, string zaloUserId, string kind, Guid nonce, CancellationToken ct)
+    Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid deviceId, string zaloUserId, string kind, Guid nonce, CancellationToken ct, Guid? itemId = null)
         => throw new NotSupportedException("Active call ledger is not configured.");
     Task<ZaloPersonalActiveCallReply> ReportActiveCallResultAsync(Guid deviceId, string zaloUserId, Guid nonce,
-        string outcome, int? errorCode, CancellationToken ct)
+        string outcome, int? errorCode, CancellationToken ct, string? friendResult = null, string? peerId = null)
         => throw new NotSupportedException("Active call ledger is not configured.");
     Task<ZaloPersonalActiveCallReply> HandoffAsync(Guid deviceId, string zaloUserId, bool hadLegacy, string? haltReason, CancellationToken ct)
         => throw new NotSupportedException("Active call ledger is not configured.");
@@ -169,10 +169,11 @@ public sealed class ZaloPersonalService(IZaloPersonalStore store)
         => store.ReceiveMessagesAsync(device, uid, messages, ct);
     public Task<ZaloPersonalProfileWriteResult?> UpdateProfileAsync(Guid device, string uid, ZaloPersonalProfileUpdate update, CancellationToken ct)
         => store.UpdateProfileAsync(device, uid, update, ct);
-    public Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid device, string uid, string kind, Guid nonce, CancellationToken ct)
-        => store.GrantActiveCallAsync(device, uid, kind, nonce, ct);
-    public Task<ZaloPersonalActiveCallReply> ReportActiveCallResultAsync(Guid device, string uid, Guid nonce, string outcome, int? errorCode, CancellationToken ct)
-        => store.ReportActiveCallResultAsync(device, uid, nonce, outcome, errorCode, ct);
+    public Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid device, string uid, string kind, Guid nonce, CancellationToken ct, Guid? itemId = null)
+        => store.GrantActiveCallAsync(device, uid, kind, nonce, ct, itemId);
+    public Task<ZaloPersonalActiveCallReply> ReportActiveCallResultAsync(Guid device, string uid, Guid nonce, string outcome, int? errorCode, CancellationToken ct,
+        string? friendResult = null, string? peerId = null)
+        => store.ReportActiveCallResultAsync(device, uid, nonce, outcome, errorCode, ct, friendResult, peerId);
     public Task<ZaloPersonalActiveCallReply> HandoffAsync(Guid device, string uid, bool hadLegacy, string? haltReason, CancellationToken ct)
         => store.HandoffAsync(device, uid, hadLegacy, haltReason, ct);
     public Task<ZaloPersonalActiveCallReply> ClearHaltAsync(Guid device, string uid, int haltSeq, CancellationToken ct)

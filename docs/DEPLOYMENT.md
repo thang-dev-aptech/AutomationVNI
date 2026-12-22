@@ -183,6 +183,8 @@ kiểm tra `proxy.php` và `$backendUrl`.
 | `SocialPublish:UseRealFacebook` | `true` khi sẵn sàng | Mặc định `false` (mock) |
 | `AiProviders:Providers:*:ApiKey` | env per provider | Để trống = mock text |
 | `ConnectionStrings:Default` | env / secret manager | **Bắt buộc**, connection string PostgreSQL |
+| `ZaloFriendInvites:Mode` | `Off` | Gửi lời mời kết bạn Zalo. `Off` (mặc định), `TestPhones`, `On`; giá trị lạ coi là `Off` |
+| `ZaloFriendInvites:TestPhones` | trống | Các số được mời khi ở mức `TestPhones` |
 
 ## Secrets (environment variables)
 
@@ -205,6 +207,17 @@ export Scheduler__Enabled="true"
 export Scheduler__IntervalSeconds="30"
 export Scheduler__BatchSize="10"
 ```
+
+### Gửi lời mời kết bạn Zalo (tiện ích 1.9.0)
+
+Giữ `Off` cho tới khi đo xong theo `docs/zalo-ket-ban-do-that.md`. Để đo, chỉ mở cho số của trung tâm:
+
+```bash
+export ZaloFriendInvites__Mode="TestPhones"
+export ZaloFriendInvites__TestPhones__0="SO_CUA_TRUNG_TAM"
+```
+
+Muốn ngừng ngay: đặt lại `Off` rồi khởi động lại backend. CRM ngừng cấp phép, lượt đang gửi đứng yên và không mất.
 
 ### Chuyển đổi vai trò Viewer
 

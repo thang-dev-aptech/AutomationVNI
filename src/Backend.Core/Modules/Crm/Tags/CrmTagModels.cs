@@ -8,9 +8,15 @@ public enum CrmTagTargetType
     SocialComment = 2
 }
 
+public static class CrmTagSystemKeys
+{
+    public const string ZaloNoContact = "zalo-no-contact";
+}
+
 public class CrmTagModel : BaseEntity
 {
     public string Name { get; set; } = string.Empty;
+    public string? SystemKey { get; set; }
     /// <summary>Màu hex, ví dụ #FF5722.</summary>
     public string Color { get; set; } = "#607D8B";
 }

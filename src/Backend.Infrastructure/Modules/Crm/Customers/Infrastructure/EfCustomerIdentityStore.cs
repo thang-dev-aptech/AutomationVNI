@@ -10,6 +10,18 @@ public class EfCustomerIdentityStore(AppDbContext db) : ICustomerIdentityStore
     public Task<CrmCustomerIdentityModel?> FindIdentityAsync(SocialPlatform platform, Guid socialChannelId, string externalId, CancellationToken ct) =>
         db.CrmCustomerIdentities.FirstOrDefaultAsync(x => !x.IsDeleted && x.Platform == platform && x.SocialChannelId == socialChannelId && x.ExternalId == externalId, ct);
 
+    public async Task<Guid?> ClaimIdentityAsync(Guid customerId, SocialPlatform platform, Guid socialChannelId, string externalId, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "CrmCustomerIdentities" ("Id", "CrmCustomerId", "Platform", "SocialChannelId", "ExternalId", "Source", "CreatedAt", "CreatedBy", "IsDeleted")
+            VALUES ({Guid.NewGuid()}, {customerId}, {(int)platform}, {socialChannelId}, {externalId}, {(int)CrmIdentitySource.Message}, {DateTime.UtcNow}, {"system:identity-attach"}, false)
+            ON CONFLICT DO NOTHING
+            """, ct);
+        return await db.CrmCustomerIdentities.AsNoTracking()
+            .Where(x => !x.IsDeleted && x.Platform == platform && x.SocialChannelId == socialChannelId && x.ExternalId == externalId)
+            .Select(x => (Guid?)x.CrmCustomerId).FirstOrDefaultAsync(ct);
+    }
+
     public Task<CrmCustomerModel?> FindCustomerAsync(Guid id, CancellationToken ct) =>
         db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
 

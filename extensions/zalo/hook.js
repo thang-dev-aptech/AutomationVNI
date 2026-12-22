@@ -344,10 +344,15 @@
     let otherDocAt = null
     quiet(() => {
       const channel = new BroadcastChannel('crm-zalo-hook-v1')
-      channel.onmessage = event => { const data = event.data; if (data && typeof data.hello === 'string' && data.hello !== hookDoc) otherDocAt = performance.now() }
-      const hello = () => quiet(() => channel.postMessage({ hello: hookDoc }))
-      hello()
-      setInterval(hello, 5000)
+      const hello = (extra = {}) => quiet(() => channel.postMessage({ hello: hookDoc, ...extra }))
+      channel.onmessage = event => {
+        const data = event.data
+        if (!data || typeof data.hello !== 'string' || data.hello === hookDoc) return
+        otherDocAt = performance.now()
+        if (data.first === true) hello() // tab vừa mở: trả lời ngay để nó biết có tab này, không đợi nhịp 5 giây
+      }
+      hello({ first: true })
+      setInterval(() => hello(), 5000)
     })
     announce()
 
@@ -440,32 +445,38 @@
     const imeiOf = () => core.pickImei(resourceUrls()) // chỉ nằm trong bộ nhớ trang
     const used = new Set() // nonce đã phát (giữ gần nhất)
     let lastActiveAt = -Infinity
+    let lastActiveTask = ''
+    const friendAt = { 'friend-lookup': -Infinity, 'friend-request': -Infinity }
     let busy = false
     const markUsed = nonce => { used.add(nonce); if (used.size > 200) used.delete(used.values().next().value) }
     const readiness = task => ({
       hasKey: !!core.keyBytes(groupKey),
-      hasBase: task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
+      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
       hasImei: !!imeiOf(),
       hasVersion: !!versionOf(),
     })
     // Dựng dữ liệu cho core.preSendReason từ lệnh và trạng thái trang hiện tại.
     const contextFor = (mode, task, command, record) => ({
       mode, task, nonce: command.nonce, uid: record?.uid ?? command.uid, ownUid: ownUid(), hidden: hs.hidden ? new Set(hs.hidden) : null, hiddenOwner: hs.hiddenOwner,
-      ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor === undefined ? null : command.cursor, isOld: command.isOld,
+      itemId: command.itemId, peerUid: command.peerUid, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor === undefined ? null : command.cursor, isOld: command.isOld,
       usedNonces: used, preparedNonce: record?.nonce, ttlMs: command.ttlMs,
       monoAge: record ? performance.now() - record.prepMono : NaN, wallAge: record ? Date.now() - record.prepWall : NaN,
       otherDocAge: otherDocAt === null ? null : performance.now() - otherDocAt,
-      sinceLastActive: performance.now() - lastActiveAt, busy, ...readiness(task),
+      sinceLastActive: performance.now() - lastActiveAt, lastWasFriend: lastActiveTask.startsWith('friend-'), sinceSameKind: performance.now() - (friendAt[task] ?? -Infinity), busy, ...readiness(task),
     })
     const refuse = (id, reason) => emit({ kind: 'request-result', id, ok: false, phase: 'truoc-phat', reason: core.preReason(reason) })
     const prepare = async (command, id) => {
       const task = command.task
-      const stub = { nonce: command.nonce, uid: command.uid, groupId: command.groupId, ids: command.ids, cursor: command.cursor, isOld: command.isOld }
-      if (typeof command.uid !== 'string' || (task !== 'group-history' && task !== 'group-names')) return refuse(id, 'sai-lenh')
+      const stub = { nonce: command.nonce, uid: command.uid, groupId: command.groupId, ids: command.ids, cursor: command.cursor, isOld: command.isOld, itemId: command.itemId, peerUid: command.peerUid }
+      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
       const prepMono = performance.now()
       const prepWall = Date.now()
       const reason = core.preSendReason(contextFor('prepare', task, stub, null))
       if (reason) return refuse(id, reason)
+      if (task.startsWith('friend-')) {
+        prepared = { ...stub, task, prepMono, prepWall }
+        return emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
+      }
       let url, init
       try {
         const version = versionOf()
@@ -479,10 +490,10 @@
           init = { method: 'POST', body }
         }
       } catch { return refuse(id, 'sai-lenh') }
-      prepared = { nonce: command.nonce, task, uid: command.uid, groupId: command.groupId, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor ?? null, isOld: command.isOld, url, init, prepMono, prepWall }
+      prepared = { nonce: command.nonce, task, uid: command.uid, groupId: command.groupId, itemId: command.itemId, peerUid: command.peerUid, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor ?? null, isOld: command.isOld, url, init, prepMono, prepWall }
       emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
     }
-    const result = (id, fields) => emit({ kind: 'request-result', id, phase: 'sau-phat', ...fields })
+    const result = (id, fields) => emit({ kind: 'request-result', id, phase: 'sau-phat', ageMs: Math.max(0, Math.floor(performance.now() - lastActiveAt)), ...fields })
     // Sau khi fetch đã bắt đầu: mọi lỗi đều là loi-mang / loi-giai-ma / loi-zalo, không bao giờ phát lại.
     const finish = async (record, id, request, controller) => {
       try {
@@ -492,6 +503,15 @@
           if (!reply.ok) return result(id, { ok: false, reason: 'loi-mang' })
           text = await reply.text()
         } catch { return result(id, { ok: false, reason: 'loi-mang' }) }
+        if (record.task.startsWith('friend-')) {
+          const decoded = await core.readFriendReply(groupKey, text, record.task === 'friend-lookup' ? 'lookup' : 'request')
+          if (decoded.reason !== 'da-gui') return result(id, { ok: false, ...decoded })
+          if (decoded.friendResult === 'found') {
+            if (record.uid !== ownUid() || !hs.hidden || hs.hiddenOwner !== ownUid()) delete decoded.peerUid
+            else if (decoded.peerUid === ownUid() || core.isHiddenGroup(new Set(hs.hidden), decoded.peerUid)) { delete decoded.peerUid; decoded.friendResult = 'unavailable' }
+          }
+          return result(id, { ok: true, ...decoded })
+        }
         if (record.task === 'group-history') {
           const page = await core.readCloudPage(groupKey, text, record.groupId, record.uid)
           if (page.reason !== 'da-gui') return result(id, { ok: false, reason: page.reason, ...(page.errorCode ? { errorCode: page.errorCode } : {}) })
@@ -512,15 +532,35 @@
       } catch { result(id, { ok: false, reason: 'loi-giai-ma' }) } finally { busy = false; controller.abort() }
     }
     // Kiểm lại và gọi fetch trong cùng một lượt chạy đồng bộ: không có await giữa lúc kiểm và lúc gọi.
-    const fire = (command, id) => {
+    const fire = async (command, id) => {
       const record = prepared
       if (!record || command.nonce !== record.nonce) return refuse(id, core.validNonce(command.nonce) ? 'khac-ban-chuan-bi' : 'sai-lenh')
       prepared = null // dùng một lần
-      const reason = core.preSendReason(contextFor('fire', record.task, { ...command, groupId: record.groupId, ids: record.ids, cursor: record.cursor, isOld: record.isOld, uid: record.uid }, record))
+      const reason = core.preSendReason(contextFor('fire', record.task, { ...command, groupId: record.groupId, ids: record.ids, cursor: record.cursor, isOld: record.isOld, uid: record.uid, itemId: record.itemId, peerUid: record.peerUid }, record))
       if (reason) return refuse(id, reason)
+      const friend = record.task.startsWith('friend-')
+      if (!friend && (command.phone !== undefined || command.message !== undefined)) return refuse(id, 'sai-lenh')
+      if (friend && (record.task === 'friend-lookup' ? typeof command.phone !== 'string' || !/^\+84\d{9}$/.test(command.phone) || command.message !== undefined : typeof command.message !== 'string' || !command.message || command.message.length > 150 || command.phone !== undefined)) return refuse(id, 'sai-lenh')
       busy = true
-      lastActiveAt = performance.now()
       markUsed(record.nonce)
+      if (friend) {
+        try {
+          const version = versionOf()
+          const params = record.task === 'friend-lookup' ? core.friendLookupParams({ phone: command.phone, imei: imeiOf() }) : core.friendRequestParams({ peerUid: record.peerUid, message: command.message, imei: imeiOf() })
+          const encrypted = await core.aesEncode(groupKey, stringify(params))
+          const url = new URL(`${core.friendBase(groupMap)}/api/friend/${record.task === 'friend-lookup' ? 'profile/get' : 'sendreq'}`)
+          url.searchParams.set('zpw_ver', version.ver); url.searchParams.set('zpw_type', version.type)
+          if (record.task === 'friend-lookup') { url.searchParams.set('params', encrypted); record.init = { method: 'GET' } }
+          else record.init = { method: 'POST', body: new URLSearchParams({ params: encrypted }) }
+          record.url = url.href
+        } catch { busy = false; return refuse(id, 'sai-lenh') }
+        const again = core.preSendReason({ ...contextFor('fire', record.task, { ...command, uid: record.uid, itemId: record.itemId, peerUid: record.peerUid }, record), busy: false })
+        const hour = new Date(Date.now() + 7 * 3600000).getUTCHours()
+        if (again || hour < 8 || hour >= 20) { busy = false; return refuse(id, again || 'het-han') }
+      }
+      lastActiveAt = performance.now()
+      lastActiveTask = record.task
+      if (friend) friendAt[record.task] = lastActiveAt
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 15000)
       let request
@@ -542,7 +582,7 @@
       const id = command.id
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
-        case 'fire': fire(command, id); return
+        case 'fire': fire(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'replay': if (command.messages === true) { if (replayRecent(command.gen, command.uid)) emitConversations(command.gen, command.uid).catch(() => {}) } else announce(); return
         case 'shape-report': shapeReport(id).catch(() => {}); return
         case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run

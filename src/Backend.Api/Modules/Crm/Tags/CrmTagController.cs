@@ -53,10 +53,17 @@ public class CrmTagController(CrmTagService service) : ControllerBase
     [Authorize(Roles = "Admin,ContentManager")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
-        var ok = await service.SoftDeleteAsync(id, ct);
-        return ok
-            ? Ok(ApiResponse.Ok("Đã xoá tag"))
-            : NotFound(ApiResponse.Fail("NOT_FOUND", "Tag không tồn tại"));
+        try
+        {
+            var ok = await service.SoftDeleteAsync(id, ct);
+            return ok
+                ? Ok(ApiResponse.Ok("Đã xoá tag"))
+                : NotFound(ApiResponse.Fail("NOT_FOUND", "Tag không tồn tại"));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(ApiResponse.Fail("TAG_SYSTEM", ex.Message));
+        }
     }
 
     [HttpPost("{id:guid}/attach")]

@@ -303,6 +303,8 @@ public sealed class ZaloPersonalPanelTokenTests
     {
         private PostgresTestDatabase _database = null!;
         private IHost _host = null!;
+        /// <summary>Đổi được giữa bài test; mặc định Off như bản phát hành.</summary>
+        public Backend.Modules.Crm.FriendInvites.Application.FriendInviteOptions FriendInvites { get; } = new();
         public MutableTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 16, 3, 0, 0, TimeSpan.Zero));
 
         public static async Task<Rig> StartAsync(bool legacyCodes = true, bool panelApi = false)
@@ -333,6 +335,8 @@ public sealed class ZaloPersonalPanelTokenTests
                     {
                         services.AddScoped<Backend.Data.IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                         services.AddHttpContextAccessor();
+                        services.Configure<Backend.Modules.Crm.FriendInvites.Application.FriendInviteOptions>(o =>
+                            (o.Mode, o.TestPhones) = (rig.FriendInvites.Mode, rig.FriendInvites.TestPhones));
                         services.AddScoped<Backend.Shared.Repositories.IUserContext, Backend.Shared.Repositories.HttpUserContext>();
                         Backend.Modules.Crm.CrmModuleRegistration.AddCrmCustomers(services);
                         Backend.Modules.Crm.CrmModuleRegistration.AddCrmTags(services);

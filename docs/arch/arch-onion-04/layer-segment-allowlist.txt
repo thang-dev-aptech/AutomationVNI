@@ -8,6 +8,11 @@ Backend.Modules.Crm.Customers.CrmCustomerPhoneSuggestionModel | entity/model EF 
 Backend.Modules.Crm.Customers.CrmCustomerReminderModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmCustomerTagLinkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Customers.CrmIdentitySource | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.FriendInvites.FriendBatchStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.FriendInvites.FriendInviteBatchModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.FriendInvites.FriendInviteItemModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.FriendInvites.FriendInviteMarkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.FriendInvites.FriendInviteStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunityModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunitySource | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunityStageIds | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
@@ -20,6 +25,7 @@ Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageModel | entity/model EF
 Backend.Modules.Crm.ScheduledMessages.CrmScheduledMessageStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Tags.CrmTagLinkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Tags.CrmTagModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.Tags.CrmTagSystemKeys | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Tags.CrmTagTargetType | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.PageMessage.MessageActionLogModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.PageMessage.MessageActionType | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04

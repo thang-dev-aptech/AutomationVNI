@@ -4,6 +4,7 @@ using Backend.Modules.Category;
 using Backend.Modules.ChannelGroup;
 using Backend.Modules.Crm.Assignment;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.FriendInvites;
 using Backend.Modules.Crm.QuickReplies.Infrastructure;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.GenerationJob;
@@ -148,6 +149,10 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
     public DbSet<ZaloPersonalStaffChannelModel> ZaloPersonalStaffChannels => Set<ZaloPersonalStaffChannelModel>();
     public DbSet<ZaloPersonalPurgeJobModel> ZaloPersonalPurgeJobs => Set<ZaloPersonalPurgeJobModel>();
+
+    public DbSet<FriendInviteBatchModel> FriendInviteBatches => Set<FriendInviteBatchModel>();
+    public DbSet<FriendInviteItemModel> FriendInviteItems => Set<FriendInviteItemModel>();
+    public DbSet<FriendInviteMarkModel> FriendInviteMarks => Set<FriendInviteMarkModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -856,9 +861,42 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.ErrorMessage).HasColumnType("text");
         });
 
+        modelBuilder.Entity<FriendInviteBatchModel>(e =>
+        {
+            e.ToTable("FriendInviteBatches");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Status).HasMaxLength(16);
+            e.Property(x => x.CreatedByName).HasMaxLength(200);
+            e.Property(x => x.PauseReason).HasMaxLength(100);
+            e.HasIndex(x => x.ClientRequestId).IsUnique();
+            e.HasIndex(x => x.SocialChannelId).IsUnique().HasFilter("\"Status\" IN ('running', 'paused')");
+        });
+        modelBuilder.Entity<FriendInviteItemModel>(e =>
+        {
+            e.ToTable("FriendInviteItems");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Status).HasMaxLength(16);
+            e.Property(x => x.PhoneE164).HasMaxLength(16);
+            e.Property(x => x.Message).HasMaxLength(150);
+            e.Property(x => x.PeerId).HasMaxLength(30);
+            e.HasIndex(x => new { x.BatchId, x.Position });
+            e.HasIndex(x => x.CrmCustomerId);
+        });
+        modelBuilder.Entity<FriendInviteMarkModel>(e =>
+        {
+            e.ToTable("FriendInviteMarks");
+            e.HasKey(x => x.PhoneE164);
+            e.Property(x => x.PhoneE164).HasMaxLength(16);
+            e.Property(x => x.PeerId).HasMaxLength(30);
+            e.HasIndex(x => x.CrmCustomerId);
+            e.HasIndex(x => new { x.SocialChannelId, x.PeerId }).IsUnique().HasFilter("\"PeerId\" IS NOT NULL");
+        });
+
         modelBuilder.Entity<CrmTagModel>(e =>
         {
             e.ToTable("CrmTags");
+            e.Property(x => x.SystemKey).HasMaxLength(100);
+            e.HasIndex(x => x.SystemKey).IsUnique().HasFilter("\"SystemKey\" IS NOT NULL");
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.Name);
             e.HasIndex(x => x.IsDeleted);

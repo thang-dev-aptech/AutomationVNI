@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 
 public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
-    IZaloOaPageMessageIngestor? zaloIngestor = null) : IZaloPersonalStore
+    IZaloOaPageMessageIngestor? zaloIngestor = null, IFriendCallPort? friendCalls = null) : IZaloPersonalStore
 {
     public async Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct)
     {
@@ -76,7 +76,11 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var revoked = await db.ZaloPersonalDevices.Where(x => x.Id == deviceId && x.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
         if (revoked != 1) return false;
-        if (device.SocialChannelId is { } channel) await HaltForUnhandedRevocationAsync(channel, [deviceId], now, ct);
+        if (device.SocialChannelId is { } channel)
+        {
+            await HaltForUnhandedRevocationAsync(channel, [deviceId], now, ct);
+            await PauseFriendsAsync(channel, FriendCalls.ConnectionPause, now, ct);
+        }
         if (actorUserId != Guid.Empty)
         {
             Audit(now, actorUserId, ZaloPersonalAuditActions.RevokeDevice, channelId: device.SocialChannelId, deviceId: deviceId);
@@ -113,6 +117,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await db.ZaloPersonalDevices.Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
         await HaltForUnhandedRevocationAsync(channelId, active, now, ct);
+        await PauseFriendsAsync(channelId, FriendCalls.ConnectionPause, now, ct);
         // Ghép lại phải chọn chat từ đầu, không tự chuyển tiếp các chat đã chọn trước khi ngắt.
         await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         // Ngắt kênh xoá hồ sơ chính chủ (ảnh, số): ghép lại phải nhận hồ sơ mới từ tiện ích.
@@ -175,6 +180,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             // Khoá hàng kênh trước khi đọc lại và kích hoạt lại, cùng thứ tự khoá với thu hồi và cấp giấy phép.
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channel.Id} FOR UPDATE", ct);
             await db.Entry(channel).ReloadAsync(ct);
+            // Ghép lại (kể cả khi chỉ ngắt ở phía tiện ích) không tự gửi tiếp lượt kết bạn đang dở.
+            await PauseFriendsAsync(channel.Id, FriendCalls.ConnectionPause, now, ct);
             channel.PageName = displayName;
             channel.IsActive = true;
             channel.IsDeleted = false;

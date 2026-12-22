@@ -54,5 +54,8 @@ internal sealed class EfCrmCustomerStore(AppDbContext db) : ICrmCustomerStore
     public async Task<ICrmCustomerTransaction> BeginTransactionAsync(CancellationToken ct)
         => new EfCrmCustomerTransaction(await db.BeginTransactionAsync(ct));
 
+    public Task LockRowImportAsync(CancellationToken ct)
+        => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtext('crm-row-import'))", ct);
+
     public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
 }

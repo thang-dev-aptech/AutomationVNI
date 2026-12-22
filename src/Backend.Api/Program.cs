@@ -1,3 +1,4 @@
+using Backend.Modules.Crm.FriendInvites.Application;
 using System.Text;
 using System.Security.Claims;
 using Backend.Api;
@@ -163,6 +164,7 @@ builder.Services.AddPublishLog(builder.Configuration);
 builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
 builder.Services.AddZaloOa(builder.Configuration);
+builder.Services.Configure<FriendInviteOptions>(builder.Configuration.GetSection("ZaloFriendInvites"));
 builder.Services.AddZaloPersonal(builder.Configuration);
 if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
 {

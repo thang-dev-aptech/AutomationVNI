@@ -4,6 +4,8 @@ using Backend.Modules.Crm.Audit.Application;
 using Backend.Modules.Crm.Audit.Infrastructure;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Customers.Infrastructure;
+using Backend.Modules.Crm.FriendInvites.Application;
+using Backend.Modules.Crm.FriendInvites.Infrastructure;
 using Backend.Modules.Crm.Inbox.Application;
 using Backend.Modules.Crm.Inbox.Infrastructure;
 using Backend.Modules.Crm.Opportunities.Application;
@@ -19,6 +21,7 @@ using Backend.Modules.Crm.Tags.Infrastructure;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.SocialComment;
 using Backend.Shared.Repositories;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Backend.Modules.Crm.Infrastructure;
 
@@ -32,6 +35,13 @@ public static class CrmPersistenceRegistration
         services.AddScoped<ICrmOpportunityStore, EfCrmOpportunityStore>();
         services.AddScoped<ICrmOpportunityStageStore, EfCrmOpportunityStageStore>();
         return services;
+    }
+
+    public static IServiceCollection AddCrmFriendInviteStore(this IServiceCollection services)
+    {
+        services.TryAddScoped<Backend.Application.Auth.IPanelUserReader, Backend.Modules.Users.Infrastructure.EfPanelUserReader>();
+        return services.AddScoped<IFriendInviteStore, EfFriendInviteStore>()
+            .AddScoped<Backend.Modules.PageMessage.ZaloPersonal.Application.IFriendCallPort, EfFriendCallPort>();
     }
 
     public static IServiceCollection AddCrmOpportunityLinks(this IServiceCollection services)

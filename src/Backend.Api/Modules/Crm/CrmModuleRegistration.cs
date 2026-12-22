@@ -63,7 +63,9 @@ public static class CrmModuleRegistration
 
     /// <summary>Bảng bên Zalo: cần khách, ghi chú, nhắc việc, thẻ và tin mẫu đã được đăng ký.</summary>
     public static IServiceCollection AddCrmZaloPanel(this IServiceCollection services)
-        => services.AddScoped<Backend.Modules.Crm.ZaloPanel.Application.CrmZaloPanelService>();
+        => services.AddCrmFriendInviteStore()
+            .AddScoped<Backend.Modules.Crm.FriendInvites.Application.FriendInviteService>()
+            .AddScoped<Backend.Modules.Crm.ZaloPanel.Application.CrmZaloPanelService>();
 
     public static IServiceCollection AddCrmReminders(this IServiceCollection services)
         => services.AddCrmReminderStore().AddScoped<CrmReminderService>();

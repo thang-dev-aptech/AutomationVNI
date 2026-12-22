@@ -1,6 +1,6 @@
 # Extension Zalo cá nhân → CRM
 
-Extension Manifest V3, JavaScript thuần; chỉ nhận tin, đưa mọi chat có tin về CRM, trừ chat ẩn.
+Extension Manifest V3, JavaScript thuần; đưa mọi chat có tin về CRM, trừ chat ẩn. Không tự gửi tin nhắn; chỉ gửi lời mời kết bạn khi nhân viên yêu cầu (từ bản 1.9.0, mặc định tắt ở CRM).
 
 ## Cài và kết nối (bản 1.5.1, một nút)
 
@@ -118,7 +118,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
 - Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích lấy thêm tối đa 100 tin cũ mỗi nhóm (xem mục trên).
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
-- Gửi tin vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi.
+- Gửi tin nhắn vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi. Lời mời kết bạn: xem mục Kết bạn.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
 
 ## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
@@ -147,3 +147,19 @@ Mở popup tiện ích và chọn sao chép báo cáo kỹ thuật để lấy k
 - Mở CRM và đăng nhập để xem thông tin khách. Bảng chỉ nhận chat mở bằng cú bấm; chat ẩn không bao giờ hiện khách (mọi ô khách hiện "Không hiện cho chat này").
 
 **Cần thử tay trên Zalo thật trước khi phát hành:** 4 phép thử của 1.7.0; bấm icon trên tab Zalo và tab khác; lên bản từ 1.7.0 (không bị khoá lại nếu đã đồng bộ); thời gian khoá thực tế khi có 15 nhóm.
+
+## Kết bạn theo danh sách (bản 1.9.0)
+
+Ô **Kết bạn** trong nhóm Khách hàng, dùng được cả khi chưa mở chat nào. CRM quyết định tính năng có bật hay không (`ZaloFriendInvites`, mặc định `Off`; xem `docs/DEPLOYMENT.md`).
+
+- **Hai nguồn:** khách CRM có số chính là di động Việt Nam, hoặc tệp Excel `.xlsx`/`.csv` (tối đa 2 MB, 1.000 dòng). Tệp được đọc ngay trên máy; chỉ tên, số và ghi chú được gửi lên CRM. Bấm "Lưu vào CRM" thì số mới thành khách mới, số đã có thì giữ nguyên khách cũ. Chỉ Admin và ContentManager nhập được tệp.
+- **Gửi:** chọn người (tối đa 200 một lượt), chọn Tin mẫu hoặc gõ lời chào (tối đa 150 ký tự sau khi thay tên), tick xác nhận những người này đã cho số. CRM giữ danh sách chờ; đóng bảng thì lượt vẫn chạy khi còn một tab Zalo mở.
+- **Nhịp:** mỗi người cách nhau khoảng 6,5 giây, không bao giờ dưới 5 giây. Tối đa 30 lời mời mỗi ngày cho một tài khoản Zalo; hết thì mai tự gửi tiếp. Tên nhóm và tin cũ được làm trước, lời gọi của hai việc đó vẫn cách lời gọi kết bạn ít nhất 15 giây.
+- **Mỗi số tối đa một lời mời**, kể cả khi bấm hai lần, đổi máy, đổi tài khoản hay gộp khách. Khách có thẻ "Không liên hệ Zalo" không bao giờ được mời.
+- **Dừng an toàn:** Zalo trả mã lạ, hoặc không rõ kết quả, thì cả lượt dừng. Nhân viên đọc lý do, bấm "Gỡ dừng an toàn" rồi "Tiếp tục". Người có thể đã nhận lời mời được ghi "Không rõ" và không gửi lại.
+- Mạng bị ngắt trước khi Zalo trả lời thì chính Chrome có thể phát lại cùng yêu cầu đó ở tầng mạng. Người nhận là một, lời chào là một; tiện ích coi là không rõ kết quả và dừng.
+- **Chat ẩn:** số trùng với một chat ẩn chỉ hiện "Không mời được", giống các nguyên nhân khác.
+
+**Rủi ro:** gửi lời mời hàng loạt có thể khiến Zalo hạn chế hoặc khoá tài khoản. Mức 30 mỗi ngày là số tự đặt, không phải mức Zalo công bố là an toàn. Tiện ích không tìm cách né hệ thống phát hiện của Zalo.
+
+**Phải đo trên Zalo thật trước khi bật:** xem `docs/zalo-ket-ban-do-that.md`.
