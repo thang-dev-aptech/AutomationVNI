@@ -15,7 +15,7 @@ public sealed partial class EfZaloPersonalStore
     private static readonly TimeSpan Slack = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Reply = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan Margin = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan SameDeviceGap = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SameDeviceSpacing = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan OtherDeviceGap = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan LegacyQuiet = TimeSpan.FromMinutes(65);
     private static readonly TimeSpan HandoffRetry = TimeSpan.FromMinutes(5);
@@ -151,12 +151,15 @@ public sealed partial class EfZaloPersonalStore
             SetHalt(state, "khong-ro-ket-qua", now, keepExisting: false);
             return Conflict("dung-an-toan", state, withHalt: true);
         }
-        // 4. Khoảng cách tới lời gọi gần nhất, tính từ NotAfter + SLACK.
+        // 4. Khoảng cách tới lời gọi gần nhất. Cùng máy: 15 s kể từ lúc cấp lượt trước, nhưng không sớm hơn NotAfter + SLACK.
+        //    Khác máy: 120 s kể từ NotAfter + SLACK.
         var latest = await db.ZaloPersonalActiveCalls.AsNoTracking().Where(x => x.SocialChannelId == channelId)
-            .OrderByDescending(x => x.GrantedAt).Select(x => new { x.DeviceId, x.NotAfter }).FirstOrDefaultAsync(ct);
+            .OrderByDescending(x => x.GrantedAt).Select(x => new { x.DeviceId, x.GrantedAt, x.NotAfter }).FirstOrDefaultAsync(ct);
         if (latest is not null)
         {
-            var next = latest.NotAfter + Slack + (latest.DeviceId == deviceId ? SameDeviceGap : OtherDeviceGap);
+            var settled = latest.NotAfter + Slack;
+            var spaced = latest.GrantedAt + SameDeviceSpacing;
+            var next = latest.DeviceId == deviceId ? (spaced > settled ? spaced : settled) : settled + OtherDeviceGap;
             if (now < next) return Conflict("qua-som", retryAfterMs: Millis(next - now));
         }
         // 5. Giờ: lượt mới có thể phát sớm nhất tại now, đếm bảo thủ mọi lời gọi còn có thể nằm trong 1 giờ gần nhất.
