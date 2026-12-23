@@ -560,6 +560,8 @@ test('pickHistoryGroup: điều kiện, thứ tự theo mã chuẩn, trùng mã'
   assert.equal(r.needed, 0)
   assert.equal(pick({ hidden: new Set(['20', '50', '300', '40']) }).next, null)
   assert.equal(core.pickHistoryGroup({ chats: [{ threadId: 'g123', isGroup: true }], hidden: new Set(), groups: {}, counts: {} }).next.crmThreadId, 'g123')
+  const hiddenLater = core.pickHistoryGroup({ chats: [{ threadId: '123', isGroup: true }, { threadId: '124', isGroup: true }], hidden: new Set(['g123']), groups: { 123: { done: true }, 124: { done: true } }, counts: {} })
+  assert.deepEqual([hiddenLater.needed, hiddenLater.finished], [0, 1]) // nhóm ẩn sau khi lấy xong thì không đếm
 })
 
 const emptyExisting = (extra = {}) => ({ queueKeys: new Set(), seenKeys: new Set(), historyIds: new Set(), historyCount: 0, calls: 1, queueSize: 0, ...extra })

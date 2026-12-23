@@ -1172,10 +1172,10 @@
     const ordered = [...byId.keys()].sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
     let next = null, needed = 0, finished = 0
     for (const groupId of ordered) {
+      if (isHiddenGroup(hidden, groupId)) continue // kể cả nhóm đã lấy xong rồi mới bị ẩn
       const g = groups[groupId]
       const done = !!g?.done || dup.has(groupId) || (counts[groupId] || 0) >= cap || (g?.calls || 0) >= maxCalls
       if (done) { finished++; continue }
-      if (isHiddenGroup(hidden, groupId)) continue
       needed++
       next ??= { crmThreadId: byId.get(groupId), groupId }
     }

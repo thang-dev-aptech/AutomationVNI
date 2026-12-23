@@ -3252,10 +3252,13 @@ test('Chromium 1.9.4: nhóm bị ẩn sau khi đã lấy tin cũ thì không cò
   const { w, uid } = await setupPanelFoundation()
   try {
     await w.idbPut('historyCount', [{ uid, groupId: '1001', count: 50 }, { uid, groupId: '1002', count: 7 }])
-    const messages = () => w.run(w.sw, `(async () => (await historyPublic({ ...(await load()), setup: { [${JSON.stringify(uid)}]: { groups: ['1001', '1002'] } } })).messages)()`)
-    assert.deepEqual([await messages(), (await w.report()).lichSu.tinDaNhan], [57, 57])
+    await w.idbPut('historyGroups', [{ uid, groupId: '1001', calls: 5, done: true }, { uid, groupId: '1002', calls: 1, done: true }])
+    await w.setStore({ setup: { [uid]: { status: 'done', groups: ['1001', '1002'], startedAt: 1, syncedAt: 1 } } })
+    const messages = () => w.run(w.sw, `(async () => (await historyPublic(await load())).messages)()`)
+    const counted = async () => { const r = await w.report(); return [await messages(), r.lichSu.tinDaNhan, r.lichSu.soLuot, r.setup.nhom] }
+    assert.deepEqual(await counted(), [57, 57, 6, 2])
     await w.run(w.sw, `chrome.storage.session.get('hiddenIds').then(({ hiddenIds = {} }) => chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [${JSON.stringify(uid)}]: [...(hiddenIds[${JSON.stringify(uid)}] || []), 'g1001'] } })).then(() => 1)`)
-    assert.deepEqual([await messages(), (await w.report()).lichSu.tinDaNhan], [7, 7])
+    assert.deepEqual(await counted(), [7, 7, 1, 1])
   } finally { await w.close() }
 })
 

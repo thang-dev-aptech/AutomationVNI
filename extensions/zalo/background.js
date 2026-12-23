@@ -2079,7 +2079,7 @@ const historyReport = async state => {
   return C.lichSuReport({
     trangThai: history.status, lyDo: halt || history.reason || '', dungChung: !!halt,
     soNhomCan: picked.needed + picked.finished, soNhomXong: picked.finished,
-    soLuot: Object.values(meta.groups).reduce((sum, g) => sum + (g.calls || 0), 0), tinDaNhan: historyMessages(meta.counts, hidden),
+    soLuot: Object.values(meta.groups).filter(g => !C.isHiddenGroup(hidden, g.groupId)).reduce((sum, g) => sum + (g.calls || 0), 0), tinDaNhan: historyMessages(meta.counts, hidden),
     tinVuotMuc: history.tinVuotMuc || 0, tinBoDoDay: history.tinBoDoDay || 0, baoCaoCho: (state.pendingReports || []).length, ...readiness,
   })
 }
@@ -2110,12 +2110,13 @@ const accountReport = async state => {
 const technicalReport = async () => {
   await ensureTabs()
   const state = await load()
+  const hidden = await loadHidden(ownerUid(state))
   return {
     nhanTaiKhoan: await accountReport(state),
     phienBan: chrome.runtime.getManifest().version, trangThai: statusOf(state, await hiddenKnown(state)), daThayDangNhap: !!state.observed?.fromLogin, daThayTen: !!state.observed && state.observed.name !== 'Tài khoản Zalo',
-    soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: (await loadHidden(ownerUid(state))).size,
+    soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: hidden.size,
     dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,
-    setup: state.deviceToken && state.setup?.[state.pairedUid] ? { status: state.setup[state.pairedUid].status, nhom: state.setup[state.pairedUid].groups?.length ?? null, xong: (await historyPublic(state)).groupsDone, synced: !!state.setup[state.pairedUid].syncedAt } : null,
+    setup: state.deviceToken && state.setup?.[state.pairedUid] ? { status: state.setup[state.pairedUid].status, nhom: state.setup[state.pairedUid].groups?.filter(id => !C.isHiddenGroup(hidden, id)).length ?? null, xong: (await historyPublic(state)).groupsDone, synced: !!state.setup[state.pairedUid].syncedAt } : null,
     lichSu: await historyReport(state), tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
     soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
     dongBo: await syncReport(state),
