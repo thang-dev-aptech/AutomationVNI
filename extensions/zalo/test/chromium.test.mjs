@@ -1675,7 +1675,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.6')
+    assert.equal(report.phienBan, '1.9.7')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2596,7 +2596,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.6')
+    assert.equal(manifest.version, '1.9.7')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -4990,5 +4990,82 @@ test('Chromium 1.9.3: chép được báo cáo kỹ thuật ngay trong bảng b�
     await w.waitFor(async () => await shown(panel).catch(() => false), 'bảng bên chưa có nút chép báo cáo')
     await w.run(panel, `Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { globalThis.__copied = text } } }); document.querySelector('#panel-report-button').click(); 1`)
     await w.waitFor(async () => (JSON.parse(await w.run(panel, 'globalThis.__copied || "{}"'))).nhanTaiKhoan?.thieu === 'reload-tab', 'bấm nút mà chưa chép báo cáo')
+  } finally { await w.close() }
+})
+
+const zaloGate = w => w.run(w.sw, 'load().then(async s => statusOf(s, await hiddenKnown(s)))')
+/** Trang Zalo có khung con tải mãi không xong, rồi mở tab CRM đè lên. Trả về hàm dọn. */
+const hangZaloFrame = async w => {
+  const server = http.createServer(() => {})
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  await w.run(w.sw, `globalThis.__status = []; chrome.tabs.onUpdated.addListener((id, c) => { if (c.status && tabs.has(id)) __status.push(c.status) }); 1`)
+  await w.run(w.zaloTab, `{ const f = document.createElement('iframe'); f.src = 'http://127.0.0.1:${server.address().port}/treo'; document.body.append(f) } 1`)
+  await w.run(w.sw, `chrome.tabs.create({ url: ORIGINS[0].origin + '/customers/x' }).then(() => 1)`)
+  await sleep(2500)
+  return () => { server.closeAllConnections(); server.close() }
+}
+
+test('Chromium 1.9.7: mở khách ở tab CRM mà trang Zalo đổi địa chỉ khi còn khung tải dở thì vẫn nhận lại tab Zalo', { timeout: 60000 }, async () => {
+  const w = await createWorld()
+  let done = () => {}
+  try {
+    await w.launch(); await w.pair()
+    await w.waitFor(async () => (await zaloGate(w)) === 'connected', 'chưa kết nối lúc đầu')
+    done = await hangZaloFrame(w)
+    await w.run(w.sw, '__status.length = 0; 1')
+    const before = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => JSON.stringify(x.tabDocs))`)
+    await w.run(w.zaloTab, `history.pushState({}, '', '?khach=1'); 1`)
+    await w.waitFor(async () => (await w.run(w.sw, '__status.length')) > 0, 'Chrome chưa báo đổi địa chỉ')
+    await w.waitFor(async () => (await zaloGate(w)) === 'connected', async () => `kẹt ở ${await zaloGate(w)}`, 8000)
+    assert.ok(!(await w.run(w.sw, '__status.join()')).includes('complete'), 'thế giới giả phải giữ tab ở trạng thái đang tải')
+    assert.notEqual(await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => JSON.stringify(x.tabDocs))`), before, 'tài liệu phải được cấp mã mới')
+  } finally { done(); await w.close() }
+})
+
+test('Chromium 1.9.7: phần nền ngủ khi tab Zalo đang chờ nhận lại thì thức dậy vẫn nhận lại', { timeout: 60000 }, async () => {
+  const w = await createWorld()
+  let done = () => {}
+  try {
+    await w.launch(); await w.pair()
+    await w.waitFor(async () => (await zaloGate(w)) === 'connected', 'chưa kết nối lúc đầu')
+    done = await hangZaloFrame(w)
+    await w.run(w.zaloTab, `history.pushState({}, '', '?khach=1'); 1`)
+    // Đúng trạng thái đã ghi khi phần nền ngủ trước lúc nhận lại trang.
+    await w.run(w.sw, `(async () => {
+      const [tab] = await chrome.tabs.query({ url: ZALO_URLS })
+      const x = await chrome.storage.session.get(['tabDocs', 'hiddenTabs', 'hiddenDocs'])
+      x.tabDocs[tab.id] = { ...x.tabDocs[tab.id], docId: '' }; x.hiddenTabs[tab.id] = ''; delete x.hiddenDocs[tab.id]
+      await chrome.storage.session.set(x)
+    })().then(() => 1)`)
+    await w.restartWorker()
+    await w.waitFor(async () => (await zaloGate(w)) === 'connected', async () => `kẹt ở ${await zaloGate(w)}`, 8000)
+  } finally { done(); await w.close() }
+})
+
+test('Chromium 1.9.7: bảng bên chỉ theo tab của cửa sổ mình; mở CRM rồi quay lại vẫn đọc đúng tab Zalo', { timeout: 60000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch(); await w.pair()
+    await setupDone(w, w.zalo.uid)
+    const id = await w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(t => t[0].id)')
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html`)
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="customer"]')`), 'bảng chưa hiện màn ô')
+    await w.run(page, `globalThis.__views = []; { const send = chrome.runtime.sendMessage.bind(chrome.runtime); chrome.runtime.sendMessage = (m, ...rest) => { if (m?.type === 'panel-view') __views.push(m.tabId); return send(m, ...rest) } } 1`)
+    const last = () => w.run(page, '__views.at(-1) ?? null')
+    const activate = tab => w.run(w.sw, `chrome.tabs.update(${tab}, { active: true }).then(() => 1)`)
+    await activate(id)
+    await w.waitFor(async () => (await last()) === id, async () => `bảng chưa theo tab Zalo: ${await last()}`)
+    // Cùng cửa sổ: mở CRM thì bảng rời đi, quay lại thì về đúng tab Zalo.
+    const crm = await w.run(w.sw, `chrome.tabs.create({ url: ORIGINS[0].origin + '/customers/x' }).then(t => t.id)`)
+    await w.waitFor(async () => (await last()) === crm, 'bảng chưa theo tab CRM cùng cửa sổ')
+    await activate(id)
+    await w.waitFor(async () => (await last()) === id, 'quay lại mà bảng không về tab Zalo')
+    // Cửa sổ khác: tab mở ở đó không được kéo bảng đi.
+    await w.run(page, '__views.length = 0; 1')
+    const other = await w.run(w.sw, `chrome.windows.create({ url: ORIGINS[0].origin + '/customers/y' }).then(x => x.tabs[0].id)`)
+    await sleep(1500)
+    await w.run(page, `[...document.querySelectorAll('button')].find(b => b.textContent === 'Làm mới').click(); 1`)
+    await w.waitFor(async () => (await last()) !== null, 'bấm Làm mới mà bảng không đọc lại')
+    assert.deepEqual(await w.run(page, `[...new Set(__views)]`), [id], `bảng theo sang tab ${other} của cửa sổ khác`)
   } finally { await w.close() }
 })

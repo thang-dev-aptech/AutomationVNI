@@ -797,6 +797,34 @@ const renewLiveDoc = async tabId => {
   const renewed = await sendTab(tabId, { type: 'renew-doc', docId: answer.docId })
   if (renewed?.ok) await countStats({ 'doi-ma-trang': 1 })
 }
+/**
+ * Không chỉ dựa vào "complete": trang còn một khung con tải mãi không xong thì Chrome chỉ báo `loading`, và tab sẽ kẹt ở "chờ danh sách ẩn".
+ * Chrome báo `loading` lúc trang mới đã thay trang cũ, nên một giây sau thì tài liệu trả lời chắc chắn là tài liệu đang sống.
+ * Thử lại vài lần vì trang có thể đang bận; phần nền ngủ giữa chừng thì `resumeLiveDocs` làm tiếp lúc thức dậy.
+ */
+const RENEW_WAITS = [1000, 3000, 8000, 20000]
+const renewTimers = new Map() // tab → { timer, attempt }
+const renewSoon = (tabId, attempt = 0) => {
+  const waiting = renewTimers.get(tabId)
+  if (waiting) { waiting.attempt = Math.min(waiting.attempt, attempt); return } // trang đổi địa chỉ dồn dập không được đẩy lùi mãi lần thử
+  if (attempt >= RENEW_WAITS.length) return
+  const entry = { attempt }
+  entry.timer = setTimeout(async () => {
+    const lost = async () => (docMem.has(tabId) ? docMem.get(tabId) : (await loadTabDocs())[tabId]?.docId) === ''
+    let again = false
+    try {
+      const tab = await chrome.tabs.get(tabId)
+      if (isZaloUrl(tab.url) && await lost()) { await renewLiveDoc(tabId); again = true }
+    } catch { /* tab đã đóng */ }
+    if (renewTimers.get(tabId) !== entry) return
+    renewTimers.delete(tabId)
+    if (again) renewSoon(tabId, entry.attempt + 1) // lần sau tự dừng nếu tài liệu mới đã được nhận
+  }, RENEW_WAITS[attempt])
+  renewTimers.set(tabId, entry)
+}
+const resumeLiveDocs = async () => {
+  for (const [id, doc] of Object.entries(await loadTabDocs())) if (doc?.docId === '') renewSoon(Number(id))
+}
 const invalidateDoc = async (tabId, seq) => {
   const docs = await loadTabDocs()
   const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
@@ -2449,6 +2477,7 @@ const onTabUpdated = (id, change) => {
     navSeq.set(id, seq)
     panelEvent(id, () => setOpenChat(id, null)).catch(() => {})
     locked(() => invalidateDoc(id, seq)).catch(() => {})
+    renewSoon(id)
     if (!change.url) chrome.tabs.get(id).then(tab => chrome.sidePanel.setOptions(isZaloUrl(tab.url) ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false })).catch(() => {})
   }
   if (change.url) {
@@ -2594,7 +2623,7 @@ const receivePageEvent = (message, sender) => {
   if (data?.kind !== 'open-chat') touchTabVersion(sender.tab.id)
   const version = tabVersions.get(sender.tab.id)
   return onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0, recvNav).then(result => {
-    if (result === 'gone') return { ok: false, gone: true }
+    if (result === 'gone') { renewSoon(id); return { ok: false, gone: true } }
     if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
     if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
     return { ok: true }
@@ -2625,6 +2654,8 @@ chrome.tabs.onRemoved.addListener(id => {
   }).catch(() => {})
   panelUids.delete(id)
   touchTabVersion(id)
+  clearTimeout(renewTimers.get(id)?.timer)
+  renewTimers.delete(id)
   tabs.delete(id)
   reportedAccounts.delete(id)
   locked(async () => {
@@ -2638,6 +2669,7 @@ chrome.tabs.onRemoved.addListener(id => {
   advanceSoon()
 })
 runActive() // phần nền vừa thức dậy: di trú, rồi ô activeRun của lần chạy trước (nếu có) theo bảng C4b
+resumeLiveDocs().catch(() => {}) // tab Zalo đang chờ nhận lại lúc phần nền ngủ
 sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở
 // Worker mới không thể có pair() đang chạy dở (pair() sống trong bộ nhớ worker cũ), nên pairSettled === false lúc này là còn sót: đặt true trước khi phát lại, nếu không không bao giờ phát lại.
 load().then(async state => {
