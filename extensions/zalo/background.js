@@ -453,13 +453,16 @@ const refreshSetup = async (state, hidden) => {
   if (JSON.stringify(setup) !== JSON.stringify(state.setup || {})) await save({ setup })
   return { uid, status: entry.status, steps, etaMs: C.setupEtaMs({ historyLeft: picked.needed, namesLeft }) }
 }
+/** Số tin cũ đã lấy để hiện và để báo cáo: bỏ nhóm đang ẩn, kể cả nhóm bị ẩn sau khi đã lấy. */
+const historyMessages = (counts, hidden, only = null) => Object.entries(counts).filter(([id]) => (!only || only.has(id)) && !C.isHiddenGroup(hidden, id)).reduce((sum, [, n]) => sum + n, 0)
 const historyPublic = async state => {
   const uid = state.pairedUid
   const meta = uid && state.deviceToken ? await historyMeta(uid).catch(() => ({ groups: {}, counts: {} })) : { groups: {}, counts: {} }
-  const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden: await loadHidden(uid), groups: meta.groups, counts: meta.counts, only: onlyFor(state) }) : { needed: 0, finished: 0 }
+  const hidden = uid ? await loadHidden(uid) : new Set()
+  const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(state) }) : { needed: 0, finished: 0 }
   return {
     status: state.history?.status || 'idle', reason: C.historyReason(state.history?.reason || ''), groupsTotal: picked.needed + picked.finished, groupsDone: picked.finished,
-    messages: Object.entries(meta.counts).filter(([id]) => !onlyFor(state) || onlyFor(state).has(id)).reduce((sum, [, n]) => sum + n, 0), cancelling: !!state.activeRun?.cancelled && !C.isFriendTask(state.activeRun.task),
+    messages: historyMessages(meta.counts, hidden, onlyFor(state)), cancelling: !!state.activeRun?.cancelled && !C.isFriendTask(state.activeRun.task),
   }
 }
 /** Vì sao lượt gửi đang đứng yên, để màn Kết bạn nói cho nhân viên; '' khi không có gì cản. Cùng các điều kiện của `openRun`. */
@@ -2076,7 +2079,7 @@ const historyReport = async state => {
   return C.lichSuReport({
     trangThai: history.status, lyDo: halt || history.reason || '', dungChung: !!halt,
     soNhomCan: picked.needed + picked.finished, soNhomXong: picked.finished,
-    soLuot: Object.values(meta.groups).reduce((sum, g) => sum + (g.calls || 0), 0), tinDaNhan: Object.values(meta.counts).reduce((sum, n) => sum + n, 0),
+    soLuot: Object.values(meta.groups).reduce((sum, g) => sum + (g.calls || 0), 0), tinDaNhan: historyMessages(meta.counts, hidden),
     tinVuotMuc: history.tinVuotMuc || 0, tinBoDoDay: history.tinBoDoDay || 0, baoCaoCho: (state.pendingReports || []).length, ...readiness,
   })
 }

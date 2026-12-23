@@ -3248,6 +3248,17 @@ test('Chromium 1.9.4: nhóm đã hỏi mà Zalo chưa trả tên thì vẫn tín
   } finally { await w.close() }
 })
 
+test('Chromium 1.9.4: nhóm bị ẩn sau khi đã lấy tin cũ thì không còn cộng vào số tin trên màn hình và báo cáo', { timeout: 180000 }, async () => {
+  const { w, uid } = await setupPanelFoundation()
+  try {
+    await w.idbPut('historyCount', [{ uid, groupId: '1001', count: 50 }, { uid, groupId: '1002', count: 7 }])
+    const messages = () => w.run(w.sw, `(async () => (await historyPublic({ ...(await load()), setup: { [${JSON.stringify(uid)}]: { groups: ['1001', '1002'] } } })).messages)()`)
+    assert.deepEqual([await messages(), (await w.report()).lichSu.tinDaNhan], [57, 57])
+    await w.run(w.sw, `chrome.storage.session.get('hiddenIds').then(({ hiddenIds = {} }) => chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [${JSON.stringify(uid)}]: [...(hiddenIds[${JSON.stringify(uid)}] || []), 'g1001'] } })).then(() => 1)`)
+    assert.deepEqual([await messages(), (await w.report()).lichSu.tinDaNhan], [7, 7])
+  } finally { await w.close() }
+})
+
 test('Chromium 1.9.4: bảng tài nguyên đầy hoặc yêu cầu cũ về muộn thì vẫn dùng mã thiết bị mới nhất', { timeout: 180000 }, async () => {
   const w = await createWorld()
   try {
