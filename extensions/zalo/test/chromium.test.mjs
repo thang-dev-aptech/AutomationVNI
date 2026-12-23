@@ -3226,6 +3226,8 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     // Ngoài màn chuẩn bị: số nhóm chưa có tên gồm cả nhóm đã hỏi mà Zalo chưa trả tên.
     await push({ sync: 'done', history: { state: 'done', done: 3, total: 3, part: 0 }, names: { state: 'running', left: 1, missing: 2, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'skipped')
     await w.waitFor(async () => await w.run(page, `document.querySelector('[data-tile="names"] .sub')?.textContent === 'còn 2'`), 'ô Tên nhóm sai số nhóm chưa có tên')
+    await push({ sync: 'done', history: { state: 'done', done: 3, total: 3, part: 0 }, names: { state: 'done', left: 0, missing: 1, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'done')
+    await w.waitFor(async () => await w.run(page, `document.querySelector('[data-tile="names"] .sub')?.textContent === 'còn 1'`), 'đã hỏi hết nhưng còn nhóm chưa có tên thì ô không được ghi xong')
   } finally { await w.close() }
 })
 
