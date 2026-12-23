@@ -1958,15 +1958,16 @@ const openRun = async friend => {
   const base = { runId: crypto.randomUUID(), phase: 'preparing', cancelled: false, nonce: crypto.randomUUID(), link, uid: state.pairedUid, tabId, docId, startedAt: now }
   const ids = state.groupNames?.status === 'paused' ? [] : nameCandidates(state, hidden)
   let run = null, peerUid = null, memberIds = []
+  const takeMemberTurn = () => {
+    memberIds = view.listed ? view.left.slice(0, C.MEMBER_PAGE) : [] // mã người không vào ô activeRun
+    run = { ...base, task: 'group-members', groupId: view.groupId, viewId: view.id }
+  }
   // Nhân viên đang ngồi chờ danh sách này nên nó đi trước tên nhóm và tin cũ, nhưng nhường lượt kết bạn sắp tới giờ gửi.
   // Chỉ nhường trong khoảng cách 15 giây giữa hai loại lời gọi: lượt cứ lỗi rồi hẹn lại sau 60 giây thì không giữ màn này mãi.
   const view = memberView?.status === 'loading' && memberView.link === link ? memberView : null
   if (view) view.yielding = friend?.link === link && C.friendNextAt({ task: `friend-${friend.step}`, pace: state.friendPace, callLog: state.callLog, retryAt: state.friendRetryAt, now }) <= now + 15000
   if (view && C.isHiddenGroup(await friendHidden(state), view.groupId)) dropMembers()
-  else if (view && !view.yielding) {
-    memberIds = view.listed ? view.left.slice(0, C.MEMBER_PAGE) : [] // mã người không vào ô activeRun
-    run = { ...base, task: 'group-members', groupId: view.groupId, viewId: view.id }
-  }
+  else if (view && !view.yielding) takeMemberTurn()
   if (run) { /* đã có việc */ }
   else if (ids.length) run = { ...base, task: 'group-names', ids }
   else if (state.history?.status === 'running' && state.history.uid === state.pairedUid) {
@@ -1983,6 +1984,8 @@ const openRun = async friend => {
       run = { ...base, task: 'group-history', groupId: picked.next.groupId, crmThreadId: picked.next.crmThreadId, cursor: g?.cursor ?? null, isOld: g?.isOld ?? 0 }
     }
   }
+  // Đã nhường kết bạn mà lượt này lại thuộc tên nhóm hay tin cũ thì kết bạn chưa chạy được: không nhường nữa.
+  if (view?.yielding && run && memberView === view) { view.yielding = false; takeMemberTurn() }
   // Kết bạn chỉ khi tên nhóm và tin cũ không còn việc. Bước mời mà máy này không còn mã Zalo thì tìm lại đúng người đó.
   if (!run && friend?.link === link) {
     // Người chọn từ nhóm: CRM đưa sẵn mã. Mã đang ẩn thì `friendPeerOf` không trả, máy hỏi "tìm" và CRM tự bỏ người đó.

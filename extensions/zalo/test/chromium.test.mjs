@@ -5426,5 +5426,27 @@ test('Chromium 1.10.0: lượt kết bạn phải chờ lâu mới thử lại t
     assert.equal(w.crm.batch.status, 'running')
     const at = w.crm.grants.find(row => row.kind === 'group-members').grantedAt
     for (const row of w.zalo.friend()) assert.ok(Math.abs(row.at - at) >= 14900, `lời gọi thành viên chỉ cách lời gọi kết bạn ${Math.abs(row.at - at)} ms`)
+    const sent = w.zalo.friend().length
+    await w.waitFor(async () => w.zalo.friend().length > sent, 'lượt kết bạn không chạy lại', 80000)
+    const last = w.crm.grants.filter(row => row.kind === 'group-members').at(-1).grantedAt
+    assert.ok(w.zalo.friend()[sent].at - last >= 14900, 'kết bạn chạy lại quá sát lời gọi thành viên')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.10.0: đang lấy tin cũ và có lượt kết bạn chờ thì màn thành viên vẫn được phục vụ trước', { timeout: 240000 }, async () => {
+  const ids = ['1001', '1002', '1004', '1005']
+  const w = await memberWorld(Object.fromEntries(ids.map(id => [id, memberInfo(2)])), world => { for (const id of ids) world.zalo.groups[id] = makeGroupHistory(id, 20) }, friendPeople(3))
+  try {
+    await w.waitFor(async () => w.crm.channel(FRIEND_UID).chats.length === ids.length, 'nhóm chưa được CRM xác nhận')
+    await w.run(w.sw, `(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].groups = ${JSON.stringify(ids)}; await chrome.storage.local.set({ setup, history: { uid: '${FRIEND_UID}', status: 'running', reason: '', eligibleAt: 0 } }) })()`)
+    await startFriends(w, 3)
+    const cloud = () => w.zalo.requests.filter(row => row.kind === 'cloud')
+    await w.waitFor(async () => cloud().length >= 1, 'tin cũ chưa chạy', 60000)
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberBoxes(w, page)).length === 2, 'màn thành viên phải chờ tin cũ', 60000)
+    assert.ok(cloud().length < ids.length, 'tin cũ đã xong trước, bài thử không chứng minh được gì')
+    assert.equal(w.zalo.friend().length, 0)
+    await w.waitFor(async () => w.crm.batch.status === 'done', 'lượt kết bạn không chạy sau tin cũ', 150000)
+    assert.equal(cloud().length >= ids.length, true)
   } finally { await w.close() }
 })
