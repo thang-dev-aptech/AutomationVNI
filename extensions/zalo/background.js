@@ -1959,8 +1959,9 @@ const openRun = async friend => {
   const ids = state.groupNames?.status === 'paused' ? [] : nameCandidates(state, hidden)
   let run = null, peerUid = null, memberIds = []
   // Nhân viên đang ngồi chờ danh sách này nên nó đi trước tên nhóm và tin cũ, nhưng nhường lượt kết bạn sắp tới giờ gửi.
+  // Chỉ nhường trong khoảng cách 15 giây giữa hai loại lời gọi: lượt cứ lỗi rồi hẹn lại sau 60 giây thì không giữ màn này mãi.
   const view = memberView?.status === 'loading' && memberView.link === link ? memberView : null
-  if (view) view.yielding = friend?.link === link && C.friendNextAt({ task: `friend-${friend.step}`, pace: state.friendPace, callLog: state.callLog, retryAt: state.friendRetryAt, now }) <= now + 60000
+  if (view) view.yielding = friend?.link === link && C.friendNextAt({ task: `friend-${friend.step}`, pace: state.friendPace, callLog: state.callLog, retryAt: state.friendRetryAt, now }) <= now + 15000
   if (view && C.isHiddenGroup(await friendHidden(state), view.groupId)) dropMembers()
   else if (view && !view.yielding) {
     memberIds = view.listed ? view.left.slice(0, C.MEMBER_PAGE) : [] // mã người không vào ô activeRun

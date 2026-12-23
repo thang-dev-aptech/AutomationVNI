@@ -5414,3 +5414,17 @@ test('Chromium 1.10.0: người bị ẩn sau khi tải thì biến mất và kh
     assert.equal(w.crm.friendPanel.filter(row => row.action === 'member-batches').length, 0)
   } finally { await w.close() }
 })
+
+test('Chromium 1.10.0: lượt kết bạn phải chờ lâu mới thử lại thì không giữ màn thành viên', { timeout: 180000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(2) }, () => {}, friendPeople(3))
+  try {
+    await startFriends(w, 3)
+    await w.waitFor(async () => w.zalo.friend().length >= 1, 'lượt chưa chạy', 30000)
+    await w.run(w.sw, 'chrome.storage.local.set({ friendRetryAt: Date.now() + 60000 }).then(() => 1)')
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberBoxes(w, page)).length === 2, 'màn thành viên bị giữ', 50000)
+    assert.equal(w.crm.batch.status, 'running')
+    const at = w.crm.grants.find(row => row.kind === 'group-members').grantedAt
+    for (const row of w.zalo.friend()) assert.ok(Math.abs(row.at - at) >= 14900, `lời gọi thành viên chỉ cách lời gọi kết bạn ${Math.abs(row.at - at)} ms`)
+  } finally { await w.close() }
+})

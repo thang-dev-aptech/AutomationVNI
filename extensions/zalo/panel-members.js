@@ -9,6 +9,7 @@
     'khong-co-nhom': 'Zalo không trả thông tin nhóm này. Có thể tài khoản đã rời nhóm.', 'chua-san-sang': 'Tiện ích đang chuẩn bị dữ liệu, chờ xong rồi thử lại.', 'crm-cu': 'CRM chưa cập nhật bản có phần này. Nhờ quản trị viên cập nhật CRM.',
     'loi-crm': 'Không gọi được CRM, hãy thử lại.', 'het-han-ngay': 'Hôm nay đã dùng hết số lần hỏi Zalo, mai xem tiếp.', 'het-han-gio': 'Giờ này đã dùng hết số lần hỏi Zalo, lát nữa thử lại.', 'khong-phai-may-chinh': 'Máy khác của tài khoản này đang làm việc với Zalo.',
   }
+  const TEST_MODE = 'CRM đang ở chế độ thử với vài số điện thoại, chưa mời được người trong nhóm.'
   const problem = reason => PROBLEM[reason] || core.stopText(reason)
 
   const fresh = key => ({ key, staffId: null, search: '', shown: SHOWN, group: null, message: '', ...draft() })
@@ -190,7 +191,7 @@
     ui.send.textContent = s.sending ? 'Đang tạo lượt…' : `Gửi lời mời cho ${count} người`
     ui.send.disabled = !(count && greetings.length && !long.length && s.consent && !s.sending && s.states && current && current.mode === 'On' && !batchOpen(session))
     ui.left.textContent = !current || current.mode !== 'On' ? '' : `Hôm nay còn: ${left} lời mời.${count > left ? ` Dự kiến mất ${friends.daysNeeded(count, left)} ngày${left ? '' : ', bắt đầu từ mai'}.` : ''}`
-    const off = !current || current.mode === 'On' ? '' : current.mode === 'Off' ? 'CRM chưa bật gửi lời mời kết bạn. Nhờ quản trị viên bật.' : 'CRM đang ở chế độ thử với vài số điện thoại, chưa mời được người trong nhóm.'
+    const off = !current || current.mode === 'On' ? '' : current.mode === 'Off' ? 'CRM chưa bật gửi lời mời kết bạn. Nhờ quản trị viên bật.' : TEST_MODE
     say(ui.sendNote, s.sendError || off || (batchOpen(session) && count ? 'Chờ lượt đang gửi xong, hoặc huỷ phần còn lại, rồi mới gửi lượt mới.' : ''))
     ui.follow.hidden = !session.current?.batch
   }
@@ -219,7 +220,7 @@
     }
     if (code === 'REQUEST_ID_USED') s.requestId = crypto.randomUUID()
     const bad = ['MESSAGE_LENGTH'].includes(code) ? (answer.data.memberIds || []).map(id => names.get(id)).filter(Boolean) : []
-    s.sendError = !answer || answer.error === 'network' ? 'Không rõ CRM đã nhận chưa. Bấm gửi lại được, không tạo lượt thứ hai.' : answer.error === 'stale' ? 'Danh sách thành viên đã đổi. Bấm Thử lại hoặc mở lại nhóm.' : answer.error === 'not-found' ? PROBLEM['crm-cu'] : friends.refusal(answer) + (bad.length ? ` Người bị quá dài: ${bad.slice(0, 5).join(', ')}${bad.length > 5 ? '…' : ''}` : '')
+    s.sendError = !answer || answer.error === 'network' ? 'Không rõ CRM đã nhận chưa. Bấm gửi lại được, không tạo lượt thứ hai.' : answer.error === 'stale' ? 'Danh sách thành viên đã đổi. Bấm Thử lại hoặc mở lại nhóm.' : answer.error === 'not-found' ? PROBLEM['crm-cu'] : code === 'TEST_PHONES_ONLY' ? TEST_MODE : friends.refusal(answer) + (bad.length ? ` Người bị quá dài: ${bad.slice(0, 5).join(', ')}${bad.length > 5 ? '…' : ''}` : '')
     drawCompose(); friends.reload(); loadStates()
   }
 
