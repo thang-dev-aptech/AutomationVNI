@@ -182,25 +182,39 @@
     }
     // Mỗi thế hệ ghép đọc đúng một lần (đặt lúc bắt đầu đọc); phần nền bỏ lần nhập thì không thử lại trong thế hệ đó.
     let listedGen = 0
-    const emitConversations = async (gen, uid) => {
-      if (!uid || loginUid !== uid || gen <= listedGen) return // chỉ UID đăng nhập thật, không dùng hồ sơ
-      listedGen = gen
+    const loadConversations = async uid => {
       const ctl = { deadline: performance.now() + 3000, expired: false, live: new Set() }
       const expire = () => { ctl.expired = true; for (const { db, tx } of [...ctl.live]) { try { tx?.abort() } catch {} try { db.close() } catch {} } ctl.live.clear() }
       let found = null
       let timer
       try { found = await Promise.race([readConversations(uid, ctl), new Promise(resolve => { timer = setTimeout(() => { expire(); resolve(null) }, 3000) })]) } catch { /* mọi lỗi: không phát */ }
       clearTimeout(timer)
-      if (!found || ctl.expired || loginUid !== uid) return // đổi tài khoản giữa lúc đọc và lúc phát: bỏ
+      if (!found || ctl.expired || loginUid !== uid) return null // đổi tài khoản giữa lúc đọc và lúc phát: bỏ
       const read = core.conversationChats(found.records)
       read.chats.forEach(rememberChat)
-      emit({ kind: 'conversations', ownerUid: uid, replayGen: gen, matched: found.matched === true, read: read.read, bad: read.bad, chats: read.chats })
+      return { ...read, matched: found.matched === true }
+    }
+    const emitConversations = async (gen, uid) => {
+      if (!uid || loginUid !== uid || gen <= listedGen) return // chỉ UID đăng nhập thật, không dùng hồ sơ
+      listedGen = gen
+      const read = await loadConversations(uid)
+      if (!read) return
+      emit({ kind: 'conversations', ownerUid: uid, replayGen: gen, matched: read.matched, read: read.read, bad: read.bad, chats: read.chats })
+      if (read.matched && read.chats.length) listReady(uid)
+    }
+    /** Tab mở lại sau khi đã ghép: đọc danh sách chat chỉ để nhận ra hàng được bấm và tên trên màn hình, không phát danh sách ra ngoài. Danh sách còn trống (Zalo chưa ghi xong) thì nhịp phút sau đọc lại. */
+    let listBusy = false
+    const learnList = async uid => {
+      if (!uid || loginUid !== uid || listKnown === uid || listBusy) return
+      listBusy = true
+      try { const read = await loadConversations(uid); if (read?.matched && read.chats.length) listReady(uid) } finally { listBusy = false }
     }
 
     // Mã tài khoản nằm ở thông tin đăng nhập, tên nằm ở hồ sơ: hai gói về riêng, không theo thứ tự cố định.
     let loginUid = ''
     let loginAt = null // performance.now() lúc thấy UID đăng nhập hiện tại (đặt lại khi đổi UID)
     let profile = null
+    let selfName = '' // tên trong gói phiên đăng nhập, dùng khi hồ sơ chưa có tên
     let groups = []
     // Ảnh và trạng thái số của chính chủ: chỉ phát khi UID của hồ sơ trùng UID đăng nhập. Không bao giờ giữ hay phát chữ số.
     const early = new Map() // uid -> hồ sơ đọc được trước khi biết UID đăng nhập
@@ -210,6 +224,7 @@
     let hiddenGen = 0
     const knownTokens = new Map()
     const knownChats = new Set()
+    let listKnown = '' // UID đã đọc xong danh sách chat trong trình duyệt
     let pendingPanel = null
     const rememberChat = chat => {
       if (!chat || typeof chat.threadId !== 'string') return
@@ -239,15 +254,25 @@
     }
     const inComposer = target => !!target?.closest?.('[contenteditable=""],[contenteditable="true"],textarea')
     const clearOpenChat = (blocked = false) => emit({ kind: 'open-chat', ownerUid: ownUid(), chat: null, ...(blocked ? { blocked: true } : {}) })
-    quiet(() => document.addEventListener('click', event => quiet(() => {
-      if (!event.isTrusted) return
+    // Trang vừa tải cần vài giây mới biết danh sách ẩn và danh sách chat. Lần bấm rơi vào lúc đó được giữ (tối đa 60 giây) và xét lại một lần khi đã biết;
+    // mọi thao tác sau đó của người dùng đều bỏ nó, để không bao giờ mở nhầm chat.
+    let waitingClick = null // { target, row, attr, href, at }
+    const panelReady = () => !!hs.hidden && !!ownUid() && hs.hiddenOwner === ownUid() && listKnown === ownUid()
+    const retryClick = () => quiet(() => {
+      if (!waitingClick || !panelReady()) return
+      const { target, row, attr, href, at } = waitingClick
+      waitingClick = null
+      if (performance.now() - at > 60000 || target.isConnected === false || row.getAttribute('anim-data-id') !== attr || (globalThis.location?.href || '') !== href) return clearOpenChat() // không chắc còn đúng chat: bỏ trống để người dùng bấm lại, không báo là bị chặn
+      openFrom(target)
+    })
+    const openFrom = target => {
       let found = { kind: 'none' }; let row = null; let depth = 0
-      for (let el = event.target; el && depth <= 8; el = el.parentElement, depth++) {
+      for (let el = target; el && depth <= 8; el = el.parentElement, depth++) {
         found = core.matchChatAttr(el.getAttribute?.('anim-data-id'), knownTokens)
         if (found.kind !== 'none') { row = el; break }
       }
       if (found.kind !== 'one') {
-        if (found.kind === 'none' && inComposer(event.target)) return
+        if (found.kind === 'none' && inComposer(target)) return
         panel.moChat.chuaXacMinh++; clearOpenChat(); return
       }
       let valid = false; let parent = row.parentElement
@@ -265,9 +290,43 @@
       if (core.isHiddenChat(new Set(hs.hidden), chat)) { panel.moChat.an++; clearOpenChat(true); return }
       panel.moChat.mo++
       emit({ kind: 'open-chat', ownerUid, chat: { threadId: chat.isGroup ? core.canonicalGroupId(chat.threadId) : chat.threadId, isGroup: chat.isGroup } })
+    }
+    quiet(() => document.addEventListener('click', event => quiet(() => {
+      if (!event.isTrusted) return
+      const target = event.target
+      let row = target
+      for (let depth = 0; row && depth <= 8 && row.getAttribute?.('anim-data-id') == null; depth++) row = row.parentElement
+      const attr = row?.getAttribute?.('anim-data-id')
+      if (attr != null || !inComposer(target)) waitingClick = attr != null && !panelReady() ? { target, row, attr, href: globalThis.location?.href || '', at: performance.now() } : null
+      openFrom(target)
     }), { capture: true, passive: true }))
-    quiet(() => document.addEventListener('keydown', event => quiet(() => { if (event.isTrusted && !inComposer(event.target)) clearOpenChat() }), { capture: true, passive: true }))
-    quiet(() => document.addEventListener('visibilitychange', () => quiet(() => { if (document.visibilityState === 'visible') clearOpenChat() }), { capture: true, passive: true }))
+    // ── Tên chat đọc từ danh sách đang hiện trên màn hình: không gọi Zalo, không đọc chat ẩn ──
+    const sentNames = new Map()
+    let namesAt = -Infinity
+    const scanNames = (all = false) => quiet(() => {
+      const ownerUid = ownUid()
+      if (!ownerUid || !hs.hidden || hs.hiddenOwner !== ownerUid || !knownTokens.size) return
+      const now = performance.now()
+      if (all || now - namesAt >= 60000) { sentNames.clear(); namesAt = now } // gửi lại định kỳ: phần nền bỏ tên tới lúc nó chưa sẵn sàng
+      const hidden = new Set(hs.hidden)
+      const names = []
+      for (const row of Array.from(document.querySelectorAll('[anim-data-id]')).slice(0, 300)) {
+        const found = core.matchChatAttr(row.getAttribute('anim-data-id'), knownTokens)
+        if (found.kind !== 'one' || core.isHiddenChat(hidden, found.chat)) continue
+        const { isGroup } = found.chat
+        const threadId = isGroup ? core.canonicalGroupId(found.chat.threadId) || found.chat.threadId : found.chat.threadId
+        const name = core.screenName((row.querySelector('.conv-item-title__name .truncate') || row.querySelector('.conv-item-title__name'))?.textContent, { threadId, isGroup })
+        const key = core.chatKey({ threadId, isGroup })
+        if (!name || sentNames.get(key) === name) continue
+        sentNames.set(key, name)
+        names.push({ threadId, isGroup, name })
+      }
+      if (names.length) emit({ kind: 'names', ownerUid, names })
+    })
+    quiet(() => setInterval(() => scanNames(), 5000))
+    const listReady = uid => { if (loginUid !== uid) return; listKnown = uid; scanNames(true); retryClick() }
+    quiet(() => document.addEventListener('keydown', event => quiet(() => { if (event.isTrusted && !inComposer(event.target)) { waitingClick = null; clearOpenChat() } }), { capture: true, passive: true }))
+    quiet(() => document.addEventListener('visibilitychange', () => quiet(() => { if (document.visibilityState === 'visible') { waitingClick = null; clearOpenChat() } }), { capture: true, passive: true }))
     quiet(() => document.addEventListener('click', event => quiet(() => {
       if (!event.isTrusted) return
       panel.soLanBam++
@@ -301,7 +360,7 @@
     quiet(() => { for (const type of ['popstate', 'hashchange']) globalThis.addEventListener(type, () => { if (pendingPanel) checkPanel(); else panel.doiUrlKhongBam++ }) })
     const account = () => {
       const uid = loginUid || profile?.uid || ''
-      return uid ? { kind: 'account', uid, name: profile?.uid === uid ? profile.name : '', fromLogin: !!loginUid } : null
+      return uid ? { kind: 'account', uid, name: (profile?.uid === uid ? profile.name : '') || (loginUid ? selfName : ''), fromLogin: !!loginUid } : null
     }
     const emitAccount = () => { const value = account(); if (value) emit(value) }
     const ownUid = () => loginUid || profile?.uid || ''
@@ -338,6 +397,7 @@
       emitHidden()
       emitProfile()
       if (groups.length) emit({ kind: 'groups', ownerUid: ownUid(), groups })
+      scanNames(true)
     }
     document.addEventListener('crm-zalo-bridge-ready', announce)
 
@@ -375,21 +435,22 @@
       // Cập nhật UID trước, rồi mới đọc danh sách ẩn của chính object này.
       let selfChanged = false
       if (found.loginUid) {
-        if (loginUid && loginUid !== found.loginUid) profile = null
+        if (loginUid && loginUid !== found.loginUid) { profile = null; selfName = '' }
         if (mine && mine.uid !== found.loginUid) mine = null // hồ sơ của tài khoản trước không bao giờ đi theo tài khoản mới
         if (!loginUid) { mine = early.get(found.loginUid) || mine; selfChanged = !!mine } // hồ sơ tới trước thông tin đăng nhập: giờ mới đủ điều kiện phát
         early.clear()
         if (loginUid !== found.loginUid) loginAt = Math.round(performance.now())
         loginUid = found.loginUid
       }
+      if (found.selfName) selfName = found.selfName
       if (found.profile) { profile = { uid: found.profile.uid, name: found.profile.name }; if (noteSelf(found.profile)) selfChanged = true }
       const reduced = core.reduceHidden(hs, { uid: ownUid(), hidden: found.hidden || null })
       if (hs.hidden !== reduced.state.hidden || hs.hiddenOwner !== reduced.state.hiddenOwner) hiddenGen++
       hs = reduced.state
-      if (reduced.resetGroups) { groups = []; prepared = null; recent = []; knownTokens.clear(); knownChats.clear() }
+      if (reduced.resetGroups) { groups = []; prepared = null; recent = []; knownTokens.clear(); knownChats.clear(); listKnown = ''; waitingClick = null; sentNames.clear() }
       const accountChanged = stringify(account()) !== before
       if (accountChanged) emitAccount()
-      if (reduced.emitHidden) emitHidden()
+      if (reduced.emitHidden) { emitHidden(); scanNames(true); retryClick() }
       if (selfChanged) emitProfile()
       if (found.groups?.length) { groups = [...groups, ...found.groups].slice(-1000); emit({ kind: 'groups', ownerUid: ownUid(), groups: found.groups }) }
       return { messages: found.messages || [], uid: found.uid }
@@ -597,7 +658,7 @@
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'fire': fire(command, id).catch(() => refuse(id, 'sai-lenh')); return
-        case 'replay': if (command.messages === true) { if (replayRecent(command.gen, command.uid)) emitConversations(command.gen, command.uid).catch(() => {}) } else announce(); return
+        case 'replay': if (command.messages === true) { if (replayRecent(command.gen, command.uid)) emitConversations(command.gen, command.uid).catch(() => {}) } else if (command.list === true) learnList(command.uid).catch(() => {}); else announce(); return
         case 'shape-report': shapeReport(id).catch(() => {}); return
         case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run
           if (command.dryRun === true) dryRun(id)

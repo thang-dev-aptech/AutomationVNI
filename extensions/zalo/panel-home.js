@@ -91,7 +91,7 @@
     const body = node('div', null, root, 'body')
     if (id === 'friends') return friends.render(body, state)
     if (['customer','tags','notes','history'].includes(id)) panel.renderCustomerScreen(body, id, lastView)
-    else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', 'Không hiện cho chat này', body); else panel.renderRepliesScreen(body, lastView) }
+    else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else panel.renderRepliesScreen(body, lastView) }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
     else if (id === 'chat') { node('p', `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, body); screenBar(body, 'chat'); for (const chat of state.chats || []) node('p', chat.name || '', body) }
     else if (id === 'old') { node('p', `${oldSub()} nhóm đã lấy tin cũ · ${state.history?.messages || 0} tin`, body); screenBar(body, 'old'); if (state.history?.status === 'paused' && state.history.reason) node('p', core.stopText(state.history.reason), body, 'warnbox'); button(body, 'Tạm dừng', () => send({ type: 'history-pause' })); button(body, 'Tiếp tục', () => send({ type: 'history-resume' })) }
@@ -114,6 +114,8 @@
     else { const grid = root.querySelector('[data-tile="disconnect"]')?.parentElement; if (grid) { const tile = button(grid, '', clearHalt, 'tile'); tile.dataset.tile = 'halt'; node('span', null, tile, 'ic').append(icon('shield', 18)); const content = node('span', null, tile); node('span', 'Gỡ dừng an toàn', content, 'lb'); node('span', core.stopText(state.halt.reason), content, 'sub') } }
     root.querySelector('input.search')?.oninput?.() // ô vừa thêm/bớt cũng theo bộ lọc đang gõ
   }
+  /** Vì sao ô khách đang khoá: chờ trang Zalo, chưa bấm chat nào, hay chat không được hiện. */
+  const lockedText = () => !lastView || lastView.waiting ? 'Đang chờ tab Zalo' : lastView.show === 'no-chat' ? 'Bấm một chat trong Zalo' : lastView.show === 'not-paired' ? 'Chưa kết nối CRM' : 'Không hiện cho chat này'
   function home() {
     root.replaceChildren(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
     const work = node('div', null, body, 'work'); work.dataset.part = 'work'; node('div', null, work, 'rows'); node('p', '', work, 'muted').setAttribute('role', 'status'); drawWork()
@@ -127,7 +129,7 @@
     ]
     for (const [name, items] of groups) { const section = node('section', null, body, 'sec'); const heading = button(section, name, () => { section.dataset.collapsed = section.dataset.collapsed ? '' : '1'; search.oninput() }, 'sh'); heading.append(icon('chevron-up', 14)); const grid = node('div', null, section, 'grid'); for (const [shape,label,id,sub] of items) {
       const off = id === 'disabled' || (name === 'KHÁCH HÀNG' && id !== 'friends' && blocked); const tile = button(grid, '', () => { if (off) return; if (id === 'report') return report(tile); if (id === 'disconnect') return disconnect(); if (id === 'halt') return clearHalt(); if (id === 'inbox' || id === 'customers') return crm(id); mode = `screen:${id}`; screen(id) }, `tile${off ? ' off' : ''}${id === 'old' && state.halt ? ' warning' : ''}`)
-      tile.dataset.tile = id; node('span', null, tile, 'ic').append(icon(shape, 18)); const content = node('span', null, tile); node('span', label, content, 'lb'); node('span', off && id !== 'disabled' ? 'Không hiện cho chat này' : sub, content, 'sub')
+      tile.dataset.tile = id; node('span', null, tile, 'ic').append(icon(shape, 18)); const content = node('span', null, tile); node('span', label, content, 'lb'); node('span', off && id !== 'disabled' ? lockedText() : sub, content, 'sub')
     } }
     // Đọc ô từ DOM mỗi lần lọc: ô Gỡ dừng an toàn có thể được updateHome() thêm sau lần vẽ này.
     search.oninput = () => { for (const tile of body.querySelectorAll('.tile')) tile.hidden = !core.matchFeature(tile.querySelector('.lb')?.textContent || '', search.value); for (const section of body.querySelectorAll('.sec')) { section.hidden = ![...section.querySelectorAll('.tile')].some(t => !t.hidden); section.querySelector('.grid').hidden = !!section.dataset.collapsed && !search.value.trim() } } // thu gọn là lựa chọn của người dùng (data-collapsed); đang tìm thì tạm mở, xoá chữ thì trả về

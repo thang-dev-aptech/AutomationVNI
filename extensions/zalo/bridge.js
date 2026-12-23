@@ -33,7 +33,7 @@
     chain = chain.then(() => deliver(stamped, sendUid))
   }
   forward({ kind: 'page-start' }) // trước mọi dữ liệu của trang này
-  const OWNED = ['open-chat', 'messages', 'groups', 'hidden', 'profile', 'conversations']
+  const OWNED = ['open-chat', 'messages', 'groups', 'hidden', 'profile', 'conversations', 'names']
   const clean = data => {
     const phase = data.phase === 'sau-phat' ? 'sau-phat' : 'truoc-phat'
     const shaped = typeof data.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(data.reason) ? data.reason : null
@@ -118,9 +118,10 @@
     }
     if (message?.type === 'replay') {
       // Lệnh phát lại tin chỉ tới đúng tài liệu đã báo danh sách ẩn: docId cũ (tài liệu trước của tab) thì từ chối, hook không nhận.
-      if (message.messages === true && message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu' }); return }
+      if ((message.messages === true || message.list === true) && message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu' }); return }
       if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook' }); return }
       const body = { kind: 'replay', id: `replay_${++commandCount}`, messages: message.messages === true }
+      if (!body.messages && message.list === true) { body.list = true; if (typeof message.uid === 'string' && message.uid.length <= 64) body.uid = message.uid }
       if (body.messages) {
         if (Number.isSafeInteger(message.gen)) body.gen = message.gen
         if (typeof message.uid === 'string' && message.uid.length <= 64) body.uid = message.uid

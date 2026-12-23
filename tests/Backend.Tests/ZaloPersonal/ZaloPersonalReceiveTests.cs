@@ -69,6 +69,12 @@ public sealed class ZaloPersonalReceiveTests : IAsyncLifetime
         return new(identity.DeviceId, identity.ChannelId, uid);
     }
 
+    private async Task SaveChatsAsync(Device device, params ZaloPersonalChat[] chats)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        Assert.True(await scope.ServiceProvider.GetRequiredService<IZaloPersonalStore>().ReplaceChatsAsync(device.Id, device.Uid, chats, default));
+    }
+
     private async Task<string[]> SendAsync(Device device, params ZaloPersonalIncomingMessage[] messages)
     {
         await using var scope = _sp.CreateAsyncScope();
@@ -233,6 +239,46 @@ public sealed class ZaloPersonalReceiveTests : IAsyncLifetime
         Assert.Equal(["an:An", "binh:Bình"], customers.Select(x => $"{x.ExternalId}:{x.DisplayName}"));
         // Cùng mã nhưng là chat 1-1 thì chưa được chọn.
         Assert.Equal(["not-selected"], await SendAsync(device, Msg("g-4", "g1", "g1", "An", "Riêng")));
+    }
+
+    [Fact]
+    public async Task NameLearnedAfterTheFirstMessage_FillsConversationIdentityAndCustomer()
+    {
+        // Tin tới trước khi biết tên: CRM đang hiện mã số.
+        var device = await PairAsync("me", new ZaloPersonalChat("101", false, "101"), new ZaloPersonalChat("g900", true, "g900"));
+        var other = await PairAsync("me-b", new ZaloPersonalChat("101", false, "101"));
+        await SendAsync(device, Msg("d-1", "101", "101", null, "hello"), Msg("g-1", "g900", "me", "Tôi", "Hi", group: true, self: true));
+        await SendAsync(other, Msg("d-1", "101", "101", null, "hello"));
+
+        await SaveChatsAsync(device, new ZaloPersonalChat("101", false, "Chị Lan"), new ZaloPersonalChat("g900", true, "Lớp thử"));
+
+        var rows = await ReadAsync(db => db.PageConversations.AsNoTracking().ToListAsync());
+        Assert.Equal("Chị Lan", rows.Single(x => x.SocialChannelId == device.ChannelId && x.ExternalConversationId == "zalo-direct:101").ParticipantName);
+        Assert.Equal("Lớp thử", rows.Single(x => x.ExternalConversationId == "zalo-group:g900").GroupName);
+        var people = await ReadAsync(db => db.CrmCustomerIdentities.AsNoTracking()
+            .Join(db.CrmCustomers, i => i.CrmCustomerId, c => c.Id, (i, c) => new { i.SocialChannelId, Identity = i.DisplayName, Customer = c.DisplayName }).ToListAsync());
+        var mine = people.Single(x => x.SocialChannelId == device.ChannelId);
+        Assert.Equal(("Chị Lan", "Chị Lan"), (mine.Identity, mine.Customer));
+        // Tài khoản Zalo khác có cùng mã chat thì không đổi.
+        Assert.NotEqual("Chị Lan", rows.Single(x => x.SocialChannelId == other.ChannelId).ParticipantName);
+        Assert.NotEqual("Chị Lan", people.Single(x => x.SocialChannelId == other.ChannelId).Customer);
+    }
+
+    [Fact]
+    public async Task NameFill_NeverReplacesARealName_OrWritesTheIdAsAName()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("101", false, "101"), new ZaloPersonalChat("g900", true, "Tên cũ"));
+        await SendAsync(device, Msg("d-1", "101", "101", "Lan", "hello"), Msg("g-1", "g900", "me", "Tôi", "Hi", group: true, self: true));
+        // Nhân viên đã sửa tên khách trong CRM.
+        await ReadAsync(db => db.CrmCustomers.ExecuteUpdateAsync(x => x.SetProperty(c => c.DisplayName, "Phụ huynh Lan")));
+
+        await SaveChatsAsync(device, new ZaloPersonalChat("101", false, "Tên khác"), new ZaloPersonalChat("g900", true, "Tên mới"));
+        await SaveChatsAsync(device, new ZaloPersonalChat("101", false, "101"), new ZaloPersonalChat("g900", true, "g900"));
+
+        var rows = await ReadAsync(db => db.PageConversations.AsNoTracking().ToListAsync());
+        Assert.Equal("Lan", rows.Single(x => x.ExternalConversationId == "zalo-direct:101").ParticipantName);
+        Assert.Equal("Tên cũ", rows.Single(x => x.ExternalConversationId == "zalo-group:g900").GroupName);
+        Assert.Equal("Phụ huynh Lan", await ReadAsync(db => db.CrmCustomers.Select(x => x.DisplayName).SingleAsync()));
     }
 
     [Fact]

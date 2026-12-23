@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.8')
+    assert.equal(report.phienBan, '1.9.9')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2067,10 +2067,13 @@ test('Chromium 1.7.0 nền: chat hợp lệ, chat bị từ chối và dấu blo
     assert.deepEqual(await stored(), { ownerUid: uid, blocked: true })
     assert.equal((await view()).show, 'blocked')
     await w.run(w.sw, `hiddenLatest.delete(${JSON.stringify(uid)})`)
+    // Từ 1.9.9: chưa biết danh sách ẩn thì chờ (không hiện, không ghi mã chat vào storage), không đánh dấu bị chặn nữa.
     await open({ threadId: 'panel-a', isGroup: false })
-    assert.deepEqual(await stored(), { ownerUid: uid, blocked: true })
+    assert.equal(await stored() ?? null, null)
+    const waiting = await view()
+    assert.equal(waiting.show, 'blocked'); assert.equal(waiting.waiting, true); assert.ok(!JSON.stringify(waiting).includes('panel-a'))
     assert.ok(!w.crm.log.some(x => x.path.startsWith('panel/')))
-    assert.ok(!JSON.stringify(await w.store('openChats')).includes('panel-a'))
+    assert.ok(!(await w.run(w.sw, `chrome.storage.session.get('openChats').then(x => JSON.stringify(x))`)).includes('panel-a'))
     assert.ok(Number.isInteger(id))
   } finally { await w.close() }
 })
@@ -2085,6 +2088,8 @@ test('Chromium 1.7.0 nền: ẩn sau khi mở và nhóm không có thẻ', { tim
     await w.run(w.sw, `new Promise((resolve, reject) => { const until = Date.now() + 15000; const poll = () => { if (hiddenLatest.get(${JSON.stringify(uid)})?.has('panel-a')) return resolve(1); if (Date.now() > until) return reject(new Error('hidden event timeout')); setTimeout(poll, 50) }; poll() })`)
     await w.run(w.sw, `runInTab(${id}, () => 1)`)
     assert.deepEqual(await stored(), { ownerUid: uid, blocked: true })
+    // Danh sách ẩn vừa tới còn đang được áp dụng thì bảng thấy "đang chờ" trong chốc lát.
+    await w.waitFor(async () => !(await view()).waiting, 'danh sách ẩn chưa áp dụng xong')
     const first = await view(), second = await view()
     assert.equal(first.show, 'blocked'); assert.deepEqual(second, first)
     assert.ok(!w.crm.log.some(x => x.path.startsWith('panel/')))
@@ -2373,6 +2378,19 @@ test('Chromium: danh sách ẩn vượt giới hạn khoá bảng đang mở', {
     assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, count)
     assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách A'))
     assert.notEqual((JSON.parse(await w.allSession()).hiddenTabs || {})[id], uid)
+    // Bảng hỏi lại sau khi cổng đã đóng vẫn phải ghi là bị chặn, không phải "đang chờ" (chờ thêm cũng không có danh sách).
+    const text = () => w.run(page, 'document.body.textContent')
+    await w.run(w.sw, `bumpPanel(${id}); 1`)
+    await sleep(1500)
+    assert.ok((await text()).includes('Không hiện cho chat này'), await text())
+    // Bấm chat khác lúc này: chưa hiện gì; có danh sách đủ thì bảng tự mở chat vừa bấm.
+    w.crm.panelChats.set('panel-b', { kind: 'customer', customer: { id: '22222222-2222-4222-8222-222222222222', displayName: 'Khách B' } })
+    await open({ threadId: 'panel-b', isGroup: false })
+    await sleep(1500)
+    assert.ok((await text()).includes('Không hiện cho chat này') && !(await text()).includes('Khách B'), await text())
+    assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, count)
+    await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:['panel-a']})})); 1`)
+    await w.waitFor(async () => (await text()).includes('Khách B'), 'có danh sách đủ mà bảng chưa mở chat vừa bấm')
   } finally { await w.close() }
 })
 
@@ -2600,7 +2618,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.8')
+    assert.equal(manifest.version, '1.9.9')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -5078,5 +5096,157 @@ test('Chromium 1.9.7: bảng bên chỉ theo tab của cửa sổ mình; mở CR
     await w.run(page, `[...document.querySelectorAll('button')].find(b => b.textContent === 'Làm mới').click(); 1`)
     await w.waitFor(async () => (await last()) !== null, 'bấm Làm mới mà bảng không đọc lại')
     assert.deepEqual(await w.run(page, `[...new Set(__views)]`), [id], `bảng theo sang tab ${other} của cửa sổ khác`)
+  } finally { await w.close() }
+})
+
+// ── 1.9.9: đóng rồi mở lại tab Zalo, bấm chat lúc trang còn tải, tên chat đọc từ danh sách trên màn hình ──
+const chatRows = (w, session, rows) => w.run(session, `(() => {
+  document.querySelector('#panel-test-list')?.remove()
+  const list = document.createElement('div'); list.id = 'panel-test-list'; list.style.cssText = 'position:fixed;left:0;top:0;width:300px;z-index:9'
+  for (const [id, name] of ${JSON.stringify(rows)}) {
+    const row = document.createElement('div'); row.className = 'msg-item'; row.setAttribute('anim-data-id', id); row.style.cssText = 'width:300px;height:40px;background:#eee'
+    const title = document.createElement('div'); title.className = 'conv-item-title__name'; const text = document.createElement('div'); text.className = 'truncate'; text.textContent = name
+    title.append(text); row.append(title); list.append(row)
+  }
+  document.body.append(list); return 1
+})()`)
+const clickRow = async (w, session, id) => {
+  const point = await w.run(session, `(() => { const r = document.querySelector('#panel-test-list [anim-data-id="${id}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  await w.call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }, session)
+  await w.call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 }, session)
+}
+const FOUR = ['100001', '100002', '100003', '100004']
+/** Đã ghép và đồng bộ xong từ lâu (quá hạn phát lại sau ghép), rồi người dùng đóng mọi tab Zalo và mở lại một tab. */
+const reopened = async (w, whileClosed = () => {}) => {
+  w.zalo.hiddenIds = ['100004']
+  await w.launch(); await loggedIn(w)
+  await seedList(w, w.zalo.uid, FOUR.map(x => conv(x)))
+  await w.pair(); await setupDone(w, w.zalo.uid); await panelTestAuth(w)
+  await w.waitFor(async () => (await w.store('serverChats'))?.includes('direct:100001'), 'chưa đồng bộ chat', 20000)
+  w.crm.panelChats.set('100001', { kind: 'customer', canWrite: true, customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách thử', tags: [] } })
+  await w.run(w.sw, `chrome.storage.local.set({ pairedAt: Date.now() - 600000 }).then(() => 1)`)
+  await w.run(w.sw, `chrome.tabs.query({ url: ZALO_URLS }).then(t => chrome.tabs.remove(t.map(x => x.id))).then(() => 1)`)
+  whileClosed()
+  const session = await w.attach(await w.openZaloTab())
+  await w.waitFor(async () => (await w.run(w.sw, `chrome.tabs.query({ url: ZALO_URLS }).then(t => t.length)`)) === 1, 'tab mới chưa mở')
+  const id = await w.run(w.sw, `chrome.tabs.query({ url: ZALO_URLS }).then(t => t[0].id)`)
+  const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+  await w.waitFor(async () => await w.run(session, 'document.readyState === "complete"'), 'trang Zalo chưa tải xong')
+  return { session, id, page }
+}
+const tileText = (w, page) => w.run(page, `document.querySelector('[data-tile="customer"]')?.textContent || ''`)
+
+test('Chromium 1.9.9: đóng rồi mở lại tab Zalo sau khi ghép đã lâu, bấm chat vẫn hiện khách; phần nền vừa thức dậy không khoá chat', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { session, id, page } = await reopened(w)
+    await chatRows(w, session, FOUR.map(x => [x, '']))
+    await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${JSON.stringify(w.zalo.uid)})`), 'tab mới chưa báo danh sách ẩn', 20000)
+    await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), async () => `ô khách phải chỉ cách mở: ${await tileText(w, page)}`)
+    await clickRow(w, session, '100001')
+    await panelScreen(w, page, 'customer')
+    await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Khách thử'), 'mở lại tab rồi mà bấm chat không hiện khách')
+    // Phần nền vừa thức dậy chưa kịp nhận lại danh sách ẩn: chưa hiện gì, nhưng không được đánh dấu chat là bị chặn.
+    const seen = await w.run(w.sw, `(async () => {
+      const uid = ${JSON.stringify(w.zalo.uid)}, kept = hiddenLatest.get(uid)
+      hiddenLatest.delete(uid)
+      const waiting = await panelView(${id})
+      hiddenLatest.set(uid, kept)
+      const after = await panelView(${id})
+      return { waiting: { show: waiting.show, waiting: waiting.waiting, name: waiting.zaloName, data: waiting.data }, after: after.show }
+    })()`)
+    assert.deepEqual(seen, { waiting: { show: 'blocked', waiting: true }, after: 'customer' })
+    // Chat ẩn vẫn bị chặn.
+    await clickRow(w, session, '100004')
+    await w.waitFor(async () => await w.run(w.sw, `panelView(${id}).then(v => v.show === 'blocked' && !v.waiting)`), 'chat ẩn phải bị chặn')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.9: bấm chat lúc trang chưa biết danh sách ẩn thì tự mở khi đã biết; tên trên màn hình lên CRM, tên chat ẩn thì không', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  let release
+  try {
+    const { session, page } = await reopened(w, () => { w.zalo.holdHidden = new Promise(resolve => { release = resolve }) })
+    const names = { 100001: 'Chị Lan', 100002: 'Anh  Bình', 100003: '100003', 100004: 'TEN-CHAT-AN' }
+    await chatRows(w, session, FOUR.map(x => [x, names[x]]))
+    await w.waitFor(async () => (await tileText(w, page)).includes('Đang chờ tab Zalo'), async () => `ô khách phải báo đang chờ: ${await tileText(w, page)}`)
+    await sleep(1000)
+    await clickRow(w, session, '100001')
+    await sleep(1000)
+    assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách thử'), 'chưa biết danh sách ẩn thì chưa được hiện khách')
+    assert.ok(!JSON.stringify(putBodies(w.crm)).includes('Chị Lan'), 'chưa biết danh sách ẩn thì chưa được gửi tên')
+    release()
+    await panelScreen(w, page, 'customer')
+    await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Khách thử'), 'không tự mở chat đã bấm')
+    await w.waitFor(() => JSON.stringify(putBodies(w.crm).at(-1)?.body || '').includes('Chị Lan'), 'tên trên màn hình chưa lên CRM', 20000)
+    const sent = Object.fromEntries(putBodies(w.crm).at(-1).body.chats.map(chat => [chat.threadId, chat.name]))
+    assert.deepEqual(sent, { 100001: 'Chị Lan', 100002: 'Anh Bình', 100003: '100003' })
+    assert.ok(!JSON.stringify(w.crm.log).includes('TEN-CHAT-AN'), 'tên chat ẩn không được lên CRM')
+    assert.ok(!(await w.run(w.sw, `Promise.all([chrome.storage.local.get(null), chrome.storage.session.get(null)]).then(JSON.stringify)`)).includes('TEN-CHAT-AN'), 'tên chat ẩn không được lưu')
+  } finally { release?.(); await w.close() }
+})
+
+test('Chromium 1.9.9: cú bấm đánh thức phần nền, hoặc tới trước danh sách ẩn, vẫn mở đúng chat; mã chat đang chờ không ghi vào storage', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { session, id, page } = await reopened(w)
+    const uid = JSON.stringify(w.zalo.uid)
+    w.crm.panelChats.set('100002', { kind: 'customer', canWrite: true, customer: { id: '22222222-2222-4222-8222-222222222222', displayName: 'Khách hai', tags: [] } })
+    await chatRows(w, session, FOUR.map(x => [x, '']))
+    await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${uid})`), 'tab mới chưa báo danh sách ẩn', 20000)
+    await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), 'bảng chưa sẵn sàng')
+    await clickRow(w, session, '100001')
+    await panelScreen(w, page, 'customer')
+    const shows = text => w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes(text), async () => `chưa hiện ${text}: ${await w.run(page, 'document.body?.textContent || ""')}`)
+    await shows('Khách thử')
+
+    // Phần nền ngủ thật; cú bấm là sự kiện đầu tiên đánh thức nó.
+    await w.call('ServiceWorker.enable', {}, w.popup); await w.call('ServiceWorker.stopAllWorkers', {}, w.popup); await sleep(500)
+    await clickRow(w, session, '100002')
+    await shows('Khách hai')
+    await w.attachWorker()
+
+    // Chắc chắn bấm trước danh sách ẩn: đang chờ thì chỉ nằm trong bộ nhớ.
+    const open = () => w.run(w.sw, `chrome.storage.session.get('openChats').then(x => (x.openChats || {})[${id}] || null)`)
+    const forget = () => w.run(w.sw, `hiddenLatest.delete(${uid}); 1`)
+    const announceAgain = () => w.run(w.sw, `chrome.tabs.sendMessage(${id}, { type: 'replay' }).then(() => 1)`)
+    await forget(); await clickRow(w, session, '100001')
+    await w.waitFor(async () => await w.run(w.sw, `pendingOpen.has(${id})`), 'cú bấm phải được giữ')
+    assert.equal(await open(), null)
+    await shows('Đang chờ tab Zalo')
+    await announceAgain(); await shows('Khách thử')
+
+    // Bấm chỗ khác, hoặc chờ quá 60 giây, thì bỏ cú bấm đang giữ.
+    for (const drop of [() => w.run(session, `document.querySelector('#panel-test-list').insertAdjacentHTML('beforeend', '<div anim-data-id="0" style="height:40px"></div>'); 1`).then(() => clickRow(w, session, '0')),
+      () => w.run(w.sw, `pendingOpen.get(${id}).at -= 61000; 1`)]) {
+      await forget(); await clickRow(w, session, '100002')
+      await w.waitFor(async () => await w.run(w.sw, `pendingOpen.has(${id})`), 'cú bấm phải được giữ')
+      await drop(); await sleep(300); await announceAgain()
+      await w.waitFor(async () => await w.run(w.sw, `panelView(${id}).then(v => v.show === 'no-chat')`), 'cú bấm cũ phải bị bỏ')
+      assert.equal(await open(), null)
+    }
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.9: bảng nhận trả lời "đang chờ" thì được báo lại ngay khi danh sách ẩn áp dụng xong', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { session, id, page } = await reopened(w)
+    const uid = JSON.stringify(w.zalo.uid)
+    await chatRows(w, session, FOUR.map(x => [x, '']))
+    await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${uid})`), 'tab mới chưa báo danh sách ẩn', 20000)
+    await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), 'bảng chưa sẵn sàng')
+    // Danh sách ẩn đã tới nhưng phần áp dụng còn đợi khoá; đúng lúc đó bảng hỏi và nhận "đang chờ".
+    await w.run(w.sw, `setHiddenTab(${id}, '').then(() => { globalThis.__hold = new Promise(r => { globalThis.__free = r }); locked(() => __hold); return 1 })`)
+    // Chỉ phát gói danh sách ẩn: lệnh replay phát thêm gói tài khoản, và cầu nối sẽ giữ gói ẩn sau gói đó.
+    await w.run(session, `document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: JSON.stringify({ kind: 'hidden', ownerUid: ${uid}, ids: ['100004'] }) })); 1`)
+    await sleep(500)
+    const before = await w.run(w.sw, `panelView(${id}).then(v => ({ waiting: v.waiting, seq: tabSeq.get(${id}) }))`)
+    assert.equal(before.waiting, true)
+    await sleep(500)
+    assert.equal(await w.run(w.sw, `tabSeq.get(${id})`), before.seq, 'chưa áp dụng xong thì chưa có gì để báo')
+    await w.run(w.sw, '__free(); 1')
+    await w.waitFor(async () => await w.run(w.sw, `tabSeq.get(${id})`) > before.seq, 'hết chờ mà không báo cho bảng', 10000)
+    await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), async () => `bảng đứng ở: ${await tileText(w, page)}`, 10000)
   } finally { await w.close() }
 })
