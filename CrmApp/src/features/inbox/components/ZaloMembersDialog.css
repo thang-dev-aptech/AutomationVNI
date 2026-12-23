@@ -38,6 +38,19 @@
   font-weight: 700;
 }
 
+.crm-zalo-members-search {
+  width: 100%;
+  box-sizing: border-box;
+  flex: none;
+  padding: 10px 12px;
+  border: 1px solid #7D8799;
+  border-radius: var(--crm-radius-md);
+  background: var(--crm-surface);
+  color: var(--crm-text);
+  font: inherit;
+  font-size: 14px;
+}
+
 .crm-zalo-members-note {
   margin: 0;
   font-size: 13px;
@@ -60,7 +73,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 0;
+  padding: 8px 8px 8px 0;
 }
 
 .crm-zalo-members-body li > div {

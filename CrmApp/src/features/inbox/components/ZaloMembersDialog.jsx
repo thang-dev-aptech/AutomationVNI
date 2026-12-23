@@ -83,7 +83,7 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
       <input
         ref={inputRef}
         type="search"
-        className="crm-form-input"
+        className="crm-zalo-members-search"
         aria-label="Tìm thành viên theo tên"
         placeholder="Tìm theo tên"
         maxLength={100}
@@ -108,7 +108,7 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
           <ul>
             {data.members.map((member) => (
               <li key={member.userId}>
-                <Avatar url={member.avatarUrl} name={member.displayName} size={36} />
+                <Avatar url={member.avatarUrl} name={member.displayName} size={36} className="crm-conv-avatar-image" />
                 <div>
                   <strong>{member.displayName || 'Chưa rõ tên'}</strong>
                   {member.lastSeenAt && <span>Nhắn gần nhất: {formatVietnamDateTime(member.lastSeenAt)}</span>}
