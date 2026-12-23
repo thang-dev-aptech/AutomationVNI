@@ -1,13 +1,8 @@
 # Logo và biểu tượng
 
-**Hiện là bản TẠM**: `vni-logo.png` và `../icons/icon-*.png` chỉ là ba ô màu xanh dương, cam, xanh lá vẽ bằng script,
-không phải logo thật của VNI.
+Tiện ích dùng chung nhận diện với CRM:
 
-Lấy logo thật từ https://vni.edu.vn (kế hoạch 16/12/2026, mục D) trên máy có mạng:
-
-```sh
-bash extensions/zalo/scripts/fetch-brand-assets.sh
-```
-
-Script chép `logovni.png` thành `vni-logo.png`, chép font mà trang dùng vào `../fonts/`, và nếu máy có ImageMagick (`magick`)
-thì dựng lại biểu tượng 16, 32, 48, 128 px từ logo. Logo là tài sản của VNI, chỉ dùng trong tiện ích nội bộ của công ty.
+- `crm-logo.svg` là bản sao của `CrmApp/public/favicon.svg`. `../icons/icon-{16,32,48,128}.png` được vẽ từ chính file này.
+  CRM đổi logo thì chép lại file SVG và xuất lại bốn ảnh PNG (nền trong suốt).
+- Icon chức năng nằm trong `../icons.js`, chép từ Lucide 1.54.0, cùng bộ `lucide-react` của CrmApp.
+  Giấy phép: `LUCIDE-LICENSE.txt`.
