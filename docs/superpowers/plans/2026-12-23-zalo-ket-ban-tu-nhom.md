@@ -36,7 +36,9 @@
 
 - [ ] Test: người đã mời qua số điện thoại thì không mời lại qua nhóm, và ngược lại; hai yêu cầu cùng lúc chỉ ra một lời mời.
 - [ ] Test: lời mời thứ 31 trong ngày bị từ chối dù trộn cả hai nguồn; chế độ `Off` và chế độ số thử từ chối lượt từ nhóm.
-- [ ] Test: nhóm không thuộc kênh, chính tài khoản, mã sai dạng, thiếu xác nhận đều bị từ chối.
+- Việc kế tiếp mà CRM trả cho tiện ích có kèm mã Zalo khi là thành viên nhóm, vì người này không qua bước tìm số. Tiện ích không dùng được mã (chat vừa bị ẩn) thì xin bước tìm, CRM bỏ người đó và đi tiếp.
+- Mã nhóm chỉ kiểm đúng dạng, không bắt nhóm đã có trong CRM: nhóm chưa có tin nào thì CRM chưa biết, và mã này chỉ để ghi lại nguồn.
+- [ ] Test: mã nhóm sai dạng, chính tài khoản, mã người sai dạng, thiếu xác nhận đều bị từ chối.
 - [ ] Test: báo cáo gửi lại không tạo dấu thứ hai; "chưa gửi" gỡ đúng dấu của giấy phép đó.
 - [ ] Test: cả hai kiểu xoá; migration chạy trên dữ liệu có sẵn; không tạo khách mới.
 

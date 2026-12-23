@@ -23,13 +23,27 @@ public sealed record FriendImportPreview(IReadOnlyList<FriendImportPreviewRow> R
 /// <summary><c>StaffId</c>: người đã chọn khách và tick xác nhận trên màn; thiếu hoặc khác người đang đăng nhập thì từ chối.</summary>
 public sealed record CreateFriendBatchRequest(Guid ClientRequestId, List<Guid>? CustomerIds, string? Template, bool Consent, Guid? StaffId);
 
+public sealed record FriendMember(string? UserId, string? Name);
+
+/// <summary>Chỉ những người nhân viên đã tick; danh sách đầy đủ của nhóm không bao giờ gửi lên CRM.</summary>
+public sealed record CreateFriendMemberBatchRequest(Guid ClientRequestId, string? GroupThreadId, List<FriendMember?>? Members, string? Template,
+    bool Consent, Guid? StaffId);
+
+/// <summary>Hỏi xong là bỏ: các mã này không được lưu và không vào nhật ký.</summary>
+public sealed record FriendMemberStateQuery(List<string?>? UserIds);
+
+/// <summary>Chỉ có người không mời được nữa, kèm lý do.</summary>
+public sealed record FriendMemberStateDto(string UserId, string State);
+
+public sealed record FriendMemberStates(IReadOnlyList<FriendMemberStateDto> Items);
+
 /// <summary><c>CanInvite</c>: false khi số này đã được mời, đang trong một lượt, đã là bạn hoặc có thẻ "Không liên hệ Zalo".</summary>
 public sealed record FriendCandidateDto(Guid CustomerId, string Name, string Phone, string State, DateTime? StateAt, bool CanInvite);
 
 public sealed record FriendCandidateList(IReadOnlyList<FriendCandidateDto> Items, int Total);
 
-/// <summary>Không có số điện thoại: màn tiến độ chỉ cần tên và trạng thái.</summary>
-public sealed record FriendBatchItemDto(Guid Id, Guid CustomerId, string Name, string Status, DateTime? StatusAt, bool PossibleDuplicate);
+/// <summary>Không có số điện thoại: màn tiến độ chỉ cần tên và trạng thái. <c>CustomerId</c> trống khi là thành viên nhóm.</summary>
+public sealed record FriendBatchItemDto(Guid Id, Guid? CustomerId, string Name, string Status, DateTime? StatusAt, bool PossibleDuplicate);
 
 public sealed record FriendBatchDto(Guid Id, string Status, string? PauseReason, int Total,
     IReadOnlyDictionary<string, int> Counts, IReadOnlyList<FriendBatchItemDto> Items);
@@ -41,10 +55,12 @@ public sealed record FriendInviteCurrent(string Mode, int RemainingToday, Friend
 public sealed record FriendInviteActor(Guid ChannelId, Guid DeviceId, Guid UserId, string StaffName);
 
 /// <summary>Yêu cầu không hợp luật: controller trả đúng mã HTTP và mã lỗi này.</summary>
-public sealed class FriendInviteRuleException(int status, string code, string message, IReadOnlyList<Guid>? customerIds = null)
+public sealed class FriendInviteRuleException(int status, string code, string message, IReadOnlyList<Guid>? customerIds = null,
+    IReadOnlyList<string>? memberIds = null)
     : Exception(message)
 {
     public int Status { get; } = status;
     public string Code { get; } = code;
     public IReadOnlyList<Guid>? CustomerIds { get; } = customerIds;
+    public IReadOnlyList<string>? MemberIds { get; } = memberIds;
 }

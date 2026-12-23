@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Backend.Tests.Crm;
 
-public sealed class FriendInviteApiTests
+public sealed partial class FriendInviteApiTests
 {
     private const string Base = "/api/zalo-personal/panel/friend-invites";
 
@@ -341,7 +341,7 @@ public sealed class FriendInviteApiTests
                     PhoneE164 = phones[status], Message = "Chào", Status = status, CreatedAt = DateTime.UtcNow };
                 db.FriendInviteItems.Add(item);
                 if (status is "sending" or "invited" or "friend")
-                    db.FriendInviteMarks.Add(new FriendInviteMarkModel { PhoneE164 = item.PhoneE164, CrmCustomerId = item.CrmCustomerId, SocialChannelId = p.ChannelId, ItemId = item.Id, Nonce = Guid.NewGuid(), CreatedAt = DateTime.UtcNow });
+                    db.FriendInviteMarks.Add(new FriendInviteMarkModel { PhoneE164 = item.PhoneE164, CrmCustomerId = item.CrmCustomerId!.Value, SocialChannelId = p.ChannelId, ItemId = item.Id, Nonce = Guid.NewGuid(), CreatedAt = DateTime.UtcNow });
             }
             // Đã không tìm thấy với số cũ, nay đổi số thì chọn lại được.
             db.FriendInviteItems.Add(new FriendInviteItemModel { Id = Guid.NewGuid(), BatchId = open.Id, SocialChannelId = p.ChannelId, CrmCustomerId = c["newphone"],

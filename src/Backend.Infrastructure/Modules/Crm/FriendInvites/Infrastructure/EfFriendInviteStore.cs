@@ -11,10 +11,10 @@ namespace Backend.Modules.Crm.FriendInvites.Infrastructure;
 internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
 {
     private const string MobilePattern = @"^\+84[35789][0-9]{8}$";
-    private static readonly string[] Active =
-        [FriendInviteStatus.Queued, FriendInviteStatus.Looking, FriendInviteStatus.Found, FriendInviteStatus.Sending];
+    private static readonly string[] Active = FriendMemberLookup.Active;
 
     private sealed record Person(Guid Id, string Name, string Phone);
+    private sealed record Mark(string? Status, DateTime At);
 
     // Chỉ số chính, đã đúng dạng di động Việt Nam; số phụ không dùng.
     private IQueryable<CrmCustomerModel> Mobile => db.CrmCustomers.AsNoTracking()
@@ -84,25 +84,33 @@ internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
             .SelectMany(x => owners[x.CrmCustomerId].Select(id => (id, mark: x)))
             .GroupBy(x => x.id).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.mark.CreatedAt).First().mark);
 
+        // Đã mời từ một nhóm: dấu gắn với mã Zalo, khớp với khách qua mã Zalo đã ghi trong hồ sơ.
+        var memberMarks = (await (from mark in db.FriendInviteMemberMarks.AsNoTracking()
+                                  join identity in db.CrmCustomerIdentities.AsNoTracking()
+                                      on new { mark.SocialChannelId, ExternalId = mark.PeerId } equals new { identity.SocialChannelId, identity.ExternalId }
+                                  join item in db.FriendInviteItems.AsNoTracking() on mark.ItemId equals item.Id into items
+                                  from item in items.DefaultIfEmpty()
+                                  where !identity.IsDeleted && ids.Contains(identity.CrmCustomerId)
+                                  select new { identity.CrmCustomerId, mark.CreatedAt, Status = item == null ? null : item.Status,
+                                      StatusAt = item == null ? null : item.StatusAt }).ToListAsync(ct))
+            .GroupBy(x => x.CrmCustomerId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.CreatedAt).First());
+
         var history = (await (from item in db.FriendInviteItems.AsNoTracking()
                               join batch in db.FriendInviteBatches.AsNoTracking() on item.BatchId equals batch.Id
-                              where ids.Contains(item.CrmCustomerId) && item.Status != FriendInviteStatus.Cancelled
+                              where item.CrmCustomerId != null && ids.Contains(item.CrmCustomerId.Value) && item.Status != FriendInviteStatus.Cancelled
                               select new { item.CrmCustomerId, item.PhoneE164, item.Status, At = item.StatusAt ?? item.CreatedAt,
                                   Open = batch.Status == FriendBatchStatus.Running || batch.Status == FriendBatchStatus.Paused })
-            .ToListAsync(ct)).ToLookup(x => (x.CrmCustomerId, x.PhoneE164));
+            .ToListAsync(ct)).ToLookup(x => (x.CrmCustomerId!.Value, x.PhoneE164!));
 
         return people.Select(person =>
         {
-            var mark = markByPhone.GetValueOrDefault(person.Phone) ?? markByCustomer.GetValueOrDefault(person.Id);
+            var byPhone = markByPhone.GetValueOrDefault(person.Phone) ?? markByCustomer.GetValueOrDefault(person.Id);
+            var mark = byPhone is not null ? new Mark(byPhone.Status, byPhone.StatusAt ?? byPhone.CreatedAt)
+                : memberMarks.GetValueOrDefault(person.Id) is { } member ? new Mark(member.Status, member.StatusAt ?? member.CreatedAt) : null;
             var (state, at) = (FriendCandidateState.None, (DateTime?)null);
             if (mark is not null)
             {
-                (state, at) = (mark.Status switch
-                {
-                    FriendInviteStatus.Friend or FriendInviteStatus.Unavailable or FriendInviteStatus.Unknown => mark.Status,
-                    { } status when Active.Contains(status) => FriendCandidateState.InBatch,
-                    _ => FriendInviteStatus.Invited,
-                }, mark.StatusAt ?? mark.CreatedAt);
+                (state, at) = (FriendMemberLookup.MarkState(mark.Status), mark.At);
             }
             else
             {
@@ -127,6 +135,12 @@ internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
     public async Task<string> GetChannelNameAsync(Guid channelId, CancellationToken ct)
         => await db.SocialChannels.AsNoTracking().Where(x => x.Id == channelId).Select(x => x.PageName).FirstOrDefaultAsync(ct) ?? "";
 
+    public Task<string?> GetChannelUidAsync(Guid channelId, CancellationToken ct)
+        => db.SocialChannels.AsNoTracking().Where(x => x.Id == channelId).Select(x => (string?)x.ExternalPageId).FirstOrDefaultAsync(ct);
+
+    public Task<Dictionary<string, string>> GetMemberStatesAsync(Guid channelId, IReadOnlyList<string> peerIds, CancellationToken ct)
+        => FriendMemberLookup.StatesAsync(db, channelId, peerIds, null, ct);
+
     public async Task<bool> TryAddBatchAsync(Guid deviceId, FriendInviteBatchModel batch, IReadOnlyList<FriendInviteItemModel> items, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -134,7 +148,7 @@ internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
         if (!await ZaloPersonalChannelGate.HoldForDeviceAsync(db, batch.SocialChannelId, deviceId, ct))
             throw new FriendInviteRuleException(409, "CHANNEL_DISCONNECTED", "Tài khoản Zalo này vừa ngắt khỏi CRM, hãy kết nối lại.");
         // Giữ khách tới lúc ghi xong: khách đang bị xoá hoặc gộp thì chờ, rồi báo chọn lại thay vì để lại dòng mời không còn khách.
-        var ids = items.Select(x => x.CrmCustomerId).Distinct().ToArray();
+        var ids = items.Where(x => x.CrmCustomerId is not null).Select(x => x.CrmCustomerId!.Value).Distinct().ToArray();
         var live = await db.Database.SqlQuery<Guid>(
             $"SELECT \"Id\" AS \"Value\" FROM \"CrmCustomers\" WHERE \"Id\" = ANY({ids}) AND NOT \"IsDeleted\" ORDER BY \"Id\" FOR KEY SHARE").ToListAsync(ct);
         if (live.Count != ids.Length)
@@ -166,11 +180,11 @@ internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
     {
         if (batch is null) return null;
         var items = await (from item in db.FriendInviteItems.AsNoTracking()
-                           join customer in db.CrmCustomers.AsNoTracking() on item.CrmCustomerId equals customer.Id into customers
+                           join customer in db.CrmCustomers.AsNoTracking() on item.CrmCustomerId equals (Guid?)customer.Id into customers
                            from customer in customers.DefaultIfEmpty()
                            where item.BatchId == batch.Id
                            orderby item.Position
-                           select new FriendBatchItemDto(item.Id, item.CrmCustomerId, customer == null ? "" : customer.DisplayName,
+                           select new FriendBatchItemDto(item.Id, item.CrmCustomerId, customer == null ? item.MemberName ?? "" : customer.DisplayName,
                                item.Status, item.StatusAt, item.PossibleDuplicate)).ToListAsync(ct);
         return new(batch.Id, batch.Status, batch.PauseReason, items.Count,
             items.GroupBy(x => x.Status).ToDictionary(g => g.Key, g => g.Count()), items);

@@ -209,6 +209,16 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         {
             clientRequestId = Guid.NewGuid(), customerIds = new[] { await SeedFriendCustomerAsync() }, template = "Chào {ten_khach}", consent = true, staffId = _actors[_role]
         })),
+        ["POST api/zalo-personal/panel/friend-invites/member-batches"] = async () =>
+        {
+            await SeedFriendCustomerAsync(); // đóng lượt của lần gọi trước
+            return new Call("api/zalo-personal/panel/friend-invites/member-batches", Json(new
+            {
+                clientRequestId = Guid.NewGuid(), groupThreadId = "5001", members = new[] { new { userId = NextMobile(), name = "Thành viên" } },
+                template = "Chào {ten_khach}", consent = true, staffId = _actors[_role]
+            }));
+        },
+        ["POST api/zalo-personal/panel/friend-invites/member-states"] = () => Url("api/zalo-personal/panel/friend-invites/member-states", new { userIds = new[] { "7001" } }),
         ["GET api/zalo-personal/panel/friend-invites/batches/current"] = () => Url("api/zalo-personal/panel/friend-invites/batches/current"),
         ["POST api/zalo-personal/panel/friend-invites/batches/{id:guid}/pause"] = async () =>
             new Call($"api/zalo-personal/panel/friend-invites/batches/{await SeedFriendBatchAsync("running")}/pause", Json(new { })),

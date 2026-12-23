@@ -11,8 +11,8 @@ public sealed class FriendInviteService(
     IOptionsSnapshot<FriendInviteOptions> options,
     TimeProvider clock)
 {
-    public const int PageSize = 50, MaxIds = 1000, MaxImportRows = 1000, MaxPeople = 200, MaxMessage = 150, RequestsPerDay = FriendCalls.RequestsPerDay;
-    private const int MaxTemplate = 2000, MaxSearch = 100, SelectAllPageSize = 500;
+    public const int PageSize = 50, MaxIds = 1000, MaxImportRows = 1000, MaxPeople = 200, MaxMessage = 150, MaxMemberStates = 500, RequestsPerDay = FriendCalls.RequestsPerDay;
+    private const int MaxTemplate = 2000, MaxSearch = 100, SelectAllPageSize = 500, MaxMemberName = 300;
     private const string StaffPause = "nhan-vien";
 
     public async Task<FriendCandidateList> SearchAsync(string? search, Guid? tagId, int page, CancellationToken ct)
@@ -63,21 +63,14 @@ public sealed class FriendInviteService(
 
     public async Task<FriendBatchDto> CreateAsync(FriendInviteActor actor, CreateFriendBatchRequest request, CancellationToken ct)
     {
-        if (request.StaffId != actor.UserId)
-            throw new FriendInviteRuleException(409, "STAFF_CHANGED", "Nhân viên khác vừa đăng nhập CRM, hãy chọn và xác nhận lại.");
-        if (!request.Consent) throw Bad("CONSENT_REQUIRED", "Cần xác nhận những người này đã cho số và biết trung tâm sẽ liên hệ.");
-        if (request.ClientRequestId == Guid.Empty) throw Bad("REQUEST_ID_REQUIRED", "Thiếu mã yêu cầu.");
-        var template = (request.Template ?? "").Replace("\0", "").Trim();
-        if (template.Length is 0 or > MaxTemplate) throw Bad("MESSAGE_REQUIRED", "Lời chào trống hoặc quá dài.");
+        var template = CheckRequest(actor, request.StaffId, request.Consent, "Cần xác nhận những người này đã cho số và biết trung tâm sẽ liên hệ.",
+            request.ClientRequestId, request.Template);
         var ids = (request.CustomerIds ?? []).Distinct().ToList();
         if (ids.Count is 0 or > MaxPeople) throw Bad("RECIPIENT_COUNT", $"Mỗi lượt từ 1 đến {MaxPeople} người.");
         var settings = options.Value;
         if (settings.EffectiveMode == FriendInviteOptions.Off) throw ModeOff();
 
-        if (await FindOwnAsync(actor, request.ClientRequestId, ct) is { } again) return again;
-        if (await store.HasOpenBatchAsync(actor.ChannelId, ct))
-            // Yêu cầu trùng có thể vừa ghi xong giữa hai câu hỏi trên.
-            return await FindOwnAsync(actor, request.ClientRequestId, ct) ?? throw BatchOpen();
+        if (await FindExistingAsync(actor, request.ClientRequestId, ct) is { } again) return again;
 
         var people = (await store.ListCandidatesAsync(ids, ct))
             .Where(x => !x.Marked && x.State != FriendCandidateState.NoContact)
@@ -95,20 +88,106 @@ public sealed class FriendInviteService(
             throw new FriendInviteRuleException(400, "MESSAGE_LENGTH",
                 $"Lời chào sau khi thay tên phải từ 1 đến {MaxMessage} ký tự.", tooLong);
 
+        return await SaveAsync(actor, request.ClientRequestId, greetings.Select(x => new FriendInviteItemModel
+        {
+            CrmCustomerId = x.Person.CustomerId, PhoneE164 = x.Person.PhoneE164, Message = x.Text
+        }).ToList(), ct);
+    }
+
+    /// <summary>Lượt gửi cho thành viên nhóm mà nhân viên đã tick. Không tạo khách, không tốn lượt tìm số.</summary>
+    public async Task<FriendBatchDto> CreateFromMembersAsync(FriendInviteActor actor, CreateFriendMemberBatchRequest request, CancellationToken ct)
+    {
+        var template = CheckRequest(actor, request.StaffId, request.Consent, "Cần xác nhận bạn đã chọn từng người và nhóm này có liên quan tới trung tâm.",
+            request.ClientRequestId, request.Template);
+        var group = request.GroupThreadId ?? "";
+        if (!FriendCalls.ValidPeerId(group)) throw Bad("GROUP_INVALID", "Mã nhóm không hợp lệ.");
+        var asked = request.Members ?? [];
+        if (asked.Count is 0 or > MaxPeople) throw Bad("RECIPIENT_COUNT", $"Mỗi lượt từ 1 đến {MaxPeople} người.");
+        var own = await store.GetChannelUidAsync(actor.ChannelId, ct);
+        var people = asked.Select(x => (Id: x?.UserId ?? "", Name: MemberName(x?.Name))).DistinctBy(x => x.Id).ToList();
+        if (people.Any(x => !FriendCalls.ValidPeerId(x.Id) || x.Id == own || x.Name.Length == 0))
+            throw Bad("MEMBER_INVALID", "Danh sách có người không hợp lệ, hãy tải lại thành viên nhóm.");
+        var settings = options.Value;
+        if (settings.EffectiveMode == FriendInviteOptions.Off) throw ModeOff();
+
+        if (await FindExistingAsync(actor, request.ClientRequestId, ct) is { } again) return again;
+        if (!settings.AllowsMembers)
+            throw new FriendInviteRuleException(409, "TEST_PHONES_ONLY", "Đang ở chế độ thử, chưa mời được thành viên nhóm.");
+
+        var states = await store.GetMemberStatesAsync(actor.ChannelId, people.Select(x => x.Id).ToList(), ct);
+        people = people.Where(x => !states.ContainsKey(x.Id)).ToList();
+        if (people.Count == 0) throw Bad("NO_RECIPIENT", "Không còn ai trong danh sách có thể mời.");
+
+        var channelName = await store.GetChannelNameAsync(actor.ChannelId, ct);
+        var greetings = people.Select(x => (Person: x,
+            Text: FriendInviteMessage.Expand(template, x.Name, actor.StaffName, channelName).Trim())).ToList();
+        var tooLong = greetings.Where(x => x.Text.Length is 0 or > MaxMessage).Select(x => x.Person.Id).ToList();
+        if (tooLong.Count > 0)
+            throw new FriendInviteRuleException(400, "MESSAGE_LENGTH",
+                $"Lời chào sau khi thay tên phải từ 1 đến {MaxMessage} ký tự.", memberIds: tooLong);
+
+        return await SaveAsync(actor, request.ClientRequestId, greetings.Select(x => new FriendInviteItemModel
+        {
+            PeerId = x.Person.Id, MemberName = x.Person.Name, GroupThreadId = group, Message = x.Text, Status = FriendInviteStatus.Found
+        }).ToList(), ct);
+    }
+
+    public async Task<FriendMemberStates> MemberStatesAsync(Guid channelId, FriendMemberStateQuery query, CancellationToken ct)
+    {
+        var ids = (query.UserIds ?? []).Select(x => x ?? "").Distinct().ToList();
+        if (ids.Count is 0 or > MaxMemberStates) throw Bad("TOO_MANY_IDS", $"Mỗi lần từ 1 đến {MaxMemberStates} người.");
+        if (!ids.All(FriendCalls.ValidPeerId)) throw Bad("MEMBER_INVALID", "Danh sách có người không hợp lệ, hãy tải lại thành viên nhóm.");
+        var states = await store.GetMemberStatesAsync(channelId, ids, ct);
+        return new(states.Select(x => new FriendMemberStateDto(x.Key, x.Value)).ToList());
+    }
+
+    private static string MemberName(string? name)
+    {
+        var text = (name ?? "").Replace("\0", "").Trim();
+        if (text.Length <= MaxMemberName) return text;
+        // Không cắt đôi một ký tự ngoài BMP (biểu tượng cảm xúc trong tên).
+        return text[..(char.IsHighSurrogate(text[MaxMemberName - 1]) ? MaxMemberName - 1 : MaxMemberName)];
+    }
+
+    private static string CheckRequest(FriendInviteActor actor, Guid? staffId, bool consent, string consentMessage, Guid clientRequestId, string? template)
+    {
+        if (staffId != actor.UserId)
+            throw new FriendInviteRuleException(409, "STAFF_CHANGED", "Nhân viên khác vừa đăng nhập CRM, hãy chọn và xác nhận lại.");
+        if (!consent) throw Bad("CONSENT_REQUIRED", consentMessage);
+        if (clientRequestId == Guid.Empty) throw Bad("REQUEST_ID_REQUIRED", "Thiếu mã yêu cầu.");
+        var text = (template ?? "").Replace("\0", "").Trim();
+        return text.Length is 0 or > MaxTemplate ? throw Bad("MESSAGE_REQUIRED", "Lời chào trống hoặc quá dài.") : text;
+    }
+
+    /// <summary>Lượt đã tạo bởi chính yêu cầu này. Kênh đang có lượt khác chưa xong thì báo lỗi.</summary>
+    private async Task<FriendBatchDto?> FindExistingAsync(FriendInviteActor actor, Guid clientRequestId, CancellationToken ct)
+    {
+        if (await FindOwnAsync(actor, clientRequestId, ct) is { } again) return again;
+        if (!await store.HasOpenBatchAsync(actor.ChannelId, ct)) return null;
+        // Yêu cầu trùng có thể vừa ghi xong giữa hai câu hỏi trên.
+        return await FindOwnAsync(actor, clientRequestId, ct) ?? throw BatchOpen();
+    }
+
+    private async Task<FriendBatchDto> SaveAsync(FriendInviteActor actor, Guid clientRequestId, List<FriendInviteItemModel> items, CancellationToken ct)
+    {
         var now = clock.GetUtcNow().UtcDateTime;
         var batch = new FriendInviteBatchModel
         {
             Id = Guid.NewGuid(), SocialChannelId = actor.ChannelId, CreatedByUserId = actor.UserId,
             CreatedByName = actor.StaffName, CreatedBy = actor.StaffName, CreatedAt = now,
-            ClientRequestId = request.ClientRequestId, Status = FriendBatchStatus.Running, ConsentConfirmedAt = now
+            ClientRequestId = clientRequestId, Status = FriendBatchStatus.Running, ConsentConfirmedAt = now
         };
-        var items = greetings.Select((x, index) => new FriendInviteItemModel
+        foreach (var (item, index) in items.Select((x, i) => (x, i)))
         {
-            Id = Guid.NewGuid(), BatchId = batch.Id, SocialChannelId = actor.ChannelId, CrmCustomerId = x.Person.CustomerId,
-            PhoneE164 = x.Person.PhoneE164, Message = x.Text, Position = index, CreatedAt = now, CreatedBy = actor.StaffName
-        }).ToList();
+            item.Id = Guid.NewGuid();
+            item.BatchId = batch.Id;
+            item.SocialChannelId = actor.ChannelId;
+            item.Position = index;
+            item.CreatedAt = now;
+            item.CreatedBy = actor.StaffName;
+        }
         if (!await store.TryAddBatchAsync(actor.DeviceId, batch, items, ct))
-            return await FindOwnAsync(actor, request.ClientRequestId, ct) ?? throw BatchOpen();
+            return await FindOwnAsync(actor, clientRequestId, ct) ?? throw BatchOpen();
         return (await store.GetBatchAsync(actor.ChannelId, batch.Id, ct))!;
     }
 

@@ -209,6 +209,7 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         FormattableString[] statements =
         [
             $"DELETE FROM \"FriendInviteMarks\" WHERE \"SocialChannelId\" = {channelId}",
+            $"DELETE FROM \"FriendInviteMemberMarks\" WHERE \"SocialChannelId\" = {channelId}",
             $"DELETE FROM \"FriendInviteItems\" WHERE \"SocialChannelId\" = {channelId}",
             $"DELETE FROM \"FriendInviteBatches\" WHERE \"SocialChannelId\" = {channelId}"
         ];

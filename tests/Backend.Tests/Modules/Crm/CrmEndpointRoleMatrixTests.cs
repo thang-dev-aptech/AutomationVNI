@@ -153,6 +153,8 @@ public sealed class CrmEndpointRoleMatrixTests : IAsyncLifetime
         ("POST", "api/zalo-personal/panel/friend-invites/import/preview", Manage),
         ("POST", "api/zalo-personal/panel/friend-invites/import/commit", Manage),
         ("POST", "api/zalo-personal/panel/friend-invites/batches", Care),
+        ("POST", "api/zalo-personal/panel/friend-invites/member-batches", Care),
+        ("POST", "api/zalo-personal/panel/friend-invites/member-states", Care),
         ("GET", "api/zalo-personal/panel/friend-invites/batches/current", Care),
         ("POST", "api/zalo-personal/panel/friend-invites/batches/{id:guid}/pause", Care),
         ("POST", "api/zalo-personal/panel/friend-invites/batches/{id:guid}/resume", Care),

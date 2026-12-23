@@ -48,6 +48,7 @@ public interface IAppDbContext
     DbSet<FriendInviteBatchModel> FriendInviteBatches { get; }
     DbSet<FriendInviteItemModel> FriendInviteItems { get; }
     DbSet<FriendInviteMarkModel> FriendInviteMarks { get; }
+    DbSet<FriendInviteMemberMarkModel> FriendInviteMemberMarks { get; }
     DbSet<GenerationJobModel> GenerationJobs { get; }
     DbSet<MediaAssetModel> MediaAssets { get; }
     DbSet<MediaCaptionJobItemModel> MediaCaptionJobItems { get; }

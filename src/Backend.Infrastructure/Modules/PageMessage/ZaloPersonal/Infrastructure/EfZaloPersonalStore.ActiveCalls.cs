@@ -22,6 +22,9 @@ public sealed partial class EfZaloPersonalStore
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private const int HourLimit = 60;
     private const int DayLimit = 200;
+    /// <summary>Xem thành viên nhóm: 500 người của một nhóm hết 11 lời gọi.</summary>
+    private const string GroupMembers = "group-members";
+    private const int GroupMembersPerDay = 60;
     /// <summary>Sàn giữa hai lần tìm, và giữa hai lời mời kết bạn.</summary>
     private static readonly TimeSpan FriendSpacing = TimeSpan.FromSeconds(5);
     /// <summary>Chờ khoá lâu hơn mức này thì bỏ giấy phép, để máy xin lại với đồng hồ mới.</summary>
@@ -149,7 +152,7 @@ public sealed partial class EfZaloPersonalStore
     public async Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid deviceId, string zaloUserId, string kind, Guid nonce, CancellationToken ct,
         Guid? itemId = null)
     {
-        if (kind is not ("group-history" or "group-names") && !FriendCalls.IsFriend(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
+        if (kind is not ("group-history" or "group-names" or GroupMembers) && !FriendCalls.IsFriend(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
         if (FriendCalls.IsFriend(kind) != itemId.HasValue) throw new ArgumentException("Mã dòng chờ chỉ đi cùng lời gọi kết bạn.", nameof(itemId));
         if (await LockDeviceAsync(deviceId, zaloUserId, ct) is not { } locked) return Unauthorized;
         await using var tx = locked.Tx;
@@ -240,6 +243,10 @@ public sealed partial class EfZaloPersonalStore
         var inDay = await db.ZaloPersonalActiveCalls.AsNoTracking()
             .CountAsync(x => x.SocialChannelId == channelId && x.NotAfter >= dayFloor, ct);
         if (inDay >= DayLimit) return Conflict("het-han-ngay", retryAfterMs: afterMidnight);
+        // Xem thành viên nhóm: trần riêng, để không ăn hết lượt của tin cũ, tên nhóm và kết bạn.
+        if (kind == GroupMembers && await db.ZaloPersonalActiveCalls.AsNoTracking()
+                .CountAsync(x => x.SocialChannelId == channelId && x.Kind == kind && x.NotAfter >= dayFloor, ct) >= GroupMembersPerDay)
+            return Conflict("het-han-ngay", retryAfterMs: afterMidnight);
         // Kết bạn: trần riêng theo loại, và chỉ trong 8:00–20:00 giờ Việt Nam (giấy phép phải hết hạn trước 20:00).
         if (friend)
         {
