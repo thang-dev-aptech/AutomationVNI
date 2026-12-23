@@ -3220,6 +3220,10 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     for (const part of ['1/3 nhóm · 150 tin', '3/5 nhóm', 'Chưa thấy mã thiết bị']) assert.ok(text.includes(part), `thiếu "${part}": ${text}`)
     await clickText180(w, page, 'Tiếp tục')
     await w.waitFor(async () => (await w.store('history')).status !== 'paused', 'bấm Tiếp tục mà vẫn tạm dừng')
+    // Đã hỏi hết mà Zalo chưa trả đủ tên, tin cũ còn chạy: dòng chữ phải khớp với thanh, không ghi Xong.
+    await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0 }, names: { state: 'done', left: 0, missing: 1, total: 3 }, stopped: '' }, { status: 'running', reason: '' })
+    await w.waitFor(async () => (await w.run(page, 'document.body.innerText')).includes('Đã hỏi hết, còn 1 nhóm chưa có tên'), 'màn chuẩn bị ghi sai bước Tên nhóm')
+    assert.deepEqual((await bars())[1], ['Tiến độ lấy tên nhóm', 67, true])
     // Chưa biết có bao nhiêu nhóm thì không vẽ thanh rỗng.
     await push({ sync: 'running', history: { state: 'waiting', done: 0, total: 0, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 0 }, stopped: '' }, { status: 'idle', reason: '' })
     await w.waitFor(async () => (await bars()).length === 0, 'vẫn còn thanh tiến độ khi chưa biết số nhóm')

@@ -28,7 +28,7 @@
     const rows = [
       ['1. Đồng bộ chat', word(steps.sync), steps.sync],
       ['2. Tin cũ', steps.history?.state === 'running' ? `${steps.history.done}/${steps.history.total} nhóm · ${state.history?.messages || 0} tin` : word(steps.history?.state), steps.history?.state, oldProgress],
-      ['3. Tên nhóm', steps.names?.state === 'running' ? `${steps.names.total - steps.names.missing}/${steps.names.total} nhóm` : word(steps.names?.state), steps.names?.state, namesProgress],
+      ['3. Tên nhóm', !steps.names?.missing ? word(steps.names?.state) : steps.names.state === 'done' ? `Đã hỏi hết, còn ${steps.names.missing} nhóm chưa có tên` : `${steps.names.total - steps.names.missing}/${steps.names.total} nhóm`, steps.names?.state, namesProgress],
     ]
     for (const [title, text, value, bar] of rows) { const row = node('div', null, body, `step ${value || 'running'}`); node('span', title, row); node('span', text, row, 'st'); if (value !== 'waiting') bar?.(row) }
     const reason = state.halt?.reason || state.setup?.steps?.stopped
