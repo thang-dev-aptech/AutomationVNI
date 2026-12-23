@@ -63,6 +63,14 @@ public class CrmCustomerService(
         await useCase.SuggestMissingPhonesFromTextAsync(customerId, text, sourceMessageId, sourceCommentId, ct);
     }
 
+    /// <summary>Kênh có thể vừa bị xoá sau khi danh sách được đọc: bỏ qua dòng đó, không dừng cả lượt.</summary>
+    private async Task TryLinkAsync(SocialPlatform platform, Guid socialChannelId, string externalId, string? displayName,
+        CrmIdentitySource source, string? avatarUrl, CancellationToken ct)
+    {
+        try { await EnsureLinkedAsync(platform, socialChannelId, externalId, displayName, source, avatarUrl, ct); }
+        catch (KeyNotFoundException) { }
+    }
+
     public async Task<CrmCustomerBackfillResult> BackfillAsync(CancellationToken ct = default)
     {
         var result = new CrmCustomerBackfillResult();
@@ -73,7 +81,7 @@ public class CrmCustomerService(
 
         foreach (var c in conversations)
         {
-            await EnsureLinkedAsync(
+            await TryLinkAsync(
                 c.Platform,
                 c.SocialChannelId,
                 c.ParticipantExternalId,
@@ -88,7 +96,7 @@ public class CrmCustomerService(
 
         foreach (var c in comments)
         {
-            await EnsureLinkedAsync(
+            await TryLinkAsync(
                 c.Platform,
                 c.SocialChannelId,
                 c.AuthorExternalId,

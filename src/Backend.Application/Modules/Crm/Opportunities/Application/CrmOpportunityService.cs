@@ -133,6 +133,15 @@ public class CrmOpportunityService(
         if (!OpportunityStageRules.TryParseKind(request.Kind, out var kind))
             throw new InvalidOperationException("Kind phải là message hoặc comment");
 
+        // Hội thoại có thể đang bị xoá cùng tài khoản Zalo: đọc nguồn, gắn khách và tạo cơ hội trong lúc còn giữ được nó.
+        return kind == "message"
+            ? await store.HoldConversationAsync(request.Id, () => CreateFromSourceAsync(kind, request, ct), ct)
+            : await CreateFromSourceAsync(kind, request, ct);
+    }
+
+    private async Task<CrmOpportunityDetailResponse> CreateFromSourceAsync(
+        string kind, CrmOpportunityFromConversationRequest request, CancellationToken ct)
+    {
         var source = await sources.FindAsync(kind, request.Id, ct);
         var sourceId = source.PageConversationId ?? source.SocialCommentId!.Value;
         var existing = await queries.GetByConversationAsync(kind, sourceId, ct);

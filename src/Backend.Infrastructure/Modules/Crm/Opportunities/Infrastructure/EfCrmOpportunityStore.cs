@@ -6,6 +6,7 @@ using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Domain;
 using Backend.Modules.Users;
 using Backend.Shared.Repositories;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Opportunities.Infrastructure;
@@ -24,6 +25,11 @@ public class EfCrmOpportunityStore(
     public async Task<Guid> InsertNewAsync(CreateCrmOpportunityRequest request, CancellationToken ct = default)
     {
         await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        // Kênh và hội thoại trước khách, cùng thứ tự với worker xoá: không tạo cơ hội trỏ vào hội thoại hoặc kênh đã xoá.
+        if (request.PageConversationId is { } conversationId && !await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct))
+            throw new KeyNotFoundException("Hội thoại không tồn tại");
+        if (request.SocialChannelId is { } channelId && !await ZaloPersonalChannelGate.HoldAsync(db, channelId, ct))
+            throw new KeyNotFoundException("Kênh không tồn tại");
         // Giữ khách tới lúc ghi xong: khách đang bị xoá hoặc gộp thì chờ, để không tạo cơ hội cho khách không còn.
         var customer = await db.CrmCustomers
             .FromSqlInterpolated($"SELECT * FROM \"CrmCustomers\" WHERE \"Id\" = {request.CrmCustomerId} AND NOT \"IsDeleted\" FOR KEY SHARE")
@@ -141,6 +147,16 @@ public class EfCrmOpportunityStore(
             if (dup)
                 throw new InvalidOperationException("Luồng bình luận đã có cơ hội đang mở");
         }
+    }
+
+    public async Task<T> HoldConversationAsync<T>(Guid conversationId, Func<Task<T>> work, CancellationToken ct = default)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct))
+            throw new KeyNotFoundException("Hội thoại không tồn tại");
+        var result = await work();
+        await tx.CommitAsync(ct);
+        return result;
     }
 
     public async Task<InsertResult> TryInsertFromConversationAsync(

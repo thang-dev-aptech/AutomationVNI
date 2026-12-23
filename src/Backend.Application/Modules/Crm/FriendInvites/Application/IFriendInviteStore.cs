@@ -12,7 +12,7 @@ public interface IFriendInviteStore
     Task<bool> HasOpenBatchAsync(Guid channelId, CancellationToken ct);
     Task<string> GetChannelNameAsync(Guid channelId, CancellationToken ct);
     /// <summary>false: đụng ràng buộc duy nhất (cùng mã yêu cầu, hoặc kênh đã có lượt đang mở); chưa ghi gì.</summary>
-    Task<bool> TryAddBatchAsync(FriendInviteBatchModel batch, IReadOnlyList<FriendInviteItemModel> items, CancellationToken ct);
+    Task<bool> TryAddBatchAsync(Guid deviceId, FriendInviteBatchModel batch, IReadOnlyList<FriendInviteItemModel> items, CancellationToken ct);
     Task<FriendBatchDto?> GetBatchAsync(Guid channelId, Guid batchId, CancellationToken ct);
     /// <summary>Lượt mới nhất của kênh, kể cả đã xong, để mở lại màn vẫn thấy kết quả.</summary>
     Task<FriendBatchDto?> GetLatestBatchAsync(Guid channelId, CancellationToken ct);

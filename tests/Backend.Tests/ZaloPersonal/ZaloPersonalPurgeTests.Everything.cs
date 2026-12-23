@@ -363,7 +363,7 @@ public sealed partial class ZaloPersonalPurgeTests
             var now = DateTime.UtcNow;
             var batch = new FriendInviteBatchModel { Id = Guid.NewGuid(), SocialChannelId = b.ChannelId, CreatedByUserId = admin,
                 ClientRequestId = Guid.NewGuid(), Status = FriendBatchStatus.Running, ConsentConfirmedAt = now, CreatedAt = now };
-            await scope.ServiceProvider.GetRequiredService<IFriendInviteStore>().TryAddBatchAsync(batch,
+            await scope.ServiceProvider.GetRequiredService<IFriendInviteStore>().TryAddBatchAsync(b.Id, batch,
                 [new FriendInviteItemModel { Id = Guid.NewGuid(), BatchId = batch.Id, SocialChannelId = b.ChannelId, CrmCustomerId = customer,
                     PhoneE164 = "+84901234567", Message = "Chào", CreatedAt = now }], default);
         });
@@ -375,6 +375,120 @@ public sealed partial class ZaloPersonalPurgeTests
         else Assert.Equal("CUSTOMERS_CHANGED", (await Assert.ThrowsAsync<FriendInviteRuleException>(() => write)).Code);
         Assert.Equal((0, 0, 0), (await ReadAsync(db => db.Set<CrmOpportunityModel>().CountAsync()),
             await ReadAsync(db => db.FriendInviteBatches.CountAsync()), await ReadAsync(db => db.FriendInviteItems.CountAsync())));
+    }
+
+    /// <summary>Yêu cầu đã qua xác thực rồi mới bị xoá kênh: không được để lại số điện thoại và lời chào, kể cả khi kênh đã ghép lại.</summary>
+    [Theory]
+    [InlineData("dang-xoa")]
+    [InlineData("da-xoa")]
+    [InlineData("da-ghep-lai")]
+    public async Task LateFriendBatchIsRefusedOnAWipedChannel(string moment)
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin);
+        var customer = await AddCustomerAsync("nhan-vien");
+        async Task WriteAsync()
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            var now = DateTime.UtcNow;
+            var batch = new FriendInviteBatchModel { Id = Guid.NewGuid(), SocialChannelId = a.ChannelId, CreatedByUserId = admin,
+                ClientRequestId = Guid.NewGuid(), Status = FriendBatchStatus.Running, ConsentConfirmedAt = now, CreatedAt = now };
+            await scope.ServiceProvider.GetRequiredService<IFriendInviteStore>().TryAddBatchAsync(a.Id, batch,
+                [new FriendInviteItemModel { Id = Guid.NewGuid(), BatchId = batch.Id, SocialChannelId = a.ChannelId, CrmCustomerId = customer,
+                    PhoneE164 = "+84901234567", Message = "Chào", CreatedAt = now }], default);
+        }
+
+        Task write;
+        if (moment == "dang-xoa")
+        {
+            await using var purge = new AppDbContext(_database.Options);
+            await using var tx = await purge.Database.BeginTransactionAsync();
+            await purge.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"SocialChannels\" WHERE \"Id\" = {a.ChannelId} FOR UPDATE");
+            write = Task.Run(WriteAsync);
+            await WaitBlockedAsync(write);
+            await purge.ZaloPersonalDevices.Where(x => x.Id == a.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, DateTime.UtcNow));
+            await tx.CommitAsync();
+        }
+        else
+        {
+            await PurgeEverythingAsync(a, admin, null, Name);
+            await RunWorkerToEndAsync();
+            if (moment == "da-ghep-lai") Assert.Equal(a.ChannelId, (await PairAsync("me", Name, admin)).ChannelId);
+            write = WriteAsync();
+        }
+
+        Assert.Equal("CHANNEL_DISCONNECTED", (await Assert.ThrowsAsync<FriendInviteRuleException>(() => write)).Code);
+        Assert.Equal((0, 0), (await ReadAsync(db => db.FriendInviteBatches.CountAsync()), await ReadAsync(db => db.FriendInviteItems.CountAsync())));
+    }
+
+    /// <summary>Nhân viên bấm tạo cơ hội đúng lúc hội thoại đang bị xoá: không dựng lại khách, liên kết hay cơ hội.</summary>
+    [Fact]
+    public async Task OpportunityFromAConversationBeingDeletedCreatesNothing()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var conversation = await ReadAsync(db => db.PageConversations.Select(x => x.Id).SingleAsync());
+
+        await using var purge = new AppDbContext(_database.Options);
+        await using var tx = await purge.Database.BeginTransactionAsync();
+        await purge.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"SocialChannels\" WHERE \"Id\" = {a.ChannelId} FOR UPDATE");
+        var create = Task.Run(async () =>
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<CrmOpportunityService>()
+                .FromConversationAsync(new CrmOpportunityFromConversationRequest { Kind = "message", Id = conversation });
+        });
+        await WaitBlockedAsync(create);
+        await purge.PageConversations.Where(x => x.Id == conversation).ExecuteDeleteAsync();
+        await purge.CrmCustomerIdentities.ExecuteDeleteAsync();
+        await purge.CrmCustomers.ExecuteDeleteAsync();
+        await tx.CommitAsync();
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => create);
+        Assert.Equal((0, 0, 0), (await ReadAsync(db => db.CrmCustomers.CountAsync()), await ReadAsync(db => db.CrmCustomerIdentities.CountAsync()),
+            await ReadAsync(db => db.Set<CrmOpportunityModel>().CountAsync())));
+    }
+
+    /// <summary>Bấm hai lần liền nhau: lần sau chờ lần trước rồi trả đúng cơ hội đó.</summary>
+    [Fact]
+    public async Task TwoOpportunitiesFromOneConversationAtOnceReturnTheSameOne()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var conversation = await ReadAsync(db => db.PageConversations.Select(x => x.Id).SingleAsync());
+        var ids = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            return (await scope.ServiceProvider.GetRequiredService<CrmOpportunityService>()
+                .FromConversationAsync(new CrmOpportunityFromConversationRequest { Kind = "message", Id = conversation })).Id;
+        })));
+        Assert.Single(ids.Distinct());
+        Assert.Equal(1, await ReadAsync(db => db.Set<CrmOpportunityModel>().CountAsync()));
+    }
+
+    /// <summary>Liên kết khách tới muộn không dựng lại khách trên kênh đã xoá; ghép lại rồi thì gắn được như thường.</summary>
+    [Fact]
+    public async Task LateCustomerLinkIsRefusedOnAWipedChannelUntilItIsPairedAgain()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin);
+        await PurgeEverythingAsync(a, admin, null, Name);
+        async Task LinkAsync()
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerService>()
+                .EnsureLinkedAsync(SocialPlatform.Zalo, a.ChannelId, "lan", "Lan", CrmIdentitySource.Message);
+        }
+        await Assert.ThrowsAsync<KeyNotFoundException>(LinkAsync); // lệnh xoá đang chờ worker
+        await RunWorkerToEndAsync();
+        await Assert.ThrowsAsync<KeyNotFoundException>(LinkAsync);
+        Assert.Equal((0, 0), (await ReadAsync(db => db.CrmCustomers.CountAsync()), await ReadAsync(db => db.CrmCustomerIdentities.CountAsync())));
+
+        await PairAsync("me", Name, admin);
+        await LinkAsync();
+        Assert.Equal((1, 1), (await ReadAsync(db => db.CrmCustomers.CountAsync()), await ReadAsync(db => db.CrmCustomerIdentities.CountAsync())));
     }
 
     [Fact]
