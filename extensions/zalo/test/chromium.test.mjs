@@ -5224,13 +5224,16 @@ test('Chromium 1.9.9: bảng nhận trả lời "đang chờ" thì được báo
     await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${uid})`), 'tab mới chưa báo danh sách ẩn', 20000)
     await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), 'bảng chưa sẵn sàng')
     // Danh sách ẩn đã tới nhưng phần áp dụng còn đợi khoá; đúng lúc đó bảng hỏi và nhận "đang chờ".
-    await w.run(w.sw, `hiddenLatest.delete(${uid}); globalThis.__hold = new Promise(r => { globalThis.__free = r }); locked(() => __hold); setHiddenTab(${id}, '').then(() => 1)`)
-    await w.run(w.sw, `chrome.tabs.sendMessage(${id}, { type: 'replay' }).then(() => 1)`)
+    await w.run(w.sw, `setHiddenTab(${id}, '').then(() => { globalThis.__hold = new Promise(r => { globalThis.__free = r }); locked(() => __hold); return 1 })`)
+    // Chỉ phát gói danh sách ẩn: lệnh replay phát thêm gói tài khoản, và cầu nối sẽ giữ gói ẩn sau gói đó.
+    await w.run(session, `document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: JSON.stringify({ kind: 'hidden', ownerUid: ${uid}, ids: ['100004'] }) })); 1`)
     await sleep(500)
-    await w.run(page, `ZaloPanelRefresh(); 1`)
-    await w.waitFor(async () => (await tileText(w, page)).includes('Đang chờ tab Zalo'), 'bảng chưa thấy đang chờ')
+    const before = await w.run(w.sw, `panelView(${id}).then(v => ({ waiting: v.waiting, seq: tabSeq.get(${id}) }))`)
+    assert.equal(before.waiting, true)
     await sleep(500)
+    assert.equal(await w.run(w.sw, `tabSeq.get(${id})`), before.seq, 'chưa áp dụng xong thì chưa có gì để báo')
     await w.run(w.sw, '__free(); 1')
+    await w.waitFor(async () => await w.run(w.sw, `tabSeq.get(${id})`) > before.seq, 'hết chờ mà không báo cho bảng', 10000)
     await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), async () => `bảng đứng ở: ${await tileText(w, page)}`, 10000)
   } finally { await w.close() }
 })
