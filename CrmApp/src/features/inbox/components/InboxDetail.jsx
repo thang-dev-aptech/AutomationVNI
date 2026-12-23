@@ -20,6 +20,7 @@ import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { canReplyTo, conversationKey } from './inboxDetailHelpers'
 import { isZaloConversation, isZaloGroup, isZaloPersonal, zaloReplyNotice, createZaloRequestId } from './zaloReply'
 import useChatScroll from './useChatScroll'
+import ZaloMembersDialog from './ZaloMembersDialog'
 import { safeHttpUrl } from '../../../shared/utils/safeUrl'
 
 function useNarrowInbox() {
@@ -132,6 +133,7 @@ const InboxDetailBody = ({
   const [mockBusy, setMockBusy] = useState(false)
   const [sending, setSending] = useState(false)
   const [noteOpen, setNoteOpen] = useState(false)
+  const [membersOpen, setMembersOpen] = useState(false)
   const [noteText, setNoteText] = useState('')
   const [tagSelectOpen, setTagSelectOpen] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
@@ -648,6 +650,13 @@ const InboxDetailBody = ({
               <span>Kênh: <strong className="crm-channel-name">{item.channelName || 'Facebook'}</strong></span>
               <span>•</span>
               <span>Thời gian: {formatVietnamDateTime(item.lastCustomerActivityAt)}</span>
+              {isMessage && zaloPersonal && isGroup && (
+                <>
+                  <span>•</span>
+                  <button type="button" className="crm-link-btn" onClick={() => setMembersOpen(true)}>Thành viên</button>
+                  {membersOpen && <ZaloMembersDialog conversationId={item.id} onClose={() => setMembersOpen(false)} />}
+                </>
+              )}
 
               {narrow && onOpenCustomerPanel && (
                 <button

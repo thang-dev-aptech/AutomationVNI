@@ -1,0 +1,95 @@
+.crm-zalo-members {
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(640px, calc(100dvh - 32px));
+  padding: 20px;
+  border: 1px solid var(--crm-border);
+  border-radius: var(--crm-radius-lg);
+  background: var(--crm-surface);
+  color: var(--crm-text);
+  box-shadow: var(--crm-shadow-lg);
+}
+
+.crm-zalo-members[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.crm-zalo-members:modal {
+  overscroll-behavior: contain;
+}
+
+.crm-zalo-members::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(15 23 42 / 45%);
+}
+
+.crm-zalo-members-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.crm-zalo-members-head h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.crm-zalo-members-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--crm-text-muted);
+}
+
+.crm-zalo-members-body {
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.crm-zalo-members-body ul {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.crm-zalo-members-body li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.crm-zalo-members-body li > div {
+  display: grid;
+  min-width: 0;
+}
+
+.crm-zalo-members-body li strong {
+  overflow-wrap: anywhere;
+}
+
+.crm-zalo-members-body li span {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.crm-zalo-members-empty {
+  margin: 0;
+  padding: 24px 0;
+  text-align: center;
+  color: var(--crm-text-muted);
+}
+
+.crm-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--crm-primary-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

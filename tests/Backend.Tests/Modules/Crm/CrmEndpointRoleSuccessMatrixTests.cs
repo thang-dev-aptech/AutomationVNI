@@ -16,6 +16,7 @@ using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.PageMessage.ZaloPersonal.Api;
 using Backend.Modules.SocialChannel;
@@ -274,6 +275,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         ["GET api/CrmInbox/sources"] = () => Url("api/CrmInbox/sources"),
         ["GET api/CrmInbox/channel-activity"] = () => Url("api/CrmInbox/channel-activity"),
         ["GET api/CrmInbox/message/{id:guid}/export"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}/export"),
+        ["GET api/CrmInbox/message/{id:guid}/zalo-members"] = async () => new Call($"api/CrmInbox/message/{await SeedZaloGroupAsync()}/zalo-members"),
         ["GET api/CrmInbox/message/{id:guid}"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}"),
         ["GET api/CrmInbox/comment/{id:guid}"] = async () => new Call($"api/CrmInbox/comment/{await SeedCommentAsync()}"),
         ["GET api/CrmInbox/{kind}/{id:guid}/customer"] = async () =>
@@ -720,6 +722,27 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
             Id = id, SocialChannelId = _channelId, ExternalConversationId = $"t_{id:N}", ParticipantExternalId = $"psid-{id:N}",
             ParticipantName = "Khách", Snippet = "xin chào", LastMessageAt = at, LastCustomerMessageAt = at, UnreadCount = 1,
             InboxStatus = MessageInboxStatus.New, CreatedAt = at, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<Guid> SeedZaloGroupAsync()
+    {
+        await using var db = new AppDbContext(_options);
+        var id = Guid.NewGuid();
+        var channelId = Guid.NewGuid();
+        var at = DateTime.UtcNow.AddMinutes(-10);
+        db.SocialChannels.Add(new SocialChannelModel
+        {
+            Id = channelId, Platform = SocialPlatform.Zalo, ChannelType = SocialChannelType.ZaloPersonal,
+            ExternalPageId = $"zalo-{id:N}", PageName = "Zalo công việc", CreatedAt = at, CreatedBy = "seed"
+        });
+        db.PageConversations.Add(new PageConversationModel
+        {
+            Id = id, SocialChannelId = channelId, ConversationKind = ZaloConversationKind.GmfGroup,
+            ExternalConversationId = $"zalo-personal:group:{id:N}", ParticipantExternalId = $"g-{id:N}",
+            LastMessageAt = at, CreatedAt = at, CreatedBy = "seed"
         });
         await db.SaveChangesAsync();
         return id;
