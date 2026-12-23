@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.FriendInvites;
+using Backend.Modules.Crm.FriendInvites.Application;
+using Backend.Modules.Crm.FriendInvites.Infrastructure;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Backend.Tests.Crm;
@@ -120,6 +123,55 @@ public sealed partial class FriendInviteApiTests
         await RefusedAsync(await p.CreateAsync([await p.CustomerAsync("C", "+84901234567")]), HttpStatusCode.Conflict, "BATCH_OPEN");
         await using var db = p.Rig.Db();
         Assert.Equal(1, await db.FriendInviteItems.CountAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MemberBatch_RivalCommitsBetweenTheTwoReads_OnlyTheSameRequestGetsItsBatch(bool sameRequest)
+    {
+        await using var p = await Panel.StartAsync();
+        var requestId = Guid.NewGuid();
+        var rival = Guid.Empty;
+        await using var db = p.Rig.Db();
+        var store = System.Reflection.DispatchProxy.Create<IFriendInviteStore, BeforeStates>();
+        var hook = (BeforeStates)(object)store;
+        hook.Inner = new EfFriendInviteStore(db);
+        // Yêu cầu kia ghi xong đúng lúc yêu cầu này đã tìm lượt cũ (chưa có) nhưng chưa đọc trạng thái từng người.
+        hook.Act = async () => rival = (await DataAsync(await p.Http.PostAsJsonAsync(Base + "/member-batches",
+            MemberBody(p, [("7001", "An")], requestId: sameRequest ? requestId : Guid.NewGuid())))).GetProperty("id").GetGuid();
+        var service = new FriendInviteService(store, null!, new Fixed(new FriendInviteOptions { Mode = "On" }), TimeProvider.System);
+        var actor = new FriendInviteActor(p.ChannelId, Guid.NewGuid(), p.UserId, "Cô Lan");
+        Task<FriendBatchDto> CreateAsync() => service.CreateFromMembersAsync(actor,
+            new(requestId, Group, [new("7001", "An")], "Chào {ten_khach}", true, p.UserId), default);
+
+        if (sameRequest) Assert.Equal((await CreateAsync()).Id, rival);
+        else Assert.Equal("NO_RECIPIENT", (await Assert.ThrowsAsync<FriendInviteRuleException>(CreateAsync)).Code);
+
+        Assert.NotEqual(Guid.Empty, rival);
+        Assert.Equal(1, await db.FriendInviteItems.CountAsync());
+    }
+
+    /// <summary>Chạy <see cref="Act"/> ngay trước khi đọc trạng thái từng người; còn lại chuyển nguyên cho kho thật.</summary>
+    public class BeforeStates : System.Reflection.DispatchProxy
+    {
+        public IFriendInviteStore Inner { get; set; } = null!;
+        public Func<Task> Act { get; set; } = null!;
+
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+            => method!.Name == nameof(IFriendInviteStore.GetMemberStatesAsync) ? StatesAsync(args!) : method.Invoke(Inner, args);
+
+        private async Task<Dictionary<string, string>> StatesAsync(object?[] args)
+        {
+            await Act();
+            return await Inner.GetMemberStatesAsync((Guid)args[0]!, (IReadOnlyList<string>)args[1]!, (CancellationToken)args[2]!);
+        }
+    }
+
+    private sealed class Fixed(FriendInviteOptions value) : IOptionsSnapshot<FriendInviteOptions>
+    {
+        public FriendInviteOptions Value => value;
+        public FriendInviteOptions Get(string? name) => value;
     }
 
     [Fact]

@@ -75,7 +75,7 @@ public sealed class FriendInviteService(
         var people = (await store.ListCandidatesAsync(ids, ct))
             .Where(x => !x.Marked && x.State != FriendCandidateState.NoContact)
             .DistinctBy(x => x.PhoneE164).ToList();
-        if (people.Count == 0) throw Bad("NO_RECIPIENT", "Không còn ai trong danh sách có thể mời.");
+        if (people.Count == 0) return await FindOwnAsync(actor, request.ClientRequestId, ct) ?? throw NoRecipient();
         var blocked = people.Where(x => !settings.Allows(x.PhoneE164)).Select(x => x.CustomerId).ToList();
         if (blocked.Count > 0)
             throw new FriendInviteRuleException(409, "TEST_PHONES_ONLY", "Đang ở chế độ thử, chỉ mời được các số thử.", blocked);
@@ -116,7 +116,7 @@ public sealed class FriendInviteService(
 
         var states = await store.GetMemberStatesAsync(actor.ChannelId, people.Select(x => x.Id).ToList(), ct);
         people = people.Where(x => !states.ContainsKey(x.Id)).ToList();
-        if (people.Count == 0) throw Bad("NO_RECIPIENT", "Không còn ai trong danh sách có thể mời.");
+        if (people.Count == 0) return await FindOwnAsync(actor, request.ClientRequestId, ct) ?? throw NoRecipient();
 
         var channelName = await store.GetChannelNameAsync(actor.ChannelId, ct);
         var greetings = people.Select(x => (Person: x,
@@ -158,6 +158,9 @@ public sealed class FriendInviteService(
         var text = (template ?? "").Replace("\0", "").Trim();
         return text.Length is 0 or > MaxTemplate ? throw Bad("MESSAGE_REQUIRED", "Lời chào trống hoặc quá dài.") : text;
     }
+
+    // Chính yêu cầu trùng có thể vừa tạo lượt xong, nên mọi người trong đó đã "đang trong lượt": nơi gọi phải tìm lại lượt đó trước khi báo lỗi này.
+    private static FriendInviteRuleException NoRecipient() => Bad("NO_RECIPIENT", "Không còn ai trong danh sách có thể mời.");
 
     /// <summary>Lượt đã tạo bởi chính yêu cầu này. Kênh đang có lượt khác chưa xong thì báo lỗi.</summary>
     private async Task<FriendBatchDto?> FindExistingAsync(FriendInviteActor actor, Guid clientRequestId, CancellationToken ct)
