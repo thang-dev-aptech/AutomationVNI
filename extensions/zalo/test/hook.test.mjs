@@ -1123,3 +1123,73 @@ test('hook: tab mới mở biết ngay có tab cũ, không đợi nhịp báo 5 
   assert.equal(seen.length, 3, 'hai lời chào và một trả lời')
   ear.close()
 })
+
+// ── 1.9.9 ──
+const listCmd = (page, uid = 'me') => page.command({ kind: 'replay', list: true, uid })
+const namedRows = rows => {
+  const parent = { parentElement: null, children: [] }
+  parent.children = rows.map(([id, name]) => {
+    const row = { parentElement: parent, children: [], id, getAttribute: key => key === 'anim-data-id' ? row.id : null, getAttributeNames: () => ['anim-data-id'], getBoundingClientRect: () => ({ width: 300 }), querySelector: selector => selector === '.conv-item-title__name .truncate' ? { textContent: name } : null }
+    return row
+  })
+  return parent.children
+}
+const nameEvents = p => p.events.filter(e => e.kind === 'names')
+const FOUR = ['111111111', '222222222', '333333333', '444444444']
+const lateTab = (records = FOUR.map(userId => ({ userId, isGroup: false }))) => {
+  const p = makePage({ indexedDB: fakeIdb({ zdb_me: convStore(records) }).idb, panelClock: true })
+  p.login('me')
+  return p
+}
+
+test('1.9.9: lệnh list chỉ học danh sách chat tại trang, không phát danh sách; sai UID thì bỏ', async () => {
+  const p = lateTab(); p.hide([])
+  p.click(namedRows(FOUR.map(id => [id, '']))[0]); assert.ok(!openEvents(p).some(e => e.chat))
+  listCmd(p, 'khac'); await pause(60)
+  p.advance(61000) // lần bấm trên đã quá hạn giữ
+  listCmd(p); await pause(60)
+  assert.equal(conversationEvents(p).length, 0)
+  assert.ok(!openEvents(p).some(e => e.chat), 'lần bấm quá 60 giây không được mở lại')
+  p.click(namedRows(FOUR.map(id => [id, '']))[0])
+  assert.deepEqual(openEvents(p).at(-1).chat, { threadId: FOUR[0], isGroup: false })
+})
+test('1.9.9: bấm chat trước khi biết danh sách ẩn thì xét lại một lần khi đã biết; chat ẩn vẫn bị chặn', async () => {
+  for (const hidden of [[], [FOUR[0]]]) {
+    const p = lateTab()
+    p.click(namedRows(FOUR.map(id => [id, '']))[0])
+    p.hide(hidden); listCmd(p); await pause(60)
+    if (hidden.length) assert.ok(openEvents(p).at(-1).blocked && !openEvents(p).some(e => e.chat))
+    else assert.deepEqual(openEvents(p).filter(e => e.chat).map(e => e.chat), [{ threadId: FOUR[0], isGroup: false }])
+  }
+})
+test('1.9.9: lần bấm đang chờ bị bỏ khi bấm chỗ khác, gõ phím, hàng đổi sang chat khác hoặc hàng đã rời trang', async () => {
+  const cases = {
+    'bấm chỗ khác': p => p.click(panelEl({})),
+    'gõ phím': p => p.keydown(panelEl({})),
+    'hàng dùng lại cho chat khác': (p, row) => { row.id = FOUR[1] },
+    'hàng đã rời trang': (p, row) => { row.isConnected = false },
+  }
+  for (const [name, act] of Object.entries(cases)) {
+    const p = lateTab(); const row = namedRows(FOUR.map(id => [id, '']))[0]
+    p.click(row); act(p, row)
+    p.hide([]); listCmd(p); await pause(60)
+    assert.ok(!openEvents(p).some(e => e.chat), name)
+  }
+})
+test('1.9.9: tên trên màn hình chỉ phát cho chat đã biết, không phát chat ẩn; nhóm dùng mã đã bỏ g', async () => {
+  const p = lateTab([{ userId: 'g111111111', isGroup: true }, ...FOUR.slice(1).map(userId => ({ userId, isGroup: false }))])
+  const rows = namedRows([['g111111111', 'Lớp thử'], [FOUR[1], 'Chị Lan'], [FOUR[2], FOUR[2]], [FOUR[3], 'TEN-AN'], ['999999999', 'Người lạ']])
+  p.doc.querySelectorAll = selector => selector === '[anim-data-id]' ? rows : []
+  listCmd(p); await pause(60)
+  assert.equal(nameEvents(p).length, 0, 'chưa biết danh sách ẩn thì không phát tên')
+  p.hide([FOUR[3]]); await pause(10)
+  assert.deepEqual(nameEvents(p).at(-1), { kind: 'names', ownerUid: 'me', names: [{ threadId: '111111111', isGroup: true, name: 'Lớp thử' }, { threadId: FOUR[1], isGroup: false, name: 'Chị Lan' }] })
+  assert.ok(!JSON.stringify(p.events).includes('TEN-AN')); assert.ok(!JSON.stringify(p.events).includes('Người lạ'))
+})
+test('1.9.9: tên tài khoản lấy từ gói phiên khi hồ sơ chưa có tên, và không theo sang tài khoản khác', () => {
+  const p = makePage(); p.login('me')
+  panelParse(p, { data: { info: { avatar: 'x', name: 'Tên của tôi' }, logged: true, session_chat_valid: true } })
+  assert.equal(p.events.filter(e => e.kind === 'account').at(-1).name, 'Tên của tôi')
+  p.login('khac')
+  assert.deepEqual(p.events.filter(e => e.kind === 'account').at(-1), { kind: 'account', uid: 'khac', name: '', fromLogin: true })
+})

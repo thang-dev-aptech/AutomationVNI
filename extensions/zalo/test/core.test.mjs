@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.9.8')
+  assert.equal(manifest.version, '1.9.9')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -314,7 +314,7 @@ test('đọc phản hồi getmg-v2: giải mã, mã lỗi, dữ liệu sai', asy
   assert.deepEqual(core.namesFor({ data: { data: { gridInfoMap: { g1: { name: 'Hai lớp' } } } } }, ['g1']).data.gridInfoMap, { g1: { name: 'Hai lớp' } })
 })
 
-test('đo thành viên nhóm (1.9.8): chỉ số và đúng/sai, thiếu trường là null, không lộ mã hay tên', () => {
+test('đo thành viên nhóm (1.9.9): chỉ số và đúng/sai, thiếu trường là null, không lộ mã hay tên', () => {
   const info = {
     name: 'Nhóm bí mật', totalMember: 120, creatorId: '7001', adminIds: ['7002'], hasMoreMember: 1, setting: { lockViewMember: 1 },
     memVerList: ['7001_0', '7002_3', '7003_1'], currentMems: [{ id: '7001', dName: 'Tên Riêng' }],
@@ -1288,6 +1288,23 @@ test('matchChatAttr: không token khớp → none; một chat → one kèm chat;
 test('panelView: từng nhánh theo đúng thứ tự', () => {
   const chat = { threadId: '123', isGroup: true }; const v = { paired: true, uid: 'a', pairedUid: 'a', hiddenKnown: true, hidden: new Set(), serverChats: new Set(['group:123']), chat, hasToken: true }
   for (const [patch, expected] of [[{ paired: false }, 'not-paired'], [{ uid: 'b' }, 'blocked'], [{ hiddenKnown: false }, 'blocked'], [{ chat: null }, 'no-chat'], [{ chat: { blocked: true } }, 'blocked'], [{ hidden: new Set(['g123']) }, 'blocked'], [{ serverChats: new Set() }, 'blocked'], [{ hasToken: false }, 'need-crm'], [{}, 'group'], [{ chat: { threadId: '9', isGroup: false }, serverChats: new Set(['direct:9']) }, 'customer']]) assert.equal(core.panelView({ ...v, ...patch }).show, expected)
+})
+test('panelView: tab vừa mở là đang chờ, chat thật sự bị chặn thì không', () => {
+  const v = { paired: true, uid: 'a', pairedUid: 'a', hiddenKnown: true, hidden: new Set(), serverChats: new Set(['direct:9']), chat: { threadId: '9', isGroup: false }, hasToken: true }
+  for (const patch of [{ uid: '' }, { hiddenKnown: false }, { hiddenKnown: false, chat: null }]) assert.deepEqual(core.panelView({ ...v, ...patch }), { show: 'blocked', waiting: true })
+  for (const patch of [{ uid: 'b' }, { uid: 'b', hiddenKnown: false }, { chat: { blocked: true } }, { hidden: new Set(['9']) }, { serverChats: new Set() }]) assert.deepEqual(core.panelView({ ...v, ...patch }), { show: 'blocked' })
+})
+test('screenName: gọn khoảng trắng, bỏ mã chat và dãy số dài', () => {
+  const chat = { threadId: '123456', isGroup: true }
+  assert.equal(core.screenName('  Chị \n Lan ', chat), 'Chị Lan')
+  assert.equal(core.screenName('0912345678', chat), '0912345678')
+  assert.equal(core.screenName('x'.repeat(500), chat).length, 200)
+  for (const value of ['', '   ', null, undefined, '123456', 'g123456', '1234567890123456789', 'g1234567890123456789']) assert.equal(core.screenName(value, chat), '')
+})
+test('readShape: tên của mình từ gói phiên chỉ lấy khi đã đăng nhập', () => {
+  const info = { avatar: 'ANH', name: ' Tôi ' }
+  assert.equal(core.readShape({ data: { info, logged: true, session_chat_valid: true } }).selfName, 'Tôi')
+  for (const data of [{ info, logged: false, session_chat_valid: true }, { info, logged: true }, { info: { name: 5 }, logged: true, session_chat_valid: true }]) assert.ok(!core.readShape({ data }).selfName)
 })
 test('chatRowOk: rộng 200 và 3 khoá khác nhau thì true; rộng 199, hoặc 3 khoá trùng nhau, hoặc 2 khoá + null thì false', () => {
   assert.equal(core.chatRowOk({ width: 200, siblingKeys: ['a', 'b', 'c'] }), true)

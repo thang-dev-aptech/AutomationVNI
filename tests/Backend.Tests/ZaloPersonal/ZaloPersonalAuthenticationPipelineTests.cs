@@ -65,7 +65,7 @@ public sealed class ZaloPersonalAuthenticationPipelineTests
         public Task<ZaloPersonalPairResult?> PairAsync(string code, string zaloUserId, string displayName, string deviceName, CancellationToken ct) => Task.FromResult<ZaloPersonalPairResult?>(null);
         public Task<ZaloPersonalDeviceIdentity?> AuthenticateDeviceAsync(string token, CancellationToken ct)
             => Task.FromResult<ZaloPersonalDeviceIdentity?>(token == "device-token" ? new(Guid.NewGuid(), Guid.NewGuid(), "uid") : null);
-        public Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct) => Task.FromResult(true);
         public Task<IReadOnlyList<ZaloPersonalChat>?> GetChatsAsync(Guid deviceId, string zaloUserId, CancellationToken ct) => Task.FromResult<IReadOnlyList<ZaloPersonalChat>?>([]);
         public Task<bool> ReplaceChatsAsync(Guid deviceId, string zaloUserId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct) => Task.FromResult(true);
     }

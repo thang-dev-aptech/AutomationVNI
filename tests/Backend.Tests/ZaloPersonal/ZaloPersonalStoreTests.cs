@@ -73,6 +73,28 @@ public sealed class ZaloPersonalStoreTests
     }
 
     [Fact]
+    public async Task Heartbeat_ReplacesOnlyThePlaceholderAccountName()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync();
+        await using var db = new AppDbContext(database.Options);
+        var store = new EfZaloPersonalStore(db, TimeProvider.System);
+        var issued = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
+        await store.PairAsync(issued.Code, "uid-ten", "Tài khoản Zalo", "Device", default);
+        var device = await db.ZaloPersonalDevices.Select(x => x.Id).SingleAsync();
+        Task<string> Name() => db.SocialChannels.AsNoTracking().Select(x => x.PageName).SingleAsync()!;
+
+        Assert.True(await store.HeartbeatAsync(device, "uid-ten", null, default));
+        Assert.Equal("Tài khoản Zalo", await Name());
+        Assert.False(await store.HeartbeatAsync(device, "uid-khac", "Người khác", default));
+        Assert.Equal("Tài khoản Zalo", await Name());
+        Assert.True(await store.HeartbeatAsync(device, "uid-ten", "Cô Hoa", default));
+        Assert.Equal("Cô Hoa", await Name());
+        // Tên đã có thì nhịp sau không đổi nữa.
+        Assert.True(await store.HeartbeatAsync(device, "uid-ten", "Tên khác", default));
+        Assert.Equal("Cô Hoa", await Name());
+    }
+
+    [Fact]
     public async Task WrongUidDoesNotTouchLastSeenAndReconnectReusesChannel()
     {
         await using var database = await PostgresTestDatabase.CreateAsync();
@@ -81,7 +103,8 @@ public sealed class ZaloPersonalStoreTests
         var issued = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
         var paired = (await store.PairAsync(issued.Code, "uid-2", "User Two", "Device", default))!;
 
-        Assert.False(await store.HeartbeatAsync(await db.ZaloPersonalDevices.Select(x => x.Id).SingleAsync(), "other-uid", default));
+        Assert.False(await store.HeartbeatAsync(await db.ZaloPersonalDevices.Select(x => x.Id).SingleAsync(), "other-uid", "Tên khác", default));
+        Assert.Equal("User Two", await db.SocialChannels.Select(x => x.PageName).SingleAsync());
         Assert.Null(await db.ZaloPersonalDevices.Select(x => x.LastSeenAt).SingleAsync());
         var firstDevice = await db.ZaloPersonalDevices.Select(x => x.Id).SingleAsync();
         Assert.True(await store.ReplaceChatsAsync(firstDevice, "uid-2", [new ZaloPersonalChat("t-1", false, "Khách")], default));

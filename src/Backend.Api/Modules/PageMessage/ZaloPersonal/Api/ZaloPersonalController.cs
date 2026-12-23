@@ -260,7 +260,9 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
     {
         if (!Valid(request.ZaloUserId, 200)) return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "UID không hợp lệ."));
         var deviceId = Guid.Parse(User.FindFirstValue("device_id")!);
-        return await service.HeartbeatAsync(deviceId, request.ZaloUserId!, ct)
+        // Tên chỉ để hiện: sai dạng thì bỏ tên, vẫn ghi nhận thiết bị còn sống.
+        var displayName = Valid(request.DisplayName, 200) ? request.DisplayName : null;
+        return await service.HeartbeatAsync(deviceId, request.ZaloUserId!, displayName, ct)
             ? Ok(ApiResponse.Ok(new { active = true })) : Forbid();
     }
 
@@ -450,7 +452,7 @@ public sealed record PairRequest(string? Code, string? ZaloUserId, string? Displ
 public sealed record PairTokenRequest(string? Challenge);
 public sealed record PurgeRequest(string? ConfirmName, string? Scope = null, string? Fingerprint = null);
 public sealed record GrantPairerRequest(Guid? UserId);
-public sealed record HeartbeatRequest(string? ZaloUserId);
+public sealed record HeartbeatRequest(string? ZaloUserId, string? DisplayName = null);
 public sealed record UpdateProfileRequest(string? ZaloUserId, ProfileAvatarRequest? Avatar, ProfilePhoneRequest? Phone);
 public sealed record ProfileAvatarRequest(long? ObservedAt, string? Url);
 public sealed record ProfilePhoneRequest(long? ObservedAt, string? Status, string? Number);

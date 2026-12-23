@@ -158,6 +158,8 @@ const panelView = async id => {
   const latest = hiddenLatest.get(uid)
   const expiresAt = typeof session.panelAuth?.expiresAt === 'string' ? Date.parse(session.panelAuth.expiresAt) : session.panelAuth?.expiresAt
   const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: !!session.panelAuth?.token && expiresAt > Date.now() && session.panelAuth.origin === state.crmOrigin })
+  // Đang chờ danh sách ẩn (tab vừa mở, phần nền vừa thức dậy): không hiện gì, kể cả tên, nhưng cũng không đánh dấu chat là bị chặn.
+  if (view.waiting) return { tabId: id, seq: seq0, ...view }
   if (chat && !chat.blocked && view.show === 'blocked') {
     await setOpenChat(id, { ownerUid: chat.ownerUid, blocked: true })
     if ((appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
@@ -1013,6 +1015,27 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     })
     if (renamed) drain() // tên thật vừa thay tên tạm: CRM cần nhận lại danh sách chat
   }
+  // Tên trên màn hình chỉ điền cho chat đã có trong danh sách mà chưa có tên; tên lấy từ tin hoặc từ nhóm thì giữ nguyên.
+  // Chưa đủ điều kiện thì bỏ, không giữ lại: trang gửi lại mỗi phút.
+  if (data.kind === 'names' && uid && tabId !== undefined && !replay && data.ownerUid === uid && Array.isArray(data.names)) {
+    let filled = false
+    await locked(async () => {
+      if (!await isCurrentDoc(tabId, data) || !await hiddenReady(tabId, uid)) return
+      const [state, hidden] = [await load(), await loadHidden(uid)]
+      if (!state.deviceToken || uid !== state.pairedUid || state.pairRestore) return
+      const names = new Map()
+      for (const row of data.names.slice(0, 300)) {
+        const name = C.screenName(text(row?.name, 200), row)
+        if (name && text(row.threadId, 200)) for (const key of C.chatKeyForms({ threadId: row.threadId, isGroup: !!row.isGroup })) names.set(key, name)
+      }
+      const rows = (state.selectedChats || []).filter(chat => !C.isHiddenChat(hidden, chat) && (!chat.name || chat.name === chat.threadId || chat.name.startsWith(UNNAMED_GROUP)) && names.has(C.chatKey(chat)))
+        .map(({ threadId, isGroup }) => ({ threadId, isGroup, name: names.get(C.chatKey({ threadId, isGroup })) }))
+      if (!rows.length) return
+      await save({ ...learnNames(state, rows), stats: bump(state.stats, { 'ten-man-hinh': rows.length }) })
+      filled = true
+    })
+    if (filled) drain()
+  }
   // Hồ sơ chính chủ: chỉ từ tài liệu hiện hành, đúng UID đang ghép. Lỗi ở đây không được chặn tin, danh sách ẩn hay ghép nối.
   if (data.kind === 'profile' && uid && tabId !== undefined && !replay && data.ownerUid === uid) {
     try { if (await noteProfile(uid, data)) sendProfile() } catch { /* bỏ qua hồ sơ, không ảnh hưởng phần khác */ }
@@ -1375,14 +1398,16 @@ const replayMessages = async () => {
   for (const tab of await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])) {
     await locked(async () => {
       const state = await load()
-      if (!state.deviceToken || !state.pairedUid || !Number.isSafeInteger(state.pairGen) || !Number.isFinite(state.pairedAt)) return
-      if (Math.abs(Date.now() - state.pairedAt) >= REPLAY_WINDOW_MS) return
+      if (!state.deviceToken || !state.pairedUid) return
+      const fresh = Number.isSafeInteger(state.pairGen) && Number.isFinite(state.pairedAt) && Math.abs(Date.now() - state.pairedAt) < REPLAY_WINDOW_MS
       // Cùng điều kiện với onMessages: còn pairRestore thì phần nền giữ mọi tin của tab (bộ giữ có trần), nên chưa gửi cho tab nào. Gọi lại sau khi applyPairRestore xoá nó (nhánh hidden).
-      if (state.pairRestore || state.pairSettled === false) return // pairSettled === false: pair() còn đang hỏi CRM danh sách chat cũ, chưa biết có pairRestore hay không (undefined = đã xong, trạng thái từ 1.5.1)
+      if (fresh && (state.pairRestore || state.pairSettled === false)) return // pairSettled === false: pair() còn đang hỏi CRM danh sách chat cũ, chưa biết có pairRestore hay không (undefined = đã xong, trạng thái từ 1.5.1)
       const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
       const doc = hiddenDocs[tab.id]
       if (hiddenTabs[tab.id] !== state.pairedUid || doc?.uid !== state.pairedUid || typeof doc.docId !== 'string' || !doc.docId) return
-      const send = chrome.tabs.sendMessage(tab.id, { type: 'replay', messages: true, gen: state.pairGen, uid: state.pairedUid, docId: doc.docId }, { frameId: 0 }).catch(() => null)
+      // Ngoài hạn sau ghép (tab đóng rồi mở lại): không phát lại tin, chỉ bảo trang tự đọc danh sách chat để nhận ra chat được bấm.
+      const message = { type: 'replay', ...(fresh ? { messages: true, gen: state.pairGen } : { list: true }), uid: state.pairedUid, docId: doc.docId }
+      const send = chrome.tabs.sendMessage(tab.id, message, { frameId: 0 }).catch(() => null)
       await Promise.race([send, new Promise(resolve => setTimeout(resolve, REPLAY_SEND_MS))])
     }).catch(() => {})
   }
@@ -1476,9 +1501,11 @@ const tick = async () => {
   if (state.deviceToken) {
     // Chỉ báo còn sống khi đúng tài khoản đang mở và đã gắn được vào trang, để CRM báo mất kết nối cho đúng.
     if ([...tabs.values()].includes(state.pairedUid)) {
-      const { status } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid })
+      const named = state.pairedName && state.pairedName !== 'Tài khoản Zalo'
+      const { status } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid, ...(named ? { displayName: state.pairedName } : {}) })
       if (await acceptResponse(state, status) && C.classifyHttp(status) === 'success') await drain()
       await sendProfile()
+      replayMessages().catch(() => {}) // lệnh trước có thể đã rơi mất; trang đã đọc danh sách rồi thì bỏ qua
     }
     await prune()
   }
@@ -2466,7 +2493,15 @@ const configurePanel = async () => {
   await Promise.all(found.map(tab => chrome.sidePanel.setOptions({ tabId: tab.id, path: 'panel.html', enabled: true })))
 }
 configurePanel().catch(() => {})
-chrome.runtime.onInstalled.addListener(() => { configurePanel().catch(() => {}) })
+chrome.runtime.onInstalled.addListener(details => {
+  configurePanel().catch(() => {})
+  // Bản mới: gửi lại danh sách chat một lần, vì CRM có thể còn hiện mã số cho chat mà tiện ích đã biết tên.
+  if (details?.reason === 'update') locked(async () => {
+    const state = await load()
+    if (!state.deviceToken || state.pairRestore || state.pairSettled === false || !state.selectedChats?.length) return
+    await save({ selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1 })
+  }).then(() => drain()).catch(() => {})
+})
 chrome.runtime.onStartup.addListener(() => { configurePanel().catch(() => {}) })
 /** Listener `tabs.onUpdated`, đặt tên để test gọi trực tiếp được với tabId và `change` tự dựng. */
 const onTabUpdated = (id, change) => {

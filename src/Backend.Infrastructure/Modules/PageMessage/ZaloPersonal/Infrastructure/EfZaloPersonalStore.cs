@@ -1,3 +1,4 @@
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using System.Security.Cryptography;
 using System.Text;
 using Backend.Data;
@@ -215,16 +216,28 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             select new ZaloPersonalDeviceIdentity(d.Id, c.Id, c.ExternalPageId)).SingleOrDefaultAsync(ct);
     }
 
-    public async Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, CancellationToken ct)
+    /// <summary>Tên tạm tiện ích dùng khi chưa đọc được tên tài khoản. Phải trùng với chữ trong tiện ích.</summary>
+    private const string UnknownAccountName = "Tài khoản Zalo";
+
+    public async Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        return await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var active = await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE "ZaloPersonalDevices" AS d SET "LastSeenAt" = {now}
             FROM "SocialChannels" AS c
             WHERE d."Id" = {deviceId} AND d."SocialChannelId" = c."Id" AND d."RevokedAt" IS NULL
               AND c."IsActive" AND NOT c."IsDeleted" AND c."ChannelType" = {(int)SocialChannelType.ZaloPersonal}
               AND c."ExternalPageId" = {zaloUserId}
             """, ct) == 1;
+        // Ghép lúc chưa đọc được tên thì kênh mang tên tạm. Chỉ thay tên tạm, không đổi tên đã có.
+        if (active && !string.IsNullOrWhiteSpace(displayName) && displayName.Trim() != UnknownAccountName)
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "SocialChannels" AS c SET "PageName" = {displayName.Trim()} FROM "ZaloPersonalDevices" AS d
+                WHERE d."Id" = {deviceId} AND d."RevokedAt" IS NULL AND d."SocialChannelId" = c."Id" AND c."IsActive" AND NOT c."IsDeleted"
+                  AND c."ChannelType" = {(int)SocialChannelType.ZaloPersonal} AND c."ExternalPageId" = {zaloUserId}
+                  AND c."PageName" = {UnknownAccountName}
+                """, ct);
+        return active;
     }
 
     public async Task<IReadOnlyList<ZaloPersonalChat>?> GetChatsAsync(Guid deviceId, string zaloUserId, CancellationToken ct)
@@ -256,8 +269,59 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             if (row is not null) { row.Name = chat.Name; row.SelectedByDeviceId = deviceId; }
         }
         await db.SaveChangesAsync(ct);
+        await FillMissingNamesAsync(identity.ChannelId, chats, ct);
         await tx.CommitAsync(ct);
         return true;
+    }
+
+    /// <summary>
+    /// Tên thật thường tới sau tin đầu tiên, nên hội thoại đã tạo còn mang mã chat làm tên. Điền tên cho hội thoại, định danh và khách
+    /// đang chưa có tên (trống hoặc trùng mã); tên đã có thì giữ nguyên. Người gọi đã giữ khoá hàng kênh.
+    /// Khoá theo thứ tự chung: hội thoại, khách, rồi tới định danh, mỗi loại theo Id.
+    /// </summary>
+    private async Task FillMissingNamesAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct)
+    {
+        var named = chats.Where(x => !string.IsNullOrWhiteSpace(x.Name) && x.Name.Trim() != x.ThreadId).ToList();
+        if (named.Count == 0) return;
+        var keys = named.Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToArray();
+        var ids = named.Select(x => x.ThreadId).ToArray();
+        var names = named.Select(x => x.Name.Trim()).ToArray();
+        const int group = (int)ZaloConversationKind.GmfGroup;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH held AS (
+                SELECT c."Id", n.name FROM "PageConversations" AS c
+                JOIN unnest({keys}, {ids}, {names}) AS n(key, id, name) ON n.key = c."ExternalConversationId"
+                WHERE c."SocialChannelId" = {channelId} AND NOT c."IsDeleted"
+                  AND COALESCE(btrim(CASE WHEN c."ConversationKind" = {group} THEN c."GroupName" ELSE c."ParticipantName" END), '') IN ('', n.id)
+                ORDER BY c."Id" FOR UPDATE OF c)
+            UPDATE "PageConversations" AS c SET
+                "GroupName" = CASE WHEN c."ConversationKind" = {group} THEN held.name ELSE c."GroupName" END,
+                "ParticipantName" = CASE WHEN c."ConversationKind" = {group} THEN c."ParticipantName" ELSE held.name END
+            FROM held WHERE c."Id" = held."Id"
+            """, ct);
+
+        // Chỉ chat 1-1 mới là tên của một người.
+        var people = named.Where(x => !x.IsGroup).ToList();
+        if (people.Count == 0) return;
+        ids = people.Select(x => x.ThreadId).ToArray();
+        names = people.Select(x => x.Name.Trim()).ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH held AS (
+                SELECT k."Id", n.name FROM "CrmCustomers" AS k
+                JOIN "CrmCustomerIdentities" AS i ON i."CrmCustomerId" = k."Id" AND i."SocialChannelId" = {channelId}
+                JOIN unnest({ids}, {names}) AS n(id, name) ON n.id = i."ExternalId"
+                WHERE k."DisplayName" = i."ExternalId"
+                ORDER BY k."Id" FOR UPDATE OF k)
+            UPDATE "CrmCustomers" AS k SET "DisplayName" = held.name FROM held WHERE k."Id" = held."Id"
+            """, ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH held AS (
+                SELECT i."Id", n.name FROM "CrmCustomerIdentities" AS i
+                JOIN unnest({ids}, {names}) AS n(id, name) ON n.id = i."ExternalId"
+                WHERE i."SocialChannelId" = {channelId} AND COALESCE(btrim(i."DisplayName"), '') IN ('', i."ExternalId")
+                ORDER BY i."Id" FOR UPDATE OF i)
+            UPDATE "CrmCustomerIdentities" AS i SET "DisplayName" = held.name FROM held WHERE i."Id" = held."Id"
+            """, ct);
     }
 
     private const string UnreadableText = "Tin nhắn này chưa xem được trong CRM. Hãy mở Zalo để xem.";
