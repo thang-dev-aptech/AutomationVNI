@@ -88,7 +88,7 @@
     ui.groups = node('div', null, root, 'groups'); ui.groups.dataset.part = 'groups'
     ui.more = button(root, 'Xem thêm', () => { s.shown += SHOWN; drawGroups() }); ui.empty = node('p', '', root, 'muted'); ui.empty.setAttribute('role', 'status')
     drawGroups()
-    if (session.unverified) friends.reload(); if (!session.replies) friends.loadReplies()
+    friends.reload(); if (!session.replies) friends.loadReplies() // bật/tắt và số lời mời còn lại luôn đọc mới khi mở màn
   }
   function drawGroups() {
     const text = core.normalizeQuickReplySearch(s.search.trim()), seen = new Set()

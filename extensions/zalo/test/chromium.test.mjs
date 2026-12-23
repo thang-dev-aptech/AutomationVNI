@@ -5374,12 +5374,15 @@ test('Chromium 1.10.0: đang gửi lời mời thì tải thành viên nhường
     await w.waitFor(async () => (await memberText(w, page)).includes('Đang gửi lời mời kết bạn, sẽ tải tiếp khi rảnh'), 'chưa nói đang nhường', 30000)
     await w.waitFor(async () => w.crm.batch.status === 'done', 'lượt gửi bị chặn', 120000)
     assert.equal(memberCalls(w), 0)
-    w.crm.noMembers = true; w.crm.friendMode = 'TestPhones'
+    w.crm.noMembers = true
     await w.waitFor(async () => (await memberText(w, page)).includes('CRM chưa cập nhật bản có phần này'), 'chưa báo CRM cũ', 90000)
     assert.ok((await memberBoxes(w, page)).every(row => row.off), 'chưa biết trạng thái mà tick được')
     w.crm.noMembers = false
     await w.waitFor(async () => (await memberBoxes(w, page)).every(row => !row.off), 'chưa mở ô tick khi CRM trả lời lại', 60000)
-    await w.waitFor(async () => (await memberText(w, page)).includes('chế độ thử'), 'chưa nói chế độ thử', 30000)
+    w.crm.friendMode = 'TestPhones'
+    await panelHome(w, page); await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberText(w, page)).includes('chế độ thử'), 'chưa nói chế độ thử', 60000)
+    await w.waitFor(async () => { const rows = await memberBoxes(w, page); return rows.length === 2 && rows.every(row => !row.off) }, 'chưa tick được lại', 60000)
     await tickMember(w, page, memberId(0)); await typeGreeting(w, page, FRIEND_TEXT)
     await tickConsent(w, page)
     assert.equal((await sendButton(w, page)).off, true)
