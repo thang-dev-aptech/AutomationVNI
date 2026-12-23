@@ -341,6 +341,39 @@ public sealed partial class ZaloPersonalPurgeTests
         Assert.Equal(ZaloPersonalPurgeStatus.Done, (await ReadAsync(db => db.ZaloPersonalPurgeJobs.SingleAsync())).Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeletingACustomerWaitsForTheCustomerBeforeTouchingItsRows(bool hard)
+    {
+        var customer = await AddCustomerAsync("nhan-vien");
+        var opportunity = await AddOpportunityAsync(customer, null);
+        await ReadAsync(async db =>
+        {
+            db.Add(new CrmOpportunityWatcherModel { Id = Guid.NewGuid(), OpportunityId = opportunity, UserId = await CreateUserAsync("Admin"), CreatedAt = DateTime.UtcNow });
+            return await db.SaveChangesAsync();
+        });
+        // Worker "xoá toàn bộ" giữ khoá khách rồi mới xoá người theo dõi và cơ hội.
+        await using var worker = new AppDbContext(_database.Options);
+        await using var tx = await worker.Database.BeginTransactionAsync();
+        await worker.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" = {customer} FOR UPDATE");
+        var delete = Task.Run(async () =>
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            var care = scope.ServiceProvider.GetRequiredService<CrmCustomerCareService>();
+            await (hard ? care.HardDeleteAsync(customer) : care.SoftDeleteAsync(customer));
+        });
+        await WaitBlockedAsync(delete);
+
+        // Không phải chờ dòng con nào mà bên kia đang giữ, nên không khoá vòng.
+        await worker.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '500ms'");
+        Assert.Equal(1, await worker.Set<CrmOpportunityWatcherModel>().Where(x => x.OpportunityId == opportunity).ExecuteDeleteAsync());
+        Assert.Equal(1, await worker.Set<CrmOpportunityModel>().Where(x => x.Id == opportunity).ExecuteDeleteAsync());
+        await worker.CrmCustomers.Where(x => x.Id == customer).ExecuteDeleteAsync();
+        await tx.CommitAsync();
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => delete);
+    }
+
     private async Task WaitBlockedAsync(Task worker)
     {
         for (var i = 0; i < 100 && !worker.IsCompleted; i++)
@@ -349,7 +382,7 @@ public sealed partial class ZaloPersonalPurgeTests
                 "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").SingleAsync()) > 0) return;
             await Task.Delay(50);
         }
-        Assert.Fail("Worker không chờ cơ hội đang được chuyển.");
+        Assert.Fail("Bên kia không chờ khoá.");
     }
 
     [Fact]

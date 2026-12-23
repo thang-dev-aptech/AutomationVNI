@@ -7,7 +7,8 @@ namespace Backend.Modules.Crm.Customers.Infrastructure;
 internal sealed class EfCrmCustomerDeleteStore(AppDbContext db) : ICrmCustomerDeleteStore
 {
     public Task<CrmCustomerModel?> FindCustomerForHardDeleteAsync(Guid id, CancellationToken ct)
-        => db.CrmCustomers.FirstOrDefaultAsync(x => x.Id == id, ct);
+        // Khoá khách trước mọi dòng con, cùng thứ tự với gộp, tách và worker "xoá toàn bộ" kênh Zalo.
+        => db.CrmCustomers.FromSqlInterpolated($"SELECT * FROM \"CrmCustomers\" WHERE \"Id\" = {id} FOR UPDATE").SingleOrDefaultAsync(ct);
 
     public async Task<CustomerDeleteImpact> SoftDeleteRelatedDataAsync(
         Guid customerId, DateTime now, string? actor, CancellationToken ct)

@@ -42,9 +42,12 @@ public sealed partial class EfPageConversationReadStore
         }
 
         // Không chia trang: người vừa nhắn, vừa đổi tên hay tin vừa bị xoá làm lệch ranh giới trang và gây sót người.
-        var take = Math.Clamp(request.Take, 1, 10_000);
+        var take = Math.Clamp(request.Take, 1, int.MaxValue - 1);
         var rows = await senders.OrderByDescending(x => x.LastSeenAt).ThenBy(x => x.UserId)
             .Take(take + 1).ToListAsync(ct);
+        // Tin mới có thể tới giữa câu đếm và câu này: số đếm không được trái với danh sách trả về.
+        matched = rows.Count > take ? Math.Max(matched, rows.Count) : rows.Count;
+        listed = string.IsNullOrEmpty(search) ? matched : Math.Max(listed, matched);
         return new ZaloGroupMembersResponse
         {
             Listed = listed, Matched = matched, HasMore = rows.Count > take,

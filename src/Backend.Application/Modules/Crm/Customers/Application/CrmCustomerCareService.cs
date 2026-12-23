@@ -140,7 +140,7 @@ public partial class CrmCustomerCareService(
     public async Task SoftDeleteAsync(Guid id, CancellationToken ct = default)
     {
         await using var tx = await store.BeginTransactionAsync(ct);
-        var entity = await store.FindActiveCustomerAsync(id, ct)
+        var entity = await store.FindActiveCustomerForUpdateAsync(id, ct)
                      ?? throw new KeyNotFoundException("Khách không tồn tại");
         var now = DateTime.UtcNow;
         var actor = userContext.GetCurrentUserName();
