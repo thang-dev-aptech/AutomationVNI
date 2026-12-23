@@ -308,7 +308,7 @@ const openDb = () => dbPromise ??= new Promise((resolve, reject) => {
   request.onupgradeneeded = () => {
     const db = request.result
     for (const name of ['queue', 'seen']) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: ['uid', 'messageId', 'type'] })
-    // Bốn store lịch sử không bao giờ bị xoá khi 401, ngắt kênh hay ghép nối: trần 100 tin đúng cho một lần cài.
+    // Bốn store lịch sử không bao giờ bị xoá khi 401, ngắt kênh hay ghép nối: trần 100 tin tính theo lần cài. Ngoại lệ duy nhất: CRM đã "Xoá toàn bộ" tài khoản (clearHistory).
     for (const [name, keyPath] of [['historyGroups', ['uid', 'groupId']], ['historyCount', ['uid', 'groupId']], ['historyIds', ['uid', 'messageId']], ['historyDone', ['uid', 'nonce']]]) {
       if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath })
     }
@@ -423,6 +423,13 @@ const haltPublic = async state => {
   const link = await linkOf(state)
   return link && state.activeHalt?.link === link ? { link, reason: C.historyReason(state.activeHalt.reason), haltSeq: Number.isSafeInteger(state.activeHalt.haltSeq) ? state.activeHalt.haltSeq : null } : null
 }
+/** Nhóm đủ điều kiện cho danh sách 15: giữ nhóm đã chốt, bổ sung nhóm mới (nhóm có tin thật trước). */
+const setupGroups = (state, hidden, have) => {
+  const seen = seenKeys(state)
+  return C.pickSetupGroups(sendableGroupChats(state), hidden, { have: have || [], isSeen: chat => seen.has(C.chatKey(chat)) })
+}
+/** Danh sách nhóm để hiện số: chưa chốt thì là danh sách sẽ chốt nếu bắt đầu lúc này. */
+const shownGroups = (state, hidden) => onlyFor(state) || new Set(setupGroups(state, hidden))
 const onlyFor = state => {
   const groups = state.setup?.[state.pairedUid]?.groups
   return Array.isArray(groups) ? new Set(groups) : null
@@ -433,22 +440,24 @@ const refreshSetup = async (state, hidden) => {
   if (!state.deviceToken || !uid) return null
   const setup = { ...(state.setup || {}) }
   let entry = { ...(setup[uid] || { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 }) }
-  if (entry.groups === null && ['running', 'paused', 'done'].includes(state.history?.status)) entry.groups = C.pickSetupGroups(sendableGroupChats(state), hidden)
-  if (!entry.syncedAt && state.restoreGen != null && state.restoreGen === state.pairGen && !state.pairRestore && await hiddenKnown(state) && !state.selectionPending && await readStore('queue', 'count') === 0) entry.syncedAt = Date.now()
+  if (entry.groups !== null || ['running', 'paused', 'done'].includes(state.history?.status)) entry.groups = setupGroups(state, hidden, entry.groups)
+  const knowsHidden = await hiddenKnown(state), restored = state.restoreGen != null && state.restoreGen === state.pairGen && !state.pairRestore
+  const syncParts = [knowsHidden, restored, restored && !state.selectionPending, restored && await readStore('queue', 'count') === 0]
+  if (!entry.syncedAt && syncParts.every(Boolean)) entry.syncedAt = Date.now()
   setup[uid] = entry
   for (const key of Object.keys(setup).filter(key => key !== uid).sort((a, b) => (setup[a].startedAt || 0) - (setup[b].startedAt || 0)).slice(0, Math.max(0, Object.keys(setup).length - 20))) delete setup[key]
   const scoped = { ...state, setup }
   const meta = await historyMeta(uid)
   const picked = C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(scoped) })
-  const namesLeft = nameCandidates(state, hidden, Infinity).length
+  const namesLeft = nameCandidates(scoped, hidden, Infinity).length
   // Phần đã xong của nhóm đang lấy dở, để thanh tiến độ nhích theo từng trang tin; chưa xong thì không bao giờ đầy.
   const historyPart = picked.next ? Math.min(0.9, (meta.counts[picked.next.groupId] || 0) / C.HISTORY_CAP) : 0
-  const namesMissing = nameCandidates({ ...state, groupAskedAt: {} }, hidden, Infinity).length // kể cả nhóm vừa hỏi mà Zalo chưa trả tên
-  const seenChats = seenKeys(state)
-  const namesTotal = new Set([...(state.chatDirectory || []), ...(state.selectedChats || [])].filter(chat => chat.isGroup && seenChats.has(C.chatKey(chat)) && !C.isHiddenChat(hidden, chat)).map(C.chatKey)).size
+  const namesMissing = nameCandidates({ ...scoped, groupAskedAt: {} }, hidden, Infinity).length // kể cả nhóm vừa hỏi mà Zalo chưa trả tên
+  const nameOk = nameAllowed(scoped)
+  const namesTotal = new Set([...(state.chatDirectory || []), ...(state.selectedChats || [])].filter(chat => chat.isGroup && nameOk(chat) && !C.isHiddenChat(hidden, chat)).map(C.chatKey)).size
   const halt = await haltPublic(state)
   const restoreProblem = state.restoreMismatch != null && state.restoreMismatch === state.pairGen ? 'ds-crm-khac' : state.restoreFailedAt > 0 && state.restoreGen !== state.pairGen ? 'crm-chua-tra-ds' : ''
-  const steps = C.setupSteps({ connected: true, knowsHidden: await hiddenKnown(state), synced: !!entry.syncedAt, restoreProblem, groups: entry.groups, historyPicked: picked, historyPart, namesLeft, namesMissing, namesTotal, halt, historyStatus: state.history?.status, historyReason: state.history?.reason, namesStatus: state.groupNames?.status, namesReason: state.groupNames?.reason })
+  const steps = C.setupSteps({ connected: true, knowsHidden, synced: !!entry.syncedAt, syncParts, restoreProblem, groups: entry.groups, historyPicked: picked, historyPart, namesLeft, namesMissing, namesTotal, halt, historyStatus: state.history?.status, historyReason: state.history?.reason, namesStatus: state.groupNames?.status, namesReason: state.groupNames?.reason })
   if (steps.done && entry.status === 'running') entry.status = 'done'
   if (JSON.stringify(setup) !== JSON.stringify(state.setup || {})) await save({ setup })
   return { uid, status: entry.status, steps, etaMs: C.setupEtaMs({ historyLeft: picked.needed, namesLeft }) }
@@ -459,10 +468,10 @@ const historyPublic = async state => {
   const uid = state.pairedUid
   const meta = uid && state.deviceToken ? await historyMeta(uid).catch(() => ({ groups: {}, counts: {} })) : { groups: {}, counts: {} }
   const hidden = uid ? await loadHidden(uid) : new Set()
-  const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(state) }) : { needed: 0, finished: 0 }
+  const picked = uid && state.deviceToken ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: shownGroups(state, hidden) }) : { needed: 0, finished: 0 }
   return {
     status: state.history?.status || 'idle', reason: C.historyReason(state.history?.reason || ''), groupsTotal: picked.needed + picked.finished, groupsDone: picked.finished,
-    messages: historyMessages(meta.counts, hidden, onlyFor(state)), cancelling: !!state.activeRun?.cancelled && !C.isFriendTask(state.activeRun.task),
+    messages: historyMessages(meta.counts, hidden, shownGroups(state, hidden)), cancelling: !!state.activeRun?.cancelled && !C.isFriendTask(state.activeRun.task),
   }
 }
 /** Vì sao lượt gửi đang đứng yên, để màn Kết bạn nói cho nhân viên; '' khi không có gì cản. Cùng các điều kiện của `openRun`. */
@@ -1204,6 +1213,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
   }, C.CONNECT_LIMITS.crmCallMs)
   if (status < 200 || status >= 300 || !data?.deviceToken) return { ok: false, status: status >= 200 && status < 300 ? 502 : status, errorCode }
   const link = await makeLink(origin, observed.uid, data.deviceToken)
+  const epoch = typeof data.historyEpoch === 'string' && /^[0-9a-f-]{36}$/i.test(data.historyEpoch) ? data.historyEpoch : null
   let myGen = null // thế hệ của lần ghép này (để chỉ settle đúng lần này)
   await locked(async () => {
     await transact((queue, seen) => { queue.clear(); seen.clear() })
@@ -1211,6 +1221,12 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     const old = await load()
     // Bằng chứng 1.3 chỉ dùng cho liên kết ghép đầu tiên trên cùng UID với tài khoản cũ.
     const legacy = old.legacyPending?.uid === observed.uid ? old.legacyPending : null
+    // CRM đã "Xoá toàn bộ" tài khoản này từ lần ghép trước: tin cũ không còn ở CRM, nên bộ đếm lịch sử của riêng UID này về đầu.
+    const wiped = epoch !== null && (old.historyEpochs || {})[observed.uid] !== epoch
+    if (wiped) await clearHistory(observed.uid)
+    const setup = { ...(old.setup || {}) }
+    if (wiped) delete setup[observed.uid]
+    else if (setup[observed.uid]) setup[observed.uid] = { ...setup[observed.uid], syncedAt: 0 } // thanh "Đồng bộ chat" tính lại, không khoá lại màn
     // Thế hệ ghép tăng đơn điệu qua mọi lần ngắt (lastPairGen nằm trong danh sách giữ lại); pairedAt chỉ để tính hạn 2 phút phát lại tin.
     const pairGen = (Number.isSafeInteger(old.lastPairGen) ? old.lastPairGen : 0) + 1
     myGen = pairGen
@@ -1223,7 +1239,8 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
       handoffs: { [link]: { hadLegacy: !!legacy?.hadLegacy, haltReason: legacy?.haltReason ?? null, done: false } },
       activeHalt: legacy?.haltReason ? { link, reason: legacy.haltReason, haltSeq: null } : null,
       ...(legacy ? { legacyPending: null } : {}),
-      history: old.history?.uid === observed.uid ? old.history : { ...IDLE_HISTORY, uid: observed.uid, eligibleAt: Date.now() + 120000 },
+      setup, ...(wiped ? { historyEpochs: { ...(old.historyEpochs || {}), [observed.uid]: epoch } } : {}),
+      history: !wiped && old.history?.uid === observed.uid ? old.history : { ...IDLE_HISTORY, uid: observed.uid, eligibleAt: Date.now() + 120000 },
     })
   })
   try {
@@ -1356,7 +1373,7 @@ const disconnect = async () => {
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     await clearFriendUids()
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
-    const keep = new Set(['observed', 'stats', 'callLog', 'friendPace', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated', 'setup'])
+    const keep = new Set(['observed', 'stats', 'callLog', 'friendPace', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated', 'setup', 'historyEpochs'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
   })
@@ -1501,11 +1518,14 @@ const activeSoon = () => { activeSoonTimer ??= setTimeout(() => { activeSoonTime
 const sendTab = async (tabId, message) => { try { return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }) } catch { return null } }
 const zaloTabs = () => chrome.tabs.query({ url: ZALO_URLS })
 const pageResult = answer => answer && typeof answer === 'object' ? answer : null
-/** Chat đã có tin thật đi qua máy này (msgSeen của UID ghép): chỉ chat đó mới được chọn cho lời gọi chủ động tới Zalo. */
+/** Chat đã có tin thật đi qua máy này (msgSeen của UID ghép). Hỏi tên chỉ xét chat này và nhóm trong danh sách 15. */
 const seenKeys = state => new Set((state.msgSeen || {})[state.pairedUid] || [])
+const nameAllowed = state => {
+  const seen = seenKeys(state), picked = onlyFor(state) || new Set()
+  return chat => seen.has(C.chatKey(chat)) || (!!chat.isGroup && picked.has(C.canonicalGroupId(String(chat.threadId ?? ''))))
+}
 const nameCandidates = (state, hidden, max = C.NAME_BATCH) => {
-  const seen = seenKeys(state)
-  const allowed = chat => seen.has(C.chatKey(chat))
+  const allowed = nameAllowed(state)
   return C.pickNameIds((state.chatDirectory || []).filter(allowed), (state.selectedChats || []).filter(allowed), hidden, state.groupAskedAt, Date.now(), UNNAMED_GROUP, max)
 }
 
@@ -1515,10 +1535,20 @@ const historyMeta = async uid => {
   const [groups, counts] = [await readAll('historyGroups', uid), await readAll('historyCount', uid)]
   return { groups: Object.fromEntries(groups.map(g => [g.groupId, g])), counts: Object.fromEntries(counts.map(c => [c.groupId, c.count])) }
 }
-const sendableGroupChats = state => { const keys = sendableKeys(state); const seen = seenKeys(state); return (state.selectedChats || []).filter(chat => chat.isGroup && keys.has(C.chatKey(chat)) && seen.has(C.chatKey(chat))) }
+/** Nhóm CRM đã nhận. Lấy tin cũ còn bị chặn bởi danh sách 15 nhóm (`onlyFor`), nên nhóm chỉ có trong danh sách hội thoại cũng nằm ở đây. */
+const sendableGroupChats = state => { const keys = sendableKeys(state); return (state.selectedChats || []).filter(chat => chat.isGroup && keys.has(C.chatKey(chat))) }
 const pickGroup = async (state, uid, hidden) => {
   const meta = await historyMeta(uid)
   return { ...C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(state) }), meta }
+}
+/** Xoá bộ đếm lịch sử của đúng một UID; UID khác giữ nguyên. */
+const clearHistory = async uid => {
+  const db = await openDb()
+  await new Promise((resolve, reject) => {
+    const names = ['historyGroups', 'historyCount', 'historyIds', 'historyDone'], tx = db.transaction(names, 'readwrite')
+    for (const name of names) tx.objectStore(name).delete(IDBKeyRange.bound([uid], [uid, []]))
+    tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error || new Error('db-abort'))
+  })
 }
 const putGroupDone = (uid, groupId, reason, extra = {}) => new Promise((resolve, reject) => {
   openDb().then(db => {
@@ -1963,6 +1993,18 @@ const finalizeRun = async (run, answer, before = 0) => {
   if (!friend) activeSoon()
 }
 
+/** Danh sách 15 còn chỗ và có thêm nhóm: bổ sung, rồi chạy tiếp nếu lịch sử đã dừng vì hết nhóm. Đang tạm dừng hay dừng an toàn thì không tự chạy. */
+const extendHistory = () => locked(async () => {
+  const state = await load()
+  const link = await linkOf(state), entry = state.setup?.[state.pairedUid]
+  if (!link || !Array.isArray(entry?.groups) || state.selectionPending || state.history?.uid !== state.pairedUid) return
+  const hidden = await loadHidden(state.pairedUid)
+  const groups = setupGroups(state, hidden, entry.groups)
+  const patch = groups.length === entry.groups.length ? {} : { setup: { ...state.setup, [state.pairedUid]: { ...entry, groups } } }
+  const { history, activeHalt } = state
+  if (history.status === 'done' && history.reason === 'het-nhom' && activeHalt?.link !== link && (await pickGroup({ ...state, ...patch }, state.pairedUid, hidden)).needed > 0) patch.history = { ...history, status: 'running', reason: '' }
+  if (Object.keys(patch).length) await save(patch)
+})
 const autoStart = () => locked(async () => {
   const state = await load()
   const link = await linkOf(state)
@@ -1970,7 +2012,7 @@ const autoStart = () => locked(async () => {
   if (Date.now() >= (state.history.eligibleAt || 0)) {
     const setup = { ...(state.setup || {}) }
     const entry = { ...(setup[state.pairedUid] || { status: 'running', groups: null, startedAt: Date.now(), syncedAt: 0 }) }
-    if (entry.groups === null) entry.groups = C.pickSetupGroups(sendableGroupChats(state), await loadHidden(state.pairedUid))
+    entry.groups = setupGroups(state, await loadHidden(state.pairedUid), entry.groups)
     setup[state.pairedUid] = entry
     await save({ setup, history: { ...state.history, uid: state.pairedUid, status: 'running', reason: '' } })
   }
@@ -1982,6 +2024,7 @@ const activeStep = async () => {
   await migrate()
   await wakeRun()
   await autoStart()
+  await extendHistory()
   const pending = await flushPending()
   // State có thể đổi do admin thu hồi máy cũ hoặc một thiết bị khác đặt dừng.
   // Đồng bộ trước khi mở lượt để quietUntil/haltReason chặn cục bộ, không chờ xin permit.
@@ -2071,7 +2114,7 @@ const historyReport = async state => {
   const link = await linkOf(state)
   const meta = uid ? await historyMeta(uid) : { groups: {}, counts: {} }
   const hidden = await loadHidden(ownerUid(state))
-  const picked = uid ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(state) }) : { needed: 0, finished: 0 }
+  const picked = uid ? C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: shownGroups(state, hidden) }) : { needed: 0, finished: 0 }
   const halt = link && state.activeHalt?.link === link ? state.activeHalt.reason : ''
   const history = state.history || IDLE_HISTORY
   await ensureTabs()
@@ -2137,7 +2180,7 @@ const syncReport = async state => {
     ghepCachDayGiay: seconds(d.ghepLuc, Date.now()), chatDauSauGhepGiay: seconds(d.ghepLuc, d.chatDau), tinDauSauGhepGiay: seconds(d.ghepLuc, d.tinDau),
     choDanhSachAnMs: (d.an || []).filter(Number.isSafeInteger), treTinMoi: C.latencySummary(d.treGui), treTuZalo: C.latencySummary(d.treZalo),
     hinhGoi: cleaned.rows, hinhGoiKhac: (Number.isSafeInteger(shapes?.khac) && shapes.khac >= 0 ? shapes.khac : 0) + cleaned.dropped, khoTrang: C.cleanStores(shapes?.khoTrang),
-    banGhiKho: records.rows, banGhiKhoKhac: records.dropped, dsHoiThoai: C.cleanListReport(d.dsHoiThoai),
+    banGhiKho: records.rows, banGhiKhoKhac: records.dropped, truongTin: C.cleanFieldRows(shapes?.truongTin), dsHoiThoai: C.cleanListReport(d.dsHoiThoai),
     choAnSauHookMs: (d.anSauHook || []).filter(Number.isSafeInteger), choAnSauDangNhapMs: (d.anSauDangNhap || []).filter(Number.isSafeInteger), taiLaiAnCham: Number.isSafeInteger(d.taiLaiAnCham) && d.taiLaiAnCham >= 0 ? d.taiLaiAnCham : 0,
   }
 }

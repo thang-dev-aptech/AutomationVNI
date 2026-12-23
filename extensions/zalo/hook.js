@@ -60,6 +60,7 @@
       const out = []
       const merged = new Map() // (kho, dang) -> { kho, dang, n }: cộng sau khi từng kho vật lý đã ra dòng
       let budget = core.RECORD_MAX_SAMPLES
+      let messageFields = [] // tên trường và kiểu của kho message, không có giá trị
       for (const info of (await indexedDB.databases()).slice(0, 20)) {
         if (late()) return { khoTrang: [], banGhiKho: [] }
         const wantRecords = core.storageName(info.name) === 'zdb_#'
@@ -102,6 +103,7 @@
                   if (late()) { try { tx.abort() } catch {} return }
                   const records = (Array.isArray(all.result) ? all.result : []).slice(0, limit)
                   samples.push({ kho, paths, keys: records.map(record => core.recordKeys(record)).filter(Boolean) })
+                  if (kho === 'message' && !messageFields.length) messageFields = core.fieldRows(records)
                   budget += limit - records.length // trả lại phần chưa dùng
                 }
               })
@@ -120,7 +122,7 @@
         }
       }
       if (late()) return { khoTrang: [], banGhiKho: [] }
-      return { khoTrang: core.cleanStores(out), banGhiKho: [...merged.values()].slice(0, 40) }
+      return { khoTrang: core.cleanStores(out), banGhiKho: [...merged.values()].slice(0, 40), truongTin: messageFields }
     }
     const shapeReport = async id => {
       const ctl = { deadline: performance.now() + 3000, expired: false, live: new Set() }
@@ -133,7 +135,7 @@
         if (got && !ctl.expired) found = got
       } catch { /* mọi lỗi: để rỗng */ }
       clearTimeout(timer)
-      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', bangBen: panel, hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho })
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', bangBen: panel, hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho, truongTin: found.truongTin || [] })
     }
 
     /**

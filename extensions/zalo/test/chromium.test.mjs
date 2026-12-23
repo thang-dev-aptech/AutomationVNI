@@ -1675,7 +1675,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.5')
+    assert.equal(report.phienBan, '1.9.6')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -1756,7 +1756,7 @@ for (const [have, expectAdded] of [[490, 10], [500, 0]]) {
   })
 }
 
-test('Chromium 1.6.0: danh sách hội thoại — hai tab: không nhập; một tab: nhập; nhóm chỉ-từ-danh-sách không gọi Zalo cho tới khi có tin thật; ghép lại trên hồ sơ mới cũng vậy', { timeout: 300000 }, async () => {
+test('Chromium 1.6.0: danh sách hội thoại — hai tab: không nhập; một tab: nhập; nhóm chỉ-từ-danh-sách nằm trong 15 nhóm nên được lấy tin cũ; ghép lại không hỏi thêm', { timeout: 300000 }, async () => {
   const w = await createWorld()
   try {
     const { zalo, crm } = w
@@ -1779,23 +1779,98 @@ test('Chromium 1.6.0: danh sách hội thoại — hai tab: không nhập; một
     await w.sendMessage({ type: 'disconnect' })
     await w.pair()
     await w.waitFor(() => crm.channel('my-work-uid').chats.some(c => c.threadId === '8001'), 'chưa nhập nhóm 8001', 20000)
-    // Chu kỳ lấy lịch sử và hỏi tên đủ điều kiện: 0 lời gọi Zalo cho nhóm 8001 (chưa có tin thật).
+    // Nhóm chưa có tin mới vẫn được lấy tin cũ; ngắt rồi ghép lại thì bộ đếm còn nguyên, không hỏi thêm.
+    const old = () => crm.accepted.filter(m => /^\d{17}$/.test(m.messageId)).length
     await w.startHistory()
-    await w.alarmTicks(6)
-    assert.deepEqual(zalo.active(), [], 'nhóm chỉ-từ-danh-sách bị gọi Zalo')
-    // Ngắt rồi ghép lại: GET restore trả nhóm 8001 nhưng vẫn chưa có tin thật.
+    await w.waitFor(async () => {
+      // Tab Zalo thứ hai vừa đóng: trang còn giữ chỗ "nhiều tab" một lúc rồi mới cho gọi.
+      if ((await w.store('history')).reason === 'nhieu-tab') await w.startHistory()
+      await w.run(w.sw, 'runActive().then(()=>1)')
+      return old() === 3
+    }, 'chưa lấy tin cũ của nhóm 8001', 150000)
+    const calls = zalo.active().filter(r => r.kind === 'cloud').length
+    assert.ok(calls >= 1 && calls <= 2, `số lời gọi: ${calls}`)
     await w.sendMessage({ type: 'disconnect' })
     await w.pair()
     await w.waitFor(async () => (await w.store('selectedChats') || []).some(c => c.threadId === '8001'), 'chưa khôi phục 8001', 20000)
     await w.startHistory()
     await w.alarmTicks(6)
-    assert.deepEqual(zalo.active(), [], 'sau ghép lại vẫn không gọi Zalo')
-    // Tin thật trong nhóm: khoá listOnly bị xoá, nhóm đủ điều kiện như cũ.
-    await w.touchGroups(['8001'])
-    await w.waitFor(async () => !((await w.store('listOnly')) || {})['my-work-uid']?.includes('group:8001') && ((await w.store('msgSeen')) || {})['my-work-uid']?.includes('group:8001'), 'chưa ghi bằng chứng tin', 15000)
-    await w.setStore({ setup: { 'my-work-uid': { status: 'done', groups: ['8001'], startedAt: Date.now(), syncedAt: Date.now() } } })
-    await w.startHistory()
-    await w.waitFor(async () => { await w.run(w.sw, 'runActive().then(()=>1)'); return zalo.active().length > 0 }, 'nhóm có tin thật vẫn không được gọi', 120000)
+    assert.equal(zalo.active().filter(r => r.kind === 'cloud').length, calls, 'ghép lại không được hỏi lại nhóm đã xong')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.6: đã chốt 0 nhóm rồi mới có danh sách: bổ sung đúng 15 nhóm và lấy tiếp; tạm dừng thì không gọi; nhóm ẩn và nhóm thứ 16 không bị gọi', { timeout: 300000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { zalo, crm } = w
+    const ids = Array.from({ length: 17 }, (_, i) => String(8101 + i))
+    zalo.hiddenIds = ['g8103']; zalo.groupNames = {}
+    for (const id of ids) zalo.groups[id] = makeGroupHistory(id, 2)
+    await w.launch(); await loggedIn(w)
+    await seedList(w, 'my-work-uid', ids.map(id => conv(`g${id}`, true)))
+    await w.pair()
+    await w.waitFor(() => crm.channel('my-work-uid').chats.length === 16, 'chưa nhập 16 nhóm không ẩn', 30000)
+    const setGroups = (status, reason) => w.setStore({ setup: { 'my-work-uid': { status: 'done', groups: [], startedAt: 1, syncedAt: 1 } }, history: { uid: 'my-work-uid', status, reason, eligibleAt: 0 } })
+    const groups = async () => (await w.store('setup'))['my-work-uid'].groups
+    const cloud = () => zalo.active().filter(r => r.kind === 'cloud')
+    await setGroups('paused', 'nguoi-dung')
+    await w.alarmTicks(4)
+    assert.equal((await w.store('history')).status, 'paused')
+    assert.equal(cloud().length, 0, 'đang tạm dừng mà vẫn gọi')
+    await setGroups('done', 'het-nhom')
+    await w.waitFor(async () => { await w.run(w.sw, 'runActive().then(()=>1)'); return cloud().length >= 2 }, 'không lấy tiếp sau khi có thêm nhóm', 120000)
+    const picked = await groups()
+    assert.equal(picked.length, 15)
+    assert.equal(new Set(picked).size, 15)
+    assert.ok(!picked.includes('8103'), 'nhóm ẩn lọt vào danh sách')
+    const outside = ids.filter(id => !picked.includes(id))
+    assert.equal(outside.length, 2)
+    const called = JSON.stringify(cloud()) + JSON.stringify((await w.idb('historyGroups')).map(g => g.groupId))
+    for (const id of outside) assert.ok(!called.includes(id), `nhóm ${id} ngoài danh sách bị gọi`)
+    await w.alarmTicks(2)
+    assert.deepEqual(await groups(), picked, 'danh sách đã đủ 15 thì không đổi')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.6: CRM đã xoá toàn bộ (historyEpoch mới) thì bộ đếm lịch sử của riêng tài khoản đó về đầu, một lần duy nhất', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { crm } = w
+    await w.launch(); await loggedIn(w)
+    await w.pair()
+    const row = (uid, groupId) => ({ uid, groupId, calls: 2, cursor: null, isOld: 0, done: true, doneReason: 'het-tin' })
+    const seed = async () => {
+      await w.idbPut('historyGroups', [row('my-work-uid', '1001'), row('my-work-uid-2', '1001'), row('khac', '1001')])
+      await w.setStore({ setup: { 'my-work-uid': { status: 'done', groups: ['1001'], startedAt: 1, syncedAt: 1 }, khac: { status: 'done', groups: ['7'], startedAt: 1, syncedAt: 1 } }, history: { uid: 'my-work-uid', status: 'done', reason: 'het-nhom', eligibleAt: 0 } })
+    }
+    // Gọi thẳng phần nền: luồng nút Kết nối đã có test riêng, ở đây chỉ xét trả lời của CRM.
+    const again = async epoch => {
+      crm.historyEpoch = epoch
+      await w.sendMessage({ type: 'disconnect' })
+      const verifier = randomBytes(32).toString('base64url')
+      const pairToken = crm.pairTokens.issue(createHash('sha256').update(verifier).digest('base64url'))
+      assert.equal((await w.run(w.sw, `pair({ origin: ${JSON.stringify(`http://127.0.0.1:${crm.port}`)}, pairToken: ${JSON.stringify(pairToken)}, verifier: ${JSON.stringify(verifier)} })`)).ok, true)
+    }
+    const owners = async () => (await w.idb('historyGroups')).map(g => g.uid).sort()
+    const all = ['khac', 'my-work-uid', 'my-work-uid-2']
+    // Máy chủ cũ (thiếu trường), null, hoặc giá trị sai dạng: giữ nguyên.
+    for (const epoch of [undefined, null, 'la']) {
+      await seed(); await again(epoch)
+      assert.deepEqual(await owners(), all, String(epoch))
+      assert.deepEqual((await w.store('setup'))['my-work-uid'].groups, ['1001'])
+      assert.equal((await w.store('history')).status, 'done')
+    }
+    const first = '11111111-1111-4111-8111-111111111111'
+    await seed(); await again(first)
+    assert.deepEqual(await owners(), ['khac', 'my-work-uid-2'], 'chỉ xoá bộ đếm của tài khoản vừa bị xoá')
+    assert.equal((await w.store('setup')).khac.groups[0], '7')
+    assert.notDeepEqual((await w.store('setup'))['my-work-uid']?.groups, ['1001'])
+    assert.equal((await w.store('history')).status, 'idle')
+    // Ghép lại cùng giá trị: không đặt lại lần nữa, nên trần 100 tin mỗi nhóm vẫn giữ.
+    await seed(); await again(first)
+    assert.deepEqual(await owners(), all)
+    await seed(); await again('22222222-2222-4222-8222-222222222222')
+    assert.deepEqual(await owners(), ['khac', 'my-work-uid-2'])
   } finally { await w.close() }
 })
 
@@ -2521,7 +2596,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.5')
+    assert.equal(manifest.version, '1.9.6')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -3220,8 +3295,8 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     const push = (steps, extra = {}, status = 'running') => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: '${status}', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
     const bars = () => w.run(page, `[...document.querySelectorAll('progress')].map(p => [p.getAttribute('aria-label'), Math.round(p.position * 100), p.getBoundingClientRect().width > 150])`)
     await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 1, missing: 2, total: 5 }, stopped: 'khong-co-imei' })
-    await w.waitFor(async () => (await bars()).length === 2, 'chưa có hai thanh tiến độ')
-    assert.deepEqual(await bars(), [['Tiến độ lấy tin cũ', 50, true], ['Tiến độ lấy tên nhóm', 60, true]])
+    await w.waitFor(async () => (await bars()).length === 3, 'chưa có ba thanh tiến độ')
+    assert.deepEqual(await bars(), [['Tiến độ: Đồng bộ chat', 100, true], ['Tiến độ: Tin cũ', 50, true], ['Tiến độ: Tên nhóm', 60, true]])
     const text = await w.run(page, 'document.body.innerText')
     for (const part of ['1/3 nhóm · 150 tin', '3/5 nhóm', 'Chưa thấy mã thiết bị']) assert.ok(text.includes(part), `thiếu "${part}": ${text}`)
     await clickText180(w, page, 'Tiếp tục')
@@ -3229,13 +3304,22 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     // Đã hỏi hết mà Zalo chưa trả đủ tên, tin cũ còn chạy: dòng chữ phải khớp với thanh, không ghi Xong.
     await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0 }, names: { state: 'done', left: 0, missing: 1, total: 3 }, stopped: '' }, { status: 'running', reason: '' })
     await w.waitFor(async () => (await w.run(page, 'document.body.innerText')).includes('Đã hỏi hết, còn 1 nhóm chưa có tên'), 'màn chuẩn bị ghi sai bước Tên nhóm')
-    assert.deepEqual((await bars())[1], ['Tiến độ lấy tên nhóm', 67, true])
-    // Chưa biết có bao nhiêu nhóm thì không vẽ thanh rỗng.
-    await push({ sync: 'running', history: { state: 'waiting', done: 0, total: 0, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 0 }, stopped: '' }, { status: 'idle', reason: '' })
-    await w.waitFor(async () => (await bars()).length === 0, 'vẫn còn thanh tiến độ khi chưa biết số nhóm')
+    assert.deepEqual((await bars())[2], ['Tiến độ: Tên nhóm', 67, true])
+    // Việc chưa tới lượt thì thanh ở 0; việc đang làm mà chưa biết tổng thì thanh chạy không số (position = -1).
+    await push({ sync: 'running', syncDone: 1, syncTotal: 4, history: { state: 'waiting', done: 0, total: 0, part: 0 }, names: { state: 'running', left: 0, missing: 0, total: 0 }, stopped: '' }, { status: 'idle', reason: '' })
+    await w.waitFor(async () => (await bars())[0]?.[1] === 25, 'thanh Đồng bộ chat không theo số bước')
+    assert.deepEqual(await bars(), [['Tiến độ: Đồng bộ chat', 25, true], ['Tiến độ: Tin cũ', 0, true], ['Tiến độ: Tên nhóm', -100, true]])
     // Ngoài màn chuẩn bị: số nhóm chưa có tên gồm cả nhóm đã hỏi mà Zalo chưa trả tên.
     await push({ sync: 'done', history: { state: 'done', done: 3, total: 3, part: 0 }, names: { state: 'running', left: 1, missing: 2, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'skipped')
     await w.waitFor(async () => await w.run(page, `document.querySelector('[data-tile="names"] .sub')?.textContent === 'còn 2'`), 'ô Tên nhóm sai số nhóm chưa có tên')
+    // Đầu màn chính chỉ hiện thanh của việc chưa xong; xong hết thì ẩn và báo một câu.
+    assert.deepEqual((await bars()).map(b => b[0]), ['Tiến độ: Tên nhóm'])
+    const work = () => w.run(page, `(b => [b.querySelector('.rows').hidden, b.querySelector('[role="status"]').textContent])(document.querySelector('[data-part="work"]'))`)
+    await push({ sync: 'done', history: { state: 'running', done: 1, total: 4, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 3 }, stopped: '' }, { status: 'running', reason: '' }, 'skipped')
+    await w.waitFor(async () => JSON.stringify(await bars()) === JSON.stringify([['Tiến độ: Tin cũ', 25, true]]), 'đầu màn chính thiếu thanh Tin cũ')
+    await push({ sync: 'done', history: { state: 'done', done: 4, total: 4, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'done')
+    await w.waitFor(async () => (await bars()).length === 0, 'xong hết mà còn thanh')
+    assert.deepEqual(await work(), [true, 'Đã đồng bộ xong'])
     await push({ sync: 'done', history: { state: 'done', done: 3, total: 3, part: 0 }, names: { state: 'done', left: 0, missing: 1, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'done')
     await w.waitFor(async () => await w.run(page, `document.querySelector('[data-tile="names"] .sub')?.textContent === 'còn 1'`), 'đã hỏi hết nhưng còn nhóm chưa có tên thì ô không được ghi xong')
   } finally { await w.close() }

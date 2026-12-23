@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.9.5')
+  assert.equal(manifest.version, '1.9.6')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -1276,6 +1276,10 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   const chats = Array.from({ length: 20 }, (_, i) => ({ threadId: String(i), isGroup: true, lastAt: i }))
   chats.push({ threadId: '20', isGroup: true }, { threadId: '21', isGroup: true, lastAt: 18 }, { threadId: '99', isGroup: false, lastAt: 100 })
   assert.deepEqual(core.pickSetupGroups(chats, new Set(['19'])), ['18', '21', ...Array.from({ length: 13 }, (_, i) => String(17 - i))])
+  // 1.9.6: nhóm đã chốt giữ nguyên chỗ, nhóm có tin thật đứng trước nhóm chỉ có trong danh sách, không bao giờ quá 15.
+  assert.deepEqual(core.pickSetupGroups(chats, new Set(), { max: 4, have: ['3'], isSeen: c => c.threadId === '0' }), ['3', '0', '19', '18'])
+  assert.deepEqual(core.pickSetupGroups(chats, new Set(), { max: 2, have: ['5', '4'], isSeen: () => true }), ['5', '4'])
+  assert.deepEqual(core.pickSetupGroups([], new Set(), { have: ['5'] }), ['5'])
   const rows = [1, 2, 3].map(i => ({ threadId: String(i), isGroup: true })).concat({ threadId: 'g3', isGroup: true })
   const pick = only => core.pickHistoryGroup({ chats: rows, hidden: new Set(), only })
   assert.deepEqual(pick(new Set(['1'])), { next: { crmThreadId: '1', groupId: '1' }, duplicates: [], needed: 1, finished: 0 })
@@ -1294,6 +1298,8 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'crm-chua-tra-ds', historyStatus: 'paused', historyReason: 'nhieu-tab' }).stopped, 'crm-chua-tra-ds')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac' }).stopped, 'ds-crm-khac')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac', halt: { reason: 'chua-ban-giao' } }).stopped, 'chua-ban-giao')
+  const syncing = core.setupSteps({ ...args, synced: false, syncParts: [true, false, true, false] })
+  assert.deepEqual([syncing.sync, syncing.syncDone, syncing.syncTotal], ['running', 2, 4])
   const partial = core.setupSteps({ ...args, groups: ['1'], historyPicked: { needed: 2, finished: 1 }, historyPart: 0.4, namesLeft: 2, namesMissing: 3, namesTotal: 5 })
   assert.deepEqual(partial.history, { state: 'running', done: 1, total: 3, part: 0.4 })
   assert.deepEqual(partial.names, { state: 'running', left: 2, missing: 3, total: 5 }) // nhóm đã hỏi mà chưa có tên không được tính là xong
@@ -1347,4 +1353,16 @@ test('friend: nhịp cùng loại 5 giây và khác nhóm 15 giây', () => {
     assert.equal(core.preSendReason({ ...c, lastWasFriend: false, sinceLastActive: 14999, sinceSameKind: 5000 }), 'qua-som')
     assert.equal(core.preSendReason({ ...c, lastWasFriend: false, sinceLastActive: 15000, sinceSameKind: 5000 }), null)
   }
+})
+
+test('1.9.6: lược đồ kho tin chỉ có tên trường và kiểu, không lộ giá trị', () => {
+  const secret = 'Nội dung bí mật 0901234567'
+  const record = extra => ({ msgId: '17123456789', content: secret, sendDttm: 1700000000000, body: '{"a":1}', enc: 'QUJDREVGR0hJSktMTU5PUFFSU1Q=', on: true, none: null, obj: { [secret]: 1 }, arr: [secret], u8412: secret, ...extra })
+  const rows = core.fieldRows([record({ only: secret }), record()])
+  assert.deepEqual(Object.fromEntries(rows.map(r => [r.ten, r.kieu.join()])), { arr: '[]', body: 'json', content: 'chu', enc: 'ma-hoa', msgId: 'chu-so', none: 'rong', obj: '{}', on: 'co', sendDttm: 'so' })
+  assert.ok(!JSON.stringify(rows).includes('bí mật'))
+  // Kho khoá theo dữ liệu (quá 40 tên khác nhau) thì bỏ hết.
+  const many = Object.fromEntries(Array.from({ length: 50 }, (_, i) => ['k' + 'abcdefghij'[i % 10] + 'abcde'[Math.floor(i / 10)], 1]))
+  assert.deepEqual(core.fieldRows([many, many]), [])
+  assert.deepEqual(core.cleanFieldRows([{ ten: 'content', kieu: ['chu', secret], giaTri: secret }, { ten: secret, kieu: ['chu'] }, null]), [{ ten: 'content', kieu: ['chu'] }])
 })

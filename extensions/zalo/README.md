@@ -54,6 +54,7 @@ Zalo Web tự tải tin lúc mở trang (tin nhận khi trang đóng, tin của 
   - `khoTrang`: tên cơ sở dữ liệu và kho IndexedDB của trang; chỉ tên trong danh sách cố định (`conversations`, `messages`, `zdb`...) được giữ nguyên, dạng `<tên><dấu><4+ chữ số>` thành `<tên><dấu>#`, mọi tên khác thành `?`, kèm số dòng. Chỉ đếm, không đọc dòng nào.
   - `choDanhSachAnMs`: từ lúc trang bắt đầu tải tới lúc có danh sách chat ẩn (5 lần gần nhất); `chatDauSauGhepGiay`, `tinDauSauGhepGiay`; `treTinMoi` và `treTuZalo` (trung vị, lớn nhất của 30 tin gần nhất).
   - `banGhiKho` (1.5.3): dạng bản ghi của bốn kho `conversation`, `message`, `friend`, `group` trong cơ sở dữ liệu `zdb_#`, mỗi dòng `{ kho, dang, n }`. Đọc tối đa 5 bản ghi mỗi kho và 40 bản ghi cả lượt bằng `getAll` có giới hạn trong giao dịch chỉ đọc, chỉ khi bấm chép báo cáo, trong hạn chót chung 3 giây (quá hạn thì cả `khoTrang` lẫn `banGhiKho` rỗng). Chỉ lấy khoá tầng 1 của bản ghi; khoá chỉ được ghi tên khi đã xác minh (keyPath của kho/index thuộc danh sách tên cố định, hoặc có ở ít nhất 2 mẫu mà mỗi mẫu có từ 3 khoá thuộc danh sách), còn lại là `?`; giá trị chỉ ghi kiểu (`{}`, `[]` hoặc để trống). Bản ghi có dưới 2 khoá xác minh, từ 2 khoá `?`, hơn 40 khoá hoặc khoá dạng mã thì là `map`. `banGhiKhoKhac` là số dòng phần nền bỏ vì sai dạng. Không ghi, không tạo, không nâng phiên bản cơ sở dữ liệu của trang.
+  - `truongTin` (1.9.6): tên trường và kiểu (`chu`, `so`, `json`, `ma-hoa`...) của bản ghi trong kho `message`, tối đa 40 tên chỉ gồm chữ cái và `_`, có ở ít nhất hai bản ghi mẫu. Không bao giờ có giá trị.
   - `choAnSauHookMs`, `choAnSauDangNhapMs` (1.5.3): thời gian chờ danh sách ẩn tính từ lúc hook nạp và từ lúc thấy đăng nhập (5 lần gần nhất; mỗi cặp tài liệu và UID chỉ ghi mẫu đầu tiên, cũng áp cho `choDanhSachAnMs`); `taiLaiAnCham`: số lần phần nền tải lại tab Zalo vì quá 60 giây chưa có danh sách ẩn (chỉ tính khi tải lại thành công).
 
 ### Danh sách hội thoại có sẵn (từ bản 1.6.0)
@@ -64,14 +65,14 @@ Sau khi ghép và đã biết danh sách chat ẩn, trang đọc kho `conversati
 - Chat ẩn (kể cả nhóm ẩn dạng `g<số>`) không bao giờ vào danh sách. Chỉ nhập khi đúng một tab Zalo đang mở và tab đó đã báo danh sách chat ẩn của đúng tài khoản; chỉ nối thêm vào cuối danh sách (không bỏ, không đổi chat đã có), tối đa 500 chat.
 - Mỗi lần ghép chỉ đọc một lần. Nếu lần nhập bị bỏ (nhiều tab, chưa biết danh sách ẩn, đang khôi phục lựa chọn) thì không thử lại: ghép lại để nhập lại.
 - Chat chỉ có trong danh sách hiện tên là mã chat cho tới khi có tin (tiện ích không chủ động hỏi Zalo tên chat). Khi danh sách có chat loại này mà có từ hai tab Zalo, tiện ích hoãn cả lượt lưu danh sách chat (không gửi danh sách thiếu) cho tới khi chỉ còn một tab.
-- Thay đổi hành vi: lời gọi chủ động tới Zalo (lấy lịch sử nhóm, hỏi tên nhóm) chỉ xét nhóm đã có tin thật đi qua máy này (`msgSeen`). Trên hồ sơ Chrome mới, nhóm do CRM khôi phục hoặc chỉ có trong danh sách hội thoại chỉ được lấy lịch sử/hỏi tên sau khi có tin mới trong nhóm đó (ít lời gọi hơn trước). Lên 1.6.0 giữ nguyên cho chat đã có tin (`lastAt > 0`).
+- **Lời gọi chủ động tới Zalo cho nhóm chưa có tin mới (từ 1.9.6):** nhóm do CRM khôi phục hoặc chỉ có trong danh sách hội thoại được lấy tin cũ và hỏi tên khi nằm trong danh sách 15 nhóm (xem dưới). Ngoài 15 nhóm đó, tiện ích chỉ hỏi tên nhóm đã có tin thật đi qua máy này (`msgSeen`). Bản 1.6.0–1.9.5 không gọi cho nhóm chưa có tin mới, nên máy mới ghép có thể không lấy được tin cũ nào.
 - Báo cáo kỹ thuật `dongBo.dsHoiThoai`: chỉ số nguyên và boolean/null (`khopKho`, `soDoc`, `soHopLe`, `soAn`, `soMoi`, `soBoHong`, `boQuaNhieuTab`, `boQuaChuaBietAn`, `boQuaDangKhoiPhuc`, `boQuaSaiTheHe`, `boQuaSaiTaiLieu`, `hoanPutNhieuTab`). Chưa xác minh trên Zalo thật: tên DB có đúng dạng `zdb_<UID>` hay không; nếu không khớp thì `khopKho` là false và không có gì được nhập.
 
 ## Lấy lịch sử nhóm (từ bản 1.4.0)
 
 Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTTP mà Zalo Web dùng (`getrecentv2`/`getoldv2` của dịch vụ `group_cloud_message`, như `getCloudMessage` của zca-js). Mỗi lần hỏi đúng một nhóm, tối đa 50 tin, và tối đa 2 lần mỗi nhóm.
 
-- **Trần 100 tin mỗi nhóm, tính theo lần cài.** Ngắt kênh, ghép lại hay đổi CRM không đặt lại bộ đếm (nằm trong IndexedDB); chỉ gỡ cài đặt tiện ích rồi cài lại mới xoá.
+- **Trần 100 tin mỗi nhóm, tính theo lần cài.** Ngắt kênh, ghép lại hay đổi CRM không đặt lại bộ đếm (nằm trong IndexedDB). Chỉ có hai cách về đầu: gỡ tiện ích rồi cài lại, hoặc Admin bấm **Ngắt và xoá toàn bộ** trong CRM rồi ghép lại (từ 1.9.6, CRM báo qua trường `historyEpoch` của `POST /pair`; mỗi lần xoá chỉ đặt lại một lần và chỉ cho đúng tài khoản đó). Giới hạn 60 lời gọi mỗi giờ và 200 mỗi ngày do CRM đếm, không bị đặt lại.
 - **Chat cá nhân không lấy thêm**: Zalo không có API tương tự. Chat cá nhân giữ phần tin cũ đã có từ bản 1.3.0.
 - Tiện ích không còn tự gửi lệnh 510/511. Nút "Thử lấy tin cũ" đã bỏ.
 - Mọi lời gọi cần **giấy phép của CRM** (`POST active-calls`, dùng một lần, hạn 10 giây): CRM quyết định máy chính, khoảng cách (15 giây cùng máy tính từ lúc cấp lượt trước, 120 giây khác máy), 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Tên nhóm cũng đi qua giấy phép này. Trang Zalo kiểm lại hạn phát ngay trước khi gọi.
@@ -99,8 +100,14 @@ Trong CRM, Admin (hoặc nhân viên là người ghép duy nhất của tài kh
 
 - **Tiện ích không cần sửa gì để xoá:** thiết bị bị thu hồi như ngắt thường (401, tiện ích tự xoá token, danh sách chat, hàng đợi).
 - **Ghép lại trong lúc đang xoá:** CRM trả 409 `dang-xoa-lich-su`; popup báo "CRM đang xoá lịch sử chat của tài khoản này. Thử ghép lại sau ít phút." Tiện ích không tự thử lại và không đổi trạng thái đã lưu.
-- **Tin cũ hơn lúc xoá:** khi ghép lại, tin có giờ gửi trước mốc xoá bị bỏ qua (`duplicate`), nên lịch sử đã xoá không quay lại qua lấy lịch sử nhóm.
+- **Tin cũ hơn lúc xoá:** sau **Ngắt và xoá lịch sử chat**, tin có giờ gửi trước mốc xoá bị bỏ qua (`duplicate`) khi ghép lại, nên lịch sử đã xoá không quay lại. Muốn lấy lại tin cũ thì Admin dùng **Ngắt và xoá toàn bộ** (dưới đây).
 - **Bản sao lưu:** bản `pg_dump` giữ 7 ngày. Dữ liệu đã xoá còn trong các bản sao lưu cũ tối đa 7 ngày rồi hết theo vòng giữ; xoá trong CRM không đụng tới bản sao lưu.
+
+### Ngắt và xoá toàn bộ (chỉ Admin)
+
+Xoá như trên, thêm: khách được tạo tự động từ tài khoản này và chỉ có ở tài khoản này (cùng ghi chú, nhắc việc, thẻ, số phụ, cơ hội), lời mời kết bạn, danh sách chat đã chọn và hồ sơ tài khoản. Màn xác nhận hiện số lượng trước khi xoá. Khách nhập tay, khách từ Excel, khách đã gộp với hồ sơ khác nguồn và khách còn liên kết ở Facebook, Zalo OA hay Zalo khác được giữ. CRM giữ mã tài khoản, nhật ký thao tác và sổ đếm lời gọi Zalo.
+
+Ghép lại sau đó được tính như tài khoản mới: tin cũ không bị chặn và tiện ích lấy lại từ đầu (tối đa 15 nhóm, 100 tin mỗi nhóm). Chat cá nhân vẫn không lấy được tin cũ vì Zalo không có API đó.
 
 ## Lấy tên nhóm (từ bản 1.3.0)
 
@@ -143,7 +150,8 @@ Mục `nhanTaiKhoan` cho biết vì sao chưa nhận ra tài khoản Zalo: quy�
 - **Bấm icon tiện ích là mở bảng bên**, không còn popup. Đang ở tab khác thì tiện ích chuyển sang tab Zalo (không có thì mở một tab `https://chat.zalo.me/`). Bảng chỉ có trên tab Zalo; tab rời Zalo hoặc tải trang khác thì bảng của tab đó tắt và chat đang mở bị xoá.
 - **Lần đầu sau khi ghép, bảng bị khoá** cho tới khi xong 3 bước: đồng bộ danh sách chat, lấy tin cũ, lấy tên nhóm. Màn khoá hiện tiến độ; trong lúc khoá vẫn bấm được Kết nối CRM, Chép báo cáo, Ngắt kết nối. Ghép lại cùng tài khoản không khoá lại. Nếu bị dừng an toàn trong lúc khoá, màn khoá hiện lý do kèm "Gỡ dừng an toàn" và "Bỏ qua, dùng luôn" (bỏ qua thì mở khoá, ô Tin cũ có cảnh báo).
 - **Màn ô chức năng** chia 5 nhóm: Khách hàng (Khách đang chat, Thẻ, Ghi chú, Lịch sử), Tin mẫu, Dữ liệu CRM (Xuất hội thoại, File khách), Đồng bộ (Chat, Tin cũ, Tên nhóm, Chat ẩn), Hệ thống (Kết nối CRM, Chép báo cáo, Ngắt kết nối). Ô tìm lọc theo tên, không phân biệt dấu. Bấm tên nhóm để thu gọn.
-- **Tin cũ chỉ lấy cho 15 nhóm** có tin gần nhất lúc bắt đầu; nhóm khác chỉ có tin mà Zalo Web tự tải, như trước 1.4.0. Hỏi tên nhóm vẫn áp cho mọi nhóm chưa tên.
+- **Tin cũ lấy cho tối đa 15 nhóm.** Nhóm có tin thật đứng trước, rồi tới nhóm có tin gần nhất, rồi nhóm chỉ có trong danh sách hội thoại. Từ 1.9.6, danh sách chưa đủ 15 thì được bổ sung khi có thêm nhóm và lấy tin cũ chạy tiếp; nhóm đã chọn không bị thay, đang tạm dừng hay dừng an toàn thì không tự chạy. Nhóm khác chỉ có tin mà Zalo Web tự tải.
+- **Thanh tiến độ (1.9.6):** Đồng bộ chat, Tin cũ và Tên nhóm luôn có thanh trên màn khoá và trong màn của từng ô; sau khi mở khoá, đầu màn chính còn hiện thanh của việc chưa xong. Thanh chạy không số nghĩa là đang làm mà chưa biết tổng.
 - **Nhịp lời gọi Zalo khoảng 15–20 giây** một lần cùng máy (trước đây khoảng 45–60 giây). CRM cấp lượt kế sớm nhất 15 giây sau lượt trước; giới hạn 60 mỗi giờ, 200 mỗi ngày giữ nguyên. Thời gian khoá xấu nhất ước khoảng 10–11 phút (120 giây chờ sau ghép, cộng 15 nhóm × 2 lời gọi).
 - Mở CRM và đăng nhập để xem thông tin khách. Bảng chỉ nhận chat mở bằng cú bấm; chat ẩn không bao giờ hiện khách (mọi ô khách hiện "Không hiện cho chat này").
 

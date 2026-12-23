@@ -138,7 +138,7 @@ const createCrm = () => {
         const t = crm.reuseToken || `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
         const ch = channelOf(body.zaloUserId)
         crm.tokens.set(t, { uid: body.zaloUserId }); ch.devices.set(t, { revoked: false, handoff: null, createdAt: Date.now() })
-        return send(res, 200, { deviceToken: t, channelId: `channel-${body.zaloUserId}` })
+        return send(res, 200, { deviceToken: t, channelId: `channel-${body.zaloUserId}`, ...(crm.historyEpoch === undefined ? {} : { historyEpoch: crm.historyEpoch }) })
       }
       const info = crm.tokens.get(token)
       const dev = info && channelOf(info.uid).devices.get(token)
