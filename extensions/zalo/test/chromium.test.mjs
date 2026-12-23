@@ -5267,6 +5267,7 @@ test('Chromium 1.9.10: Zalo báo 10002 hay -69 cho một nhóm thì chỉ chốt
     const report = await w.report()
     assert.equal(report.lichSu.lyDo.startsWith('loi-zalo'), false)
     assert.deepEqual([report.lichSu.soNhomCan, report.lichSu.soNhomXong], [3, 3])
+    assert.deepEqual(Object.fromEntries((await w.idb('historyGroups')).map(g => [g.groupId, g.doneReason])), { 1001: 'zalo-10002', 1002: 'zalo--69', 1004: 'het-tin' })
     assert.equal(report.soDem['tin-cu-het_10002'], 1); assert.equal(report.soDem['tin-cu-het_-69'], 1)
   } finally { await w.close() }
 })

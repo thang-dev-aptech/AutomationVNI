@@ -637,6 +637,11 @@ test('planHistoryPage: dung lượng queue và lý do kết thúc nhóm', () => 
   assert.equal(run({ queueSize: 1997 }).abort, false)
   assert.equal(run({}).group.isOld, 1)
   assert.equal(run({ calls: 2 }).group.doneReason, 'het-luot')
+  // Trang hai bị Zalo trả mã riêng của nhóm: chốt kèm mã, giữ số tin của trang đầu.
+  for (const endCode of [10002, -69]) {
+    const end = core.planHistoryPage({ messages: [], groupId: '123', crmThreadId: '123', hidden: new Set(), page: { next: null, hasMore: 0, isOld: 0, count: 0, endCode }, existing: emptyExisting({ historyCount: 50, calls: 2 }) })
+    assert.deepEqual([end.group.done, end.group.doneReason, end.countAfter, end.puts], [true, `zalo-${endCode}`, 50, []])
+  }
   assert.equal(run({}, { ...page, hasMore: 0 }).group.doneReason, 'het-tin')
   assert.equal(run({}, { next: '5', hasMore: 1, isOld: 0, count: 0 }, true, []).group.doneReason, 'het-tin')
   assert.equal(run({}, { ...page, next: null }).group.doneReason, 'khong-con-tro')

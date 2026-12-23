@@ -2053,7 +2053,7 @@ const finalizeRun = async (run, answer, before = 0) => {
         const hidden = await loadHidden(run.uid)
         const chosen = sendableGroupChats(state).some(chat => String(chat.threadId) === run.crmThreadId)
         const writeOk = state.pairedUid === run.uid && chosen && !C.isHiddenGroup(hidden, run.groupId) && !await hasHistoryDone(run.uid, run.nonce)
-        const page = { next: typeof answer.next === 'string' ? answer.next : null, hasMore: answer.hasMore === 1 ? 1 : 0, isOld: answer.isOld === 1 ? 1 : 0, count: Number.isSafeInteger(answer.count) ? answer.count : 0 }
+        const page = { next: typeof answer.next === 'string' ? answer.next : null, hasMore: answer.hasMore === 1 ? 1 : 0, isOld: answer.isOld === 1 ? 1 : 0, count: Number.isSafeInteger(answer.count) ? answer.count : 0, endCode: Number.isSafeInteger(answer.errorCode) ? answer.errorCode : 0 }
         const messages = (Array.isArray(answer.messages) ? answer.messages : []).slice(0, C.HISTORY_PAGE)
         const out = await recordHistoryPage(run, page, messages, hidden, writeOk)
         const h = { ...(state.history || IDLE_HISTORY) }
@@ -2063,7 +2063,7 @@ const finalizeRun = async (run, answer, before = 0) => {
           if (!writeOk || out.abort) h.tinBoQua = (h.tinBoQua || 0) + (messages.length)
         }
         patch.history = h
-        if (Number.isSafeInteger(answer.errorCode)) patch.stats = bump(state.stats, { [`tin-cu-het_${answer.errorCode}`]: 1 }) // Zalo trả "hết tin" bằng mã
+        if (page.endCode) patch.stats = bump(state.stats, { [`tin-cu-het_${page.endCode}`]: 1 }) // Zalo trả "hết tin" bằng mã
       } else if (verdict.pause) patch.history = { ...state.history, status: 'paused', reason: verdict.pause }
       else if (verdict.outcome === 'not-sent') Object.assign(patch, softDelay(state, verdict.delayMs))
     } else {

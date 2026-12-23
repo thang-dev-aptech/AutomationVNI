@@ -1024,15 +1024,16 @@
     url.searchParams.set('nretry', '0')
     return url.href
   }
-  /**
-   * Đọc phản hồi cloud, ba lớp (L1 văn bản HTTP, L2 sau AES, L3 nội dung). Mỗi lớp kiểm mã lỗi trước khi đọc lớp kế.
-   * Trả { reason: 'da-gui', messages, next, hasMore, isOld, isFiltered, count } hoặc { reason: 'loi-zalo', errorCode } | 'loi-giai-ma' | 'sai-du-lieu'.
-   */
-  // Câu trả lời về riêng mục được hỏi, không phải lỗi của tài khoản: 10002 (mục này không có lịch sử nhóm để đọc, ví dụ "My Documents"
-  // mà Zalo Web ghi như nhóm) và -69 (ERR_STOP_RETRY của Zalo Web: hết tin, đừng hỏi lại). Coi là trang rỗng cuối cùng để chỉ chốt mục đó.
+  // Câu trả lời về riêng mục được hỏi, không phải lỗi của tài khoản. -69: ERR_STOP_RETRY của Zalo Web, hết tin, đừng hỏi lại.
+  // 10002: mục không có lịch sử nhóm để đọc; nghĩa này suy ra từ các thư viện mã nguồn mở, Zalo không công bố.
+  // Coi là trang rỗng cuối cùng để chỉ chốt mục đó; `doneReason` ghi mã để sau này còn tìm lại được.
   const CLOUD_END = new Set([10002, -69])
   const cloudFail = n => n === null ? { reason: 'sai-du-lieu' } : CLOUD_END.has(n)
     ? { reason: 'da-gui', messages: [], next: null, hasMore: 0, isOld: 0, isFiltered: 0, count: 0, endCode: n } : { reason: 'loi-zalo', errorCode: n }
+  /**
+   * Đọc phản hồi cloud, ba lớp (L1 văn bản HTTP, L2 sau AES, L3 nội dung). Mỗi lớp kiểm mã lỗi trước khi đọc lớp kế.
+   * Trả { reason: 'da-gui', messages, next, hasMore, isOld, isFiltered, count, endCode? } hoặc { reason: 'loi-zalo', errorCode } | 'loi-giai-ma' | 'sai-du-lieu'.
+   */
   const readCloudPage = async (keyText, responseText, groupId, uid, now = Date.now()) => {
     let outer
     try { outer = nativeParse(String(responseText)) } catch { return { reason: 'loi-giai-ma' } }
@@ -1291,6 +1292,7 @@
       return { puts: [], countAfter: existing.historyCount || 0, overCap: 0, abort: true, group, historyIdsAdd: [] }
     }
     if (count >= cap) finish('du-100')
+    else if (page.endCode) finish(`zalo-${page.endCode}`)
     else if ((existing.calls || 0) >= maxCalls) finish('het-luot')
     else if (page.hasMore !== 1) finish('het-tin')
     else if (page.count === 0) finish('het-tin')
