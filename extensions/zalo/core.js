@@ -1628,10 +1628,11 @@ function normalizeQuickReplySearch(text) {
     return !name || name === id || name === `g${id}` || `g${name}` === id || /^g?\d{15,}$/.test(name) ? '' : name
   }
   const chatRowOk = ({ width, siblingKeys }) => width >= 200 && new Set(siblingKeys.filter(key => key != null)).size >= 3
-  const panelView = ({ paired, uid, pairedUid, hiddenKnown, hidden, serverChats, chat, hasToken }) => {
+  const panelView = ({ paired, uid, pairedUid, hiddenKnown, hiddenOver, hidden, serverChats, chat, hasToken }) => {
     if (!paired) return { show: 'not-paired' }
     // Tab vừa mở: chưa biết tài khoản hoặc danh sách ẩn thì chưa hiện gì, nhưng chỉ là đang chờ, không phải chat bị chặn.
-    if (!uid || (uid === pairedUid && !hiddenKnown)) return { show: 'blocked', waiting: true }
+    // Danh sách ẩn vượt giới hạn (hiddenOver) thì chờ thêm cũng không có: đó là bị chặn.
+    if (!uid || (uid === pairedUid && !hiddenKnown)) return uid && hiddenOver ? { show: 'blocked' } : { show: 'blocked', waiting: true }
     if (uid !== pairedUid) return { show: 'blocked' }
     if (!chat) return { show: 'no-chat' }
     if (chat.blocked) return { show: 'blocked' }

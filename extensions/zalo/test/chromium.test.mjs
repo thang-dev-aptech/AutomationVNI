@@ -2378,6 +2378,19 @@ test('Chromium: danh sách ẩn vượt giới hạn khoá bảng đang mở', {
     assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, count)
     assert.ok(!(await w.run(page, 'document.body.textContent')).includes('Khách A'))
     assert.notEqual((JSON.parse(await w.allSession()).hiddenTabs || {})[id], uid)
+    // Bảng hỏi lại sau khi cổng đã đóng vẫn phải ghi là bị chặn, không phải "đang chờ" (chờ thêm cũng không có danh sách).
+    const text = () => w.run(page, 'document.body.textContent')
+    await w.run(w.sw, `bumpPanel(${id}); 1`)
+    await sleep(1500)
+    assert.ok((await text()).includes('Không hiện cho chat này'), await text())
+    // Bấm chat khác lúc này: chưa hiện gì; có danh sách đủ thì bảng tự mở chat vừa bấm.
+    w.crm.panelChats.set('panel-b', { kind: 'customer', customer: { id: '22222222-2222-4222-8222-222222222222', displayName: 'Khách B' } })
+    await open({ threadId: 'panel-b', isGroup: false })
+    await sleep(1500)
+    assert.ok((await text()).includes('Không hiện cho chat này') && !(await text()).includes('Khách B'), await text())
+    assert.equal(w.crm.log.filter(x => x.path.startsWith('panel/')).length, count)
+    await w.run(w.zaloTab, `document.dispatchEvent(new CustomEvent('crm-zalo-event', {detail: JSON.stringify({kind:'hidden', ownerUid:${JSON.stringify(uid)}, ids:['panel-a']})})); 1`)
+    await w.waitFor(async () => (await text()).includes('Khách B'), 'có danh sách đủ mà bảng chưa mở chat vừa bấm')
   } finally { await w.close() }
 })
 

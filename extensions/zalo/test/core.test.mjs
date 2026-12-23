@@ -1292,6 +1292,9 @@ test('panelView: từng nhánh theo đúng thứ tự', () => {
 test('panelView: tab vừa mở là đang chờ, chat thật sự bị chặn thì không', () => {
   const v = { paired: true, uid: 'a', pairedUid: 'a', hiddenKnown: true, hidden: new Set(), serverChats: new Set(['direct:9']), chat: { threadId: '9', isGroup: false }, hasToken: true }
   for (const patch of [{ uid: '' }, { hiddenKnown: false }, { hiddenKnown: false, chat: null }]) assert.deepEqual(core.panelView({ ...v, ...patch }), { show: 'blocked', waiting: true })
+  // Danh sách ẩn vượt giới hạn: bị chặn, không phải đang chờ; chưa rõ tài khoản thì vẫn là đang chờ.
+  assert.deepEqual(core.panelView({ ...v, hiddenKnown: false, hiddenOver: true }), { show: 'blocked' })
+  assert.deepEqual(core.panelView({ ...v, uid: '', hiddenKnown: false, hiddenOver: true }), { show: 'blocked', waiting: true })
   for (const patch of [{ uid: 'b' }, { uid: 'b', hiddenKnown: false }, { chat: { blocked: true } }, { hidden: new Set(['9']) }, { serverChats: new Set() }]) assert.deepEqual(core.panelView({ ...v, ...patch }), { show: 'blocked' })
 })
 test('screenName: gọn khoảng trắng, bỏ mã chat và dãy số dài', () => {

@@ -178,14 +178,17 @@ const panelView = async id => {
   const uid = panelUids.get(id) || tabs.get(id) || ''
   const chat = (session.openChats || {})[id]
   const ready = await panelHiddenReady(id, uid, state)
+  // Đọc sau `ready`: dấu vượt giới hạn và việc đóng cổng nằm trong cùng một lần ghi.
+  const hiddenOver = !!((await chrome.storage.session.get('hiddenIncomplete')).hiddenIncomplete || {})[uid]
   const hidden = await loadHidden(uid)
   if ((tabSeq.get(id) || 0) !== seq0 || (appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
   const latest = hiddenLatest.get(uid)
   const expiresAt = typeof session.panelAuth?.expiresAt === 'string' ? Date.parse(session.panelAuth.expiresAt) : session.panelAuth?.expiresAt
-  const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: !!session.panelAuth?.token && expiresAt > Date.now() && session.panelAuth.origin === state.crmOrigin })
+  const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hiddenOver, hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: !!session.panelAuth?.token && expiresAt > Date.now() && session.panelAuth.origin === state.crmOrigin })
   // Đang chờ danh sách ẩn (tab vừa mở, phần nền vừa thức dậy): không hiện gì, kể cả tên, nhưng cũng không đánh dấu chat là bị chặn.
   if (view.waiting) { waitingViews.add(id); return { tabId: id, seq: seq0, ...view } }
-  if (pendingOpen.has(id)) { retryPendingOpen(); return { tabId: id, seq: seq0, show: 'blocked', waiting: true } }
+  if (hiddenOver) waitingViews.add(id) // bị chặn tới khi có danh sách đủ: lúc đó báo cho bảng hỏi lại
+  else if (pendingOpen.has(id)) { retryPendingOpen(); return { tabId: id, seq: seq0, show: 'blocked', waiting: true } }
   if (chat && !chat.blocked && view.show === 'blocked') {
     await setOpenChat(id, { ownerUid: chat.ownerUid, blocked: true })
     if ((appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
