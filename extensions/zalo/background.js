@@ -2006,6 +2006,8 @@ const finalizeRun = async (run, answer, before = 0) => {
       else if (verdict.outcome === 'not-sent') Object.assign(patch, softDelay(state, verdict.delayMs))
     } else {
       const base = { ...IDLE_NAMES, ...state.groupNames }
+      const members = verdict.outcome === 'done' ? C.cleanMemberRows(answer.thanhVien) : []
+      if (members.length) noteSync(d => ({ ...d, thanhVien: C.cleanMemberRows([...(d.thanhVien || []), ...members]) }))
       if (verdict.outcome === 'done') patch.groupNames = { ...base, status: 'idle', reason: '', asks: base.asks + 1, names: base.names + (Number.isSafeInteger(answer.count) ? Math.min(answer.count, C.NAME_BATCH) : 0) }
       else if (verdict.outcome === 'not-sent') patch.groupNames = { ...base, status: 'waiting', reason: C.nameReason(answer?.reason) }
       else patch.groupNames = { ...base, status: 'paused', reason: verdict.outcome === 'zalo-error' ? C.nameReason(`loi-zalo-${verdict.errorCode}`) : 'khong-ro-ket-qua' }
@@ -2204,7 +2206,7 @@ const syncReport = async state => {
   const records = C.cleanRecordRows(shapes?.banGhiKho)
   const panel = C.cleanPanelProbe(shapes?.bangBen)
   return {
-    bangBen: panel.value, bangBenKhac: panel.dropped,
+    bangBen: panel.value, bangBenKhac: panel.dropped, thanhVien: C.cleanMemberRows(d.thanhVien),
     ghepCachDayGiay: seconds(d.ghepLuc, Date.now()), chatDauSauGhepGiay: seconds(d.ghepLuc, d.chatDau), tinDauSauGhepGiay: seconds(d.ghepLuc, d.tinDau),
     choDanhSachAnMs: (d.an || []).filter(Number.isSafeInteger), treTinMoi: C.latencySummary(d.treGui), treTuZalo: C.latencySummary(d.treZalo),
     hinhGoi: cleaned.rows, hinhGoiKhac: (Number.isSafeInteger(shapes?.khac) && shapes.khac >= 0 ? shapes.khac : 0) + cleaned.dropped, khoTrang: C.cleanStores(shapes?.khoTrang),

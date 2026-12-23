@@ -49,6 +49,7 @@
       out.next = typeof data.next === 'string' && /^\d{1,30}$/.test(data.next) ? data.next : null
       for (const flag of ['hasMore', 'isOld', 'isFiltered']) out[flag] = data[flag] === 1 ? 1 : 0
     }
+    if (ok && phase === 'sau-phat' && Array.isArray(data.thanhVien)) out.thanhVien = data.thanhVien.slice(0, 20) // chỉ số và đúng/sai; phần nền dựng lại bằng core.cleanMemberRows
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu

@@ -297,7 +297,7 @@ const createZalo = () => {
   const zalo = {
     uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
     groups: {}, // id -> mảng tin, mới tới cũ
-    requests: [], names: {}, // names: id -> tên thật của getmg-v2
+    requests: [], groupInfo: {}, names: {}, // names: id -> tên thật của getmg-v2
     cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
@@ -360,7 +360,7 @@ const createZalo = () => {
         zalo.requests.push({ kind: 'names', path: url.pathname, at: Date.now(), ids, search: url.search })
         if (zalo.namesMode === 'redirect') { res.writeHead(307, { location: '/api/other/path' }); return res.end() }
         if (zalo.namesMode === 'error') return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: -69, data: null }) })
-        json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { gridInfoMap: Object.fromEntries(ids.map(id => [id, { name: zalo.names[id] || `Tên ${id}`, totalMember: 3 }])) } }) })
+        json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { gridInfoMap: Object.fromEntries(ids.map(id => [id, { name: zalo.names[id] || `Tên ${id}`, totalMember: 3, ...zalo.groupInfo[id] }])) } }) })
       })
       return
     }

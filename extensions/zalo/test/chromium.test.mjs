@@ -468,6 +468,7 @@ test('Chromium 1.4.0: lịch sử theo nhóm, hai trang, trần 100, khoảng c�
     zalo.groups['1002'] = makeGroupHistory('1002', 30)
     zalo.groups['1003'] = makeGroupHistory('1003', 40)
     zalo.names['1002'] = 'Nhóm B thật'
+    zalo.groupInfo['1002'] = { totalMember: 57, creatorId: '88800011', adminIds: [], hasMoreMember: 0, setting: { lockViewMember: 1 }, memVerList: ['88800011_0', '88800022_1'], currentMems: [{ id: '88800022', dName: 'Người Im Lặng' }] }
     zalo.l3String = true // L3 dạng chuỗi JSON cho cả hai trang
     await w.launch()
     await w.pair()
@@ -509,6 +510,9 @@ test('Chromium 1.4.0: lịch sử theo nhóm, hai trang, trần 100, khoảng c�
     // AC8: khoá phiên và imei không ở đâu ngoài trang.
     const where = { storage: await w.allStorage(), session: await w.allSession(), report: JSON.stringify(report), crm: JSON.stringify(crm.log), idb: JSON.stringify([await w.idb('queue'), await w.idb('seen'), await w.idb('historyGroups'), await w.idb('historyCount'), await w.idb('historyIds'), await w.idb('historyDone')]) }
     for (const [name, text] of Object.entries(where)) for (const secret of secretMarkers()) assert.equal(text.includes(secret), false, `${secret.slice(0, 12)}… lọt vào ${name}`)
+    // 1.9.8: báo cáo có số đo thành viên của nhóm vừa hỏi tên (vẫn đúng bốn lời gọi ở trên); mã và tên thành viên không rời trang.
+    assert.deepEqual(report.dongBo.thanhVien, [{ tong: 57, trongMemVer: 2, trongCurrent: 1, conThem: false, khoaXem: true, laQuanTri: false }])
+    for (const [name, text] of Object.entries(where)) assert.doesNotMatch(text, /888000|Người Im Lặng/, `thành viên lọt vào ${name}`)
     const ledger = await w.idb('historyGroups')
     assert.deepEqual(Object.fromEntries(ledger.map(g => [g.groupId, [g.calls, g.done, g.doneReason]])), { 1001: [2, true, 'du-100'], 1002: [1, true, 'het-tin'] })
     // AC3: 401, ghép lại cùng UID, Zalo giả đưa thêm 50 tin mới của A: 0 lần gọi cho A, CRM không nhận thêm.
@@ -1675,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.7')
+    assert.equal(report.phienBan, '1.9.8')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2596,7 +2600,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.7')
+    assert.equal(manifest.version, '1.9.8')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))

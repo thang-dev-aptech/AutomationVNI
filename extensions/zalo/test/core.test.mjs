@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.9.7')
+  assert.equal(manifest.version, '1.9.8')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -312,6 +312,32 @@ test('đọc phản hồi getmg-v2: giải mã, mã lỗi, dữ liệu sai', asy
   assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: 0, data: { a: 1 } }), { bad: true })
   await assert.rejects(core.readGroupNames(nameKeyText, { error_code: 0, data: 'AAAA' }))
   assert.deepEqual(core.namesFor({ data: { data: { gridInfoMap: { g1: { name: 'Hai lớp' } } } } }, ['g1']).data.gridInfoMap, { g1: { name: 'Hai lớp' } })
+})
+
+test('đo thành viên nhóm (1.9.8): chỉ số và đúng/sai, thiếu trường là null, không lộ mã hay tên', () => {
+  const info = {
+    name: 'Nhóm bí mật', totalMember: 120, creatorId: '7001', adminIds: ['7002'], hasMoreMember: 1, setting: { lockViewMember: 1 },
+    memVerList: ['7001_0', '7002_3', '7003_1'], currentMems: [{ id: '7001', dName: 'Tên Riêng' }],
+  }
+  const row = { tong: 120, trongMemVer: 3, trongCurrent: 1, conThem: true, khoaXem: true, laQuanTri: false }
+  assert.deepEqual(core.memberShape(info, '7003'), row)
+  assert.equal(core.memberShape(info, '7001').laQuanTri, true, 'trưởng nhóm')
+  assert.equal(core.memberShape(info, '7002').laQuanTri, true, 'phó nhóm')
+  assert.equal(core.memberShape({ ...info, adminIds: undefined }, '7003').laQuanTri, null, 'thiếu danh sách phó nhóm thì chưa biết')
+  assert.equal(core.memberShape(info, '').laQuanTri, null, 'chưa biết tài khoản mình thì chưa biết')
+  assert.equal(core.memberShape({ ...info, setting: { lockViewMember: 0 } }, '7003').khoaXem, false)
+  assert.equal(core.memberShape({ ...info, setting: undefined }, '7003').khoaXem, null, 'thiếu setting thì không được coi là mở')
+  assert.equal(core.memberShape({ ...info, setting: { lockViewMember: 'x' } }, '7003').khoaXem, null)
+  const empty = { tong: null, trongMemVer: null, trongCurrent: null, conThem: null, khoaXem: null, laQuanTri: null }
+  for (const bad of [null, undefined, {}, 'x']) assert.deepEqual(core.memberShape(bad, '7003'), empty)
+  assert.equal(core.memberShape({ ...info, memVerList: [] }, '7003').trongMemVer, 0, 'rỗng khác với không có')
+  const rows = core.memberShapes({ data: { gridInfoMap: { 9001: info } } }, '7003')
+  assert.deepEqual(rows, [row])
+  assert.doesNotMatch(JSON.stringify(rows), /900|700|bí mật|Riêng/)
+  // Phần nền không tin trang: chữ, số âm, trường lạ đều không qua.
+  assert.deepEqual(core.cleanMemberRows([row, { ...row, tong: '7001', khoaXem: 'Tên Riêng', la: 'x' }, 'x', null]), [row, { ...row, tong: null, khoaXem: null }])
+  assert.equal(core.cleanMemberRows(Array.from({ length: 25 }, () => row)).length, 20)
+  assert.deepEqual(core.cleanMemberRows(undefined), [])
 })
 
 test('địa chỉ dịch vụ nhóm và phiên bản gọi: chỉ zalo.me qua https, không đoán', () => {
