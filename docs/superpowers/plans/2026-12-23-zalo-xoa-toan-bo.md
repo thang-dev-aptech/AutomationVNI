@@ -60,6 +60,7 @@
 - AC3d. X có liên kết ở A và chỉ có cơ hội gắn hội thoại của B: `lich-su` ở B rồi `toan-bo` ở A thì X và cơ hội còn nguyên.
 - AC3f. Như AC3d nhưng job của B tạo trước bản này (không dấu vết), được nâng cấp thành `toan-bo` rồi chạy xong: `toan-bo` ở A vẫn giữ X và cơ hội.
 - AC3g. X (tự tạo, có ở A và B) gộp vào Y → `lich-su` ở B → tách → `toan-bo` ở A: X và ghi chú còn nguyên.
+- Hạn chế chấp nhận: X chỉ có ở A, gộp vào Y chỉ có ở B, `lich-su` ở B, rồi tách: X mang dấu B nên `toan-bo` ở A giữ X lại. Sai về phía giữ; Admin xoá tay được. Màn xác nhận vẫn hiện đúng số khách được giữ.
 - AC3e. Cơ hội tạo sau lúc xác nhận, trước khi worker chạy: khách và mọi cơ hội của khách đó được giữ.
 - AC4. Người ghép gọi `toan-bo`, xem trước, hoặc thử lại job `toan-bo` đã lỗi (kể cả job vừa được nâng cấp) nhận 403 và không có gì đổi. Admin bị khoá cũng vậy.
 - AC5. Sau `toan-bo`, số dòng sổ lời gọi và trạng thái dừng không đổi; ghép lại dùng lại đúng kênh và giới hạn vẫn tính các lời gọi cũ.
