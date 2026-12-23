@@ -22,8 +22,8 @@
 - I7. Mỗi nhóm tối đa 100 tin và 2 lời gọi cho mỗi lần "tài khoản mới"; tối đa 15 nhóm.
 
 ## Máy chủ
-- Cột `ZaloPersonalPurgeJobs.Scope varchar(16) NOT NULL DEFAULT 'lich-su'`, giá trị `lich-su` | `toan-bo`; cột `CustomersDeleted int NOT NULL DEFAULT 0`; cột `TracksCustomers bool NOT NULL DEFAULT false` (job tạo từ bản này là `true`). Bảng `ZaloPersonalPurgedCustomers (SocialChannelId, CrmCustomerId)`, khoá chính là cả hai cột: dấu vết "khách này từng có liên kết ở kênh kia", không có dữ liệu cá nhân. Migration `AddZaloPurgeScope`, chỉ thêm.
-- Worker `lich-su` ghi dấu vết cho mọi khách của kênh ngay trước khi xoá liên kết, trong cùng giao dịch. Nhờ vậy `toan-bo` chạy sau một lần `lich-su` đã xong vẫn tìm ra khách, và `toan-bo` của kênh khác biết khách từng ở kênh này.
+- Cột `ZaloPersonalPurgeJobs.Scope varchar(16) NOT NULL DEFAULT 'lich-su'`, giá trị `lich-su` | `toan-bo`; cột `CustomersDeleted int NOT NULL DEFAULT 0`; cột `TracksCustomers bool NOT NULL DEFAULT false` (job tạo từ bản này là `true`). Bảng `ZaloPersonalPurgeTraces (SocialChannelId, Kind, RefId, ToDelete)`, khoá chính là ba cột đầu, `Kind` là `khach` | `co-hoi`: dấu vết "khách này từng thuộc kênh kia" và tập khách, cơ hội đã được xác nhận xoá. Chỉ có mã, không có dữ liệu cá nhân. Migration `AddZaloPurgeScope`, chỉ thêm.
+- Pha 1 của cả hai phạm vi ghi dấu vết `khach` cho mọi khách có liên kết ở kênh và mọi khách của cơ hội sắp bị gỡ nguồn, trước câu `UPDATE` gỡ nguồn, trong cùng giao dịch. Worker ghi thêm lần nữa cho các liên kết còn lại ngay trước khi xoá chúng. Nhờ vậy `toan-bo` chạy sau một lần `lich-su` đã xong vẫn tìm ra khách, và `toan-bo` của kênh khác biết khách từng ở kênh này.
 - `POST /zalo-personal/accounts/{id}/purge` nhận thêm `scope` (thiếu = `lich-su`; giá trị lạ = 400). `toan-bo` mà không phải Admin = 403.
 - `GET /zalo-personal/accounts/{id}/purge-preview` (chỉ Admin): `{ conversations, messages, customers, opportunities, keptCustomers }`.
 - Nâng cấp: đang có job `lich-su` chưa xong mà Admin yêu cầu `toan-bo` thì đổi chính job đó thành `toan-bo` (job lỗi thì đưa về chờ). Worker khoá kênh rồi khoá job (`FOR UPDATE`) đầu mỗi lô, cùng thứ tự với pha 1, nên không có lần nào đánh dấu xong theo phạm vi cũ.
@@ -33,7 +33,8 @@
   - không hồ sơ nào có liên kết (kể cả đã xoá mềm) hoặc dấu vết ở kênh khác;
   - không có cơ hội gắn kênh khác hoặc gắn bình luận; không có dòng mời kết bạn ở kênh khác;
   - nếu có kênh khác từng xoá `lich-su` mà không ghi dấu vết: không có cơ hội nào đã mất nguồn (`SocialChannelId` và `PageConversationId` đều null).
-- Pha 1 của `toan-bo` nhận kèm `expectedCustomers` và `expectedOpportunities` từ màn xác nhận, tính lại sau khi đã khoá kênh và trước khi gỡ cơ hội; khác thì 409 `so-lieu-da-doi`, không đổi gì. Thiếu hai số thì 400. Bản xem trước và pha 1 dùng chung một câu truy vấn. Tập khách được chốt ở pha 1 vào dấu vết của kênh cùng cờ `ToDelete`, và worker chỉ xoá khách có cờ mà lúc khoá vẫn còn thoả điều kiện.
+- Pha 1 của `toan-bo` nhận kèm `expectedCustomers` và `expectedOpportunities` từ màn xác nhận, tính lại sau khi đã khoá kênh và trước khi gỡ cơ hội; khác thì 409 `so-lieu-da-doi`, không đổi gì. Thiếu hai số thì 400. Bản xem trước và pha 1 dùng chung một câu truy vấn. Pha 1 chốt mã khách và mã cơ hội sẽ xoá vào dấu vết với cờ `ToDelete`. Worker chỉ xoá khách có cờ mà lúc khoá vẫn thoả điều kiện và mọi cơ hội hiện có của nhóm hồ sơ đều nằm trong tập đã chốt; có cơ hội mới thì giữ nguyên cả nhóm (khách và cơ hội), chỉ gỡ liên kết với kênh.
+- Thử lại job lỗi: khoá kênh rồi khoá job, kiểm quyền theo phạm vi thật của job lúc đó. Job `toan-bo` chỉ Admin còn hiệu lực thử lại được, người ghép nhận 403.
 - Worker với `toan-bo`, sau khi hết hội thoại và tin mồ côi: mỗi lô tối đa 200 nhóm hồ sơ, khoá mọi hồ sơ của lô bằng một câu `ORDER BY "Id" FOR UPDATE` (cùng thứ tự với gộp/tách), kiểm lại điều kiện sau khi khoá, rồi xoá: người theo dõi cơ hội, cơ hội, ghi chú, nhắc việc, thẻ, số phụ, nhật ký khách, bản ghi gộp, liên kết, dòng mời, khách. Hết khách thì bước cuối trong một giao dịch: xoá liên kết còn lại, lời mời kết bạn (`FriendInviteMarks`, `Items`, `Batches`) của kênh, chat đã chọn, hồ sơ, dòng tài khoản nhân viên, thẻ bảng; đổi tên thiết bị và kênh thành "Đã xoá", kênh `IsDeleted = true`, `IsActive = false`; ghi nhật ký.
 - `ClaimIdentityAsync` chỉ chèn khi khách còn tồn tại và giữ khoá chia sẻ trên dòng khách, để không gắn được mã kênh khác vào khách đang bị xoá.
 - Mốc chặn: lấy job xong gần nhất của kênh; job đó là `toan-bo` thì không chặn tin cũ.
@@ -53,10 +54,12 @@
 ## Tiêu chí nghiệm thu
 - AC1. `toan-bo` trên kênh A: 0 hội thoại, tin, liên kết, lời mời, chat đã chọn, hồ sơ của A; khách tự tạo chỉ có ở A bị xoá cùng ghi chú, nhắc việc, thẻ, số phụ, cơ hội. Khách có liên kết ở B, khách nhập tay và khách từ Excel còn nguyên. Số dòng của kênh B không đổi.
 - AC2. Khách tự tạo đã gộp với khách nhập tay (hai chiều, và gộp hai tầng) được giữ.
-- AC3. Số lượng ở bản xem trước bằng đúng số bị xoá. Số khách hoặc cơ hội đổi giữa lúc xem và lúc xác nhận thì 409, không có gì bị xoá.
+- AC3. Không có gì đổi sau lúc xác nhận thì số lượng ở bản xem trước bằng đúng số bị xoá; có thay đổi thì chỉ xoá ít hơn, không bao giờ nhiều hơn. Số khách hoặc cơ hội đổi giữa lúc xem và lúc xác nhận thì 409, không có gì bị xoá.
 - AC3b. Khách X có ở A và B: `lich-su` ở B rồi `toan-bo` ở A thì X và cơ hội của X còn nguyên. Với lần xoá cũ không có dấu vết: khách có cơ hội đã mất nguồn được giữ.
 - AC3c. `lich-su` ở A (có và không có dấu vết) rồi `toan-bo` ở A: khách chỉ có ở A bị xoá. Có thêm kênh khác từng xoá không dấu vết thì khách mồ côi được giữ.
-- AC4. Người ghép gọi `toan-bo` hoặc xem trước nhận 403 và không có gì đổi. Admin bị khoá cũng vậy.
+- AC3d. X có liên kết ở A và chỉ có cơ hội gắn hội thoại của B: `lich-su` ở B rồi `toan-bo` ở A thì X và cơ hội còn nguyên.
+- AC3e. Cơ hội tạo sau lúc xác nhận, trước khi worker chạy: khách và mọi cơ hội của khách đó được giữ.
+- AC4. Người ghép gọi `toan-bo`, xem trước, hoặc thử lại job `toan-bo` đã lỗi (kể cả job vừa được nâng cấp) nhận 403 và không có gì đổi. Admin bị khoá cũng vậy.
 - AC5. Sau `toan-bo`, số dòng sổ lời gọi và trạng thái dừng không đổi; ghép lại dùng lại đúng kênh và giới hạn vẫn tính các lời gọi cũ.
 - AC6. Ghép lại sau `toan-bo`: tin gửi trước lúc xoá được nhận (`accepted`). Ghép lại sau `lich-su`: vẫn `duplicate`. `lich-su` → `toan-bo`: nhận. `toan-bo` → `lich-su`: chặn.
 - AC7. Lỗi giữa chừng ở bước khách: lô lùi hết, thử lại xong thì kết quả như AC1.
