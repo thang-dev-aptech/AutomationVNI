@@ -1146,7 +1146,7 @@ test('Chromium: đồng bộ ban đầu — tin Zalo Web tải trước khi ghé
     assert.ok(firstAt < 15000, `quá chậm: ${firstAt} ms sau khi ghép`)
     // Chat ẩn không lọt: không tin, không mã trong danh sách chat, không nội dung ở bất kỳ request nào.
     assert.ok(!crm.accepted.some(m => m.threadId === '1003'))
-    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.ok(!crm.log.some(r => mentions(r.body, '1003')), 'mã chat ẩn rời trình duyệt')
     assert.deepEqual(new Set(crm.channel('my-work-uid').chats.map(c => c.threadId)), new Set(['1001', '1002', 'peer-7']))
     assert.equal(crm.channel('my-work-uid').chats.find(c => c.threadId === '1002').name, 'Nhóm B')
     assert.equal(crm.channel('my-work-uid').chats.find(c => c.threadId === 'peer-7').name, 'Khách Bảy')
@@ -1269,13 +1269,19 @@ test('Chromium: đồng bộ ban đầu — lần phát lại đầu sau khi gh�
     const posted = crm.messages.flatMap(b => b.messages.map(m => m.messageId))
     for (const id of want) assert.equal(posted.filter(x => x === id).length, 1, `tin ${id} gửi ${posted.filter(x => x === id).length} lần`)
     assert.ok(!crm.accepted.some(m => m.threadId === '1003'))
-    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.ok(!crm.log.some(r => mentions(r.body, '1003')), 'mã chat ẩn rời trình duyệt')
     assert.deepEqual(zalo.active(), [])
   } finally { await w.close() }
 })
 
 // ── Đồng bộ ban đầu, vòng 5: phát lại chỉ khi tab đã biết danh sách ẩn, thế hệ ghép, tài liệu hiện hành ──
+/** Dữ liệu có nhắc tới nhóm `id` không: mã trần, dạng g<mã>, trong nội dung, hoặc mã tin của syncMsg (<mã> + 7 số). Không khớp nhầm khi giờ gửi hay mã ngẫu nhiên tình cờ chứa các số đó. */
+const mentions = (value, id) => new RegExp(`(?<![0-9a-z])g?${id}(?:\\d{7})?(?![0-9a-z])`, 'i').test(JSON.stringify(value ?? ''))
 const syncMsg = (id, n, now = Date.now()) => ({ msgId: `${id}${String(n).padStart(7, '0')}`, uidFrom: 'member-1', idTo: String(id), dName: 'Thành viên', ts: String(now - 3600000 + n), msgType: 'webchat', content: `truoc-ghep-${id}-${n}` })
+test('mentions: bắt mọi dạng mã nhóm, không nhầm với giờ gửi', () => {
+  for (const leak of [{ threadId: '1003' }, { threadId: 'g1003' }, { ids: ['1001', '1003'] }, { groupId: 1003 }, { 1003: true }, { messageId: '10030000001' }, { content: 'truoc-ghep-1003-1' }]) assert.ok(mentions(leak, '1003'), JSON.stringify(leak))
+  for (const fine of [{ sentAt: 1797990371003 }, { sentAt: '1797991003000' }, { nonce: 'ab1003cd' }, { threadId: '11003' }, null]) assert.ok(!mentions(fine, '1003'), JSON.stringify(fine))
+})
 /** Chặn (ở MAIN world, trước cầu nối) sự kiện tin phát lại có replayGen đúng bằng window.__block; thả bằng releaseHeld. */
 const installBlocker = w => w.run(w.zaloTab, `(() => {
   window.__held = []; window.__block = 0; window.__ev2 = []
@@ -1325,7 +1331,7 @@ test('Chromium: đồng bộ ban đầu — ghép TRƯỚC khi danh sách ẩn v
     const posted = crm.messages.flatMap(b => b.messages.map(m => m.messageId))
     for (const id of normal) assert.equal(posted.filter(x => x === id).length, 1, `tin ${id} gửi ${posted.filter(x => x === id).length} lần`)
     assert.ok(!crm.accepted.some(m => m.threadId === '1003'), 'tin chat ẩn lọt')
-    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.ok(!crm.log.some(r => mentions(r.body, '1003')), 'mã chat ẩn rời trình duyệt')
     assert.equal((await w.store('dropped')) || 0, 0, 'có tin bị bỏ')
     // Đúng thứ tự nhận: dãy tin phát lại bằng dãy tin thật đã tới hook (kể cả chat ẩn, bị lọc ở phần nền).
     const events = (await w.run(w.zaloTab, 'JSON.stringify(window.__ev2)').then(JSON.parse)).map(JSON.parse).filter(e => e.kind === 'messages')
@@ -1395,7 +1401,7 @@ test('Chromium: đồng bộ ban đầu — sự kiện phát lại của lần 
     assert.ok(!(await w.idb('queue')).some(row => row.messageId === 'held-gen-a-1'), 'lô thế hệ A vào hàng đợi')
     for (const id of want) assert.equal(postedCount(crm, id), 1, `tin ${id} gửi ${postedCount(crm, id)} lần`)
     assert.ok(!crm.accepted.some(m => m.threadId === '1003'))
-    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.ok(!crm.log.some(r => mentions(r.body, '1003')), 'mã chat ẩn rời trình duyệt')
     assert.deepEqual(zalo.cloud(), []) // ghép lại làm mất tên nhóm đã học nên có thể hỏi tên (getmg-v2, đã có từ 1.3); không có lời gọi lịch sử
   } finally { await w.close() }
 })
@@ -1513,7 +1519,7 @@ test('Chromium: đồng bộ ban đầu — hai tab cùng UID, ghép lại có p
     const posted = crm.messages.flatMap(b => b.messages.map(m => m.messageId))
     for (const id of normal) assert.equal(posted.filter(x => x === id).length, 1, `tin ${id} gửi ${posted.filter(x => x === id).length} lần`)
     assert.ok(!crm.accepted.some(m => m.threadId === '1003'), 'tin chat ẩn lọt')
-    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.ok(!crm.log.some(r => mentions(r.body, '1003')), 'mã chat ẩn rời trình duyệt')
     assert.equal((await w.store('dropped')) || 0, 0, 'có tin bị bỏ')
     assert.equal(await w.store('pairRestore'), null)
   } finally { await w.close() }
@@ -1571,7 +1577,7 @@ test('Chromium: đồng bộ ban đầu — tab B mở trong lúc pair() còn ch
     const posted = crm.messages.flatMap(b => b.messages.map(m => m.messageId))
     for (const id of normal) assert.equal(posted.filter(x => x === id).length, 1, `tin ${id} gửi ${posted.filter(x => x === id).length} lần`)
     assert.ok(!crm.accepted.some(m => m.threadId === '1003'), 'tin chat ẩn lọt')
-    assert.ok(!crm.log.some(r => JSON.stringify(r.body ?? '').includes('1003')), 'mã chat ẩn rời trình duyệt')
+    assert.ok(!crm.log.some(r => mentions(r.body, '1003')), 'mã chat ẩn rời trình duyệt')
     assert.equal((await w.store('dropped')) || 0, 0, 'có tin bị bỏ')
     assert.equal(await w.store('pairRestore'), null)
   } finally { await w.close() }
