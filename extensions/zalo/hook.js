@@ -262,7 +262,7 @@
       if (!waitingClick || !panelReady()) return
       const { target, row, attr, href, at } = waitingClick
       waitingClick = null
-      if (performance.now() - at > 60000 || target.isConnected === false || row.getAttribute('anim-data-id') !== attr || (globalThis.location?.href || '') !== href) return
+      if (performance.now() - at > 60000 || target.isConnected === false || row.getAttribute('anim-data-id') !== attr || (globalThis.location?.href || '') !== href) return clearOpenChat() // không chắc còn đúng chat: bỏ trống để người dùng bấm lại, không báo là bị chặn
       openFrom(target)
     })
     const openFrom = target => {

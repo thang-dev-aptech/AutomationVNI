@@ -1174,6 +1174,7 @@ test('1.9.9: lần bấm đang chờ bị bỏ khi bấm chỗ khác, gõ phím,
     p.click(row); act(p, row)
     p.hide([]); listCmd(p); await pause(60)
     assert.ok(!openEvents(p).some(e => e.chat), name)
+    assert.deepEqual(openEvents(p).at(-1), { kind: 'open-chat', ownerUid: 'me', chat: null }, `${name}: bỏ trống, không báo bị chặn`)
   }
 })
 test('1.9.9: tên trên màn hình chỉ phát cho chat đã biết, không phát chat ẩn; nhóm dùng mã đã bỏ g', async () => {
