@@ -77,7 +77,7 @@ Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTT
 - Mọi lời gọi cần **giấy phép của CRM** (`POST active-calls`, dùng một lần, hạn 10 giây): CRM quyết định máy chính, khoảng cách (15 giây cùng máy tính từ lúc cấp lượt trước, 120 giây khác máy), 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Tên nhóm cũng đi qua giấy phép này. Trang Zalo kiểm lại hạn phát ngay trước khi gọi.
 - **Dừng an toàn**: lời gọi không rõ kết quả, hoặc Zalo báo lỗi, thì CRM dừng mọi lời gọi của kênh. Popup hiện lý do; chỉ bấm "Gỡ dừng an toàn" mới chạy tiếp. "Tạm dừng"/"Tiếp tục" chỉ là lệnh cục bộ, không gỡ được dừng an toàn.
 - Không hỏi nhóm ẩn. Chỉ chạy khi **đúng một** tab Zalo đang mở: hãy chỉ mở một tab Zalo trong lúc lấy lịch sử.
-- Báo kỹ thuật có `lichSu` (chỉ số đếm và lý do, không có mã nhóm, tên hay nội dung) và hai cờ `coImei`, `coDiaChiLichSu`.
+- Báo kỹ thuật có `lichSu` (chỉ số đếm và lý do, không có mã nhóm, tên hay nội dung) và ba cờ `coImei` (thấy mã thiết bị trong địa chỉ `getServerInfo` của trang), `coMaTrongKho` (trang có tự lưu mã, chỉ để chẩn đoán), `coDiaChiLichSu`.
 
 **Bước triển khai.** Cập nhật mọi máy đã ghép lên 1.4.0 và tải lại mọi tab Zalo trước khi để tự chạy. CRM không cấp giấy phép cho tới khi mọi máy của kênh đã "bàn giao" (gửi một lần khi cập nhật) và đã qua thời gian chờ sau máy từng chạy 1.3 (tối đa khoảng 25 giờ). Máy không còn dùng thì admin thu hồi trong CRM; trước khi thu hồi một máy 1.3, hãy đóng tab Zalo hoặc cập nhật tiện ích trên máy đó. Popup hiện "Chờ các máy khác cập nhật" trong lúc chờ.
 

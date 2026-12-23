@@ -442,7 +442,12 @@
     // ── Lời gọi chủ động: prepare rồi fire ──────────────────────────────────────
     const resourceUrls = () => performance.getEntriesByType('resource').map(entry => entry.name)
     const versionOf = () => core.pickVersion(resourceUrls())
-    const imeiOf = () => core.pickImei(resourceUrls()) // chỉ nằm trong bộ nhớ trang
+    // Mã thiết bị chỉ nằm trong bộ nhớ trang. Nghe từ đầu vì bảng tài nguyên của trang có thể đầy hoặc bị trang xoá.
+    let seenImei = ''
+    quiet(() => new PerformanceObserver(found => quiet(() => { seenImei = core.pickImei(found.getEntries().map(entry => entry.name)) || seenImei })).observe({ type: 'resource', buffered: true }))
+    const imeiOf = () => core.pickImei(resourceUrls()) || seenImei
+    // Chỉ để chẩn đoán: trang có tự lưu mã không. Không đọc giá trị ra ngoài và không dùng để gọi.
+    const imeiStored = () => { try { return !!globalThis.localStorage?.getItem('z_uuid') } catch { return false } }
     const used = new Set() // nonce đã phát (giữ gần nhất)
     let lastActiveAt = -Infinity
     let lastActiveTask = ''
@@ -573,7 +578,7 @@
       const names = readiness('group-names')
       const history = readiness('group-history')
       const reason = !names.hasKey ? 'khong-co-khoa' : !names.hasBase ? 'khong-co-dia-chi' : !names.hasVersion ? 'khong-ro-phien-ban' : 'san-sang'
-      emit({ kind: 'request-result', id, ok: reason === 'san-sang', phase: 'truoc-phat', reason, coImei: history.hasImei, coDiaChiLichSu: history.hasBase })
+      emit({ kind: 'request-result', id, ok: reason === 'san-sang', phase: 'truoc-phat', reason, coImei: history.hasImei, coMaTrongKho: imeiStored(), coDiaChiLichSu: history.hasBase })
     }
     document.addEventListener('crm-zalo-command', event => quiet(() => {
       let command

@@ -699,7 +699,7 @@ test('legacyEvidence: ba ca di trú và máy sạch', () => {
 test('lichSuReport: đúng các khoá, giá trị chỉ là số, bool hoặc enum', () => {
   const report = core.lichSuReport({ trangThai: 'SECRET', lyDo: 'tên nhóm Bí Mật', dungChung: 'yes', soNhomCan: 5, soNhomXong: -1, soLuot: 1.5, tinDaNhan: 812, tinVuotMuc: '3', tinBoDoDay: NaN, baoCaoCho: 2, coImei: true, coDiaChiLichSu: 1, extra: 'X', groupId: '123' })
   assert.deepEqual(Object.keys(report).sort(), [...core.LICH_SU_KEYS].sort())
-  assert.deepEqual(report, { trangThai: 'idle', lyDo: 'khac', dungChung: false, soNhomCan: 5, soNhomXong: 0, soLuot: 0, tinDaNhan: 812, tinVuotMuc: 0, tinBoDoDay: 0, baoCaoCho: 2, coImei: true, coDiaChiLichSu: false })
+  assert.deepEqual(report, { trangThai: 'idle', lyDo: 'khac', dungChung: false, soNhomCan: 5, soNhomXong: 0, soLuot: 0, tinDaNhan: 812, tinVuotMuc: 0, tinBoDoDay: 0, baoCaoCho: 2, coImei: true, coMaTrongKho: false, coDiaChiLichSu: false })
   assert.equal(core.lichSuReport({ trangThai: 'paused', lyDo: 'loi-zalo--69' }).lyDo, 'loi-zalo--69')
   assert.equal(core.lichSuReport({ lyDo: 'nhieu-tab' }).lyDo, 'nhieu-tab')
   assert.equal(core.lichSuReport({ lyDo: 'di-tru-loi-mang' }).lyDo, 'di-tru-loi-mang')
@@ -717,7 +717,10 @@ test('readShape: UID của chính object quyết định chuẩn hoá tin, nếu
   assert.equal(core.readShape({ data: payload }).uid, '')
 })
 
-test('pickImei: chỉ lấy ở địa chỉ getLoginInfo của zalo.me, không đoán', () => {
+test('pickImei: chỉ lấy ở địa chỉ getServerInfo hoặc getLoginInfo của zalo.me, không đoán', () => {
+  // Zalo Web thật: getServerInfo có imei, getLoginInfo thì tham số đã mã hoá.
+  assert.equal(core.pickImei(['https://wpa.chat.zalo.me/api/login/getServerInfo?imei=SRV-1234&type=30', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?params=xyz&type=30']), 'SRV-1234')
+  assert.equal(core.pickImei(['https://evil.com/api/login/getServerInfo?imei=ABCD1234']), '')
   const urls = ['https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=OLD-1234', 'https://other.zalo.me/x?imei=NOPE-1234', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=NEW-5678']
   assert.equal(core.pickImei(urls), 'NEW-5678')
   assert.equal(core.pickImei(urls.slice(0, 2)), 'OLD-1234')
@@ -1289,6 +1292,11 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'crm-chua-tra-ds', historyStatus: 'paused', historyReason: 'nhieu-tab' }).stopped, 'crm-chua-tra-ds')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac' }).stopped, 'ds-crm-khac')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac', halt: { reason: 'chua-ban-giao' } }).stopped, 'chua-ban-giao')
+  const partial = core.setupSteps({ ...args, groups: ['1'], historyPicked: { needed: 2, finished: 1 }, historyPart: 0.4, namesLeft: 2, namesTotal: 5 })
+  assert.deepEqual(partial.history, { state: 'running', done: 1, total: 3, part: 0.4 })
+  assert.deepEqual(partial.names, { state: 'running', left: 2, total: 5 })
+  assert.equal(core.setupSteps({ ...args, groups: [], historyPart: 0.4 }).history.part, 0)
+  assert.equal(core.setupSteps({ ...args, namesLeft: 3 }).names.total, 3)
   assert.equal(core.setupEtaMs({ historyLeft: 2, namesLeft: 21 }), 6 * 17500)
 })
 

@@ -16,6 +16,10 @@
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
   function iframe() { root.replaceChildren(); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
   function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill') }
+  /** Thanh tiến độ gốc của trình duyệt: trình đọc màn hình tự đọc được phần trăm theo nhãn. */
+  const progress = (parent, label, value, max) => { if (!(max > 0)) return; const p = node('progress', null, parent); p.max = max; p.value = Math.min(value, max); p.setAttribute('aria-label', label) }
+  const oldProgress = parent => { const h = state.setup?.steps?.history; if (h) progress(parent, 'Tiến độ lấy tin cũ', h.done + (h.part || 0), h.total) }
+  const namesProgress = parent => { const n = state.setup?.steps?.names; if (n) progress(parent, 'Tiến độ lấy tên nhóm', n.total - n.left, n.total) }
   function lock() {
     root.replaceChildren(); header(root, state.halt ? 'Dừng an toàn' : 'Đang chuẩn bị')
     const body = node('div', null, root, 'body lock'); node('h1', 'Đang chuẩn bị dữ liệu', body)
@@ -23,13 +27,14 @@
     const steps = state.setup?.steps || {}, word = v => v === 'done' ? 'Xong' : v === 'waiting' ? 'Chờ' : 'Đang làm'
     const rows = [
       ['1. Đồng bộ chat', word(steps.sync), steps.sync],
-      ['2. Tin cũ', steps.history?.state === 'running' ? `Đang làm ${steps.history.done}/${steps.history.total}` : word(steps.history?.state), steps.history?.state],
-      ['3. Tên nhóm', steps.names?.state === 'running' ? `Đang làm · còn ${steps.names.left}` : word(steps.names?.state), steps.names?.state],
+      ['2. Tin cũ', steps.history?.state === 'running' ? `${steps.history.done}/${steps.history.total} nhóm · ${state.history?.messages || 0} tin` : word(steps.history?.state), steps.history?.state, oldProgress],
+      ['3. Tên nhóm', steps.names?.state === 'running' ? `${steps.names.total - steps.names.left}/${steps.names.total} nhóm` : word(steps.names?.state), steps.names?.state, namesProgress],
     ]
-    for (const [title, text, value] of rows) { const row = node('div', null, body, `step ${value || 'running'}`); node('span', title, row); node('span', text, row, 'st') }
+    for (const [title, text, value, bar] of rows) { const row = node('div', null, body, `step ${value || 'running'}`); node('span', title, row); node('span', text, row, 'st'); if (value !== 'waiting') bar?.(row) }
     const reason = state.halt?.reason || state.setup?.steps?.stopped
     if (reason) node('p', core.stopText(reason), body, 'warnbox')
     if (state.halt) button(body, 'Gỡ dừng an toàn', clearHalt)
+    if (!state.halt && state.history?.status === 'paused') button(body, 'Tiếp tục', () => send({ type: 'history-resume' }))
     if (state.setup?.steps?.stopped) button(body, 'Bỏ qua, dùng luôn', () => send({ type: 'setup-skip', uid: state.pairedUid }))
     const bar = node('div', null, body, 'bar'); button(bar, 'Kết nối', () => { mode = 'screen:connect'; screen('connect') }); const b = button(bar, 'Chép báo cáo', () => report(b)); button(bar, 'Ngắt kết nối', disconnect)
   }
@@ -71,8 +76,8 @@
     else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', 'Không hiện cho chat này', body); else panel.renderRepliesScreen(body, lastView) }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
     else if (id === 'chat') { node('p', `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, body); for (const chat of state.chats || []) node('p', chat.name || '', body) }
-    else if (id === 'old') { node('p', `${oldSub()} nhóm đã lấy tin cũ`, body); button(body, 'Tạm dừng', () => send({ type: 'history-pause' })); button(body, 'Tiếp tục', () => send({ type: 'history-resume' })) }
-    else if (id === 'names') { node('p', namesSub() === 'xong' ? 'Đã có tên mọi nhóm' : `Nhóm chưa có tên: ${namesSub()}`, body); button(body, 'Thử lấy tên nhóm', () => send({ type: 'group-names-retry' })) }
+    else if (id === 'old') { node('p', `${oldSub()} nhóm đã lấy tin cũ · ${state.history?.messages || 0} tin`, body); oldProgress(body); if (state.history?.status === 'paused' && state.history.reason) node('p', core.stopText(state.history.reason), body, 'warnbox'); button(body, 'Tạm dừng', () => send({ type: 'history-pause' })); button(body, 'Tiếp tục', () => send({ type: 'history-resume' })) }
+    else if (id === 'names') { node('p', namesSub() === 'xong' ? 'Đã có tên mọi nhóm' : `Nhóm chưa có tên: ${namesSub()}`, body); namesProgress(body); button(body, 'Thử lấy tên nhóm', () => send({ type: 'group-names-retry' })) }
   }
   // Nền chặn mở khi seq cũ; bảng làm mới như các thao tác trong panel.js.
   async function crm(page) { if (!lastView || lastView.show === 'blocked') return; const r = await send({ type: 'panel-open-crm', tabId, seq: lastView.seq, ...(page ? { page } : {}) }); if (r?.error === 'stale' || r?.error === 'not-found' || r?.show === 'reload') refresh() }

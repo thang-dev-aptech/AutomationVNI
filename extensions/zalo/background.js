@@ -441,9 +441,13 @@ const refreshSetup = async (state, hidden) => {
   const meta = await historyMeta(uid)
   const picked = C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(scoped) })
   const namesLeft = nameCandidates(state, hidden, Infinity).length
+  // Phần đã xong của nhóm đang lấy dở, để thanh tiến độ nhích theo từng trang tin; chưa xong thì không bao giờ đầy.
+  const historyPart = picked.next ? Math.min(0.9, (meta.counts[picked.next.groupId] || 0) / C.HISTORY_CAP) : 0
+  const seenChats = seenKeys(state)
+  const namesTotal = new Set([...(state.chatDirectory || []), ...(state.selectedChats || [])].filter(chat => chat.isGroup && seenChats.has(C.chatKey(chat)) && !C.isHiddenChat(hidden, chat)).map(C.chatKey)).size
   const halt = await haltPublic(state)
   const restoreProblem = state.restoreMismatch != null && state.restoreMismatch === state.pairGen ? 'ds-crm-khac' : state.restoreFailedAt > 0 && state.restoreGen !== state.pairGen ? 'crm-chua-tra-ds' : ''
-  const steps = C.setupSteps({ connected: true, knowsHidden: await hiddenKnown(state), synced: !!entry.syncedAt, restoreProblem, groups: entry.groups, historyPicked: picked, namesLeft, halt, historyStatus: state.history?.status, historyReason: state.history?.reason, namesStatus: state.groupNames?.status, namesReason: state.groupNames?.reason })
+  const steps = C.setupSteps({ connected: true, knowsHidden: await hiddenKnown(state), synced: !!entry.syncedAt, restoreProblem, groups: entry.groups, historyPicked: picked, historyPart, namesLeft, namesTotal, halt, historyStatus: state.history?.status, historyReason: state.history?.reason, namesStatus: state.groupNames?.status, namesReason: state.groupNames?.reason })
   if (steps.done && entry.status === 'running') entry.status = 'done'
   if (JSON.stringify(setup) !== JSON.stringify(state.setup || {})) await save({ setup })
   return { uid, status: entry.status, steps, etaMs: C.setupEtaMs({ historyLeft: picked.needed, namesLeft }) }
@@ -2075,13 +2079,13 @@ const historyReport = async state => {
     tinVuotMuc: history.tinVuotMuc || 0, tinBoDoDay: history.tinBoDoDay || 0, baoCaoCho: (state.pendingReports || []).length, ...readiness,
   })
 }
-/** Hai cờ coImei và coDiaChiLichSu, lấy qua dry run của hook (không gọi mạng). */
+/** Các cờ coImei, coMaTrongKho và coDiaChiLichSu, lấy qua dry run của hook (không gọi mạng). */
 const askReadiness = async () => {
   const state = await load()
   const tab = [...tabs].find(([, uid]) => uid === state.pairedUid)?.[0]
   if (tab === undefined) return {}
   const answer = await sendTab(tab, { type: 'request-group-names', dryRun: true })
-  return { coImei: answer?.coImei === true, coDiaChiLichSu: answer?.coDiaChiLichSu === true }
+  return { coImei: answer?.coImei === true, coMaTrongKho: answer?.coMaTrongKho === true, coDiaChiLichSu: answer?.coDiaChiLichSu === true }
 }
 /** Vì sao chưa nhận ra tài khoản, cho báo cáo kỹ thuật: chỉ có/không và từ trong danh sách cố định, không UID, mã trang hay địa chỉ. */
 const accountReport = async state => {

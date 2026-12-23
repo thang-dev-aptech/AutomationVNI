@@ -457,7 +457,7 @@ test('Chromium giả: hook nạp sau cầu nối, phần nền ngủ dậy vẫn
 })
 
 
-const LICH_SU_KEYS = ['trangThai', 'lyDo', 'dungChung', 'soNhomCan', 'soNhomXong', 'soLuot', 'tinDaNhan', 'tinVuotMuc', 'tinBoDoDay', 'baoCaoCho', 'coImei', 'coDiaChiLichSu']
+const LICH_SU_KEYS = ['trangThai', 'lyDo', 'dungChung', 'soNhomCan', 'soNhomXong', 'soLuot', 'tinDaNhan', 'tinVuotMuc', 'tinBoDoDay', 'baoCaoCho', 'coImei', 'coMaTrongKho', 'coDiaChiLichSu']
 
 // AC2, AC2b, AC3, AC8: ba nhóm (A 120 tin, B 30 tin chưa có tên, C ẩn), hỏi từng nhóm với giấy phép CRM, trần 100, ghép lại không hỏi thêm.
 test('Chromium 1.4.0: lịch sử theo nhóm, hai trang, trần 100, khoảng cách 15 giây, riêng tư, ghép lại không hỏi thêm', { timeout: 420000 }, async t => {
@@ -3202,6 +3202,38 @@ test('Chromium 1.8.0: điều hướng khi locked đang bận vẫn chặn open-
     await docGateRelease(w); await docGateDrainLock(w)
     assert.equal((JSON.parse(await w.allSession())).tabDocs[id].docId, '')
     assert.equal(await stored(), null)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên nhóm; đang tạm dừng thì bấm Tiếp tục được', { timeout: 180000 }, async () => {
+  const { w, id } = await setupPanelFoundation()
+  try {
+    const page = await tracedPanel180(w, id, false)
+    const history = { status: 'paused', reason: 'khong-co-imei' }
+    await w.setStore({ history: { ...((await w.store('history')) || {}), ...history } })
+    const push = (steps, extra = {}) => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: 'running', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
+    const bars = () => w.run(page, `[...document.querySelectorAll('progress')].map(p => [p.getAttribute('aria-label'), Math.round(p.position * 100), p.getBoundingClientRect().width > 150])`)
+    await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 2, total: 5 }, stopped: 'khong-co-imei' })
+    await w.waitFor(async () => (await bars()).length === 2, 'chưa có hai thanh tiến độ')
+    assert.deepEqual(await bars(), [['Tiến độ lấy tin cũ', 50, true], ['Tiến độ lấy tên nhóm', 60, true]])
+    const text = await w.run(page, 'document.body.innerText')
+    for (const part of ['1/3 nhóm · 150 tin', '3/5 nhóm', 'Chưa thấy mã thiết bị']) assert.ok(text.includes(part), `thiếu "${part}": ${text}`)
+    await clickText180(w, page, 'Tiếp tục')
+    await w.waitFor(async () => (await w.store('history')).status !== 'paused', 'bấm Tiếp tục mà vẫn tạm dừng')
+    // Chưa biết có bao nhiêu nhóm thì không vẽ thanh rỗng.
+    await push({ sync: 'running', history: { state: 'waiting', done: 0, total: 0, part: 0 }, names: { state: 'done', left: 0, total: 0 }, stopped: '' }, { status: 'idle', reason: '' })
+    await w.waitFor(async () => (await bars()).length === 0, 'vẫn còn thanh tiến độ khi chưa biết số nhóm')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.4: trang xoá bảng tài nguyên thì vẫn biết mã thiết bị, không lộ mã ra báo cáo', { timeout: 180000 }, async () => {
+  const { w } = await setupPanelFoundation()
+  try {
+    assert.equal((await w.report()).lichSu.coImei, true)
+    await w.run(w.zaloTab, `performance.clearResourceTimings(); localStorage.setItem('z_uuid', ${JSON.stringify(SECRETS.imei)}); 1`)
+    const report = await w.report()
+    assert.equal(report.lichSu.coImei, true); assert.equal(report.lichSu.coMaTrongKho, true)
+    assert.ok(!JSON.stringify(report).includes(SECRETS.imei))
   } finally { await w.close() }
 })
 

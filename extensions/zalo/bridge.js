@@ -50,6 +50,7 @@
       for (const flag of ['hasMore', 'isOld', 'isFiltered']) out[flag] = data[flag] === 1 ? 1 : 0
     }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
+    if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu
     // Báo cáo dạng gói (công cụ đo): chỉ chuyển mảng và số; phần nền kiểm từng dòng bằng core.cleanShapes/cleanStores.
     // Dòng bị cắt vì quá 150 được cộng vào `khac`.

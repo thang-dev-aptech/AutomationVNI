@@ -746,13 +746,13 @@
     }
     return null
   }
-  /** `imei` mà chính trang đang dùng: tham số của địa chỉ getLoginInfo gần nhất (tên đường dẫn không phân biệt hoa thường). Không đoán. */
+  /** `imei` mà chính trang đang dùng: tham số của địa chỉ getServerInfo hoặc getLoginInfo gần nhất (không phân biệt hoa thường). Zalo Web thật chỉ để lộ nó ở getServerInfo, còn getLoginInfo đã mã hoá tham số. Không đoán. */
   const pickImei = urls => {
     for (const raw of [...list(urls)].reverse()) {
       try {
         const url = new URL(String(raw))
         const imei = url.searchParams.get('imei')
-        if (groupHostOk(url) && /getlogininfo/i.test(url.pathname) && /^[A-Za-z0-9_-]{4,100}$/.test(imei || '')) return imei
+        if (groupHostOk(url) && /get(?:server|login)info/i.test(url.pathname) && /^[A-Za-z0-9_-]{4,100}$/.test(imei || '')) return imei
       } catch { /* bỏ qua */ }
     }
     return ''
@@ -1152,10 +1152,10 @@
     }
     return [...rows].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, max).map(([id]) => id)
   }
-  const setupSteps = ({ connected, knowsHidden, synced, restoreProblem, groups, historyPicked, namesLeft, halt, historyStatus, historyReason, namesStatus, namesReason }) => {
+  const setupSteps = ({ connected, knowsHidden, synced, restoreProblem, groups, historyPicked, historyPart = 0, namesLeft, namesTotal = 0, halt, historyStatus, historyReason, namesStatus, namesReason }) => {
     const sync = connected && knowsHidden && synced ? 'done' : 'running'
-    const history = { state: groups == null ? 'waiting' : historyPicked.needed === 0 ? 'done' : 'running', done: historyPicked.finished, total: historyPicked.needed + historyPicked.finished }
-    const names = { state: namesLeft === 0 ? 'done' : 'running', left: namesLeft }
+    const history = { state: groups == null ? 'waiting' : historyPicked.needed === 0 ? 'done' : 'running', done: historyPicked.finished, total: historyPicked.needed + historyPicked.finished, part: historyPicked.needed ? historyPart : 0 }
+    const names = { state: namesLeft === 0 ? 'done' : 'running', left: namesLeft, total: Math.max(namesTotal, namesLeft) }
     return { sync, history, names, done: sync === 'done' && history.state === 'done' && names.state === 'done', stopped: halt?.reason || restoreProblem || (historyStatus === 'paused' && historyReason) || (namesStatus === 'paused' && namesReason) || '' }
   }
   const setupEtaMs = ({ historyLeft, namesLeft, pace = PACE }) => (historyLeft * HISTORY_MAX_CALLS + Math.ceil(namesLeft / NAME_BATCH)) * (pace.MIN_GAP_MS + pace.JITTER_MS / 2)
@@ -1298,7 +1298,7 @@
   }
 
   // ── Báo kỹ thuật `lichSu` (C9): đúng các khoá này, giá trị chỉ là số, bool hoặc chuỗi enum ──
-  const LICH_SU_KEYS = ['trangThai', 'lyDo', 'dungChung', 'soNhomCan', 'soNhomXong', 'soLuot', 'tinDaNhan', 'tinVuotMuc', 'tinBoDoDay', 'baoCaoCho', 'coImei', 'coDiaChiLichSu']
+  const LICH_SU_KEYS = ['trangThai', 'lyDo', 'dungChung', 'soNhomCan', 'soNhomXong', 'soLuot', 'tinDaNhan', 'tinVuotMuc', 'tinBoDoDay', 'baoCaoCho', 'coImei', 'coMaTrongKho', 'coDiaChiLichSu']
   const HISTORY_STATUS = new Set(['idle', 'running', 'paused', 'done'])
   const HISTORY_REASONS = new Set(['', ...PRE_SEND_REASONS, 'may-khac-dang-chay', 'nguoi-dung', 'cho-ban-giao', 'het-nhom', 'khong-ro-ket-qua', 'chua-ban-giao'])
   const num = v => Number.isSafeInteger(v) && v >= 0 ? v : 0
@@ -1307,7 +1307,7 @@
     lyDo: HISTORY_REASONS.has(r?.lyDo) || /^(?:loi-zalo--?\d{1,9}|di-tru-[a-z0-9-]{1,30})$/.test(String(r?.lyDo)) ? String(r.lyDo) : 'khac',
     dungChung: r?.dungChung === true, soNhomCan: num(r?.soNhomCan), soNhomXong: num(r?.soNhomXong), soLuot: num(r?.soLuot),
     tinDaNhan: num(r?.tinDaNhan), tinVuotMuc: num(r?.tinVuotMuc), tinBoDoDay: num(r?.tinBoDoDay), baoCaoCho: num(r?.baoCaoCho),
-    coImei: r?.coImei === true, coDiaChiLichSu: r?.coDiaChiLichSu === true,
+    coImei: r?.coImei === true, coMaTrongKho: r?.coMaTrongKho === true, coDiaChiLichSu: r?.coDiaChiLichSu === true,
   })
   /** Lý do dừng lịch sử hiển thị trong popup/báo cáo: chỉ hằng số hoặc dạng loi-zalo-<số>, di-tru-<chuỗi>. */
   const historyReason = value => HISTORY_REASONS.has(value) || /^(?:loi-zalo--?\d{1,9}|di-tru-[a-z0-9-]{1,30})$/.test(String(value)) ? String(value) : 'khac'
@@ -1517,7 +1517,7 @@ const STOP_REASONS = {
   'nguoi-dung': 'Bạn đã tạm dừng', 'may-khac-dang-chay': 'Máy khác của tài khoản này đang lấy lịch sử', 'het-nhom': 'Đã lấy xong mọi nhóm',
   'khong-co-tab': 'Chưa mở tab Zalo nào', 'nhieu-tab': 'Đang mở nhiều hơn một tab Zalo: hãy đóng bớt, chỉ để một tab', 'chua-biet-chat-an': 'Chưa biết danh sách chat ẩn', 'chat-an': 'Nhóm vừa bị ẩn',
   'khac-tai-khoan': 'Tab Zalo không phải tài khoản đã ghép', 'chua-co-hook': 'Tiện ích chưa gắn được vào tab Zalo (hãy tải lại tab Zalo)',
-  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ lịch sử của Zalo', 'khong-co-imei': 'Chưa thấy mã thiết bị của trang Zalo (hãy tải lại tab Zalo)',
+  'khong-co-khoa': 'Trang Zalo chưa cho tiện ích khoá phiên (hãy tải lại tab Zalo)', 'khong-co-dia-chi': 'Không thấy địa chỉ dịch vụ lịch sử của Zalo', 'khong-co-imei': 'Chưa thấy mã thiết bị của trang Zalo (hãy tải lại tab Zalo, đợi vài giây rồi bấm Tiếp tục)',
   'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'het-han': 'Giấy phép hết hạn trước khi gửi', 'da-dung': 'Giấy phép đã dùng', 'sai-lenh': 'Lệnh không hợp lệ', 'khac-ban-chuan-bi': 'Lệnh không khớp bản chuẩn bị',
   'khong-ro-ket-qua': 'Không rõ kết quả lần gọi trước (tiện ích bị tạm dừng hoặc Zalo không trả lời đúng)', 'chua-ban-giao': 'Có máy cũ bị thu hồi khi chưa cập nhật tiện ích',
   'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo', 'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng',

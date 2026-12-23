@@ -273,7 +273,7 @@ const createCrm = () => {
 
 const pageHtml = port => `<!doctype html><meta charset="utf-8"><title>Zalo giả</title><script>
   window.boot = async () => {
-    for (const path of ['/api/login/getLoginInfo?imei=${SECRETS.imei}&zpw_ver=645&zpw_type=30', '/me', '/groups', '/hidden']) {
+    for (const path of ['/api/login/getServerInfo?imei=${SECRETS.imei}&type=30', '/api/login/getLoginInfo?params=da-ma-hoa&zpw_ver=645&zpw_type=30', '/me', '/groups', '/hidden']) {
       try { const t = await (await fetch(path)).text(); JSON.parse(t) } catch {}
     }
   }
@@ -308,6 +308,7 @@ const createZalo = () => {
     const url = new URL(req.url, 'http://x')
     const origin = `http://127.0.0.1:${zalo.port}`
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
+    if (url.pathname === '/api/login/getServerInfo') return json(res, { error_code: 0, data: {} }) // như Zalo Web thật: chỉ địa chỉ này có imei
     if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin], friend: [origin] } } } })
     if (url.pathname === '/chua-dang-nhap') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Zalo giả chưa đăng nhập</title>') }
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
