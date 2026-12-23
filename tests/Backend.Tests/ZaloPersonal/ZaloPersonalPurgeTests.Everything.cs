@@ -524,6 +524,42 @@ public sealed partial class ZaloPersonalPurgeTests
         Assert.Equal(split, await ReadAsync(db => db.Set<CrmOpportunityModel>().Select(x => x.CrmCustomerId).SingleAsync()));
     }
 
+    /// <summary>Vừa tách xong lại có người gộp hai khách đó: chờ khách mới thì phải nhả khách cũ, không thì hai bên kẹt nhau.</summary>
+    [Fact]
+    public async Task OpportunityReleasesTheOldCustomerBeforeWaitingForTheNewOne()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var conversation = await ReadAsync(db => db.PageConversations.Select(x => x.Id).SingleAsync());
+        var kept = await CustomerAsync(a, "lan");
+        var split = await AddCustomerAsync("nhan-vien");
+
+        await using var first = new AppDbContext(_database.Options);
+        await using var splitting = await first.Database.BeginTransactionAsync();
+        await first.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" IN ({kept}, {split}) FOR UPDATE");
+        await using var second = new AppDbContext(_database.Options);
+        await using var merging = await second.Database.BeginTransactionAsync();
+        var lockSplit = second.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" = {split} FOR UPDATE");
+        await WaitBlockedAsync(lockSplit);
+        var create = Task.Run(async () =>
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ICrmOpportunityStore>().TryInsertFromConversationAsync(new CreateCrmOpportunityRequest
+                { CrmCustomerId = kept, Title = "Học thử", SocialChannelId = a.ChannelId, PageConversationId = conversation });
+        });
+        await WaitBlockedAsync(create, 2);
+        await first.CrmCustomerIdentities.Where(x => x.CrmCustomerId == kept).ExecuteUpdateAsync(s => s.SetProperty(x => x.CrmCustomerId, split));
+        await splitting.CommitAsync();
+        await lockSplit;
+        await WaitBlockedAsync(create); // đã thấy khách mới và đang chờ lần gộp nhả
+
+        await second.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" = {kept} FOR UPDATE");
+        await merging.CommitAsync();
+        await create;
+        Assert.Equal(split, await ReadAsync(db => db.Set<CrmOpportunityModel>().Select(x => x.CrmCustomerId).SingleAsync()));
+    }
+
     /// <summary>
     /// Lượt gắn lại khách đã đọc danh sách rồi hội thoại mới bị xoá và tài khoản ghép lại: không dựng lại khách từ bản đọc cũ,
     /// không sửa liên kết đang bị xoá, và vẫn làm tiếp các kênh khác.
@@ -619,12 +655,12 @@ public sealed partial class ZaloPersonalPurgeTests
         await Assert.ThrowsAsync<KeyNotFoundException>(() => delete);
     }
 
-    private async Task WaitBlockedAsync(Task worker)
+    private async Task WaitBlockedAsync(Task worker, int waiting = 1)
     {
         for (var i = 0; i < 100 && !worker.IsCompleted; i++)
         {
             if (await ReadAsync(db => db.Database.SqlQueryRaw<int>(
-                "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").SingleAsync()) > 0) return;
+                "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").SingleAsync()) >= waiting) return;
             await Task.Delay(50);
         }
         Assert.Fail("Bên kia không chờ khoá.");

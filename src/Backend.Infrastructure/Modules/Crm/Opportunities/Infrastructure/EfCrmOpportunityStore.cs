@@ -196,11 +196,16 @@ public class EfCrmOpportunityStore(
     /// </summary>
     private async Task<Guid> HoldOwnerAsync(Guid conversationId, Guid linked, CancellationToken ct)
     {
+        const string savepoint = "conversation_owner";
+        var tx = db.Database.CurrentTransaction!;
         for (var attempt = 0; attempt < 5; attempt++)
         {
+            await tx.CreateSavepointAsync(savepoint, ct);
             var owner = await FindOwnerAsync() ?? linked;
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" = {owner} FOR KEY SHARE", ct);
             if ((await FindOwnerAsync() ?? linked) == owner) return owner;
+            // Nhả khách cũ trước khi chờ khách mới: gộp và tách khoá hai khách theo thứ tự mã, giữ chéo sẽ kẹt nhau.
+            await tx.RollbackToSavepointAsync(savepoint, ct);
         }
         throw new InvalidOperationException("Khách của hội thoại đang được gộp hoặc tách, hãy thử lại");
 
