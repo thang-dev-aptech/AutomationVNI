@@ -1669,7 +1669,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.3')
+    assert.equal(report.phienBan, '1.9.4')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2451,6 +2451,13 @@ test('Chromium 1.7.0: bấm hàng thật rồi bấm ảnh đại diện hoặc 
     }
     await click('#panel-test-list div:first-child')
     await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Khách thử'), 'chưa hiện lại khách')
+    // Trang đổi địa chỉ tại chỗ: không chắc chat nào còn mở nên bỏ trống, bấm lại vào chat thì nhận lại đúng khách.
+    await w.run(w.zaloTab, `history.pushState({}, '', '?doi=1'); 1`)
+    await w.waitFor(async () => !(await w.run(page, 'document.body?.textContent || ""')).includes('Khách thử'), 'đổi địa chỉ mà chưa xoá khách')
+    await sleep(1500)
+    assert.ok(!(await w.run(page, 'document.body?.textContent || ""')).includes('Khách thử'))
+    await click('#panel-test-list div:first-child')
+    await w.waitFor(async () => (await w.run(page, 'document.body?.textContent || ""')).includes('Khách thử'), 'đổi địa chỉ xong bấm lại mà không nhận chat')
     await w.run(w.zaloTab, `window.pushHidden(['100002']); 1`)
     await w.waitFor(async () => (await w.run(w.sw, `chrome.storage.session.get('hiddenIds').then(x=>JSON.stringify(x.hiddenIds))`)).includes('100002'), 'chưa nhận danh sách ẩn')
     await sleep(500)
@@ -2508,7 +2515,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.3')
+    assert.equal(manifest.version, '1.9.4')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -4774,6 +4781,10 @@ test('Chromium 1.9.3: chép được báo cáo kỹ thuật ngay trong bảng b�
     const stale = await w.report()
     assert.equal(stale.nhanTaiKhoan.thieu, 'reload-tab')
     assert.equal(stale.nhanTaiKhoan.tab[0].cauNoi, false)
+    // Nền còn nhớ mã trang nhưng tab không trả lời: không có gì để đối chiếu nên không được ghi là đúng.
+    await w.attachWorker()
+    await w.run(w.sw, `chrome.tabs.query({ url: ZALO_URLS }).then(([tab]) => { docMem.set(tab.id, 'ma-cu'); return 1 })`)
+    assert.equal((await w.report()).nhanTaiKhoan.tab[0].maTrang, 'khong-ro')
     for (const secret of [w.zalo.uid, w.zalo.name, '127.0.0.1']) assert.ok(!JSON.stringify([good, stale]).includes(secret), `lọt ${secret}`)
     const shown = page => w.run(page, `(() => { const b = document.querySelector('#panel-report-button'); return !!b && getComputedStyle(b).display !== 'none' })()`)
     assert.equal(await shown(w.popup), false)

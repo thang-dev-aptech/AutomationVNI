@@ -2093,7 +2093,7 @@ const accountReport = async state => {
       const current = docMem.has(tab.id) ? docMem.get(tab.id) : docs[tab.id]?.docId
       return {
         taiXong: tab.status === 'complete', cauNoi: !!answer, hook: answer?.hookReady === true, trangCoTaiKhoan: !!answer?.uid, nenCoTaiKhoan: !!tabs.get(tab.id),
-        maTrang: current === undefined ? 'chua-co' : current === '' ? 'da-bo' : answer && answer.docId !== current ? 'khac' : 'dung',
+        maTrang: current === undefined ? 'chua-co' : current === '' ? 'da-bo' : !answer ? 'khong-ro' : answer.docId !== current ? 'khac' : 'dung',
       }
     })),
   }
