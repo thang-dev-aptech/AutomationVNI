@@ -139,5 +139,5 @@
   let ownWindow = null
   chrome.tabs.onActivated.addListener(info => { if (pinned !== null || info.windowId !== ownWindow) return; tabId = info.tabId; refresh() })
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh() })
-  ;(async () => { if (pinned === null) { ownWindow = (await chrome.windows.getCurrent().catch(() => null))?.id ?? null; const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []); if (tabId === null) tabId = tab?.id ?? null } await refreshState() })()
+  ;(async () => { if (pinned === null) { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []); ownWindow = tab?.windowId ?? null; if (tabId === null) tabId = tab?.id ?? null } await refreshState() })()
 })()

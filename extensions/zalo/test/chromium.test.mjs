@@ -3296,8 +3296,9 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     await w.setStore({ history: { ...((await w.store('history')) || {}), ...history } })
     const push = (steps, extra = {}, status = 'running') => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: '${status}', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
     const bars = () => w.run(page, `[...document.querySelectorAll('progress')].map(p => [p.getAttribute('aria-label'), Math.round(p.position * 100), p.getBoundingClientRect().width > 150])`)
-    await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 1, missing: 2, total: 5 }, stopped: 'khong-co-imei' })
-    await w.waitFor(async () => (await bars()).length === 3, 'chưa có ba thanh tiến độ')
+    const running = () => push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 1, missing: 2, total: 5 }, stopped: 'khong-co-imei' })
+    // Phần nền có thể phát trạng thái thật bất kỳ lúc nào và ghi đè trạng thái giả: phát lại cho tới khi thấy đủ thanh.
+    await w.waitFor(async () => { await running(); return (await bars()).length === 3 }, 'chưa có ba thanh tiến độ')
     assert.deepEqual(await bars(), [['Tiến độ: Đồng bộ chat', 100, true], ['Tiến độ: Tin cũ', 50, true], ['Tiến độ: Tên nhóm', 60, true]])
     const text = await w.run(page, 'document.body.innerText')
     for (const part of ['1/3 nhóm · 150 tin', '3/5 nhóm', 'Chưa thấy mã thiết bị']) assert.ok(text.includes(part), `thiếu "${part}": ${text}`)
