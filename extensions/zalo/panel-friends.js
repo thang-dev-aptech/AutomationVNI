@@ -118,7 +118,7 @@
     const pick = ui.pick = node('section', null, root); pick.dataset.part = 'pick'
     const bar = node('div', null, pick, 'row')
     ui.source = node('select', null, bar); ui.source.setAttribute('aria-label', 'Nguồn'); ui.source.addEventListener('change', () => { s.source = ui.source.value; emptyList(); loadList() })
-    ui.import = button(bar, '📥 Nhập Excel', () => ui.file.click())
+    ui.import = button(bar, 'Nhập Excel', () => ui.file.click()); ui.import.prepend(globalThis.ZaloIcons.icon('upload'))
     ui.file = node('input', null, bar); ui.file.type = 'file'; ui.file.accept = '.xlsx,.csv'; ui.file.hidden = true
     ui.file.addEventListener('change', () => { const file = ui.file.files[0]; if (file) readFile(file); ui.file.value = '' })
     ui.search = node('input', null, pick, 'search'); ui.search.type = 'search'; ui.search.placeholder = 'Tìm tên hoặc số điện thoại'; ui.search.maxLength = 100; ui.search.value = s.search

@@ -22,7 +22,7 @@ test('manifest.json và crm-origins.js đã sinh lại đúng từ crm-origins.j
   for (const [name, text] of Object.entries(outputs)) assert.equal(readFileSync(join(ROOT, name), 'utf8'), text, `${name} chưa sinh lại`)
   const manifest = JSON.parse(outputs['manifest.json'])
   assert.equal(extensionIdOf(manifest.key), 'naapfeeaajikgifjbacbondahhpgdlnh')
-  for (const file of [...PACKAGE_FILES, 'assets/vni-logo.png', 'fonts/fonts.css', ...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon)]) {
+  for (const file of [...PACKAGE_FILES, 'assets/crm-logo.svg', 'fonts/fonts.css', ...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon)]) {
     assert.ok(existsSync(join(ROOT, file)), `thiếu ${file}`)
   }
   const popup = readFileSync(join(ROOT, 'popup.html'), 'utf8')
@@ -55,7 +55,7 @@ test('bản phát hành: không localhost, không key, đủ file; không có đ
     const built = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
     assert.equal(built.key, undefined)
     assert.doesNotMatch(readFileSync(join(dir, 'manifest.json'), 'utf8') + readFileSync(join(dir, 'crm-origins.js'), 'utf8'), /localhost/)
-    assert.ok(existsSync(join(dir, 'assets/vni-logo.png')))
+    assert.ok(existsSync(join(dir, 'assets/crm-logo.svg')))
     assert.ok(!existsSync(join(dir, 'assets/README.md')))
   } finally { rmSync(out, { recursive: true, force: true }) }
 })

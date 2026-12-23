@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chép logo và font từ https://vni.edu.vn vào tiện ích (kế hoạch 16/12/2026, mục D "Nguồn logo và font").
+# Chép font từ https://vni.edu.vn vào tiện ích. Logo và biểu tượng lấy từ CRM, xem extensions/zalo/assets/README.md.
 # Chạy từ thư mục gốc của repository, trên máy có mạng:  bash extensions/zalo/scripts/fetch-brand-assets.sh
 # Chỉ tải từ vni.edu.vn. Không gửi gì lên đâu. Xong thì xem lại thay đổi bằng git diff trước khi commit.
 set -euo pipefail
@@ -7,16 +7,9 @@ site="https://vni.edu.vn"
 ext="extensions/zalo"
 [ -f "$ext/manifest.json" ] || { echo "Hãy chạy từ thư mục gốc của repository." >&2; exit 1; }
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$ext/assets" "$ext/fonts" "$tmp/raw"
+mkdir -p "$ext/fonts"
 
-echo "1/3 Logo"
-for f in logovni.png logo-vni-header.webp logo-vni-footer.png; do
-  curl -fsSL --proto '=https' "$site/$f" -o "$tmp/raw/$f"
-done
-cp "$tmp/raw/logovni.png" "$ext/assets/vni-logo.png"
-cp "$tmp/raw/logo-vni-header.webp" "$tmp/raw/logo-vni-footer.png" "$ext/assets/"
-
-echo "2/3 Font"
+echo "Font"
 curl -fsSL --proto '=https' "$site/" -o "$tmp/index.html"
 grep -oE '/_next/static/css/[A-Za-z0-9._/-]+\.css' "$tmp/index.html" | sort -u > "$tmp/css.txt" || true
 : > "$tmp/all.css"
@@ -49,13 +42,4 @@ console.log('Nếu đó là Roboto hoặc một font Google khác: thêm file gi
 console.log('Nếu là font thương mại: xoá các file .woff2 vừa chép và trả fonts.css về bản tạm.')
 NODE
 
-echo "3/3 Biểu tượng"
-if command -v magick >/dev/null 2>&1; then
-  for s in 16 32 48 128; do
-    magick "$ext/assets/vni-logo.png" -trim -resize "${s}x${s}" -background none -gravity center -extent "${s}x${s}" "$ext/icons/icon-$s.png"
-  done
-  echo "Đã dựng biểu tượng từ logo. Xem lại: ở 16 px chữ EDUCATION không đọc được, nên cắt riêng phần ba ô màu nếu cần."
-else
-  echo "Máy không có ImageMagick (magick): biểu tượng vẫn là bản tạm. Có thể tự cắt phần ba ô màu từ assets/vni-logo.png."
-fi
 echo "Xong. Xem lại bằng: git status extensions/zalo"

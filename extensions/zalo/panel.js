@@ -44,7 +44,7 @@ function renderCustomer(data, screen) {
   const c = data.customer, s = section('Khách CRM')
   if (screen !== 'customer' && screen !== 'tags') s.hidden = true
   node('p', c.displayName || '', s); if (c.phoneE164) node('p', c.phoneE164, s)
-  button(s, '↗ Mở trong CRM', () => send('panel-open-crm', { customerId: c.id }))
+  button(s, 'Mở trong CRM', () => send('panel-open-crm', { customerId: c.id })).prepend(globalThis.ZaloIcons.icon('external-link'))
   const tags = node('div', null, s); node('span', 'Thẻ: ', tags)
   for (const tag of c.tags || []) { const chip = node('span', tag.name, tags, 'chip'); if (data.canWrite) button(chip, '×', async () => { const r = await send('panel-tag', { customerId: c.id, tagId: tag.id, on: false }); if (r?.ok) globalThis.ZaloPanelRefresh?.() }) }
   if (data.canWrite) button(tags, '+', async () => {
