@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.9.10')
+  assert.equal(manifest.version, '1.10.0')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -1420,4 +1420,21 @@ test('1.9.6: lược đồ kho tin chỉ có tên trường và kiểu, không l
   const many = Object.fromEntries(Array.from({ length: 50 }, (_, i) => ['k' + 'abcdefghij'[i % 10] + 'abcde'[Math.floor(i / 10)], 1]))
   assert.deepEqual(core.fieldRows([many, many]), [])
   assert.deepEqual(core.cleanFieldRows([{ ten: 'content', kieu: ['chu', secret], giaTri: secret }, { ten: secret, kieu: ['chu'] }, null]), [{ ten: 'content', kieu: ['chu'] }])
+})
+
+test('members: quá 500 người thì cắt và báo thiếu; dữ liệu lạ từ trang bị bỏ', () => {
+  const info = { totalMember: 601, setting: { lockViewMember: 0 }, memVerList: Array.from({ length: 600 }, (_, i) => `${1000 + i}_0`) }
+  const { ds, thieu } = core.readMembers(info, '5', new Set())
+  assert.equal(ds.length, 500); assert.equal(thieu, true)
+  assert.equal(core.readMembers({ ...info, totalMember: 3, memVerList: ['5_0', '1000_0', '1001_0'] }, '5', new Set()).thieu, false)
+  assert.equal(core.cleanMembers({ ds: 'x' }), null); assert.equal(core.cleanMembers(null), null)
+  assert.deepEqual(core.cleanMembers({ ds: [{ id: '7', ten: 'A', avt: 'x' }, { id: '7', ten: 'B' }, { id: 'x', ten: 'C' }], la: 1 }), { ds: [{ id: '7', ten: 'A' }], thieu: false })
+  assert.deepEqual(core.cleanMembers({ khoa: true, ds: [{ id: '7' }] }), { khoa: true })
+})
+
+test('members: bước mời từ CRM mang mã người và mã nhóm; mã sai dạng thì để trống', () => {
+  const itemId = '11111111-1111-4111-8111-111111111111', friend = { itemId, batchId: itemId, step: 'request', peerId: '9101', groupId: '1001' }
+  assert.deepEqual(core.friendStepOf({ friend }), { itemId, batchId: itemId, step: 'request', peerId: '9101', groupId: '1001' })
+  assert.equal(core.friendStepOf({ friend: { ...friend, groupId: 'x' } }).groupId, '')
+  assert.ok(!('peerId' in core.friendStepOf({ friend: { ...friend, peerId: 'x' } })))
 })

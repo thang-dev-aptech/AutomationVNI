@@ -4,9 +4,13 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
 
 public sealed record FriendCallPayload(string? Phone, string? Message);
 public sealed record FriendCallDecision(FriendCallPayload? Payload, string? Refusal);
-/// <summary><c>PeerId</c> chỉ có khi mời thành viên nhóm: người này không qua bước tìm số nên tiện ích chưa có mã.</summary>
+/// <summary>
+/// <c>PeerId</c> và <c>GroupId</c> chỉ có khi mời thành viên nhóm: người này không qua bước tìm số nên tiện ích chưa có mã,
+/// và lời mời gửi Zalo phải ghi đúng nhóm mà nhân viên đã chọn người này.
+/// </summary>
 public sealed record FriendCallNext(Guid ItemId, string Step, Guid BatchId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PeerId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PeerId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? GroupId = null);
 
 public static class FriendCalls
 {

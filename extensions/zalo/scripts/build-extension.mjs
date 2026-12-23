@@ -16,7 +16,7 @@ import { deflateRawSync } from 'node:zlib'
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const ZALO_MATCH = 'https://chat.zalo.me/*'
 /** File đóng gói vào bản phát hành. Thư mục test, scripts, dist và README không vào gói. */
-export const PACKAGE_FILES = ['manifest.json', 'background.js', 'core.js', 'crm-origins.js', 'hook.js', 'bridge.js', 'popup.html', 'popup.css', 'popup.js', 'panel.html', 'icons.js', 'panel.js', 'panel-home.js', 'panel-friends.js', 'sheet.js', 'panel.css']
+export const PACKAGE_FILES = ['manifest.json', 'background.js', 'core.js', 'crm-origins.js', 'hook.js', 'bridge.js', 'popup.html', 'popup.css', 'popup.js', 'panel.html', 'icons.js', 'panel.js', 'panel-home.js', 'panel-friends.js', 'panel-members.js', 'sheet.js', 'panel.css']
 export const PACKAGE_DIRS = ['assets', 'fonts', 'icons']
 
 const ORIGIN = /^(?:https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?)$/

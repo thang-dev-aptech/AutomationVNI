@@ -30,8 +30,8 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
                           where batch.SocialChannelId == channelId && batch.Status == FriendBatchStatus.Running
                               && (item.Status == FriendInviteStatus.Found || item.Status == FriendInviteStatus.Queued)
                           orderby item.Status == FriendInviteStatus.Found ? 0 : 1, item.Position
-                          select new { item.Id, item.Status, item.BatchId, PeerId = item.CrmCustomerId == null ? item.PeerId : null }).FirstOrDefaultAsync(ct);
-        return next is null ? null : new(next.Id, next.Status == FriendInviteStatus.Found ? "request" : "lookup", next.BatchId, next.PeerId);
+                          select new { item.Id, item.Status, item.BatchId, PeerId = item.CrmCustomerId == null ? item.PeerId : null, item.GroupThreadId }).FirstOrDefaultAsync(ct);
+        return next is null ? null : new(next.Id, next.Status == FriendInviteStatus.Found ? "request" : "lookup", next.BatchId, next.PeerId, next.GroupThreadId);
     }
 
     public async Task<FriendCallDecision> ReserveAsync(Guid channelId, Guid itemId, string kind, Guid nonce, DateTime now, CancellationToken ct)

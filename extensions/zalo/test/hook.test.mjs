@@ -59,7 +59,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, b
   const command = body => { const id = `c${++n}`; doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id, ...body }) })); return id }
   const result = async id => { for (let i = 0; i < 200; i++) { const hit = events.find(e => e.kind === 'request-result' && e.id === id); if (hit) return hit; await pause(2) } throw new Error('no result') }
   const run = async body => result(command(body))
-  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'], friend: ['https://f.zalo.me'] } } }))})`, sandbox)
+  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'], friend: ['https://f.zalo.me'], profile: ['https://pr.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
   return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, addTitle: () => { titlePresent = true; doc.dispatchEvent(new Event('DOMContentLoaded')) }, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), keydown: (target, isTrusted = true) => keyListeners.forEach(x => x.fn({ target, isTrusted })), listeners }
 }
@@ -1203,4 +1203,67 @@ test('1.9.9: danh sách trong trình duyệt còn trống thì lệnh list sau �
   listCmd(p); await pause(60)
   p.click(namedRows(FOUR.map(id => [id, '']))[0])
   assert.deepEqual(openEvents(p).at(-1).chat, { threadId: FOUR[0], isGroup: false })
+})
+
+// ── 1.10.0: thành viên của một nhóm ──
+const MEMBER_INFO = { totalMember: 4, creatorId: '900', adminIds: [], setting: { lockViewMember: 0 }, memVerList: ['me_1', '9101_5', '9102_0', '9103_0'], currentMems: [{ id: '9101', dName: ' Lan  Anh ', avt: 'ANH' }], hasMoreMember: 0 }
+const memberWorld = (info, profiles = {}, code = 0) => {
+  const w = friendWorld(url => url.includes('getmg-v2') ? { error_code: code, data: code ? null : { gridInfoMap: { 1001: info } } } : { error_code: 0, data: { profiles } })
+  return { ...w, members: (ids = [], groupId = '1001') => w.call('group-members', { groupId, ids }, {}) }
+}
+const memberParams = async (w, i) => JSON.parse(await w.p.core.aesDecode(KEY, w.p.fetches[i].init.body.get('params')))
+
+test('group-members: hỏi đúng một nhóm rồi hỏi tên đúng người, bỏ chính mình và mọi trường khác', async () => {
+  const w = memberWorld(MEMBER_INFO, { 9102: { displayName: 'Bình', avatar: 'ANH', phoneNumber: '84900000000' }, 9999: { displayName: 'Người lạ' } })
+  const list = await w.members()
+  assert.equal(list.reason, 'da-gui')
+  assert.deepEqual(JSON.parse(JSON.stringify(list.nguoiNhom)), { ds: [{ id: '9101', ten: 'Lan Anh' }, { id: '9102', ten: '' }, { id: '9103', ten: '' }], thieu: false })
+  assert.equal(new URL(w.p.fetches[0].url).pathname, '/api/group/getmg-v2')
+  assert.deepEqual(Object.keys(JSON.parse((await memberParams(w, 0)).gridVerMap)), ['1001'])
+  assert.equal((await w.members(['9102', '9103'])).reason, 'qua-som')
+  w.p.fake.mono += 16000; w.p.fake.wall += 16000
+  const names = await w.members(['9102', '9103'])
+  assert.deepEqual(JSON.parse(JSON.stringify(names.nguoiNhom.ds)), [{ id: '9102', ten: 'Bình' }, { id: '9103', ten: '' }])
+  const url = new URL(w.p.fetches[1].url)
+  assert.equal(url.origin + url.pathname, 'https://pr.zalo.me/api/social/group/members')
+  assert.deepEqual(await memberParams(w, 1), { friend_pversion_map: ['9102_0', '9103_0'] })
+  assert.doesNotMatch(JSON.stringify([list, names]), /ANH"|84900000000|Người lạ|IMEI-1234/)
+  assert.ok(!JSON.stringify(list).includes(KEY))
+})
+
+test('group-members: nhóm khoá xem không để lọt mã, tên hay số người ra khỏi trang', async () => {
+  const locked = { ...MEMBER_INFO, setting: { lockViewMember: 1 } }
+  const { setting, ...noSetting } = MEMBER_INFO
+  for (const info of [locked, noSetting, { ...MEMBER_INFO, setting: {} }, { ...locked, creatorId: undefined }, { ...locked, adminIds: undefined }]) {
+    const w = memberWorld(info), answer = await w.members()
+    assert.deepEqual(JSON.parse(JSON.stringify(answer.nguoiNhom)), { khoa: true })
+    assert.doesNotMatch(JSON.stringify([answer, w.p.events]), /910[123]|Lan Anh/)
+  }
+  for (const extra of [{ creatorId: 'me' }, { adminIds: ['me'] }]) assert.equal((await memberWorld({ ...locked, ...extra }).members()).nguoiNhom.ds.length, 3)
+})
+
+test('group-members: chat ẩn không phát hoặc bị bỏ khỏi danh sách; lệnh sai dạng không phát', async () => {
+  const w = memberWorld(MEMBER_INFO); w.p.hide(['9102'])
+  const answer = await w.members()
+  assert.deepEqual(answer.nguoiNhom.ds.map(row => row.id).join(), '9101,9103'); assert.equal(answer.nguoiNhom.thieu, true)
+  w.p.fake.mono += 16000; w.p.fake.wall += 16000
+  assert.equal((await w.members(['9102'])).reason, 'chat-an')
+  w.p.hide(['g1001']); assert.equal((await w.members()).reason, 'chat-an')
+  assert.equal(w.p.fetches.length, 1)
+  const q = memberWorld(MEMBER_INFO)
+  for (const [ids, group] of [[['abc']], [Array.from({ length: 51 }, (_, i) => String(9200 + i))], [[], 'abc'], [[], '']]) assert.equal((await q.members(ids, group)).reason, 'sai-lenh', JSON.stringify([ids.length, group]))
+  assert.equal(q.p.fetches.length, 0)
+})
+
+test('group-members: Zalo báo hết phạm vi của nhóm thì chỉ là không có nhóm này', async () => {
+  for (const code of [10002, -69]) { const answer = await memberWorld(MEMBER_INFO, {}, code).members(); assert.equal(answer.ok, true); assert.deepEqual(JSON.parse(JSON.stringify(answer.nguoiNhom)), { khongCo: true }) }
+  assert.equal((await memberWorld(MEMBER_INFO, {}, 114).members()).ok, false)
+})
+
+test('friend: mời từ danh sách thành viên mang nguồn nhóm; mã nhóm lạ thì không phát', async () => {
+  const w = friendWorld(() => ({ error_code: 0, data: '' }))
+  assert.equal((await w.call('friend-request', { groupId: '1001' })).friendResult, 'invited')
+  const { reqsrc, srcParams } = JSON.parse(await w.p.core.aesDecode(KEY, w.p.fetches[0].init.body.get('params')))
+  assert.deepEqual({ reqsrc, srcParams }, { reqsrc: 21, srcParams: '{"groupid":"1001"}' })
+  assert.equal((await w.call('friend-request', { groupId: 'abc' })).reason, 'sai-lenh'); assert.equal(w.p.fetches.length, 1)
 })

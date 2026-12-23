@@ -57,6 +57,12 @@
         conThem: flag(row?.conThem), khoaXem: flag(row?.khoaXem), laQuanTri: flag(row?.laQuanTri),
       }))
     }
+    // Người trong nhóm nhân viên đang mở: dựng lại đúng mã và tên; nhóm khoá thì chỉ còn một chữ "khoá".
+    if (ok && phase === 'sau-phat' && data.nguoiNhom && typeof data.nguoiNhom === 'object') {
+      const { khoa, khongCo, ds, thieu } = data.nguoiNhom
+      out.nguoiNhom = khoa === true ? { khoa: true } : khongCo === true || !Array.isArray(ds) ? { khongCo: true }
+        : { ds: ds.slice(0, 500).filter(row => /^\d{1,30}$/.test(typeof row?.id === 'string' ? row.id : '')).map(row => ({ id: row.id, ten: text(row.ten, 100) })), thieu: thieu === true }
+    }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu
@@ -137,7 +143,7 @@
     }
     if (message?.type === 'prepare') {
       if (!hookReady) { reply(before('chua-co-hook')); return }
-      const ids = Array.isArray(message.ids) ? message.ids.slice(0, 21).map(id => text(id, 201)) : []
+      const ids = Array.isArray(message.ids) ? message.ids.slice(0, 51).map(id => text(id, 201)) : [] // hơn 50 thì trang từ chối
       const body = {
         kind: 'prepare', task: text(message.task, 20), nonce: text(message.nonce, 40), uid: text(message.uid, 200), groupId: text(message.groupId, 40), ids,
         cursor: message.cursor === null || message.cursor === undefined ? null : text(message.cursor, 40), isOld: message.isOld,

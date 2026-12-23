@@ -16,7 +16,7 @@
   const REFUSED = {
     CONSENT_REQUIRED: 'Cần tick xác nhận trước khi gửi.', MESSAGE_REQUIRED: 'Lời chào trống hoặc quá dài.', MESSAGE_LENGTH: `Lời chào sau khi thay tên dài quá ${MAX_MESSAGE} ký tự`,
     RECIPIENT_COUNT: `Mỗi lượt từ 1 đến ${MAX_PEOPLE} người.`, NO_RECIPIENT: 'Không còn ai trong danh sách mời được.', TEST_PHONES_ONLY: 'Đang ở chế độ thử, chỉ mời được các số thử. Ngoài danh sách thử',
-    FRIEND_INVITE_OFF: 'CRM chưa bật gửi lời mời kết bạn.', BATCH_OPEN: 'Tài khoản Zalo này đang có một lượt gửi chưa xong.', BATCH_STATE: 'Lượt gửi đã đổi trạng thái.', CHANNEL_DISCONNECTED: 'Tài khoản Zalo này vừa ngắt khỏi CRM, hãy kết nối lại.', CUSTOMERS_CHANGED: 'Có khách vừa bị xoá hoặc gộp trong CRM. Bấm gửi lại để bỏ qua những người đó.', STAFF_CHANGED: 'Nhân viên khác vừa đăng nhập CRM, hãy chọn và xác nhận lại.',
+    FRIEND_INVITE_OFF: 'CRM chưa bật gửi lời mời kết bạn.', BATCH_OPEN: 'Tài khoản Zalo này đang có một lượt gửi chưa xong.', BATCH_STATE: 'Lượt gửi đã đổi trạng thái.', CHANNEL_DISCONNECTED: 'Tài khoản Zalo này vừa ngắt khỏi CRM, hãy kết nối lại.', CUSTOMERS_CHANGED: 'Có khách vừa bị xoá hoặc gộp trong CRM. Bấm gửi lại để bỏ qua những người đó.', GROUP_INVALID: 'Nhóm này không mời được.', MEMBER_INVALID: 'Danh sách có người không mời được, hãy mở lại nhóm.', REQUEST_ID_USED: 'Yêu cầu trước đã được dùng, hãy bấm gửi lại.', STAFF_CHANGED: 'Nhân viên khác vừa đăng nhập CRM, hãy chọn và xác nhận lại.',
   }
 
   const fresh = key => ({
@@ -31,7 +31,8 @@
   const keyOf = next => next?.connected ? `${next.crmOrigin}|${next.pairedUid}` : ''
   const phoneText = phone => String(phone || '').replace(/^\+84(\d{3})(\d{3})(\d{3})$/, '0$1 $2 $3')
   const dayText = value => { const at = new Date(value); return value && !Number.isNaN(at.getTime()) ? at.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }) : '' }
-  const expand = name => core.expandQuickReply(s.message, { customerName: name, employeeName: s.current?.staffName || '', channelName: s.current?.channelName || '' }).trim()
+  const greet = (message, name) => core.expandQuickReply(message, { customerName: name, employeeName: s.current?.staffName || '', channelName: s.current?.channelName || '' }).trim()
+  const expand = name => greet(s.message, name)
   const batchOpen = () => ['running', 'paused'].includes(s.current?.batch?.status)
   const finished = batch => batch.total - WAITING.reduce((sum, status) => sum + (batch.counts?.[status] || 0), 0)
   const refusal = answer => FAILED[answer?.error] || REFUSED[answer?.data?.code] || (answer?.error === 'invalid' ? 'CRM không nhận yêu cầu này.' : 'Không gọi được CRM, hãy thử lại.')
@@ -349,9 +350,10 @@
   async function loadReplies() {
     const mine = s, answer = await ask({ type: 'friends-replies' })
     if (mine !== s || !answer?.ok) return
-    s.replies = (answer.data || []).filter(row => typeof row?.content === 'string' && row.content); drawReplies()
+    s.replies = (answer.data || []).filter(row => typeof row?.content === 'string' && row.content); drawReplies(); changed()
   }
   function drawReplies() {
+    if (!ui) return
     ui.reply.replaceChildren(); node('option', 'Tin mẫu', ui.reply).value = ''
     s.replies?.forEach((row, index) => { node('option', row.title || row.shortcut || row.content.slice(0, 40), ui.reply).value = String(index) })
     ui.reply.hidden = !s.replies?.length
@@ -413,5 +415,7 @@
     drawCompose(); loadCurrent()
   }
 
-  globalThis.ZaloFriends = { render, update, sub, onChange: fn => { changed = fn } }
+  // Màn Thành viên nhóm dùng chung phiên đăng nhập, lời chào và cách báo lỗi với màn này.
+  const session = () => ({ key: s.key, staffId: s.staffId, unverified: s.unverified, error: s.currentError, current: s.current, replies: s.replies, seq: s.seq })
+  globalThis.ZaloFriends = { render, update, sub, session, reload: loadCurrent, loadReplies, greet, refusal, daysNeeded, shared: { node, button, ask, PERSON, MAX_PEOPLE, MAX_MESSAGE }, onChange: fn => { changed = fn } }
 })()

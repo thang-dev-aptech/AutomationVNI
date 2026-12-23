@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.10')
+    assert.equal(report.phienBan, '1.10.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,7 +2618,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.10')
+    assert.equal(manifest.version, '1.10.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -5269,5 +5269,145 @@ test('Chromium 1.9.10: Zalo báo 10002 hay -69 cho một nhóm thì chỉ chốt
     assert.deepEqual([report.lichSu.soNhomCan, report.lichSu.soNhomXong], [3, 3])
     assert.deepEqual(Object.fromEntries((await w.idb('historyGroups')).map(g => [g.groupId, g.doneReason])), { 1001: 'zalo-10002', 1002: 'zalo--69', 1004: 'het-tin' })
     assert.equal(report.soDem['tin-cu-het_10002'], 1); assert.equal(report.soDem['tin-cu-het_-69'], 1)
+  } finally { await w.close() }
+})
+
+// ── 1.10.0: xem thành viên nhóm và mời kết bạn ───────────────────────────────────
+const memberId = i => String(880000001 + i)
+const memberInfo = (count, extra = {}) => ({ totalMember: count + 1, creatorId: '1', adminIds: [], setting: { lockViewMember: 0 }, memVerList: [`${FRIEND_UID}_0`, ...Array.from({ length: count }, (_, i) => `${memberId(i)}_0`)], currentMems: [], hasMoreMember: 0, ...extra })
+const memberWorld = async (infos, prepare = () => {}, people = {}) => {
+  const w = await friendWorld(people, world => { Object.assign(world.zalo.groupInfo, infos); for (const id of Object.keys(infos)) world.zalo.names[id] = `Lớp ${id}`; prepare(world) })
+  await w.touchGroups(Object.keys(infos))
+  await w.waitFor(async () => (await w.state()).chats.filter(chat => chat.isGroup).length >= Object.keys(infos).length, 'chưa thấy nhóm')
+  return w
+}
+const openMembers = async (w, group) => {
+  const page = await w.target(`chrome-extension://${w.extId}/panel.html`)
+  await panelScreen(w, page, 'members')
+  await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-part="groups"] [data-id="${group}"]')`), 'chưa hiện nhóm để chọn')
+  await w.run(page, `document.querySelector('[data-part="groups"] [data-id="${group}"]').click(); 1`)
+  return page
+}
+const memberText = (w, page) => w.run(page, 'document.getElementById("panel").innerText')
+const memberBoxes = (w, page) => w.run(page, `[...document.querySelectorAll('[data-part="people"] .person')].map(row => ({ id: row.querySelector('input').dataset.id, name: row.querySelector('.nm').textContent, state: row.querySelector('.st').textContent, off: row.querySelector('input').disabled, on: row.querySelector('input').checked }))`)
+const memberCalls = w => w.crm.grants.filter(row => row.kind === 'group-members').length
+const profileCalls = w => w.zalo.requests.filter(row => row.kind === 'profiles')
+const everythingKept = async w => JSON.stringify([await w.run(w.sw, '(async () => [await chrome.storage.local.get(null), await chrome.storage.session.get(null)])()'), await w.sendMessage({ type: 'technical-report' })])
+const tickMember = (w, page, id) => w.run(page, `document.querySelector('[data-part="people"] input[data-id="${id}"]').click(); 1`)
+
+test('Chromium 1.10.0: 120 người là một lời gọi danh sách và ba lời gọi tên; chỉ người được tick mới vào CRM và được mời', { timeout: 300000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(120) }, world => { world.crm.memberStates[memberId(3)] = 'friend' })
+  try {
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberBoxes(w, page)).length === 120, 'chưa hiện danh sách', 60000)
+    await w.waitFor(async () => (await memberText(w, page)).includes('120 thành viên, không tính bạn'), 'chưa lấy xong tên', 120000)
+    assert.equal(memberCalls(w), 4)
+    assert.deepEqual(profileCalls(w).map(row => row.ids.length), [50, 50, 20])
+    const times = w.zalo.requests.filter(row => ['names', 'profiles', 'cloud'].includes(row.kind))
+    for (const gap of gaps(times)) assert.ok(gap >= 15000, `hai lời gọi chỉ cách ${gap} ms`)
+    const rows = await memberBoxes(w, page)
+    assert.equal(rows[0].name, `Người ${memberId(0)}`)
+    assert.deepEqual(rows.filter(row => row.off).map(row => [row.id, row.state]), [[memberId(3), 'Đã là bạn']])
+    const kept = await everythingKept(w)
+    assert.doesNotMatch(kept, /8800000|8800001|ANH-KHONG-GUI/); assert.match(kept, /"soNguoi":120/)
+    assert.equal(await w.run(page, `[...document.querySelectorAll('button')].some(b => /tất cả|cả nhóm/i.test(b.textContent))`), false)
+
+    assert.equal((await sendButton(w, page)).off, true)
+    await tickMember(w, page, memberId(1)); await tickMember(w, page, memberId(100)); await tickMember(w, page, memberId(3))
+    await typeGreeting(w, page, FRIEND_TEXT)
+    assert.equal((await sendButton(w, page)).off, true, 'chưa xác nhận mà gửi được')
+    await tickConsent(w, page)
+    assert.deepEqual(await sendButton(w, page), { text: 'Gửi lời mời cho 2 người', off: false })
+    await w.run(page, `document.querySelector('[data-action="send"]').click(); 1`)
+    await w.waitFor(async () => w.crm.batch, 'CRM chưa nhận lượt')
+    const [sent] = w.crm.friendPanel.filter(row => row.action === 'member-batches')
+    assert.deepEqual(sent.body.members, [1, 100].map(i => ({ userId: memberId(i), name: `Người ${memberId(i)}` })))
+    assert.equal(sent.body.groupThreadId, '1001'); assert.equal(sent.body.consent, true)
+    await w.waitFor(async () => w.crm.batch.status === 'done', 'chưa mời xong', 90000)
+    const invites = w.zalo.friend('request')
+    assert.deepEqual(invites.map(row => [row.peer, row.message, row.reqsrc, row.srcParams]), [1, 100].map(i => [memberId(i), FRIEND_TEXT, 21, '{"groupid":"1001"}']))
+    assert.equal(w.zalo.friend('lookup').length, 0)
+    await w.waitFor(async () => { const now = await memberBoxes(w, page); return [1, 100].every(i => now[i].off && !now[i].on && now[i].state === 'Đã mời') }, 'người đã mời vẫn tick được', 30000)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.10.0: nhóm khoá xem chỉ hiện một câu, không mã nào ra khỏi trang; nhóm trống và nhóm không còn có câu riêng', { timeout: 240000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(5, { setting: { lockViewMember: 1 } }), 1002: memberInfo(0) })
+  try {
+    await w.run(w.sw, `globalThis.__seen110 = []; chrome.runtime.onMessage.addListener(m => { __seen110.push(JSON.stringify(m)) }); 1`)
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberText(w, page)).includes('Nhóm này khoá xem thành viên'), 'chưa báo nhóm khoá', 60000)
+    assert.equal((await memberBoxes(w, page)).length, 0)
+    assert.equal(await w.run(page, `document.querySelector('[data-part="compose"]').hidden`), true)
+    assert.doesNotMatch(await everythingKept(w) + await w.run(w.sw, 'JSON.stringify(__seen110)') + JSON.stringify(w.crm.log), /8800000/)
+    assert.equal(profileCalls(w).length, 0)
+    await w.run(page, `[...document.querySelectorAll('button')].find(b => b.textContent === 'Chọn nhóm khác').click(); document.querySelector('[data-id="1002"]').click(); 1`)
+    await w.waitFor(async () => (await memberText(w, page)).includes('Không có thành viên nào để hiện'), 'chưa báo nhóm trống', 60000)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.10.0: rời màn giữa chừng thì không hỏi Zalo thêm; ngắt kết nối thì danh sách biến mất', { timeout: 240000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(60) })
+  try {
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberBoxes(w, page)).length === 60, 'chưa hiện danh sách', 60000)
+    assert.ok((await memberBoxes(w, page)).every(row => row.off), 'chưa có tên mà tick được')
+    const before = profileCalls(w).length
+    await panelHome(w, page)
+    await sleep(20000)
+    assert.equal(profileCalls(w).length, before, 'đã rời màn mà vẫn hỏi tên')
+    assert.match(JSON.stringify(await w.sendMessage({ type: 'technical-report' })), /"xemThanhVien":null/)
+    const answer = await friends(w, { type: 'members-create', groupId: '1001', memberIds: [memberId(0)], clientRequestId: crypto.randomUUID(), template: 'x', consent: true, staffId: w.crm.staffId, login: (await w.state()).friends.login }, page)
+    assert.equal(answer.error, 'stale')
+    await panelScreen(w, page, 'members'); await w.run(page, `document.querySelector('[data-id="1001"]').click(); 1`)
+    await w.waitFor(async () => (await memberBoxes(w, page)).length === 60, 'không mở lại được', 60000)
+    await w.sendMessage({ type: 'disconnect' })
+    await w.waitFor(async () => !(await w.run(page, 'document.body.innerHTML')).includes(memberId(0)), 'ngắt rồi vẫn còn danh sách')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.10.0: đang gửi lời mời thì tải thành viên nhường, xong lượt mới tải; CRM cũ và chế độ thử có câu riêng', { timeout: 300000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(2) }, () => {}, friendPeople(3))
+  try {
+    await startFriends(w, 3)
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberText(w, page)).includes('Đang gửi lời mời kết bạn, sẽ tải tiếp khi rảnh'), 'chưa nói đang nhường', 30000)
+    await w.waitFor(async () => w.crm.batch.status === 'done', 'lượt gửi bị chặn', 120000)
+    assert.equal(memberCalls(w), 0)
+    w.crm.noMembers = true; w.crm.friendMode = 'TestPhones'
+    await w.waitFor(async () => (await memberText(w, page)).includes('CRM chưa cập nhật bản có phần này'), 'chưa báo CRM cũ', 90000)
+    assert.ok((await memberBoxes(w, page)).every(row => row.off), 'chưa biết trạng thái mà tick được')
+    w.crm.noMembers = false
+    await w.waitFor(async () => (await memberBoxes(w, page)).every(row => !row.off), 'chưa mở ô tick khi CRM trả lời lại', 60000)
+    await w.waitFor(async () => (await memberText(w, page)).includes('chế độ thử'), 'chưa nói chế độ thử', 30000)
+    await tickMember(w, page, memberId(0)); await typeGreeting(w, page, FRIEND_TEXT)
+    await tickConsent(w, page)
+    assert.equal((await sendButton(w, page)).off, true)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.10.0: người bị ẩn sau khi tải thì biến mất và không gửi được; tên chứa thẻ HTML hiện nguyên văn; nhân viên khác vào thì bỏ lựa chọn', { timeout: 240000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(3, { currentMems: [{ id: memberId(0), dName: '<img src=x onerror=alert(1)>' }, { id: memberId(1), dName: 'Bình' }, { id: memberId(2), dName: 'Chi' }] }) })
+  try {
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => { const rows = await memberBoxes(w, page); return rows.length === 3 && rows.every(row => !row.off) }, 'chưa tick được', 60000)
+    assert.equal(profileCalls(w).length, 0)
+    assert.equal((await memberBoxes(w, page))[0].name, '<img src=x onerror=alert(1)>')
+    assert.equal(await w.run(page, `document.querySelectorAll('[data-part="people"] img').length`), 0)
+    // Bàn phím: hàng giữ nguyên khi trạng thái mới tới, con trỏ không mất.
+    await w.run(page, `document.querySelector('input[data-id="${memberId(1)}"]').focus(); 1`)
+    await w.touchGroups(['1001']); await sleep(1500)
+    assert.equal(await w.run(page, 'document.activeElement.dataset.id'), memberId(1))
+    await tickMember(w, page, memberId(1)); await tickMember(w, page, memberId(2)); await typeGreeting(w, page, FRIEND_TEXT)
+    await w.run(w.zaloTab, `window.pushHidden(['${memberId(2)}']); 1`)
+    await w.waitFor(async () => !(await memberBoxes(w, page)).some(row => row.id === memberId(2)), 'người ẩn vẫn hiện', 60000)
+    assert.match((await sendButton(w, page)).text, /cho 1 người/)
+    const login = (await w.state()).friends.login
+    const refused = await friends(w, { type: 'members-create', groupId: '1001', memberIds: [memberId(2)], clientRequestId: crypto.randomUUID(), template: 'x', consent: true, staffId: w.crm.staffId, login }, page)
+    assert.equal(refused.error, 'stale')
+    w.crm.staffId = crypto.randomUUID(); await panelTestAuth(w)
+    await w.waitFor(async () => (await sendButton(w, page)).text.includes('cho 0 người'), 'nhân viên khác vẫn thấy lựa chọn cũ', 30000)
+    assert.equal(await w.run(page, `document.querySelector('[data-part="compose"] textarea').value`), '')
+    assert.equal(w.crm.friendPanel.filter(row => row.action === 'member-batches').length, 0)
   } finally { await w.close() }
 })

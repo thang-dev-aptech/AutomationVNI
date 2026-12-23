@@ -45,7 +45,7 @@ public sealed partial class ZaloPersonalFriendCallTests
     {
         await using var rig = await Rig.StartAsync();
         var item = (await MemberBatchAsync(rig, "7001"))[0];
-        Assert.Equal(new FriendCallNext(item, "request", (await rig.ItemAsync(item)).BatchId, "7001"), (await rig.StateAsync()).Friend);
+        Assert.Equal(new FriendCallNext(item, "request", (await rig.ItemAsync(item)).BatchId, "7001", "5001"), (await rig.StateAsync()).Friend);
 
         var (reply, nonce) = await rig.AskAsync(Request, item);
         Assert.Equal(new FriendCallPayload(null, "Chào Chị B"), reply.Friend);
@@ -68,7 +68,8 @@ public sealed partial class ZaloPersonalFriendCallTests
         var items = await MemberBatchAsync(rig, "7001", "7002");
         await rig.RefusedAsync("khong-con-hop-le", Lookup, items[0]);
         Assert.Equal(FriendInviteStatus.Cancelled, await rig.StatusAsync(items[0]));
-        Assert.Equal((items[1], "7002"), ((await rig.StateAsync()).Friend!.ItemId, (await rig.StateAsync()).Friend!.PeerId));
+        var next = (await rig.StateAsync()).Friend!;
+        Assert.Equal((items[1], "7002", "5001"), (next.ItemId, next.PeerId, next.GroupId));
     }
 
     [Fact]
