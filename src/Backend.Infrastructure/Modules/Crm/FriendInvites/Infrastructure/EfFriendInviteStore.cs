@@ -128,11 +128,19 @@ internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
 
     public async Task<bool> TryAddBatchAsync(FriendInviteBatchModel batch, IReadOnlyList<FriendInviteItemModel> items, CancellationToken ct)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Giữ khách tới lúc ghi xong: khách đang bị xoá hoặc gộp thì chờ, rồi báo chọn lại thay vì để lại dòng mời không còn khách.
+        var ids = items.Select(x => x.CrmCustomerId).Distinct().ToArray();
+        var live = await db.Database.SqlQuery<Guid>(
+            $"SELECT \"Id\" AS \"Value\" FROM \"CrmCustomers\" WHERE \"Id\" = ANY({ids}) AND NOT \"IsDeleted\" ORDER BY \"Id\" FOR KEY SHARE").ToListAsync(ct);
+        if (live.Count != ids.Length)
+            throw new FriendInviteRuleException(409, "CUSTOMERS_CHANGED", "Danh sách khách vừa thay đổi, hãy tải lại rồi chọn lại.", ids.Except(live).ToList());
         db.FriendInviteBatches.Add(batch);
         db.FriendInviteItems.AddRange(items);
         try
         {
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             return true;
         }
         catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))

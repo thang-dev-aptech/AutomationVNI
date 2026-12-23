@@ -2,7 +2,9 @@ using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.FriendInvites;
+using Backend.Modules.Crm.FriendInvites.Application;
 using Backend.Modules.Crm.Opportunities;
+using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
@@ -314,6 +316,65 @@ public sealed partial class ZaloPersonalPurgeTests
         Assert.Equal((ZaloPersonalPurgeStatus.Done, 0), (job.Status, job.CustomersDeleted));
         Assert.True(await ReadAsync(db => db.CrmCustomers.IgnoreQueryFilters().AnyAsync(x => x.Id == lan)));
         Assert.Equal(change == "co-hoi" ? 2 : 1, await ReadAsync(db => db.Set<CrmOpportunityModel>().CountAsync()));
+    }
+
+    [Fact]
+    public async Task OpportunityLinkedElsewhereWhileTheWorkerWaitsKeepsTheCustomer()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan);
+        var b = await PairAsync("keep", "Zalo Khác", admin);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var opportunity = await AddOpportunityAsync(await CustomerAsync(a, "lan"), a);
+        await PurgeEverythingAsync(a, admin, null, Name);
+
+        await using var staff = new AppDbContext(_database.Options);
+        await using var tx = await staff.Database.BeginTransactionAsync();
+        await staff.Set<CrmOpportunityModel>().Where(x => x.Id == opportunity).ExecuteUpdateAsync(s => s.SetProperty(x => x.SocialChannelId, b.ChannelId));
+        var worker = Task.Run(() => RunWorkerToEndAsync());
+        await WaitBlockedAsync(worker);
+        await tx.CommitAsync();
+        await worker;
+
+        Assert.Equal((1, 1), (await ReadAsync(db => db.CrmCustomers.CountAsync()), await ReadAsync(db => db.Set<CrmOpportunityModel>().CountAsync())));
+    }
+
+    /// <summary>Hai nơi gắn thêm dữ liệu cho khách mà không có khoá ngoại: phải chờ khách đang bị xoá, rồi từ chối.</summary>
+    [Theory]
+    [InlineData("co-hoi")]
+    [InlineData("loi-moi")]
+    public async Task WritersWaitForACustomerBeingDeletedAndThenRefuse(string writer)
+    {
+        var admin = await CreateUserAsync("Admin");
+        var b = await PairAsync("keep", "Zalo Khác", admin);
+        var customer = await AddCustomerAsync("nhan-vien");
+        await using var worker = new AppDbContext(_database.Options);
+        await using var tx = await worker.Database.BeginTransactionAsync();
+        await worker.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" = {customer} FOR UPDATE");
+        var write = Task.Run(async () =>
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            if (writer == "co-hoi")
+            {
+                await scope.ServiceProvider.GetRequiredService<ICrmOpportunityStore>()
+                    .InsertNewAsync(new CreateCrmOpportunityRequest { CrmCustomerId = customer, Title = "Học thử" });
+                return;
+            }
+            var now = DateTime.UtcNow;
+            var batch = new FriendInviteBatchModel { Id = Guid.NewGuid(), SocialChannelId = b.ChannelId, CreatedByUserId = admin,
+                ClientRequestId = Guid.NewGuid(), Status = FriendBatchStatus.Running, ConsentConfirmedAt = now, CreatedAt = now };
+            await scope.ServiceProvider.GetRequiredService<IFriendInviteStore>().TryAddBatchAsync(batch,
+                [new FriendInviteItemModel { Id = Guid.NewGuid(), BatchId = batch.Id, SocialChannelId = b.ChannelId, CrmCustomerId = customer,
+                    PhoneE164 = "+84901234567", Message = "Chào", CreatedAt = now }], default);
+        });
+        await WaitBlockedAsync(write);
+        await worker.CrmCustomers.Where(x => x.Id == customer).ExecuteDeleteAsync();
+        await tx.CommitAsync();
+
+        if (writer == "co-hoi") await Assert.ThrowsAsync<KeyNotFoundException>(() => write);
+        else Assert.Equal("CUSTOMERS_CHANGED", (await Assert.ThrowsAsync<FriendInviteRuleException>(() => write)).Code);
+        Assert.Equal((0, 0, 0), (await ReadAsync(db => db.Set<CrmOpportunityModel>().CountAsync()),
+            await ReadAsync(db => db.FriendInviteBatches.CountAsync()), await ReadAsync(db => db.FriendInviteItems.CountAsync())));
     }
 
     [Fact]

@@ -56,6 +56,8 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
 
   const loading = status === 'loading'
   const hasMore = data?.hasMore && data.search === query.search
+  // Đang tải thì giữ danh sách cũ cho đỡ nháy; tải lỗi thì không để kết quả của lần tìm trước nằm dưới từ khoá mới.
+  const showList = data?.members.length > 0 && (status !== 'error' || data.search === query.search)
 
   return (
     <dialog
@@ -94,7 +96,7 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
         {status === 'ready' && data.members.length === 0 && (
           <p className="crm-zalo-members-empty">{data.search ? 'Không có ai khớp tên này.' : 'Chưa có ai nhắn trong nhóm này.'}</p>
         )}
-        {data?.members.length > 0 && (
+        {showList && (
           <ul>
             {data.members.map((member) => (
               <li key={member.userId}>

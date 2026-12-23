@@ -23,8 +23,11 @@ public class EfCrmOpportunityStore(
 
     public async Task<Guid> InsertNewAsync(CreateCrmOpportunityRequest request, CancellationToken ct = default)
     {
-        var customer = await db.CrmCustomers.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == request.CrmCustomerId && !x.IsDeleted, ct)
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        // Giữ khách tới lúc ghi xong: khách đang bị xoá hoặc gộp thì chờ, để không tạo cơ hội cho khách không còn.
+        var customer = await db.CrmCustomers
+            .FromSqlInterpolated($"SELECT * FROM \"CrmCustomers\" WHERE \"Id\" = {request.CrmCustomerId} AND NOT \"IsDeleted\" FOR KEY SHARE")
+            .AsNoTracking().SingleOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("Khách hàng không tồn tại");
 
         if (request.ExpectedValue < 0)
@@ -78,6 +81,7 @@ public class EfCrmOpportunityStore(
 
         customers.StageLog(customer.Id, "OppCreate", JsonSerializer.Serialize(new { entity.Id, entity.Title }, JsonOpts));
         await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return entity.Id;
     }
 

@@ -157,6 +157,8 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         var locked = seen.ToArray();
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT \"Id\" FROM \"CrmCustomers\" WHERE \"Id\" = ANY({locked}) ORDER BY \"Id\" FOR UPDATE", ct);
+        // Khoá đủ rồi mới xét lại: mọi nơi gắn khách vào kênh khác đều phải giữ hàng khách, nên từ đây kết quả xét không đổi nữa.
+        var opportunities = (await ZaloPersonalPurgeTargets.LockOpportunitiesAsync(db, locked, ct)).ToLookup(x => x.CrmCustomerId, x => x.Id);
         var rows = await ZaloPersonalPurgeTargets.LoadAsync(db, channelId, batch, ct);
         // Vừa có lượt gộp kéo thêm hồ sơ chưa khoá vào nhóm: bỏ lượt này, vòng sau khoá lại cho đủ.
         if (rows.Any(x => !seen.Contains(x.Id))) return true;
@@ -164,7 +166,6 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         var confirmed = (await db.ZaloPersonalPurgeTraces.AsNoTracking()
             .Where(x => x.SocialChannelId == channelId && x.ToDelete && (x.Kind == ZaloPersonalPurgeTraceKind.Opportunity || locked.Contains(x.RefId)))
             .Select(x => new { x.Kind, x.RefId }).ToListAsync(ct)).Select(x => (x.Kind, x.RefId)).ToHashSet();
-        var opportunities = (await ZaloPersonalPurgeTargets.LockOpportunitiesAsync(db, locked, ct)).ToLookup(x => x.CrmCustomerId, x => x.Id);
         var ids = rows.GroupBy(x => x.Root)
             .Where(g => g.All(x => x.Deletable && confirmed.Contains((ZaloPersonalPurgeTraceKind.Customer, x.Id))
                 && opportunities[x.Id].All(o => confirmed.Contains((ZaloPersonalPurgeTraceKind.Opportunity, o)))))

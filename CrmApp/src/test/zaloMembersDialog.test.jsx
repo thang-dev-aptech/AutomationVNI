@@ -85,6 +85,16 @@ it('xem thêm thay bằng danh sách mới, không giữ người không còn kh
   expect(screen.queryByRole('button', { name: 'Xem thêm' })).toBeNull()
 })
 
+it('tìm bị lỗi thì không để kết quả của lần tìm trước dưới từ khoá mới', async () => {
+  get.mockResolvedValueOnce(page([member('1', 'An')])).mockRejectedValueOnce(new Error('mạng'))
+  show()
+  open()
+  await screen.findByText('An')
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Tìm thành viên theo tên' }), { target: { value: 'Bình' } })
+  await screen.findByRole('alert')
+  expect(screen.queryByText('An')).toBeNull()
+})
+
 it('kết quả tìm cũ về muộn không đè kết quả mới', async () => {
   const waiting = {}
   get.mockImplementation((url, { params }) => new Promise((resolve) => { waiting[params.search ?? ''] = resolve }))

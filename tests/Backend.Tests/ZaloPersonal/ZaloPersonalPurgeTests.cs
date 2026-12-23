@@ -60,7 +60,7 @@ public sealed partial class ZaloPersonalPurgeTests : IAsyncLifetime
         s.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<AppDbContext>();
         s.AddScoped<UsersService>(); s.AddCrmAutoAssign(); s.AddCrmTags(); s.AddCrmCustomers();
         s.AddSingleton(Options.Create(new SocialPublishOptions())); s.AddSingleton(Options.Create(new MetaOAuthOptions())); s.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
-        s.AddCrmMessagingAdapters(); s.AddPageMessaging(); s.AddZaloOa(cfg); s.AddZaloPersonal(cfg); s.AddCrmInbox(); s.AddCrmScheduledMessages();
+        s.AddCrmMessagingAdapters(); s.AddPageMessaging(); s.AddZaloOa(cfg); s.AddZaloPersonal(cfg); s.AddCrmInbox(); s.AddCrmScheduledMessages(); s.AddCrmOpportunities(); s.AddCrmZaloPanel();
         s.AddScoped<SocialCommentService>();
         _sp = s.BuildServiceProvider();
         return Task.CompletedTask;
