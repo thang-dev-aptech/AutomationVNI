@@ -200,14 +200,14 @@
       const read = await loadConversations(uid)
       if (!read) return
       emit({ kind: 'conversations', ownerUid: uid, replayGen: gen, matched: read.matched, read: read.read, bad: read.bad, chats: read.chats })
-      if (read.matched) listReady(uid)
+      if (read.matched && read.chats.length) listReady(uid)
     }
-    /** Tab mở lại sau khi đã ghép: đọc danh sách chat chỉ để nhận ra hàng được bấm và tên trên màn hình, không phát danh sách ra ngoài. */
+    /** Tab mở lại sau khi đã ghép: đọc danh sách chat chỉ để nhận ra hàng được bấm và tên trên màn hình, không phát danh sách ra ngoài. Danh sách còn trống (Zalo chưa ghi xong) thì nhịp phút sau đọc lại. */
     let listBusy = false
     const learnList = async uid => {
       if (!uid || loginUid !== uid || listKnown === uid || listBusy) return
       listBusy = true
-      try { if ((await loadConversations(uid))?.matched) listReady(uid) } finally { listBusy = false }
+      try { const read = await loadConversations(uid); if (read?.matched && read.chats.length) listReady(uid) } finally { listBusy = false }
     }
 
     // Mã tài khoản nằm ở thông tin đăng nhập, tên nằm ở hồ sơ: hai gói về riêng, không theo thứ tự cố định.

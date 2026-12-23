@@ -33,7 +33,7 @@ function renderCustomerScreen(el, screen, view) {
   root = el
   // Giữ đúng các thông báo của thẻ khách 1.7.0 (spec §3.4).
   const messages = { 'not-paired': 'Tiện ích chưa kết nối CRM.', 'no-chat': 'Bấm vào một chat cá nhân trong Zalo để xem khách.', blocked: 'Không hiện cho chat này', 'need-crm': 'Mở CRM và đăng nhập để xem thông tin khách' }
-  if (!view) { node('p', messages.blocked, root); return }
+  if (!view || view.waiting) { node('p', 'Đang chờ tab Zalo', root); return }
   if (messages[view.show]) { const s = section(); node('p', messages[view.show], s); if (view.show === 'need-crm') button(s, 'Mở CRM', () => send('panel-open-crm')); return }
   if (view.data?.kind === 'group') { node('p', 'Chat nhóm không có thẻ khách.', root); return }
   if (!view.data?.customer) { const s = section(); node('p', 'Chưa có trong CRM', s); button(s, 'Mở CRM', () => send('panel-open-crm')); return }

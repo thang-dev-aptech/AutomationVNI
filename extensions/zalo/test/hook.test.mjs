@@ -1194,3 +1194,12 @@ test('1.9.9: tên tài khoản lấy từ gói phiên khi hồ sơ chưa có tê
   p.login('khac')
   assert.deepEqual(p.events.filter(e => e.kind === 'account').at(-1), { kind: 'account', uid: 'khac', name: '', fromLogin: true })
 })
+test('1.9.9: danh sách trong trình duyệt còn trống thì lệnh list sau đọc lại', async () => {
+  const stores = { zdb_me: convStore([]) }
+  const p = makePage({ indexedDB: fakeIdb(stores).idb, panelClock: true }); p.login('me'); p.hide([])
+  listCmd(p); await pause(60)
+  stores.zdb_me = convStore(FOUR.map(userId => ({ userId, isGroup: false })))
+  listCmd(p); await pause(60)
+  p.click(namedRows(FOUR.map(id => [id, '']))[0])
+  assert.deepEqual(openEvents(p).at(-1).chat, { threadId: FOUR[0], isGroup: false })
+})

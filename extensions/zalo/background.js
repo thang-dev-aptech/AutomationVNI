@@ -72,7 +72,12 @@ const panelEvent = (id, fn) => {
   bumpPanel(id)
   return runInTab(id, async () => { try { await fn() } finally { appliedSeq.set(id, received) } })
 }
-const setOpenChat = (id, chat) => panelWrite(async () => {
+// Chat vừa bấm khi phần nền chưa biết danh sách ẩn (vừa thức dậy, hoặc tab Zalo khác đang tải): chỉ nằm trong bộ nhớ, không ghi storage, không hiện.
+// Xét lại khi đã biết; mọi lần đặt chat khác của tab đó đều bỏ nó.
+const pendingOpen = new Map() // tabId -> { uid, data, at }
+const PENDING_OPEN_MS = 60000
+const setOpenChat = (id, chat) => { pendingOpen.delete(id); return writeOpenChat(id, chat) }
+const writeOpenChat = (id, chat) => panelWrite(async () => {
   const { openChats = {} } = await chrome.storage.session.get('openChats')
   const previous = openChats[id]
   const comparable = previous && !previous.blocked ? { ownerUid: previous.ownerUid, threadId: previous.threadId, isGroup: previous.isGroup } : previous
@@ -82,7 +87,15 @@ const setOpenChat = (id, chat) => panelWrite(async () => {
   else delete openChats[id]
   await chrome.storage.session.set({ openChats })
 })
-const receivePanelOpen = (id, uid, data) => panelEvent(id, async () => {
+const receivePanelOpen = (id, uid, data) => panelEvent(id, () => applyPanelOpen(id, uid, data, Date.now()))
+const retryPendingOpen = () => {
+  for (const [id, entry] of [...pendingOpen]) panelEvent(id, async () => {
+    if (pendingOpen.get(id) !== entry) return // đã có lần bấm hoặc lần xoá mới hơn
+    pendingOpen.delete(id)
+    if (Date.now() - entry.at < PENDING_OPEN_MS) await applyPanelOpen(id, entry.uid, entry.data, entry.at)
+  }).catch(() => {})
+}
+const applyPanelOpen = async (id, uid, data, at) => {
   if (!await isCurrentDoc(id, data)) return
   if (data.chat == null) return setOpenChat(id, data.blocked ? { ownerUid: data.ownerUid, blocked: true } : null)
   const chat = data.chat
@@ -90,11 +103,17 @@ const receivePanelOpen = (id, uid, data) => panelEvent(id, async () => {
   const ready = await panelHiddenReady(id, uid, state)
   const hidden = await loadHidden(uid)
   const latest = hiddenLatest.get(uid)
-  const valid = typeof chat.threadId === 'string' && chat.threadId.length > 0 && chat.threadId.length <= 200 && typeof chat.isGroup === 'boolean' &&
-    state.deviceToken && uid === state.pairedUid && data.ownerUid === uid && (panelUids.get(id) || tabs.get(id)) === uid && ready && latest &&
-    !C.isHiddenChat(hidden, chat) && !C.isHiddenChat(latest, chat) && (state.serverChats || []).includes(C.chatKey(chat))
+  const possible = typeof chat.threadId === 'string' && chat.threadId.length > 0 && chat.threadId.length <= 200 && typeof chat.isGroup === 'boolean' &&
+    state.deviceToken && uid === state.pairedUid && data.ownerUid === uid && (panelUids.get(id) || tabs.get(id)) === uid &&
+    !C.isHiddenChat(hidden, chat) && !C.isHiddenChat(latest, chat)
+  if (possible && !(ready && latest)) {
+    await setOpenChat(id, null)
+    pendingOpen.set(id, { uid, data, at })
+    return
+  }
+  const valid = possible && (state.serverChats || []).includes(C.chatKey(chat))
   await setOpenChat(id, valid ? { ownerUid: uid, threadId: chat.threadId, isGroup: chat.isGroup } : { ownerUid: data.ownerUid, blocked: true })
-})
+}
 const receivePanelHidden = (uid, ids, sourceId) => {
   const incomplete = ids.length > MAX_HIDDEN_IDS
   // Một danh sách có thể đã cũ không bao giờ được mở lại chat trong lúc
@@ -160,6 +179,7 @@ const panelView = async id => {
   const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: !!session.panelAuth?.token && expiresAt > Date.now() && session.panelAuth.origin === state.crmOrigin })
   // Đang chờ danh sách ẩn (tab vừa mở, phần nền vừa thức dậy): không hiện gì, kể cả tên, nhưng cũng không đánh dấu chat là bị chặn.
   if (view.waiting) return { tabId: id, seq: seq0, ...view }
+  if (pendingOpen.has(id)) { retryPendingOpen(); return { tabId: id, seq: seq0, show: 'blocked', waiting: true } }
   if (chat && !chat.blocked && view.show === 'blocked') {
     await setOpenChat(id, { ownerUid: chat.ownerUid, blocked: true })
     if ((appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, seq: tabSeq.get(id) || 0, show: 'reload' }
@@ -1098,6 +1118,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     if (accepted) {
       if (heldLost) await locked(() => addLost(heldLost))
       for (const event of held) await onPageEvent(uid, event, tabId, true)
+      retryPendingOpen()
       replayMessages().catch(() => {}) // tab này vừa biết danh sách ẩn: nếu còn trong hạn sau ghép thì phát lại tin cho nó
       await pushSelection()
       drain()
@@ -2693,6 +2714,7 @@ chrome.tabs.onRemoved.addListener(id => {
     })
   }).catch(() => {})
   panelUids.delete(id)
+  pendingOpen.delete(id)
   touchTabVersion(id)
   clearTimeout(renewTimers.get(id)?.timer)
   renewTimers.delete(id)
@@ -2706,6 +2728,7 @@ chrome.tabs.onRemoved.addListener(id => {
   }).catch(() => {})
   if (friendRunning) activeSoon() // đang chờ vì mở hai tab Zalo: đóng bớt thì gửi tiếp, không đợi nhịp 1 phút
   announce(); drain() // tab vừa đóng có thể là tab đang phải đợi
+  retryPendingOpen()
   advanceSoon()
 })
 runActive() // phần nền vừa thức dậy: di trú, rồi ô activeRun của lần chạy trước (nếu có) theo bảng C4b
