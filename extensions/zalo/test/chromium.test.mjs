@@ -2067,10 +2067,13 @@ test('Chromium 1.7.0 nền: chat hợp lệ, chat bị từ chối và dấu blo
     assert.deepEqual(await stored(), { ownerUid: uid, blocked: true })
     assert.equal((await view()).show, 'blocked')
     await w.run(w.sw, `hiddenLatest.delete(${JSON.stringify(uid)})`)
+    // Từ 1.9.9: chưa biết danh sách ẩn thì chờ (không hiện, không ghi mã chat vào storage), không đánh dấu bị chặn nữa.
     await open({ threadId: 'panel-a', isGroup: false })
-    assert.deepEqual(await stored(), { ownerUid: uid, blocked: true })
+    assert.equal(await stored() ?? null, null)
+    const waiting = await view()
+    assert.equal(waiting.show, 'blocked'); assert.equal(waiting.waiting, true); assert.ok(!JSON.stringify(waiting).includes('panel-a'))
     assert.ok(!w.crm.log.some(x => x.path.startsWith('panel/')))
-    assert.ok(!JSON.stringify(await w.store('openChats')).includes('panel-a'))
+    assert.ok(!(await w.run(w.sw, `chrome.storage.session.get('openChats').then(x => JSON.stringify(x))`)).includes('panel-a'))
     assert.ok(Number.isInteger(id))
   } finally { await w.close() }
 })
