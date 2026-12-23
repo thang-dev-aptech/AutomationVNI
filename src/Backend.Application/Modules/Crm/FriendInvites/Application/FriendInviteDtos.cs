@@ -38,7 +38,7 @@ public sealed record FriendBatchDto(Guid Id, string Status, string? PauseReason,
 public sealed record FriendInviteCurrent(string Mode, int RemainingToday, FriendBatchDto? Batch, bool CanImport, Guid StaffId, string StaffName, string ChannelName);
 
 /// <summary>Người đang chạy lượt, lấy từ thẻ bảng bên; không bao giờ lấy từ body.</summary>
-public sealed record FriendInviteActor(Guid ChannelId, Guid UserId, string StaffName);
+public sealed record FriendInviteActor(Guid ChannelId, Guid DeviceId, Guid UserId, string StaffName);
 
 /// <summary>Yêu cầu không hợp luật: controller trả đúng mã HTTP và mã lỗi này.</summary>
 public sealed class FriendInviteRuleException(int status, string code, string message, IReadOnlyList<Guid>? customerIds = null)

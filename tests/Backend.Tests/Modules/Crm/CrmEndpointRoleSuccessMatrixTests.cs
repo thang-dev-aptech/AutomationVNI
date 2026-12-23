@@ -16,6 +16,7 @@ using Backend.Modules.Crm.ScheduledMessages;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.Notification;
 using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.PageMessage.ZaloPersonal.Api;
 using Backend.Modules.SocialChannel;
@@ -160,6 +161,12 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         _watcherUserId = await SeedUserAsync("watcher@matrix.test", "Reviewer");
         _channelId = await SeedChannelAsync();
         _panelChannel.Id = await SeedChannelAsync(zalo: true);
+        await using (var db = new AppDbContext(_options))
+        {
+            db.ZaloPersonalDevices.Add(new Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalDeviceModel
+            { Id = _panelChannel.DeviceId, SocialChannelId = _panelChannel.Id, Name = "Matrix", TokenHash = "matrix", CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
     }
 
     public async Task DisposeAsync()
@@ -274,6 +281,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         ["GET api/CrmInbox/sources"] = () => Url("api/CrmInbox/sources"),
         ["GET api/CrmInbox/channel-activity"] = () => Url("api/CrmInbox/channel-activity"),
         ["GET api/CrmInbox/message/{id:guid}/export"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}/export"),
+        ["GET api/CrmInbox/message/{id:guid}/zalo-members"] = async () => new Call($"api/CrmInbox/message/{await SeedZaloGroupAsync()}/zalo-members"),
         ["GET api/CrmInbox/message/{id:guid}"] = async () => new Call($"api/CrmInbox/message/{await SeedConversationAsync()}"),
         ["GET api/CrmInbox/comment/{id:guid}"] = async () => new Call($"api/CrmInbox/comment/{await SeedCommentAsync()}"),
         ["GET api/CrmInbox/{kind}/{id:guid}/customer"] = async () =>
@@ -725,6 +733,27 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         return id;
     }
 
+    private async Task<Guid> SeedZaloGroupAsync()
+    {
+        await using var db = new AppDbContext(_options);
+        var id = Guid.NewGuid();
+        var channelId = Guid.NewGuid();
+        var at = DateTime.UtcNow.AddMinutes(-10);
+        db.SocialChannels.Add(new SocialChannelModel
+        {
+            Id = channelId, Platform = SocialPlatform.Zalo, ChannelType = SocialChannelType.ZaloPersonal,
+            ExternalPageId = $"zalo-{id:N}", PageName = "Zalo công việc", CreatedAt = at, CreatedBy = "seed"
+        });
+        db.PageConversations.Add(new PageConversationModel
+        {
+            Id = id, SocialChannelId = channelId, ConversationKind = ZaloConversationKind.GmfGroup,
+            ExternalConversationId = $"zalo-personal:group:{id:N}", ParticipantExternalId = $"g-{id:N}",
+            LastMessageAt = at, CreatedAt = at, CreatedBy = "seed"
+        });
+        await db.SaveChangesAsync();
+        return id;
+    }
+
     private async Task<Guid> SeedCommentAsync()
     {
         await using var db = new AppDbContext(_options);
@@ -839,6 +868,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     private sealed class PanelChannel
     {
         public Guid Id { get; set; }
+        public Guid DeviceId { get; } = Guid.NewGuid();
     }
 
     private sealed class PanelTestAuthHandler(
@@ -858,7 +888,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                 new Claim(ClaimTypes.Name, $"{parts[0].ToLowerInvariant()}@matrix.test"),
                 new Claim(ClaimTypes.NameIdentifier, parts[1]),
                 new Claim(ClaimTypes.Role, parts[0]),
-                new Claim("channel_id", channel.Id.ToString()),
+                new Claim("channel_id", channel.Id.ToString()), new Claim("device_id", channel.DeviceId.ToString()),
                 new Claim("staff_name", "Matrix Staff")
             ], ZaloPanelAuthenticationHandler.SchemeName);
             return Task.FromResult(AuthenticateResult.Success(

@@ -1,6 +1,7 @@
 using Backend.Data;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Customers.Infrastructure;
@@ -162,8 +163,53 @@ public class EfCustomerIdentityStore(AppDbContext db) : ICustomerIdentityStore
         }
     }
 
+    public async Task<bool> HoldConversationAsync(Guid conversationId, Func<CustomerBackfillConversation, Task> work, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct)) return false;
+        var source = await (from conversation in db.PageConversations.AsNoTracking()
+                            join channel in db.SocialChannels.AsNoTracking() on conversation.SocialChannelId equals channel.Id
+                            where conversation.Id == conversationId && conversation.ParticipantExternalId != ""
+                            select new CustomerBackfillConversation(channel.Platform, conversation.SocialChannelId,
+                                conversation.ParticipantExternalId, conversation.ParticipantName, conversation.ParticipantAvatarUrl))
+            .SingleOrDefaultAsync(ct);
+        if (source is null) return false;
+        try
+        {
+            await work(source);
+            await tx.CommitAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
     public void AddCustomer(CrmCustomerModel customer) => db.CrmCustomers.Add(customer);
     public void AddIdentity(CrmCustomerIdentityModel identity) => db.CrmCustomerIdentities.Add(identity);
     public void AddSuggestion(CrmCustomerPhoneSuggestionModel suggestion) => db.CrmCustomerPhoneSuggestions.Add(suggestion);
-    public async Task SaveChangesAsync(CancellationToken ct) => await db.SaveChangesAsync(ct);
+
+    public async Task SaveChangesAsync(CancellationToken ct)
+    {
+        var added = db.ChangeTracker.Entries<CrmCustomerIdentityModel>().Where(x => x.State == EntityState.Added).ToList();
+        if (added.Count == 0)
+        {
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+        // Liên kết mới gắn khách với kênh: kênh đang xoá hoặc đã "xoá toàn bộ" thì không dựng lại khách của nó.
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        foreach (var channelId in added.Select(x => x.Entity.SocialChannelId).Distinct().Order())
+        {
+            if (await ZaloPersonalChannelGate.HoldAsync(db, channelId, ct)) continue;
+            foreach (var entry in added) entry.State = EntityState.Detached;
+            foreach (var entry in db.ChangeTracker.Entries<CrmCustomerModel>().Where(x => x.State == EntityState.Added).ToList())
+                entry.State = EntityState.Detached;
+            throw new KeyNotFoundException("Tài khoản Zalo này đã ngắt và xoá khỏi CRM");
+        }
+        await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+    }
 }

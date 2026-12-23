@@ -1,4 +1,5 @@
 using Backend.Modules.Crm.Inbox.Application;
+using Backend.Modules.PageMessage.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -34,6 +35,17 @@ public class CrmInboxController(CrmInboxService service) : ControllerBase
     public async Task<IActionResult> GetMessage(Guid id, CancellationToken ct)
     {
         var data = await service.GetMessageAsync(id, ct);
+        return data is null
+            ? NotFound(ApiResponse.Fail("NOT_FOUND", "Hội thoại không tồn tại"))
+            : Ok(ApiResponse.Ok(data));
+    }
+
+    /// <summary>Thành viên của nhóm Zalo cá nhân. Cùng quyền đọc với chi tiết hội thoại.</summary>
+    [HttpGet("message/{id:guid}/zalo-members")]
+    [Authorize(Roles = "Admin,ContentManager,Reviewer")]
+    public async Task<IActionResult> GetZaloMembers(Guid id, [FromQuery] ZaloGroupMembersRequest request, CancellationToken ct)
+    {
+        var data = await service.GetZaloGroupMembersAsync(id, request, ct);
         return data is null
             ? NotFound(ApiResponse.Fail("NOT_FOUND", "Hội thoại không tồn tại"))
             : Ok(ApiResponse.Ok(data));

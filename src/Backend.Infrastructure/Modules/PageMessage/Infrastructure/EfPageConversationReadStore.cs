@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.Infrastructure;
 
-public sealed class EfPageConversationReadStore(AppDbContext db, IZaloReplyStateReader? replyState = null, TimeProvider? timeProvider = null) : IPageConversationReadStore
+public sealed partial class EfPageConversationReadStore(AppDbContext db, IZaloReplyStateReader? replyState = null, TimeProvider? timeProvider = null) : IPageConversationReadStore
 {
     private static readonly TimeSpan StandardReplyWindow = TimeSpan.FromHours(24);
 

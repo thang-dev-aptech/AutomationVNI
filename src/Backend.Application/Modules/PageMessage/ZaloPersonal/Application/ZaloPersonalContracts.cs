@@ -22,7 +22,8 @@ public sealed record ZaloPersonalDeviceInfo(Guid Id, string Name, DateTime Creat
     DateTime? LastSeenAt, DateTime? RevokedAt, Guid? CreatedByUserId = null, string? CreatedByName = null,
     bool CreatedByLocked = false);
 public sealed record ZaloPersonalChat(string ThreadId, bool IsGroup, string Name);
-public sealed record ZaloPersonalPairResult(string DeviceToken, Guid ChannelId);
+/// <summary><paramref name="HistoryEpoch"/>: mã lần "xoá toàn bộ" xong gần nhất của kênh, null nếu chưa có. Tiện ích dựa vào đó để lấy lại tin cũ từ đầu.</summary>
+public sealed record ZaloPersonalPairResult(string DeviceToken, Guid ChannelId, Guid? HistoryEpoch = null);
 public sealed record ZaloPersonalDeviceIdentity(Guid DeviceId, Guid ChannelId, string ZaloUserId);
 public sealed record ZaloPersonalAttachment(string? Kind, string? Url, string? ThumbnailUrl, string? Title);
 public sealed record ZaloPersonalIncomingMessage(string? Type, string? MessageId, string? ThreadId,
@@ -49,7 +50,17 @@ public sealed class ZaloPersonalDeviceRevokedException : UnauthorizedAccessExcep
 /// <summary>Lần xoá lịch sử chat mới nhất của một kênh. Chỉ số đếm và mã kỹ thuật (K4).</summary>
 public sealed record ZaloPersonalPurgeInfo(Guid JobId, string Status, DateTime RequestedAt, DateTime? CompletedAt,
     int ConversationsDeleted, int MessagesDeleted, int OtherRowsDeleted, string? LastErrorCode,
-    Guid RequestedByUserId, string? RequestedByName);
+    Guid RequestedByUserId, string? RequestedByName, string Scope, int CustomersDeleted);
+
+/// <summary>Số dòng "xoá toàn bộ" sẽ xoá, và số khách của kênh được giữ vì còn nguồn khác. Cùng câu truy vấn với lúc xoá.</summary>
+public sealed record ZaloPersonalPurgePreview(int Conversations, int Messages, int Customers, int Opportunities, int KeptCustomers, string Fingerprint);
+public sealed record ZaloPersonalPurgePreviewResult(ZaloPersonalPurgeStatusCode Status, ZaloPersonalPurgePreview? Preview = null);
+
+/// <summary>
+/// "Xoá toàn bộ" kèm mã tóm tắt đúng những khách và cơ hội Admin đã xem ở màn xác nhận; khác lúc xoá thì không xoá gì.
+/// Không so số lượng: một khách ra và một khách vào thì số vẫn như cũ nhưng người bị xoá đã khác.
+/// </summary>
+public sealed record ZaloPersonalPurgeEverything(string Fingerprint);
 
 public enum ZaloPersonalPurgeStatusCode
 {
@@ -63,7 +74,9 @@ public enum ZaloPersonalPurgeStatusCode
     /// <summary>Người gọi không còn là Admin hay người ghép còn hiệu lực.</summary>
     Forbidden,
     /// <summary>Thử lại một job không ở trạng thái lỗi.</summary>
-    NotFailed
+    NotFailed,
+    /// <summary>Số khách hoặc cơ hội đã đổi từ lúc Admin xem số lượng.</summary>
+    CountsChanged
 }
 
 public sealed record ZaloPersonalPurgeResult(ZaloPersonalPurgeStatusCode Status, ZaloPersonalPurgeInfo? Job = null);
@@ -144,7 +157,11 @@ public interface IZaloPersonalStore
     /// Pha 1: ngắt nếu còn hoạt động, ẩn hội thoại, gỡ cơ hội, tạo job. <paramref name="onlyOwnedBy"/> khác null: người
     /// ghép chỉ xoá được kênh mà mọi thiết bị từng ghép đều do họ ghép.
     /// </summary>
-    Task<ZaloPersonalPurgeResult> RequestPurgeAsync(Guid channelId, Guid actorUserId, Guid? onlyOwnedBy, string confirmName, CancellationToken ct)
+    Task<ZaloPersonalPurgeResult> RequestPurgeAsync(Guid channelId, Guid actorUserId, Guid? onlyOwnedBy, string confirmName, CancellationToken ct,
+        ZaloPersonalPurgeEverything? everything = null)
+        => throw new NotSupportedException("History purge is not configured.");
+    /// <summary>Số lượng cho màn xác nhận "xoá toàn bộ". Chỉ Admin còn hiệu lực.</summary>
+    Task<ZaloPersonalPurgePreviewResult> PreviewPurgeAsync(Guid channelId, Guid actorUserId, CancellationToken ct)
         => throw new NotSupportedException("History purge is not configured.");
     Task<ZaloPersonalPurgeResult> GetPurgeAsync(Guid channelId, Guid actorUserId, Guid? onlyOwnedBy, CancellationToken ct)
         => throw new NotSupportedException("History purge is not configured.");
@@ -197,8 +214,11 @@ public sealed class ZaloPersonalService(IZaloPersonalStore store)
     public Task<IReadOnlyList<ZaloPersonalAuditInfo>> GetAuditAsync(int take, CancellationToken ct) => store.GetAuditAsync(take, ct);
     public Task<bool> AcknowledgeStaffChannelAsync(Guid channelId, Guid admin, CancellationToken ct)
         => store.AcknowledgeStaffChannelAsync(channelId, admin, ct);
-    public Task<ZaloPersonalPurgeResult> RequestPurgeAsync(Guid channelId, Guid actor, Guid? onlyOwnedBy, string confirmName, CancellationToken ct)
-        => store.RequestPurgeAsync(channelId, actor, onlyOwnedBy, confirmName, ct);
+    public Task<ZaloPersonalPurgeResult> RequestPurgeAsync(Guid channelId, Guid actor, Guid? onlyOwnedBy, string confirmName, CancellationToken ct,
+        ZaloPersonalPurgeEverything? everything = null)
+        => store.RequestPurgeAsync(channelId, actor, onlyOwnedBy, confirmName, ct, everything);
+    public Task<ZaloPersonalPurgePreviewResult> PreviewPurgeAsync(Guid channelId, Guid actor, CancellationToken ct)
+        => store.PreviewPurgeAsync(channelId, actor, ct);
     public Task<ZaloPersonalPurgeResult> GetPurgeAsync(Guid channelId, Guid actor, Guid? onlyOwnedBy, CancellationToken ct)
         => store.GetPurgeAsync(channelId, actor, onlyOwnedBy, ct);
     public Task<ZaloPersonalPurgeResult> RetryPurgeAsync(Guid jobId, Guid actor, Guid? onlyOwnedBy, CancellationToken ct)

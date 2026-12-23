@@ -3,6 +3,7 @@ using Backend.Data;
 using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.FriendInvites.Application;
 using Backend.Modules.Crm.Tags;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.FriendInvites.Infrastructure;
@@ -126,13 +127,24 @@ internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
     public async Task<string> GetChannelNameAsync(Guid channelId, CancellationToken ct)
         => await db.SocialChannels.AsNoTracking().Where(x => x.Id == channelId).Select(x => x.PageName).FirstOrDefaultAsync(ct) ?? "";
 
-    public async Task<bool> TryAddBatchAsync(FriendInviteBatchModel batch, IReadOnlyList<FriendInviteItemModel> items, CancellationToken ct)
+    public async Task<bool> TryAddBatchAsync(Guid deviceId, FriendInviteBatchModel batch, IReadOnlyList<FriendInviteItemModel> items, CancellationToken ct)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Kênh trước khách, cùng thứ tự với worker "xoá toàn bộ": yêu cầu tới muộn không được để lại số điện thoại và lời chào trên kênh đã xoá.
+        if (!await ZaloPersonalChannelGate.HoldForDeviceAsync(db, batch.SocialChannelId, deviceId, ct))
+            throw new FriendInviteRuleException(409, "CHANNEL_DISCONNECTED", "Tài khoản Zalo này vừa ngắt khỏi CRM, hãy kết nối lại.");
+        // Giữ khách tới lúc ghi xong: khách đang bị xoá hoặc gộp thì chờ, rồi báo chọn lại thay vì để lại dòng mời không còn khách.
+        var ids = items.Select(x => x.CrmCustomerId).Distinct().ToArray();
+        var live = await db.Database.SqlQuery<Guid>(
+            $"SELECT \"Id\" AS \"Value\" FROM \"CrmCustomers\" WHERE \"Id\" = ANY({ids}) AND NOT \"IsDeleted\" ORDER BY \"Id\" FOR KEY SHARE").ToListAsync(ct);
+        if (live.Count != ids.Length)
+            throw new FriendInviteRuleException(409, "CUSTOMERS_CHANGED", "Danh sách khách vừa thay đổi, hãy tải lại rồi chọn lại.", ids.Except(live).ToList());
         db.FriendInviteBatches.Add(batch);
         db.FriendInviteItems.AddRange(items);
         try
         {
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             return true;
         }
         catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))

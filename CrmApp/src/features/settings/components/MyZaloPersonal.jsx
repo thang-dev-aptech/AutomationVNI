@@ -7,7 +7,7 @@ import { useZaloExtensionStore } from '../../zaloExtension/zaloExtensionStore'
 import { zaloPersonalApi } from '../api/settingsApi'
 import ZaloExtensionStatus from './ZaloExtensionStatus'
 import { PurgeDialog, PurgeStatus } from './ZaloPurgeHistory'
-import { purgeOpen } from './zaloPurgeStatus'
+import { purgeEverything, purgeOpen } from './zaloPurgeStatus'
 
 const OFFLINE_AFTER_MS = 2 * 60 * 1000
 const REFRESH_MS = 30 * 1000
@@ -138,7 +138,7 @@ export default function MyZaloPersonal({ active = true, onDisabled }) {
           </div>
           {account.canPurge === false && <small data-testid="my-zalo-purge-ask-admin">Có máy do người khác ghép. Nhờ Admin xoá lịch sử.</small>}
           <PurgeStatus purge={account.purge} busy={busy} testId={`my-zalo-purge-${account.channelId}`}
-            onRetry={account.canPurge && account.purge ? () => void act(() => zaloPersonalApi.retryPurge(account.purge.jobId), 'Không thử lại được.') : undefined} />
+            onRetry={account.canPurge && account.purge && !purgeEverything(account.purge) ? () => void act(() => zaloPersonalApi.retryPurge(account.purge.jobId), 'Không thử lại được.') : undefined} />
           {account.live.length > 0 && (
             <ul className="crm-zalo-personal-devices">
               {account.live.map((d) => {

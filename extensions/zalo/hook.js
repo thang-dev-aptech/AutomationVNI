@@ -60,6 +60,7 @@
       const out = []
       const merged = new Map() // (kho, dang) -> { kho, dang, n }: cộng sau khi từng kho vật lý đã ra dòng
       let budget = core.RECORD_MAX_SAMPLES
+      let messageFields = [] // tên trường và kiểu của kho message, không có giá trị
       for (const info of (await indexedDB.databases()).slice(0, 20)) {
         if (late()) return { khoTrang: [], banGhiKho: [] }
         const wantRecords = core.storageName(info.name) === 'zdb_#'
@@ -102,6 +103,7 @@
                   if (late()) { try { tx.abort() } catch {} return }
                   const records = (Array.isArray(all.result) ? all.result : []).slice(0, limit)
                   samples.push({ kho, paths, keys: records.map(record => core.recordKeys(record)).filter(Boolean) })
+                  if (kho === 'message' && !messageFields.length) messageFields = core.fieldRows(records)
                   budget += limit - records.length // trả lại phần chưa dùng
                 }
               })
@@ -120,7 +122,7 @@
         }
       }
       if (late()) return { khoTrang: [], banGhiKho: [] }
-      return { khoTrang: core.cleanStores(out), banGhiKho: [...merged.values()].slice(0, 40) }
+      return { khoTrang: core.cleanStores(out), banGhiKho: [...merged.values()].slice(0, 40), truongTin: messageFields }
     }
     const shapeReport = async id => {
       const ctl = { deadline: performance.now() + 3000, expired: false, live: new Set() }
@@ -133,7 +135,7 @@
         if (got && !ctl.expired) found = got
       } catch { /* mọi lỗi: để rỗng */ }
       clearTimeout(timer)
-      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', bangBen: panel, hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho })
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang', bangBen: panel, hinhGoi: core.shapeRows(shapes), khac: shapes.other, khoTrang: found.khoTrang, banGhiKho: found.banGhiKho, truongTin: found.truongTin || [] })
     }
 
     /**
@@ -442,7 +444,17 @@
     // ── Lời gọi chủ động: prepare rồi fire ──────────────────────────────────────
     const resourceUrls = () => performance.getEntriesByType('resource').map(entry => entry.name)
     const versionOf = () => core.pickVersion(resourceUrls())
-    const imeiOf = () => core.pickImei(resourceUrls()) // chỉ nằm trong bộ nhớ trang
+    // Mã thiết bị chỉ nằm trong bộ nhớ trang. Nghe từ đầu vì bảng tài nguyên của trang có thể đầy hoặc bị trang xoá.
+    let seenImei = ''
+    let seenImeiAt = -Infinity
+    let imeiWatch = null
+    // Trình duyệt báo theo lúc tải xong, nên so theo lúc bắt đầu: yêu cầu cũ về muộn không được đè mã mới hơn.
+    const noteImei = entries => { for (const entry of entries) { const imei = core.pickImei([entry.name]); if (imei && entry.startTime >= seenImeiAt) { seenImei = imei; seenImeiAt = entry.startTime } } }
+    quiet(() => { imeiWatch = new PerformanceObserver(found => quiet(() => noteImei(found.getEntries()))); imeiWatch.observe({ type: 'resource', buffered: true }) })
+    // Mã nghe được luôn mới hơn hoặc bằng mã trong bảng: bảng đầy thì chỉ còn địa chỉ cũ, có thể của tài khoản trước.
+    const imeiOf = () => { quiet(() => noteImei(imeiWatch?.takeRecords() || [])); return seenImei || core.pickImei(resourceUrls()) }
+    // Chỉ để chẩn đoán: trang có tự lưu mã không. Không đọc giá trị ra ngoài và không dùng để gọi.
+    const imeiStored = () => { try { return !!globalThis.localStorage?.getItem('z_uuid') } catch { return false } }
     const used = new Set() // nonce đã phát (giữ gần nhất)
     let lastActiveAt = -Infinity
     let lastActiveTask = ''
@@ -528,7 +540,9 @@
         const named = core.readShape(found, record.uid).groups || []
         if (named.length && record.uid === ownUid()) groups = [...groups, ...named].slice(-1000)
         if (named.length) emit({ kind: 'groups', ownerUid: record.uid, groups: named })
-        return result(id, { ok: true, reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length })
+        let thanhVien = [] // chỉ là số đo: đo lỗi thì lệnh hỏi tên vẫn thành công
+        try { thanhVien = core.memberShapes(found, record.uid) } catch { /* bỏ số đo */ }
+        return result(id, { ok: true, reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length, thanhVien })
       } catch { result(id, { ok: false, reason: 'loi-giai-ma' }) } finally { busy = false; controller.abort() }
     }
     // Kiểm lại và gọi fetch trong cùng một lượt chạy đồng bộ: không có await giữa lúc kiểm và lúc gọi.
@@ -573,7 +587,7 @@
       const names = readiness('group-names')
       const history = readiness('group-history')
       const reason = !names.hasKey ? 'khong-co-khoa' : !names.hasBase ? 'khong-co-dia-chi' : !names.hasVersion ? 'khong-ro-phien-ban' : 'san-sang'
-      emit({ kind: 'request-result', id, ok: reason === 'san-sang', phase: 'truoc-phat', reason, coImei: history.hasImei, coDiaChiLichSu: history.hasBase })
+      emit({ kind: 'request-result', id, ok: reason === 'san-sang', phase: 'truoc-phat', reason, coImei: history.hasImei, coMaTrongKho: imeiStored(), coDiaChiLichSu: history.hasBase })
     }
     document.addEventListener('crm-zalo-command', event => quiet(() => {
       let command

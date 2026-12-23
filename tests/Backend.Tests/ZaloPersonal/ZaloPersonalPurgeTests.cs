@@ -37,7 +37,7 @@ namespace Backend.Tests.ZaloPersonal;
 /// Kế hoạch 16/12/2026 "ngắt kèm xoá lịch sử chat": pha 1 (ẩn ngay, ngắt, job), pha 2 (worker xoá cứng theo lô, thử lại),
 /// quyền của người ghép (mục H), chặn ghép lại khi đang xoá (B4), mốc chặn tin cũ (B5). Dịch vụ CRM thật như ZaloPersonalReceiveTests.
 /// </summary>
-public sealed class ZaloPersonalPurgeTests : IAsyncLifetime
+public sealed partial class ZaloPersonalPurgeTests : IAsyncLifetime
 {
     private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private readonly MutableTimeProvider _clock = new(DateTimeOffset.UtcNow);
@@ -60,7 +60,7 @@ public sealed class ZaloPersonalPurgeTests : IAsyncLifetime
         s.AddIdentityCore<ApplicationUser>().AddRoles<ApplicationRole>().AddEntityFrameworkStores<AppDbContext>();
         s.AddScoped<UsersService>(); s.AddCrmAutoAssign(); s.AddCrmTags(); s.AddCrmCustomers();
         s.AddSingleton(Options.Create(new SocialPublishOptions())); s.AddSingleton(Options.Create(new MetaOAuthOptions())); s.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
-        s.AddCrmMessagingAdapters(); s.AddPageMessaging(); s.AddZaloOa(cfg); s.AddZaloPersonal(cfg); s.AddCrmInbox(); s.AddCrmScheduledMessages();
+        s.AddCrmMessagingAdapters(); s.AddPageMessaging(); s.AddZaloOa(cfg); s.AddZaloPersonal(cfg); s.AddCrmInbox(); s.AddCrmScheduledMessages(); s.AddCrmOpportunities(); s.AddCrmZaloPanel();
         s.AddScoped<SocialCommentService>();
         _sp = s.BuildServiceProvider();
         return Task.CompletedTask;

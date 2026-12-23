@@ -35,6 +35,10 @@ public class PageMessageService
     public Task<PageConversationResponse?> GetAsync(Guid id, CancellationToken ct = default)
         => _queries.GetAsync(id, ct);
 
+    public Task<ZaloGroupMembersResponse?> GetZaloPersonalGroupMembersAsync(
+        Guid id, ZaloGroupMembersRequest request, CancellationToken ct = default)
+        => _queries.GetZaloPersonalGroupMembersAsync(id, request, ct);
+
     public Task<SyncPageMessagesResult> SyncAsync(
         SyncPageMessagesRequest request,
         CancellationToken ct = default)

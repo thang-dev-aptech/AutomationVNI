@@ -3834,6 +3834,11 @@ namespace Backend.Migrations
                     b.Property<int>("ConversationsDeleted")
                         .HasColumnType("integer");
 
+                    b.Property<int>("CustomersDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<DateTime>("Cutoff")
                         .HasColumnType("timestamp with time zone");
 
@@ -3856,6 +3861,13 @@ namespace Backend.Migrations
                     b.Property<Guid>("RequestedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("lich-su");
+
                     b.Property<Guid>("SocialChannelId")
                         .HasColumnType("uuid");
 
@@ -3863,6 +3875,11 @@ namespace Backend.Migrations
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
+
+                    b.Property<bool>("TracksCustomers")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.HasKey("Id");
 
@@ -3876,6 +3893,28 @@ namespace Backend.Migrations
                     b.HasIndex("Status", "NextAttemptAt");
 
                     b.ToTable("ZaloPersonalPurgeJobs", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalPurgeTraceModel", b =>
+                {
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<Guid>("RefId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("ToDelete")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("SocialChannelId", "Kind", "RefId");
+
+                    b.HasIndex("Kind", "RefId");
+
+                    b.ToTable("ZaloPersonalPurgeTraces", (string)null);
                 });
 
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSelectedChatModel", b =>
@@ -5378,6 +5417,15 @@ namespace Backend.Migrations
                 });
 
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalPurgeJobModel", b =>
+                {
+                    b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
+                        .WithMany()
+                        .HasForeignKey("SocialChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalPurgeTraceModel", b =>
                 {
                     b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
                         .WithMany()

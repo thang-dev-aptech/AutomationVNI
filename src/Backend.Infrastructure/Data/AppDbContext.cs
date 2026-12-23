@@ -149,6 +149,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
     public DbSet<ZaloPersonalStaffChannelModel> ZaloPersonalStaffChannels => Set<ZaloPersonalStaffChannelModel>();
     public DbSet<ZaloPersonalPurgeJobModel> ZaloPersonalPurgeJobs => Set<ZaloPersonalPurgeJobModel>();
+    public DbSet<ZaloPersonalPurgeTraceModel> ZaloPersonalPurgeTraces => Set<ZaloPersonalPurgeTraceModel>();
 
     public DbSet<FriendInviteBatchModel> FriendInviteBatches => Set<FriendInviteBatchModel>();
     public DbSet<FriendInviteItemModel> FriendInviteItems => Set<FriendInviteItemModel>();
@@ -280,6 +281,18 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             // Một kênh có tối đa một lần xoá chưa xong: bấm hai lần hay hai người bấm cùng lúc vẫn chỉ một job.
             e.HasIndex(x => x.SocialChannelId).IsUnique().HasFilter("\"Status\" <> 'xong'")
                 .HasDatabaseName("IX_ZaloPersonalPurgeJobs_OneOpenPerChannel");
+            // Mặc định ở DB dành cho job của bản cũ: phạm vi "lich-su", không ghi dấu vết.
+            e.Property(x => x.Scope).HasMaxLength(16).IsRequired().HasDefaultValue(ZaloPersonalPurgeScope.History);
+            e.Property(x => x.CustomersDeleted).HasDefaultValue(0);
+            e.Property(x => x.TracksCustomers).HasDefaultValue(false);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalPurgeTraceModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPurgeTraces");
+            e.HasKey(x => new { x.SocialChannelId, x.Kind, x.RefId });
+            e.Property(x => x.Kind).HasMaxLength(8).IsRequired();
+            e.HasIndex(x => new { x.Kind, x.RefId });
             e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ZaloPersonalProfileModel>(e =>

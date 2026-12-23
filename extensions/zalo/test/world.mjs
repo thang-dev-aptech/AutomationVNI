@@ -138,7 +138,7 @@ const createCrm = () => {
         const t = crm.reuseToken || `tok-${crm.tokens.size + 1}-${randomUUID().slice(0, 8)}`
         const ch = channelOf(body.zaloUserId)
         crm.tokens.set(t, { uid: body.zaloUserId }); ch.devices.set(t, { revoked: false, handoff: null, createdAt: Date.now() })
-        return send(res, 200, { deviceToken: t, channelId: `channel-${body.zaloUserId}` })
+        return send(res, 200, { deviceToken: t, channelId: `channel-${body.zaloUserId}`, ...(crm.historyEpoch === undefined ? {} : { historyEpoch: crm.historyEpoch }) })
       }
       const info = crm.tokens.get(token)
       const dev = info && channelOf(info.uid).devices.get(token)
@@ -273,7 +273,7 @@ const createCrm = () => {
 
 const pageHtml = port => `<!doctype html><meta charset="utf-8"><title>Zalo giả</title><script>
   window.boot = async () => {
-    for (const path of ['/api/login/getLoginInfo?imei=${SECRETS.imei}&zpw_ver=645&zpw_type=30', '/me', '/groups', '/hidden']) {
+    for (const path of ['/api/login/getServerInfo?imei=${SECRETS.imei}&type=30', '/api/login/getLoginInfo?params=da-ma-hoa&zpw_ver=645&zpw_type=30', '/me', '/groups', '/hidden']) {
       try { const t = await (await fetch(path)).text(); JSON.parse(t) } catch {}
     }
   }
@@ -297,7 +297,7 @@ const createZalo = () => {
   const zalo = {
     uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
     groups: {}, // id -> mảng tin, mới tới cũ
-    requests: [], names: {}, // names: id -> tên thật của getmg-v2
+    requests: [], groupInfo: {}, names: {}, // names: id -> tên thật của getmg-v2
     cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
@@ -308,7 +308,10 @@ const createZalo = () => {
     const url = new URL(req.url, 'http://x')
     const origin = `http://127.0.0.1:${zalo.port}`
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
+    if (url.pathname === '/api/login/getServerInfo' && url.searchParams.has('cham')) return setTimeout(() => json(res, { error_code: 0, data: {} }), Number(url.searchParams.get('cham')))
+    if (url.pathname === '/api/login/getServerInfo') return json(res, { error_code: 0, data: {} }) // như Zalo Web thật: chỉ địa chỉ này có imei
     if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin], friend: [origin] } } } })
+    if (url.pathname === '/chua-dang-nhap') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Zalo giả chưa đăng nhập</title>') }
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
     if (url.pathname === '/hidden') { if (zalo.holdHidden) await zalo.holdHidden; return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } }) }
@@ -357,7 +360,7 @@ const createZalo = () => {
         zalo.requests.push({ kind: 'names', path: url.pathname, at: Date.now(), ids, search: url.search })
         if (zalo.namesMode === 'redirect') { res.writeHead(307, { location: '/api/other/path' }); return res.end() }
         if (zalo.namesMode === 'error') return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: -69, data: null }) })
-        json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { gridInfoMap: Object.fromEntries(ids.map(id => [id, { name: zalo.names[id] || `Tên ${id}`, totalMember: 3 }])) } }) })
+        json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { gridInfoMap: Object.fromEntries(ids.map(id => [id, { name: zalo.names[id] || `Tên ${id}`, totalMember: 3, ...zalo.groupInfo[id] }])) } }) })
       })
       return
     }

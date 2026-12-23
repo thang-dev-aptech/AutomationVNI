@@ -23,7 +23,7 @@ public sealed class FriendInviteController : ControllerBase
 
     private FriendInviteService Invites => HttpContext.RequestServices.GetRequiredService<FriendInviteService>();
     private Guid ChannelId => Guid.Parse(User.FindFirstValue("channel_id")!);
-    private FriendInviteActor Actor => new(ChannelId, Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
+    private FriendInviteActor Actor => new(ChannelId, Guid.Parse(User.FindFirstValue("device_id")!), Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
         User.FindFirstValue("staff_name") ?? "");
 
     /// <summary>POST dù chỉ đọc: ô tìm có thể là số điện thoại, không được nằm trong URL (nhật ký của proxy); 1.000 mã cũng không vừa URL.</summary>

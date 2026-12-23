@@ -6,6 +6,7 @@ using Backend.Modules.Crm.Opportunities.Application;
 using Backend.Modules.Crm.Opportunities.Domain;
 using Backend.Modules.Users;
 using Backend.Shared.Repositories;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Opportunities.Infrastructure;
@@ -23,8 +24,16 @@ public class EfCrmOpportunityStore(
 
     public async Task<Guid> InsertNewAsync(CreateCrmOpportunityRequest request, CancellationToken ct = default)
     {
-        var customer = await db.CrmCustomers.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == request.CrmCustomerId && !x.IsDeleted, ct)
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        // Kênh và hội thoại trước khách, cùng thứ tự với worker xoá: không tạo cơ hội trỏ vào hội thoại hoặc kênh đã xoá.
+        if (request.PageConversationId is { } conversationId && !await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct))
+            throw new KeyNotFoundException("Hội thoại không tồn tại");
+        if (request.SocialChannelId is { } channelId && !await ZaloPersonalChannelGate.HoldAsync(db, channelId, ct))
+            throw new KeyNotFoundException("Kênh không tồn tại");
+        // Giữ khách tới lúc ghi xong: khách đang bị xoá hoặc gộp thì chờ, để không tạo cơ hội cho khách không còn.
+        var customer = await db.CrmCustomers
+            .FromSqlInterpolated($"SELECT * FROM \"CrmCustomers\" WHERE \"Id\" = {request.CrmCustomerId} AND NOT \"IsDeleted\" FOR KEY SHARE")
+            .AsNoTracking().SingleOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("Khách hàng không tồn tại");
 
         if (request.ExpectedValue < 0)
@@ -78,6 +87,7 @@ public class EfCrmOpportunityStore(
 
         customers.StageLog(customer.Id, "OppCreate", JsonSerializer.Serialize(new { entity.Id, entity.Title }, JsonOpts));
         await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return entity.Id;
     }
 
@@ -139,12 +149,34 @@ public class EfCrmOpportunityStore(
         }
     }
 
+    public async Task<T> HoldConversationAsync<T>(Guid conversationId, Func<Task<T>> work, CancellationToken ct = default)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct))
+            throw new KeyNotFoundException("Hội thoại không tồn tại");
+        var result = await work();
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
     public async Task<InsertResult> TryInsertFromConversationAsync(
         CreateCrmOpportunityRequest request, CancellationToken ct = default)
     {
         try
         {
-            return new InsertResult(await InsertNewAsync(request, ct), null);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Hai người bấm cùng lúc: người sau chờ ở khoá hội thoại rồi nhận cơ hội của người trước, không nhận lỗi trùng.
+            if (request.PageConversationId is { } conversationId)
+            {
+                if (!await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct))
+                    throw new KeyNotFoundException("Hội thoại không tồn tại");
+                if (await queries.GetByConversationAsync("message", conversationId, ct) is { } winner)
+                    return new InsertResult(null, winner.Id);
+                request.CrmCustomerId = await HoldOwnerAsync(conversationId, request.CrmCustomerId, ct);
+            }
+            var created = await InsertNewAsync(request, ct);
+            await tx.CommitAsync(ct);
+            return new InsertResult(created, null);
         }
         catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
         {
@@ -156,6 +188,32 @@ public class EfCrmOpportunityStore(
                 return new InsertResult(null, existing.Id);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Khách đang giữ liên kết của hội thoại, đã khoá để không bị gộp hay tách tới hết giao dịch. Từ lúc gắn khách tới đây
+    /// có thể vừa có người tách khách, nên không dùng thẳng mã khách đọc trước đó.
+    /// </summary>
+    private async Task<Guid> HoldOwnerAsync(Guid conversationId, Guid linked, CancellationToken ct)
+    {
+        const string savepoint = "conversation_owner";
+        var tx = db.Database.CurrentTransaction!;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            await tx.CreateSavepointAsync(savepoint, ct);
+            var owner = await FindOwnerAsync() ?? linked;
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" = {owner} FOR KEY SHARE", ct);
+            if ((await FindOwnerAsync() ?? linked) == owner) return owner;
+            // Nhả khách cũ trước khi chờ khách mới: gộp và tách khoá hai khách theo thứ tự mã, giữ chéo sẽ kẹt nhau.
+            await tx.RollbackToSavepointAsync(savepoint, ct);
+        }
+        throw new InvalidOperationException("Khách của hội thoại đang được gộp hoặc tách, hãy thử lại");
+
+        Task<Guid?> FindOwnerAsync()
+            => (from conversation in db.PageConversations.AsNoTracking()
+                join identity in db.CrmCustomerIdentities.AsNoTracking() on conversation.SocialChannelId equals identity.SocialChannelId
+                where conversation.Id == conversationId && !identity.IsDeleted && identity.ExternalId == conversation.ParticipantExternalId.Trim()
+                select (Guid?)identity.CrmCustomerId).FirstOrDefaultAsync(ct);
     }
 
     public Task<CrmOpportunityModel?> FindLiveTrackedAsync(Guid id, CancellationToken ct = default)

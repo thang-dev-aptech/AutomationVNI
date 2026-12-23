@@ -94,6 +94,10 @@ public class CrmInboxService
         };
     }
 
+    public Task<ZaloGroupMembersResponse?> GetZaloGroupMembersAsync(
+        Guid id, ZaloGroupMembersRequest request, CancellationToken ct = default)
+        => _pageMessageService.GetZaloPersonalGroupMembersAsync(id, request, ct);
+
     public async Task<(byte[] Bytes, string ContentType, string FileName)?> ExportMessageAsync(Guid id, CrmConversationExportFormat format, CancellationToken ct = default)
     {
         var conversation = await _pageMessageService.GetAsync(id, ct);

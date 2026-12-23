@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.9.0')
+  assert.equal(manifest.version, '1.9.8')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -312,6 +312,32 @@ test('đọc phản hồi getmg-v2: giải mã, mã lỗi, dữ liệu sai', asy
   assert.deepEqual(await core.readGroupNames(nameKeyText, { error_code: 0, data: { a: 1 } }), { bad: true })
   await assert.rejects(core.readGroupNames(nameKeyText, { error_code: 0, data: 'AAAA' }))
   assert.deepEqual(core.namesFor({ data: { data: { gridInfoMap: { g1: { name: 'Hai lớp' } } } } }, ['g1']).data.gridInfoMap, { g1: { name: 'Hai lớp' } })
+})
+
+test('đo thành viên nhóm (1.9.8): chỉ số và đúng/sai, thiếu trường là null, không lộ mã hay tên', () => {
+  const info = {
+    name: 'Nhóm bí mật', totalMember: 120, creatorId: '7001', adminIds: ['7002'], hasMoreMember: 1, setting: { lockViewMember: 1 },
+    memVerList: ['7001_0', '7002_3', '7003_1'], currentMems: [{ id: '7001', dName: 'Tên Riêng' }],
+  }
+  const row = { tong: 120, trongMemVer: 3, trongCurrent: 1, conThem: true, khoaXem: true, laQuanTri: false }
+  assert.deepEqual(core.memberShape(info, '7003'), row)
+  assert.equal(core.memberShape(info, '7001').laQuanTri, true, 'trưởng nhóm')
+  assert.equal(core.memberShape(info, '7002').laQuanTri, true, 'phó nhóm')
+  assert.equal(core.memberShape({ ...info, adminIds: undefined }, '7003').laQuanTri, null, 'thiếu danh sách phó nhóm thì chưa biết')
+  assert.equal(core.memberShape(info, '').laQuanTri, null, 'chưa biết tài khoản mình thì chưa biết')
+  assert.equal(core.memberShape({ ...info, setting: { lockViewMember: 0 } }, '7003').khoaXem, false)
+  assert.equal(core.memberShape({ ...info, setting: undefined }, '7003').khoaXem, null, 'thiếu setting thì không được coi là mở')
+  assert.equal(core.memberShape({ ...info, setting: { lockViewMember: 'x' } }, '7003').khoaXem, null)
+  const empty = { tong: null, trongMemVer: null, trongCurrent: null, conThem: null, khoaXem: null, laQuanTri: null }
+  for (const bad of [null, undefined, {}, 'x']) assert.deepEqual(core.memberShape(bad, '7003'), empty)
+  assert.equal(core.memberShape({ ...info, memVerList: [] }, '7003').trongMemVer, 0, 'rỗng khác với không có')
+  const rows = core.memberShapes({ data: { gridInfoMap: { 9001: info } } }, '7003')
+  assert.deepEqual(rows, [row])
+  assert.doesNotMatch(JSON.stringify(rows), /900|700|bí mật|Riêng/)
+  // Phần nền không tin trang: chữ, số âm, trường lạ đều không qua.
+  assert.deepEqual(core.cleanMemberRows([row, { ...row, tong: '7001', khoaXem: 'Tên Riêng', la: 'x' }, 'x', null]), [row, { ...row, tong: null, khoaXem: null }])
+  assert.equal(core.cleanMemberRows(Array.from({ length: 25 }, () => row)).length, 20)
+  assert.deepEqual(core.cleanMemberRows(undefined), [])
 })
 
 test('địa chỉ dịch vụ nhóm và phiên bản gọi: chỉ zalo.me qua https, không đoán', () => {
@@ -560,6 +586,8 @@ test('pickHistoryGroup: điều kiện, thứ tự theo mã chuẩn, trùng mã'
   assert.equal(r.needed, 0)
   assert.equal(pick({ hidden: new Set(['20', '50', '300', '40']) }).next, null)
   assert.equal(core.pickHistoryGroup({ chats: [{ threadId: 'g123', isGroup: true }], hidden: new Set(), groups: {}, counts: {} }).next.crmThreadId, 'g123')
+  const hiddenLater = core.pickHistoryGroup({ chats: [{ threadId: '123', isGroup: true }, { threadId: '124', isGroup: true }], hidden: new Set(['g123']), groups: { 123: { done: true }, 124: { done: true } }, counts: {} })
+  assert.deepEqual([hiddenLater.needed, hiddenLater.finished], [0, 1]) // nhóm ẩn sau khi lấy xong thì không đếm
 })
 
 const emptyExisting = (extra = {}) => ({ queueKeys: new Set(), seenKeys: new Set(), historyIds: new Set(), historyCount: 0, calls: 1, queueSize: 0, ...extra })
@@ -699,7 +727,7 @@ test('legacyEvidence: ba ca di trú và máy sạch', () => {
 test('lichSuReport: đúng các khoá, giá trị chỉ là số, bool hoặc enum', () => {
   const report = core.lichSuReport({ trangThai: 'SECRET', lyDo: 'tên nhóm Bí Mật', dungChung: 'yes', soNhomCan: 5, soNhomXong: -1, soLuot: 1.5, tinDaNhan: 812, tinVuotMuc: '3', tinBoDoDay: NaN, baoCaoCho: 2, coImei: true, coDiaChiLichSu: 1, extra: 'X', groupId: '123' })
   assert.deepEqual(Object.keys(report).sort(), [...core.LICH_SU_KEYS].sort())
-  assert.deepEqual(report, { trangThai: 'idle', lyDo: 'khac', dungChung: false, soNhomCan: 5, soNhomXong: 0, soLuot: 0, tinDaNhan: 812, tinVuotMuc: 0, tinBoDoDay: 0, baoCaoCho: 2, coImei: true, coDiaChiLichSu: false })
+  assert.deepEqual(report, { trangThai: 'idle', lyDo: 'khac', dungChung: false, soNhomCan: 5, soNhomXong: 0, soLuot: 0, tinDaNhan: 812, tinVuotMuc: 0, tinBoDoDay: 0, baoCaoCho: 2, coImei: true, coMaTrongKho: false, coDiaChiLichSu: false })
   assert.equal(core.lichSuReport({ trangThai: 'paused', lyDo: 'loi-zalo--69' }).lyDo, 'loi-zalo--69')
   assert.equal(core.lichSuReport({ lyDo: 'nhieu-tab' }).lyDo, 'nhieu-tab')
   assert.equal(core.lichSuReport({ lyDo: 'di-tru-loi-mang' }).lyDo, 'di-tru-loi-mang')
@@ -717,7 +745,10 @@ test('readShape: UID của chính object quyết định chuẩn hoá tin, nếu
   assert.equal(core.readShape({ data: payload }).uid, '')
 })
 
-test('pickImei: chỉ lấy ở địa chỉ getLoginInfo của zalo.me, không đoán', () => {
+test('pickImei: chỉ lấy ở địa chỉ getServerInfo hoặc getLoginInfo của zalo.me, không đoán', () => {
+  // Zalo Web thật: getServerInfo có imei, getLoginInfo thì tham số đã mã hoá.
+  assert.equal(core.pickImei(['https://wpa.chat.zalo.me/api/login/getServerInfo?imei=SRV-1234&type=30', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?params=xyz&type=30']), 'SRV-1234')
+  assert.equal(core.pickImei(['https://evil.com/api/login/getServerInfo?imei=ABCD1234']), '')
   const urls = ['https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=OLD-1234', 'https://other.zalo.me/x?imei=NOPE-1234', 'https://wpa.chat.zalo.me/api/login/getLoginInfo?zpw_ver=1&imei=NEW-5678']
   assert.equal(core.pickImei(urls), 'NEW-5678')
   assert.equal(core.pickImei(urls.slice(0, 2)), 'OLD-1234')
@@ -1271,6 +1302,10 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   const chats = Array.from({ length: 20 }, (_, i) => ({ threadId: String(i), isGroup: true, lastAt: i }))
   chats.push({ threadId: '20', isGroup: true }, { threadId: '21', isGroup: true, lastAt: 18 }, { threadId: '99', isGroup: false, lastAt: 100 })
   assert.deepEqual(core.pickSetupGroups(chats, new Set(['19'])), ['18', '21', ...Array.from({ length: 13 }, (_, i) => String(17 - i))])
+  // 1.9.6: nhóm đã chốt giữ nguyên chỗ, nhóm có tin thật đứng trước nhóm chỉ có trong danh sách, không bao giờ quá 15.
+  assert.deepEqual(core.pickSetupGroups(chats, new Set(), { max: 4, have: ['3'], isSeen: c => c.threadId === '0' }), ['3', '0', '19', '18'])
+  assert.deepEqual(core.pickSetupGroups(chats, new Set(), { max: 2, have: ['5', '4'], isSeen: () => true }), ['5', '4'])
+  assert.deepEqual(core.pickSetupGroups([], new Set(), { have: ['5'] }), ['5'])
   const rows = [1, 2, 3].map(i => ({ threadId: String(i), isGroup: true })).concat({ threadId: 'g3', isGroup: true })
   const pick = only => core.pickHistoryGroup({ chats: rows, hidden: new Set(), only })
   assert.deepEqual(pick(new Set(['1'])), { next: { crmThreadId: '1', groupId: '1' }, duplicates: [], needed: 1, finished: 0 })
@@ -1289,6 +1324,13 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'crm-chua-tra-ds', historyStatus: 'paused', historyReason: 'nhieu-tab' }).stopped, 'crm-chua-tra-ds')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac' }).stopped, 'ds-crm-khac')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac', halt: { reason: 'chua-ban-giao' } }).stopped, 'chua-ban-giao')
+  const syncing = core.setupSteps({ ...args, synced: false, syncParts: [true, false, true, false] })
+  assert.deepEqual([syncing.sync, syncing.syncDone, syncing.syncTotal], ['running', 2, 4])
+  const partial = core.setupSteps({ ...args, groups: ['1'], historyPicked: { needed: 2, finished: 1 }, historyPart: 0.4, namesLeft: 2, namesMissing: 3, namesTotal: 5 })
+  assert.deepEqual(partial.history, { state: 'running', done: 1, total: 3, part: 0.4 })
+  assert.deepEqual(partial.names, { state: 'running', left: 2, missing: 3, total: 5 }) // nhóm đã hỏi mà chưa có tên không được tính là xong
+  assert.equal(core.setupSteps({ ...args, groups: [], historyPart: 0.4 }).history.part, 0)
+  assert.equal(core.setupSteps({ ...args, namesLeft: 3 }).names.total, 3)
   assert.equal(core.setupEtaMs({ historyLeft: 2, namesLeft: 21 }), 6 * 17500)
 })
 
@@ -1337,4 +1379,16 @@ test('friend: nhịp cùng loại 5 giây và khác nhóm 15 giây', () => {
     assert.equal(core.preSendReason({ ...c, lastWasFriend: false, sinceLastActive: 14999, sinceSameKind: 5000 }), 'qua-som')
     assert.equal(core.preSendReason({ ...c, lastWasFriend: false, sinceLastActive: 15000, sinceSameKind: 5000 }), null)
   }
+})
+
+test('1.9.6: lược đồ kho tin chỉ có tên trường và kiểu, không lộ giá trị', () => {
+  const secret = 'Nội dung bí mật 0901234567'
+  const record = extra => ({ msgId: '17123456789', content: secret, sendDttm: 1700000000000, body: '{"a":1}', enc: 'QUJDREVGR0hJSktMTU5PUFFSU1Q=', on: true, none: null, obj: { [secret]: 1 }, arr: [secret], u8412: secret, ...extra })
+  const rows = core.fieldRows([record({ only: secret }), record()])
+  assert.deepEqual(Object.fromEntries(rows.map(r => [r.ten, r.kieu.join()])), { arr: '[]', body: 'json', content: 'chu', enc: 'ma-hoa', msgId: 'chu-so', none: 'rong', obj: '{}', on: 'co', sendDttm: 'so' })
+  assert.ok(!JSON.stringify(rows).includes('bí mật'))
+  // Kho khoá theo dữ liệu (quá 40 tên khác nhau) thì bỏ hết.
+  const many = Object.fromEntries(Array.from({ length: 50 }, (_, i) => ['k' + 'abcdefghij'[i % 10] + 'abcde'[Math.floor(i / 10)], 1]))
+  assert.deepEqual(core.fieldRows([many, many]), [])
+  assert.deepEqual(core.cleanFieldRows([{ ten: 'content', kieu: ['chu', secret], giaTri: secret }, { ten: secret, kieu: ['chu'] }, null]), [{ ten: 'content', kieu: ['chu'] }])
 })

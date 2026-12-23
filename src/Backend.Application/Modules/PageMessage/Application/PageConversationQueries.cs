@@ -9,6 +9,7 @@ public interface IPageConversationReadStore
     Task<MessageInboxSummaryResponse> SummaryAsync(CancellationToken ct);
     Task<PageConversationResponse?> GetAsync(Guid id, CancellationToken ct);
     Task<PageConversationResponse> GetConversationSummaryAsync(Guid id, CancellationToken ct);
+    Task<ZaloGroupMembersResponse?> GetZaloPersonalGroupMembersAsync(Guid id, ZaloGroupMembersRequest request, CancellationToken ct);
 }
 
 public sealed class PageConversationQueries(IPageConversationReadStore store)
@@ -17,6 +18,7 @@ public sealed class PageConversationQueries(IPageConversationReadStore store)
     public Task<MessageInboxSummaryResponse> SummaryAsync(CancellationToken ct) => store.SummaryAsync(ct);
     public Task<PageConversationResponse?> GetAsync(Guid id, CancellationToken ct) => store.GetAsync(id, ct);
     public Task<PageConversationResponse> GetConversationSummaryAsync(Guid id, CancellationToken ct) => store.GetConversationSummaryAsync(id, ct);
+    public Task<ZaloGroupMembersResponse?> GetZaloPersonalGroupMembersAsync(Guid id, ZaloGroupMembersRequest request, CancellationToken ct) => store.GetZaloPersonalGroupMembersAsync(id, request, ct);
 
     public static PageConversationResponse ToResponse(PageConversationModel entity, string? channelName, SocialPlatform? platform = null)
     {

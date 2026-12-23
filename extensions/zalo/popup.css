@@ -117,4 +117,5 @@ body.tab-view .chat-list { max-height: none; }
 .notice:empty { display: none; }
 footer { text-align: center; }
 
+body:not(.panel-view) #panel-report-button { display: none; } /* cửa sổ nhỏ đã có mục này trong menu ⋯ */
 body.panel-view #menu-button, body.panel-view #open-panel-button, body.panel-view #chat-section, body.panel-view #history-section, body.panel-view #metrics, body.panel-view .top { display: none !important; }

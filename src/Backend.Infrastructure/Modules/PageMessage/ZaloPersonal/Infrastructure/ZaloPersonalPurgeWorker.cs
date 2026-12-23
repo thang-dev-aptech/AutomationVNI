@@ -12,6 +12,7 @@ public sealed class ZaloPersonalPurgeOptions
 {
     public int ConversationsPerBatch { get; init; } = 50;
     public int MessagesPerBatch { get; init; } = 5000;
+    public int CustomersPerBatch { get; init; } = 200;
     public int MaxAttempts { get; init; } = 10;
     public TimeSpan StaleClaimAfter { get; init; } = TimeSpan.FromMinutes(10);
     /// <summary>Chỉ cho test: gọi giữa các bước của một lô, trong giao dịch của lô, để thử lỗi giữa chừng.</summary>
@@ -19,7 +20,7 @@ public sealed class ZaloPersonalPurgeOptions
 }
 
 /// <summary>
-/// Pha 2 của "xoá lịch sử chat": xoá cứng theo lô những gì pha 1 đã ẩn. Mỗi lần gọi <see cref="RunOnceAsync"/> nhận một job
+/// Pha 2 của "xoá lịch sử chat" và "xoá toàn bộ": xoá cứng theo lô những gì pha 1 đã ẩn. Mỗi lần gọi <see cref="RunOnceAsync"/> nhận một job
 /// tới hạn và xử lý đúng một lô trong một giao dịch ngắn; lỗi thì lùi lô đó, tăng số lần thử và hẹn lại. Không ghi nội dung
 /// tin, UID hay số điện thoại vào job hay log, chỉ tên kiểu lỗi (K4).
 /// </summary>
@@ -65,10 +66,14 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
 
     private async Task ProcessBatchAsync(Guid jobId, Guid token, CancellationToken ct)
     {
+        var channelId = await db.ZaloPersonalPurgeJobs.Where(x => x.Id == jobId).Select(x => x.SocialChannelId).SingleAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Kênh rồi job, cùng thứ tự với pha 1: Admin nâng phạm vi thì hoặc xong trước lô này, hoặc đợi lô này xong.
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"ZaloPersonalPurgeJobs\" WHERE \"Id\" = {jobId} FOR UPDATE", ct);
         var job = await db.ZaloPersonalPurgeJobs.SingleAsync(x => x.Id == jobId, ct);
         if (job.ClaimToken != token) return;
-        var channelId = job.SocialChannelId;
+        var everything = job.Scope == ZaloPersonalPurgeScope.Everything;
         var conversationIds = await db.PageConversations.AsNoTracking().Where(x => x.SocialChannelId == channelId)
             .OrderBy(x => x.Id).Select(x => x.Id).Take(options.ConversationsPerBatch).ToArrayAsync(ct);
         var now = clock.GetUtcNow().UtcDateTime;
@@ -100,7 +105,7 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
             if (orphanIds.Length > 0)
                 job.MessagesDeleted += await DeleteMessagesAsync(orphanIds.Length > options.MessagesPerBatch
                     ? orphanIds[..options.MessagesPerBatch] : orphanIds, ct);
-            if (orphanIds.Length > options.MessagesPerBatch)
+            if (orphanIds.Length > options.MessagesPerBatch || everything && await DeleteCustomersAsync(job, channelId, ct))
             {
                 job.ClaimToken = null;
                 job.ClaimedAt = null;
@@ -109,11 +114,13 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
             else
             {
                 await StepAsync("identities", ct);
+                await ZaloPersonalPurgeTargets.RecordTracesAsync(db, channelId, ct);
                 job.OtherRowsDeleted += await db.Database.ExecuteSqlInterpolatedAsync(
                     $"DELETE FROM \"CrmCustomerIdentities\" WHERE \"SocialChannelId\" = {channelId}", ct);
                 // Cơ hội đã gỡ ở pha 1; gỡ lại phòng khi có dòng nào gắn vào kênh giữa chừng.
                 await db.Database.ExecuteSqlInterpolatedAsync(
                     $"UPDATE \"CrmOpportunities\" SET \"PageConversationId\" = NULL, \"SocialChannelId\" = NULL WHERE \"SocialChannelId\" = {channelId}", ct);
+                if (everything) await WipeChannelAsync(job, channelId, now, ct);
                 job.Status = ZaloPersonalPurgeStatus.Done;
                 job.CompletedAt = now;
                 job.ClaimToken = null;
@@ -123,7 +130,7 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
                 db.ZaloPersonalAuditEntries.Add(new ZaloPersonalAuditEntryModel
                 {
                     Id = Guid.NewGuid(), At = now, ActorUserId = job.RequestedByUserId,
-                    Action = ZaloPersonalAuditActions.PurgeDone, SocialChannelId = channelId
+                    Action = everything ? ZaloPersonalAuditActions.PurgeAllDone : ZaloPersonalAuditActions.PurgeDone, SocialChannelId = channelId
                 });
             }
         }
@@ -131,9 +138,95 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         if (job.Status == ZaloPersonalPurgeStatus.Done)
-            logger.LogInformation("Zalo personal history purge {JobId} done: {Conversations} conversations, {Messages} messages, {Other} other rows",
-                job.Id, job.ConversationsDeleted, job.MessagesDeleted, job.OtherRowsDeleted);
+            logger.LogInformation("Zalo personal purge {JobId} ({Scope}) done: {Conversations} conversations, {Messages} messages, {Customers} customers, {Other} other rows",
+                job.Id, job.Scope, job.ConversationsDeleted, job.MessagesDeleted, job.CustomersDeleted, job.OtherRowsDeleted);
     }
+
+    /// <summary>
+    /// Xoá một lô khách Admin đã xác nhận. Trả true nếu còn phải gọi lại. Mọi hồ sơ của các nhóm gộp trong lô được khoá trong một
+    /// câu theo thứ tự Id (cùng thứ tự với gộp và tách), rồi mới xét lại điều kiện: khách vừa được gộp vào hồ sơ nhập tay, vừa có
+    /// ở kênh khác, hoặc vừa có thêm cơ hội mà Admin chưa thấy thì được giữ.
+    /// </summary>
+    private async Task<bool> DeleteCustomersAsync(ZaloPersonalPurgeJobModel job, Guid channelId, CancellationToken ct)
+    {
+        var batch = await db.ZaloPersonalPurgeTraces.AsNoTracking()
+            .Where(x => x.SocialChannelId == channelId && x.Kind == ZaloPersonalPurgeTraceKind.Customer && x.ToDelete)
+            .OrderBy(x => x.RefId).Select(x => x.RefId).Take(options.CustomersPerBatch).ToArrayAsync(ct);
+        if (batch.Length == 0) return false;
+        var seen = (await ZaloPersonalPurgeTargets.LoadAsync(db, channelId, batch, ct)).Select(x => x.Id).Concat(batch).ToHashSet();
+        var locked = seen.ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT \"Id\" FROM \"CrmCustomers\" WHERE \"Id\" = ANY({locked}) ORDER BY \"Id\" FOR UPDATE", ct);
+        // Khoá đủ rồi mới xét lại: mọi nơi gắn khách vào kênh khác đều phải giữ hàng khách, nên từ đây kết quả xét không đổi nữa.
+        var opportunities = (await ZaloPersonalPurgeTargets.LockOpportunitiesAsync(db, locked, ct)).ToLookup(x => x.CrmCustomerId, x => x.Id);
+        var rows = await ZaloPersonalPurgeTargets.LoadAsync(db, channelId, batch, ct);
+        // Vừa có lượt gộp kéo thêm hồ sơ chưa khoá vào nhóm: bỏ lượt này, vòng sau khoá lại cho đủ.
+        if (rows.Any(x => !seen.Contains(x.Id))) return true;
+
+        var confirmed = (await db.ZaloPersonalPurgeTraces.AsNoTracking()
+            .Where(x => x.SocialChannelId == channelId && x.ToDelete && (x.Kind == ZaloPersonalPurgeTraceKind.Opportunity || locked.Contains(x.RefId)))
+            .Select(x => new { x.Kind, x.RefId }).ToListAsync(ct)).Select(x => (x.Kind, x.RefId)).ToHashSet();
+        var ids = rows.GroupBy(x => x.Root)
+            .Where(g => g.All(x => x.Deletable && confirmed.Contains((ZaloPersonalPurgeTraceKind.Customer, x.Id))
+                && opportunities[x.Id].All(o => confirmed.Contains((ZaloPersonalPurgeTraceKind.Opportunity, o)))))
+            .SelectMany(g => g.Select(x => x.Id)).ToArray();
+        if (ids.Length > 0) await DeleteCustomerRowsAsync(job, ids, ids.SelectMany(x => opportunities[x]).ToArray(), ct);
+        await StepAsync("customers", ct);
+        // Đã xét xong cả lô: khách được giữ thì bỏ cờ và giữ dấu vết, khách đã xoá thì dấu vết không còn nghĩa.
+        await db.ZaloPersonalPurgeTraces.Where(x => x.Kind == ZaloPersonalPurgeTraceKind.Customer && ids.Contains(x.RefId)).ExecuteDeleteAsync(ct);
+        await db.ZaloPersonalPurgeTraces.Where(x => x.SocialChannelId == channelId && x.Kind == ZaloPersonalPurgeTraceKind.Customer && batch.Contains(x.RefId))
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ToDelete, false), ct);
+        return true;
+    }
+
+    /// <summary>Cùng tập bảng với xoá vĩnh viễn một khách trong CRM (<c>EfCrmCustomerDeleteStore</c>), thêm dòng mời kết bạn.</summary>
+    private async Task DeleteCustomerRowsAsync(ZaloPersonalPurgeJobModel job, Guid[] ids, Guid[] opportunityIds, CancellationToken ct)
+    {
+        FormattableString[] statements =
+        [
+            $"DELETE FROM \"CrmOpportunityWatchers\" WHERE \"OpportunityId\" = ANY({opportunityIds})",
+            $"DELETE FROM \"CrmOpportunities\" WHERE \"Id\" = ANY({opportunityIds})",
+            $"DELETE FROM \"CrmCustomerNotes\" WHERE \"CrmCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"CrmCustomerReminders\" WHERE \"CrmCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"CrmCustomerTagLinks\" WHERE \"CrmCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"CrmCustomerPhoneSuggestions\" WHERE \"CrmCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"CrmCustomerActionLogs\" WHERE \"CrmCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"CrmCustomerMergeRecords\" WHERE \"KeptCustomerId\" = ANY({ids}) OR \"MergedCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"CrmCustomerIdentities\" WHERE \"CrmCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"FriendInviteMarks\" WHERE \"CrmCustomerId\" = ANY({ids})",
+            $"DELETE FROM \"FriendInviteItems\" WHERE \"CrmCustomerId\" = ANY({ids})"
+        ];
+        foreach (var statement in statements) job.OtherRowsDeleted += await db.Database.ExecuteSqlInterpolatedAsync(statement, ct);
+        job.CustomersDeleted += await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM \"CrmCustomers\" WHERE \"Id\" = ANY({ids})", ct);
+    }
+
+    /// <summary>
+    /// Phần còn lại của kênh. Hàng kênh và hàng thiết bị phải ở lại, chỉ bỏ tên: xoá chúng sẽ kéo theo sổ lời gọi và trạng thái
+    /// dừng an toàn, và lần ghép sau sẽ gọi Zalo như chưa từng gọi.
+    /// </summary>
+    private async Task WipeChannelAsync(ZaloPersonalPurgeJobModel job, Guid channelId, DateTime now, CancellationToken ct)
+    {
+        FormattableString[] statements =
+        [
+            $"DELETE FROM \"FriendInviteMarks\" WHERE \"SocialChannelId\" = {channelId}",
+            $"DELETE FROM \"FriendInviteItems\" WHERE \"SocialChannelId\" = {channelId}",
+            $"DELETE FROM \"FriendInviteBatches\" WHERE \"SocialChannelId\" = {channelId}"
+        ];
+        foreach (var statement in statements) job.OtherRowsDeleted += await db.Database.ExecuteSqlInterpolatedAsync(statement, ct);
+        await db.ZaloPersonalPurgeTraces.Where(x => x.SocialChannelId == channelId && x.Kind == ZaloPersonalPurgeTraceKind.Opportunity).ExecuteDeleteAsync(ct);
+        await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
+        await db.ZaloPersonalProfiles.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
+        await db.ZaloPersonalStaffChannels.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
+        await db.ZaloPersonalPanelTokens.Where(x => db.ZaloPersonalDevices.Any(d => d.Id == x.DeviceId && d.SocialChannelId == channelId)).ExecuteDeleteAsync(ct);
+        await db.ZaloPersonalDevices.Where(x => x.SocialChannelId == channelId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Name, WipedName), ct);
+        await db.SocialChannels.Where(x => x.Id == channelId).ExecuteUpdateAsync(s => s.SetProperty(x => x.PageName, WipedName)
+            .SetProperty(x => x.IsActive, false).SetProperty(x => x.IsDeleted, true).SetProperty(x => x.DeletedAt, now)
+            .SetProperty(x => x.DeletedBy, WipedBy), ct);
+    }
+
+    private const string WipedName = "Đã xoá";
+    /// <summary>Giá trị <c>DeletedBy</c> của kênh đã "xoá toàn bộ" mà chưa ai ghép lại.</summary>
+    internal const string WipedBy = "xoa-toan-bo";
 
     private async Task<int> DeleteMessagesAsync(Guid[] messageIds, CancellationToken ct)
     {

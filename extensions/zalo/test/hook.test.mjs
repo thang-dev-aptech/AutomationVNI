@@ -206,6 +206,18 @@ test('hook: tên nhóm đi qua prepare/fire, tên gắn UID đã chụp', async 
   assert.ok(!JSON.stringify(page.events).includes('Lạ'), 'chỉ nhóm đã hỏi')
 })
 
+test('hook: phần đo thành viên hỏng thì lệnh hỏi tên nhóm vẫn thành công', async () => {
+  let core
+  const names = async () => new Response(JSON.stringify({ error_code: 0, data: await core.aesEncode(KEY, JSON.stringify({ error_code: 0, data: { gridInfoMap: { 123: { name: 'Nhóm A' } } } })) }))
+  const page = makePage({ fetchImpl: names })
+  core = page.core
+  core.memberShapes = () => { throw new Error('do-hong') }
+  page.login('me'); page.hide([])
+  await page.run({ kind: 'prepare', task: 'group-names', nonce: NONCE(13), uid: 'me', ids: ['123'] })
+  const fired = await page.run({ kind: 'fire', nonce: NONCE(13), ttlMs: 10000 })
+  assert.deepEqual([fired.ok, fired.reason, fired.count, fired.thanhVien], [true, 'da-gui', 1, []])
+})
+
 test('hook: danh sách ẩn gắn UID chủ, account phát trước hidden, không phát khi chưa biết chủ', async () => {
   const page = makePage()
   page.hide(['X']) // chưa biết UID
@@ -386,6 +398,35 @@ test('bridge: lệnh replay messages:true chỉ chuyển cho hook khi đúng doc
   assert.deepEqual(await b.ask({ type: 'replay' }), { ok: true, docId })
   assert.equal(b.toHook[2].messages, false)
   assert.ok(!('gen' in b.toHook[2]))
+})
+
+test('bridge: số đo thành viên chỉ còn sáu trường số và đúng/sai, mã và tên trang kèm theo bị bỏ', async () => {
+  const b = makeBridge()
+  b.ready()
+  const { docId } = await b.probe()
+  const pending = b.ask({ type: 'fire', nonce: NONCE(1), expectDocId: docId, ttlMs: 10000 })
+  const id = b.toHook.find(c => c.kind === 'fire').id
+  const row = { tong: 57, trongMemVer: 2, trongCurrent: 1, conThem: false, khoaXem: true, laQuanTri: null }
+  const thanhVien = [{ ...row, groupId: '1002', ten: 'Người Im Lặng' }, { tong: 'Người Im Lặng', khoaXem: '88800022' }, null, ...Array(30).fill(row)]
+  b.doc.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: JSON.stringify({ kind: 'request-result', id, ok: true, phase: 'sau-phat', reason: 'da-gui', count: 1, thanhVien }) }))
+  const out = await pending
+  const empty = { tong: null, trongMemVer: null, trongCurrent: null, conThem: null, khoaXem: null, laQuanTri: null }
+  assert.deepEqual(out.thanhVien.slice(0, 4), [row, empty, empty, row])
+  assert.equal(out.thanhVien.length, 20)
+  assert.doesNotMatch(JSON.stringify(out), /Người|888000|1002/)
+})
+
+test('bridge: mã mới của trang chỉ nhỉnh hơn mốc đã biết, để trang tới sau vẫn thay được', async () => {
+  const b = makeBridge() // timeOrigin = 5
+  const { docId } = await b.probe()
+  assert.deepEqual(await b.ask({ type: 'renew-doc', docId: 'khac', after: 900 }), { ok: false })
+  assert.equal((await b.probe()).docOrigin, 5)
+  assert.deepEqual(await b.ask({ type: 'renew-doc', docId, after: 900 }), { ok: true })
+  const renewed = await b.probe()
+  assert.notEqual(renewed.docId, docId)
+  assert.equal(renewed.docOrigin, 901)
+  assert.deepEqual(await b.ask({ type: 'renew-doc', docId: renewed.docId }), { ok: true })
+  assert.equal((await b.probe()).docOrigin, 902, 'thiếu mốc thì vẫn tăng')
 })
 
 test('bridge: báo cáo dạng gói quá 150 dòng thì phần bị cắt cộng vào khac', async () => {

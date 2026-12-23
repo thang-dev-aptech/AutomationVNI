@@ -6,8 +6,8 @@
   const MAX_WAITING = 2000
   const MAX_RESULT_MESSAGES = 50 // chỉ áp cho kết quả lịch sử; sự kiện thụ động giữ giới hạn của 1.3.0
   let hookReady = false
-  const docId = crypto.randomUUID() // mỗi lần trang tải có một mã riêng
-  const docOrigin = performance.timeOrigin // tài liệu tải sau có timeOrigin lớn hơn: phần nền chỉ cho tài liệu hiện hành đi tiếp
+  let docId = crypto.randomUUID() // mỗi lần trang tải có một mã riêng; lệnh `renew-doc` đổi mã khi trang còn sống mà phần nền tưởng đã rời
+  let docOrigin = performance.timeOrigin // tài liệu tải sau có timeOrigin lớn hơn: phần nền chỉ cho tài liệu hiện hành đi tiếp
   let uid = ''
   let waiting = [] // tới trước khi biết là tài khoản nào: chỉ giữ trong bộ nhớ
   let chain = Promise.resolve()
@@ -16,11 +16,15 @@
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
   // `uid` của lần gửi được chốt lúc đưa vào hàng đợi: thử lại không đọc lại UID hiện tại.
   const deliver = async (data, sendUid) => {
+    let gone = false
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        if ((await chrome.runtime.sendMessage({ type: 'page-event', uid: sendUid, data }))?.ok) return
+        const answer = await chrome.runtime.sendMessage({ type: 'page-event', uid: sendUid, data })
+        if (answer?.ok) return
+        gone = answer?.gone === true
       } catch { if (!chrome.runtime?.id) return } // tiện ích vừa được cập nhật: tab cần tải lại
       await pause(500 * 2 ** attempt)
+      if (gone) data = { ...data, docId, docOrigin } // trong lúc chờ có thể đã được cấp mã mới
     }
   }
   const forward = data => {
@@ -45,7 +49,16 @@
       out.next = typeof data.next === 'string' && /^\d{1,30}$/.test(data.next) ? data.next : null
       for (const flag of ['hasMore', 'isOld', 'isFiltered']) out[flag] = data[flag] === 1 ? 1 : 0
     }
+    // Số đo thành viên: dựng lại đúng sáu trường số và đúng/sai ngay tại đây, để mã hay tên không bao giờ rời trang.
+    if (ok && phase === 'sau-phat' && Array.isArray(data.thanhVien)) {
+      const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000 ? value : null, flag = value => typeof value === 'boolean' ? value : null
+      out.thanhVien = data.thanhVien.slice(0, 20).map(row => ({
+        tong: count(row?.tong), trongMemVer: count(row?.trongMemVer), trongCurrent: count(row?.trongCurrent),
+        conThem: flag(row?.conThem), khoaXem: flag(row?.khoaXem), laQuanTri: flag(row?.laQuanTri),
+      }))
+    }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
+    if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu
     // Báo cáo dạng gói (công cụ đo): chỉ chuyển mảng và số; phần nền kiểm từng dòng bằng core.cleanShapes/cleanStores.
     // Dòng bị cắt vì quá 150 được cộng vào `khac`.
@@ -53,6 +66,7 @@
     if (Array.isArray(data.hinhGoi)) { out.hinhGoi = data.hinhGoi.slice(0, 150); if (data.hinhGoi.length > 150) khac = (khac || 0) + data.hinhGoi.length - 150 }
     if (data.bangBen && typeof data.bangBen === 'object' && !Array.isArray(data.bangBen)) out.bangBen = data.bangBen
     if (Array.isArray(data.khoTrang)) out.khoTrang = data.khoTrang.slice(0, 20)
+    if (Array.isArray(data.truongTin)) out.truongTin = data.truongTin.slice(0, 40) // phần nền dựng lại { ten, kieu } bằng core.cleanFieldRows
     if (Array.isArray(data.banGhiKho)) out.banGhiKho = data.banGhiKho.slice(0, 100) // phần nền dựng lại đúng { kho, dang, n } bằng core.cleanRecordRows
     if (khac !== null) out.khac = khac
     return out
@@ -90,6 +104,18 @@
   const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type === 'probe') { reply({ hookReady, uid, docId, docOrigin }); return }
+    if (message?.type === 'renew-doc') {
+      // Trang đổi địa chỉ tại chỗ: Chrome vẫn báo "loading" nên phần nền đã bỏ mã cũ. Đổi mã rồi báo lại từ đầu như một trang vừa tải.
+      if (message.docId !== docId) { reply({ ok: false }); return }
+      docId = crypto.randomUUID()
+      // Chỉ nhỉnh hơn mốc phần nền đang giữ, không lấy giờ hiện tại: nếu trang này đang rời đi thì trang mới (timeOrigin là lúc bắt đầu
+      // điều hướng, có thể trước lệnh này) vẫn phải lớn hơn để thay được nó.
+      docOrigin = Math.max(docOrigin, Number.isFinite(message.after) ? message.after : 0) + 1
+      forward({ kind: 'page-start' })
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `renew_${++commandCount}` }) }))
+      reply({ ok: true })
+      return
+    }
     if (message?.type === 'replay') {
       // Lệnh phát lại tin chỉ tới đúng tài liệu đã báo danh sách ẩn: docId cũ (tài liệu trước của tab) thì từ chối, hook không nhận.
       if (message.messages === true && message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu' }); return }

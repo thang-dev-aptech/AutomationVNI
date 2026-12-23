@@ -8,6 +8,15 @@ const STATUS = {
   'waiting-hidden': ['Đang chờ Zalo', 'blue', 'Tiện ích đợi Zalo tải xong danh sách chat ẩn rồi mới chuyển tin, để không chuyển nhầm.'],
   offline: ['Không tới được CRM', 'orange', 'Tin đang được giữ trên máy này và sẽ tự gửi lại.'],
 }
+// Chưa ghép và không tab nào cho thấy tài khoản Zalo: việc cần làm.
+const ACCOUNT_MISSING = {
+  'no-access': 'Chrome đang chặn tiện ích trên chat.zalo.me. Vào chrome://extensions → Chi tiết → Quyền truy cập trang web, bật chat.zalo.me rồi tải lại tab Zalo.',
+  'no-tab': 'Chưa mở tab Zalo. Hãy mở chat.zalo.me và đăng nhập, hoặc bấm Kết nối để tiện ích tự mở.',
+  'reload-tab': 'Tab Zalo đã mở từ trước khi cài hoặc cập nhật tiện ích. Hãy tải lại tab Zalo (F5), hoặc bấm Kết nối để tiện ích tự tải lại.',
+  'not-logged-in': 'Tab Zalo chưa đăng nhập. Hãy đăng nhập; nếu đã đăng nhập rồi thì tải lại tab Zalo (F5).',
+  'other-account': 'Tab Zalo đang mở một tài khoản khác. Hãy đợi vài giây; nếu tên trên đây chưa đổi thì tải lại tab Zalo (F5).',
+  loading: 'Đang chờ tab Zalo tải xong…',
+}
 // Lỗi của luồng Kết nối: một câu nói rõ cần làm gì (mục C).
 const FLOW_ERRORS = {
   'many-zalo-tabs': 'Đang mở nhiều tab Zalo. Hãy đóng bớt, chỉ để một tab chat.zalo.me, rồi bấm Thử lại.',
@@ -257,7 +266,8 @@ const render = next => {
   const accountName = next.accountName || ''
   setText('account-name', accountName || 'Chưa nhận ra tài khoản')
   setText('zalo-initial', initialOf(accountName))
-  const hint = next.connected ? STATUS[next.status]?.[2] || '' : next.accountKnown ? 'Đã thấy tài khoản trên tab Zalo' : 'Chưa thấy tab Zalo đã đăng nhập'
+  const hint = next.connected ? STATUS[next.status]?.[2] || '' : ACCOUNT_MISSING[next.accountMissing] || (next.accountKnown ? 'Đã thấy tài khoản trên tab Zalo' : 'Chưa thấy tab Zalo đã đăng nhập')
+  unpaired = !next.connected
   setText('tab-hint', hint)
   renderCrm(next)
   setText('queue-count', String(next.queueCount))
@@ -282,7 +292,9 @@ const render = next => {
   setText('group-names-status', nameText(next.groupNames))
   if (next.connected) renderChats()
 }
-const refresh = async () => { try { render(await send({ type: 'get-state' })) } catch { notice('Không đọc được trạng thái tiện ích.') } }
+let stateSeq = 0 // state-changed tới sau lúc hỏi thì mới hơn câu trả lời của get-state
+let unpaired = false
+const refresh = async () => { const seq = ++stateSeq; try { const next = await send({ type: 'get-state' }); if (seq === stateSeq) render(next) } catch { notice('Không đọc được trạng thái tiện ích.') } }
 
 if (new URLSearchParams(location.search).get('view') === 'panel') document.body.classList.add('panel-view')
 if (new URLSearchParams(location.search).get('view') === 'tab') document.body.classList.add('tab-view')
@@ -379,12 +391,15 @@ $('group-names-button').addEventListener('click', async () => {
   $('group-names-button').disabled = false
   await refresh()
 })
-$('report-button').addEventListener('click', async () => {
+for (const id of ['report-button', 'panel-report-button']) $(id).addEventListener('click', async () => {
   closeMenu()
   try {
     await navigator.clipboard.writeText(JSON.stringify(await send({ type: 'technical-report' }), null, 2))
     notice('Đã chép báo cáo kỹ thuật. Báo cáo không có nội dung tin, tên, ID hay địa chỉ CRM.')
   } catch { notice('Không chép được báo cáo kỹ thuật.') }
 })
-chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') render(message.state) })
+chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateSeq; render(message.state) } })
+// Chưa ghép thì mở, tải xong hay đóng một tab đều có thể đổi câu hướng dẫn.
+chrome.tabs.onUpdated.addListener((_id, change) => { if (unpaired && change.status) refresh() })
+chrome.tabs.onRemoved.addListener(() => { if (unpaired) refresh() })
 refresh()

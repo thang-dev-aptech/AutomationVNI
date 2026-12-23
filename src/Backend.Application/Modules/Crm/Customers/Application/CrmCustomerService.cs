@@ -71,16 +71,17 @@ public class CrmCustomerService(
         var conversations = await queries.ListBackfillConversationsAsync(ct);
         result.ConversationsScanned = conversations.Count;
 
-        foreach (var c in conversations)
+        // Danh sách chỉ có mã: hội thoại có thể bị xoá giữa lượt, nên tên và ảnh được đọc lại lúc đang giữ từng hội thoại.
+        foreach (var id in conversations)
         {
-            await EnsureLinkedAsync(
+            await identityStore.HoldConversationAsync(id, c => EnsureLinkedAsync(
                 c.Platform,
                 c.SocialChannelId,
                 c.ParticipantExternalId,
                 c.ParticipantName,
                 CrmIdentitySource.Message,
                 c.ParticipantAvatarUrl,
-                ct);
+                ct), ct);
         }
 
         var comments = await queries.ListBackfillCommentsAsync(ct);

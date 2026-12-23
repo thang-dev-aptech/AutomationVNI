@@ -16,7 +16,7 @@
   const REFUSED = {
     CONSENT_REQUIRED: 'Cần tick xác nhận trước khi gửi.', MESSAGE_REQUIRED: 'Lời chào trống hoặc quá dài.', MESSAGE_LENGTH: `Lời chào sau khi thay tên dài quá ${MAX_MESSAGE} ký tự`,
     RECIPIENT_COUNT: `Mỗi lượt từ 1 đến ${MAX_PEOPLE} người.`, NO_RECIPIENT: 'Không còn ai trong danh sách mời được.', TEST_PHONES_ONLY: 'Đang ở chế độ thử, chỉ mời được các số thử. Ngoài danh sách thử',
-    FRIEND_INVITE_OFF: 'CRM chưa bật gửi lời mời kết bạn.', BATCH_OPEN: 'Tài khoản Zalo này đang có một lượt gửi chưa xong.', BATCH_STATE: 'Lượt gửi đã đổi trạng thái.', STAFF_CHANGED: 'Nhân viên khác vừa đăng nhập CRM, hãy chọn và xác nhận lại.',
+    FRIEND_INVITE_OFF: 'CRM chưa bật gửi lời mời kết bạn.', BATCH_OPEN: 'Tài khoản Zalo này đang có một lượt gửi chưa xong.', BATCH_STATE: 'Lượt gửi đã đổi trạng thái.', CHANNEL_DISCONNECTED: 'Tài khoản Zalo này vừa ngắt khỏi CRM, hãy kết nối lại.', CUSTOMERS_CHANGED: 'Có khách vừa bị xoá hoặc gộp trong CRM. Bấm gửi lại để bỏ qua những người đó.', STAFF_CHANGED: 'Nhân viên khác vừa đăng nhập CRM, hãy chọn và xác nhận lại.',
   }
 
   const fresh = key => ({

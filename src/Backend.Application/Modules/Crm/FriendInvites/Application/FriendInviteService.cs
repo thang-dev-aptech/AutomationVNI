@@ -107,7 +107,7 @@ public sealed class FriendInviteService(
             Id = Guid.NewGuid(), BatchId = batch.Id, SocialChannelId = actor.ChannelId, CrmCustomerId = x.Person.CustomerId,
             PhoneE164 = x.Person.PhoneE164, Message = x.Text, Position = index, CreatedAt = now, CreatedBy = actor.StaffName
         }).ToList();
-        if (!await store.TryAddBatchAsync(batch, items, ct))
+        if (!await store.TryAddBatchAsync(actor.DeviceId, batch, items, ct))
             return await FindOwnAsync(actor, request.ClientRequestId, ct) ?? throw BatchOpen();
         return (await store.GetBatchAsync(actor.ChannelId, batch.Id, ct))!;
     }
