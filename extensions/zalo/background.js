@@ -465,9 +465,12 @@ const friendWaitReason = async (state, knowsHidden) => {
   const uid = tabs.get(found[0].id)
   return !uid ? 'chua-co-hook' : uid !== state.pairedUid ? 'khac-tai-khoan' : knowsHidden ? '' : 'chua-biet-chat-an'
 }
+/** Người dùng có thể tắt quyền của tiện ích trên chat.zalo.me trong chrome://extensions; khi đó tiện ích không thấy cả tab. */
+const zaloAllowed = () => chrome.permissions.contains({ origins: ZALO_URLS }).catch(() => true)
 /** Trước khi ghép: vì sao lúc này không tab nào cho thấy tài khoản, để cửa sổ nhỏ nói đúng việc cần làm. Xét tab thật, không dựa vào tài khoản đã thấy lần trước. */
 const missingAccountReason = async state => {
   if (state.deviceToken) return ''
+  if (!await zaloAllowed()) return 'no-access'
   const found = await zaloTabFacts()
   if (!found.length) return 'no-tab'
   if (state.observed?.uid && found.some(tab => tab.uid)) return ''
@@ -764,7 +767,8 @@ const noteDoc = async (tabId, data, recvNav) => {
 }
 /**
  * Chrome báo `loading` cả khi trang chỉ đổi địa chỉ tại chỗ (history.pushState), nên `onTabUpdated` có thể đã bỏ nhầm tài liệu đang sống.
- * Tải xong mà chưa có tài liệu mới và chính tài liệu đã bỏ còn trả lời thì bảo nó lấy mã mới; từ đó mọi quy tắc như một trang vừa tải.
+ * Tải xong mà tab chưa có tài liệu nào thì tài liệu đang trả lời là tài liệu sống: bảo nó lấy mã mới, từ đó mọi quy tắc như một trang vừa tải.
+ * Không so với `goneDocs`: phần nền vừa ngủ dậy thì không biết mã cũ. Trang mới đang tới thật mà bị đổi mã thì chỉ báo lại thêm một lần.
  */
 const renewLiveDoc = async tabId => {
   const seq = navSeq.get(tabId)
@@ -772,8 +776,8 @@ const renewLiveDoc = async tabId => {
   if (await current() !== '') return
   const answer = await sendTab(tabId, { type: 'probe' })
   if (typeof answer?.docId !== 'string' || navSeq.get(tabId) !== seq || await current() !== '') return
-  if (docMem.has(tabId) && !goneDocs.get(tabId)?.has(answer.docId)) return // trang mới, page-start của nó đang tới
-  await sendTab(tabId, { type: 'renew-doc', docId: answer.docId })
+  const renewed = await sendTab(tabId, { type: 'renew-doc', docId: answer.docId })
+  if (renewed?.ok) await countStats({ 'doi-ma-trang': 1 })
 }
 const invalidateDoc = async (tabId, seq) => {
   const docs = await loadTabDocs()
@@ -2078,10 +2082,27 @@ const askReadiness = async () => {
   const answer = await sendTab(tab, { type: 'request-group-names', dryRun: true })
   return { coImei: answer?.coImei === true, coDiaChiLichSu: answer?.coDiaChiLichSu === true }
 }
-const technicalReport = async () => {
-  const state = await load()
-  await ensureTabs()
+/** Vì sao chưa nhận ra tài khoản, cho báo cáo kỹ thuật: chỉ có/không và từ trong danh sách cố định, không UID, mã trang hay địa chỉ. */
+const accountReport = async state => {
+  const docs = await loadTabDocs()
+  const found = await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])
   return {
+    daGhep: !!state.deviceToken, coQuyenZalo: await zaloAllowed(), thieu: await missingAccountReason(state), soTab: found.length,
+    tab: await Promise.all(found.slice(0, 5).map(async tab => {
+      const answer = await sendTab(tab.id, { type: 'probe' })
+      const current = docMem.has(tab.id) ? docMem.get(tab.id) : docs[tab.id]?.docId
+      return {
+        taiXong: tab.status === 'complete', cauNoi: !!answer, hook: answer?.hookReady === true, trangCoTaiKhoan: !!answer?.uid, nenCoTaiKhoan: !!tabs.get(tab.id),
+        maTrang: current === undefined ? 'chua-co' : current === '' ? 'da-bo' : answer && answer.docId !== current ? 'khac' : 'dung',
+      }
+    })),
+  }
+}
+const technicalReport = async () => {
+  await ensureTabs()
+  const state = await load()
+  return {
+    nhanTaiKhoan: await accountReport(state),
     phienBan: chrome.runtime.getManifest().version, trangThai: statusOf(state, await hiddenKnown(state)), daThayDangNhap: !!state.observed?.fromLogin, daThayTen: !!state.observed && state.observed.name !== 'Tài khoản Zalo',
     soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: (await loadHidden(ownerUid(state))).size,
     dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,

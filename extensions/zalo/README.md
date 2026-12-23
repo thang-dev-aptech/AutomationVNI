@@ -135,7 +135,8 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 
 Bản đo bảng bên ghi nhận thụ động tín hiệu mở chat và cấu trúc nhãn.
 Bản đo không gửi mã chat, tên, nội dung hay dữ liệu chat ẩn.
-Mở popup tiện ích và chọn sao chép báo cáo kỹ thuật để lấy kết quả.
+Lấy kết quả bằng **Chép báo cáo kỹ thuật**: trong menu ⋯ của cửa sổ nhỏ, hoặc ngay dưới nút Kết nối của bảng bên khi chưa ghép.
+Mục `nhanTaiKhoan` cho biết vì sao chưa nhận ra tài khoản Zalo: quyền trên chat.zalo.me, số tab, và từng tab đã gắn tiện ích, có tài khoản hay chưa.
 
 ## Bảng bên (bản 1.8.0)
 

@@ -1669,7 +1669,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.2')
+    assert.equal(report.phienBan, '1.9.3')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2508,7 +2508,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.2')
+    assert.equal(manifest.version, '1.9.3')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -4737,8 +4737,9 @@ test('Chromium 1.9.1: đã từng thấy tài khoản nhưng tab cần tải l�
   } finally { await w.close() }
 })
 
-for (const [name, action] of [
+for (const [name, action, sleepFirst] of [
   ['trang đổi địa chỉ tại chỗ', `history.pushState({}, '', '/chua-dang-nhap?buoc=2')`],
+  ['phần nền đang ngủ mà trang đổi địa chỉ tại chỗ', `history.pushState({}, '', '/chua-dang-nhap?buoc=2')`, true],
   ['trang mở khung con', `const f = document.createElement('iframe'); f.src = '/chua-dang-nhap?khung=1'; document.body.append(f)`],
 ]) test(`Chromium 1.9.1: ${name} trước khi đăng nhập xong vẫn nhận ra tài khoản`, { timeout: 90000 }, async () => {
   const w = await createWorld()
@@ -4748,9 +4749,37 @@ for (const [name, action] of [
     await w.run(w.sw, `globalThis.__loads = []; chrome.tabs.onUpdated.addListener((id, c) => __loads.push(JSON.stringify(c))); 1`)
     await w.call('Page.navigate', { url: `http://127.0.0.1:${w.zalo.port}/chua-dang-nhap` }, w.zaloTab)
     await w.waitFor(async () => /chưa đăng nhập/.test(await accountCard(w)), async () => `trang mới chưa gắn: ${await accountCard(w)}`)
+    if (sleepFirst) { // trang của tiện ích đang mở sẽ đánh thức phần nền trước: đóng nó, cho ngủ, rồi để chính sự kiện của tab đánh thức
+      await w.call('ServiceWorker.enable', {}, w.popup); await w.call('ServiceWorker.stopAllWorkers', {}, w.popup); await sleep(500)
+      const { targetInfos } = (await w.call('Target.getTargets')).result
+      assert.ok(!targetInfos.some(t => t.type === 'service_worker' && t.url.includes(w.extId)), 'phần nền chưa ngủ')
+      await w.closeTab(targetInfos.find(t => t.url.endsWith('/popup.html')).targetId)
+    }
     await w.run(w.zaloTab, `${action}; 1`)
     await sleep(1500)
+    if (sleepFirst) { w.popup = await w.target(`chrome-extension://${w.extId}/popup.html`); await sleep(1500); await w.attachWorker() }
     await w.run(w.zaloTab, `JSON.parse(JSON.stringify({ error_code: 0, data: { uid: 'u-moi', zpw_enk: 'k' } })); JSON.parse(JSON.stringify({ data: { profile: { userId: 'u-moi', displayName: 'Tài khoản mới' } } })); 1`)
-    await w.waitFor(async () => (await accountCard(w)) === 'Tài khoản mới | Đã thấy tài khoản trên tab Zalo', async () => `không nhận ra: ${await accountCard(w)}; onUpdated=${await w.run(w.sw, '__loads.join(" ")')}`)
+    await w.waitFor(async () => (await accountCard(w)) === 'Tài khoản mới | Đã thấy tài khoản trên tab Zalo', async () => `không nhận ra: ${await accountCard(w)}; onUpdated=${await w.run(w.sw, 'globalThis.__loads?.join(" ")')}`)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.3: chép được báo cáo kỹ thuật ngay trong bảng bên khi chưa ghép; báo cáo nói vì sao chưa nhận ra, không lộ mã', { timeout: 90000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    await w.waitFor(async () => (await accountCard(w)).startsWith('Tài khoản công việc'), 'chưa nhận ra tài khoản lúc đầu')
+    const good = await w.report()
+    assert.deepEqual(good.nhanTaiKhoan, { daGhep: false, coQuyenZalo: true, thieu: '', soTab: 1, tab: [{ taiXong: true, cauNoi: true, hook: true, trangCoTaiKhoan: true, nenCoTaiKhoan: true, maTrang: 'dung' }] })
+    await reinstallWithOpenZaloTab(w)
+    const stale = await w.report()
+    assert.equal(stale.nhanTaiKhoan.thieu, 'reload-tab')
+    assert.equal(stale.nhanTaiKhoan.tab[0].cauNoi, false)
+    for (const secret of [w.zalo.uid, w.zalo.name, '127.0.0.1']) assert.ok(!JSON.stringify([good, stale]).includes(secret), `lọt ${secret}`)
+    const shown = page => w.run(page, `(() => { const b = document.querySelector('#panel-report-button'); return !!b && getComputedStyle(b).display !== 'none' })()`)
+    assert.equal(await shown(w.popup), false)
+    const panel = await w.target(`chrome-extension://${w.extId}/popup.html?view=panel`)
+    await w.waitFor(async () => await shown(panel).catch(() => false), 'bảng bên chưa có nút chép báo cáo')
+    await w.run(panel, `Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { globalThis.__copied = text } } }); document.querySelector('#panel-report-button').click(); 1`)
+    await w.waitFor(async () => (JSON.parse(await w.run(panel, 'globalThis.__copied || "{}"'))).nhanTaiKhoan?.thieu === 'reload-tab', 'bấm nút mà chưa chép báo cáo')
   } finally { await w.close() }
 })

@@ -10,6 +10,7 @@ const STATUS = {
 }
 // Chưa ghép và không tab nào cho thấy tài khoản Zalo: việc cần làm.
 const ACCOUNT_MISSING = {
+  'no-access': 'Chrome đang chặn tiện ích trên chat.zalo.me. Vào chrome://extensions → Chi tiết → Quyền truy cập trang web, bật chat.zalo.me rồi tải lại tab Zalo.',
   'no-tab': 'Chưa mở tab Zalo. Hãy mở chat.zalo.me và đăng nhập, hoặc bấm Kết nối để tiện ích tự mở.',
   'reload-tab': 'Tab Zalo đã mở từ trước khi cài hoặc cập nhật tiện ích. Hãy tải lại tab Zalo (F5), hoặc bấm Kết nối để tiện ích tự tải lại.',
   'not-logged-in': 'Tab Zalo chưa đăng nhập. Hãy đăng nhập; nếu đã đăng nhập rồi thì tải lại tab Zalo (F5).',
@@ -389,7 +390,7 @@ $('group-names-button').addEventListener('click', async () => {
   $('group-names-button').disabled = false
   await refresh()
 })
-$('report-button').addEventListener('click', async () => {
+for (const id of ['report-button', 'panel-report-button']) $(id).addEventListener('click', async () => {
   closeMenu()
   try {
     await navigator.clipboard.writeText(JSON.stringify(await send({ type: 'technical-report' }), null, 2))
