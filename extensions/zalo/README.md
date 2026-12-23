@@ -83,7 +83,9 @@ Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTT
 
 **Bước triển khai.** Cập nhật mọi máy đã ghép lên 1.4.0 và tải lại mọi tab Zalo trước khi để tự chạy. CRM không cấp giấy phép cho tới khi mọi máy của kênh đã "bàn giao" (gửi một lần khi cập nhật) và đã qua thời gian chờ sau máy từng chạy 1.3 (tối đa khoảng 25 giờ). Máy không còn dùng thì admin thu hồi trong CRM; trước khi thu hồi một máy 1.3, hãy đóng tab Zalo hoặc cập nhật tiện ích trên máy đó. Popup hiện "Chờ các máy khác cập nhật" trong lúc chờ.
 
-**API cloud chưa chạy thử với tài khoản thật** (hình dạng lấy từ zca-js, 2026-11-27). Nếu Zalo đổi API, tiện ích dừng an toàn (`sai-du-lieu`, `loi-zalo-<mã>`), không lặp. Lần thử thật đầu nên xem `coImei`, `coDiaChiLichSu` và lý do dừng.
+**API cloud** lấy hình dạng từ zca-js (2026-11-27). Nếu Zalo đổi API, tiện ích dừng an toàn (`sai-du-lieu`, `loi-zalo-<mã>`), không lặp. Lần thử thật đầu nên xem `coImei`, `coDiaChiLichSu` và lý do dừng.
+
+**Mã riêng của một nhóm (1.9.10).** Hai mã là câu trả lời về mục đang hỏi chứ không phải lỗi của tài khoản, nên chỉ chốt mục đó rồi sang nhóm sau: `10002` (mục không có lịch sử nhóm để đọc; suy ra từ các thư viện mã nguồn mở, Zalo không công bố nghĩa) và `-69` (Zalo Web gọi là `ERR_STOP_RETRY`: hết tin). Lý do chốt ghi là `zalo-<mã>`, báo cáo đếm ở `tin-cu-het_<mã>`. Nếu `tin-cu-het_10002` bằng số nhóm thì phải xem lại nghĩa của mã. Mọi mã khác vẫn dừng an toàn.
 
 ## Ảnh đại diện và số điện thoại của tài khoản đã ghép (kế hoạch 16/12/2026)
 

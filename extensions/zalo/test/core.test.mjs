@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.9.9')
+  assert.equal(manifest.version, '1.9.10')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -458,7 +458,11 @@ test('readCloudPage: UID đã chụp quyết định tin của mình, không ph�
 test('readCloudPage: các nhánh lỗi', async () => {
   const good = { error: 0, groupMsgs: [rec(1)], lastMsgId: '5', hasMore: 1 }
   const read = (text, group = '123') => core.readCloudPage(nameKeyText, text, group, 'me', NOW)
-  assert.deepEqual(await read(await cloudResponse(good, { outer: -69 })), { reason: 'loi-zalo', errorCode: -69 })
+  assert.deepEqual(await read(await cloudResponse(good, { outer: 604 })), { reason: 'loi-zalo', errorCode: 604 })
+  // 10002 và -69 là câu trả lời về riêng mục này: trang rỗng cuối cùng, ở cả ba lớp.
+  for (const code of [10002, -69]) for (const text of [await cloudResponse(good, { outer: code }), await cloudResponse(good, { inner: code }), await cloudResponse({ ...good, error: code })]) {
+    assert.deepEqual(await read(text), { reason: 'da-gui', messages: [], next: null, hasMore: 0, isOld: 0, isFiltered: 0, count: 0, endCode: code })
+  }
   assert.deepEqual(await read(await cloudResponse(good, { inner: 114 })), { reason: 'loi-zalo', errorCode: 114 })
   assert.deepEqual(await read(await cloudResponse({ ...good, error: 7 })), { reason: 'loi-zalo', errorCode: 7 })
   assert.equal((await read(await cloudResponse(good, { outer: 'x' }))).reason, 'sai-du-lieu')
@@ -633,6 +637,11 @@ test('planHistoryPage: dung lượng queue và lý do kết thúc nhóm', () => 
   assert.equal(run({ queueSize: 1997 }).abort, false)
   assert.equal(run({}).group.isOld, 1)
   assert.equal(run({ calls: 2 }).group.doneReason, 'het-luot')
+  // Trang hai bị Zalo trả mã riêng của nhóm: chốt kèm mã, giữ số tin của trang đầu.
+  for (const endCode of [10002, -69]) {
+    const end = core.planHistoryPage({ messages: [], groupId: '123', crmThreadId: '123', hidden: new Set(), page: { next: null, hasMore: 0, isOld: 0, count: 0, endCode }, existing: emptyExisting({ historyCount: 50, calls: 2 }) })
+    assert.deepEqual([end.group.done, end.group.doneReason, end.countAfter, end.puts], [true, `zalo-${endCode}`, 50, []])
+  }
   assert.equal(run({}, { ...page, hasMore: 0 }).group.doneReason, 'het-tin')
   assert.equal(run({}, { next: '5', hasMore: 1, isOld: 0, count: 0 }, true, []).group.doneReason, 'het-tin')
   assert.equal(run({}, { ...page, next: null }).group.doneReason, 'khong-con-tro')
