@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.9.4')
+  assert.equal(manifest.version, '1.9.5')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -1292,9 +1292,9 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'crm-chua-tra-ds', historyStatus: 'paused', historyReason: 'nhieu-tab' }).stopped, 'crm-chua-tra-ds')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac' }).stopped, 'ds-crm-khac')
   assert.equal(core.setupSteps({ ...args, restoreProblem: 'ds-crm-khac', halt: { reason: 'chua-ban-giao' } }).stopped, 'chua-ban-giao')
-  const partial = core.setupSteps({ ...args, groups: ['1'], historyPicked: { needed: 2, finished: 1 }, historyPart: 0.4, namesLeft: 2, namesTotal: 5 })
+  const partial = core.setupSteps({ ...args, groups: ['1'], historyPicked: { needed: 2, finished: 1 }, historyPart: 0.4, namesLeft: 2, namesMissing: 3, namesTotal: 5 })
   assert.deepEqual(partial.history, { state: 'running', done: 1, total: 3, part: 0.4 })
-  assert.deepEqual(partial.names, { state: 'running', left: 2, total: 5 })
+  assert.deepEqual(partial.names, { state: 'running', left: 2, missing: 3, total: 5 }) // nhóm đã hỏi mà chưa có tên không được tính là xong
   assert.equal(core.setupSteps({ ...args, groups: [], historyPart: 0.4 }).history.part, 0)
   assert.equal(core.setupSteps({ ...args, namesLeft: 3 }).names.total, 3)
   assert.equal(core.setupEtaMs({ historyLeft: 2, namesLeft: 21 }), 6 * 17500)

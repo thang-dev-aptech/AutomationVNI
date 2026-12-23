@@ -444,8 +444,11 @@
     const versionOf = () => core.pickVersion(resourceUrls())
     // Mã thiết bị chỉ nằm trong bộ nhớ trang. Nghe từ đầu vì bảng tài nguyên của trang có thể đầy hoặc bị trang xoá.
     let seenImei = ''
-    quiet(() => new PerformanceObserver(found => quiet(() => { seenImei = core.pickImei(found.getEntries().map(entry => entry.name)) || seenImei })).observe({ type: 'resource', buffered: true }))
-    const imeiOf = () => core.pickImei(resourceUrls()) || seenImei
+    let imeiWatch = null
+    const noteImei = entries => { seenImei = core.pickImei(entries.map(entry => entry.name)) || seenImei }
+    quiet(() => { imeiWatch = new PerformanceObserver(found => quiet(() => noteImei(found.getEntries()))); imeiWatch.observe({ type: 'resource', buffered: true }) })
+    // Mã nghe được luôn mới hơn hoặc bằng mã trong bảng: bảng đầy thì chỉ còn địa chỉ cũ, có thể của tài khoản trước.
+    const imeiOf = () => { quiet(() => noteImei(imeiWatch?.takeRecords() || [])); return seenImei || core.pickImei(resourceUrls()) }
     // Chỉ để chẩn đoán: trang có tự lưu mã không. Không đọc giá trị ra ngoài và không dùng để gọi.
     const imeiStored = () => { try { return !!globalThis.localStorage?.getItem('z_uuid') } catch { return false } }
     const used = new Set() // nonce đã phát (giữ gần nhất)

@@ -1669,7 +1669,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.4')
+    assert.equal(report.phienBan, '1.9.5')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2515,7 +2515,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.4')
+    assert.equal(manifest.version, '1.9.5')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -3213,7 +3213,7 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     await w.setStore({ history: { ...((await w.store('history')) || {}), ...history } })
     const push = (steps, extra = {}) => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: 'running', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
     const bars = () => w.run(page, `[...document.querySelectorAll('progress')].map(p => [p.getAttribute('aria-label'), Math.round(p.position * 100), p.getBoundingClientRect().width > 150])`)
-    await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 2, total: 5 }, stopped: 'khong-co-imei' })
+    await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 1, missing: 2, total: 5 }, stopped: 'khong-co-imei' })
     await w.waitFor(async () => (await bars()).length === 2, 'chưa có hai thanh tiến độ')
     assert.deepEqual(await bars(), [['Tiến độ lấy tin cũ', 50, true], ['Tiến độ lấy tên nhóm', 60, true]])
     const text = await w.run(page, 'document.body.innerText')
@@ -3221,8 +3221,37 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     await clickText180(w, page, 'Tiếp tục')
     await w.waitFor(async () => (await w.store('history')).status !== 'paused', 'bấm Tiếp tục mà vẫn tạm dừng')
     // Chưa biết có bao nhiêu nhóm thì không vẽ thanh rỗng.
-    await push({ sync: 'running', history: { state: 'waiting', done: 0, total: 0, part: 0 }, names: { state: 'done', left: 0, total: 0 }, stopped: '' }, { status: 'idle', reason: '' })
+    await push({ sync: 'running', history: { state: 'waiting', done: 0, total: 0, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 0 }, stopped: '' }, { status: 'idle', reason: '' })
     await w.waitFor(async () => (await bars()).length === 0, 'vẫn còn thanh tiến độ khi chưa biết số nhóm')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.4: nhóm đã hỏi mà Zalo chưa trả tên thì vẫn tính là thiếu tên', { timeout: 180000 }, async () => {
+  const { w } = await setupPanelFoundation()
+  try {
+    const names = await w.run(w.sw, `(async () => {
+      const state = await load(), group = (id, name) => ({ threadId: id, isGroup: true, name })
+      const chats = [group('123', 'Nhóm có tên'), group('124', UNNAMED_GROUP), group('125', UNNAMED_GROUP)]
+      const s = { ...state, msgSeen: { [state.pairedUid]: ['group:123', 'group:124', 'group:125'] }, selectedChats: chats, chatDirectory: [], groupAskedAt: { 124: Date.now() } }
+      return (await refreshSetup(s, new Set(['125']))).steps.names
+    })()`)
+    assert.deepEqual(names, { state: 'done', left: 0, missing: 1, total: 2 })
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.4: bảng tài nguyên đầy còn địa chỉ cũ thì dùng mã thiết bị mới nhất', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    w.zalo.groups['1001'] = makeGroupHistory('1001', 10)
+    await w.launch(); await w.pair()
+    await w.touchGroups(['1001'])
+    await w.waitFor(async () => (await w.state()).chats.some(c => c.selected && c.threadId === '1001'), 'nhóm chưa vào danh sách')
+    await w.run(w.zaloTab, `performance.setResourceTimingBufferSize(performance.getEntriesByType('resource').length); fetch('/api/login/getServerInfo?imei=MA-MOI-1234&type=30').then(r => r.text()).then(() => 1)`)
+    await sleep(500)
+    assert.deepEqual(await w.run(w.zaloTab, `[...new Set(performance.getEntriesByType('resource').map(e => new URL(e.name).searchParams.get('imei')).filter(Boolean))]`), [SECRETS.imei], 'bảng phải đầy và chỉ còn mã cũ')
+    await w.startHistory()
+    await w.waitFor(async () => w.zalo.active().some(c => c.kind === 'cloud'), 'chưa gọi lấy tin cũ', 90000)
+    assert.equal(w.zalo.active().find(c => c.kind === 'cloud').params.imei, 'MA-MOI-1234')
   } finally { await w.close() }
 })
 

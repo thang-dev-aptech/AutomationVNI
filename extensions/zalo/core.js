@@ -1152,10 +1152,10 @@
     }
     return [...rows].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, max).map(([id]) => id)
   }
-  const setupSteps = ({ connected, knowsHidden, synced, restoreProblem, groups, historyPicked, historyPart = 0, namesLeft, namesTotal = 0, halt, historyStatus, historyReason, namesStatus, namesReason }) => {
+  const setupSteps = ({ connected, knowsHidden, synced, restoreProblem, groups, historyPicked, historyPart = 0, namesLeft, namesMissing = namesLeft, namesTotal = 0, halt, historyStatus, historyReason, namesStatus, namesReason }) => {
     const sync = connected && knowsHidden && synced ? 'done' : 'running'
     const history = { state: groups == null ? 'waiting' : historyPicked.needed === 0 ? 'done' : 'running', done: historyPicked.finished, total: historyPicked.needed + historyPicked.finished, part: historyPicked.needed ? historyPart : 0 }
-    const names = { state: namesLeft === 0 ? 'done' : 'running', left: namesLeft, total: Math.max(namesTotal, namesLeft) }
+    const names = { state: namesLeft === 0 ? 'done' : 'running', left: namesLeft, missing: namesMissing, total: Math.max(namesTotal, namesMissing) }
     return { sync, history, names, done: sync === 'done' && history.state === 'done' && names.state === 'done', stopped: halt?.reason || restoreProblem || (historyStatus === 'paused' && historyReason) || (namesStatus === 'paused' && namesReason) || '' }
   }
   const setupEtaMs = ({ historyLeft, namesLeft, pace = PACE }) => (historyLeft * HISTORY_MAX_CALLS + Math.ceil(namesLeft / NAME_BATCH)) * (pace.MIN_GAP_MS + pace.JITTER_MS / 2)
