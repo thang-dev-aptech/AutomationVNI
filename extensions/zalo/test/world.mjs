@@ -309,6 +309,7 @@ const createZalo = () => {
     const origin = `http://127.0.0.1:${zalo.port}`
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
     if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin], friend: [origin] } } } })
+    if (url.pathname === '/chua-dang-nhap') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Zalo giả chưa đăng nhập</title>') }
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
     if (url.pathname === '/hidden') { if (zalo.holdHidden) await zalo.holdHidden; return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } }) }

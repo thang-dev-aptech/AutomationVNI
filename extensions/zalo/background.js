@@ -465,9 +465,18 @@ const friendWaitReason = async (state, knowsHidden) => {
   const uid = tabs.get(found[0].id)
   return !uid ? 'chua-co-hook' : uid !== state.pairedUid ? 'khac-tai-khoan' : knowsHidden ? '' : 'chua-biet-chat-an'
 }
+/** Chưa thấy tài khoản Zalo nào thì vì sao, để cửa sổ nhỏ nói đúng việc cần làm; '' khi đã thấy hoặc đã ghép. */
+const missingAccountReason = async state => {
+  if (state.deviceToken || state.observed?.uid) return ''
+  const found = await zaloTabFacts()
+  if (!found.length) return 'no-tab'
+  if (found.some(tab => tab.hookReady)) return 'not-logged-in'
+  return found.some(tab => tab.complete) ? 'reload-tab' : 'loading' // Chrome không gắn tiện ích vào tab đã mở từ trước khi cài
+}
 const publicState = async () => {
   await ensureTabs()
   let state = await load()
+  const accountMissing = await missingAccountReason(state) // hỏi tab trước, để phần trạng thái đọc sau là mới nhất
   const setup = await locked(async () => { const current = await load(); return refreshSetup(current, await loadHidden(ownerUid(current))) })
   state = await load()
   const [hidden, knowsHidden, queueCount] = [await loadHidden(ownerUid(state)), await hiddenKnown(state), await readStore('queue', 'count').catch(() => 0)]
@@ -477,7 +486,7 @@ const publicState = async () => {
   return {
     status: statusOf(state, knowsHidden), connected: !!state.deviceToken, pairedUid: state.deviceToken ? state.pairedUid : '',
     // Trước khi ghép nối: tài khoản đang mở. Sau khi ghép nối: tài khoản đã ghép.
-    accountName: state.deviceToken ? state.pairedName : state.observed?.name || '', accountKnown: !!state.observed?.uid,
+    accountName: state.deviceToken ? state.pairedName : state.observed?.name || '', accountKnown: !!state.observed?.uid, accountMissing,
     crmOrigin: state.crmOrigin || '', queueCount, lastSentAt: state.lastSentAt || null, dropped: state.dropped || 0,
     setup, history: await historyPublic(state), halt: await haltPublic(state), waitHandoff: !!state.waitHandoff,
     groupNames: { status: state.groupNames?.status || 'idle', reason: state.groupNames?.reason || '' },

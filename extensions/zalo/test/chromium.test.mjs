@@ -1669,7 +1669,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.0')
+    assert.equal(report.phienBan, '1.9.1')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2508,7 +2508,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.0')
+    assert.equal(manifest.version, '1.9.1')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -4672,5 +4672,52 @@ test('Chromium 1.9.0 màn Kết bạn: đăng nhập CRM đổi thì ẩn ngay, 
     hold.release()
     await w.waitFor(async () => (await text()).includes('Khách 1') && await greeting() === '', 'còn bản nháp của người trước')
     assert.equal((await sendButton(w, page)).text, 'Gửi lời mời cho 0 người')
+  } finally { await w.close() }
+})
+
+/** Như lúc cài lại tiện ích khi tab Zalo đang mở sẵn: dữ liệu trống, tab cũ không còn nối với tiện ích. */
+const reinstallWithOpenZaloTab = async w => {
+  // Tiện ích giải nén chỉ nạp lại được khi bật chế độ nhà phát triển, như trên máy nhân viên.
+  const page = await w.target('chrome://extensions/'); await sleep(1000)
+  await w.run(page, 'chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }).then(()=>1)')
+  await w.run(w.popup, 'chrome.storage.local.clear().then(()=>chrome.storage.session.clear()).then(()=>{ setTimeout(()=>chrome.runtime.reload(), 100); return 1 })')
+  let seen = ''
+  for (let i = 0; i < 6; i++) { // mở lúc tiện ích đang nạp lại thì ra trang lỗi: mở lại
+    await sleep(2000)
+    w.popup = await w.target(`chrome-extension://${w.extId}/popup.html`)
+    await sleep(1500)
+    seen = await w.run(w.popup, `location.href + ' ' + !!globalThis.chrome?.runtime?.sendMessage + ' ' + document.querySelector('#tab-hint')?.textContent`).catch(error => String(error))
+    if (/ true ./.test(seen) && !seen.endsWith('undefined')) return
+  }
+  assert.fail(`không mở lại được cửa sổ nhỏ: ${seen}`)
+}
+const accountCard = w => w.run(w.popup, `document.querySelector('#account-name').textContent + ' | ' + document.querySelector('#tab-hint').textContent`)
+
+test('Chromium 1.9.1: tab Zalo mở sẵn lúc cài lại tiện ích thì nói cần tải lại, tải lại xong nhận ra tài khoản', { timeout: 90000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    await w.waitFor(async () => (await accountCard(w)).startsWith('Tài khoản công việc'), 'chưa nhận ra tài khoản lúc đầu')
+    await reinstallWithOpenZaloTab(w)
+    await sleep(6000) // cho nhịp báo lại 5 giây của trang chạy hết: tab cũ thật sự không tự nối lại
+    const card = await accountCard(w)
+    assert.ok(card.startsWith('Chưa nhận ra tài khoản | '), card)
+    assert.match(card, /tải lại tab Zalo/i)
+    await w.call('Page.reload', {}, w.zaloTab)
+    await w.waitFor(async () => (await accountCard(w)) === 'Tài khoản công việc | Đã thấy tài khoản trên tab Zalo', async () => `tải lại rồi vẫn chưa nhận ra: ${await accountCard(w)}`)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.1: chưa mở tab Zalo và tab Zalo chưa đăng nhập có câu hướng dẫn riêng', { timeout: 90000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    await w.waitFor(async () => (await accountCard(w)).startsWith('Tài khoản công việc'), 'chưa nhận ra tài khoản lúc đầu')
+    await reinstallWithOpenZaloTab(w)
+    const { targetInfos } = (await w.call('Target.getTargets')).result
+    for (const t of targetInfos.filter(t => t.type === 'page' && t.url.startsWith(`http://127.0.0.1:${w.zalo.port}/`))) await w.closeTab(t.targetId)
+    await w.waitFor(async () => /Chưa mở tab Zalo/.test(await accountCard(w)), async () => `chưa báo thiếu tab: ${await accountCard(w)}`)
+    await w.call('Target.createTarget', { url: `http://127.0.0.1:${w.zalo.port}/chua-dang-nhap` })
+    await w.waitFor(async () => /chưa đăng nhập/.test(await accountCard(w)), async () => `chưa báo cần đăng nhập: ${await accountCard(w)}`)
   } finally { await w.close() }
 })
