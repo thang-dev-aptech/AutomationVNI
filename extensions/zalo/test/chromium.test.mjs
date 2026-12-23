@@ -5380,7 +5380,7 @@ test('Chromium 1.10.0: đang gửi lời mời thì tải thành viên nhường
     w.crm.noMembers = false
     await w.waitFor(async () => (await memberBoxes(w, page)).every(row => !row.off), 'chưa mở ô tick khi CRM trả lời lại', 60000)
     w.crm.friendMode = 'TestPhones'
-    await panelHome(w, page); await openMembers(w, '1001')
+    await panelHome(w, page); await panelScreen(w, page, 'members'); await w.run(page, `document.querySelector('[data-id="1001"]').click(); 1`)
     await w.waitFor(async () => (await memberText(w, page)).includes('chế độ thử'), 'chưa nói chế độ thử', 60000)
     await w.waitFor(async () => { const rows = await memberBoxes(w, page); return rows.length === 2 && rows.every(row => !row.off) }, 'chưa tick được lại', 60000)
     await tickMember(w, page, memberId(0)); await typeGreeting(w, page, FRIEND_TEXT)
