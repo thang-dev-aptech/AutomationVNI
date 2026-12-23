@@ -2088,6 +2088,8 @@ test('Chromium 1.7.0 nền: ẩn sau khi mở và nhóm không có thẻ', { tim
     await w.run(w.sw, `new Promise((resolve, reject) => { const until = Date.now() + 15000; const poll = () => { if (hiddenLatest.get(${JSON.stringify(uid)})?.has('panel-a')) return resolve(1); if (Date.now() > until) return reject(new Error('hidden event timeout')); setTimeout(poll, 50) }; poll() })`)
     await w.run(w.sw, `runInTab(${id}, () => 1)`)
     assert.deepEqual(await stored(), { ownerUid: uid, blocked: true })
+    // Danh sách ẩn vừa tới còn đang được áp dụng thì bảng thấy "đang chờ" trong chốc lát.
+    await w.waitFor(async () => !(await view()).waiting, 'danh sách ẩn chưa áp dụng xong')
     const first = await view(), second = await view()
     assert.equal(first.show, 'blocked'); assert.deepEqual(second, first)
     assert.ok(!w.crm.log.some(x => x.path.startsWith('panel/')))
@@ -5210,5 +5212,25 @@ test('Chromium 1.9.9: cú bấm đánh thức phần nền, hoặc tới trướ
       await w.waitFor(async () => await w.run(w.sw, `panelView(${id}).then(v => v.show === 'no-chat')`), 'cú bấm cũ phải bị bỏ')
       assert.equal(await open(), null)
     }
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.9: bảng nhận trả lời "đang chờ" thì được báo lại ngay khi danh sách ẩn áp dụng xong', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { session, id, page } = await reopened(w)
+    const uid = JSON.stringify(w.zalo.uid)
+    await chatRows(w, session, FOUR.map(x => [x, '']))
+    await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${uid})`), 'tab mới chưa báo danh sách ẩn', 20000)
+    await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), 'bảng chưa sẵn sàng')
+    // Danh sách ẩn đã tới nhưng phần áp dụng còn đợi khoá; đúng lúc đó bảng hỏi và nhận "đang chờ".
+    await w.run(w.sw, `hiddenLatest.delete(${uid}); globalThis.__hold = new Promise(r => { globalThis.__free = r }); locked(() => __hold); setHiddenTab(${id}, '').then(() => 1)`)
+    await w.run(w.sw, `chrome.tabs.sendMessage(${id}, { type: 'replay' }).then(() => 1)`)
+    await sleep(500)
+    await w.run(page, `ZaloPanelRefresh(); 1`)
+    await w.waitFor(async () => (await tileText(w, page)).includes('Đang chờ tab Zalo'), 'bảng chưa thấy đang chờ')
+    await sleep(500)
+    await w.run(w.sw, '__free(); 1')
+    await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), async () => `bảng đứng ở: ${await tileText(w, page)}`, 10000)
   } finally { await w.close() }
 })
