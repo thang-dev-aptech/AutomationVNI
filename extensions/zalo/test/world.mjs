@@ -298,7 +298,7 @@ const createZalo = () => {
     uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
     groups: {}, // id -> mảng tin, mới tới cũ
     requests: [], groupInfo: {}, names: {}, // names: id -> tên thật của getmg-v2
-    cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
+    cloudRefuse: null, cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
     sockets: new Set(), // holdHidden: một promise để trả danh sách chat ẩn chậm
@@ -322,10 +322,12 @@ const createZalo = () => {
       if (zalo.cloudDelay) await delay(zalo.cloudDelay)
       if (zalo.holdCloud) await zalo.holdCloud
       if (zalo.cloudMode === 'redirect') { res.writeHead(307, { location: '/api/other/path' }); return res.end() }
-      if (zalo.cloudMode === 'outer-error') return json(res, { error_code: -69, error_message: 'x', data: null })
+      if (zalo.cloudMode === 'outer-error') return json(res, { error_code: 604, error_message: 'x', data: null })
       if (zalo.cloudMode === 'garbage') return json(res, { error_code: 0, data: 'bm90LWFlcy1kYXRh' })
       const reply = inner => json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, { error_code: 0, data: zalo.l3String ? JSON.stringify(inner) : inner }) })
-      if (zalo.cloudMode === 'inner-error') return reply({ error: -69 })
+      const refused = zalo.cloudRefuse?.[params.groupId] // mã Zalo trả riêng cho mục này, trong lớp đã mã hoá như Zalo thật
+      if (refused) return json(res, { error_code: 0, error_message: 'Successful.', data: seal(SECRETS.sessionKey, { error_code: refused, error_message: 'Successful.', data: null }) })
+      if (zalo.cloudMode === 'inner-error') return reply({ error: 604 })
       const all = zalo.groups[params.groupId] || []
       const cursor = params.globalMsgId === '0' ? null : params.globalMsgId
       const rest = cursor ? all.filter(m => BigInt(m.msgId) < BigInt(cursor)) : all

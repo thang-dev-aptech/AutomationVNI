@@ -85,6 +85,8 @@ Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTT
 
 **API cloud chưa chạy thử với tài khoản thật** (hình dạng lấy từ zca-js, 2026-11-27). Nếu Zalo đổi API, tiện ích dừng an toàn (`sai-du-lieu`, `loi-zalo-<mã>`), không lặp. Lần thử thật đầu nên xem `coImei`, `coDiaChiLichSu` và lý do dừng.
 
+**Mã riêng của một nhóm (1.9.10).** Hai mã là câu trả lời về mục đang hỏi chứ không phải lỗi của tài khoản, nên chỉ chốt mục đó rồi sang nhóm sau: `10002` (mục không có lịch sử nhóm để đọc; một mục không phải nhóm thường, như "My Documents", cũng nhận mã này) và `-69` (Zalo Web gọi là `ERR_STOP_RETRY`: hết tin). Báo cáo đếm ở `tin-cu-het_<mã>`. Mọi mã khác vẫn dừng an toàn.
+
 ## Ảnh đại diện và số điện thoại của tài khoản đã ghép (kế hoạch 16/12/2026)
 
 Tiện ích gửi lên CRM ảnh đại diện và **trạng thái** số điện thoại của chính tài khoản Zalo đang ghép (không phải của khách). Chỉ Admin thấy, trong Cài đặt → Zalo cá nhân.

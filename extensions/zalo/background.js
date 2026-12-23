@@ -2063,6 +2063,7 @@ const finalizeRun = async (run, answer, before = 0) => {
           if (!writeOk || out.abort) h.tinBoQua = (h.tinBoQua || 0) + (messages.length)
         }
         patch.history = h
+        if (Number.isSafeInteger(answer.errorCode)) patch.stats = bump(state.stats, { [`tin-cu-het_${answer.errorCode}`]: 1 }) // Zalo trả "hết tin" bằng mã
       } else if (verdict.pause) patch.history = { ...state.history, status: 'paused', reason: verdict.pause }
       else if (verdict.outcome === 'not-sent') Object.assign(patch, softDelay(state, verdict.delayMs))
     } else {

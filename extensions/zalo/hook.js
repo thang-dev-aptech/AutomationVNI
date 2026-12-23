@@ -588,7 +588,7 @@
         if (record.task === 'group-history') {
           const page = await core.readCloudPage(groupKey, text, record.groupId, record.uid)
           if (page.reason !== 'da-gui') return result(id, { ok: false, reason: page.reason, ...(page.errorCode ? { errorCode: page.errorCode } : {}) })
-          return result(id, { ok: true, reason: 'da-gui', count: page.count, messages: page.messages, next: page.next, hasMore: page.hasMore, isOld: page.isOld, isFiltered: page.isFiltered })
+          return result(id, { ok: true, reason: 'da-gui', count: page.count, messages: page.messages, next: page.next, hasMore: page.hasMore, isOld: page.isOld, isFiltered: page.isFiltered, ...(page.endCode ? { errorCode: page.endCode } : {}) })
         }
         let response
         try { response = nativeParse(text) } catch { return result(id, { ok: false, reason: 'loi-giai-ma' }) }

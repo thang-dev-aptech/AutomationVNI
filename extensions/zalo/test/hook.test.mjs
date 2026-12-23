@@ -159,7 +159,8 @@ test('hook: tài liệu thứ hai hiện diện thì nhiều-tab, cả lúc prep
 test('hook: lỗi sau phát đều có mã rõ, không phát lại', async () => {
   let core
   const cases = [
-    [() => cloud(core, [], { outer: -69 }), 'loi-zalo', -69],
+    [() => cloud(core, [], { outer: 604 }), 'loi-zalo', 604],
+    [() => cloud(core, [], { outer: 10002 }), 'da-gui', 10002], // hết tin của riêng nhóm này, không phải lỗi
     [() => Promise.reject(new Error('net')), 'loi-mang'],
     [() => Promise.resolve(new Response('x', { status: 500 })), 'loi-mang'],
     [() => Promise.resolve(new Response('không phải json')), 'loi-giai-ma'],

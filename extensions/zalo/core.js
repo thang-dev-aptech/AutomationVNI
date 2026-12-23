@@ -1028,6 +1028,11 @@
    * Đọc phản hồi cloud, ba lớp (L1 văn bản HTTP, L2 sau AES, L3 nội dung). Mỗi lớp kiểm mã lỗi trước khi đọc lớp kế.
    * Trả { reason: 'da-gui', messages, next, hasMore, isOld, isFiltered, count } hoặc { reason: 'loi-zalo', errorCode } | 'loi-giai-ma' | 'sai-du-lieu'.
    */
+  // Câu trả lời về riêng mục được hỏi, không phải lỗi của tài khoản: 10002 (mục này không có lịch sử nhóm để đọc, ví dụ "My Documents"
+  // mà Zalo Web ghi như nhóm) và -69 (ERR_STOP_RETRY của Zalo Web: hết tin, đừng hỏi lại). Coi là trang rỗng cuối cùng để chỉ chốt mục đó.
+  const CLOUD_END = new Set([10002, -69])
+  const cloudFail = n => n === null ? { reason: 'sai-du-lieu' } : CLOUD_END.has(n)
+    ? { reason: 'da-gui', messages: [], next: null, hasMore: 0, isOld: 0, isFiltered: 0, count: 0, endCode: n } : { reason: 'loi-zalo', errorCode: n }
   const readCloudPage = async (keyText, responseText, groupId, uid, now = Date.now()) => {
     let outer
     try { outer = nativeParse(String(responseText)) } catch { return { reason: 'loi-giai-ma' } }
@@ -1035,8 +1040,7 @@
     const lerr = layer => {
       const code = layer.error_code
       if (code === 0) return null
-      const n = intCode(code)
-      return n === null ? { reason: 'sai-du-lieu' } : { reason: 'loi-zalo', errorCode: n }
+      return cloudFail(intCode(code))
     }
     let fail = lerr(outer); if (fail) return fail
     if (typeof outer.data !== 'string') return { reason: 'sai-du-lieu' }
@@ -1053,10 +1057,7 @@
       rawNext = rawStringField(l2text, ['data', 'lastMsgId'])
     } else return { reason: 'sai-du-lieu' }
     if (!l3 || typeof l3 !== 'object' || Array.isArray(l3)) return { reason: 'sai-du-lieu' }
-    if (l3.error !== undefined && l3.error !== 0) {
-      const n = intCode(l3.error)
-      return n === null ? { reason: 'sai-du-lieu' } : { reason: 'loi-zalo', errorCode: n }
-    }
+    if (l3.error !== undefined && l3.error !== 0) return cloudFail(intCode(l3.error))
     const records = l3.groupMsgs
     if (!Array.isArray(records) || records.length > HISTORY_PAGE) return { reason: 'sai-du-lieu' }
     for (const rec of records) {

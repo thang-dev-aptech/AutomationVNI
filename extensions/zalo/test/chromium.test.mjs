@@ -551,8 +551,8 @@ const quietFor = async (w, ticks = 5) => { const before = w.zalo.active().length
 
 // AC4: mỗi tình huống dẫn tới dừng an toàn, 0 lần phát thêm; gỡ dừng chạy tiếp; popup cũ không gỡ nhầm lần dừng mới.
 for (const mode of [
-  { name: 'error_code -69 ngoài', set: z => { z.cloudMode = 'outer-error' }, halt: 'loi-zalo--69', outcome: 'zalo-error' },
-  { name: 'error -69 trong payload', set: z => { z.cloudMode = 'inner-error' }, halt: 'loi-zalo--69', outcome: 'zalo-error' },
+  { name: 'error_code 604 ngoài', set: z => { z.cloudMode = 'outer-error' }, halt: 'loi-zalo-604', outcome: 'zalo-error' },
+  { name: 'error 604 trong payload', set: z => { z.cloudMode = 'inner-error' }, halt: 'loi-zalo-604', outcome: 'zalo-error' },
   { name: 'giải mã hỏng sau khi phát', set: z => { z.cloudMode = 'garbage' }, halt: 'khong-ro-ket-qua', outcome: 'unknown' },
   { name: 'Zalo treo quá 15 giây (loi-mang)', set: z => { z.cloudDelay = 17000 }, halt: 'khong-ro-ket-qua', outcome: 'unknown' },
   { name: 'bản ghi thiếu msgId (sai-du-lieu)', set: z => { z.cloudMode = 'bad-record' }, halt: 'khong-ro-ket-qua', outcome: 'unknown' },
@@ -1032,18 +1032,18 @@ test('Chromium 1.4.0: mọi phản hồi giữ chỗ không phải 200 hợp l�
 })
 
 // AC2b: trang thứ hai vẫn chốt kết quả sau khi nhóm bị ẩn giữa request và response.
-test('Chromium 1.4.0: trang hai bị ẩn rồi Zalo trả -69 vẫn chốt zalo-error, không nhận tin trang đó (AC2b, AC6)', { timeout: 120000 }, async () => {
+test('Chromium 1.4.0: trang hai bị ẩn rồi Zalo trả 604 vẫn chốt zalo-error, không nhận tin trang đó (AC2b, AC6)', { timeout: 120000 }, async () => {
   const w = await setupGroups({ ids: ['1001'], counts: { 1001: 120 } })
   try {
     const { zalo, crm } = w
     zalo.cloudDelay = 1200
-    zalo.pageOverride = params => params.globalMsgId === '0' ? null : { error: -69 }
+    zalo.pageOverride = params => params.globalMsgId === '0' ? null : { error: 604 }
     await w.startHistory()
     await w.waitFor(() => zalo.cloud().length === 2, 'chưa có request trang hai', 90000)
     await w.run(w.zaloTab, "window.pushHidden(['1001']); 1")
     await w.waitFor(() => crm.results.length === 2, 'kết quả của hai giấy phép chưa chốt', 30000)
     assert.deepEqual(crm.results.map(r => r.outcome), ['done', 'zalo-error'])
-    assert.equal(crm.channel('my-work-uid').haltReason, 'loi-zalo--69')
+    assert.equal(crm.channel('my-work-uid').haltReason, 'loi-zalo-604')
     assert.equal(crm.accepted.filter(m => /^\d{17}$/.test(m.messageId)).length, 50, 'chỉ 50 tin trang đầu được nhận')
     const ledger = (await w.idb('historyGroups'))[0]
     assert.equal(ledger.calls, 2)
@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.9')
+    assert.equal(report.phienBan, '1.9.10')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,7 +2618,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.9')
+    assert.equal(manifest.version, '1.9.10')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -5248,5 +5248,25 @@ test('Chromium 1.9.9: bảng nhận trả lời "đang chờ" thì được báo
     await w.run(w.sw, '__free(); 1')
     await w.waitFor(async () => await w.run(w.sw, `tabSeq.get(${id})`) > before.seq, 'hết chờ mà không báo cho bảng', 10000)
     await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), async () => `bảng đứng ở: ${await tileText(w, page)}`, 10000)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.10: Zalo báo 10002 hay -69 cho một nhóm thì chỉ chốt nhóm đó, nhóm sau vẫn lấy được tin cũ, không dừng cả tài khoản', { timeout: 180000 }, async () => {
+  const w = await setupGroups({ ids: ['1001', '1002', '1004'] })
+  try {
+    const { zalo, crm } = w
+    zalo.cloudRefuse = { 1001: 10002, 1002: -69 }
+    await w.setStore({ setup: { 'my-work-uid': { status: 'done', groups: ['1001', '1002', '1004'], startedAt: Date.now(), syncedAt: Date.now() } } })
+    await w.startHistory()
+    await w.waitFor(() => crm.results.length === 3 || haltOf(w).haltReason, 'chưa hỏi đủ ba nhóm', 120000)
+    assert.equal(haltOf(w).haltReason ?? null, null)
+    assert.deepEqual(crm.results.map(r => r.outcome), ['done', 'done', 'done'])
+    await w.waitFor(() => crm.accepted.filter(m => /^\d{17}$/.test(m.messageId)).length === 30, 'tin cũ của nhóm thứ ba chưa lên CRM')
+    await quietFor(w)
+    assert.deepEqual(zalo.cloud().map(r => r.params.groupId), ['1001', '1002', '1004'], 'mỗi nhóm đúng một lần, không hỏi lại')
+    const report = await w.report()
+    assert.equal(report.lichSu.lyDo.startsWith('loi-zalo'), false)
+    assert.deepEqual([report.lichSu.soNhomCan, report.lichSu.soNhomXong], [3, 3])
+    assert.equal(report.soDem['tin-cu-het_10002'], 1); assert.equal(report.soDem['tin-cu-het_-69'], 1)
   } finally { await w.close() }
 })
