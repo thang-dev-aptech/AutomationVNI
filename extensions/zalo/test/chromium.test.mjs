@@ -3205,6 +3205,24 @@ test('Chromium 1.8.0: điều hướng khi locked đang bận vẫn chặn open-
   } finally { await w.close() }
 })
 
+test('Chromium 1.9.4: trang đã rời báo tài khoản muộn thì không xoá khách đang mở của trang mới', { timeout: 180000 }, async () => {
+  const { w, id, uid, docId, open, view, stored } = await setupPanelFoundation()
+  try {
+    await panelTestAuth(w)
+    w.crm.panelChats.set('panel-a', { kind: 'customer', customer: { id: '11111111-1111-4111-8111-111111111111', displayName: 'Khách A' } })
+    await w.run(w.sw, `chrome.tabs.update(${id}, {url:ZALO_URLS[0].replace('*','')})`)
+    await w.waitFor(async () => await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs?.[${id}]?.docId && x.tabDocs[${id}].docId !== ${JSON.stringify(docId)} && hiddenReady(${id}, ${JSON.stringify(uid)}))`), 'trang mới chưa sẵn sàng')
+    const newDoc = await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => x.tabDocs[${id}].docId)`)
+    await w.run(w.sw, `receivePanelOpen(${id}, ${JSON.stringify(uid)}, {docId:${JSON.stringify(newDoc)}, ownerUid:${JSON.stringify(uid)}, chat:{threadId:'panel-a',isGroup:false}})`)
+    assert.equal((await view()).show, 'customer')
+    await docGateEvent(w, id, 'u-cu', 'account', docId, 1, { name: 'Tài khoản cũ' })
+    await docGateDrainLock(w); await docGateDrainPanel(w, id)
+    assert.ok(await stored())
+    assert.equal((await view()).data?.customer?.displayName, 'Khách A')
+    assert.equal(await w.run(w.sw, `panelUids.get(${id})`), uid)
+  } finally { await w.close() }
+})
+
 test('Chromium 1.8.0: tài liệu chưa kịp ghi mà đã rời trang không mở lại được', { timeout: 180000 }, async () => {
   const { w, id, uid, view, stored } = await setupPanelFoundation()
   try {
@@ -4734,6 +4752,9 @@ test('Chromium 1.9.1: đã từng thấy tài khoản nhưng tab cần tải l�
   try {
     await w.launch()
     await w.waitFor(async () => (await accountCard(w)) === 'Tài khoản công việc | Đã thấy tài khoản trên tab Zalo', 'chưa nhận ra tài khoản lúc đầu')
+    // Tab báo một tài khoản khác với tài khoản đã thấy: không được xác nhận tên cũ.
+    assert.equal(await w.run(w.sw, `(async () => { const [tab] = await chrome.tabs.query({ url: ZALO_URLS }); const uid = tabs.get(tab.id); tabs.set(tab.id, 'u-khac'); const reason = await missingAccountReason(await load()); tabs.set(tab.id, uid); return reason })()`), 'other-account')
+    assert.equal(await w.run(w.sw, 'load().then(missingAccountReason)'), '')
     await reinstallWithOpenZaloTab(w, { keepData: true })
     await w.waitFor(async () => /^Tài khoản công việc .*tải lại tab Zalo/.test(await accountCard(w)), async () => `chưa nhắc tải lại: ${await accountCard(w)}`)
     await w.call('Page.reload', {}, w.zaloTab)

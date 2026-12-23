@@ -14,6 +14,7 @@ const ACCOUNT_MISSING = {
   'no-tab': 'Chưa mở tab Zalo. Hãy mở chat.zalo.me và đăng nhập, hoặc bấm Kết nối để tiện ích tự mở.',
   'reload-tab': 'Tab Zalo đã mở từ trước khi cài hoặc cập nhật tiện ích. Hãy tải lại tab Zalo (F5), hoặc bấm Kết nối để tiện ích tự tải lại.',
   'not-logged-in': 'Tab Zalo chưa đăng nhập. Hãy đăng nhập; nếu đã đăng nhập rồi thì tải lại tab Zalo (F5).',
+  'other-account': 'Tab Zalo đang mở một tài khoản khác. Hãy đợi vài giây; nếu tên trên đây chưa đổi thì tải lại tab Zalo (F5).',
   loading: 'Đang chờ tab Zalo tải xong…',
 }
 // Lỗi của luồng Kết nối: một câu nói rõ cần làm gì (mục C).

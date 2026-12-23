@@ -473,7 +473,8 @@ const missingAccountReason = async state => {
   if (!await zaloAllowed()) return 'no-access'
   const found = await zaloTabFacts()
   if (!found.length) return 'no-tab'
-  if (state.observed?.uid && found.some(tab => tab.uid)) return ''
+  if (state.observed?.uid && found.some(tab => tab.uid === state.observed.uid)) return ''
+  if (state.observed?.uid && found.some(tab => tab.uid)) return 'other-account' // đang đổi tài khoản, hoặc tab của tài khoản đã thấy vừa đóng
   if (found.some(tab => tab.hookReady)) return 'not-logged-in'
   return found.some(tab => tab.complete) ? 'reload-tab' : 'loading' // Chrome không gắn tiện ích vào tab đã mở từ trước khi cài
 }
@@ -2529,7 +2530,7 @@ const receivePageEvent = (message, sender) => {
     if (Number.isFinite(data.docOrigin)) seenOrigin.set(id, Math.max(seenOrigin.get(id) || 0, data.docOrigin))
   }
   if (data?.kind === 'open-chat') receivePanelOpen(id, uid, data).catch(() => {})
-  if (data?.kind === 'account' && uid) {
+  if (data?.kind === 'account' && uid && !goneDocs.get(id)?.has(data.docId)) { // trang đã rời báo muộn thì không được đổi chủ bảng bên
     const previous = panelUids.get(id) || tabs.get(id) || ''
     panelUids.set(id, uid)
     if (previous !== uid) panelEvent(id, async () => {
