@@ -491,6 +491,43 @@ public sealed partial class ZaloPersonalPurgeTests
         Assert.Equal((1, 1), (await ReadAsync(db => db.CrmCustomers.CountAsync()), await ReadAsync(db => db.CrmCustomerIdentities.CountAsync())));
     }
 
+    /// <summary>
+    /// Lượt gắn lại khách đã đọc danh sách rồi hội thoại mới bị xoá và tài khoản ghép lại: không dựng lại khách từ bản đọc cũ,
+    /// không sửa liên kết đang bị xoá, và vẫn làm tiếp các kênh khác.
+    /// </summary>
+    [Fact]
+    public async Task BackfillSkipsAConversationDeletedMeanwhileAndKeepsGoing()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var b = await PairAsync("other", "Zalo Khác", admin, Lan);
+        await SendAsync(b, Msg("m2", "lan", "lan", "Lan", "Chào"));
+        // A đứng trước B trong danh sách; tên đổi nên lượt gắn lại phải sửa liên kết sẵn có của A.
+        await ReadAsync(db => db.PageConversations.Where(x => x.SocialChannelId == a.ChannelId).ExecuteUpdateAsync(s => s.SetProperty(x => x.ParticipantName, "Lan Mới")));
+        await ReadAsync(db => db.CrmCustomerIdentities.Where(x => x.SocialChannelId == b.ChannelId).ExecuteDeleteAsync());
+
+        await using var purge = new AppDbContext(_database.Options);
+        await using var tx = await purge.Database.BeginTransactionAsync();
+        await purge.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"SocialChannels\" WHERE \"Id\" = {a.ChannelId} FOR UPDATE");
+        var backfill = Task.Run(async () =>
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerService>().BackfillAsync();
+        });
+        await WaitBlockedAsync(backfill);
+        // Xoá xong và đã ghép lại: kênh lại hoạt động, không còn lệnh xoá nào mở.
+        await purge.CrmCustomerIdentities.Where(x => x.SocialChannelId == a.ChannelId).ExecuteDeleteAsync();
+        await purge.PageMessages.Where(x => x.SocialChannelId == a.ChannelId).ExecuteDeleteAsync();
+        await purge.PageConversations.Where(x => x.SocialChannelId == a.ChannelId).ExecuteDeleteAsync();
+        await tx.CommitAsync();
+        await backfill;
+
+        Assert.Equal((0, 1), (await ReadAsync(db => db.CrmCustomerIdentities.CountAsync(x => x.SocialChannelId == a.ChannelId)),
+            await ReadAsync(db => db.CrmCustomerIdentities.CountAsync(x => x.SocialChannelId == b.ChannelId))));
+        Assert.Equal(0, await ReadAsync(db => db.CrmCustomers.CountAsync(x => x.DisplayName == "Lan Mới")));
+    }
+
     [Fact]
     public async Task OpportunityMovingAwayWhileTheWorkerDeletesIsKept()
     {

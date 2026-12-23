@@ -13,6 +13,11 @@ public interface ICustomerIdentityStore
     /// <summary>Atomically stores new message/comment phones as primary or active other phones.</summary>
     Task SaveDetectedPhonesAsync(Guid customerId, IReadOnlyList<(string E164, string RawMatched)> phones,
         Guid? sourceMessageId, Guid? sourceCommentId, CancellationToken ct, bool onlyIfNoRow = false);
+    /// <summary>
+    /// Giữ hội thoại và kênh của nó trong một giao dịch, đọc lại rồi chạy <paramref name="work"/>.
+    /// <c>false</c>, không ghi gì: hội thoại đã xoá, hoặc khách của nó bị xoá giữa chừng.
+    /// </summary>
+    Task<bool> HoldConversationAsync(Guid conversationId, Func<CustomerBackfillConversation, Task> work, CancellationToken ct);
     void AddCustomer(CrmCustomerModel customer);
     void AddIdentity(CrmCustomerIdentityModel identity);
     void AddSuggestion(CrmCustomerPhoneSuggestionModel suggestion);

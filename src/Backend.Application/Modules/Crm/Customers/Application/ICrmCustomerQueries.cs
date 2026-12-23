@@ -10,7 +10,7 @@ public interface ICrmCustomerQueries
     Task<List<CustomerMergeCandidate>> ListMergeCandidatesAsync(CancellationToken ct);
     Task<List<CustomerMergeIdentity>> ListMergeIdentitiesAsync(CancellationToken ct);
     Task<(int Customers, int Identities)> CountActiveAsync(CancellationToken ct);
-    Task<List<CustomerBackfillConversation>> ListBackfillConversationsAsync(CancellationToken ct);
+    Task<List<Guid>> ListBackfillConversationsAsync(CancellationToken ct);
     Task<List<CustomerBackfillComment>> ListBackfillCommentsAsync(CancellationToken ct);
 }
 

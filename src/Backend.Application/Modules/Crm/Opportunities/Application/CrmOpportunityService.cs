@@ -133,22 +133,14 @@ public class CrmOpportunityService(
         if (!OpportunityStageRules.TryParseKind(request.Kind, out var kind))
             throw new InvalidOperationException("Kind phải là message hoặc comment");
 
-        // Hội thoại có thể đang bị xoá cùng tài khoản Zalo: đọc nguồn, gắn khách và tạo cơ hội trong lúc còn giữ được nó.
-        return kind == "message"
-            ? await store.HoldConversationAsync(request.Id, () => CreateFromSourceAsync(kind, request, ct), ct)
-            : await CreateFromSourceAsync(kind, request, ct);
-    }
-
-    private async Task<CrmOpportunityDetailResponse> CreateFromSourceAsync(
-        string kind, CrmOpportunityFromConversationRequest request, CancellationToken ct)
-    {
-        var source = await sources.FindAsync(kind, request.Id, ct);
-        var sourceId = source.PageConversationId ?? source.SocialCommentId!.Value;
-        var existing = await queries.GetByConversationAsync(kind, sourceId, ct);
+        // Hội thoại có thể đang bị xoá cùng tài khoản Zalo: đọc nguồn và gắn khách trong lúc còn giữ được nó.
+        // Khách đã gắn thì ở lại dù bước tạo cơ hội hỏng; bước đó tự giữ lại hội thoại và từ chối nếu vừa bị xoá.
+        var (source, existing, customerId) = kind == "message"
+            ? await store.HoldConversationAsync(request.Id, () => LinkSourceAsync(kind, request.Id, ct), ct)
+            : await LinkSourceAsync(kind, request.Id, ct);
         if (existing is not null)
             return existing;
 
-        var customerId = await identities.EnsureLinkedAsync(source, kind, ct);
         var title = string.IsNullOrWhiteSpace(request.Title)
             ? $"Cơ hội — {source.DisplayName ?? source.ExternalId}"
             : request.Title.Trim();
@@ -165,6 +157,15 @@ public class CrmOpportunityService(
         }, ct);
         var id = inserted.ExistingWinner ?? inserted.Created!.Value;
         return (await GetAsync(id, ct))!;
+    }
+
+    private async Task<(OpportunitySource Source, CrmOpportunityDetailResponse? Existing, Guid CustomerId)> LinkSourceAsync(
+        string kind, Guid id, CancellationToken ct)
+    {
+        var source = await sources.FindAsync(kind, id, ct);
+        var sourceId = source.PageConversationId ?? source.SocialCommentId!.Value;
+        var existing = await queries.GetByConversationAsync(kind, sourceId, ct);
+        return (source, existing, existing is null ? await identities.EnsureLinkedAsync(source, kind, ct) : Guid.Empty);
     }
 
     public Task<CrmOpportunityDetailResponse?> GetByConversationAsync(

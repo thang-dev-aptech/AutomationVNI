@@ -234,14 +234,11 @@ internal sealed class EfCrmCustomerQueries(AppDbContext db) : ICrmCustomerQuerie
         return (customers, identities);
     }
 
-    public Task<List<CustomerBackfillConversation>> ListBackfillConversationsAsync(CancellationToken ct)
+    public Task<List<Guid>> ListBackfillConversationsAsync(CancellationToken ct)
         => db.PageConversations.AsNoTracking()
             .Where(x => !x.IsDeleted && x.ParticipantExternalId != ""
                 && x.ConversationKind == Backend.Modules.PageMessage.Domain.ZaloOa.ZaloConversationKind.Direct)
-            .Join(db.SocialChannels.AsNoTracking(), conversation => conversation.SocialChannelId,
-                channel => channel.Id, (conversation, channel) => new { conversation, channel })
-            .Select(x => new CustomerBackfillConversation(x.channel.Platform, x.conversation.SocialChannelId,
-                x.conversation.ParticipantExternalId, x.conversation.ParticipantName, x.conversation.ParticipantAvatarUrl))
+            .Join(db.SocialChannels.AsNoTracking(), conversation => conversation.SocialChannelId, channel => channel.Id, (conversation, _) => conversation.Id)
             .ToListAsync(ct);
 
     public async Task<List<CustomerBackfillComment>> ListBackfillCommentsAsync(CancellationToken ct)

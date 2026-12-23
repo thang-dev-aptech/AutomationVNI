@@ -63,14 +63,6 @@ public class CrmCustomerService(
         await useCase.SuggestMissingPhonesFromTextAsync(customerId, text, sourceMessageId, sourceCommentId, ct);
     }
 
-    /// <summary>Kênh có thể vừa bị xoá sau khi danh sách được đọc: bỏ qua dòng đó, không dừng cả lượt.</summary>
-    private async Task TryLinkAsync(SocialPlatform platform, Guid socialChannelId, string externalId, string? displayName,
-        CrmIdentitySource source, string? avatarUrl, CancellationToken ct)
-    {
-        try { await EnsureLinkedAsync(platform, socialChannelId, externalId, displayName, source, avatarUrl, ct); }
-        catch (KeyNotFoundException) { }
-    }
-
     public async Task<CrmCustomerBackfillResult> BackfillAsync(CancellationToken ct = default)
     {
         var result = new CrmCustomerBackfillResult();
@@ -79,16 +71,17 @@ public class CrmCustomerService(
         var conversations = await queries.ListBackfillConversationsAsync(ct);
         result.ConversationsScanned = conversations.Count;
 
-        foreach (var c in conversations)
+        // Danh sách chỉ có mã: hội thoại có thể bị xoá giữa lượt, nên tên và ảnh được đọc lại lúc đang giữ từng hội thoại.
+        foreach (var id in conversations)
         {
-            await TryLinkAsync(
+            await identityStore.HoldConversationAsync(id, c => EnsureLinkedAsync(
                 c.Platform,
                 c.SocialChannelId,
                 c.ParticipantExternalId,
                 c.ParticipantName,
                 CrmIdentitySource.Message,
                 c.ParticipantAvatarUrl,
-                ct);
+                ct), ct);
         }
 
         var comments = await queries.ListBackfillCommentsAsync(ct);
@@ -96,7 +89,7 @@ public class CrmCustomerService(
 
         foreach (var c in comments)
         {
-            await TryLinkAsync(
+            await EnsureLinkedAsync(
                 c.Platform,
                 c.SocialChannelId,
                 c.AuthorExternalId,

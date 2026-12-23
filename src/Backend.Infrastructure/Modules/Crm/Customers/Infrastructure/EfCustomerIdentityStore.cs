@@ -163,6 +163,30 @@ public class EfCustomerIdentityStore(AppDbContext db) : ICustomerIdentityStore
         }
     }
 
+    public async Task<bool> HoldConversationAsync(Guid conversationId, Func<CustomerBackfillConversation, Task> work, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct)) return false;
+        var source = await (from conversation in db.PageConversations.AsNoTracking()
+                            join channel in db.SocialChannels.AsNoTracking() on conversation.SocialChannelId equals channel.Id
+                            where conversation.Id == conversationId && conversation.ParticipantExternalId != ""
+                            select new CustomerBackfillConversation(channel.Platform, conversation.SocialChannelId,
+                                conversation.ParticipantExternalId, conversation.ParticipantName, conversation.ParticipantAvatarUrl))
+            .SingleOrDefaultAsync(ct);
+        if (source is null) return false;
+        try
+        {
+            await work(source);
+            await tx.CommitAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
     public void AddCustomer(CrmCustomerModel customer) => db.CrmCustomers.Add(customer);
     public void AddIdentity(CrmCustomerIdentityModel identity) => db.CrmCustomerIdentities.Add(identity);
     public void AddSuggestion(CrmCustomerPhoneSuggestionModel suggestion) => db.CrmCustomerPhoneSuggestions.Add(suggestion);

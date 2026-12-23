@@ -164,7 +164,18 @@ public class EfCrmOpportunityStore(
     {
         try
         {
-            return new InsertResult(await InsertNewAsync(request, ct), null);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            // Hai người bấm cùng lúc: người sau chờ ở khoá hội thoại rồi nhận cơ hội của người trước, không nhận lỗi trùng.
+            if (request.PageConversationId is { } conversationId)
+            {
+                if (!await ZaloPersonalChannelGate.HoldConversationAsync(db, conversationId, ct))
+                    throw new KeyNotFoundException("Hội thoại không tồn tại");
+                if (await queries.GetByConversationAsync("message", conversationId, ct) is { } winner)
+                    return new InsertResult(null, winner.Id);
+            }
+            var created = await InsertNewAsync(request, ct);
+            await tx.CommitAsync(ct);
+            return new InsertResult(created, null);
         }
         catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
         {

@@ -32,8 +32,7 @@ public interface ICrmOpportunityStore
     Task<Guid> InsertNewAsync(CreateCrmOpportunityRequest request, CancellationToken ct = default);
 
     /// <summary>
-    /// Chạy <paramref name="work"/> trong một giao dịch giữ hội thoại và kênh của nó. Khách, liên kết và cơ hội cùng được ghi
-    /// hoặc cùng không; hội thoại đã xoá thì báo không tồn tại.
+    /// Chạy <paramref name="work"/> trong một giao dịch giữ hội thoại và kênh của nó; hội thoại đã xoá thì báo không tồn tại.
     /// </summary>
     Task<T> HoldConversationAsync<T>(Guid conversationId, Func<Task<T>> work, CancellationToken ct = default);
 

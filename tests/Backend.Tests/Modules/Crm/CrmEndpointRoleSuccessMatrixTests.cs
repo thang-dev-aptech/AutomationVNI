@@ -161,6 +161,12 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
         _watcherUserId = await SeedUserAsync("watcher@matrix.test", "Reviewer");
         _channelId = await SeedChannelAsync();
         _panelChannel.Id = await SeedChannelAsync(zalo: true);
+        await using (var db = new AppDbContext(_options))
+        {
+            db.ZaloPersonalDevices.Add(new Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalDeviceModel
+            { Id = _panelChannel.DeviceId, SocialChannelId = _panelChannel.Id, Name = "Matrix", TokenHash = "matrix", CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
     }
 
     public async Task DisposeAsync()
@@ -862,6 +868,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
     private sealed class PanelChannel
     {
         public Guid Id { get; set; }
+        public Guid DeviceId { get; } = Guid.NewGuid();
     }
 
     private sealed class PanelTestAuthHandler(
@@ -881,7 +888,7 @@ public sealed class CrmEndpointRoleSuccessMatrixTests : IAsyncLifetime
                 new Claim(ClaimTypes.Name, $"{parts[0].ToLowerInvariant()}@matrix.test"),
                 new Claim(ClaimTypes.NameIdentifier, parts[1]),
                 new Claim(ClaimTypes.Role, parts[0]),
-                new Claim("channel_id", channel.Id.ToString()),
+                new Claim("channel_id", channel.Id.ToString()), new Claim("device_id", channel.DeviceId.ToString()),
                 new Claim("staff_name", "Matrix Staff")
             ], ZaloPanelAuthenticationHandler.SchemeName);
             return Task.FromResult(AuthenticateResult.Success(
