@@ -102,6 +102,17 @@ internal static class ZaloPersonalPurgeTargets
             """).ToListAsync(ct);
 
     /// <summary>
+    /// Như trên, và giữ khoá các cơ hội tới hết giao dịch. Khoá hàng khách chỉ chặn cơ hội chuyển tới khách đó; cơ hội đang
+    /// chuyển đi nơi khác thì phải chờ ở đây, rồi không còn trong kết quả.
+    /// </summary>
+    internal static async Task<List<Opportunity>> LockOpportunitiesAsync(AppDbContext db, Guid[] customerIds, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT \"Id\" FROM \"CrmOpportunities\" WHERE \"CrmCustomerId\" = ANY({customerIds}) ORDER BY \"Id\" FOR UPDATE", ct);
+        return await OpportunitiesAsync(db, customerIds, ct);
+    }
+
+    /// <summary>
     /// Ghi "khách này từng thuộc kênh" cho khách có liên kết hoặc có cơ hội gắn kênh, trước khi hai thứ đó bị gỡ. Ghi cho cả nhóm
     /// hồ sơ gộp: liên kết đang đứng tên hồ sơ giữ lại có thể vốn của hồ sơ nguồn và sẽ về hồ sơ nguồn khi tách.
     /// </summary>

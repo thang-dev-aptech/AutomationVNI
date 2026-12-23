@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
 
@@ -27,7 +28,8 @@ public sealed partial class EfZaloPersonalStore
         // lượt sau thấy thiết bị đã thu hồi; một lần ghép máy khác không chen được vào giữa lúc kiểm quyền và lúc xoá.
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
         var channel = await db.SocialChannels.SingleOrDefaultAsync(x => x.Id == channelId && x.ChannelType == SocialChannelType.ZaloPersonal, ct);
-        if (channel is null) return new(ZaloPersonalPurgeStatusCode.NotFound);
+        // Kênh đã xoá toàn bộ: không còn gì để xoá, và một lần xoá mới sẽ che mất việc kênh đã bị xoá.
+        if (channel is null || IsWiped(channel)) return new(ZaloPersonalPurgeStatusCode.NotFound);
         var access = await CheckPurgeAccessAsync(channelId, actorUserId, onlyOwnedBy, ct);
         if (access != ZaloPersonalPurgeStatusCode.Ok) return new(access);
         if (!string.Equals((confirmName ?? string.Empty).Trim(), (channel.PageName ?? string.Empty).Trim(), StringComparison.Ordinal)
@@ -196,6 +198,6 @@ public sealed partial class EfZaloPersonalStore
         => new(job.Id, job.Status, job.RequestedAt, job.CompletedAt, job.ConversationsDeleted, job.MessagesDeleted,
             job.OtherRowsDeleted, job.LastErrorCode, job.RequestedByUserId, requestedByName, job.Scope, job.CustomersDeleted);
 
-    private static bool IsWiped(ZaloPersonalPurgeInfo? purge)
-        => purge is { Scope: ZaloPersonalPurgeScope.Everything, Status: ZaloPersonalPurgeStatus.Done };
+    /// <summary>Hàng kênh chỉ còn để giữ sổ lời gọi sau khi xoá toàn bộ. Ghép lại thì <c>IsDeleted</c> về false.</summary>
+    private static bool IsWiped(SocialChannelModel channel) => channel is { IsDeleted: true, DeletedBy: ZaloPersonalPurgeRunner.WipedBy };
 }

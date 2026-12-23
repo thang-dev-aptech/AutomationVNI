@@ -23,8 +23,8 @@ export const inboxApi = {
     return res.data?.data || res.data
   },
 
-  listZaloMembers: async (id, { search, index }) => {
-    const res = await crmApi.get(`/CrmInbox/message/${id}/zalo-members`, { params: { search: search || undefined, index } })
+  listZaloMembers: async (id, { search, take }) => {
+    const res = await crmApi.get(`/CrmInbox/message/${id}/zalo-members`, { params: { search: search || undefined, take } })
     return res.data?.data || res.data
   },
 

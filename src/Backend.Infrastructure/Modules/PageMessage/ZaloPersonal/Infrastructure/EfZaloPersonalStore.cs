@@ -46,7 +46,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var messageCounts = await db.PageMessages.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
             .GroupBy(x => x.SocialChannelId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         // Kênh đã "xoá toàn bộ" chỉ còn là dòng giữ sổ lời gọi: không phải tài khoản để quản lý nữa.
-        return channels.Where(c => !(c.IsDeleted && IsWiped(purges.GetValueOrDefault(c.Id)))).Select(c => new ZaloPersonalAccount(c.Id, c.ExternalPageId, c.PageName, c.IsActive,
+        return channels.Where(c => !IsWiped(c)).Select(c => new ZaloPersonalAccount(c.Id, c.ExternalPageId, c.PageName, c.IsActive,
             devices.Where(d => d.SocialChannelId == c.Id).Select(d => new ZaloPersonalDeviceInfo(d.Id, d.Name, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
                 d.CreatedByUserId == Guid.Empty ? null : d.CreatedByUserId,
                 users.TryGetValue(d.CreatedByUserId, out var u) ? u.Name : null,

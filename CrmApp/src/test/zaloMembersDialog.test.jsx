@@ -10,7 +10,7 @@ import { useAuthStore } from '../auth/authStore'
 
 const member = (userId, displayName) => ({ userId, displayName, source: 'tin-nhan', lastSeenAt: '2026-12-23T03:00:00Z' })
 const page = (members, extra = {}) => ({
-  data: { data: { locked: null, total: null, listed: members.length, matched: members.length, index: 1, size: 100, members, ...extra } },
+  data: { data: { locked: null, total: null, listed: members.length, matched: members.length, hasMore: false, members, ...extra } },
 })
 let get
 
@@ -57,7 +57,7 @@ it('hiện từng người theo mã, không gọi số đã thấy là tổng th
   expect(await screen.findAllByText('Minh')).toHaveLength(2)
   expect(screen.getByText('Chưa rõ tên')).toBeInTheDocument()
   expect(screen.getByRole('status')).toHaveTextContent('Đã thấy 3 người qua tin nhắn.')
-  expect(get).toHaveBeenCalledWith('/CrmInbox/message/g1/zalo-members', { params: { search: undefined, index: 1 } })
+  expect(get).toHaveBeenCalledWith('/CrmInbox/message/g1/zalo-members', { params: { search: undefined, take: 100 } })
   fireEvent.click(screen.getByRole('button', { name: 'Đóng' }))
   expect(screen.queryByTestId('zalo-members')).toBeNull()
 })
@@ -72,32 +72,16 @@ it('nhóm chưa có ai nhắn thì báo trống; lỗi thì cho thử lại', as
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-it('xem thêm nối trang sau và bỏ người trùng', async () => {
-  get.mockResolvedValueOnce(page([member('1', 'An'), member('2', 'Bình')], { listed: 3, matched: 3, size: 2 }))
-    .mockResolvedValueOnce(page([member('2', 'Bình'), member('3', 'Chi')], { listed: 3, matched: 3, size: 2, index: 2 }))
+it('xem thêm thay bằng danh sách mới, không giữ người không còn khớp', async () => {
+  get.mockResolvedValueOnce(page([member('1', 'An'), member('2', 'An Bình')], { listed: 3, matched: 3, hasMore: true }))
+    // Giữa hai lần tải: người 2 đổi tên nên hết khớp, người 3 vẫn khớp.
+    .mockResolvedValueOnce(page([member('1', 'An'), member('3', 'An Chi')], { listed: 3, matched: 2 }))
   show()
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Xem thêm' }))
-  expect(await screen.findByText('Chi')).toBeInTheDocument()
-  expect(screen.getAllByText('Bình')).toHaveLength(1)
-  expect(screen.queryByRole('button', { name: 'Xem thêm' })).toBeNull()
-})
-
-it('có người nhắn chen giữa hai lần tải thì vẫn lấy đủ', async () => {
-  const at = (minute) => `2026-12-23T03:${minute}:00Z`
-  const row = (id, name, minute) => ({ ...member(id, name), lastSeenAt: at(minute) })
-  const counts = { listed: 3, matched: 3, size: 2 }
-  get.mockResolvedValueOnce(page([row('1', 'An', 30), row('2', 'Bình', 20)], counts))
-    // Chi vừa nhắn nên lên đầu; trang hai chỉ còn trả lại Bình.
-    .mockResolvedValueOnce(page([row('2', 'Bình', 20)], { ...counts, index: 2 }))
-    .mockResolvedValueOnce(page([row('3', 'Chi', 40), row('1', 'An', 30)], counts))
-  show()
-  open()
-  fireEvent.click(await screen.findByRole('button', { name: 'Xem thêm' }))
-  await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
-  fireEvent.click(await screen.findByRole('button', { name: 'Xem thêm' }))
-  await screen.findByText('Chi')
-  expect(screen.getAllByRole('listitem').map((li) => li.querySelector('strong').textContent)).toEqual(['Chi', 'An', 'Bình'])
+  await screen.findByText('An Chi')
+  expect(get).toHaveBeenLastCalledWith('/CrmInbox/message/g1/zalo-members', { params: { search: undefined, take: 200 } })
+  expect(screen.getAllByRole('listitem').map((li) => li.querySelector('strong').textContent)).toEqual(['An', 'An Chi'])
   expect(screen.queryByRole('button', { name: 'Xem thêm' })).toBeNull()
 })
 

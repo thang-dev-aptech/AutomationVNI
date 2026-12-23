@@ -65,18 +65,20 @@ public sealed class ZaloPersonalGroupMembersTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Members_ArePagedBy100_WithoutOverlap()
+    public async Task Take_ReturnsTheFirstPeople_AndSaysWhetherMoreRemain()
     {
         var group = await SeedAsync(ZaloConversationKind.GmfGroup, SocialChannelType.ZaloPersonal,
             Enumerable.Range(0, 130).Select(i => Message($"u{i:000}", $"Người {i}", -10)).ToArray());
 
         var first = (await GetAsync(group))!;
-        var second = (await GetAsync(group, index: 2))!;
+        var more = (await GetAsync(group, take: 200))!;
 
-        Assert.Equal((100, 30, 130), (first.Members.Count, second.Members.Count, first.Listed));
-        Assert.Empty(first.Members.Select(x => x.UserId).Intersect(second.Members.Select(x => x.UserId)));
-        Assert.Empty((await GetAsync(group, index: int.MaxValue))!.Members);
-        Assert.Equal(100, (await GetAsync(group, index: -5))!.Members.Count);
+        Assert.Equal((100, 130, true), (first.Members.Count, first.Listed, first.HasMore));
+        Assert.Equal((130, false), (more.Members.Count, more.HasMore));
+        Assert.Equal(first.Members.Select(x => x.UserId), more.Members.Take(100).Select(x => x.UserId));
+        Assert.False((await GetAsync(group, take: 130))!.HasMore);
+        Assert.Equal(130, (await GetAsync(group, take: int.MaxValue))!.Members.Count);
+        Assert.Single((await GetAsync(group, take: -5))!.Members);
     }
 
     [Theory]
@@ -97,11 +99,11 @@ public sealed class ZaloPersonalGroupMembersTests : IAsyncLifetime
         Assert.Null(await GetAsync(Guid.NewGuid()));
     }
 
-    private async Task<ZaloGroupMembersResponse?> GetAsync(Guid id, string? search = null, int index = 1)
+    private async Task<ZaloGroupMembersResponse?> GetAsync(Guid id, string? search = null, int take = 100)
     {
         await using var db = new AppDbContext(_database.Options);
         return await new EfPageConversationReadStore(db)
-            .GetZaloPersonalGroupMembersAsync(id, new ZaloGroupMembersRequest { Search = search, Index = index }, default);
+            .GetZaloPersonalGroupMembersAsync(id, new ZaloGroupMembersRequest { Search = search, Take = take }, default);
     }
 
     private static PageMessageModel Message(string sender, string? name, int minutes, bool isFromPage = false, bool isDeleted = false)

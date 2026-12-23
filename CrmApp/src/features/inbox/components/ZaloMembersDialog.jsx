@@ -6,12 +6,7 @@ import { inboxApi } from '../api/inboxApi'
 import './ZaloMembersDialog.css'
 
 const SEARCH_DELAY_MS = 300
-
-// Người vừa nhắn nhảy lên đầu và đẩy các dòng khác xuống trang sau, nên gộp theo mã, giữ bản mới hơn rồi xếp lại.
-const mergeById = (current, added) => {
-  const byId = new Map([...current, ...added].map((member) => [member.userId, member]))
-  return [...byId.values()].sort((a, b) => new Date(b.lastSeenAt) - new Date(a.lastSeenAt))
-}
+const STEP = 100
 
 const summary = (data) => {
   if (data.search) return `Tìm thấy ${data.matched} người.`
@@ -24,7 +19,7 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
   const inputRef = useRef(null)
   const titleId = useId()
   const [text, setText] = useState('')
-  const [query, setQuery] = useState({ search: '', index: 1, append: false })
+  const [query, setQuery] = useState({ search: '', take: STEP })
   const [status, setStatus] = useState('loading')
   const [data, setData] = useState(null)
 
@@ -37,7 +32,7 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
   useEffect(() => {
     const timer = setTimeout(() => {
       const search = text.trim()
-      setQuery((current) => (current.search === search ? current : { search, index: 1, append: false }))
+      setQuery((current) => (current.search === search ? current : { search, take: STEP }))
     }, SEARCH_DELAY_MS)
     return () => clearTimeout(timer)
   }, [text])
@@ -47,13 +42,9 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
     async function load() {
       setStatus('loading')
       try {
-        const next = await inboxApi.listZaloMembers(conversationId, { search: query.search, index: query.index })
+        const next = await inboxApi.listZaloMembers(conversationId, { search: query.search, take: query.take })
         if (!active) return
-        setData((current) => ({
-          ...next,
-          search: query.search,
-          members: query.append ? mergeById(current.members, next.members) : next.members,
-        }))
+        setData({ ...next, search: query.search })
         setStatus('ready')
       } catch {
         if (active) setStatus('error')
@@ -64,9 +55,7 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
   }, [conversationId, query])
 
   const loading = status === 'loading'
-  const hasMore = data && data.search === query.search && data.members.length < data.matched
-  // Hết trang cuối mà vẫn thiếu người thì quay lại trang đầu: người thiếu là người vừa nhắn.
-  const nextIndex = data && query.index * data.size < data.matched ? query.index + 1 : 1
+  const hasMore = data?.hasMore && data.search === query.search
 
   return (
     <dialog
@@ -123,7 +112,7 @@ export default function ZaloMembersDialog({ conversationId, onClose }) {
             variant="secondary"
             size="sm"
             disabled={loading}
-            onClick={() => setQuery((current) => ({ ...current, index: nextIndex, append: true }))}
+            onClick={() => setQuery((current) => ({ ...current, take: current.take + STEP }))}
           >
             {loading ? 'Đang tải…' : 'Xem thêm'}
           </Button>

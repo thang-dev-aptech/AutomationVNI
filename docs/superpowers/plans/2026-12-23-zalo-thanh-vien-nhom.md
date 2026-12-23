@@ -59,7 +59,7 @@ Lý do của dòng cuối: đó là lựa chọn riêng tư của trưởng nhó
 **Tạo ra:** `GET .../conversations/{id}/zalo-members` → `{ locked: bool|null, total: int|null, listed: int, members: [{ userId, displayName, avatarUrl, role, source: "danh-sach"|"tin-nhan", lastSeenAt }] }`. Dùng đúng bộ lọc quyền của API chi tiết hội thoại.
 
 - [ ] Test backend: ba người gửi trong nhóm cho ba dòng `tin-nhan`; người đổi tên lấy tên mới nhất; hai người trùng tên vẫn là hai dòng; hội thoại 1-1 trả 404; người không đọc được hội thoại nhận cùng mã lỗi như API chi tiết.
-- [ ] Viết truy vấn từ `PageMessages`, không thêm bảng. Phân trang 100 dòng, tìm theo tên.
+- [ ] Viết truy vấn từ `PageMessages`, không thêm bảng. Lần đầu lấy 100 người, "Xem thêm" lấy lại từ đầu với số lớn hơn để không sót người khi danh sách đổi giữa hai lần tải. Tìm theo tên.
 - [ ] Test CRM rồi làm khung "Thành viên" trong chi tiết nhóm: có ô tìm, trạng thái tải, trống và lỗi.
 - [ ] Chạy đủ test backend và CRM, lint, build; commit.
 
@@ -73,13 +73,15 @@ Lý do của dòng cuối: đó là lựa chọn riêng tư của trưởng nhó
 - Bảng trạng thái nhóm, khoá duy nhất `(SocialChannelId, GroupThreadId)`: `Locked`, `TotalMember`, `Complete` (lần tải gần nhất có đủ mọi người không), `AppliedGrantAt` (lúc cấp giấy phép của lần đọc đã ghi), `RefreshedAt`.
 - Loại giấy phép `group-members`, thêm trần riêng 60 lời gọi/ngày nằm trong trần chung 200.
 - `PUT /api/zalo-personal/groups/{threadId}/members` (xác thực bằng thiết bị): `{ nonce, locked, isAdmin, total, complete, members }`, tối đa 500 người. `nonce` là giấy phép `group-members` của bước `list` đã đọc nhóm đó.
-- Thứ tự các lần đọc tính theo **lúc máy chủ cấp giấy phép**, không theo giờ của tiện ích. Máy chủ chỉ ghi khi giấy phép thuộc đúng kênh và thiết bị còn hiệu lực, cấp sau `AppliedGrantAt` của nhóm (cùng giấy phép thì ghi lại được, để bước `profile` bổ sung tên) và cấp sau lần xoá gần nhất của kênh. Kiểm và ghi trong một giao dịch, giữ khoá hàng kênh như nhận tin và xoá.
+- Thứ tự các lần đọc tính theo **lúc máy chủ cấp giấy phép**, không theo giờ của tiện ích. Máy chủ chỉ ghi khi giấy phép thuộc đúng kênh và thiết bị còn hiệu lực, cấp sau `AppliedGrantAt` của nhóm và cấp sau lần xoá gần nhất của kênh. Kiểm và ghi trong một giao dịch, giữ khoá hàng kênh như nhận tin và xoá.
+- Gửi lại **cùng giấy phép** với lần đã ghi (bước `profile` bổ sung tên, hoặc gửi lại vì mất mạng) chỉ được điền tên và ảnh đang trống của người đã có dòng. Không thêm, không xoá người, không ghi đè hay làm trống giá trị đã có, nên thứ tự tới không quan trọng.
+- Danh sách chỉ được lưu khi `isAdmin = true`, hoặc khi `locked = false` và `isAdmin = false`. **Mọi tổ hợp khác**, kể cả `locked = false` mà `isAdmin = null`, là nhóm bị hạn chế (I3).
 - Mỗi lần đọc mới **thay cả danh sách** của nhóm, kể cả khi `complete = false`: không bao giờ lưu quá 500 người mỗi nhóm. Người vắng mặt mà từng nhắn vẫn hiện nhờ nguồn tin nhắn.
 
 - [ ] Test giấy phép: lời gọi thứ 61 trong ngày bị từ chối nhưng `group-history` vẫn được cấp; đủ 200 lời gọi chung thì mọi loại bị từ chối.
-- [ ] Test ghi: nhóm bị hạn chế (`locked` là true hoặc null, và `isAdmin` không phải true) thì xoá các dòng đã lưu của nhóm và ghi trạng thái, **kể cả khi yêu cầu có kèm `members`**; phần kèm theo bị bỏ, không lưu, không ghi nhật ký.
+- [ ] Test ghi: đủ chín tổ hợp `locked` × `isAdmin` (true, false, null) trên nhóm đã có dòng từ trước. Nhóm bị hạn chế thì xoá các dòng đã lưu của nhóm và ghi trạng thái, **kể cả khi yêu cầu có kèm `members`**; phần kèm theo bị bỏ, không lưu, không ghi nhật ký.
 - [ ] Test thứ tự, cả hai chiều: đọc lúc mở rồi đọc lúc khoá, bản mở tới sau thì bị từ chối và danh sách vẫn trống; bản mở tới trước thì bản khoá xoá nó. Bản đọc trước khi "Xoá lịch sử" hoặc "Xoá toàn bộ" mà tới sau thì bị từ chối dù thiết bị còn hiệu lực.
-- [ ] Test ghi: thiết bị của kênh khác hoặc đã thu hồi không ghi được; giấy phép của nhóm, kênh hay thiết bị khác bị từ chối; hai lần tải một phần, mỗi lần 500 người khác nhau, thì còn đúng 500 dòng; gửi lại cùng nội dung không tạo dòng trùng.
+- [ ] Test ghi: thiết bị của kênh khác hoặc đã thu hồi không ghi được; giấy phép của nhóm, kênh hay thiết bị khác bị từ chối; hai lần tải một phần, mỗi lần 500 người khác nhau, thì còn đúng 500 dòng; gửi lại cùng nội dung không tạo dòng trùng; bản `list` gửi lại tới sau bản `profile` cùng giấy phép thì tên vừa bổ sung vẫn còn.
 - [ ] Test xoá: cả hai kiểu xoá đều hết thành viên và trạng thái của kênh, kênh khác còn nguyên.
 - [ ] API ở Việc 2 gộp hai nguồn theo mã, ưu tiên tên trong danh sách. Trả riêng `current` (số người trong danh sách nhóm đã tải), `seenOnly` (số người chỉ thấy qua tin nhắn) và `complete`; test nhóm 10 người có 4 người cũ từng nhắn không bao giờ ra 13/10.
 

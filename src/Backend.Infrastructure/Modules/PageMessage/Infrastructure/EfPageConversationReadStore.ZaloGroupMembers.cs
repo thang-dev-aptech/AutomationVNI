@@ -41,15 +41,15 @@ public sealed partial class EfPageConversationReadStore
             matched = await senders.CountAsync(ct);
         }
 
-        const int size = ZaloGroupMembersRequest.PageSize;
-        var index = Math.Clamp(request.Index, 1, int.MaxValue / size);
+        // Không chia trang: người vừa nhắn, vừa đổi tên hay tin vừa bị xoá làm lệch ranh giới trang và gây sót người.
+        var take = Math.Clamp(request.Take, 1, 10_000);
         var rows = await senders.OrderByDescending(x => x.LastSeenAt).ThenBy(x => x.UserId)
-            .Skip((index - 1) * size).Take(size).ToListAsync(ct);
+            .Take(take + 1).ToListAsync(ct);
         return new ZaloGroupMembersResponse
         {
-            Listed = listed, Matched = matched, Index = index, Size = size,
-            Members = rows.ConvertAll(x => new ZaloGroupMemberResponse
-                { UserId = x.UserId, DisplayName = x.DisplayName?.Trim(), LastSeenAt = x.LastSeenAt })
+            Listed = listed, Matched = matched, HasMore = rows.Count > take,
+            Members = rows.Take(take).Select(x => new ZaloGroupMemberResponse
+                { UserId = x.UserId, DisplayName = x.DisplayName?.Trim(), LastSeenAt = x.LastSeenAt }).ToArray()
         };
     }
 }

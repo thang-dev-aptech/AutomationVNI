@@ -97,6 +97,11 @@ public sealed partial class ZaloPersonalPurgeTests
         var store = scope.ServiceProvider.GetRequiredService<IZaloPersonalStore>();
         Assert.Equal([b.ChannelId], (await store.GetAccountsAsync(default)).Select(x => x.ChannelId));
         Assert.Equal([b.Id], (await store.GetMyDevicesAsync(admin, default)).Select(x => x.Id));
+
+        // Yêu cầu tới muộn cho kênh đã xoá, dù gõ đúng tên còn lại, không tạo lần xoá mới và không làm kênh hiện lại.
+        Assert.Equal(ZaloPersonalPurgeStatusCode.NotFound, (await PurgeAsync(a.ChannelId, admin, null, "Đã xoá")).Status);
+        Assert.Equal(ZaloPersonalPurgeStatusCode.NotFound, (await PurgeEverythingAsync(a, admin, null, "Đã xoá")).Status);
+        Assert.Equal([b.ChannelId], (await store.GetAccountsAsync(default)).Select(x => x.ChannelId));
     }
 
     [Theory]
@@ -309,6 +314,42 @@ public sealed partial class ZaloPersonalPurgeTests
         Assert.Equal((ZaloPersonalPurgeStatus.Done, 0), (job.Status, job.CustomersDeleted));
         Assert.True(await ReadAsync(db => db.CrmCustomers.IgnoreQueryFilters().AnyAsync(x => x.Id == lan)));
         Assert.Equal(change == "co-hoi" ? 2 : 1, await ReadAsync(db => db.Set<CrmOpportunityModel>().CountAsync()));
+    }
+
+    [Fact]
+    public async Task OpportunityMovingAwayWhileTheWorkerDeletesIsKept()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var lan = await CustomerAsync(a, "lan");
+        var opportunity = await AddOpportunityAsync(lan, a);
+        var other = await AddCustomerAsync("nhan-vien");
+        await PurgeEverythingAsync(a, admin, null, Name);
+
+        // Nhân viên đang chuyển cơ hội sang khách khác, chưa lưu xong khi worker tới bước xoá khách.
+        await using var staff = new AppDbContext(_database.Options);
+        await using var tx = await staff.Database.BeginTransactionAsync();
+        await staff.Set<CrmOpportunityModel>().Where(x => x.Id == opportunity).ExecuteUpdateAsync(s => s.SetProperty(x => x.CrmCustomerId, other));
+        var worker = Task.Run(() => RunWorkerToEndAsync());
+        await WaitBlockedAsync(worker);
+        await tx.CommitAsync();
+        await worker;
+
+        Assert.Equal(other, (await ReadAsync(db => db.Set<CrmOpportunityModel>().SingleAsync())).CrmCustomerId);
+        Assert.False(await ReadAsync(db => db.CrmCustomers.IgnoreQueryFilters().AnyAsync(x => x.Id == lan)));
+        Assert.Equal(ZaloPersonalPurgeStatus.Done, (await ReadAsync(db => db.ZaloPersonalPurgeJobs.SingleAsync())).Status);
+    }
+
+    private async Task WaitBlockedAsync(Task worker)
+    {
+        for (var i = 0; i < 100 && !worker.IsCompleted; i++)
+        {
+            if (await ReadAsync(db => db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").SingleAsync()) > 0) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("Worker không chờ cơ hội đang được chuyển.");
     }
 
     [Fact]

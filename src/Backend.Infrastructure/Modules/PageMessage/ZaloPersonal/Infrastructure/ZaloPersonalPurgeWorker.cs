@@ -164,7 +164,7 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         var confirmed = (await db.ZaloPersonalPurgeTraces.AsNoTracking()
             .Where(x => x.SocialChannelId == channelId && x.ToDelete && (x.Kind == ZaloPersonalPurgeTraceKind.Opportunity || locked.Contains(x.RefId)))
             .Select(x => new { x.Kind, x.RefId }).ToListAsync(ct)).Select(x => (x.Kind, x.RefId)).ToHashSet();
-        var opportunities = (await ZaloPersonalPurgeTargets.OpportunitiesAsync(db, locked, ct)).ToLookup(x => x.CrmCustomerId, x => x.Id);
+        var opportunities = (await ZaloPersonalPurgeTargets.LockOpportunitiesAsync(db, locked, ct)).ToLookup(x => x.CrmCustomerId, x => x.Id);
         var ids = rows.GroupBy(x => x.Root)
             .Where(g => g.All(x => x.Deletable && confirmed.Contains((ZaloPersonalPurgeTraceKind.Customer, x.Id))
                 && opportunities[x.Id].All(o => confirmed.Contains((ZaloPersonalPurgeTraceKind.Opportunity, o)))))
@@ -224,7 +224,8 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
     }
 
     private const string WipedName = "Đã xoá";
-    private const string WipedBy = "xoa-toan-bo";
+    /// <summary>Giá trị <c>DeletedBy</c> của kênh đã "xoá toàn bộ" mà chưa ai ghép lại.</summary>
+    internal const string WipedBy = "xoa-toan-bo";
 
     private async Task<int> DeleteMessagesAsync(Guid[] messageIds, CancellationToken ct)
     {
