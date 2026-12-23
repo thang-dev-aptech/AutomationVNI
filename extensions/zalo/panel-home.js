@@ -82,7 +82,7 @@
   // Nền chặn mở khi seq cũ; bảng làm mới như các thao tác trong panel.js.
   async function crm(page) { if (!lastView || lastView.show === 'blocked') return; const r = await send({ type: 'panel-open-crm', tabId, seq: lastView.seq, ...(page ? { page } : {}) }); if (r?.error === 'stale' || r?.error === 'not-found' || r?.show === 'reload') refresh() }
   const oldSub = () => `${state.history?.groupsDone || 0}/${state.history?.groupsTotal || 0}`
-  const namesSub = () => { const n = state.setup?.steps?.names; return n ? (n.state === 'done' ? 'xong' : `còn ${n.left}`) : (state.groupNames?.status === 'done' ? 'xong' : '') }
+  const namesSub = () => { const n = state.setup?.steps?.names; return n ? (n.state === 'done' ? 'xong' : `còn ${n.missing}`) : (state.groupNames?.status === 'done' ? 'xong' : '') }
   function updateHome() {
     const subs = { friends: friends.sub(), chat: `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, old: oldSub(), names: namesSub(), connect: state.crmName || '' }
     for (const [id, text] of Object.entries(subs)) { const el = root.querySelector(`[data-tile="${id}"] .sub`); if (el) el.textContent = text }

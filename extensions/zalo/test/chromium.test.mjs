@@ -3211,7 +3211,7 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     const page = await tracedPanel180(w, id, false)
     const history = { status: 'paused', reason: 'khong-co-imei' }
     await w.setStore({ history: { ...((await w.store('history')) || {}), ...history } })
-    const push = (steps, extra = {}) => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: 'running', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
+    const push = (steps, extra = {}, status = 'running') => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: '${status}', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
     const bars = () => w.run(page, `[...document.querySelectorAll('progress')].map(p => [p.getAttribute('aria-label'), Math.round(p.position * 100), p.getBoundingClientRect().width > 150])`)
     await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 1, missing: 2, total: 5 }, stopped: 'khong-co-imei' })
     await w.waitFor(async () => (await bars()).length === 2, 'chưa có hai thanh tiến độ')
@@ -3223,6 +3223,9 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     // Chưa biết có bao nhiêu nhóm thì không vẽ thanh rỗng.
     await push({ sync: 'running', history: { state: 'waiting', done: 0, total: 0, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 0 }, stopped: '' }, { status: 'idle', reason: '' })
     await w.waitFor(async () => (await bars()).length === 0, 'vẫn còn thanh tiến độ khi chưa biết số nhóm')
+    // Ngoài màn chuẩn bị: số nhóm chưa có tên gồm cả nhóm đã hỏi mà Zalo chưa trả tên.
+    await push({ sync: 'done', history: { state: 'done', done: 3, total: 3, part: 0 }, names: { state: 'running', left: 1, missing: 2, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'skipped')
+    await w.waitFor(async () => await w.run(page, `document.querySelector('[data-tile="names"] .sub')?.textContent === 'còn 2'`), 'ô Tên nhóm sai số nhóm chưa có tên')
   } finally { await w.close() }
 })
 
@@ -3239,17 +3242,17 @@ test('Chromium 1.9.4: nhóm đã hỏi mà Zalo chưa trả tên thì vẫn tín
   } finally { await w.close() }
 })
 
-test('Chromium 1.9.4: bảng tài nguyên đầy còn địa chỉ cũ thì dùng mã thiết bị mới nhất', { timeout: 180000 }, async () => {
+test('Chromium 1.9.4: bảng tài nguyên đầy hoặc yêu cầu cũ về muộn thì vẫn dùng mã thiết bị mới nhất', { timeout: 180000 }, async () => {
   const w = await createWorld()
   try {
     w.zalo.groups['1001'] = makeGroupHistory('1001', 10)
     await w.launch(); await w.pair()
-    await w.touchGroups(['1001'])
-    await w.waitFor(async () => (await w.state()).chats.some(c => c.selected && c.threadId === '1001'), 'nhóm chưa vào danh sách')
-    await w.run(w.zaloTab, `performance.setResourceTimingBufferSize(performance.getEntriesByType('resource').length); fetch('/api/login/getServerInfo?imei=MA-MOI-1234&type=30').then(r => r.text()).then(() => 1)`)
+    await w.run(w.zaloTab, `performance.setResourceTimingBufferSize(performance.getEntriesByType('resource').length); Promise.all([['MA-CU-5678&cham=800', 0], ['MA-MOI-1234', 100]].map(([q, ms]) => new Promise(r => setTimeout(r, ms)).then(() => fetch('/api/login/getServerInfo?type=30&imei=' + q)).then(r => r.text()))).then(() => 1)`)
     await sleep(500)
     assert.deepEqual(await w.run(w.zaloTab, `[...new Set(performance.getEntriesByType('resource').map(e => new URL(e.name).searchParams.get('imei')).filter(Boolean))]`), [SECRETS.imei], 'bảng phải đầy và chỉ còn mã cũ')
-    await w.startHistory()
+    await w.touchGroups(['1001'])
+    await w.waitFor(async () => ((await w.store('serverChats')) || []).includes('group:1001'), 'CRM chưa xác nhận nhóm')
+    await w.startHistory(); await w.alarmTicks(3)
     await w.waitFor(async () => w.zalo.active().some(c => c.kind === 'cloud'), 'chưa gọi lấy tin cũ', 90000)
     assert.equal(w.zalo.active().find(c => c.kind === 'cloud').params.imei, 'MA-MOI-1234')
   } finally { await w.close() }

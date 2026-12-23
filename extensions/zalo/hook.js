@@ -444,8 +444,10 @@
     const versionOf = () => core.pickVersion(resourceUrls())
     // Mã thiết bị chỉ nằm trong bộ nhớ trang. Nghe từ đầu vì bảng tài nguyên của trang có thể đầy hoặc bị trang xoá.
     let seenImei = ''
+    let seenImeiAt = -Infinity
     let imeiWatch = null
-    const noteImei = entries => { seenImei = core.pickImei(entries.map(entry => entry.name)) || seenImei }
+    // Trình duyệt báo theo lúc tải xong, nên so theo lúc bắt đầu: yêu cầu cũ về muộn không được đè mã mới hơn.
+    const noteImei = entries => { for (const entry of entries) { const imei = core.pickImei([entry.name]); if (imei && entry.startTime >= seenImeiAt) { seenImei = imei; seenImeiAt = entry.startTime } } }
     quiet(() => { imeiWatch = new PerformanceObserver(found => quiet(() => noteImei(found.getEntries()))); imeiWatch.observe({ type: 'resource', buffered: true }) })
     // Mã nghe được luôn mới hơn hoặc bằng mã trong bảng: bảng đầy thì chỉ còn địa chỉ cũ, có thể của tài khoản trước.
     const imeiOf = () => { quiet(() => noteImei(imeiWatch?.takeRecords() || [])); return seenImei || core.pickImei(resourceUrls()) }
