@@ -23,7 +23,7 @@
 
 ## Máy chủ
 - Cột `ZaloPersonalPurgeJobs.Scope varchar(16) NOT NULL DEFAULT 'lich-su'`, giá trị `lich-su` | `toan-bo`; cột `CustomersDeleted int NOT NULL DEFAULT 0`; cột `TracksCustomers bool NOT NULL DEFAULT false` (pha 1 có ghi dấu vết hay không: job tạo từ bản này là `true`; đặt một lần lúc tạo, nâng cấp phạm vi không đổi giá trị này). Bảng `ZaloPersonalPurgeTraces (SocialChannelId, Kind, RefId, ToDelete)`, khoá chính là ba cột đầu, `Kind` là `khach` | `co-hoi`: dấu vết "khách này từng thuộc kênh kia" và tập khách, cơ hội đã được xác nhận xoá. Chỉ có mã, không có dữ liệu cá nhân. Migration `AddZaloPurgeScope`, chỉ thêm.
-- Pha 1 của cả hai phạm vi ghi dấu vết `khach` cho mọi khách có liên kết ở kênh và mọi khách của cơ hội sắp bị gỡ nguồn, trước câu `UPDATE` gỡ nguồn, trong cùng giao dịch. Worker ghi thêm lần nữa cho các liên kết còn lại ngay trước khi xoá chúng. Nhờ vậy `toan-bo` chạy sau một lần `lich-su` đã xong vẫn tìm ra khách, và `toan-bo` của kênh khác biết khách từng ở kênh này.
+- Pha 1 của cả hai phạm vi ghi dấu vết `khach` cho mọi khách có liên kết ở kênh và mọi khách của cơ hội sắp bị gỡ nguồn, trước câu `UPDATE` gỡ nguồn, trong cùng giao dịch. Worker ghi thêm lần nữa cho các liên kết còn lại ngay trước khi xoá chúng. Mỗi lần ghi, dấu vết được ghi cho **mọi hồ sơ trong nhóm gộp chưa tách** của khách đó, vì liên kết đang đứng tên hồ sơ giữ lại có thể là của hồ sơ nguồn và sẽ về hồ sơ nguồn khi tách. Nhờ vậy `toan-bo` chạy sau một lần `lich-su` đã xong vẫn tìm ra khách, và `toan-bo` của kênh khác biết khách từng ở kênh này.
 - `POST /zalo-personal/accounts/{id}/purge` nhận thêm `scope` (thiếu = `lich-su`; giá trị lạ = 400). `toan-bo` mà không phải Admin = 403.
 - `GET /zalo-personal/accounts/{id}/purge-preview` (chỉ Admin): `{ conversations, messages, customers, opportunities, keptCustomers }`.
 - Nâng cấp: đang có job `lich-su` chưa xong mà Admin yêu cầu `toan-bo` thì đổi chính job đó thành `toan-bo` (job lỗi thì đưa về chờ). Worker khoá kênh rồi khoá job (`FOR UPDATE`) đầu mỗi lô, cùng thứ tự với pha 1, nên không có lần nào đánh dấu xong theo phạm vi cũ.
@@ -59,6 +59,7 @@
 - AC3c. `lich-su` ở A (có và không có dấu vết) rồi `toan-bo` ở A: khách chỉ có ở A bị xoá. Có thêm kênh khác từng xoá không dấu vết thì khách mồ côi được giữ.
 - AC3d. X có liên kết ở A và chỉ có cơ hội gắn hội thoại của B: `lich-su` ở B rồi `toan-bo` ở A thì X và cơ hội còn nguyên.
 - AC3f. Như AC3d nhưng job của B tạo trước bản này (không dấu vết), được nâng cấp thành `toan-bo` rồi chạy xong: `toan-bo` ở A vẫn giữ X và cơ hội.
+- AC3g. X (tự tạo, có ở A và B) gộp vào Y → `lich-su` ở B → tách → `toan-bo` ở A: X và ghi chú còn nguyên.
 - AC3e. Cơ hội tạo sau lúc xác nhận, trước khi worker chạy: khách và mọi cơ hội của khách đó được giữ.
 - AC4. Người ghép gọi `toan-bo`, xem trước, hoặc thử lại job `toan-bo` đã lỗi (kể cả job vừa được nâng cấp) nhận 403 và không có gì đổi. Admin bị khoá cũng vậy.
 - AC5. Sau `toan-bo`, số dòng sổ lời gọi và trạng thái dừng không đổi; ghép lại dùng lại đúng kênh và giới hạn vẫn tính các lời gọi cũ.
