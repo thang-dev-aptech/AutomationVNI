@@ -172,6 +172,7 @@ public class EfCrmOpportunityStore(
                     throw new KeyNotFoundException("Hội thoại không tồn tại");
                 if (await queries.GetByConversationAsync("message", conversationId, ct) is { } winner)
                     return new InsertResult(null, winner.Id);
+                request.CrmCustomerId = await HoldOwnerAsync(conversationId, request.CrmCustomerId, ct);
             }
             var created = await InsertNewAsync(request, ct);
             await tx.CommitAsync(ct);
@@ -187,6 +188,27 @@ public class EfCrmOpportunityStore(
                 return new InsertResult(null, existing.Id);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Khách đang giữ liên kết của hội thoại, đã khoá để không bị gộp hay tách tới hết giao dịch. Từ lúc gắn khách tới đây
+    /// có thể vừa có người tách khách, nên không dùng thẳng mã khách đọc trước đó.
+    /// </summary>
+    private async Task<Guid> HoldOwnerAsync(Guid conversationId, Guid linked, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var owner = await FindOwnerAsync() ?? linked;
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" = {owner} FOR KEY SHARE", ct);
+            if ((await FindOwnerAsync() ?? linked) == owner) return owner;
+        }
+        throw new InvalidOperationException("Khách của hội thoại đang được gộp hoặc tách, hãy thử lại");
+
+        Task<Guid?> FindOwnerAsync()
+            => (from conversation in db.PageConversations.AsNoTracking()
+                join identity in db.CrmCustomerIdentities.AsNoTracking() on conversation.SocialChannelId equals identity.SocialChannelId
+                where conversation.Id == conversationId && !identity.IsDeleted && identity.ExternalId == conversation.ParticipantExternalId.Trim()
+                select (Guid?)identity.CrmCustomerId).FirstOrDefaultAsync(ct);
     }
 
     public Task<CrmOpportunityModel?> FindLiveTrackedAsync(Guid id, CancellationToken ct = default)

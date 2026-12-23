@@ -491,6 +491,39 @@ public sealed partial class ZaloPersonalPurgeTests
         Assert.Equal((1, 1), (await ReadAsync(db => db.CrmCustomers.CountAsync()), await ReadAsync(db => db.CrmCustomerIdentities.CountAsync())));
     }
 
+    /// <summary>Khách bị tách giữa lúc gắn khách và lúc ghi cơ hội: cơ hội phải thuộc người đang giữ liên kết, không phải khách đọc trước đó.</summary>
+    [Theory]
+    [InlineData("cho-hoi-thoai")]
+    [InlineData("cho-khach")]
+    public async Task OpportunityFollowsTheCustomerSplitOffMeanwhile(string waitsFor)
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var conversation = await ReadAsync(db => db.PageConversations.Select(x => x.Id).SingleAsync());
+        var kept = await CustomerAsync(a, "lan");
+        var split = await AddCustomerAsync("nhan-vien");
+
+        await using var staff = new AppDbContext(_database.Options);
+        await using var tx = await staff.Database.BeginTransactionAsync();
+        if (waitsFor == "cho-hoi-thoai")
+            await staff.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"PageConversations\" WHERE \"Id\" = {conversation} FOR UPDATE");
+        else
+            await staff.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"CrmCustomers\" WHERE \"Id\" IN ({kept}, {split}) FOR UPDATE");
+        var create = Task.Run(async () =>
+        {
+            await using var scope = _sp.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ICrmOpportunityStore>().TryInsertFromConversationAsync(new CreateCrmOpportunityRequest
+                { CrmCustomerId = kept, Title = "Học thử", SocialChannelId = a.ChannelId, PageConversationId = conversation });
+        });
+        await WaitBlockedAsync(create);
+        await staff.CrmCustomerIdentities.Where(x => x.CrmCustomerId == kept).ExecuteUpdateAsync(s => s.SetProperty(x => x.CrmCustomerId, split));
+        await tx.CommitAsync();
+        await create;
+
+        Assert.Equal(split, await ReadAsync(db => db.Set<CrmOpportunityModel>().Select(x => x.CrmCustomerId).SingleAsync()));
+    }
+
     /// <summary>
     /// Lượt gắn lại khách đã đọc danh sách rồi hội thoại mới bị xoá và tài khoản ghép lại: không dựng lại khách từ bản đọc cũ,
     /// không sửa liên kết đang bị xoá, và vẫn làm tiếp các kênh khác.
