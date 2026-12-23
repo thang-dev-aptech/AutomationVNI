@@ -83,6 +83,24 @@ it('xem thêm nối trang sau và bỏ người trùng', async () => {
   expect(screen.queryByRole('button', { name: 'Xem thêm' })).toBeNull()
 })
 
+it('có người nhắn chen giữa hai lần tải thì vẫn lấy đủ', async () => {
+  const at = (minute) => `2026-12-23T03:${minute}:00Z`
+  const row = (id, name, minute) => ({ ...member(id, name), lastSeenAt: at(minute) })
+  const counts = { listed: 3, matched: 3, size: 2 }
+  get.mockResolvedValueOnce(page([row('1', 'An', 30), row('2', 'Bình', 20)], counts))
+    // Chi vừa nhắn nên lên đầu; trang hai chỉ còn trả lại Bình.
+    .mockResolvedValueOnce(page([row('2', 'Bình', 20)], { ...counts, index: 2 }))
+    .mockResolvedValueOnce(page([row('3', 'Chi', 40), row('1', 'An', 30)], counts))
+  show()
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem thêm' }))
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem thêm' }))
+  await screen.findByText('Chi')
+  expect(screen.getAllByRole('listitem').map((li) => li.querySelector('strong').textContent)).toEqual(['Chi', 'An', 'Bình'])
+  expect(screen.queryByRole('button', { name: 'Xem thêm' })).toBeNull()
+})
+
 it('kết quả tìm cũ về muộn không đè kết quả mới', async () => {
   const waiting = {}
   get.mockImplementation((url, { params }) => new Promise((resolve) => { waiting[params.search ?? ''] = resolve }))

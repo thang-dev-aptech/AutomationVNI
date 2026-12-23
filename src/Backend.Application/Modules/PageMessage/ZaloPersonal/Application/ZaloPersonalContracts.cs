@@ -53,11 +53,14 @@ public sealed record ZaloPersonalPurgeInfo(Guid JobId, string Status, DateTime R
     Guid RequestedByUserId, string? RequestedByName, string Scope, int CustomersDeleted);
 
 /// <summary>Số dòng "xoá toàn bộ" sẽ xoá, và số khách của kênh được giữ vì còn nguồn khác. Cùng câu truy vấn với lúc xoá.</summary>
-public sealed record ZaloPersonalPurgePreview(int Conversations, int Messages, int Customers, int Opportunities, int KeptCustomers);
+public sealed record ZaloPersonalPurgePreview(int Conversations, int Messages, int Customers, int Opportunities, int KeptCustomers, string Fingerprint);
 public sealed record ZaloPersonalPurgePreviewResult(ZaloPersonalPurgeStatusCode Status, ZaloPersonalPurgePreview? Preview = null);
 
-/// <summary>"Xoá toàn bộ" kèm hai con số Admin đã thấy ở màn xác nhận; khác lúc xoá thì không xoá gì.</summary>
-public sealed record ZaloPersonalPurgeEverything(int ExpectedCustomers, int ExpectedOpportunities);
+/// <summary>
+/// "Xoá toàn bộ" kèm mã tóm tắt đúng những khách và cơ hội Admin đã xem ở màn xác nhận; khác lúc xoá thì không xoá gì.
+/// Không so số lượng: một khách ra và một khách vào thì số vẫn như cũ nhưng người bị xoá đã khác.
+/// </summary>
+public sealed record ZaloPersonalPurgeEverything(string Fingerprint);
 
 public enum ZaloPersonalPurgeStatusCode
 {

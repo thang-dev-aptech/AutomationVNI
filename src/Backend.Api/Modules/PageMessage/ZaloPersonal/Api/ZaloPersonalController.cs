@@ -95,9 +95,9 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
         if (scope == ZaloPersonalPurgeScope.Everything)
         {
             if (!User.IsInRole("Admin")) return Forbid();
-            if (request.ExpectedCustomers is not { } customers || request.ExpectedOpportunities is not { } opportunities)
-                return BadRequest(ApiResponse.Fail("thieu-so-luong", "Thiếu số khách và số cơ hội đã xem ở màn xác nhận."));
-            everything = new(customers, opportunities);
+            if (request.Fingerprint is not { Length: 64 } fingerprint)
+                return BadRequest(ApiResponse.Fail("thieu-ban-xem-truoc", "Thiếu mã của bản xem trước ở màn xác nhận."));
+            everything = new(fingerprint);
         }
         return PurgeResult(await service.RequestPurgeAsync(channelId, UserId(), OnlyOwnedBy(), confirmName, ct, everything), accepted: true);
     }
@@ -448,7 +448,7 @@ public sealed record ActiveCallClearRequest(int? HaltSeq);
 public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName,
     string? PairToken = null, string? Verifier = null, bool? ConfirmNewAccount = null);
 public sealed record PairTokenRequest(string? Challenge);
-public sealed record PurgeRequest(string? ConfirmName, string? Scope = null, int? ExpectedCustomers = null, int? ExpectedOpportunities = null);
+public sealed record PurgeRequest(string? ConfirmName, string? Scope = null, string? Fingerprint = null);
 public sealed record GrantPairerRequest(Guid? UserId);
 public sealed record HeartbeatRequest(string? ZaloUserId);
 public sealed record UpdateProfileRequest(string? ZaloUserId, ProfileAvatarRequest? Avatar, ProfilePhoneRequest? Phone);

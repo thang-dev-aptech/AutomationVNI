@@ -70,24 +70,28 @@ Lý do của dòng cuối: đó là lựa chọn riêng tư của trưởng nhó
 
 **Tạo ra:**
 - Bảng thành viên, khoá duy nhất `(SocialChannelId, GroupThreadId, UserExternalId)`: `DisplayName varchar(300)`, `AvatarUrl`, `Role`, `LastListedAt`.
-- Bảng trạng thái nhóm, khoá duy nhất `(SocialChannelId, GroupThreadId)`: `Locked`, `TotalMember`, `RefreshedAt`.
+- Bảng trạng thái nhóm, khoá duy nhất `(SocialChannelId, GroupThreadId)`: `Locked`, `TotalMember`, `Complete` (lần tải gần nhất có đủ mọi người không), `AppliedGrantAt` (lúc cấp giấy phép của lần đọc đã ghi), `RefreshedAt`.
 - Loại giấy phép `group-members`, thêm trần riêng 60 lời gọi/ngày nằm trong trần chung 200.
-- `PUT /api/zalo-personal/groups/{threadId}/members` (xác thực bằng thiết bị): `{ locked, isAdmin, total, complete, members }`, tối đa 500 người.
+- `PUT /api/zalo-personal/groups/{threadId}/members` (xác thực bằng thiết bị): `{ nonce, locked, isAdmin, total, complete, members }`, tối đa 500 người. `nonce` là giấy phép `group-members` của bước `list` đã đọc nhóm đó.
+- Thứ tự các lần đọc tính theo **lúc máy chủ cấp giấy phép**, không theo giờ của tiện ích. Máy chủ chỉ ghi khi giấy phép thuộc đúng kênh và thiết bị còn hiệu lực, cấp sau `AppliedGrantAt` của nhóm (cùng giấy phép thì ghi lại được, để bước `profile` bổ sung tên) và cấp sau lần xoá gần nhất của kênh. Kiểm và ghi trong một giao dịch, giữ khoá hàng kênh như nhận tin và xoá.
+- Mỗi lần đọc mới **thay cả danh sách** của nhóm, kể cả khi `complete = false`: không bao giờ lưu quá 500 người mỗi nhóm. Người vắng mặt mà từng nhắn vẫn hiện nhờ nguồn tin nhắn.
 
 - [ ] Test giấy phép: lời gọi thứ 61 trong ngày bị từ chối nhưng `group-history` vẫn được cấp; đủ 200 lời gọi chung thì mọi loại bị từ chối.
-- [ ] Test ghi: `locked = true` và `isAdmin = false` mà kèm `members` thì trả 400, không lưu gì; bản không kèm `members` thì xoá các dòng đã lưu của nhóm đó. `locked = null` xử lý như khoá.
-- [ ] Test ghi: thiết bị của kênh khác hoặc đã thu hồi không ghi được; `complete = false` không xoá người vắng mặt; gửi lại cùng nội dung không tạo dòng trùng.
-- [ ] Test xoá: cả hai kiểu xoá đều hết thành viên và trạng thái của kênh, kênh khác còn nguyên; một `PUT` tới muộn sau khi xoá bị từ chối.
-- [ ] API ở Việc 2 gộp hai nguồn theo mã, ưu tiên tên trong danh sách.
+- [ ] Test ghi: nhóm bị hạn chế (`locked` là true hoặc null, và `isAdmin` không phải true) thì xoá các dòng đã lưu của nhóm và ghi trạng thái, **kể cả khi yêu cầu có kèm `members`**; phần kèm theo bị bỏ, không lưu, không ghi nhật ký.
+- [ ] Test thứ tự, cả hai chiều: đọc lúc mở rồi đọc lúc khoá, bản mở tới sau thì bị từ chối và danh sách vẫn trống; bản mở tới trước thì bản khoá xoá nó. Bản đọc trước khi "Xoá lịch sử" hoặc "Xoá toàn bộ" mà tới sau thì bị từ chối dù thiết bị còn hiệu lực.
+- [ ] Test ghi: thiết bị của kênh khác hoặc đã thu hồi không ghi được; giấy phép của nhóm, kênh hay thiết bị khác bị từ chối; hai lần tải một phần, mỗi lần 500 người khác nhau, thì còn đúng 500 dòng; gửi lại cùng nội dung không tạo dòng trùng.
+- [ ] Test xoá: cả hai kiểu xoá đều hết thành viên và trạng thái của kênh, kênh khác còn nguyên.
+- [ ] API ở Việc 2 gộp hai nguồn theo mã, ưu tiên tên trong danh sách. Trả riêng `current` (số người trong danh sách nhóm đã tải), `seenOnly` (số người chỉ thấy qua tin nhắn) và `complete`; test nhóm 10 người có 4 người cũ từng nhắn không bao giờ ra 13/10.
 
 ### 3b. Tiện ích
 **Tệp:** `core.js`, `hook.js`, `bridge.js`, `background.js`, giao diện bảng bên, README, test.
 
-**Tạo ra:** việc `group-members` có hai bước, mỗi bước xin một giấy phép:
+**Tạo ra:** việc `group-members` có hai bước, **mỗi lời gọi Zalo** xin một giấy phép riêng và kiểm khoảng cách trước khi phát (120 mã thiếu tên là ba lời gọi, ba giấy phép):
 1. `list`: `getmg-v2` cho tối đa 20 nhóm trong danh sách 15 nhóm hiện có. Lọc nhóm khoá **ngay trong trang**, trước khi phát sự kiện.
 2. `profile`: `social/group/members`, tối đa 50 mã mỗi lần, chỉ hỏi mã chưa có tên.
 
 - [ ] Test `core.membersAllowed(info, ownUid)`: chỉ đúng khi nhóm không khoá, hoặc tài khoản là `creatorId` hay nằm trong `adminIds`; thiếu trường thì sai.
+- [ ] Test phần nền: 120 mã thiếu tên thì ba lời gọi, ba giấy phép, cách nhau ít nhất 15 giây.
 - [ ] Test hook: nhóm khoá không có mã thành viên nào trong sự kiện, kho hay báo cáo; địa chỉ `profile` phải là https thuộc `zalo.me`; chuyển hướng bị chặn.
 - [ ] Test phần nền: thứ tự tên nhóm, tin cũ, thành viên; mỗi nhóm làm mới sau 7 ngày; mã Zalo không trả tên chỉ hỏi lại sau 7 ngày; phần nền ngủ giữa chừng không gọi trùng; kết bạn đang chạy thì nhường.
 - [ ] Zalo báo lỗi thì chỉ dừng việc này, trừ các lỗi đang kích hoạt dừng an toàn chung: giữ nguyên luật dừng hiện có.
@@ -95,7 +99,7 @@ Lý do của dòng cuối: đó là lựa chọn riêng tư của trưởng nhó
 - [ ] Chạy đủ Node và Chromium (ba phần, có giới hạn RAM); commit.
 
 ### 3c. Giao diện CRM
-- [ ] Khung "Thành viên" hiện `listed/total`, nhãn trưởng nhóm và phó nhóm, nhãn "Thấy qua tin nhắn, không có trong danh sách nhóm", và câu báo nhóm khoá kèm cách mở: nhờ trưởng nhóm đặt tài khoản làm phó nhóm.
+- [ ] Khung "Thành viên" hiện `current/total` và số người chỉ thấy qua tin nhắn thành hai con số riêng, nhãn trưởng nhóm và phó nhóm. Nhãn "Không còn trong danh sách nhóm" chỉ dùng khi `complete = true`; tải một phần thì ghi "Thấy qua tin nhắn", và câu báo nhóm khoá kèm cách mở: nhờ trưởng nhóm đặt tài khoản làm phó nhóm.
 - [ ] Test ba trạng thái: đủ, một phần (`500/1.200`), khoá.
 
 ## Kết thúc

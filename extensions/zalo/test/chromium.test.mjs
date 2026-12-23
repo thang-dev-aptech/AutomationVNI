@@ -5026,6 +5026,10 @@ test('Chromium 1.9.7: mở khách ở tab CRM mà trang Zalo đổi địa chỉ
     await w.waitFor(async () => (await zaloGate(w)) === 'connected', async () => `kẹt ở ${await zaloGate(w)}`, 8000)
     assert.ok(!(await w.run(w.sw, '__status.join()')).includes('complete'), 'thế giới giả phải giữ tab ở trạng thái đang tải')
     assert.notEqual(await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => JSON.stringify(x.tabDocs))`), before, 'tài liệu phải được cấp mã mới')
+    // Mã mới không được mang giờ hiện tại: điều hướng thật bắt đầu trước lúc cấp mã vẫn phải thay được trang này.
+    const origins = JSON.parse(await w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => JSON.stringify(Object.values(x.tabDocs).map(d => d.docOrigin)))`))
+    const loadedAt = await w.run(w.zaloTab, 'performance.timeOrigin')
+    assert.ok(origins.length === 1 && origins[0] > loadedAt && origins[0] < loadedAt + 100, `mốc lệch ${origins[0] - loadedAt} ms`)
   } finally { done(); await w.close() }
 })
 

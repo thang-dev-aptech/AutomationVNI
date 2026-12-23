@@ -540,7 +540,9 @@
         const named = core.readShape(found, record.uid).groups || []
         if (named.length && record.uid === ownUid()) groups = [...groups, ...named].slice(-1000)
         if (named.length) emit({ kind: 'groups', ownerUid: record.uid, groups: named })
-        return result(id, { ok: true, reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length, thanhVien: core.memberShapes(found, record.uid) })
+        let thanhVien = [] // chỉ là số đo: đo lỗi thì lệnh hỏi tên vẫn thành công
+        try { thanhVien = core.memberShapes(found, record.uid) } catch { /* bỏ số đo */ }
+        return result(id, { ok: true, reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length, thanhVien })
       } catch { result(id, { ok: false, reason: 'loi-giai-ma' }) } finally { busy = false; controller.abort() }
     }
     // Kiểm lại và gọi fetch trong cùng một lượt chạy đồng bộ: không có await giữa lúc kiểm và lúc gọi.

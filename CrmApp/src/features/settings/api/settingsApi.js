@@ -83,7 +83,7 @@ export const zaloPersonalApi = {
   purge: async (channelId, confirmName) => unwrap(await crmApi.post(`/zalo-personal/accounts/${channelId}/purge`, { confirmName })),
   purgePreview: async (channelId) => unwrap(await crmApi.get(`/zalo-personal/accounts/${channelId}/purge-preview`)),
   purgeEverything: async (channelId, confirmName, preview) => unwrap(await crmApi.post(`/zalo-personal/accounts/${channelId}/purge`,
-    { confirmName, scope: 'toan-bo', expectedCustomers: preview.customers, expectedOpportunities: preview.opportunities })),
+    { confirmName, scope: 'toan-bo', fingerprint: preview.fingerprint })),
   retryPurge: async (jobId) => unwrap(await crmApi.post(`/zalo-personal/purge-jobs/${jobId}/retry`)),
 }
 

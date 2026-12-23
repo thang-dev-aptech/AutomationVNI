@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.SocialChannel.Enums;
@@ -44,9 +46,9 @@ public sealed partial class EfZaloPersonalStore
         Guid[] customers = [], opportunities = [];
         if (everything is not null)
         {
-            // Cùng câu truy vấn với màn xác nhận, chạy trước khi gỡ gì: số khác nghĩa là dữ liệu đã đổi sau khi Admin xem.
+            // Cùng câu truy vấn với màn xác nhận, chạy trước khi gỡ gì: tập khác nghĩa là dữ liệu đã đổi sau khi Admin xem.
             (customers, opportunities, _) = await LoadPurgeTargetsAsync(channelId, ct);
-            if (customers.Length != everything.ExpectedCustomers || opportunities.Length != everything.ExpectedOpportunities)
+            if (!string.Equals(Fingerprint(customers, opportunities), everything.Fingerprint, StringComparison.Ordinal))
                 return new(ZaloPersonalPurgeStatusCode.CountsChanged);
         }
         // Phải trước câu gỡ cơ hội bên dưới: sau đó không còn gì nối khách của các cơ hội này với kênh.
@@ -102,8 +104,12 @@ public sealed partial class EfZaloPersonalStore
         return new(ZaloPersonalPurgeStatusCode.Ok, new(
             await db.PageConversations.CountAsync(x => x.SocialChannelId == channelId, ct),
             await db.PageMessages.CountAsync(x => x.SocialChannelId == channelId, ct),
-            customers.Length, opportunities.Length, kept));
+            customers.Length, opportunities.Length, kept, Fingerprint(customers, opportunities)));
     }
+
+    private static string Fingerprint(IEnumerable<Guid> customers, IEnumerable<Guid> opportunities)
+        => Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(
+            $"{string.Join(',', customers.Order())}|{string.Join(',', opportunities.Order())}")));
 
     private async Task<(Guid[] Customers, Guid[] Opportunities, int Kept)> LoadPurgeTargetsAsync(Guid channelId, CancellationToken ct)
     {

@@ -137,7 +137,8 @@
   chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateToken; applyState(message.state) } else if (message?.type === 'panel-changed' && message.tabId === tabId) refresh() })
   // Chỉ theo tab của cửa sổ chứa bảng: CRM mở hay được đưa lên ở cửa sổ khác không được kéo bảng rời tab Zalo.
   let ownWindow = null
-  chrome.tabs.onActivated.addListener(info => { if (pinned !== null || info.windowId !== ownWindow) return; tabId = info.tabId; refresh() })
+  const early = new Map() // cửa sổ → tab được chọn trong lúc chưa biết bảng thuộc cửa sổ nào
+  chrome.tabs.onActivated.addListener(info => { if (pinned !== null) return; if (ownWindow === null) { early.set(info.windowId, info.tabId); return } if (info.windowId !== ownWindow) return; tabId = info.tabId; refresh() })
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh() })
-  ;(async () => { if (pinned === null) { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []); ownWindow = tab?.windowId ?? null; if (tabId === null) tabId = tab?.id ?? null } await refreshState() })()
+  ;(async () => { if (pinned === null) { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []); ownWindow = tab?.windowId ?? null; if (tabId === null) tabId = early.get(ownWindow) ?? tab?.id ?? null } await refreshState() })()
 })()

@@ -99,8 +99,12 @@ public sealed partial class EfZaloPersonalStore
             .Where(x => x.SocialChannelId != null && channelIds.Contains(x.SocialChannelId.Value) && x.CreatedByUserId != userId)
             .Select(x => x.SocialChannelId!.Value).Distinct().ToListAsync(ct);
         var purges = await LatestPurgesAsync(channelIds, ct);
+        // Mốc lấy từ lần "xoá toàn bộ" xong gần nhất, không phải lần xoá gần nhất: xoá lịch sử sau đó không làm máy cũ hiện lại.
+        var wipedAt = await db.ZaloPersonalPurgeJobs.AsNoTracking()
+            .Where(x => channelIds.Contains(x.SocialChannelId) && x.Scope == ZaloPersonalPurgeScope.Everything && x.Status == ZaloPersonalPurgeStatus.Done)
+            .GroupBy(x => x.SocialChannelId).Select(g => new { g.Key, At = g.Max(x => x.CompletedAt) }).ToDictionaryAsync(x => x.Key, x => x.At, ct);
         // Máy ghép trước lần "xoá toàn bộ" chỉ còn là dòng giữ sổ lời gọi, kể cả khi tài khoản đã được ghép lại.
-        return devices.Where(d => purges.GetValueOrDefault(d.ChannelId) is not { } purge || !IsWiped(purge) || d.CreatedAt > purge.CompletedAt).Select(d => new ZaloPersonalMyDevice(d.Id, d.Name, d.PageName, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
+        return devices.Where(d => wipedAt.GetValueOrDefault(d.ChannelId) is not { } at || d.CreatedAt > at).Select(d => new ZaloPersonalMyDevice(d.Id, d.Name, d.PageName, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
             d.Active, d.ChannelId, !shared.Contains(d.ChannelId), purges.GetValueOrDefault(d.ChannelId))).ToArray();
     }
 

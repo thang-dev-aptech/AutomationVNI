@@ -261,13 +261,30 @@ public sealed partial class ZaloPersonalPurgeTests
         await AddOpportunityAsync(await CustomerAsync(a, "lan"), a);
 
         Assert.Equal(ZaloPersonalPurgeStatusCode.CountsChanged,
-            (await PurgeEverythingAsync(a, admin, null, Name, preview.Customers, preview.Opportunities)).Status);
-        Assert.Equal(ZaloPersonalPurgeStatusCode.CountsChanged,
-            (await PurgeEverythingAsync(a, admin, null, Name, preview.Customers + 1, 1)).Status);
+            (await PurgeEverythingAsync(a, admin, null, Name, preview.Fingerprint)).Status);
         Assert.Empty(await ReadAsync(db => db.ZaloPersonalPurgeJobs.ToListAsync()));
         Assert.Empty(await ReadAsync(db => db.ZaloPersonalPurgeTraces.ToListAsync()));
         Assert.True((await ReadAsync(db => db.SocialChannels.SingleAsync())).IsActive);
         Assert.Equal(1, await InboxTotalAsync());
+    }
+
+    [Fact]
+    public async Task SameCountsButAnotherCustomerIsRefused()
+    {
+        var admin = await CreateUserAsync("Admin");
+        var a = await PairAsync("me", Name, admin, Lan, Binh);
+        var b = await PairAsync("keep", "Zalo Khác", admin);
+        await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
+        var preview = (await PreviewAsync(a, admin)).Preview!;
+        // Lan có thêm nguồn khác nên được giữ, Bình mới tới nên xoá được: vẫn là một khách, nhưng là người khác.
+        await LinkAsync(await CustomerAsync(a, "lan"), b, "lan");
+        await SendAsync(a, Msg("m2", "binh", "binh", "Bình", "Chào"));
+        var now = (await PreviewAsync(a, admin)).Preview!;
+        Assert.Equal((preview.Customers, preview.Opportunities), (now.Customers, now.Opportunities));
+
+        Assert.Equal(ZaloPersonalPurgeStatusCode.CountsChanged, (await PurgeEverythingAsync(a, admin, null, Name, preview.Fingerprint)).Status);
+        Assert.Empty(await ReadAsync(db => db.ZaloPersonalPurgeJobs.ToListAsync()));
+        Assert.Equal(2, await ReadAsync(db => db.CrmCustomers.CountAsync()));
     }
 
     [Theory]
@@ -282,7 +299,7 @@ public sealed partial class ZaloPersonalPurgeTests
         await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
         var lan = await CustomerAsync(a, "lan");
         await AddOpportunityAsync(lan, a);
-        await PurgeEverythingAsync(a, admin, null, Name, 1, 1);
+        await PurgeEverythingAsync(a, admin, null, Name);
         if (change == "co-hoi") await AddOpportunityAsync(lan, null);
         else if (change == "kenh-khac") await LinkAsync(lan, b, "lan");
         else await MergeAsync(await AddCustomerAsync("nhan-vien"), lan);
@@ -302,7 +319,7 @@ public sealed partial class ZaloPersonalPurgeTests
         var a = await PairAsync("me", Name, staff, Lan);
         await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
         await AddOpportunityAsync(await CustomerAsync(a, "lan"), a);
-        var job = (await PurgeEverythingAsync(a, admin, null, Name, 1, 1)).Job!;
+        var job = (await PurgeEverythingAsync(a, admin, null, Name)).Job!;
         await RunWorkerToEndAsync(new ZaloPersonalPurgeOptions
         {
             MaxAttempts = 1,
@@ -333,8 +350,8 @@ public sealed partial class ZaloPersonalPurgeTests
         var a = await PairAsync("me", Name, staff, Lan);
         await SendAsync(a, Msg("m1", "lan", "lan", "Lan", "Chào"));
 
-        Assert.Equal(ZaloPersonalPurgeStatusCode.Forbidden, (await PurgeEverythingAsync(a, staff, staff, Name, 1, 0)).Status);
-        Assert.Equal(ZaloPersonalPurgeStatusCode.Forbidden, (await PurgeEverythingAsync(a, locked, null, Name, 1, 0)).Status);
+        Assert.Equal(ZaloPersonalPurgeStatusCode.Forbidden, (await PurgeEverythingAsync(a, staff, staff, Name)).Status);
+        Assert.Equal(ZaloPersonalPurgeStatusCode.Forbidden, (await PurgeEverythingAsync(a, locked, null, Name)).Status);
         Assert.Equal(ZaloPersonalPurgeStatusCode.Forbidden, (await PreviewAsync(a, staff)).Status);
         Assert.Equal(ZaloPersonalPurgeStatusCode.Forbidden, (await PreviewAsync(a, locked)).Status);
         Assert.Empty(await ReadAsync(db => db.ZaloPersonalPurgeJobs.ToListAsync()));
@@ -411,6 +428,9 @@ public sealed partial class ZaloPersonalPurgeTests
 
         // Lần xoá lịch sử mới nhất lại chặn tin cũ.
         await PurgeHistoryAsync(third, admin, Name, tracked: true);
+        // Xoá lịch sử sau đó không làm các máy trước lần "xoá toàn bộ" hiện lại.
+        await using (var scope = _sp.CreateAsyncScope())
+            Assert.Equal([third.Id], (await scope.ServiceProvider.GetRequiredService<IZaloPersonalStore>().GetMyDevicesAsync(admin, default)).Select(x => x.Id));
         _clock.Advance(TimeSpan.FromMinutes(1));
         var (fourth, last) = await RepairAsync(admin);
         Assert.Equal((Guid?)job.Id, last);
@@ -488,11 +508,12 @@ public sealed partial class ZaloPersonalPurgeTests
         return await scope.ServiceProvider.GetRequiredService<ZaloPersonalService>().PreviewPurgeAsync(device.ChannelId, actor, default);
     }
 
-    private async Task<ZaloPersonalPurgeResult> PurgeEverythingAsync(Device device, Guid actor, Guid? onlyOwnedBy, string name, int customers, int opportunities)
+    private async Task<ZaloPersonalPurgeResult> PurgeEverythingAsync(Device device, Guid actor, Guid? onlyOwnedBy, string name, string? fingerprint = null)
     {
+        fingerprint ??= (await PreviewAsync(device, actor)).Preview?.Fingerprint ?? new string('0', 64);
         await using var scope = _sp.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<ZaloPersonalService>()
-            .RequestPurgeAsync(device.ChannelId, actor, onlyOwnedBy, name, default, new ZaloPersonalPurgeEverything(customers, opportunities));
+            .RequestPurgeAsync(device.ChannelId, actor, onlyOwnedBy, name, default, new ZaloPersonalPurgeEverything(fingerprint));
     }
 
     private async Task<ZaloPersonalPurgeResult> RetryAsync(Guid job, Guid actor, Guid? onlyOwnedBy)
@@ -507,7 +528,7 @@ public sealed partial class ZaloPersonalPurgeTests
         _clock.Advance(TimeSpan.FromSeconds(1));
         var preview = (await PreviewAsync(device, admin)).Preview!;
         Assert.Equal(ZaloPersonalPurgeStatusCode.Ok,
-            (await PurgeEverythingAsync(device, admin, null, name, preview.Customers, preview.Opportunities)).Status);
+            (await PurgeEverythingAsync(device, admin, null, name, preview.Fingerprint)).Status);
         await RunWorkerToEndAsync(options);
         return await ReadAsync(db => db.ZaloPersonalPurgeJobs.Where(x => x.SocialChannelId == device.ChannelId).OrderByDescending(x => x.RequestedAt).FirstAsync());
     }

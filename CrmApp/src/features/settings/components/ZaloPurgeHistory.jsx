@@ -10,7 +10,7 @@ export function PurgeStatus({ purge, busy, onRetry, testId }) {
   if (!purge) return null
   const everything = purgeEverything(purge)
   if (purgeOpen(purge)) {
-    const done = purge.conversationsDeleted + purge.messagesDeleted > 0
+    const done = purge.conversationsDeleted + purge.messagesDeleted + (purge.customersDeleted ?? 0) > 0
       ? ` Đã xoá ${purge.conversationsDeleted} hội thoại, ${purge.messagesDeleted} tin${everything ? `, ${purge.customersDeleted ?? 0} khách` : ''}.` : ''
     return <p className="crm-zalo-purge-status" data-testid={testId}><Badge variant="warning">{everything ? 'Đang xoá toàn bộ…' : 'Đang xoá lịch sử…'}</Badge>{done && <small>{done}</small>}</p>
   }

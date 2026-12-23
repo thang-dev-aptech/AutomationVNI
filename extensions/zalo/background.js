@@ -794,12 +794,15 @@ const renewLiveDoc = async tabId => {
   if (await current() !== '') return
   const answer = await sendTab(tabId, { type: 'probe' })
   if (typeof answer?.docId !== 'string' || navSeq.get(tabId) !== seq || await current() !== '') return
-  const renewed = await sendTab(tabId, { type: 'renew-doc', docId: answer.docId })
+  const after = Math.max((await loadTabDocs())[tabId]?.docOrigin || 0, goneOrigin.get(tabId) || 0)
+  if (navSeq.get(tabId) !== seq) return
+  const renewed = await sendTab(tabId, { type: 'renew-doc', docId: answer.docId, after })
   if (renewed?.ok) await countStats({ 'doi-ma-trang': 1 })
 }
 /**
  * Không chỉ dựa vào "complete": trang còn một khung con tải mãi không xong thì Chrome chỉ báo `loading`, và tab sẽ kẹt ở "chờ danh sách ẩn".
- * Chrome báo `loading` lúc trang mới đã thay trang cũ, nên một giây sau thì tài liệu trả lời chắc chắn là tài liệu đang sống.
+ * Chrome báo `loading` lúc trang mới đã thay trang cũ, nên một giây sau thì tài liệu trả lời thường là tài liệu đang sống. Nếu nó lại
+ * đang rời đi thì cũng không sao: mã mới của nó chỉ nhỉnh hơn mốc cũ, trang tới sau vẫn thay được.
  * Thử lại vài lần vì trang có thể đang bận; phần nền ngủ giữa chừng thì `resumeLiveDocs` làm tiếp lúc thức dậy.
  */
 const RENEW_WAITS = [1000, 3000, 8000, 20000]

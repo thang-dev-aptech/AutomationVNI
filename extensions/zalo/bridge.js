@@ -49,7 +49,14 @@
       out.next = typeof data.next === 'string' && /^\d{1,30}$/.test(data.next) ? data.next : null
       for (const flag of ['hasMore', 'isOld', 'isFiltered']) out[flag] = data[flag] === 1 ? 1 : 0
     }
-    if (ok && phase === 'sau-phat' && Array.isArray(data.thanhVien)) out.thanhVien = data.thanhVien.slice(0, 20) // chỉ số và đúng/sai; phần nền dựng lại bằng core.cleanMemberRows
+    // Số đo thành viên: dựng lại đúng sáu trường số và đúng/sai ngay tại đây, để mã hay tên không bao giờ rời trang.
+    if (ok && phase === 'sau-phat' && Array.isArray(data.thanhVien)) {
+      const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 100000 ? value : null, flag = value => typeof value === 'boolean' ? value : null
+      out.thanhVien = data.thanhVien.slice(0, 20).map(row => ({
+        tong: count(row?.tong), trongMemVer: count(row?.trongMemVer), trongCurrent: count(row?.trongCurrent),
+        conThem: flag(row?.conThem), khoaXem: flag(row?.khoaXem), laQuanTri: flag(row?.laQuanTri),
+      }))
+    }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu
@@ -101,7 +108,9 @@
       // Trang đổi địa chỉ tại chỗ: Chrome vẫn báo "loading" nên phần nền đã bỏ mã cũ. Đổi mã rồi báo lại từ đầu như một trang vừa tải.
       if (message.docId !== docId) { reply({ ok: false }); return }
       docId = crypto.randomUUID()
-      docOrigin = Math.max(docOrigin + 1, performance.timeOrigin + performance.now())
+      // Chỉ nhỉnh hơn mốc phần nền đang giữ, không lấy giờ hiện tại: nếu trang này đang rời đi thì trang mới (timeOrigin là lúc bắt đầu
+      // điều hướng, có thể trước lệnh này) vẫn phải lớn hơn để thay được nó.
+      docOrigin = Math.max(docOrigin, Number.isFinite(message.after) ? message.after : 0) + 1
       forward({ kind: 'page-start' })
       document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `renew_${++commandCount}` }) }))
       reply({ ok: true })

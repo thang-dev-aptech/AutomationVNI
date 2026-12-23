@@ -105,7 +105,7 @@ describe('ngắt và xoá lịch sử chat Zalo cá nhân', () => {
     expect(dialog).toHaveTextContent('Muốn xoá luôn lịch sử chat, dùng nút Ngắt và xoá lịch sử chat.')
   })
 
-  const wipePreview = { conversations: 3, messages: 42, customers: 2, opportunities: 1, keptCustomers: 4 }
+  const wipePreview = { conversations: 3, messages: 42, customers: 2, opportunities: 1, keptCustomers: 4, fingerprint: 'ma-xem-truoc' }
   const openWipeStep2 = async (name, label = 'Ngắt và xoá toàn bộ') => {
     await act(async () => { fireEvent.click(within(article(name)).getByText(label)) })
     fireEvent.click(within(await screen.findByRole('dialog')).getByText('Tiếp tục'))
@@ -131,7 +131,7 @@ describe('ngắt và xoá lịch sử chat Zalo cá nhân', () => {
       return reply(config, 202, { success: true, data: {} })
     }
     await openWipeStep2('Zalo Tư vấn')
-    expect(calls).toContain('post /zalo-personal/accounts/c1/purge {"confirmName":"Zalo Tư vấn","scope":"toan-bo","expectedCustomers":2,"expectedOpportunities":1}')
+    expect(calls).toContain('post /zalo-personal/accounts/c1/purge {"confirmName":"Zalo Tư vấn","scope":"toan-bo","fingerprint":"ma-xem-truoc"}')
     await waitFor(() => expect(screen.getByTestId('zalo-purge-c1')).toHaveTextContent('Đang xoá toàn bộ… Đã xoá 3 hội thoại, 42 tin, 1 khách.'))
     expect(within(article('Zalo Tư vấn')).queryByRole('button', { name: /xoá|Ngắt/i })).toBeNull()
 
