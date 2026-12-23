@@ -465,11 +465,12 @@ const friendWaitReason = async (state, knowsHidden) => {
   const uid = tabs.get(found[0].id)
   return !uid ? 'chua-co-hook' : uid !== state.pairedUid ? 'khac-tai-khoan' : knowsHidden ? '' : 'chua-biet-chat-an'
 }
-/** Chưa thấy tài khoản Zalo nào thì vì sao, để cửa sổ nhỏ nói đúng việc cần làm; '' khi đã thấy hoặc đã ghép. */
+/** Trước khi ghép: vì sao lúc này không tab nào cho thấy tài khoản, để cửa sổ nhỏ nói đúng việc cần làm. Xét tab thật, không dựa vào tài khoản đã thấy lần trước. */
 const missingAccountReason = async state => {
-  if (state.deviceToken || state.observed?.uid) return ''
+  if (state.deviceToken) return ''
   const found = await zaloTabFacts()
   if (!found.length) return 'no-tab'
+  if (state.observed?.uid && found.some(tab => tab.uid)) return ''
   if (found.some(tab => tab.hookReady)) return 'not-logged-in'
   return found.some(tab => tab.complete) ? 'reload-tab' : 'loading' // Chrome không gắn tiện ích vào tab đã mở từ trước khi cài
 }
@@ -761,6 +762,19 @@ const noteDoc = async (tabId, data, recvNav) => {
   delete hiddenDocs[tabId]
   await chrome.storage.session.set({ tabDocs: docs, hiddenTabs, hiddenDocs })
 }
+/**
+ * Chrome báo `loading` cả khi trang chỉ đổi địa chỉ tại chỗ (history.pushState), nên `onTabUpdated` có thể đã bỏ nhầm tài liệu đang sống.
+ * Tải xong mà chưa có tài liệu mới và chính tài liệu đã bỏ còn trả lời thì bảo nó lấy mã mới; từ đó mọi quy tắc như một trang vừa tải.
+ */
+const renewLiveDoc = async tabId => {
+  const seq = navSeq.get(tabId)
+  const current = async () => docMem.has(tabId) ? docMem.get(tabId) : (await loadTabDocs())[tabId]?.docId
+  if (await current() !== '') return
+  const answer = await sendTab(tabId, { type: 'probe' })
+  if (typeof answer?.docId !== 'string' || navSeq.get(tabId) !== seq || await current() !== '') return
+  if (docMem.has(tabId) && !goneDocs.get(tabId)?.has(answer.docId)) return // trang mới, page-start của nó đang tới
+  await sendTab(tabId, { type: 'renew-doc', docId: answer.docId })
+}
 const invalidateDoc = async (tabId, seq) => {
   const docs = await loadTabDocs()
   const { hiddenTabs = {}, hiddenDocs = {} } = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs'])
@@ -894,7 +908,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
   if (tabId !== undefined && !replay) {
     // Mỗi sự kiện mang docId và docOrigin của tài liệu gửi nó. Tài liệu cũ tới muộn thì bỏ; tài liệu mới hơn thì thay và tab về trạng thái chưa biết danh sách ẩn.
     await locked(() => noteDoc(tabId, data, recvNav))
-    if (!await isCurrentDoc(tabId, data)) return
+    if (!await isCurrentDoc(tabId, data)) return docMem.get(tabId) === '' ? 'gone' : undefined // chưa có tài liệu nào thay: cầu nối thử lại, có thể nó sắp được cấp mã mới
   }
   if (tabId !== undefined && !replay && data.kind !== 'open-chat' && (uid || data.kind === 'page-start')) {
     await ensureTabs()
@@ -2366,6 +2380,7 @@ const onTabUpdated = (id, change) => {
   if (change.url) {
     chrome.sidePanel.setOptions(isZaloUrl(change.url) ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false }).catch(() => {})
   }
+  if (change.status === 'complete') renewLiveDoc(id).catch(() => {})
   if (change.status === 'complete' || change.url) advanceSoon()
 }
 chrome.tabs.onUpdated.addListener(onTabUpdated)
@@ -2504,7 +2519,8 @@ const receivePageEvent = (message, sender) => {
   if (data?.kind === 'hidden' && uid && data.ownerUid === uid && Array.isArray(data.ids)) receivePanelHidden(uid, data.ids, id)
   if (data?.kind !== 'open-chat') touchTabVersion(sender.tab.id)
   const version = tabVersions.get(sender.tab.id)
-  return onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0, recvNav).then(() => {
+  return onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0, recvNav).then(result => {
+    if (result === 'gone') return { ok: false, gone: true }
     if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
     if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
     return { ok: true }

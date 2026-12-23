@@ -8,7 +8,7 @@ const STATUS = {
   'waiting-hidden': ['Đang chờ Zalo', 'blue', 'Tiện ích đợi Zalo tải xong danh sách chat ẩn rồi mới chuyển tin, để không chuyển nhầm.'],
   offline: ['Không tới được CRM', 'orange', 'Tin đang được giữ trên máy này và sẽ tự gửi lại.'],
 }
-// Chưa ghép và chưa thấy tài khoản Zalo: việc cần làm.
+// Chưa ghép và không tab nào cho thấy tài khoản Zalo: việc cần làm.
 const ACCOUNT_MISSING = {
   'no-tab': 'Chưa mở tab Zalo. Hãy mở chat.zalo.me và đăng nhập, hoặc bấm Kết nối để tiện ích tự mở.',
   'reload-tab': 'Tab Zalo đã mở từ trước khi cài hoặc cập nhật tiện ích. Hãy tải lại tab Zalo (F5), hoặc bấm Kết nối để tiện ích tự tải lại.',
@@ -264,8 +264,8 @@ const render = next => {
   const accountName = next.accountName || ''
   setText('account-name', accountName || 'Chưa nhận ra tài khoản')
   setText('zalo-initial', initialOf(accountName))
-  const hint = next.connected ? STATUS[next.status]?.[2] || '' : next.accountKnown ? 'Đã thấy tài khoản trên tab Zalo' : ACCOUNT_MISSING[next.accountMissing] || 'Chưa thấy tab Zalo đã đăng nhập'
-  waitingAccount = !next.connected && !next.accountKnown
+  const hint = next.connected ? STATUS[next.status]?.[2] || '' : ACCOUNT_MISSING[next.accountMissing] || (next.accountKnown ? 'Đã thấy tài khoản trên tab Zalo' : 'Chưa thấy tab Zalo đã đăng nhập')
+  unpaired = !next.connected
   setText('tab-hint', hint)
   renderCrm(next)
   setText('queue-count', String(next.queueCount))
@@ -291,7 +291,7 @@ const render = next => {
   if (next.connected) renderChats()
 }
 let stateSeq = 0 // state-changed tới sau lúc hỏi thì mới hơn câu trả lời của get-state
-let waitingAccount = false
+let unpaired = false
 const refresh = async () => { const seq = ++stateSeq; try { const next = await send({ type: 'get-state' }); if (seq === stateSeq) render(next) } catch { notice('Không đọc được trạng thái tiện ích.') } }
 
 if (new URLSearchParams(location.search).get('view') === 'panel') document.body.classList.add('panel-view')
@@ -397,7 +397,7 @@ $('report-button').addEventListener('click', async () => {
   } catch { notice('Không chép được báo cáo kỹ thuật.') }
 })
 chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateSeq; render(message.state) } })
-// Chưa thấy tài khoản thì mở, tải xong hay đóng một tab đều có thể đổi câu hướng dẫn.
-chrome.tabs.onUpdated.addListener((_id, change) => { if (waitingAccount && change.status) refresh() })
-chrome.tabs.onRemoved.addListener(() => { if (waitingAccount) refresh() })
+// Chưa ghép thì mở, tải xong hay đóng một tab đều có thể đổi câu hướng dẫn.
+chrome.tabs.onUpdated.addListener((_id, change) => { if (unpaired && change.status) refresh() })
+chrome.tabs.onRemoved.addListener(() => { if (unpaired) refresh() })
 refresh()

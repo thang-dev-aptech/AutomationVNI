@@ -1669,7 +1669,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.9.1')
+    assert.equal(report.phienBan, '1.9.2')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2508,7 +2508,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.9.1')
+    assert.equal(manifest.version, '1.9.2')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -4675,12 +4675,12 @@ test('Chromium 1.9.0 màn Kết bạn: đăng nhập CRM đổi thì ẩn ngay, 
   } finally { await w.close() }
 })
 
-/** Như lúc cài lại tiện ích khi tab Zalo đang mở sẵn: dữ liệu trống, tab cũ không còn nối với tiện ích. */
-const reinstallWithOpenZaloTab = async w => {
+/** Như lúc cài lại (dữ liệu trống) hay cập nhật (`keepData`) tiện ích khi tab Zalo đang mở sẵn: tab cũ không còn nối với tiện ích. */
+const reinstallWithOpenZaloTab = async (w, { keepData = false } = {}) => {
   // Tiện ích giải nén chỉ nạp lại được khi bật chế độ nhà phát triển, như trên máy nhân viên.
   const page = await w.target('chrome://extensions/'); await sleep(1000)
   await w.run(page, 'chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }).then(()=>1)')
-  await w.run(w.popup, 'chrome.storage.local.clear().then(()=>chrome.storage.session.clear()).then(()=>{ setTimeout(()=>chrome.runtime.reload(), 100); return 1 })')
+  await w.run(w.popup, `${keepData ? 'Promise.resolve()' : 'chrome.storage.local.clear().then(()=>chrome.storage.session.clear())'}.then(()=>{ setTimeout(()=>chrome.runtime.reload(), 100); return 1 })`)
   let seen = ''
   for (let i = 0; i < 6; i++) { // mở lúc tiện ích đang nạp lại thì ra trang lỗi: mở lại
     await sleep(2000)
@@ -4719,5 +4719,38 @@ test('Chromium 1.9.1: chưa mở tab Zalo và tab Zalo chưa đăng nhập có c
     await w.waitFor(async () => /Chưa mở tab Zalo/.test(await accountCard(w)), async () => `chưa báo thiếu tab: ${await accountCard(w)}`)
     await w.call('Target.createTarget', { url: `http://127.0.0.1:${w.zalo.port}/chua-dang-nhap` })
     await w.waitFor(async () => /chưa đăng nhập/.test(await accountCard(w)), async () => `chưa báo cần đăng nhập: ${await accountCard(w)}`)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.9.1: đã từng thấy tài khoản nhưng tab cần tải lại hoặc đã đóng thì vẫn nói việc cần làm', { timeout: 90000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    await w.waitFor(async () => (await accountCard(w)) === 'Tài khoản công việc | Đã thấy tài khoản trên tab Zalo', 'chưa nhận ra tài khoản lúc đầu')
+    await reinstallWithOpenZaloTab(w, { keepData: true })
+    await w.waitFor(async () => /^Tài khoản công việc .*tải lại tab Zalo/.test(await accountCard(w)), async () => `chưa nhắc tải lại: ${await accountCard(w)}`)
+    await w.call('Page.reload', {}, w.zaloTab)
+    await w.waitFor(async () => /Đã thấy tài khoản/.test(await accountCard(w)), async () => `tải lại rồi vẫn chưa nhận ra: ${await accountCard(w)}`)
+    const { targetInfos } = (await w.call('Target.getTargets')).result
+    for (const t of targetInfos.filter(t => t.type === 'page' && t.url.startsWith(`http://127.0.0.1:${w.zalo.port}/`))) await w.closeTab(t.targetId)
+    await w.waitFor(async () => /Chưa mở tab Zalo/.test(await accountCard(w)), async () => `đóng tab rồi vẫn báo cũ: ${await accountCard(w)}`)
+  } finally { await w.close() }
+})
+
+for (const [name, action] of [
+  ['trang đổi địa chỉ tại chỗ', `history.pushState({}, '', '/chua-dang-nhap?buoc=2')`],
+  ['trang mở khung con', `const f = document.createElement('iframe'); f.src = '/chua-dang-nhap?khung=1'; document.body.append(f)`],
+]) test(`Chromium 1.9.1: ${name} trước khi đăng nhập xong vẫn nhận ra tài khoản`, { timeout: 90000 }, async () => {
+  const w = await createWorld()
+  try {
+    await w.launch()
+    await w.waitFor(async () => (await accountCard(w)).startsWith('Tài khoản công việc'), 'chưa nhận ra tài khoản lúc đầu')
+    await w.run(w.sw, `globalThis.__loads = []; chrome.tabs.onUpdated.addListener((id, c) => __loads.push(JSON.stringify(c))); 1`)
+    await w.call('Page.navigate', { url: `http://127.0.0.1:${w.zalo.port}/chua-dang-nhap` }, w.zaloTab)
+    await w.waitFor(async () => /chưa đăng nhập/.test(await accountCard(w)), async () => `trang mới chưa gắn: ${await accountCard(w)}`)
+    await w.run(w.zaloTab, `${action}; 1`)
+    await sleep(1500)
+    await w.run(w.zaloTab, `JSON.parse(JSON.stringify({ error_code: 0, data: { uid: 'u-moi', zpw_enk: 'k' } })); JSON.parse(JSON.stringify({ data: { profile: { userId: 'u-moi', displayName: 'Tài khoản mới' } } })); 1`)
+    await w.waitFor(async () => (await accountCard(w)) === 'Tài khoản mới | Đã thấy tài khoản trên tab Zalo', async () => `không nhận ra: ${await accountCard(w)}; onUpdated=${await w.run(w.sw, '__loads.join(" ")')}`)
   } finally { await w.close() }
 })
