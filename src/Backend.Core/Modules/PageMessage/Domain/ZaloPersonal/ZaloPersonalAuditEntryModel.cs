@@ -30,4 +30,6 @@ public static class ZaloPersonalAuditActions
     public const string AcknowledgeStaffChannel = "DaXemTaiKhoanMoi";
     public const string RequestPurge = "YeuCauXoaLichSu";
     public const string PurgeDone = "XoaLichSuXong";
+    public const string RequestPurgeAll = "YeuCauXoaToanBo";
+    public const string PurgeAllDone = "XoaToanBoXong";
 }

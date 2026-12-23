@@ -99,7 +99,8 @@ public sealed partial class EfZaloPersonalStore
             .Where(x => x.SocialChannelId != null && channelIds.Contains(x.SocialChannelId.Value) && x.CreatedByUserId != userId)
             .Select(x => x.SocialChannelId!.Value).Distinct().ToListAsync(ct);
         var purges = await LatestPurgesAsync(channelIds, ct);
-        return devices.Select(d => new ZaloPersonalMyDevice(d.Id, d.Name, d.PageName, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
+        // Máy ghép trước lần "xoá toàn bộ" chỉ còn là dòng giữ sổ lời gọi, kể cả khi tài khoản đã được ghép lại.
+        return devices.Where(d => purges.GetValueOrDefault(d.ChannelId) is not { } purge || !IsWiped(purge) || d.CreatedAt > purge.CompletedAt).Select(d => new ZaloPersonalMyDevice(d.Id, d.Name, d.PageName, d.CreatedAt, d.LastSeenAt, d.RevokedAt,
             d.Active, d.ChannelId, !shared.Contains(d.ChannelId), purges.GetValueOrDefault(d.ChannelId))).ToArray();
     }
 
@@ -186,14 +187,14 @@ public sealed partial class EfZaloPersonalStore
         var devices = await db.ZaloPersonalDevices.AsNoTracking().Where(x => deviceIds.Contains(x.Id))
             .Select(x => new { x.Id, x.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         // Số đếm của lần xoá nằm ở job; dòng nhật ký XoaLichSuXong ghi đúng giờ CompletedAt của job đó.
-        var purgeChannels = entries.Where(x => x.Action == ZaloPersonalAuditActions.PurgeDone && x.SocialChannelId != null)
+        var purgeChannels = entries.Where(x => (x.Action == ZaloPersonalAuditActions.PurgeDone || x.Action == ZaloPersonalAuditActions.PurgeAllDone) && x.SocialChannelId != null)
             .Select(x => x.SocialChannelId!.Value).Distinct().ToArray();
         var purgeJobs = purgeChannels.Length == 0 ? [] : await db.ZaloPersonalPurgeJobs.AsNoTracking()
             .Where(x => purgeChannels.Contains(x.SocialChannelId) && x.CompletedAt != null)
             .Select(x => new { x.SocialChannelId, x.CompletedAt, x.ConversationsDeleted, x.MessagesDeleted }).ToListAsync(ct);
         return entries.Select(e =>
         {
-            var job = e.Action == ZaloPersonalAuditActions.PurgeDone
+            var job = e.Action is ZaloPersonalAuditActions.PurgeDone or ZaloPersonalAuditActions.PurgeAllDone
                 ? purgeJobs.FirstOrDefault(j => j.SocialChannelId == e.SocialChannelId && j.CompletedAt == e.At) : null;
             return new ZaloPersonalAuditInfo(e.At, e.Action, e.ActorUserId, names.GetValueOrDefault(e.ActorUserId),
                 e.TargetUserId, e.TargetUserId is { } t ? names.GetValueOrDefault(t) : null,

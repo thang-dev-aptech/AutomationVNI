@@ -2992,10 +2992,12 @@ test('Chromium 1.8.0 nền: ngắt rồi ghép lại cùng UID không khoá; UID
     const uid = 'my-work-uid'
     const entry = { status: 'done', groups: [], startedAt: Date.now(), syncedAt: Date.now() }
     await w.setStore({ setup: { [uid]: entry } })
+    // Thanh "Đồng bộ chat" tính lại sau mỗi lần ghép (syncedAt đổi); mọi thứ khác của lần chuẩn bị đã xong phải giữ nguyên.
+    const kept = async () => ({ ...(await w.store('setup'))[uid], syncedAt: 0 })
     await w.run(w.sw, 'disconnect().then(()=>1)')
     await w.sendMessage({ type: 'connect-cancel' }); await w.sendMessage({ type: 'connect-dismiss' }) // luồng Kết nối còn chờ danh sách ẩn: huỷ để ghép lại được
     await w.waitFor(async () => (await w.run(w.popup, "(b => !b.hidden && !b.disabled)(document.querySelector('#connect-button'))")), async () => `nút Kết nối chưa bấm được: ${await w.run(w.popup, "JSON.stringify([document.querySelector('#connect-button').hidden, document.querySelector('#connect-button').disabled, document.querySelector('#connect-label').textContent, document.querySelector('#notice')?.textContent])")} flow=${JSON.stringify((await w.state()).connect)}`)
-    assert.deepEqual((await w.store('setup'))[uid], entry)
+    assert.deepEqual(await kept(), { ...entry, syncedAt: 0 })
     await w.pair()
     assert.equal((await w.state()).setup.status, 'done')
     await w.run(w.sw, 'disconnect().then(()=>1)')
@@ -3009,7 +3011,7 @@ test('Chromium 1.8.0 nền: ngắt rồi ghép lại cùng UID không khoá; UID
     await w.pair('Tài khoản B')
     const setup = (await w.state()).setup
     assert.equal(setup.uid, 'uid-b'); assert.equal(setup.status, 'running')
-    assert.deepEqual((await w.store('setup'))[uid], entry)
+    assert.deepEqual(await kept(), { ...entry, syncedAt: 0 })
   } finally { await w.close() }
 })
 
@@ -3987,7 +3989,8 @@ test('Chromium 1.9.0 nền: xen với tên nhóm và tin cũ, cả hai chiều, 
     await w.touchGroups(['1002'])
     await w.waitFor(async () => of('names').length === 1 && of('friend-request').length >= 4, 'tên nhóm chưa xen vào', 90000)
     await w.run(w.sw, `(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].groups = ['1001']; await chrome.storage.local.set({ setup, history: { uid: '${FRIEND_UID}', status: 'running', reason: '', eligibleAt: 0 } }) })()`)
-    await w.waitFor(async () => of('cloud').length === 1 && w.crm.batch.status === 'done', 'tin cũ chưa xen vào', 120000)
+    // Nhóm 1002 được bổ sung vào danh sách 15 nhóm nên cũng được lấy tin cũ, sau nhóm 1001.
+    await w.waitFor(async () => of('cloud').length >= 1 && w.crm.batch.status === 'done', 'tin cũ chưa xen vào', 120000)
     const kindOf = row => row.kind.startsWith('friend-') ? 'friend' : row.kind
     const seen = new Set()
     w.zalo.requests.forEach((row, i) => {

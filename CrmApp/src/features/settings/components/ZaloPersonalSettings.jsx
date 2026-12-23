@@ -8,8 +8,8 @@ import { zaloPersonalApi } from '../api/settingsApi'
 import ZaloAuditPanel from './ZaloAuditPanel'
 import ZaloExtensionStatus from './ZaloExtensionStatus'
 import ZaloPairersPanel from './ZaloPairersPanel'
-import { PurgeDialog, PurgeStatus } from './ZaloPurgeHistory'
-import { purgeFailed, purgeOpen } from './zaloPurgeStatus'
+import { PurgeDialog, PurgeStatus, WipeDialog } from './ZaloPurgeHistory'
+import { purgeEverything, purgeFailed, purgeOpen } from './zaloPurgeStatus'
 
 const OFFLINE_AFTER_MS = 2 * 60 * 1000
 const REFRESH_MS = 30 * 1000
@@ -95,11 +95,13 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
   const [pairing, setPairing] = useState(null)
   const [confirm, setConfirm] = useState(null)
   const [purge, setPurge] = useState(null)
+  const [wipe, setWipe] = useState(null)
   const [busy, setBusy] = useState(false)
   const purging = snapshot.accounts?.some((account) => purgeOpen(account.purge)) ?? false
   const mountedRef = useRef(true)
   const requestRef = useRef(0)
   const pairingRef = useRef(null)
+  const wipingRef = useRef(new Map())
   const pairedTick = useZaloExtensionStore((state) => state.pairedTick)
 
   useEffect(() => {
@@ -121,6 +123,11 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
       if (!isCurrent()) return
       setSnapshot(next)
       setLoadError('')
+      // Xoá toàn bộ xong thì tài khoản biến mất khỏi danh sách: phải nói rõ là đã xong, không để người dùng tự đoán.
+      const gone = [...wipingRef.current].filter(([id]) => !next.accounts.some((account) => account.channelId === id)).map(([, name]) => `“${name}”`)
+      wipingRef.current = new Map(next.accounts.filter((account) => purgeOpen(account.purge) && purgeEverything(account.purge))
+        .map((account) => [account.channelId, account.displayName]))
+      if (gone.length > 0) setNotice(`Đã xoá xong toàn bộ dữ liệu của ${gone.join(', ')}.`)
     } catch (error) {
       if (!isCurrent()) return
       if (error?.response?.status === 404) { onDisabled?.(); return } // máy chủ vừa tắt tính năng
@@ -205,6 +212,22 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
     }, 'Không xoá được lịch sử chat.')
   }
 
+  const openWipe = (account) => run(async () => {
+    const preview = await zaloPersonalApi.purgePreview(account.channelId)
+    if (mountedRef.current) setWipe({ id: account.channelId, name: account.displayName, disconnects: account.isActive, preview })
+  }, 'Không đếm được dữ liệu sẽ xoá nên chưa thể xoá. Hãy thử lại.')
+
+  const confirmWipe = () => {
+    const { id, name, preview } = wipe
+    setWipe(null)
+    void run(async () => {
+      await zaloPersonalApi.purgeEverything(id, name, preview)
+      wipingRef.current.set(id, name)
+      setNotice(`Đang xoá toàn bộ dữ liệu của “${name}”. Hội thoại đã ẩn khỏi CRM.`)
+      await refresh()
+    }, 'Không xoá được tài khoản.')
+  }
+
   const retryPurge = (jobId) => run(async () => { await zaloPersonalApi.retryPurge(jobId); await refresh() }, 'Không thử lại được.')
 
   const confirmAction = () => {
@@ -272,18 +295,25 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
                   </span>
                 )}
               </div>
-              {!purgeOpen(account.purge) && (
+              {!(purgeOpen(account.purge) && purgeEverything(account.purge)) && (
                 <div className="crm-account-actions">
-                  {account.isActive && (
+                  {account.isActive && !purgeOpen(account.purge) && (
                     <Button type="button" size="sm" variant="danger" disabled={busy} aria-label={`Ngắt tài khoản ${account.displayName}`}
                       onClick={() => setConfirm({ kind: 'account', id: account.channelId, name: account.displayName })}>Ngắt tài khoản</Button>
                   )}
-                  {(account.isActive || account.conversationCount > 0 || account.messageCount > 0) && !purgeFailed(account.purge) && (
+                  {(account.isActive || account.conversationCount > 0 || account.messageCount > 0) && !purgeOpen(account.purge) && !purgeFailed(account.purge) && (
                     <Button type="button" size="sm" variant="danger" disabled={busy}
                       aria-label={`${account.isActive ? 'Ngắt và xoá lịch sử chat' : 'Xoá lịch sử chat'} ${account.displayName}`}
                       onClick={() => setPurge({ id: account.channelId, name: account.displayName, disconnects: account.isActive,
                         counts: { conversations: account.conversationCount ?? 0, messages: account.messageCount ?? 0 } })}>
                       {account.isActive ? 'Ngắt và xoá lịch sử chat' : 'Xoá lịch sử chat'}
+                    </Button>
+                  )}
+                  {!(purgeFailed(account.purge) && purgeEverything(account.purge)) && (
+                    <Button type="button" size="sm" variant="danger" disabled={busy}
+                      aria-label={`${account.isActive ? 'Ngắt và xoá toàn bộ' : 'Xoá toàn bộ'} ${account.displayName}`}
+                      onClick={() => void openWipe(account)}>
+                      {account.isActive ? 'Ngắt và xoá toàn bộ' : 'Xoá toàn bộ'}
                     </Button>
                   )}
                 </div>
@@ -326,6 +356,8 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
       )}
       {purge && <PurgeDialog name={purge.name} disconnects={purge.disconnects} counts={purge.counts}
         onCancel={() => setPurge(null)} onConfirm={confirmPurge} />}
+      {wipe && <WipeDialog name={wipe.name} disconnects={wipe.disconnects} preview={wipe.preview}
+        onCancel={() => setWipe(null)} onConfirm={confirmWipe} />}
     </section>
   )
 }

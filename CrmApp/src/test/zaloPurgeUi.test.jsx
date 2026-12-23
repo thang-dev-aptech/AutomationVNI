@@ -105,6 +105,66 @@ describe('ngắt và xoá lịch sử chat Zalo cá nhân', () => {
     expect(dialog).toHaveTextContent('Muốn xoá luôn lịch sử chat, dùng nút Ngắt và xoá lịch sử chat.')
   })
 
+  const wipePreview = { conversations: 3, messages: 42, customers: 2, opportunities: 1, keptCustomers: 4 }
+  const openWipeStep2 = async (name, label = 'Ngắt và xoá toàn bộ') => {
+    await act(async () => { fireEvent.click(within(article(name)).getByText(label)) })
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText('Tiếp tục'))
+    fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Nhập để xác nhận'), { target: { value: name } })
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByText('Xoá vĩnh viễn').closest('button')) })
+  }
+
+  it('Admin: xoá toàn bộ hiện số máy chủ đếm, gửi đúng số đó, và báo xong khi tài khoản biến mất', async () => {
+    routes['get /zalo-personal/accounts'] = [account('c1', 'Zalo Tư vấn', { isActive: true, conversationCount: 3, messageCount: 42 })]
+    routes['get /zalo-personal/accounts/c1/purge-preview'] = wipePreview
+    await open('Admin')
+    await act(async () => { fireEvent.click(within(article('Zalo Tư vấn')).getByText('Ngắt và xoá toàn bộ')) })
+    const counts = await screen.findByTestId('zalo-wipe-counts')
+    expect(counts).toHaveTextContent('3 hội thoại, 42 tin nhắn')
+    expect(counts).toHaveTextContent('2 hồ sơ khách')
+    expect(counts).toHaveTextContent('1 cơ hội')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Giữ lại 4 hồ sơ')
+    fireEvent.click(within(screen.getByRole('dialog')).getByText('Huỷ'))
+    expect(calls.some((x) => x.startsWith('post') && x.includes('/purge'))).toBe(false)
+
+    routes['post /zalo-personal/accounts/c1/purge'] = (config) => {
+      routes['get /zalo-personal/accounts'] = [account('c1', 'Zalo Tư vấn', { purge: job('dang-xoa', { scope: 'toan-bo', conversationsDeleted: 3, messagesDeleted: 42, customersDeleted: 1 }) })]
+      return reply(config, 202, { success: true, data: {} })
+    }
+    await openWipeStep2('Zalo Tư vấn')
+    expect(calls).toContain('post /zalo-personal/accounts/c1/purge {"confirmName":"Zalo Tư vấn","scope":"toan-bo","expectedCustomers":2,"expectedOpportunities":1}')
+    await waitFor(() => expect(screen.getByTestId('zalo-purge-c1')).toHaveTextContent('Đang xoá toàn bộ… Đã xoá 3 hội thoại, 42 tin, 1 khách.'))
+    expect(within(article('Zalo Tư vấn')).queryByRole('button', { name: /xoá|Ngắt/i })).toBeNull()
+
+    routes['get /zalo-personal/accounts'] = []
+    await act(async () => { fireEvent.click(screen.getByText('Tải lại')) })
+    await screen.findByText('Đã xoá xong toàn bộ dữ liệu của “Zalo Tư vấn”.')
+  })
+
+  it('Admin: không đếm được thì không mở hộp xoá; số đã đổi thì hiện lời của máy chủ', async () => {
+    routes['get /zalo-personal/accounts'] = [account('c1', 'Zalo Cũ')]
+    routes['get /zalo-personal/accounts/c1/purge-preview'] = 500
+    await open('Admin')
+    await act(async () => { fireEvent.click(within(article('Zalo Cũ')).getByText('Xoá toàn bộ')) })
+    await screen.findByText(/Không đếm được dữ liệu sẽ xoá/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    routes['get /zalo-personal/accounts/c1/purge-preview'] = wipePreview
+    routes['post /zalo-personal/accounts/c1/purge'] = (config) => reply(config, 409, { success: false, code: 'so-lieu-da-doi', message: 'Dữ liệu vừa thay đổi.' })
+    await openWipeStep2('Zalo Cũ', 'Xoá toàn bộ')
+    await screen.findByText('Dữ liệu vừa thay đổi.')
+  })
+
+  it('Admin: đang xoá lịch sử vẫn nâng được lên xoá toàn bộ; xoá toàn bộ lỗi thì chỉ còn Thử lại', async () => {
+    routes['get /zalo-personal/accounts'] = [
+      account('c1', 'Zalo Đang', { purge: job('dang-xoa', { scope: 'lich-su' }) }),
+      account('c2', 'Zalo Lỗi', { purge: job('loi', { scope: 'toan-bo' }) }),
+    ]
+    await open('Admin')
+    expect(within(article('Zalo Đang')).getByText('Xoá toàn bộ')).toBeInTheDocument()
+    expect(within(article('Zalo Lỗi')).queryByText('Xoá toàn bộ')).toBeNull()
+    expect(within(article('Zalo Lỗi')).getByText('Thử lại')).toBeInTheDocument()
+  })
+
   it('Admin: nhật ký có yêu cầu xoá và số đã xoá', async () => {
     routes['get /zalo-personal/accounts'] = []
     routes['get /zalo-personal/audit'] = [

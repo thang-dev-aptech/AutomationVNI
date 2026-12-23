@@ -81,6 +81,9 @@ export const zaloPersonalApi = {
   disconnect: async (channelId) => crmApi.delete(`/zalo-personal/accounts/${channelId}`),
   /** Admin, hoặc người ghép là chủ duy nhất các máy của tài khoản. `confirmName` phải đúng tên tài khoản. */
   purge: async (channelId, confirmName) => unwrap(await crmApi.post(`/zalo-personal/accounts/${channelId}/purge`, { confirmName })),
+  purgePreview: async (channelId) => unwrap(await crmApi.get(`/zalo-personal/accounts/${channelId}/purge-preview`)),
+  purgeEverything: async (channelId, confirmName, preview) => unwrap(await crmApi.post(`/zalo-personal/accounts/${channelId}/purge`,
+    { confirmName, scope: 'toan-bo', expectedCustomers: preview.customers, expectedOpportunities: preview.opportunities })),
   retryPurge: async (jobId) => unwrap(await crmApi.post(`/zalo-personal/purge-jobs/${jobId}/retry`)),
 }
 

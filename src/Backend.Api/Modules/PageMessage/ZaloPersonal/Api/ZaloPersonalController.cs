@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Backend.Application.Auth;
+using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Shared;
 using Microsoft.AspNetCore.Authorization;
@@ -87,7 +88,27 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
     {
         if (request?.ConfirmName is not { Length: > 0 and <= 300 } confirmName)
             return BadRequest(ApiResponse.Fail("ten-xac-nhan-sai", "Tên tài khoản gõ để xác nhận không khớp."));
-        return PurgeResult(await service.RequestPurgeAsync(channelId, UserId(), OnlyOwnedBy(), confirmName, ct), accepted: true);
+        // Thiếu scope là tiện ích hoặc trang CRM bản cũ: giữ nghĩa cũ. Giá trị lạ thì từ chối, không đoán.
+        var scope = request.Scope ?? ZaloPersonalPurgeScope.History;
+        if (!ZaloPersonalPurgeScope.IsKnown(scope)) return BadRequest(ApiResponse.Fail("pham-vi-la", "Phạm vi xoá không hợp lệ."));
+        ZaloPersonalPurgeEverything? everything = null;
+        if (scope == ZaloPersonalPurgeScope.Everything)
+        {
+            if (!User.IsInRole("Admin")) return Forbid();
+            if (request.ExpectedCustomers is not { } customers || request.ExpectedOpportunities is not { } opportunities)
+                return BadRequest(ApiResponse.Fail("thieu-so-luong", "Thiếu số khách và số cơ hội đã xem ở màn xác nhận."));
+            everything = new(customers, opportunities);
+        }
+        return PurgeResult(await service.RequestPurgeAsync(channelId, UserId(), OnlyOwnedBy(), confirmName, ct, everything), accepted: true);
+    }
+
+    /// <summary>Số lượng "Ngắt và xoá toàn bộ" sẽ xoá, để hiện trước khi xác nhận.</summary>
+    [HttpGet("accounts/{channelId:guid}/purge-preview")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> PreviewPurge(Guid channelId, CancellationToken ct)
+    {
+        var result = await service.PreviewPurgeAsync(channelId, UserId(), ct);
+        return result.Status == ZaloPersonalPurgeStatusCode.Ok ? Ok(ApiResponse.Ok(result.Preview)) : PurgeResult(new(result.Status), accepted: false);
     }
 
     [HttpGet("accounts/{channelId:guid}/purge")]
@@ -110,6 +131,8 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
         ZaloPersonalPurgeStatusCode.OtherOwnersDevices => StatusCode(StatusCodes.Status403Forbidden,
             ApiResponse.Fail("co-may-cua-nguoi-khac", "Tài khoản này có máy do người khác ghép. Nhờ Admin xoá.")),
         ZaloPersonalPurgeStatusCode.Forbidden => Forbid(),
+        ZaloPersonalPurgeStatusCode.CountsChanged => Conflict(ApiResponse.Fail("so-lieu-da-doi",
+            "Số khách hoặc cơ hội vừa thay đổi. Chưa xoá gì; hãy xem lại số lượng rồi xác nhận lại.")),
         ZaloPersonalPurgeStatusCode.NotFailed => Conflict(ApiResponse.Fail("khong-can-thu-lai", "Lần xoá này không ở trạng thái lỗi.")),
         _ => NotFound(ApiResponse.Fail("NOT_FOUND", "Không tìm thấy tài khoản."))
     };
@@ -425,7 +448,7 @@ public sealed record ActiveCallClearRequest(int? HaltSeq);
 public sealed record PairRequest(string? Code, string? ZaloUserId, string? DisplayName, string? DeviceName,
     string? PairToken = null, string? Verifier = null, bool? ConfirmNewAccount = null);
 public sealed record PairTokenRequest(string? Challenge);
-public sealed record PurgeRequest(string? ConfirmName);
+public sealed record PurgeRequest(string? ConfirmName, string? Scope = null, int? ExpectedCustomers = null, int? ExpectedOpportunities = null);
 public sealed record GrantPairerRequest(Guid? UserId);
 public sealed record HeartbeatRequest(string? ZaloUserId);
 public sealed record UpdateProfileRequest(string? ZaloUserId, ProfileAvatarRequest? Avatar, ProfilePhoneRequest? Phone);

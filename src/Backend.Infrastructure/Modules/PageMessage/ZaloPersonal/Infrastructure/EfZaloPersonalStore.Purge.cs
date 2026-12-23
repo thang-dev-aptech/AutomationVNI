@@ -16,8 +16,10 @@ public sealed partial class EfZaloPersonalStore
     public const string PurgeDeletedBy = "xoa-lich-su";
 
     public async Task<ZaloPersonalPurgeResult> RequestPurgeAsync(Guid channelId, Guid actorUserId, Guid? onlyOwnedBy,
-        string confirmName, CancellationToken ct)
+        string confirmName, CancellationToken ct, ZaloPersonalPurgeEverything? everything = null)
     {
+        // "Xoá toàn bộ" xoá cả khách và cơ hội: chỉ Admin, kể cả khi người ghép sở hữu mọi máy của kênh.
+        if (everything is not null && onlyOwnedBy is not null) return new(ZaloPersonalPurgeStatusCode.Forbidden);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         // Cùng khoá hàng kênh với ghép, thu hồi, cấp giấy phép và nhận tin: lượt nhận tin đang chạy xong trước,
         // lượt sau thấy thiết bị đã thu hồi; một lần ghép máy khác không chen được vào giữa lúc kiểm quyền và lúc xoá.
@@ -29,12 +31,43 @@ public sealed partial class EfZaloPersonalStore
         if (!string.Equals((confirmName ?? string.Empty).Trim(), (channel.PageName ?? string.Empty).Trim(), StringComparison.Ordinal)
             || string.IsNullOrWhiteSpace(confirmName))
             return new(ZaloPersonalPurgeStatusCode.WrongName);
+        // Khoá job sau khoá kênh, cùng thứ tự với worker: phạm vi không đổi được giữa lúc worker đang xử lý một lô.
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT \"Id\" FROM \"ZaloPersonalPurgeJobs\" WHERE \"SocialChannelId\" = {channelId} AND \"Status\" <> 'xong' FOR UPDATE", ct);
         // Bấm hai lần, hoặc hai người cùng bấm: trả lại job đang chạy, không tạo thêm.
-        var open = await db.ZaloPersonalPurgeJobs.AsNoTracking()
+        var open = await db.ZaloPersonalPurgeJobs
             .SingleOrDefaultAsync(x => x.SocialChannelId == channelId && x.Status != ZaloPersonalPurgeStatus.Done, ct);
-        if (open is not null) return new(ZaloPersonalPurgeStatusCode.Ok, await ToInfoAsync(open, ct));
+        if (open is not null && (everything is null || open.Scope == ZaloPersonalPurgeScope.Everything))
+            return new(ZaloPersonalPurgeStatusCode.Ok, await ToInfoAsync(open, ct));
 
         var now = clock.GetUtcNow().UtcDateTime;
+        Guid[] customers = [], opportunities = [];
+        if (everything is not null)
+        {
+            // Cùng câu truy vấn với màn xác nhận, chạy trước khi gỡ gì: số khác nghĩa là dữ liệu đã đổi sau khi Admin xem.
+            (customers, opportunities, _) = await LoadPurgeTargetsAsync(channelId, ct);
+            if (customers.Length != everything.ExpectedCustomers || opportunities.Length != everything.ExpectedOpportunities)
+                return new(ZaloPersonalPurgeStatusCode.CountsChanged);
+        }
+        // Phải trước câu gỡ cơ hội bên dưới: sau đó không còn gì nối khách của các cơ hội này với kênh.
+        await ZaloPersonalPurgeTargets.RecordTracesAsync(db, channelId, ct);
+        if (everything is not null) await ZaloPersonalPurgeTargets.ConfirmAsync(db, channelId, customers, opportunities, ct);
+        if (open is not null)
+        {
+            // Đang xoá lịch sử thì nâng chính job đó: pha 1 của nó đã ngắt kênh, ẩn hội thoại và gỡ cơ hội rồi.
+            open.Scope = ZaloPersonalPurgeScope.Everything;
+            open.RequestedByUserId = actorUserId;
+            if (open.Status == ZaloPersonalPurgeStatus.Failed)
+            {
+                open.Status = ZaloPersonalPurgeStatus.Waiting;
+                open.Attempts = 0;
+                open.NextAttemptAt = now;
+            }
+            Audit(now, actorUserId, ZaloPersonalAuditActions.RequestPurgeAll, channelId: channelId);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return new(ZaloPersonalPurgeStatusCode.Ok, await ToInfoAsync(open, ct));
+        }
         if (channel.IsActive) await DisconnectLockedAsync(channel, actorUserId, now, ct);
         // Ẩn ngay: hộp thư, trang khách, dòng thời gian và tìm kiếm đều lọc hội thoại đã ẩn.
         await db.PageConversations.Where(x => x.SocialChannelId == channelId && !x.IsDeleted)
@@ -50,13 +83,34 @@ public sealed partial class EfZaloPersonalStore
         var job = new ZaloPersonalPurgeJobModel
         {
             Id = Guid.NewGuid(), SocialChannelId = channelId, RequestedByUserId = actorUserId, RequestedAt = now, Cutoff = now,
-            Status = ZaloPersonalPurgeStatus.Waiting, NextAttemptAt = now
+            Status = ZaloPersonalPurgeStatus.Waiting, NextAttemptAt = now, TracksCustomers = true,
+            Scope = everything is null ? ZaloPersonalPurgeScope.History : ZaloPersonalPurgeScope.Everything
         };
         db.ZaloPersonalPurgeJobs.Add(job);
-        Audit(now, actorUserId, ZaloPersonalAuditActions.RequestPurge, channelId: channelId);
+        Audit(now, actorUserId, everything is null ? ZaloPersonalAuditActions.RequestPurge : ZaloPersonalAuditActions.RequestPurgeAll, channelId: channelId);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return new(ZaloPersonalPurgeStatusCode.Ok, await ToInfoAsync(job, ct));
+    }
+
+    public async Task<ZaloPersonalPurgePreviewResult> PreviewPurgeAsync(Guid channelId, Guid actorUserId, CancellationToken ct)
+    {
+        if (!await IsActiveAdminAsync(actorUserId, ct)) return new(ZaloPersonalPurgeStatusCode.Forbidden);
+        if (!await db.SocialChannels.AnyAsync(x => x.Id == channelId && x.ChannelType == SocialChannelType.ZaloPersonal, ct))
+            return new(ZaloPersonalPurgeStatusCode.NotFound);
+        var (customers, opportunities, kept) = await LoadPurgeTargetsAsync(channelId, ct);
+        return new(ZaloPersonalPurgeStatusCode.Ok, new(
+            await db.PageConversations.CountAsync(x => x.SocialChannelId == channelId, ct),
+            await db.PageMessages.CountAsync(x => x.SocialChannelId == channelId, ct),
+            customers.Length, opportunities.Length, kept));
+    }
+
+    private async Task<(Guid[] Customers, Guid[] Opportunities, int Kept)> LoadPurgeTargetsAsync(Guid channelId, CancellationToken ct)
+    {
+        var rows = await ZaloPersonalPurgeTargets.LoadAsync(db, channelId, null, ct);
+        var customers = rows.Where(x => x.Deletable).Select(x => x.Id).ToArray();
+        var opportunities = (await ZaloPersonalPurgeTargets.OpportunitiesAsync(db, customers, ct)).Select(x => x.Id).ToArray();
+        return (customers, opportunities, rows.Count(x => !x.Deletable && x.Linked));
     }
 
     public async Task<ZaloPersonalPurgeResult> GetPurgeAsync(Guid channelId, Guid actorUserId, Guid? onlyOwnedBy, CancellationToken ct)
@@ -73,13 +127,19 @@ public sealed partial class EfZaloPersonalStore
         var channelId = await db.ZaloPersonalPurgeJobs.AsNoTracking().Where(x => x.Id == jobId)
             .Select(x => (Guid?)x.SocialChannelId).SingleOrDefaultAsync(ct);
         if (channelId is null) return new(ZaloPersonalPurgeStatusCode.NotFound);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Khoá kênh trước khi đọc phạm vi: Admin có thể đang nâng job này thành "xoá toàn bộ".
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId.Value} FOR UPDATE", ct);
         var access = await CheckPurgeAccessAsync(channelId.Value, actorUserId, onlyOwnedBy, ct);
         if (access != ZaloPersonalPurgeStatusCode.Ok) return new(access);
+        if (onlyOwnedBy is not null && await db.ZaloPersonalPurgeJobs.AnyAsync(x => x.Id == jobId && x.Scope == ZaloPersonalPurgeScope.Everything, ct))
+            return new(ZaloPersonalPurgeStatusCode.Forbidden);
         var now = clock.GetUtcNow().UtcDateTime;
         var reset = await db.ZaloPersonalPurgeJobs.Where(x => x.Id == jobId && x.Status == ZaloPersonalPurgeStatus.Failed)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ZaloPersonalPurgeStatus.Waiting).SetProperty(x => x.Attempts, 0)
                 .SetProperty(x => x.NextAttemptAt, now).SetProperty(x => x.ClaimToken, (Guid?)null)
                 .SetProperty(x => x.ClaimedAt, (DateTime?)null), ct);
+        await tx.CommitAsync(ct);
         var job = await db.ZaloPersonalPurgeJobs.AsNoTracking().SingleAsync(x => x.Id == jobId, ct);
         return reset == 1 ? new(ZaloPersonalPurgeStatusCode.Ok, await ToInfoAsync(job, ct))
             : new(ZaloPersonalPurgeStatusCode.NotFailed, await ToInfoAsync(job, ct));
@@ -128,5 +188,8 @@ public sealed partial class EfZaloPersonalStore
 
     private static ZaloPersonalPurgeInfo ToInfo(ZaloPersonalPurgeJobModel job, string? requestedByName)
         => new(job.Id, job.Status, job.RequestedAt, job.CompletedAt, job.ConversationsDeleted, job.MessagesDeleted,
-            job.OtherRowsDeleted, job.LastErrorCode, job.RequestedByUserId, requestedByName);
+            job.OtherRowsDeleted, job.LastErrorCode, job.RequestedByUserId, requestedByName, job.Scope, job.CustomersDeleted);
+
+    private static bool IsWiped(ZaloPersonalPurgeInfo? purge)
+        => purge is { Scope: ZaloPersonalPurgeScope.Everything, Status: ZaloPersonalPurgeStatus.Done };
 }
