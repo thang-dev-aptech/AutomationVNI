@@ -29,6 +29,8 @@ AutomationVNI/
 │   └── Backend.Infrastructure/ # DbContext, migrations, seeders và adapters
 ├── ClientApp/               # React SPA (Vite)
 │   └── src/modules/         # auth, posts, jobs, media, dashboard, ...
+├── CrmApp/                  # CRM: hộp thư, khách hàng (React, Vite)
+├── extensions/zalo/         # Tiện ích Chrome đưa Zalo cá nhân về CRM
 ├── docs/
 │   ├── DEPLOY_VPS.md        # Deploy VPS: Docker Compose, Caddy, Jenkins
 │   └── DEPLOYMENT.md        # Hướng dẫn deploy production
@@ -94,6 +96,10 @@ Production: **`DevSeed.Enabled` phải `false`** (`appsettings.json`).
 | Password | `Admin@123` |
 
 **Chỉ dùng local dev.** Không deploy password này lên production.
+
+### 5. CRM và tiện ích Zalo
+
+CRM nằm ở `CrmApp/`, tiện ích Chrome cho Zalo cá nhân nằm ở `extensions/zalo/`. Cách chạy backend, CRM và tiện ích cùng nhau: [`extensions/zalo/README.md`](extensions/zalo/README.md#chạy-thử-trên-máy-backend--crm--tiện-ích).
 
 ## Smoke test
 
