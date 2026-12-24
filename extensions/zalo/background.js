@@ -1523,8 +1523,9 @@ const disconnect = async () => {
   })
   await clearPanelChats()
   // Luồng Kết nối đã xong hay lỗi thì bỏ, để popup về "Chưa nối"; luồng đang chạy giữ nguyên.
+  // Riêng bước "hidden" là của lần ghép vừa ngắt (đã ghép, chỉ còn chờ danh sách ẩn): giữ lại thì lần bấm Kết nối sau không ghép được.
   const flow = await readFlow()
-  if (flow && !C.connectActive(flow)) await writeFlow(null)
+  if (flow && (!C.connectActive(flow) || flow.step === 'hidden')) await writeFlow(null)
   announce()
 }
 // ── Hồ sơ chính chủ (ảnh, trạng thái số) ───────────────────────────────────────
@@ -2720,7 +2721,9 @@ const advanceConnect = () => {
       hiddenKnown: state.deviceToken ? await hiddenKnown(state) : false,
     }
     const { flow: next, actions } = C.connectStep(flow, facts)
-    if (JSON.stringify(next) !== JSON.stringify(await readFlow())) await writeFlow(next)
+    const stored = await readFlow()
+    if (stored?.id !== flow.id) return // luồng vừa bị bỏ hoặc thay trong lúc gom sự thật: không ghi đè
+    if (JSON.stringify(next) !== JSON.stringify(stored)) await writeFlow(next)
     for (const action of actions) await runAction(action, next)
     // Đang chạy thì nhìn lại sau 2 giây cho tới khi xong; báo thức 30 giây đánh thức phần nền nếu nó ngủ.
     if (C.connectActive(next)) { clearTimeout(advanceTimer); advanceTimer = setTimeout(advanceConnect, 2000) }

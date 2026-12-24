@@ -5958,3 +5958,20 @@ test('Chromium 1.15.1: danh sách bạn bè có ảnh thì chat chưa cuộn t�
     assert.doesNotMatch(kept, /ANH-CHAT-AN|NGUOI-LA/)
   } finally { await w.close() }
 })
+
+test('Chromium 1.15.1: ngắt khi luồng Kết nối còn chờ danh sách ẩn thì bỏ luồng đó, bấm Kết nối lại là ghép được ngay', { timeout: 120000 }, async () => {
+  const w = await createWorld()
+  let release
+  try {
+    w.zalo.holdHidden = new Promise(resolve => { release = resolve }) // danh sách ẩn không về: luồng đứng ở bước hidden
+    await w.launch(); await w.pair()
+    for (let i = 0; i < 5; i++) {
+      await w.waitFor(async () => (await w.state()).connect?.step === 'hidden', 'luồng chưa tới bước chờ danh sách ẩn')
+      // Ngắt đúng lúc một nhịp đang chạy: nhịp đó không được ghi lại luồng cũ.
+      await w.run(w.sw, 'Promise.all([advanceConnect(), disconnect(), advanceConnect()]).then(()=>1)')
+      await sleep(i ? 100 : 2500) // lần đầu đợi quá một nhịp 2 giây
+      assert.equal((await w.state()).connect, null, 'luồng của lần ghép đã ngắt phải bị bỏ')
+      await w.pair()
+    }
+  } finally { release?.(); await w.close() }
+})
