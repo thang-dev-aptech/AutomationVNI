@@ -11,6 +11,10 @@ public interface IFriendInviteStore
     Task<FriendInviteBatchModel?> FindByRequestAsync(Guid clientRequestId, CancellationToken ct);
     Task<bool> HasOpenBatchAsync(Guid channelId, CancellationToken ct);
     Task<string> GetChannelNameAsync(Guid channelId, CancellationToken ct);
+    /// <summary>Mã Zalo của chính tài khoản này.</summary>
+    Task<string?> GetChannelUidAsync(Guid channelId, CancellationToken ct);
+    /// <summary>Những người không mời được nữa trên tài khoản Zalo này → lý do. Người không có trong kết quả thì mời được.</summary>
+    Task<Dictionary<string, string>> GetMemberStatesAsync(Guid channelId, IReadOnlyList<string> peerIds, CancellationToken ct);
     /// <summary>false: đụng ràng buộc duy nhất (cùng mã yêu cầu, hoặc kênh đã có lượt đang mở); chưa ghi gì.</summary>
     Task<bool> TryAddBatchAsync(Guid deviceId, FriendInviteBatchModel batch, IReadOnlyList<FriendInviteItemModel> items, CancellationToken ct);
     Task<FriendBatchDto?> GetBatchAsync(Guid channelId, Guid batchId, CancellationToken ct);

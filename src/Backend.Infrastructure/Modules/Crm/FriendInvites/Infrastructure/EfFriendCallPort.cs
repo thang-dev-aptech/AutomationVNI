@@ -30,8 +30,8 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
                           where batch.SocialChannelId == channelId && batch.Status == FriendBatchStatus.Running
                               && (item.Status == FriendInviteStatus.Found || item.Status == FriendInviteStatus.Queued)
                           orderby item.Status == FriendInviteStatus.Found ? 0 : 1, item.Position
-                          select new { item.Id, item.Status, item.BatchId }).FirstOrDefaultAsync(ct);
-        return next is null ? null : new(next.Id, next.Status == FriendInviteStatus.Found ? "request" : "lookup", next.BatchId);
+                          select new { item.Id, item.Status, item.BatchId, PeerId = item.CrmCustomerId == null ? item.PeerId : null, item.GroupThreadId }).FirstOrDefaultAsync(ct);
+        return next is null ? null : new(next.Id, next.Status == FriendInviteStatus.Found ? "request" : "lookup", next.BatchId, next.PeerId, next.GroupThreadId);
     }
 
     public async Task<FriendCallDecision> ReserveAsync(Guid channelId, Guid itemId, string kind, Guid nonce, DateTime now, CancellationToken ct)
@@ -47,6 +47,12 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
             ? item.Status is FriendInviteStatus.Queued or FriendInviteStatus.Found
             : item.Status == FriendInviteStatus.Found && item.PeerId is not null;
         if (!ready) return Refuse(Invalid);
+        if (kind == FriendCalls.Lookup && item.CrmCustomerId is null)
+        {
+            // Thành viên nhóm không có số để tìm. Tiện ích hỏi bước này khi không dùng được mã đã có (chat của người đó vừa bị ẩn): bỏ người này.
+            await CancelAsync(item, now, ct);
+            return Refuse(Invalid);
+        }
 
         var creator = await users.FindAsync(batch.CreatedByUserId, ct);
         if (creator is not { Locked: false } active || !active.Roles.Any(SenderRoles.Contains))
@@ -55,7 +61,8 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
             return Refuse(Paused);
         }
 
-        if (!settings.Allows(item.PhoneE164) || !await CustomerStillValidAsync(item, ct))
+        var allowed = item.PhoneE164 is { } phone ? settings.Allows(phone) : settings.AllowsMembers;
+        if (!allowed || !await StillValidAsync(item, ct))
         {
             await CancelAsync(item, now, ct);
             return Refuse(Invalid);
@@ -107,8 +114,8 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
         };
         var found = status == FriendInviteStatus.Found;
         // Khách vừa bị xoá hoặc gộp: không gắn mã vào hồ sơ cũ; lần xin phép kế sẽ huỷ dòng.
-        var duplicate = found && await LockCustomerAsync(item.CrmCustomerId, ct)
-            && !await new CustomerIdentityLinking(identities).AttachAsync(item.CrmCustomerId, SocialPlatform.Zalo, item.SocialChannelId, peerId!, ct);
+        var duplicate = found && item.CrmCustomerId is { } customer && await LockCustomerAsync(customer, ct)
+            && !await new CustomerIdentityLinking(identities).AttachAsync(customer, SocialPlatform.Zalo, item.SocialChannelId, peerId!, ct);
         await SetAsync(item.Id, item.Status, status, found ? peerId : null, duplicate, now, ct);
     }
 
@@ -118,7 +125,10 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
         if (outcome == "not-sent")
         {
             // Chỉ gỡ dấu do chính giấy phép này tạo ra; giấy phép cũ báo lại thì không đổi gì.
-            if (await db.FriendInviteMarks.Where(x => x.ItemId == item.Id && x.Nonce == nonce).ExecuteDeleteAsync(ct) == 0) return;
+            var removed = item.CrmCustomerId is null
+                ? await db.FriendInviteMemberMarks.Where(x => x.ItemId == item.Id && x.Nonce == nonce).ExecuteDeleteAsync(ct)
+                : await db.FriendInviteMarks.Where(x => x.ItemId == item.Id && x.Nonce == nonce).ExecuteDeleteAsync(ct);
+            if (removed == 0) return;
             var back = batch.Status == FriendBatchStatus.Cancelled ? FriendInviteStatus.Cancelled : FriendInviteStatus.Found;
             await SetAsync(item.Id, item.Status, back, item.PeerId, item.PossibleDuplicate, now, ct);
             return;
@@ -150,14 +160,16 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
             .FromSqlInterpolated($"SELECT * FROM \"CrmCustomers\" WHERE \"Id\" = {customerId} FOR UPDATE")
             .AsNoTracking().ToListAsync(ct)).Any(x => !x.IsDeleted);
 
-    private async Task<bool> CustomerStillValidAsync(FriendInviteItemModel item, CancellationToken ct)
+    // Thành viên nhóm: thẻ "Không liên hệ Zalo" được xét cùng dấu đã mời, qua hồ sơ khách có đúng mã Zalo này.
+    private async Task<bool> StillValidAsync(FriendInviteItemModel item, CancellationToken ct)
     {
-        if (!await LockCustomerAsync(item.CrmCustomerId, ct)) return false;
-        var phone = await db.CrmCustomers.AsNoTracking().Where(x => x.Id == item.CrmCustomerId).Select(x => x.PhoneE164).SingleAsync(ct);
-        if (phone != item.PhoneE164 || !Regex.IsMatch(phone, @"^\+84[35789][0-9]{8}\z")) return false;
+        if (item.CrmCustomerId is not { } customer) return true;
+        if (!await LockCustomerAsync(customer, ct)) return false;
+        var phone = await db.CrmCustomers.AsNoTracking().Where(x => x.Id == customer).Select(x => x.PhoneE164).SingleAsync(ct);
+        if (phone is null || phone != item.PhoneE164 || !Regex.IsMatch(phone, @"^\+84[35789][0-9]{8}\z")) return false;
         return !await (from link in db.CrmCustomerTagLinks.AsNoTracking()
                        join tag in db.CrmTags.AsNoTracking() on link.CrmTagId equals tag.Id
-                       where link.CrmCustomerId == item.CrmCustomerId && !link.IsDeleted && !tag.IsDeleted
+                       where link.CrmCustomerId == customer && !link.IsDeleted && !tag.IsDeleted
                            && tag.SystemKey == CrmTagSystemKeys.ZaloNoContact
                        select link.Id).AnyAsync(ct);
     }
@@ -165,14 +177,26 @@ internal sealed class EfFriendCallPort(AppDbContext db, ICustomerIdentityStore i
     // Dấu của chính khách, của hồ sơ đã gộp vào khách, của số này, hoặc của người này trên cùng tài khoản Zalo.
     private async Task<bool> AlreadyInvitedAsync(FriendInviteItemModel item, CancellationToken ct)
     {
-        var owners = (await FriendInviteMergeLookup.MergedIntoAsync(db, [item.CrmCustomerId], ct)).Keys.ToList();
+        if (item.CrmCustomerId is not { } customer)
+            return (await FriendMemberLookup.StatesAsync(db, item.SocialChannelId, [item.PeerId!], item.Id, ct)).Count > 0;
+        var owners = (await FriendInviteMergeLookup.MergedIntoAsync(db, [customer], ct)).Keys.ToList();
         return await db.FriendInviteMarks.AsNoTracking().AnyAsync(x => x.PhoneE164 == item.PhoneE164 || owners.Contains(x.CrmCustomerId)
-            || (item.PeerId != null && x.SocialChannelId == item.SocialChannelId && x.PeerId == item.PeerId), ct);
+                || (item.PeerId != null && x.SocialChannelId == item.SocialChannelId && x.PeerId == item.PeerId), ct)
+            || await db.FriendInviteMemberMarks.AsNoTracking().AnyAsync(x =>
+                (x.SocialChannelId == item.SocialChannelId && x.PeerId == item.PeerId)
+                || db.CrmCustomerIdentities.Any(i => !i.IsDeleted && i.CrmCustomerId == customer
+                    && i.SocialChannelId == x.SocialChannelId && i.ExternalId == x.PeerId), ct);
     }
 
     /// <summary>Hai tài khoản tranh cùng một số: bên tới sau chờ bên trước xong rồi nhận 0 dòng, giao dịch của sổ vẫn dùng được.</summary>
     private async Task<bool> TryMarkAsync(FriendInviteItemModel item, Guid nonce, DateTime now, CancellationToken ct)
-        => await db.Database.ExecuteSqlInterpolatedAsync($"""
+        => item.CrmCustomerId is null
+            ? await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "FriendInviteMemberMarks" ("SocialChannelId", "PeerId", "ItemId", "Nonce", "CreatedAt")
+            VALUES ({item.SocialChannelId}, {item.PeerId}, {item.Id}, {nonce}, {now})
+            ON CONFLICT DO NOTHING
+            """, ct) == 1
+            : await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "FriendInviteMarks" ("PhoneE164", "CrmCustomerId", "SocialChannelId", "PeerId", "ItemId", "Nonce", "CreatedAt")
             VALUES ({item.PhoneE164}, {item.CrmCustomerId}, {item.SocialChannelId}, {item.PeerId}, {item.Id}, {nonce}, {now})
             ON CONFLICT DO NOTHING

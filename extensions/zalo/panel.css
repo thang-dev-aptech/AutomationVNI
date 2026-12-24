@@ -4,3 +4,4 @@
 .people{max-height:320px;overflow:auto}.person{display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #E4E7EC}.person input{width:auto;flex:none}.person .nm{flex:1;min-width:0;overflow-wrap:anywhere}.person .st{font-size:12px;color:#667085;text-align:right}.person.off{opacity:.6}
 .primary{width:100%;background:#2867AC;border-color:#2867AC;color:#fff;font-weight:600;margin:8px 0}button:disabled{opacity:.5;cursor:default}
 #panel p{overflow-wrap:anywhere}
+.groups{display:grid;gap:6px;margin-bottom:10px}.groups button{text-align:left;overflow-wrap:anywhere}#panel h2{font-size:16px;margin:10px 0 4px;overflow-wrap:anywhere}#panel h2:focus{outline:none}

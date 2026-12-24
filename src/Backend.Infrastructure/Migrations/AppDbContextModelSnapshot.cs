@@ -1403,7 +1403,7 @@ namespace Backend.Migrations
                     b.Property<string>("CreatedBy")
                         .HasColumnType("text");
 
-                    b.Property<Guid>("CrmCustomerId")
+                    b.Property<Guid?>("CrmCustomerId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTime?>("DeletedAt")
@@ -1415,8 +1415,16 @@ namespace Backend.Migrations
                     b.Property<string>("ExtraJson")
                         .HasColumnType("text");
 
+                    b.Property<string>("GroupThreadId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("MemberName")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
 
                     b.Property<string>("Message")
                         .IsRequired()
@@ -1428,7 +1436,6 @@ namespace Backend.Migrations
                         .HasColumnType("character varying(30)");
 
                     b.Property<string>("PhoneE164")
-                        .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
@@ -1461,7 +1468,10 @@ namespace Backend.Migrations
 
                     b.HasIndex("BatchId", "Position");
 
-                    b.ToTable("FriendInviteItems", (string)null);
+                    b.ToTable("FriendInviteItems", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_FriendInviteItems_Person", "(\"CrmCustomerId\" IS NOT NULL AND \"PhoneE164\" IS NOT NULL AND \"GroupThreadId\" IS NULL) OR (\"CrmCustomerId\" IS NULL AND \"PhoneE164\" IS NULL AND \"PeerId\" IS NOT NULL AND \"GroupThreadId\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Backend.Modules.Crm.FriendInvites.FriendInviteMarkModel", b =>
@@ -1498,6 +1508,29 @@ namespace Backend.Migrations
                         .HasFilter("\"PeerId\" IS NOT NULL");
 
                     b.ToTable("FriendInviteMarks", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.Crm.FriendInvites.FriendInviteMemberMarkModel", b =>
+                {
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PeerId")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Nonce")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("SocialChannelId", "PeerId");
+
+                    b.ToTable("FriendInviteMemberMarks", (string)null);
                 });
 
             modelBuilder.Entity("Backend.Modules.Crm.Opportunities.CrmOpportunityModel", b =>

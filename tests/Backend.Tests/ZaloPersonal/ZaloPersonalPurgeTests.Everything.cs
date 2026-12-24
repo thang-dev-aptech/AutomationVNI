@@ -64,6 +64,14 @@ public sealed partial class ZaloPersonalPurgeTests
                 db.FriendInviteItems.Add(new FriendInviteItemModel { Id = Guid.NewGuid(), BatchId = batch.Id, SocialChannelId = device.ChannelId,
                     CrmCustomerId = customer, PhoneE164 = "+84900000001", Status = FriendInviteStatus.Invited, CreatedAt = now });
             }
+            foreach (var device in new[] { a, b })
+            {
+                var member = new FriendInviteItemModel { Id = Guid.NewGuid(), BatchId = Guid.NewGuid(), SocialChannelId = device.ChannelId, PeerId = "7001",
+                    MemberName = "Người trong nhóm", GroupThreadId = "5001", Status = FriendInviteStatus.Invited, CreatedAt = now };
+                db.FriendInviteItems.Add(member);
+                db.FriendInviteMemberMarks.Add(new FriendInviteMemberMarkModel { SocialChannelId = device.ChannelId, PeerId = "7001", ItemId = member.Id,
+                    Nonce = Guid.NewGuid(), CreatedAt = now });
+            }
             await db.SaveChangesAsync();
         }
 
@@ -84,7 +92,8 @@ public sealed partial class ZaloPersonalPurgeTests
         Assert.Equal(b.ChannelId, (await read.PageConversations.SingleAsync()).SocialChannelId);
         Assert.Equal(b.ChannelId, (await read.PageMessages.SingleAsync()).SocialChannelId);
         Assert.Equal(b.ChannelId, (await read.FriendInviteBatches.SingleAsync()).SocialChannelId);
-        Assert.Equal(b.ChannelId, (await read.FriendInviteItems.SingleAsync()).SocialChannelId);
+        Assert.Equal([b.ChannelId, b.ChannelId], await read.FriendInviteItems.Select(x => x.SocialChannelId).ToListAsync());
+        Assert.Equal(b.ChannelId, (await read.FriendInviteMemberMarks.SingleAsync()).SocialChannelId);
         Assert.Equal(b.ChannelId, (await read.ZaloPersonalSelectedChats.SingleAsync()).SocialChannelId);
         Assert.False(await read.ZaloPersonalProfiles.AnyAsync(x => x.SocialChannelId == a.ChannelId));
         var channel = await read.SocialChannels.SingleAsync(x => x.Id == a.ChannelId);

@@ -52,4 +52,35 @@ public sealed class FriendInviteMigrationTests
         Assert.Equal("Không liên hệ Zalo", tag.Name);
         Assert.False(await db.CrmCustomerTagLinks.AnyAsync());
     }
+
+    [Fact]
+    public async Task MemberItems_KeepOldRows_RejectHalfFilledRows_AndRollBack()
+    {
+        await using var database = await PostgresTestDatabase.CreateAsync(empty: true);
+        await using var db = new AppDbContext(database.Options);
+        const string before = "20261223034139_AddZaloPurgeScope";
+        await db.Database.MigrateAsync(before);
+        Guid old = Guid.NewGuid(), member = Guid.NewGuid(), batch = Guid.NewGuid(), channel = Guid.NewGuid(), customer = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "FriendInviteItems" ("Id", "BatchId", "SocialChannelId", "CrmCustomerId", "PhoneE164", "Message", "Position", "Status", "PossibleDuplicate", "CreatedAt", "IsDeleted")
+            VALUES ({old}, {batch}, {channel}, {customer}, '+84901234567', 'Chào', 0, 'invited', false, {now}, false)
+            """);
+
+        await db.Database.MigrateAsync();
+
+        var kept = await db.FriendInviteItems.AsNoTracking().SingleAsync();
+        Assert.Equal((old, customer, "+84901234567", null, null), (kept.Id, kept.CrmCustomerId, kept.PhoneE164, kept.MemberName, kept.GroupThreadId));
+        Task<int> AddAsync(Guid id, Guid? person, string? phone, string? peer, string? group) => db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "FriendInviteItems" ("Id", "BatchId", "SocialChannelId", "CrmCustomerId", "PhoneE164", "PeerId", "GroupThreadId", "Message", "Position", "Status", "PossibleDuplicate", "CreatedAt", "IsDeleted")
+            VALUES ({id}, {batch}, {channel}, {person}, {phone}, {peer}, {group}, 'Chào', 1, 'found', false, {now}, false)
+            """);
+        await AddAsync(member, null, null, "7001", "5001");
+        foreach (var (person, phone, peer, group) in new (Guid?, string?, string?, string?)[]
+            { (null, null, null, null), (null, null, "7001", null), (null, null, null, "5001"), (customer, null, null, null), (null, "+84901234567", null, null), (customer, "+84901234567", "7001", "5001") })
+            Assert.Equal("23514", (await Assert.ThrowsAsync<Npgsql.PostgresException>(() => AddAsync(Guid.NewGuid(), person, phone, peer, group))).SqlState);
+
+        await db.Database.MigrateAsync(before);
+        Assert.Equal([old], await db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM "FriendInviteItems" """).ToListAsync());
+    }
 }

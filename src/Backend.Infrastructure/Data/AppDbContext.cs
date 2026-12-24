@@ -154,6 +154,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<FriendInviteBatchModel> FriendInviteBatches => Set<FriendInviteBatchModel>();
     public DbSet<FriendInviteItemModel> FriendInviteItems => Set<FriendInviteItemModel>();
     public DbSet<FriendInviteMarkModel> FriendInviteMarks => Set<FriendInviteMarkModel>();
+    public DbSet<FriendInviteMemberMarkModel> FriendInviteMemberMarks => Set<FriendInviteMemberMarkModel>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -886,10 +887,14 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
         });
         modelBuilder.Entity<FriendInviteItemModel>(e =>
         {
-            e.ToTable("FriendInviteItems");
+            e.ToTable("FriendInviteItems", t => t.HasCheckConstraint("CK_FriendInviteItems_Person",
+                "(\"CrmCustomerId\" IS NOT NULL AND \"PhoneE164\" IS NOT NULL AND \"GroupThreadId\" IS NULL) OR "
+                + "(\"CrmCustomerId\" IS NULL AND \"PhoneE164\" IS NULL AND \"PeerId\" IS NOT NULL AND \"GroupThreadId\" IS NOT NULL)"));
             e.HasKey(x => x.Id);
             e.Property(x => x.Status).HasMaxLength(16);
             e.Property(x => x.PhoneE164).HasMaxLength(16);
+            e.Property(x => x.MemberName).HasMaxLength(300);
+            e.Property(x => x.GroupThreadId).HasMaxLength(200);
             e.Property(x => x.Message).HasMaxLength(150);
             e.Property(x => x.PeerId).HasMaxLength(30);
             e.HasIndex(x => new { x.BatchId, x.Position });
@@ -903,6 +908,12 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.PeerId).HasMaxLength(30);
             e.HasIndex(x => x.CrmCustomerId);
             e.HasIndex(x => new { x.SocialChannelId, x.PeerId }).IsUnique().HasFilter("\"PeerId\" IS NOT NULL");
+        });
+        modelBuilder.Entity<FriendInviteMemberMarkModel>(e =>
+        {
+            e.ToTable("FriendInviteMemberMarks");
+            e.HasKey(x => new { x.SocialChannelId, x.PeerId });
+            e.Property(x => x.PeerId).HasMaxLength(30);
         });
 
         modelBuilder.Entity<CrmTagModel>(e =>

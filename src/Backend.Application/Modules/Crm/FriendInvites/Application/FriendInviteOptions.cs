@@ -17,6 +17,9 @@ public sealed class FriendInviteOptions
 
     public const string Off = "Off", TestOnly = "TestPhones", On = "On";
 
+    /// <summary>Thành viên nhóm không có số để đối chiếu với danh sách số thử, nên chỉ mời được khi đã bật hẳn.</summary>
+    public bool AllowsMembers => EffectiveMode == On;
+
     /// <summary>Số này có được mời ở mức cấu hình hiện tại không.</summary>
     public bool Allows(string phoneE164) => EffectiveMode switch
     {

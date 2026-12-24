@@ -181,3 +181,16 @@ Mục `nhanTaiKhoan` cho biết vì sao chưa nhận ra tài khoản Zalo: quy�
 **Rủi ro:** gửi lời mời hàng loạt có thể khiến Zalo hạn chế hoặc khoá tài khoản. Mức 30 mỗi ngày là số tự đặt, không phải mức Zalo công bố là an toàn. Tiện ích không tìm cách né hệ thống phát hiện của Zalo.
 
 **Phải đo trên Zalo thật trước khi bật:** xem `docs/zalo-ket-ban-do-that.md`.
+
+## Thành viên nhóm (bản 1.10.0)
+
+Ô **Thành viên nhóm** trong nhóm Khách hàng: chọn một nhóm, xem người trong nhóm, tick từng người rồi gửi lời mời kết bạn.
+
+- **Tải danh sách:** một lời gọi `getmg-v2` cho đúng nhóm đang mở, rồi `social/group/members` để lấy tên, mỗi lần tối đa 50 người, dừng ở 500 người. Mỗi lời gọi cần một giấy phép CRM (`group-members`, tối đa 60 mỗi ngày) và cách lời gọi khác ít nhất 15 giây. Nhóm 120 người mất khoảng một phút. Đang gửi lời mời kết bạn thì phần tải nhường, xong lượt mới tải tiếp.
+- **Nhóm khoá xem thành viên:** không lấy danh sách, trừ khi tài khoản là trưởng nhóm hoặc phó nhóm. Không đọc được một trong các trường cần để biết điều đó thì coi như khoá. Việc lọc nằm ngay trong trang Zalo.
+- **Danh sách chỉ ở trong bộ nhớ** khi màn còn mở. Rời màn, đóng bảng, ngắt kết nối hay đổi tài khoản là mất. Để biết ai đã được mời, tiện ích gửi các mã người đang hiện lên CRM; CRM trả trạng thái và không lưu. Chỉ người được tick và bấm gửi mới được CRM lưu, và không ai tự thành khách hàng.
+- **Chat ẩn:** nhóm ẩn không có trong danh sách nhóm. Người thuộc chat ẩn bị bỏ khỏi danh sách trước khi rời trang; màn chỉ nói "Có người không hiện được".
+- **Gửi:** không có nút chọn cả nhóm. Tối đa 200 người một lượt, dùng chung lượt gửi, nhịp và mức 30 lời mời mỗi ngày với phần Kết bạn. Người CRM đã ghi là đã mời, đã là bạn, đang trong lượt hoặc có thẻ "Không liên hệ Zalo" không tick được. CRM chỉ biết một người đã là bạn qua lần mời trước: người đã kết bạn sẵn trên Zalo vẫn tick được, khi gửi thì Zalo báo đã là bạn và vẫn tính vào mức mỗi ngày. Zalo nhận đúng nguồn "từ danh sách thành viên nhóm" kèm mã nhóm, như khi mời bằng tay trong Zalo Web.
+- **Cần CRM:** bản CRM có phần này, và `ZaloFriendInvites:Mode` là `On`. Ở mức `TestPhones` xem được thành viên nhưng không mời được, vì không biết số điện thoại của họ.
+
+Phần này chưa được đo trên Zalo thật. Thử trước với một nhóm nhỏ và một lời mời.

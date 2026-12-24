@@ -25,7 +25,7 @@ using Xunit;
 namespace Backend.Tests.ZaloPersonal;
 
 /// <summary>Giấy phép tìm và mời kết bạn: nhịp, trần, khung giờ, mỗi người một lần, nối hồ sơ. PostgreSQL thật.</summary>
-public sealed class ZaloPersonalFriendCallTests
+public sealed partial class ZaloPersonalFriendCallTests
 {
     private const string Lookup = FriendCalls.Lookup, Request = FriendCalls.Request, PhoneX = "+84901234567", PhoneY = "+84907654321";
     // 10:00 giờ Việt Nam.

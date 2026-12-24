@@ -1,20 +1,22 @@
 'use strict'
 ;(() => {
-  const root = document.getElementById('panel'), core = globalThis.ZaloExtensionCore, panel = globalThis.ZaloPanel, friends = globalThis.ZaloFriends, { icon } = globalThis.ZaloIcons
+  const root = document.getElementById('panel'), core = globalThis.ZaloExtensionCore, panel = globalThis.ZaloPanel, friends = globalThis.ZaloFriends, members = globalThis.ZaloMembers, { icon } = globalThis.ZaloIcons
   const param = new URLSearchParams(location.search).get('tab')
   const pinned = param !== null && /^\d+$/.test(param) && Number.isSafeInteger(Number(param)) ? Number(param) : null
   let tabId = pinned, state = null, mode = '', lastView = null, stateToken = 0, viewToken = 0
   const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; parent.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.onclick = fn; return b }
   const send = msg => chrome.runtime.sendMessage(msg).catch(() => null)
+  /** Mọi lần thay màn đều qua đây: rời màn thành viên là bỏ danh sách và ngừng hỏi Zalo. */
+  const clear = () => { members.close(); root.replaceChildren() }
   const open = () => state?.connected && ['done', 'skipped'].includes(state.setup?.status)
   const target = s => !s?.connected ? 'connect' : s.setup?.status === 'running' ? 'lock' : ['done', 'skipped'].includes(s.setup?.status) ? 'home' : 'lock'
-  const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends'].includes(mode)
-  const invalidate = () => { ++viewToken; lastView = null; panel.load(null, viewToken); if (chatScreen()) root.replaceChildren() } // màn kết nối và màn Kết bạn không có dữ liệu của chat đang mở: giữ nguyên
+  const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
+  const invalidate = () => { ++viewToken; lastView = null; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép' } }
   const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
-  function iframe() { root.replaceChildren(); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
+  function iframe() { clear(); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
   function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill') }
   /** Thanh tiến độ gốc của trình duyệt: trình đọc màn hình tự đọc được phần trăm theo nhãn. Chưa biết tổng thì không đặt `value`: thanh chạy không số. */
   const progress = (parent, task) => {
@@ -45,7 +47,7 @@
     list.hidden = !left.length; note.textContent = left.length ? '' : had ? 'Đã đồng bộ xong' : note.textContent
   }
   function lock() {
-    root.replaceChildren(); header(root, state.halt ? 'Dừng an toàn' : 'Đang chuẩn bị')
+    clear(); header(root, state.halt ? 'Dừng an toàn' : 'Đang chuẩn bị')
     const body = node('div', null, root, 'body lock'); node('h1', 'Đang chuẩn bị dữ liệu', body)
     if (Number.isFinite(state.setup?.etaMs)) node('p', `Còn khoảng ${Math.ceil(state.setup.etaMs / 60000)} phút`, body, 'muted')
     tasks().forEach((task, index) => taskRow(body, task, `${index + 1}. ${task.label}`))
@@ -58,7 +60,7 @@
   }
   function applyState(next) {
     if (!next) return
-    const previous = state, dest = target(next); state = next; friends.update(next)
+    const previous = state, dest = target(next); state = next; friends.update(next); members.update(next)
     if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (['screen:chat', 'screen:old', 'screen:names'].includes(mode)) { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
     // iframe kết nối tự nghe state-changed: dựng lại sẽ làm mất bước ghép đang dở.
     if (dest === 'connect' && mode === 'connect') return
@@ -70,11 +72,11 @@
   async function refreshState() {
     const token = ++stateToken, next = await send({ type: 'get-state' })
     if (token !== stateToken) return true
-    if (!next) { if (!state) { root.replaceChildren(); node('p', 'Không đọc được trạng thái tiện ích.', root); button(root, 'Thử lại', refresh) } return false }
+    if (!next) { if (!state) { clear(); node('p', 'Không đọc được trạng thái tiện ích.', root); button(root, 'Thử lại', refresh) } return false }
     applyState(next); return true
   }
   async function refreshView() {
-    if (!open() || !(mode === 'home' || mode.startsWith('screen:')) || mode === 'screen:friends') return // màn Kết bạn không đọc gì về chat đang mở
+    if (!open() || !(mode === 'home' || mode.startsWith('screen:')) || ['screen:friends', 'screen:members'].includes(mode)) return // hai màn này không đọc gì về chat đang mở
     const token = viewToken, result = await panel.load(tabId, token)
     if (token !== viewToken || !open()) return
     lastView = result
@@ -85,11 +87,12 @@
   async function refresh() { invalidate(); const token = viewToken; if (mode === 'home') home(); else if (chatScreen()) screen(mode.slice(7)); if (await refreshState() && token === viewToken) refreshView() } // màn kết nối: không tải lại iframe giữa luồng ghép
   globalThis.ZaloPanelRefresh = refresh
   function screen(id) {
-    root.replaceChildren(); const title = ({customer:'Khách đang chat', tags:'Thẻ', notes:'Ghi chú', history:'Lịch sử', replies:'Tin mẫu', chat:'Chat', old:'Tin cũ', names:'Tên nhóm', hidden:'Chat ẩn', connect:'Kết nối CRM', friends:'Kết bạn'})[id] || id
+    clear(); const title = ({customer:'Khách đang chat', tags:'Thẻ', notes:'Ghi chú', history:'Lịch sử', replies:'Tin mẫu', chat:'Chat', old:'Tin cũ', names:'Tên nhóm', hidden:'Chat ẩn', connect:'Kết nối CRM', friends:'Kết bạn', members:'Thành viên nhóm'})[id] || id
     button(root, title, () => { if (open()) { mode = 'home'; home(); if (!lastView) refreshView() } else { mode = ''; applyState(state) } }, 'head').prepend(icon('back', 18))
     if (id === 'connect') { const f = node('iframe', null, root); f.src = 'popup.html?view=panel'; f.title = title; return }
     const body = node('div', null, root, 'body')
     if (id === 'friends') return friends.render(body, state)
+    if (id === 'members') return members.render(body, state)
     if (['customer','tags','notes','history'].includes(id)) panel.renderCustomerScreen(body, id, lastView)
     else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else panel.renderRepliesScreen(body, lastView) }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
@@ -117,25 +120,26 @@
   /** Vì sao ô khách đang khoá: chờ trang Zalo, chưa bấm chat nào, hay chat không được hiện. */
   const lockedText = () => !lastView || lastView.waiting ? 'Đang chờ tab Zalo' : lastView.show === 'no-chat' ? 'Bấm một chat trong Zalo' : lastView.show === 'not-paired' ? 'Chưa kết nối CRM' : 'Không hiện cho chat này'
   function home() {
-    root.replaceChildren(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
+    clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
     const work = node('div', null, body, 'work'); work.dataset.part = 'work'; node('div', null, work, 'rows'); node('p', '', work, 'muted').setAttribute('role', 'status'); drawWork()
     const blocked = !lastView || ['blocked', 'no-chat', 'not-paired'].includes(lastView.show), data = lastView?.data || {}, c = data.customer
     const groups = [
-      ['KHÁCH HÀNG', [['user','Khách đang chat','customer', c?.displayName || (data.kind === 'group' ? 'Nhóm' : (!lastView || lastView.show === 'no-chat') ? 'Chưa mở chat' : 'Chưa có trong CRM')], ['tag','Thẻ','tags',`${c?.tags?.length || 0} thẻ`], ['note','Ghi chú','notes',`${data.notes?.length || 0} ghi chú`], ['clock','Lịch sử','history',''], ['user-plus','Kết bạn','friends',friends.sub()]]],
+      ['KHÁCH HÀNG', [['user','Khách đang chat','customer', c?.displayName || (data.kind === 'group' ? 'Nhóm' : (!lastView || lastView.show === 'no-chat') ? 'Chưa mở chat' : 'Chưa có trong CRM')], ['tag','Thẻ','tags',`${c?.tags?.length || 0} thẻ`], ['note','Ghi chú','notes',`${data.notes?.length || 0} ghi chú`], ['clock','Lịch sử','history',''], ['user-plus','Kết bạn','friends',friends.sub()], ['users','Thành viên nhóm','members','Xem và mời kết bạn']]],
       ['TIN MẪU', [['message','Tin mẫu','replies','Bấm để chép']]],
       ['DỮ LIỆU CRM', [['inbox','Xuất hội thoại','inbox',''], ['users','File khách','customers',''], ['tags','Nhãn Zalo','disabled','Sắp có']]],
       ['ĐỒNG BỘ', [['refresh','Chat','chat',`${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`], ['archive','Tin cũ','old',oldSub()], ['group','Tên nhóm','names',namesSub()], ['eye-off','Chat ẩn','hidden','Đang lọc']]],
       ['HỆ THỐNG', [['link','Kết nối CRM','connect',state.crmName || ''], ['copy','Chép báo cáo','report',''], ...(state.halt ? [['shield','Gỡ dừng an toàn','halt',core.stopText(state.halt.reason)]] : []), ['unlink','Ngắt kết nối','disconnect','']]]
     ]
     for (const [name, items] of groups) { const section = node('section', null, body, 'sec'); const heading = button(section, name, () => { section.dataset.collapsed = section.dataset.collapsed ? '' : '1'; search.oninput() }, 'sh'); heading.append(icon('chevron-up', 14)); const grid = node('div', null, section, 'grid'); for (const [shape,label,id,sub] of items) {
-      const off = id === 'disabled' || (name === 'KHÁCH HÀNG' && id !== 'friends' && blocked); const tile = button(grid, '', () => { if (off) return; if (id === 'report') return report(tile); if (id === 'disconnect') return disconnect(); if (id === 'halt') return clearHalt(); if (id === 'inbox' || id === 'customers') return crm(id); mode = `screen:${id}`; screen(id) }, `tile${off ? ' off' : ''}${id === 'old' && state.halt ? ' warning' : ''}`)
+      const off = id === 'disabled' || (name === 'KHÁCH HÀNG' && !['friends', 'members'].includes(id) && blocked); const tile = button(grid, '', () => { if (off) return; if (id === 'report') return report(tile); if (id === 'disconnect') return disconnect(); if (id === 'halt') return clearHalt(); if (id === 'inbox' || id === 'customers') return crm(id); mode = `screen:${id}`; screen(id) }, `tile${off ? ' off' : ''}${id === 'old' && state.halt ? ' warning' : ''}`)
       tile.dataset.tile = id; node('span', null, tile, 'ic').append(icon(shape, 18)); const content = node('span', null, tile); node('span', label, content, 'lb'); node('span', off && id !== 'disabled' ? lockedText() : sub, content, 'sub')
     } }
     // Đọc ô từ DOM mỗi lần lọc: ô Gỡ dừng an toàn có thể được updateHome() thêm sau lần vẽ này.
     search.oninput = () => { for (const tile of body.querySelectorAll('.tile')) tile.hidden = !core.matchFeature(tile.querySelector('.lb')?.textContent || '', search.value); for (const section of body.querySelectorAll('.sec')) { section.hidden = ![...section.querySelectorAll('.tile')].some(t => !t.hidden); section.querySelector('.grid').hidden = !!section.dataset.collapsed && !search.value.trim() } } // thu gọn là lựa chọn của người dùng (data-collapsed); đang tìm thì tạm mở, xoá chữ thì trả về
     const bar = node('div', null, root, 'bar'); button(bar, 'Mở CRM', () => crm()).prepend(icon('external-link')); button(bar, 'Làm mới', refresh).prepend(icon('refresh'))
   }
-  friends.onChange(() => { if (mode === 'home' && state) updateHome() })
+  friends.onChange(() => { if (mode === 'home' && state) updateHome(); members.update() })
+  members.onFollow(() => { mode = 'screen:friends'; screen('friends') })
   chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateToken; applyState(message.state) } else if (message?.type === 'panel-changed' && message.tabId === tabId) refresh() })
   // Chỉ theo tab của cửa sổ chứa bảng: CRM mở hay được đưa lên ở cửa sổ khác không được kéo bảng rời tab Zalo.
   let ownWindow = null

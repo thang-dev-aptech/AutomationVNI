@@ -1,8 +1,16 @@
+using System.Text.Json.Serialization;
+
 namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
 
 public sealed record FriendCallPayload(string? Phone, string? Message);
 public sealed record FriendCallDecision(FriendCallPayload? Payload, string? Refusal);
-public sealed record FriendCallNext(Guid ItemId, string Step, Guid BatchId);
+/// <summary>
+/// <c>PeerId</c> và <c>GroupId</c> chỉ có khi mời thành viên nhóm: người này không qua bước tìm số nên tiện ích chưa có mã,
+/// và lời mời gửi Zalo phải ghi đúng nhóm mà nhân viên đã chọn người này.
+/// </summary>
+public sealed record FriendCallNext(Guid ItemId, string Step, Guid BatchId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PeerId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? GroupId = null);
 
 public static class FriendCalls
 {
@@ -21,7 +29,7 @@ public static class FriendCalls
                 ? friendResult is "found" or "not_found" or "unavailable" && (peerId is null || (friendResult == "found" && ValidPeerId(peerId)))
                 : friendResult is "invited" or "friend" or "unavailable" && peerId is null;
 
-    private static bool ValidPeerId(string value) => value.Length is > 0 and <= 30 && value.All(char.IsAsciiDigit);
+    public static bool ValidPeerId(string value) => value.Length is > 0 and <= 30 && value.All(char.IsAsciiDigit);
 }
 
 // Các thao tác dùng cùng DbContext, giao dịch và khoá kênh của sổ lời gọi.

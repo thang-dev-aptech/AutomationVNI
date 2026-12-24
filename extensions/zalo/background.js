@@ -506,8 +506,8 @@ const historyPublic = async state => {
   }
 }
 /** Vì sao lượt gửi đang đứng yên, để màn Kết bạn nói cho nhân viên; '' khi không có gì cản. Cùng các điều kiện của `openRun`. */
-const friendWaitReason = async (state, knowsHidden) => {
-  if (!state.deviceToken || !friendRunning) return ''
+const friendWaitReason = async (state, knowsHidden) => !state.deviceToken || !friendRunning ? '' : tabProblem(state, knowsHidden)
+const tabProblem = async (state, knowsHidden) => {
   const found = await zaloTabs()
   if (found.length !== 1) return found.length ? 'nhieu-tab' : 'khong-co-tab'
   const uid = tabs.get(found[0].id)
@@ -561,6 +561,7 @@ const announce = () => {
     chrome.action.setBadgeText({ text: calm ? '' : '!' }).catch(() => {})
     chrome.action.setBadgeBackgroundColor({ color: '#b3261e' }).catch(() => {})
     chrome.runtime.sendMessage({ type: 'state-changed', state }).catch(() => {}) // không có trang nào đang mở
+    pushMembers().catch(() => {})
   }, 100)
 }
 
@@ -1561,7 +1562,7 @@ const noteFriends = () => { friendSeq += 1; announce() }
 const setFriendRunning = on => { if (friendRunning !== on) { friendRunning = on; noteFriends() } }
 // Mã Zalo của người vừa tìm thấy: { [itemId]: { link, uid, peerUid } }, chỉ trong storage.session, mọi lần ghi nằm trong `locked`.
 const loadFriendUids = async () => (await chrome.storage.session.get('friendUids')).friendUids || {}
-const clearFriendUids = () => chrome.storage.session.remove('friendUids')
+const clearFriendUids = () => { dropMembers(); return chrome.storage.session.remove('friendUids') } // đổi tài khoản, ngắt kết nối: bỏ luôn danh sách thành viên đang xem
 const dropFriendUid = async itemId => {
   const { [itemId]: gone, ...rest } = await loadFriendUids()
   if (gone) await chrome.storage.session.set({ friendUids: rest })
@@ -1580,6 +1581,57 @@ const friendPeerOf = async (state, itemId, link, uid) => {
 /** Chỉ hoãn kết bạn, không đụng lịch của tên nhóm và tin cũ. Luôn chờ ít nhất 1 giây để không quay vòng. */
 const friendWait = (state, ms) => ({ friendRetryAt: Math.max(state.friendRetryAt || 0, Date.now() + Math.max(1000, ms || 0)) })
 const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
+
+// ── Xem thành viên của nhóm nhân viên vừa mở (1.10.0) ──
+// Kết quả chỉ nằm trong bộ nhớ phần nền và gắn với cổng của màn đang mở: đóng màn, mở nhóm khác, đổi tài khoản, ngắt kết nối hay phần nền ngủ là mất.
+// { id, port, link, uid, groupId, status: 'loading' | 'done' | 'locked' | 'error', reason, listed, people: Map mã → tên, left: [mã chưa có tên], partial, yielding }
+let memberView = null
+const MEMBER_REASONS = new Set(['', 'chua-san-sang', 'khong-co-nhom', 'crm-cu', 'loi-crm', 'het-han-ngay', 'het-han-gio', 'khong-phai-may-chinh', 'dung-an-toan', 'cho-ban-giao'])
+let memberSeq = 0
+const closedPorts = new WeakSet()
+const postTo = (port, message) => { try { port.postMessage(message) } catch { /* màn vừa đóng */ } }
+const dropMembers = () => { memberSeq += 1; const view = memberView; memberView = null; if (view) postTo(view.port, { type: 'members', groupId: view.groupId, status: 'gone', reason: '', people: [] }) }
+const memberVisible = (view, hidden) => id => view.people.has(id) && !hidden.has(id) && !C.isHiddenGroup(hidden, id)
+/** Vì sao chưa tải tiếp, để màn nói cho nhân viên; '' khi chỉ đang chờ nhịp. */
+const memberWait = async (view, state) => view.status !== 'loading' ? '' : state.activeHalt ? 'dung-an-toan' : await tabProblem(state, await hiddenKnown(state)) || (view.yielding ? 'dang-gui-ket-ban' : '')
+const pushMembers = async () => {
+  const view = memberView
+  if (!view) return
+  const state = await load(), hidden = await friendHidden(state), wait = await memberWait(view, state)
+  if (memberView !== view) return
+  const people = hidden ? [...view.people.keys()].filter(memberVisible(view, hidden)).map(id => ({ id, name: view.people.get(id) })) : []
+  postTo(view.port, { type: 'members', groupId: view.groupId, status: view.status, reason: view.reason, wait, partial: view.partial, left: view.left.length, people })
+}
+const openMembers = async (port, value) => {
+  dropMembers()
+  const seq = memberSeq, state = await load(), link = await linkOf(state), hidden = await friendHidden(state), groupId = C.canonicalGroupId(value)
+  if (seq !== memberSeq || closedPorts.has(port)) return
+  const known = [...(state.selectedChats || []), ...(state.chatDirectory || [])].some(chat => chat.isGroup && C.canonicalGroupId(String(chat.threadId ?? '')) === groupId)
+  const reason = !link || !['done', 'skipped'].includes(state.setup?.[state.pairedUid]?.status) ? 'chua-san-sang' : !hidden ? 'chua-biet-chat-an' : !groupId || !known || C.isHiddenGroup(hidden, groupId) ? 'khong-co-nhom' : ''
+  memberView = { id: crypto.randomUUID(), port, link, uid: state.pairedUid, groupId: groupId || String(value).slice(0, 40), status: reason ? 'error' : 'loading', reason, listed: false, people: new Map(), left: [], partial: false, yielding: false }
+  pushMembers().catch(() => {})
+  if (!reason) wakeFriends()
+}
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== 'zalo-members') return
+  if (port.sender?.id !== chrome.runtime.id || !port.sender.url?.startsWith(chrome.runtime.getURL('panel.html'))) { port.disconnect(); return }
+  port.onMessage.addListener(message => { if (message?.type === 'open' && typeof message.groupId === 'string') openMembers(port, message.groupId).catch(() => {}) }) // `ping` chỉ để Chrome không cho phần nền ngủ khi màn còn mở
+  port.onDisconnect.addListener(() => { closedPorts.add(port); if (memberView?.port === port) { memberSeq += 1; memberView = null } })
+})
+const memberFail = (run, reason) => { if (memberView?.id === run.viewId) { memberView.status = 'error'; memberView.reason = reason } }
+/** Lỗi khi tải thành viên chỉ dừng màn này; lý do tạm thời thì tự thử lại, không đụng tới tên nhóm và tin cũ. */
+const memberPatch = (state, run, reason, ms) => ['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab'].includes(reason) ? softDelay(state, Math.max(5000, ms || 0)) : (memberFail(run, reason), {})
+const takeMembers = (view, data, ids) => {
+  if (!data || data.khongCo) { view.status = 'error'; view.reason = 'khong-co-nhom'; return }
+  if (data.khoa) { view.status = 'locked'; view.people.clear(); view.left = []; return }
+  if (!ids.length) { view.listed = true; view.partial = data.thieu; view.people = new Map(data.ds.map(row => [row.id, row.ten])); view.left = data.ds.filter(row => !row.ten).map(row => row.id) }
+  else {
+    const asked = new Set(ids)
+    for (const row of data.ds) if (row.ten && asked.has(row.id) && view.people.has(row.id)) view.people.set(row.id, row.ten)
+    view.left = view.left.filter(id => !asked.has(id))
+  }
+  if (!view.left.length) view.status = 'done'
+}
 
 const fingerprints = new Map()
 const tokenFingerprint = async token => {
@@ -1864,6 +1916,7 @@ const q1 = async (state, run, phase, peerUid = null) => {
   const docs = await loadTabDocs()
   if (found.length !== 1 || found[0].id !== run.tabId || docs[run.tabId]?.docId !== run.docId) return false
   if (C.isFriendTask(run.task)) return friendReady(state, run, peerUid)
+  if (run.task === 'group-members') { const now = await friendHidden(state); return !!now && memberView?.id === run.viewId && !C.isHiddenGroup(now, run.groupId) } // màn đã đóng thì thôi
   const hidden = await loadHidden(run.uid)
   if (run.task === 'group-history') {
     if (state.history?.status !== 'running') return false
@@ -1884,7 +1937,7 @@ const pushReport = (state, run, outcome, errorCode, friendResult) => [...(state.
   link: run.link, nonce: run.nonce, outcome, ...(Number.isSafeInteger(errorCode) ? { errorCode } : {}),
   ...(run.itemId ? { itemId: run.itemId, uid: run.uid, ...(friendResult ? { friendResult } : {}) } : {}),
 }]
-/** Quyết định mở lượt. `friend` là việc kết bạn CRM vừa trả. Trả { run, peerUid } hoặc { at } (chờ tới) hoặc null. Gọi trong locked. */
+/** Quyết định mở lượt. `friend` là việc kết bạn CRM vừa trả. Trả { run, peerUid, memberIds } hoặc { at } (chờ tới) hoặc null. Gọi trong locked. */
 const openRun = async friend => {
   const state = await load()
   const now = Date.now()
@@ -1904,8 +1957,19 @@ const openRun = async friend => {
   const hidden = await loadHidden(state.pairedUid)
   const base = { runId: crypto.randomUUID(), phase: 'preparing', cancelled: false, nonce: crypto.randomUUID(), link, uid: state.pairedUid, tabId, docId, startedAt: now }
   const ids = state.groupNames?.status === 'paused' ? [] : nameCandidates(state, hidden)
-  let run = null, peerUid = null
-  if (ids.length) run = { ...base, task: 'group-names', ids }
+  let run = null, peerUid = null, memberIds = []
+  const takeMemberTurn = () => {
+    memberIds = view.listed ? view.left.slice(0, C.MEMBER_PAGE) : [] // mã người không vào ô activeRun
+    run = { ...base, task: 'group-members', groupId: view.groupId, viewId: view.id }
+  }
+  // Nhân viên đang ngồi chờ danh sách này nên nó đi trước tên nhóm và tin cũ, nhưng nhường lượt kết bạn sắp tới giờ gửi.
+  // Chỉ nhường trong khoảng cách 15 giây giữa hai loại lời gọi: lượt cứ lỗi rồi hẹn lại sau 60 giây thì không giữ màn này mãi.
+  const view = memberView?.status === 'loading' && memberView.link === link ? memberView : null
+  if (view) view.yielding = friend?.link === link && C.friendNextAt({ task: `friend-${friend.step}`, pace: state.friendPace, callLog: state.callLog, retryAt: state.friendRetryAt, now }) <= now + 15000
+  if (view && C.isHiddenGroup(await friendHidden(state), view.groupId)) dropMembers()
+  else if (view && !view.yielding) takeMemberTurn()
+  if (run) { /* đã có việc */ }
+  else if (ids.length) run = { ...base, task: 'group-names', ids }
   else if (state.history?.status === 'running' && state.history.uid === state.pairedUid) {
     const queue = await queueRows()
     if (queue.some(row => row.lane === 'history') || queue.length > C.QUEUE_ROOM) return null
@@ -1920,10 +1984,14 @@ const openRun = async friend => {
       run = { ...base, task: 'group-history', groupId: picked.next.groupId, crmThreadId: picked.next.crmThreadId, cursor: g?.cursor ?? null, isOld: g?.isOld ?? 0 }
     }
   }
+  // Đã nhường kết bạn mà lượt này lại thuộc tên nhóm hay tin cũ thì kết bạn chưa chạy được: không nhường nữa.
+  if (view?.yielding && run && memberView === view) { view.yielding = false; takeMemberTurn() }
   // Kết bạn chỉ khi tên nhóm và tin cũ không còn việc. Bước mời mà máy này không còn mã Zalo thì tìm lại đúng người đó.
   if (!run && friend?.link === link) {
+    // Người chọn từ nhóm: CRM đưa sẵn mã. Mã đang ẩn thì `friendPeerOf` không trả, máy hỏi "tìm" và CRM tự bỏ người đó.
+    if (friend.peerId) await chrome.storage.session.set({ friendUids: { ...await loadFriendUids(), [friend.itemId]: { link, uid: state.pairedUid, peerUid: friend.peerId } } })
     peerUid = friend.step === 'request' ? await friendPeerOf(state, friend.itemId, link, state.pairedUid) : null
-    run = { ...base, task: peerUid ? 'friend-request' : 'friend-lookup', itemId: friend.itemId, batchId: friend.batchId }
+    run = { ...base, task: peerUid ? 'friend-request' : 'friend-lookup', itemId: friend.itemId, batchId: friend.batchId, ...(peerUid && friend.groupId ? { groupId: friend.groupId } : {}) }
   }
   if (!run) return null
   // Decide whether any work remains before applying the call gap. In
@@ -1936,7 +2004,7 @@ const openRun = async friend => {
   if (gapAt > now) return { at: gapAt }
   liveRunId = run.runId
   await save({ activeRun: run })
-  return { run, peerUid }
+  return { run, peerUid, memberIds }
 }
 const releaseRun = async (patch = {}) => save({ activeRun: null, ...patch })
 const softDelay = (state, ms) => ({ nextActiveAt: Math.max(state.nextActiveAt || 0, Date.now() + ms) })
@@ -1947,11 +2015,12 @@ const preSendPatch = (state, run, verdict, reason) => {
   return { ...softDelay(state, 60000), groupNames: { ...IDLE_NAMES, ...state.groupNames, status: waiting ? 'waiting' : 'paused', reason: C.nameReason(reason) } }
 }
 /** `peerUid` và nội dung CRM trả (`payload`) chỉ là biến cục bộ, không vào ô activeRun. Trả false khi ô không còn là của lượt này. */
-const driveRun = async (run, peerUid = null) => {
-  const friend = C.isFriendTask(run.task)
+const driveRun = async (run, peerUid = null, memberIds = []) => {
+  const friend = C.isFriendTask(run.task), member = run.task === 'group-members'
   const common = { type: 'prepare', task: run.task, nonce: run.nonce, uid: run.uid }
   const answer = pageResult(await sendTab(run.tabId, run.task === 'group-history' ? { ...common, groupId: run.groupId, cursor: run.cursor, isOld: run.isOld }
-    : friend ? { ...common, itemId: run.itemId, ...(run.task === 'friend-request' ? { peerUid } : {}) } : { ...common, ids: run.ids }))
+    : member ? { ...common, groupId: run.groupId, ids: memberIds }
+    : friend ? { ...common, itemId: run.itemId, ...(run.task === 'friend-request' ? { peerUid, ...(run.groupId ? { groupId: run.groupId } : {}) } : {}) } : { ...common, ids: run.ids }))
   const reason = answer && answer.phase === 'truoc-phat' ? answer.reason : 'chua-co-hook'
   let state0 = null // liên kết đã kiểm trong khoá; giữ chỗ phải dùng đúng bản này, vì có thể vừa ghép sang CRM khác
   const next = await locked(async () => {
@@ -1959,7 +2028,7 @@ const driveRun = async (run, peerUid = null) => {
     if (!stillOwn(state, run, 'preparing') || await linkOf(state) !== run.link) return 'stale' // không sửa gì
     if (answer?.ok !== true || reason !== 'san-sang') {
       const verdict = C.classifyFire({ phase: 'truoc-phat', reason: C.preReason(reason) })
-      await releaseRun(friend ? friendWait(state, C.friendDelay(C.preReason(reason))) : preSendPatch(state, run, verdict, C.preReason(reason)))
+      await releaseRun(friend ? friendWait(state, C.friendDelay(C.preReason(reason))) : member ? memberPatch(state, run, C.preReason(reason)) : preSendPatch(state, run, verdict, C.preReason(reason)))
       return 'stop'
     }
     if (!await q1(state, run, 'preparing', peerUid)) { await releaseRun(friend ? friendWait(state, C.friendDelay('qua-som')) : {}); return 'stop' }
@@ -1989,9 +2058,9 @@ const driveRun = async (run, peerUid = null) => {
       return null
     }
     if (decision.kind === 'release') {
-      const patch = friend ? friendWait(state, decision.pause ? 60000 : decision.delayMs) : softDelay(state, decision.delayMs || 0)
+      const patch = friend ? friendWait(state, decision.pause ? 60000 : decision.delayMs) : member ? memberPatch(state, run, reply.status === 409 && typeof body?.reason === 'string' ? body.reason : [400, 404].includes(reply.status) ? 'crm-cu' : 'loi-crm', decision.delayMs) : softDelay(state, decision.delayMs || 0)
       if (decision.waitHandoff) patch.nextActiveAt = Date.now() + decision.delayMs
-      if (decision.pause && !friend) patch.history = { ...state.history, status: 'paused', reason: decision.pause }
+      if (decision.pause && !friend && !member) patch.history = { ...state.history, status: 'paused', reason: decision.pause }
       if (decision.halt) patch.activeHalt = { link: run.link, reason: decision.halt.reason, haltSeq: decision.halt.haltSeq }
       if (reply.status === 200) patch.pendingReports = pushReport(state, run, 'not-sent') // 200 sai dạng: nonce đã được cấp, fire chưa bao giờ gửi
       if (decision.waitHandoff) patch.waitHandoff = true
@@ -2024,12 +2093,12 @@ const driveRun = async (run, peerUid = null) => {
   // Kết bạn chạy tiếp ngay trong vòng của runActive, vòng đó tự gửi báo cáo chờ; gửi thêm ở đây sẽ thành hai lần.
   if (!fire) { if (!friend) flushPending().catch(() => {}); return true }
   const result = pageResult(await sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ...fire }))
-  await finalizeRun(run, result, before)
+  await finalizeRun(run, result, before, memberIds)
   return true
 }
 const validReserve = body => C.validTtl(body?.ttlMs)
 /** Q2, Q3 và bảng C3.5. */
-const finalizeRun = async (run, answer, before = 0) => {
+const finalizeRun = async (run, answer, before = 0, memberIds = []) => {
   const receivedAt = Date.now()
   const friend = C.isFriendTask(run.task)
   const verdict = friend ? C.classifyFriend(run.task, answer) : C.classifyFire(answer)
@@ -2048,6 +2117,10 @@ const finalizeRun = async (run, answer, before = 0) => {
       if (verdict.friendResult === 'found' && C.friendPeer(entry, { link, uid: run.uid, hidden: new Set([...await loadHidden(run.uid), ...(hiddenLatest.get(run.uid) || [])]) })) {
         await chrome.storage.session.set({ friendUids: { ...await loadFriendUids(), [run.itemId]: entry } })
       }
+    } else if (run.task === 'group-members') {
+      if (verdict.outcome === 'not-sent') Object.assign(patch, memberPatch(state, run, answer?.reason, verdict.delayMs))
+      else if (verdict.outcome !== 'done') memberFail(run, verdict.halt)
+      else if (memberView?.id === run.viewId) takeMembers(memberView, C.cleanMembers(answer.nguoiNhom), memberIds) // màn đã đóng: bỏ kết quả
     } else if (run.task === 'group-history') {
       if (verdict.outcome === 'done') {
         const hidden = await loadHidden(run.uid)
@@ -2130,7 +2203,7 @@ const activeStep = async () => {
   const plan = await locked(() => openRun(next))
   if (!plan) return false
   if (plan.at) { scheduleActive(plan.at); return false }
-  const own = await driveRun(plan.run, plan.peerUid)
+  const own = await driveRun(plan.run, plan.peerUid, plan.memberIds)
   if (C.isFriendTask(plan.run.task)) return own
   const state = await load()
   if (state.nextActiveAt) scheduleActive(state.nextActiveAt)
@@ -2255,6 +2328,7 @@ const technicalReport = async () => {
     lichSu: await historyReport(state), tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
     soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
     dongBo: await syncReport(state),
+    xemThanhVien: memberView && { trangThai: memberView.status, lyDo: MEMBER_REASONS.has(memberView.reason) ? memberView.reason : C.nameReason(memberView.reason), soNguoi: memberView.people.size, chuaCoTen: memberView.left.length, thieu: memberView.partial }, // chỉ số lượng
   }
 }
 /** Công cụ đo đồng bộ ban đầu: mốc thời gian (giây/mili giây) và dạng gói trang đã đọc (chỉ tên trường an toàn, số lượng), tên kho IndexedDB của trang kèm số dòng. */
@@ -2563,7 +2637,7 @@ chrome.tabs.onUpdated.addListener(onTabUpdated)
 // ── Màn "Kết bạn" của bảng bên ──────────────────────────────────────────────────
 const FRIEND_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const friendGuid = value => typeof value === 'string' && FRIEND_GUID.test(value)
-const FRIEND_TYPES = ['friends-replies', 'friends-candidates', 'friends-import-preview', 'friends-import-commit', 'friends-create', 'friends-current', 'friends-batch']
+const FRIEND_TYPES = ['friends-replies', 'friends-candidates', 'friends-import-preview', 'friends-import-commit', 'friends-create', 'friends-current', 'friends-batch', 'members-states', 'members-create']
 const friendText = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
 /** Ô trong tệp Excel: dài quá thì rút ngắn nhưng luôn còn hơn `max` ký tự, để CRM báo dòng sai thay vì lưu thiếu chữ.
  * U+0085 là dấu xuống dòng mà .NET cắt ở hai đầu còn `trim()` thì không, nên đổi thành \n trước. */
@@ -2596,9 +2670,22 @@ const friendRequestOf = message => {
     default: return null
   }
 }
+/**
+ * Hai yêu cầu của màn thành viên nhóm. Phần nền tự lấy mã và tên từ danh sách đang giữ: màn chỉ nói ai được tick,
+ * nên người ngoài danh sách, người thuộc chat ẩn hay nhóm đã đóng không vào được yêu cầu gửi CRM.
+ */
+const memberRequestOf = async message => {
+  const state = await load(), hidden = await friendHidden(state), view = memberView
+  if (!view || !hidden || view.uid !== state.pairedUid || view.groupId !== message.groupId || C.isHiddenGroup(hidden, view.groupId)) return null
+  const visible = memberVisible(view, hidden)
+  if (message.type === 'members-states') { const userIds = [...view.people.keys()].filter(visible); return userIds.length ? { method: 'POST', path: 'member-states', body: { userIds } } : null }
+  const ids = Array.isArray(message.memberIds) ? [...new Set(message.memberIds)] : []
+  if (!friendGuid(message.clientRequestId) || !friendGuid(message.staffId) || !ids.length || ids.length > 200 || !ids.every(id => visible(id) && view.people.get(id))) return null
+  return { method: 'POST', path: 'member-batches', body: { clientRequestId: message.clientRequestId, groupThreadId: view.groupId, members: ids.map(id => ({ userId: id, name: view.people.get(id) })), template: friendText(message.template, 2000), consent: message.consent === true, staffId: message.staffId } }
+}
 const friendsAction = async message => {
-  const request = friendRequestOf(message)
-  if (!request) return { error: 'invalid' }
+  const member = message.type.startsWith('members-'), request = member ? await memberRequestOf(message) : friendRequestOf(message)
+  if (!request) return { error: member ? 'stale' : 'invalid' }
   const state = await load()
   if (!state.deviceToken || !knownOrigin(state.crmOrigin)) return { error: 'need-crm' }
   if (state.blocked) return { error: 'forbidden' }
@@ -2624,8 +2711,8 @@ const friendsAction = async message => {
   if (response?.status === 401) { await clearRejectedPanelAuth(auth.token); return { error: 'need-crm' } }
   if (!sameLink(await load(), state)) return { error: 'need-crm' } // đã ngắt hay ghép lại trong lúc chờ: kết quả không thuộc liên kết này
   if (response?.ok && json?.success) {
-    if (message.type === 'friends-create' || message.type === 'friends-batch') {
-      if (message.type === 'friends-create' || message.action === 'resume') await locked(() => save({ friendRetryAt: 0 }))
+    if (['friends-create', 'members-create', 'friends-batch'].includes(message.type)) {
+      if (message.type !== 'friends-batch' || message.action === 'resume') await locked(() => save({ friendRetryAt: 0 }))
       noteFriends()
       wakeFriends()
     }
@@ -2633,8 +2720,9 @@ const friendsAction = async message => {
   }
   const code = typeof json?.errorCode === 'string' && /^[A-Z_]{1,40}$/.test(json.errorCode) ? json.errorCode : ''
   const customerIds = Array.isArray(json?.data?.customerIds) ? json.data.customerIds.filter(id => friendGuid(id)).slice(0, 1000) : undefined
-  const error = response?.status === 403 ? 'forbidden' : response?.status === 409 ? 'conflict' : response?.status >= 400 && response.status < 500 ? 'invalid' : 'network'
-  return { error, data: { code, ...(customerIds ? { customerIds } : {}) } }
+  const memberIds = Array.isArray(json?.data?.memberIds) ? json.data.memberIds.filter(id => C.validPeerUid(id)).slice(0, 200) : undefined
+  const error = response?.status === 403 ? 'forbidden' : member && response?.status === 404 ? 'not-found' /* CRM chưa có phần này */ : response?.status === 409 ? 'conflict' : response?.status >= 400 && response.status < 500 ? 'invalid' : 'network'
+  return { error, data: { code, ...(customerIds ? { customerIds } : {}), ...(memberIds ? { memberIds } : {}) } }
 }
 
 const handleOwnPage = async message => {

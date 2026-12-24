@@ -19,7 +19,7 @@ public sealed class FriendInviteController : ControllerBase
 {
     private const string Senders = "Admin,ContentManager,Reviewer";
     private const string Importers = "Admin,ContentManager";
-    private const int ImportBodyLimit = 8 * 1024 * 1024;
+    private const int ImportBodyLimit = 8 * 1024 * 1024, MemberBodyLimit = 512 * 1024;
 
     private FriendInviteService Invites => HttpContext.RequestServices.GetRequiredService<FriendInviteService>();
     private Guid ChannelId => Guid.Parse(User.FindFirstValue("channel_id")!);
@@ -51,6 +51,17 @@ public sealed class FriendInviteController : ControllerBase
     public Task<IActionResult> Create([FromBody] CreateFriendBatchRequest request, CancellationToken ct)
         => Run(async () => await Invites.CreateAsync(Actor, request, ct));
 
+    [HttpPost("member-batches")]
+    [RequestSizeLimit(MemberBodyLimit)]
+    public Task<IActionResult> CreateFromMembers([FromBody] CreateFriendMemberBatchRequest request, CancellationToken ct)
+        => Run(async () => await Invites.CreateFromMembersAsync(Actor, request, ct));
+
+    /// <summary>POST dù chỉ đọc: mã Zalo của người trong nhóm không được nằm trong URL.</summary>
+    [HttpPost("member-states")]
+    [RequestSizeLimit(MemberBodyLimit)]
+    public Task<IActionResult> MemberStates([FromBody] FriendMemberStateQuery query, CancellationToken ct)
+        => Run(async () => await Invites.MemberStatesAsync(ChannelId, query, ct));
+
     [HttpGet("batches/current")]
     public Task<IActionResult> Current(CancellationToken ct)
         => Run(async () => await Invites.CurrentAsync(Actor, Importers.Split(',').Any(User.IsInRole), ct));
@@ -78,7 +89,7 @@ public sealed class FriendInviteController : ControllerBase
             return StatusCode(ex.Status, new ApiResponse<object?>
             {
                 Success = false, ErrorCode = ex.Code, Message = ex.Message,
-                Data = ex.CustomerIds is null ? null : new { customerIds = ex.CustomerIds }
+                Data = ex.CustomerIds is not null ? new { customerIds = ex.CustomerIds } : ex.MemberIds is not null ? new { memberIds = ex.MemberIds } : null
             });
         }
     }

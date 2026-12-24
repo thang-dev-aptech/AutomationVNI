@@ -12,6 +12,7 @@ Backend.Modules.Crm.FriendInvites.FriendBatchStatus | entity/model EF ở Backen
 Backend.Modules.Crm.FriendInvites.FriendInviteBatchModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.FriendInvites.FriendInviteItemModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.FriendInvites.FriendInviteMarkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
+Backend.Modules.Crm.FriendInvites.FriendInviteMemberMarkModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.FriendInvites.FriendInviteStatus | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunityModel | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04
 Backend.Modules.Crm.Opportunities.CrmOpportunitySource | entity/model EF ở Backend.Core — giữ namespace hiện có (R-062 I-3), không gỡ trong ONION-04

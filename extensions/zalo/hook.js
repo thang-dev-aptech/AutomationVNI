@@ -524,14 +524,14 @@
     const markUsed = nonce => { used.add(nonce); if (used.size > 200) used.delete(used.values().next().value) }
     const readiness = task => ({
       hasKey: !!core.keyBytes(groupKey),
-      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
+      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'group-members' ? !!core.groupBase(groupMap) && !!core.profileBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
       hasImei: !!imeiOf(),
       hasVersion: !!versionOf(),
     })
     // Dựng dữ liệu cho core.preSendReason từ lệnh và trạng thái trang hiện tại.
     const contextFor = (mode, task, command, record) => ({
       mode, task, nonce: command.nonce, uid: record?.uid ?? command.uid, ownUid: ownUid(), hidden: hs.hidden ? new Set(hs.hidden) : null, hiddenOwner: hs.hiddenOwner,
-      itemId: command.itemId, peerUid: command.peerUid, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor === undefined ? null : command.cursor, isOld: command.isOld,
+      itemId: command.itemId, peerUid: command.peerUid, groupId: command.groupId, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor === undefined ? null : command.cursor, isOld: command.isOld,
       usedNonces: used, preparedNonce: record?.nonce, ttlMs: command.ttlMs,
       monoAge: record ? performance.now() - record.prepMono : NaN, wallAge: record ? Date.now() - record.prepWall : NaN,
       otherDocAge: otherDocAt === null ? null : performance.now() - otherDocAt,
@@ -541,7 +541,7 @@
     const prepare = async (command, id) => {
       const task = command.task
       const stub = { nonce: command.nonce, uid: command.uid, groupId: command.groupId, ids: command.ids, cursor: command.cursor, isOld: command.isOld, itemId: command.itemId, peerUid: command.peerUid }
-      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
+      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'group-members', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
       const prepMono = performance.now()
       const prepWall = Date.now()
       const reason = core.preSendReason(contextFor('prepare', task, stub, null))
@@ -557,8 +557,11 @@
           const encrypted = await core.aesEncode(groupKey, stringify(core.cloudParams({ groupId: command.groupId, cursor: command.cursor ?? null, imei: imeiOf() })))
           url = core.cloudUrl(core.cloudBase(groupMap), command.isOld, version, encrypted)
           init = { method: 'GET' }
+        } else if (task === 'group-members' && command.ids?.length) {
+          url = `${core.profileBase(groupMap)}/api/social/group/members?zpw_ver=${version.ver}&zpw_type=${version.type}`
+          init = { method: 'POST', body: await core.memberProfilesBody(groupKey, command.ids) }
         } else {
-          const body = await core.groupNamesBody(groupKey, command.ids)
+          const body = await core.groupNamesBody(groupKey, task === 'group-members' ? [command.groupId] : command.ids)
           url = `${core.groupBase(groupMap)}/api/group/getmg-v2?zpw_ver=${version.ver}&zpw_type=${version.type}`
           init = { method: 'POST', body }
         }
@@ -594,8 +597,18 @@
         try { response = nativeParse(text) } catch { return result(id, { ok: false, reason: 'loi-giai-ma' }) }
         let decoded
         try { decoded = await core.readGroupNames(groupKey, response) } catch { return result(id, { ok: false, reason: 'loi-giai-ma' }) }
+        const members = record.task === 'group-members'
+        // Mã riêng của một nhóm (như lúc lấy tin cũ): chỉ nhóm này không xem được, không phải lỗi tài khoản.
+        if (members && core.CLOUD_END.has(decoded.errorCode)) return result(id, { ok: true, reason: 'da-gui', count: 0, nguoiNhom: { khongCo: true }, errorCode: decoded.errorCode })
         if (decoded.errorCode) return result(id, { ok: false, reason: 'loi-zalo', errorCode: decoded.errorCode })
         if (!decoded.payload) return result(id, { ok: false, reason: 'sai-du-lieu' })
+        if (members) {
+          // Trang đã đổi tài khoản, hoặc danh sách ẩn chưa biết: không đưa ai ra ngoài.
+          if (record.uid !== ownUid() || !hs.hidden || hs.hiddenOwner !== ownUid()) return result(id, { ok: true, reason: 'da-gui', count: 0, nguoiNhom: { khongCo: true } })
+          const nguoiNhom = record.ids?.length ? core.readMemberNames(decoded.payload, record.ids)
+            : core.readMembers(core.namesFor(decoded.payload, [record.groupId]).data.gridInfoMap[record.groupId], record.uid, new Set(hs.hidden))
+          return result(id, { ok: true, reason: 'da-gui', count: 0, nguoiNhom })
+        }
         const found = core.namesFor(decoded.payload, record.ids)
         // Tên đi theo sự kiện 'groups' của UID đã chụp ở prepare, không qua readObject.
         const named = core.readShape(found, record.uid).groups || []
@@ -621,7 +634,7 @@
       if (friend) {
         try {
           const version = versionOf()
-          const params = record.task === 'friend-lookup' ? core.friendLookupParams({ phone: command.phone, imei: imeiOf() }) : core.friendRequestParams({ peerUid: record.peerUid, message: command.message, imei: imeiOf() })
+          const params = record.task === 'friend-lookup' ? core.friendLookupParams({ phone: command.phone, imei: imeiOf() }) : core.friendRequestParams({ peerUid: record.peerUid, message: command.message, imei: imeiOf(), groupId: record.groupId })
           const encrypted = await core.aesEncode(groupKey, stringify(params))
           const url = new URL(`${core.friendBase(groupMap)}/api/friend/${record.task === 'friend-lookup' ? 'profile/get' : 'sendreq'}`)
           url.searchParams.set('zpw_ver', version.ver); url.searchParams.set('zpw_type', version.type)
@@ -629,7 +642,7 @@
           else record.init = { method: 'POST', body: new URLSearchParams({ params: encrypted }) }
           record.url = url.href
         } catch { busy = false; return refuse(id, 'sai-lenh') }
-        const again = core.preSendReason({ ...contextFor('fire', record.task, { ...command, uid: record.uid, itemId: record.itemId, peerUid: record.peerUid }, record), busy: false })
+        const again = core.preSendReason({ ...contextFor('fire', record.task, { ...command, uid: record.uid, itemId: record.itemId, peerUid: record.peerUid, groupId: record.groupId }, record), busy: false })
         const hour = new Date(Date.now() + 7 * 3600000).getUTCHours()
         if (again || hour < 8 || hour >= 20) { busy = false; return refuse(id, again || 'het-han') }
       }
