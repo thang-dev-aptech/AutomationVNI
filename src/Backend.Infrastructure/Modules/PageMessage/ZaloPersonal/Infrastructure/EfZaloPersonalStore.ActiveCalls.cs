@@ -28,7 +28,24 @@ public sealed partial class EfZaloPersonalStore
     /// không đặt dừng an toàn cho cả kênh; máy tự chờ tới hôm sau. Kết quả không gửi về CRM.</summary>
     private const string ContactList = "contact-list";
     private const int ContactListPerDay = 5;
+    /// <summary>Nút "Tải thêm chat cũ": danh sách nhóm của chính tài khoản, và từng lô tin cũ của chat cá nhân. Mỗi lần nhân viên bấm là một lời gọi;
+    /// gọi lỗi chỉ báo ở nút, không đặt dừng an toàn.</summary>
+    private const string GroupList = "group-list";
+    private const string OldMessages = "old-messages";
+    private const int GroupListPerDay = 5;
+    private const int OldMessagesPerDay = 30;
     private const int GroupMembersPerDay = 60;
+    /// <summary>Loại lời gọi mà lỗi chỉ ghi vào sổ, không dừng cả kênh.</summary>
+    private static bool IsQuiet(string kind) => kind is ContactList or GroupList or OldMessages;
+    /// <summary>Trần riêng mỗi ngày, để không ăn hết lượt của tin cũ, tên nhóm và kết bạn. Null: chỉ theo trần chung.</summary>
+    private static int? KindPerDay(string kind) => kind switch
+    {
+        GroupMembers => GroupMembersPerDay,
+        ContactList => ContactListPerDay,
+        GroupList => GroupListPerDay,
+        OldMessages => OldMessagesPerDay,
+        _ => null
+    };
     /// <summary>Sàn giữa hai lần tìm, và giữa hai lời mời kết bạn.</summary>
     private static readonly TimeSpan FriendSpacing = TimeSpan.FromSeconds(5);
     /// <summary>Chờ khoá lâu hơn mức này thì bỏ giấy phép, để máy xin lại với đồng hồ mới.</summary>
@@ -110,7 +127,7 @@ public sealed partial class EfZaloPersonalStore
     private async Task ExpireAsync(ZaloPersonalActiveCallModel open, ZaloPersonalActiveCallStateModel state, DateTime now, CancellationToken ct)
     {
         await SettleAsync(open, "expired", null, null, now, ct);
-        if (open.Kind != ContactList) await HaltAsync(state, "khong-ro-ket-qua", now, keepExisting: false, ct);
+        if (!IsQuiet(open.Kind)) await HaltAsync(state, "khong-ro-ket-qua", now, keepExisting: false, ct);
     }
 
     /// <summary>Máy từng chạy 1.3: chờ trọn một giờ và sang ngày Việt Nam mới, theo đồng hồ CRM.</summary>
@@ -156,7 +173,7 @@ public sealed partial class EfZaloPersonalStore
     public async Task<ZaloPersonalActiveCallReply> GrantActiveCallAsync(Guid deviceId, string zaloUserId, string kind, Guid nonce, CancellationToken ct,
         Guid? itemId = null)
     {
-        if (kind is not ("group-history" or "group-names" or GroupMembers or ContactList) && !FriendCalls.IsFriend(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
+        if (kind is not ("group-history" or "group-names" or GroupMembers or ContactList or GroupList or OldMessages) && !FriendCalls.IsFriend(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
         if (FriendCalls.IsFriend(kind) != itemId.HasValue) throw new ArgumentException("Mã dòng chờ chỉ đi cùng lời gọi kết bạn.", nameof(itemId));
         if (await LockDeviceAsync(deviceId, zaloUserId, ct) is not { } locked) return Unauthorized;
         await using var tx = locked.Tx;
@@ -247,10 +264,9 @@ public sealed partial class EfZaloPersonalStore
         var inDay = await db.ZaloPersonalActiveCalls.AsNoTracking()
             .CountAsync(x => x.SocialChannelId == channelId && x.NotAfter >= dayFloor, ct);
         if (inDay >= DayLimit) return Conflict("het-han-ngay", retryAfterMs: afterMidnight);
-        // Xem thành viên nhóm và danh sách bạn bè: trần riêng, để không ăn hết lượt của tin cũ, tên nhóm và kết bạn.
-        if (kind is GroupMembers or ContactList && await db.ZaloPersonalActiveCalls.AsNoTracking()
+        if (KindPerDay(kind) is { } kindLimit && await db.ZaloPersonalActiveCalls.AsNoTracking()
                 .CountAsync(x => x.SocialChannelId == channelId && x.Kind == kind && x.NotAfter >= dayFloor, ct)
-            >= (kind == GroupMembers ? GroupMembersPerDay : ContactListPerDay))
+            >= kindLimit)
             return Conflict("het-han-ngay", retryAfterMs: afterMidnight);
         // Kết bạn: trần riêng theo loại, và chỉ trong 8:00–20:00 giờ Việt Nam (giấy phép phải hết hạn trước 20:00).
         if (friend)
@@ -308,7 +324,7 @@ public sealed partial class EfZaloPersonalStore
             call.ErrorCode = errorCode;
             await SettleAsync(call, outcome, friendResult, peerId, now, ct);
             // Kết quả lỗi luôn đặt lần dừng mới (đổi lý do, tăng HaltSeq) để người dùng thấy lỗi mới nhất khi gỡ.
-            if (call.Kind == ContactList) { /* lỗi chỉ ghi vào sổ */ }
+            if (IsQuiet(call.Kind)) { /* lỗi chỉ ghi vào sổ */ }
             else if (outcome == "zalo-error")
                 await HaltAsync(state, errorCode is { } code ? $"loi-zalo-{code}" : "loi-zalo", now, keepExisting: false, ct);
             else if (outcome == "unknown")

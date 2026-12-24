@@ -65,6 +65,10 @@
     }
     // Danh sách bạn bè: chỉ chuyển mã người và cờ "đã đủ".
     if (ok && phase === 'sau-phat' && Array.isArray(data.banBe?.ds)) out.banBe = { ds: data.banBe.ds.slice(0, 20000).filter(id => typeof id === 'string' && /^\d{1,30}$/.test(id)), du: data.banBe.du === true }
+    // Tải thêm chat cũ: chỉ mã chat, số tin và mã tin cũ nhất.
+    const idsOf = (value, max) => value.slice(0, max).filter(id => typeof id === 'string' && /^\d{1,30}$/.test(id))
+    if (ok && phase === 'sau-phat' && Array.isArray(data.nhomCu?.ds)) out.nhomCu = { ds: idsOf(data.nhomCu.ds, 2000) }
+    if (ok && phase === 'sau-phat' && Array.isArray(data.chatCu?.ds)) out.chatCu = { ds: idsOf(data.chatCu.ds, 2000), tin: Number.isSafeInteger(data.chatCu.tin) && data.chatCu.tin >= 0 ? data.chatCu.tin : 0, cuNhat: idsOf([data.chatCu.cuNhat], 1)[0] || '' }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu

@@ -59,7 +59,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, b
   const command = body => { const id = `c${++n}`; doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id, ...body }) })); return id }
   const result = async id => { for (let i = 0; i < 200; i++) { const hit = events.find(e => e.kind === 'request-result' && e.id === id); if (hit) return hit; await pause(2) } throw new Error('no result') }
   const run = async body => result(command(body))
-  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'], friend: ['https://f.zalo.me'], profile: ['https://pr.zalo.me'] } } }))})`, sandbox)
+  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'], group_poll: ['https://gp.zalo.me'], friend: ['https://f.zalo.me'], profile: ['https://pr.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
   return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, addTitle: () => { titlePresent = true; doc.dispatchEvent(new Event('DOMContentLoaded')) }, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), keydown: (target, isTrusted = true) => keyListeners.forEach(x => x.fn({ target, isTrusted })), listeners }
 }
@@ -1343,4 +1343,23 @@ test('friend-flags: chưa biết chat ẩn thì giữ trong trang; biết rồi 
   p.hide(['9103']); panelParse(p, { data: { unchanged_profiles: { 9105: { isFr: 1 } } } })
   assert.deepEqual(flagEvents(p).flatMap(e => JSON.parse(JSON.stringify(e.flags))).sort((a, b) => a.id - b.id), [{ id: '9101', friend: true }, { id: '9102', friend: false }, { id: '9105', friend: true }])
   assert.doesNotMatch(JSON.stringify(flagEvents(p)), /Lan|9103|9104/)
+})
+
+const groupListWorld = (data, code = 0) => { const w = friendWorld(() => ({ error_code: code, data })); return { ...w, list: () => w.call('group-list', { itemId: undefined }, {}) } }
+test('1.16.0 group-list: một lời gọi GET đúng địa chỉ, chỉ mã nhóm ra khỏi trang, bỏ nhóm ẩn', async () => {
+  const w = groupListWorld({ version: '1', gridVerMap: { 9201: '1', 9202: '2', 'la-ma': '3' } }); w.p.hide(['9202'])
+  const answer = await w.list()
+  assert.deepEqual(JSON.parse(JSON.stringify(answer.nhomCu)), { ds: ['9201'] })
+  assert.equal(w.p.fetches.length, 1)
+  const [{ url, init }] = w.p.fetches, at = new URL(url)
+  assert.equal(at.origin + at.pathname, 'https://gp.zalo.me/api/group/getlg/v4'); assert.equal(init.method, 'GET'); assert.equal(init.body, undefined)
+  assert.deepEqual([...at.searchParams.keys()].sort(), ['zpw_type', 'zpw_ver'], 'không kèm imei hay khoá')
+  assert.doesNotMatch(JSON.stringify(w.p.events.filter(event => event.kind !== 'hidden')), /9202|IMEI-1234/)
+})
+test('1.16.0 group-list: mã lỗi và dữ liệu lạ đều không có danh sách; chưa có socket thì không xin tin cũ', async () => {
+  const refused = await groupListWorld(null, 221).list()
+  assert.deepEqual([refused.ok, refused.errorCode, 'nhomCu' in refused], [false, 221, false])
+  for (const data of [{}, { gridVerMap: [] }, { gridVerMap: { x: 1 } }]) { const odd = await groupListWorld(data).list(); assert.deepEqual([odd.ok, 'nhomCu' in odd], [false, false], JSON.stringify(data)) }
+  const w = groupListWorld({}), early = await w.call('old-messages', { itemId: undefined, cursor: null }, {})
+  assert.deepEqual([early.ok, early.phase, early.reason, w.p.fetches.length], [false, 'truoc-phat', 'khong-co-khoa', 0])
 })

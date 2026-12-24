@@ -315,6 +315,19 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - **Ảnh trong chat:** CRM hiện ảnh ngay trong khung hội thoại, bấm để mở ảnh gốc. Ảnh nằm ở máy chủ của Zalo; không tải được thì hiện liên kết thay cho ảnh.
 - **Không thêm lời gọi Zalo:** các phần trên chỉ dùng những lời gọi đã có.
 
+## Tải thêm chat cũ (bản 1.16.0)
+
+Zalo Web chỉ giữ một phần lịch sử ("Sử dụng ứng dụng Zalo PC để tìm tin nhắn trước ngày…"). Nút **Tải thêm chat cũ** ở màn **Chat** của bảng bên hỏi máy chủ Zalo để tìm các chat không còn trong danh sách đó.
+
+- **Mỗi lần bấm là một lời gọi.** Lần đầu lấy danh sách nhóm tài khoản còn tham gia (`group/getlg/v4`). Các lần sau lấy từng lô tin cũ của nhiều chat cá nhân, qua kết nối tin nhắn sẵn có của Zalo Web (lệnh 510), lùi dần về trước cho tới khi Zalo không trả thêm.
+- **Nhóm cũ:** có trong danh sách chat ngay, tên và ảnh lấy dần bằng việc **Tên nhóm**. Muốn có tin cũ của nhóm thì mở nhóm đó rồi bấm **Lấy thêm tin cũ**.
+- **Chat cá nhân cũ:** hiện ở CRM cùng những tin vừa lấy được. Bạn bè chưa từng nhắn tin thì không có hội thoại.
+- **Giới hạn:** cần giấy phép CRM (`group-list` tối đa 5 lần/ngày, `old-messages` tối đa 30 lần/ngày) và nằm trong trần chung 60 lời gọi/giờ, 200 lời gọi/ngày. Zalo báo lỗi thì chỉ báo ở nút, không dừng an toàn; lần bấm kế thử phần còn lại. Tiện ích giữ tối đa 500 chat, đủ rồi thì nút khoá.
+- **Chat ẩn:** bị bỏ trong trang Zalo và lọc lại lần nữa ở phần nền; không lên CRM, không vào báo cáo.
+- **CRM phải là bản có hai loại giấy phép này.** CRM cũ thì nút báo "CRM cần cập nhật để dùng nút này."
+- **Hạn chế đã biết:** chat mà mọi tin lấy được đều do chính tài khoản gửi có thể chỉ hiện mã số thay cho tên. Câu trả lời lệnh 510 của Zalo không kèm mã yêu cầu, nên nếu Zalo Web tự xin tin cũ đúng lúc đó thì tin ấy cũng được tính vào lượt bấm.
+- **Chưa thử trên Zalo thật:** Zalo cho lùi về bao xa, và máy chủ có nhận lệnh 510 không kèm mốc ở lần đầu hay không.
+
 ## Ngắt rồi kết nối lại (bản 1.15.1)
 
 - Ngắt khi vừa ghép xong và còn chờ danh sách chat ẩn thì bấm **Kết nối** lại là ghép được ngay.

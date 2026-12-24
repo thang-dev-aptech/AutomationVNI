@@ -500,16 +500,21 @@
     // Khoá chỉ nằm trong bộ nhớ của trang. Giữ đúng thứ tự: gói có khoá xử lý xong trước gói cần khoá.
     const keys = new WeakMap()
     const chains = new WeakMap()
+    const NativeWebSocket = globalThis.WebSocket
+    const nativeSend = NativeWebSocket?.prototype?.send
+    let keySocket = null // socket mới nhất của trang đã nhận khoá phiên; không bao giờ là Worker
+    let oldWait = null // { socket, page(messages, payload), error(code), bad() }: đang đợi các gói tin cũ vừa xin
     const enqueue = (data, channel, source) => {
       const owner = ownUid() // chủ của dữ liệu là UID lúc frame vào trang, không phải lúc giải mã xong
       const next = (chains.get(channel) || Promise.resolve()).then(async () => {
         const frame = core.readFrame(data instanceof Blob ? await data.arrayBuffer() : data)
         if (!frame) return
-        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); return }
+        if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel; return }
+        const waiting = frame.cmd === core.OLD_CMD && frame.subCmd === 1 && oldWait?.socket === channel ? oldWait : null
         if (!core.SOCKET_COMMANDS.has(frame.cmd) || typeof frame.body?.data !== 'string') {
           // Công cụ đo: lệnh khác chỉ được giải mã để đếm dạng, không phát tin.
           const source = `ws${frame.cmd}.${frame.subCmd}`
-          if (typeof frame.body?.data !== 'string') return noteShape(source, frame.body)
+          if (typeof frame.body?.data !== 'string') { waiting?.error(core.errorCodeOf(frame.body)); return noteShape(source, frame.body) }
           try { noteShape(source, await core.decodeBody(frame.body, keys.get(channel))) } catch { noteShape(source, { loi_giai_ma: 1 }) }
           return
         }
@@ -520,7 +525,9 @@
           const errorCode = core.errorCodeOf(frame.body, payload) // chỉ số nguyên
           emit({ kind: 'packet', command: frame.cmd, ...(errorCode ? { errorCode } : {}) })
           emitMessages(messages, source, frame.cmd, owner)
+          if (errorCode) waiting?.error(errorCode); else waiting?.page(messages, payload)
         } catch (error) {
+          waiting?.bad()
           emit({ kind: 'decode-error', command: frame.cmd, error: String(error?.message || error?.name || 'decode').slice(0, 40) })
         }
       }).catch(() => {})
@@ -562,10 +569,11 @@
     let lastActiveTask = ''
     const friendAt = { 'friend-lookup': -Infinity, 'friend-request': -Infinity }
     let busy = false
+    let oldCount = 0
     const markUsed = nonce => { used.add(nonce); if (used.size > 200) used.delete(used.values().next().value) }
-    const readiness = task => ({
+    const readiness = task => task === 'old-messages' ? { hasKey: !!keySocket && keys.has(keySocket), hasBase: keySocket?.readyState === 1 && typeof nativeSend === 'function', hasImei: true, hasVersion: true } : ({
       hasKey: !!core.keyBytes(groupKey),
-      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'contact-list' ? !!core.profileBase(groupMap) : task === 'group-members' ? !!core.groupBase(groupMap) && !!core.profileBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
+      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'contact-list' ? !!core.profileBase(groupMap) : task === 'group-list' ? !!core.groupListBase(groupMap) : task === 'group-members' ? !!core.groupBase(groupMap) && !!core.profileBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
       hasImei: !!imeiOf(),
       hasVersion: !!versionOf(),
     })
@@ -582,12 +590,12 @@
     const prepare = async (command, id) => {
       const task = command.task
       const stub = { nonce: command.nonce, uid: command.uid, groupId: command.groupId, ids: command.ids, cursor: command.cursor, isOld: command.isOld, itemId: command.itemId, peerUid: command.peerUid }
-      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'group-members', 'contact-list', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
+      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'group-members', 'contact-list', 'group-list', 'old-messages', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
       const prepMono = performance.now()
       const prepWall = Date.now()
       const reason = core.preSendReason(contextFor('prepare', task, stub, null))
       if (reason) return refuse(id, reason)
-      if (task.startsWith('friend-')) {
+      if (task.startsWith('friend-') || task === 'old-messages') {
         prepared = { ...stub, task, prepMono, prepWall }
         return emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
       }
@@ -600,6 +608,9 @@
           init = { method: 'GET' }
         } else if (task === 'contact-list') {
           url = core.contactUrl(core.profileBase(groupMap), version, await core.aesEncode(groupKey, stringify(core.contactParams(imeiOf()))))
+          init = { method: 'GET' }
+        } else if (task === 'group-list') {
+          url = core.groupListUrl(core.groupListBase(groupMap), version)
           init = { method: 'GET' }
         } else if (task === 'group-members' && command.ids?.length) {
           url = `${core.profileBase(groupMap)}/api/social/group/members?zpw_ver=${version.ver}&zpw_type=${version.type}`
@@ -656,6 +667,15 @@
           // Có bạn thuộc chat ẩn thì danh sách không còn đủ: không được dùng nó để nói ai "Chưa kết bạn".
           return result(id, { ok: true, reason: 'da-gui', count: 0, banBe: { ds: shown.filter(peer => peer !== record.uid), du: list.du && shown.length === list.ds.length } })
         }
+        if (record.task === 'group-list') {
+          const ids = core.readGroupList(decoded.payload)
+          if (!ids) return result(id, { ok: false, reason: 'sai-du-lieu' })
+          // Trang đã đổi tài khoản, hoặc danh sách ẩn chưa biết: không đưa mã nào ra ngoài.
+          if (record.uid !== ownUid() || !hs.hidden || hs.hiddenOwner !== ownUid()) return result(id, { ok: true, reason: 'da-gui', count: 0 })
+          const hidden = new Set(hs.hidden), shown = ids.filter(groupId => !core.isHiddenGroup(hidden, groupId))
+          for (const threadId of shown) rememberChat({ threadId, isGroup: true })
+          return result(id, { ok: true, reason: 'da-gui', count: 0, nhomCu: { ds: shown } })
+        }
         if (members) {
           // Trang đã đổi tài khoản, hoặc danh sách ẩn chưa biết: không đưa ai ra ngoài.
           if (record.uid !== ownUid() || !hs.hidden || hs.hiddenOwner !== ownUid()) return result(id, { ok: true, reason: 'da-gui', count: 0, nguoiNhom: { khongCo: true } })
@@ -667,11 +687,45 @@
         // Tên đi theo sự kiện 'groups' của UID đã chụp ở prepare, không qua readObject.
         const named = core.readShape(found, record.uid).groups || []
         if (named.length && record.uid === ownUid()) groups = [...groups, ...named].slice(-1000)
+        for (const row of named) rememberChat({ threadId: row.id, isGroup: true }) // có ảnh thì gửi được ảnh, dù nhóm chưa hiện trên màn hình
         if (named.length) emit({ kind: 'groups', ownerUid: record.uid, groups: named })
         let thanhVien = [] // chỉ là số đo: đo lỗi thì lệnh hỏi tên vẫn thành công
         try { thanhVien = core.memberShapes(found, record.uid) } catch { /* bỏ số đo */ }
         return result(id, { ok: true, reason: 'da-gui', count: Object.keys(found.data.gridInfoMap).length, thanhVien })
       } catch { result(id, { ok: false, reason: 'loi-giai-ma' }) } finally { busy = false; controller.abort() }
+    }
+    /**
+     * Xin một lô tin cũ của các chat cá nhân qua socket của chính trang. Zalo trả nhiều gói liền nhau nên đợi tới khi im 1,5 giây (tối đa 15 giây).
+     * Nội dung tin đi đường tin thường (sự kiện `messages`, có lọc chat ẩn ở phần nền); ở đây chỉ báo số tin, mã tin cũ nhất và mã các chat không ẩn.
+     */
+    const askOld = (record, id) => {
+      const socket = keySocket, bytes = core.encodeOldRequest(record.cursor, `crm_${++oldCount}`)
+      let tin = 0, cuNhat = '', quietTimer = null, limit = null
+      const peers = new Set()
+      const end = fields => {
+        if (oldWait !== waiting) return
+        oldWait = null; busy = false; clearTimeout(quietTimer); clearTimeout(limit)
+        result(id, fields)
+      }
+      const done = () => {
+        const own = record.uid === ownUid() && !!hs.hidden && hs.hiddenOwner === ownUid(), hidden = new Set(hs.hidden)
+        end({ ok: true, reason: 'da-gui', count: 0, ...(own ? { chatCu: { ds: [...peers].filter(peer => !core.isHiddenChat(hidden, { threadId: peer, isGroup: false })), tin, cuNhat } } : {}) })
+      }
+      const waiting = {
+        socket,
+        page: (messages, payload) => {
+          const facts = core.oldPageFacts(payload)
+          if (!facts) return end({ ok: false, reason: 'sai-du-lieu' })
+          tin += facts.tin; cuNhat = core.olderId(cuNhat, facts.cuNhat)
+          for (const message of messages) if (!message.isGroup) peers.add(message.threadId)
+          clearTimeout(quietTimer); quietTimer = setTimeout(done, 1500)
+        },
+        error: code => end(code ? { ok: false, reason: 'loi-zalo', errorCode: code } : { ok: false, reason: 'sai-du-lieu' }),
+        bad: () => end({ ok: false, reason: 'loi-giai-ma' }),
+      }
+      oldWait = waiting
+      limit = setTimeout(() => quietTimer ? done() : end({ ok: false, reason: 'loi-mang' }), 15000)
+      try { nativeSend.call(socket, bytes) } catch { end({ ok: false, reason: 'loi-mang' }) }
     }
     // Kiểm lại và gọi fetch trong cùng một lượt chạy đồng bộ: không có await giữa lúc kiểm và lúc gọi.
     const fire = async (command, id) => {
@@ -703,6 +757,7 @@
       lastActiveAt = performance.now()
       lastActiveTask = record.task
       if (friend) friendAt[record.task] = lastActiveAt
+      if (record.task === 'old-messages') return askOld(record, id)
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 15000)
       let request
