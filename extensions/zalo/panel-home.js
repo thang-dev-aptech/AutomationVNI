@@ -41,7 +41,7 @@
   const WAIT_TEXT = {
     'chua-co-hook': 'Đang chờ tab Zalo tải xong. Nếu quá 1 phút, hãy tải lại tab Zalo.',
     'crm-tu-choi': 'CRM đang từ chối máy này, có thể tài khoản Zalo đã bị ngừng. Hãy hỏi Admin.',
-    'crm-mat-mang': 'Không tới được CRM. Tin được giữ trên máy này và tiện ích tự thử lại.',
+    'crm-mat-mang': 'CRM chưa nhận được yêu cầu. Tin được giữ trên máy này và tiện ích tự thử lại.',
     'cho-ban-giao': 'Chờ các máy khác cập nhật. Nếu máy cũ không còn dùng, hãy thu hồi nó trong CRM.',
   }
   /** Ba việc chuẩn bị, dùng chung cho màn chuẩn bị, đầu màn chính và từng màn con. `state`: waiting | running | done; `now`: đang làm gì. */
@@ -52,7 +52,7 @@
     const noChats = sync !== 'done' && !n?.total && n?.state !== 'running' // chưa có danh sách chat thì "không thiếu tên nào" chưa phải là xong
     const old = h?.state || 'waiting', names = noChats ? 'waiting' : n?.state || 'waiting'
     const queue = waiting ? `${waiting} tin` : 'tin'
-    const syncNow = syncAt === 0 && TAB_WAITS.includes(now.wait) ? 'Chờ tab Zalo' : syncAt > 0 && ['crm-tu-choi', 'crm-mat-mang'].includes(now.wait) ? 'Chờ CRM'
+    const syncNow = (syncAt === 0 && TAB_WAITS.includes(now.wait)) || (syncAt === 2 && now.wait === 'nhieu-tab') ? 'Chờ tab Zalo' : syncAt > 0 && ['crm-tu-choi', 'crm-mat-mang'].includes(now.wait) ? 'Chờ CRM'
       : syncAt === 1 && stopped ? '' : syncAt === 3 ? `Đang gửi ${queue} lên CRM` : SYNC_NOW[syncAt]
     return [
       { id: 'chat', label: 'Đồng bộ chat', state: sync || 'running', value: syncDone, max: syncTotal, text: sync === 'done' ? 'Xong' : syncTotal ? `${syncDone}/${syncTotal} bước` : word(sync),
@@ -86,7 +86,7 @@
     const left = state.setup ? tasks().filter(task => task.state !== 'done') : [], list = box.querySelector('.rows'), note = box.querySelector('[role="status"]')
     const had = list.childElementCount > 0
     list.replaceChildren(); for (const task of left) taskRow(list, task)
-    list.hidden = !left.length; note.textContent = left.length ? waitLine() : had ? 'Đã đồng bộ xong' : note.textContent
+    list.hidden = !left.length; setText(note, left.length ? waitLine() : had ? 'Đã đồng bộ xong' : note.textContent)
   }
   /** Dựng một lần rồi cập nhật tại chỗ: trạng thái tới liên tục, vẽ lại cả màn sẽ mất nút đang chọn và đọc lại từ đầu. */
   function lock() {

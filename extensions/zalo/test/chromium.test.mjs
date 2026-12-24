@@ -3319,7 +3319,7 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     await w.run(w.sw, `{ const send = chrome.runtime.sendMessage.bind(chrome.runtime); chrome.runtime.sendMessage = (m, ...rest) => m?.type === 'state-changed' && !m.gia ? Promise.resolve() : send(m, ...rest) } 1`)
     const history = { status: 'paused', reason: 'khong-co-imei' }
     await w.setStore({ history: { ...((await w.store('history')) || {}), ...history } })
-    const push = (steps, extra = {}, status = 'running') => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', gia: true, state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: '${status}', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
+    const push = (steps, extra = {}, status = 'running', now = {}) => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', gia: true, state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: '${status}', etaMs: 60000, now: ${JSON.stringify(now)}, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
     const bars = () => w.run(page, `[...document.querySelectorAll('progress')].map(p => [p.getAttribute('aria-label'), Math.round(p.position * 100), p.getBoundingClientRect().width > 150])`)
     await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 1, missing: 2, total: 5 }, stopped: 'khong-co-imei' })
     await w.waitFor(async () => (await bars()).length === 3, 'chưa có ba thanh tiến độ')
@@ -3347,6 +3347,12 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     await push({ sync: 'done', history: { state: 'done', done: 4, total: 4, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'done')
     await w.waitFor(async () => (await bars()).length === 0, 'xong hết mà còn thanh')
     assert.deepEqual(await work(), [true, 'Đã đồng bộ xong'])
+    // 1.10.1: đang vướng thì màn chính cũng nói lý do; hết vướng thì bỏ.
+    const half = { sync: 'done', history: { state: 'running', done: 1, total: 4, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 3 }, stopped: '' }
+    for (const [wait, text] of [['khong-co-tab', 'Đang chờ: Chưa mở tab Zalo nào (khong-co-tab)'], ['cho-ban-giao', 'Chờ các máy khác cập nhật. Nếu máy cũ không còn dùng, hãy thu hồi nó trong CRM.'], ['', '']]) {
+      await push(half, { status: 'running', reason: '' }, 'skipped', { wait })
+      await w.waitFor(async () => JSON.stringify(await work()) === JSON.stringify([false, text]), `màn chính nói sai lý do chờ "${wait}"`)
+    }
     await push({ sync: 'done', history: { state: 'done', done: 3, total: 3, part: 0 }, names: { state: 'done', left: 0, missing: 1, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'done')
     await w.waitFor(async () => await w.run(page, `document.querySelector('[data-tile="names"] .sub')?.textContent === 'còn 1'`), 'đã hỏi hết nhưng còn nhóm chưa có tên thì ô không được ghi xong')
   } finally { await w.close() }
@@ -3395,7 +3401,9 @@ test('Chromium 1.10.1: màn chuẩn bị nói rõ đang làm gì, cập nhật t
     await w.waitFor(async () => (await line('chat')) === 'Chờ tab Zalo · 12 tin chờ gửi', 'đóng tab Zalo mà vẫn ghi đang đọc từ Zalo')
     await push(steps, { wait: 'crm-mat-mang', nextCallAt: Date.now() - 1 }, { queueCount: 12 })
     await w.waitFor(async () => (await line('chat')) === 'Chờ CRM · 12 tin chờ gửi', 'mất CRM mà vẫn ghi đang gửi')
-    assert.deepEqual([await part('pace'), (await part('acts')).includes('Không tới được CRM')], ['', true])
+    assert.deepEqual([await part('pace'), (await part('acts')).includes('CRM chưa nhận được yêu cầu')], ['', true])
+    await push({ ...steps, syncAt: 2, syncDone: 2 }, { wait: 'nhieu-tab' })
+    await w.waitFor(async () => (await line('chat'))?.startsWith('Chờ tab Zalo'), 'mở hai tab Zalo mà vẫn ghi đang gửi danh sách')
 
     await clickText180(w, page, 'Kết nối')
     const frame = expression => w.run(page, `(f => { const d = f?.contentDocument, v = f?.contentWindow; return d?.body?.classList.contains('panel-view') ? ${expression} : null })(document.querySelector('iframe'))`)
