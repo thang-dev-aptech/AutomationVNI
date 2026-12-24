@@ -498,8 +498,9 @@ const refreshSetup = async (state, hidden) => {
 const setupNow = async (state, hidden, knowsHidden) => {
   const { status, eligibleAt } = state.history || {}
   const next = status === 'running' && knowsHidden ? (await pickGroup(state, state.pairedUid, hidden)).next : null
-  const chat = next && [...(state.selectedChats || []), ...(state.chatDirectory || [])].find(c => c.isGroup && C.canonicalGroupId(String(c.threadId)) === next.groupId && c.name && c.name !== UNNAMED_GROUP)
-  return { startsAt: status === 'idle' ? eligibleAt || 0 : 0, nextCallAt: state.nextActiveAt || 0, group: chat?.name || '', wait: await tabProblem(state, knowsHidden) }
+  const chat = next && [...(state.selectedChats || []), ...(state.chatDirectory || [])].find(c => c.isGroup && C.canonicalGroupId(String(c.threadId)) === next.groupId && c.name && !c.name.startsWith(UNNAMED_GROUP) && c.name !== String(c.threadId))
+  return { startsAt: status === 'idle' ? eligibleAt || 0 : 0, nextCallAt: state.nextActiveAt || 0, group: chat?.name || '',
+    wait: await tabProblem(state, knowsHidden) || (state.blocked ? 'crm-tu-choi' : state.netError ? 'crm-mat-mang' : state.waitHandoff ? 'cho-ban-giao' : '') }
 }
 /** Số tin cũ đã lấy để hiện và để báo cáo: bỏ nhóm đang ẩn, kể cả nhóm bị ẩn sau khi đã lấy. */
 const historyMessages = (counts, hidden, only = null) => Object.entries(counts).filter(([id]) => (!only || only.has(id)) && !C.isHiddenGroup(hidden, id)).reduce((sum, [, n]) => sum + n, 0)

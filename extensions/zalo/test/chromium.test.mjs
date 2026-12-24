@@ -3391,6 +3391,11 @@ test('Chromium 1.10.1: màn chuẩn bị nói rõ đang làm gì, cập nhật t
     await push(steps, { group, nextCallAt: Date.now() + 40000, wait: 'khong-co-tab' }, { queueCount: 12 })
     await w.waitFor(async () => (await part('acts')).includes('Chưa mở tab Zalo nào'), 'không nói lý do đang chờ')
     assert.deepEqual([await line('old'), await line('names'), await part('pace')], ['', '', ''])
+    await push({ ...steps, syncAt: 0, syncDone: 0 }, { wait: 'khong-co-tab' }, { queueCount: 12 })
+    await w.waitFor(async () => (await line('chat')) === 'Chờ tab Zalo · 12 tin chờ gửi', 'đóng tab Zalo mà vẫn ghi đang đọc từ Zalo')
+    await push(steps, { wait: 'crm-mat-mang', nextCallAt: Date.now() - 1 }, { queueCount: 12 })
+    await w.waitFor(async () => (await line('chat')) === 'Chờ CRM · 12 tin chờ gửi', 'mất CRM mà vẫn ghi đang gửi')
+    assert.deepEqual([await part('pace'), (await part('acts')).includes('Không tới được CRM')], ['', true])
 
     await clickText180(w, page, 'Kết nối')
     const frame = expression => w.run(page, `(f => { const d = f?.contentDocument, v = f?.contentWindow; return d?.body?.classList.contains('panel-view') ? ${expression} : null })(document.querySelector('iframe'))`)
@@ -3405,15 +3410,17 @@ test('Chromium 1.10.1: tên nhóm đang lấy tin chỉ lên màn hình khi đã
   const { w, uid } = await setupPanelFoundation()
   try {
     const name = 'Nhóm đang lấy tin'
-    const now = (hidden, known, history) => w.run(w.sw, `(async () => {
+    const now = (hidden, known, history, extra = {}) => w.run(w.sw, `(async () => {
       const state = await load(), chat = { threadId: '123', isGroup: true, name: ${JSON.stringify(name)} }
-      const s = { ...state, msgSeen: { [state.pairedUid]: ['group:123'] }, selectedChats: [chat], chatDirectory: [], serverChats: ['group:123'], setup: { [state.pairedUid]: { status: 'running', groups: ['123'], startedAt: 1, syncedAt: 1 } }, history: ${JSON.stringify(history)} }
+      const s = { ...state, msgSeen: { [state.pairedUid]: ['group:123'] }, selectedChats: [chat], chatDirectory: [], serverChats: ['group:123'], setup: { [state.pairedUid]: { status: 'running', groups: ['123'], startedAt: 1, syncedAt: 1 } }, history: ${JSON.stringify(history)}, ...${JSON.stringify(extra)} }
       return setupNow(s, new Set(${JSON.stringify(hidden)}), ${known})
     })()`)
     const running = { uid, status: 'running', eligibleAt: 5 }
     assert.equal((await now([], true, running)).group, name)
     assert.equal((await now([], false, running)).group, '')
     assert.equal((await now(['123'], true, running)).group, '')
+    for (const weak of ['Nhóm chưa rõ tên (có Lan)', '123']) assert.equal((await now([], true, running, { selectedChats: [{ threadId: '123', isGroup: true, name: weak }] })).group, '')
+    assert.deepEqual([(await now([], true, running)).wait, (await now([], true, running, { blocked: true })).wait, (await now([], true, running, { netError: '502' })).wait], ['', 'crm-tu-choi', 'crm-mat-mang'])
     assert.deepEqual([(await now([], true, running)).startsAt, (await now([], true, { uid, status: 'idle', eligibleAt: 5 })).startsAt], [0, 5])
     await w.setStore({ selectedChats: [{ threadId: '123', isGroup: true, name }], history: { ...((await w.store('history')) || {}), ...running } })
     assert.ok(!JSON.stringify(await w.report()).includes(name))
