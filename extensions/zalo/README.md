@@ -272,7 +272,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 
 ## Ảnh đại diện của khách, nhóm và thành viên (bản 1.11.0)
 
-- **Khách và nhóm:** tiện ích đọc ảnh đang hiện trong danh sách chat của Zalo Web, cùng lúc đọc tên. Từ bản 1.15.1, tiện ích lấy thêm ảnh có sẵn trong các câu trả lời Zalo mà trang đã nhận (danh sách bạn bè, hồ sơ, thông tin nhóm), nên chat chưa cuộn tới cũng có thể có ảnh; ảnh đang hiện trên màn hình được ưu tiên. Không gọi thêm Zalo. Chỉ gửi ảnh của chat đã biết và không ẩn; người có trong danh sách bạn bè nhưng chưa có chat thì không gửi. CRM chỉ lưu đường dẫn; trình duyệt của nhân viên tải ảnh thẳng từ Zalo.
+- **Khách và nhóm:** tiện ích đọc ảnh đang hiện trong danh sách chat của Zalo Web, cùng lúc đọc tên. Từ bản 1.15.1, tiện ích lấy thêm ảnh có sẵn trong các câu trả lời Zalo mà trang đã nhận (danh sách bạn bè, hồ sơ, thông tin nhóm), nên chat chưa cuộn tới cũng có thể có ảnh; ảnh đang hiện trên màn hình được ưu tiên. Không gọi thêm Zalo. Chỉ gửi ảnh của chat đã biết và không ẩn; người có trong danh sách bạn bè nhưng chưa có chat thì không gửi. Đổi tài khoản Zalo thì bỏ ảnh đã nhận; riêng câu trả lời của tài khoản cũ mà trang đọc muộn sau khi đổi thì không phân biệt được, nên ảnh trong đó có thể gắn cho chat trùng người ở tài khoản mới. CRM chỉ lưu đường dẫn; trình duyệt của nhân viên tải ảnh thẳng từ Zalo.
 - Chỉ nhận HTTPS từ máy chủ ảnh của Zalo (`ava-talk.zadn.vn`, `ava-grp-talk.zadn.vn`, có hoặc không có cỡ như `s120-`). Tiện ích và CRM cùng kiểm tra.
 - **Nhóm chưa đặt ảnh:** Zalo Web ghép ảnh vài thành viên. Tiện ích không lấy ảnh ghép; CRM hiện chữ cái đầu.
 - **Chat ẩn:** không lấy ảnh.

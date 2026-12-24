@@ -1221,6 +1221,20 @@ test('1.15.1: chat chưa hiện trên màn hình lấy ảnh từ danh sách b�
   const last = JSON.parse(JSON.stringify(nameEvents(p).at(-1))).names.filter(row => row.threadId === FOUR[0])
   assert.deepEqual(last.map(row => row.avatar), [person('dang-hien')])
 })
+test('1.15.1: đổi tài khoản Zalo thì bỏ ảnh đã nhận của tài khoản cũ', async () => {
+  const chats = () => convStore(FOUR.map(userId => ({ userId, isGroup: false })))
+  const p = makePage({ indexedDB: fakeIdb({ zdb_me: chats(), zdb_khac: chats() }).idb, panelClock: true }), photo = n => `https://s120-ava-talk.zadn.vn/${n}.jpg`
+  p.doc.querySelectorAll = () => []
+  p.login('me')
+  panelParse(p, { data: [{ userId: FOUR[0], isFr: 1, avatar: photo('ANH-CU') }, { userId: FOUR[2], isFr: 1, avatar: 'https://may-chu-cu.example.com/a.jpg' }] })
+  p.login('khac')
+  panelParse(p, { data: [{ userId: FOUR[1], isFr: 1, avatar: photo('anh-moi') }] })
+  listCmd(p, 'khac'); await pause(60)
+  p.hide([]); await pause(10)
+  const sent = JSON.parse(JSON.stringify(nameEvents(p)))
+  assert.deepEqual(sent.flatMap(event => event.names).map(row => [row.threadId, row.avatar]), [[FOUR[1], photo('anh-moi')]])
+  assert.doesNotMatch(JSON.stringify(p.events), /ANH-CU|may-chu-cu/)
+})
 test('1.9.9: tên tài khoản lấy từ gói phiên khi hồ sơ chưa có tên, và không theo sang tài khoản khác', () => {
   const p = makePage(); p.login('me')
   panelParse(p, { data: { info: { avatar: 'x', name: 'Tên của tôi' }, logged: true, session_chat_valid: true } })
