@@ -1588,7 +1588,11 @@
       return now - next.stepAt > CONNECT_LIMITS.zaloLoginMs ? failFlow(next, 'zalo-timeout', now) : { flow: next, actions: [] }
     }
     const tab = tabs[0]
-    if (!flow.openedZalo && !flow.reloadedTab) {
+    // Chưa ghép mà trang đang chạy tốt thì không tải lại: trang đang giữ các tin tải từ trước, ghép xong sẽ phát lại cho CRM; tải lại là mất.
+    // Giữ tab thì nhớ luôn trong luồng: ghép xong giữa chừng cũng không quay lại tải.
+    const live = tab.hookReady && (!f.paired || !!flow.keptTab)
+    if (live && !flow.keptTab) flow = { ...flow, keptTab: true }
+    if (!flow.openedZalo && !flow.reloadedTab && !live) {
       // Tab có sẵn: tải lại đúng tab đó một lần, trừ lúc có lượt gọi ở pha sending. Tab do luồng vừa mở thì không cần.
       const next = enterStep(flow, 'zalo-tab', now)
       if (f.sending) return { flow: { ...next, wait: 'sending' }, actions: [] }

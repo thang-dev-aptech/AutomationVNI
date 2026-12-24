@@ -972,7 +972,7 @@ const dropHiddenLocal = async (state, hidden) => {
   if (friendKept.length !== Object.keys(friendUids).length) await chrome.storage.session.set({ friendUids: Object.fromEntries(friendKept) })
   // Mã bạn bè cũng vậy. Danh sách đang giữ không còn là đủ: chat bỏ ẩn sau này không được hiện nhầm "Chưa kết bạn".
   const book = friendBook(state), isHidden = id => hidden.has(id) || C.isHiddenGroup(hidden, id)
-  if ([...book.yes, ...book.no].some(isHidden)) await save(bookPart(state.pairedUid, [...book.yes].filter(id => !isHidden(id)), [...book.no].filter(id => !isHidden(id))))
+  if ([...book.yes, ...book.no].some(isHidden)) await save({ ...bookPart(state.pairedUid, [...book.yes].filter(id => !isHidden(id)), [...book.no].filter(id => !isHidden(id))), ...contactPart(state, { full: false }) })
   // Mã nhóm đã hỏi tên cũng là mã chat: chat ẩn thì không giữ lại.
   const asked = Object.entries(state.groupAskedAt || {}).filter(([id]) => !hidden.has(id) && !C.isHiddenGroup(hidden, id))
   if (asked.length !== Object.keys(state.groupAskedAt || {}).length) await save({ groupAskedAt: Object.fromEntries(asked) })
@@ -1644,7 +1644,7 @@ const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
 // contacts: { uid, at, count, full, error, triedAt, asked, retryAt }; contactIds: { uid, yes: 'mã,mã', no: 'mã,mã' }.
 const CONTACT_FRESH_MS = 3 * 24 * 3600000 // lấy lỗi nhiều ngày thì không còn dựa vào danh sách để nói "Chưa kết bạn"
 const CONTACT_NO_MAX = 3000 // người được báo riêng là "chưa là bạn" trong lúc chưa có đủ danh sách
-const contactsOf = state => state.contacts?.uid === state.pairedUid ? state.contacts : { uid: state.pairedUid }
+const contactsOf = state => state.pairedUid && state.contacts?.uid === state.pairedUid ? state.contacts : { uid: state.pairedUid } // chưa ghép thì cả hai đều trống, không được coi là khớp
 const contactPart = (state, patch) => ({ contacts: { ...contactsOf(state), ...patch } })
 const friendBook = state => {
   const own = !!state.pairedUid && state.contactIds?.uid === state.pairedUid ? state.contactIds : {}
@@ -2190,6 +2190,7 @@ const driveRun = async (run, peerUid = null, memberIds = []) => {
       if (reply.status === 200) patch.pendingReports = pushReport(state, run, 'not-sent') // 200 sai dạng: nonce đã được cấp, fire chưa bao giờ gửi
       if (decision.waitHandoff) patch.waitHandoff = true
       await releaseRun(patch)
+      if (contact) friendWake = true // chưa gọi Zalo lần nào: làm luôn việc kế, đừng bắt tin cũ và tên nhóm đợi nhịp sau
       return null
     }
     // Đạt: ghi calls, nhật ký, nextActiveAt trước khi gửi (C3.4).

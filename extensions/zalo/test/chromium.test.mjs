@@ -4057,7 +4057,7 @@ test('Chromium 1.9.0 nền: 10 người, các lời mời cách nhau 5–10 giâ
     }
     const sent = JSON.stringify(w.crm.log)
     for (const mark of ['TEN-ZALO-KHONG-GUI', ...secretMarkers()]) assert.ok(!sent.includes(mark), `CRM nhận ${mark}`)
-    for (const row of w.crm.log.filter(row => row.path === 'active-calls')) assert.deepEqual(Object.keys(row.body).sort(), ['itemId', 'kind', 'nonce'])
+    for (const row of w.crm.log.filter(row => row.path === 'active-calls')) assert.deepEqual(Object.keys(row.body).sort(), row.body.kind === 'contact-list' ? ['kind', 'nonce'] : ['itemId', 'kind', 'nonce'])
   } finally { await w.close() }
 })
 
@@ -5746,7 +5746,7 @@ test('Chromium 1.13.0: nhãn bạn bè của khách đang chat đổi tại ch�
   } finally { await w.close() }
 })
 
-test('Chromium 1.13.0: bấm Kết nối thì tab Zalo và tab CRM đang mở đều được tải lại đúng một lần, không mở thêm tab', { timeout: 180000 }, async () => {
+test('Chromium 1.13.0: bấm Kết nối thì tab CRM được tải lại đúng một lần, tab Zalo đang chạy tốt giữ nguyên, không mở thêm tab', { timeout: 180000 }, async () => {
   const w = await createWorld()
   w.zalo.hiddenIds = []
   try {
@@ -5757,7 +5757,7 @@ test('Chromium 1.13.0: bấm Kết nối thì tab Zalo và tab CRM đang mở đ
     await w.waitFor(async () => await w.run(crmTab, `document.readyState === 'complete'`), 'trang CRM chưa tải')
     for (const session of [w.zaloTab, crmTab]) await w.run(session, 'window.__truocKhiNoi = 1')
     await w.pair()
-    assert.equal(await w.run(w.zaloTab, 'window.__truocKhiNoi ?? null'), null, 'tab Zalo chưa được tải lại')
+    assert.equal(await w.run(w.zaloTab, 'window.__truocKhiNoi ?? null'), 1, 'tab Zalo bị tải lại: mất tin đã tải trước khi ghép')
     assert.equal(await w.run(crmTab, 'window.__truocKhiNoi ?? null'), null, 'tab CRM chưa được tải lại')
     const pages = (await w.call('Target.getTargets')).result.targetInfos.filter(x => x.type === 'page')
     assert.equal(pages.filter(x => x.url.startsWith(crmUrl)).length, 1, 'không mở thêm tab CRM')
@@ -5783,6 +5783,9 @@ test('Chromium 1.13.0: CRM từ chối thì màn nói đúng lý do; đang có l
     // Người bị ẩn sau khi đã lấy danh sách bạn bè: mã không còn trong kho.
     const kept = await w.run(w.sw, `locked(async () => { const s = await load(); await save(bookPart(s.pairedUid, ['880111111', '880222222'], ['880333333'])); await dropHiddenLocal(await load(), new Set(['880111111', '880333333'])); return (await load()).contactIds })`)
     assert.deepEqual([kept.yes, kept.no], ['880222222', ''])
+    // Bỏ ẩn lại: không được nói "Chưa kết bạn" với người mà danh sách từng ghi là bạn.
+    const after = await w.run(w.sw, `locked(async () => { const base = await load(); await save({ ...bookPart(base.pairedUid, ['880111111', '880222222'], []), contacts: { ...contactsOf(base), full: true, at: Date.now() } }); const seen = []; seen.push(friendBook(await load()).full); await dropHiddenLocal(await load(), new Set(['880111111'])); const book = friendBook(await load()); return [...seen, C.friendStateOf(book, '880111111'), C.friendStateOf(book, '880222222')] })`)
+    assert.deepEqual(after, [true, '', 'yes'])
   } finally { await w.close() }
 })
 
@@ -5818,6 +5821,7 @@ test('Chromium 1.14.0: nền động có nút dừng và nhớ lựa chọn; má
 
     // Màn có ô chọn và ô tick: hình phải là tệp trong gói, vì CSP chặn ảnh data:.
     await run(`document.querySelector('[data-tile="friends"]').click(); 1`)
+    assert.equal(await run(`!!document.querySelector('.head-line .head') && !!document.querySelector('.head-line .motion-toggle')`), true)
     await w.waitFor(() => run(`!!document.querySelector('select.form-select') && !!document.querySelector('.form-check-input')`), 'chưa hiện màn Kết bạn')
     const images = await run(`(() => { document.querySelector('.form-check-input').checked = true; return [...new Set([...document.querySelectorAll('*')].map(e => getComputedStyle(e).backgroundImage).filter(x => x.includes('url(')))] })()`)
     assert.ok(images.some(x => x.includes('/assets/ui-chevron.svg')) && images.some(x => x.includes('/assets/ui-check.svg')), images.join())

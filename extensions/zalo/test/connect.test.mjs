@@ -111,8 +111,12 @@ const CRM = 'https://crm.vni.edu.vn'
 
 test('bấm Kết nối: tự tải lại tab Zalo rồi tab CRM, mỗi tab đúng một lần, xong mới xin token', () => {
   const old = zaloTab({ docId: 'doc-cu' })
-  let step = C.connectStep(start(), facts({ zaloTabs: [old] }))
-  assert.deepEqual(step.actions, [{ type: 'reload-zalo', tabId: 7 }], 'tab Zalo đang chạy tốt cũng được tải lại')
+  assert.deepEqual(C.connectStep(start(), facts({ zaloTabs: [old] })).actions, [{ type: 'reload-crm', origin: CRM }], 'chưa ghép mà trang Zalo đang chạy tốt: không tải lại, để giữ tin đã tải')
+  const kept0 = C.connectStep(start(), facts({ zaloTabs: [old] })).flow
+  const paired0 = C.connectStep(kept0, facts({ zaloTabs: [old], paired: true, pairedUid: 'u1', now: T0 + 2000 }))
+  assert.deepEqual([paired0.flow.step, paired0.actions], ['hidden', []], 'ghép xong giữa chừng cũng không quay lại tải tab Zalo')
+  let step = C.connectStep(start(), facts({ zaloTabs: [zaloTab({ docId: 'doc-cu', hookReady: false, uid: '', complete: true })] }))
+  assert.deepEqual(step.actions, [{ type: 'reload-zalo', tabId: 7 }], 'tiện ích chưa chạy trong tab: tải lại')
   for (const docId of ['doc-cu', '']) {
     const wait = C.connectStep(step.flow, facts({ zaloTabs: [zaloTab({ docId })], now: T0 + 1000 }))
     assert.deepEqual([wait.flow.step, wait.actions], ['zalo-tab', []], 'trang cũ còn trả lời thì chưa tin')
