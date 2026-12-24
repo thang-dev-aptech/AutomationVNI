@@ -1201,6 +1201,26 @@ test('1.11.0: ảnh trong danh sách đi kèm tên; chat ẩn không có ảnh, 
   assert.deepEqual(sent.anhBo, ['nhom-ghep', 'anh-la.example.com'])
   assert.doesNotMatch(JSON.stringify(p.events), /ANH-AN|TEN-AN|bi-mat|tv1/)
 })
+test('1.15.1: chat chưa hiện trên màn hình lấy ảnh từ danh sách bạn bè, hồ sơ và thông tin nhóm trang đã nhận; chat ẩn và người không có chat thì không', async () => {
+  const p = lateTab([{ userId: 'g222222223', isGroup: true }, ...FOUR.map(userId => ({ userId, isGroup: false }))])
+  const person = n => `https://s120-ava-talk.zadn.vn/${n}.jpg`, group = 'https://s120-ava-grp-talk.zadn.vn/nhom.jpg'
+  p.doc.querySelectorAll = () => []
+  panelParse(p, { data: [{ userId: FOUR[0], isFr: 1, avatar: person('ban') }, { userId: FOUR[3], isFr: 1, avatar: person('ANH-AN') }, { userId: '880000001', isFr: 1, avatar: person('NGUOI-LA') }] })
+  panelParse(p, { data: { changed_profiles: { [`${FOUR[1]}_0`]: { userId: FOUR[1], avatar: person('ho-so') }, [FOUR[2]]: { avatar: 'https://anh-la.example.com/bi-mat.jpg' } } } })
+  panelParse(p, { data: { gridInfoMap: { 222222223: { name: 'Lớp thử', avt: group } } } })
+  listCmd(p); await pause(60)
+  assert.equal(nameEvents(p).length, 0, 'chưa biết danh sách ẩn thì không phát ảnh')
+  p.hide([FOUR[3]]); await pause(10)
+  const sent = JSON.parse(JSON.stringify(nameEvents(p)))
+  assert.deepEqual(sent.flatMap(event => event.names).map(row => [row.threadId, row.isGroup, row.name, row.avatar]).sort(), [['222222223', true, '', group], [FOUR[0], false, '', person('ban')], [FOUR[1], false, '', person('ho-so')]].sort())
+  assert.deepEqual(sent[0].anhBo, ['anh-la.example.com'])
+  assert.doesNotMatch(JSON.stringify(p.events), /ANH-AN|NGUOI-LA|bi-mat/)
+  // Ảnh đang hiện trong danh sách là ảnh mới nhất: thắng ảnh cũ trong dữ liệu trang.
+  p.doc.querySelectorAll = selector => selector === '[anim-data-id]' ? namedRows([[FOUR[0], 'Chị Mai', [person('dang-hien')]]]) : []
+  p.hide([FOUR[3], '990000001']); await pause(10)
+  const last = JSON.parse(JSON.stringify(nameEvents(p).at(-1))).names.filter(row => row.threadId === FOUR[0])
+  assert.deepEqual(last.map(row => row.avatar), [person('dang-hien')])
+})
 test('1.9.9: tên tài khoản lấy từ gói phiên khi hồ sơ chưa có tên, và không theo sang tài khoản khác', () => {
   const p = makePage(); p.login('me')
   panelParse(p, { data: { info: { avatar: 'x', name: 'Tên của tôi' }, logged: true, session_chat_valid: true } })

@@ -272,7 +272,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 
 ## Ảnh đại diện của khách, nhóm và thành viên (bản 1.11.0)
 
-- **Khách và nhóm:** tiện ích đọc ảnh đang hiện trong danh sách chat của Zalo Web, cùng lúc đọc tên. Không gọi thêm Zalo. Chat chưa cuộn tới thì chưa có ảnh. CRM chỉ lưu đường dẫn; trình duyệt của nhân viên tải ảnh thẳng từ Zalo.
+- **Khách và nhóm:** tiện ích đọc ảnh đang hiện trong danh sách chat của Zalo Web, cùng lúc đọc tên. Từ bản 1.15.1, tiện ích lấy thêm ảnh có sẵn trong các câu trả lời Zalo mà trang đã nhận (danh sách bạn bè, hồ sơ, thông tin nhóm), nên chat chưa cuộn tới cũng có thể có ảnh; ảnh đang hiện trên màn hình được ưu tiên. Không gọi thêm Zalo. Chỉ gửi ảnh của chat đã biết và không ẩn; người có trong danh sách bạn bè nhưng chưa có chat thì không gửi. CRM chỉ lưu đường dẫn; trình duyệt của nhân viên tải ảnh thẳng từ Zalo.
 - Chỉ nhận HTTPS từ máy chủ ảnh của Zalo (`ava-talk.zadn.vn`, `ava-grp-talk.zadn.vn`, có hoặc không có cỡ như `s120-`). Tiện ích và CRM cùng kiểm tra.
 - **Nhóm chưa đặt ảnh:** Zalo Web ghép ảnh vài thành viên. Tiện ích không lấy ảnh ghép; CRM hiện chữ cái đầu.
 - **Chat ẩn:** không lấy ảnh.
@@ -304,7 +304,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 ## Chat không thấy trong Zalo và ảnh đại diện còn thiếu (bản 1.12.1)
 
 - **Chat chỉ có mã số:** kho của Zalo Web giữ cả chat không còn trong danh sách nhân viên thấy. CRM chỉ tạo hội thoại trống cho chat đã có tên; chat chưa có tên thì chờ tới khi có tên hoặc có tin. Hội thoại trống chỉ mang mã số do bản 1.12.0 tạo bị xoá ở lần gửi danh sách kế tiếp, trừ khi đã có ghi chú, thẻ, người phụ trách, cơ hội bán hàng hoặc thao tác khác ngoài mở xem.
-- **Lấy tên và ảnh của chat 1-1:** trang chỉ đọc được các dòng đang hiện, nên cần cuộn danh sách chat trong Zalo từ trên xuống, chậm rãi, một lượt. Màn **Chat** trong bảng ghi còn bao nhiêu chat chưa có tên.
+- **Lấy tên và ảnh của chat 1-1:** tên chỉ đọc được ở các dòng đang hiện (ảnh thì từ bản 1.15.1 còn lấy được từ danh sách bạn bè), nên cần cuộn danh sách chat trong Zalo từ trên xuống, chậm rãi, một lượt. Màn **Chat** trong bảng ghi còn bao nhiêu chat chưa có tên.
 - **Máy chủ ảnh:** nhận thêm tên máy chủ có số đi sau cỡ ảnh, dạng `s160-26-ava-talk.zadn.vn`. Bản cũ bỏ các ảnh này. Cần cập nhật cả hai, CRM trước rồi mới tới tiện ích: tiện ích chỉ tự gửi lại danh sách một lần ngay sau khi cập nhật.
 
 ## Theo nhóm đang mở, khoá khi đợi Zalo, đủ chat trong CRM (bản 1.12.0)

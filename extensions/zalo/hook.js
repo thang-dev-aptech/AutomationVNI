@@ -303,11 +303,24 @@
     // ── Tên chat đọc từ danh sách đang hiện trên màn hình: không gọi Zalo, không đọc chat ẩn ──
     const sentNames = new Map()
     let namesAt = -Infinity
+    // Ảnh có sẵn trong dữ liệu trang đã nhận, cho các chat chưa hiện trên màn hình. Chỉ nằm trong trang; lúc phát mới lọc chat ẩn và chat lạ.
+    let photoBook = new Map(), photoHosts = new Set(), photoOwner = ''
+    const notePhotos = value => {
+      const owner = ownUid()
+      if (photoOwner !== owner) { photoBook = new Map(); photoHosts = new Set(); photoOwner = owner }
+      if (!owner) return
+      for (const { threadId, isGroup, url } of core.chatPhotos(value)) {
+        const key = core.chatKey({ threadId, isGroup }), photo = core.rowAvatar([url], isGroup)
+        for (const host of photo.bo) if (photoHosts.size < 8) photoHosts.add(host)
+        if (photo.url && (photoBook.has(key) || photoBook.size < core.FRIEND_MAX)) photoBook.set(key, { threadId, isGroup, url: photo.url })
+      }
+    }
     const scanNames = (all = false) => quiet(() => {
       const ownerUid = ownUid()
       if (!ownerUid || !hs.hidden || hs.hiddenOwner !== ownerUid || !knownTokens.size) return
       const now = performance.now()
-      if (all || now - namesAt >= 60000) { sentNames.clear(); namesAt = now } // gửi lại định kỳ: phần nền bỏ tên tới lúc nó chưa sẵn sàng
+      const again = all || now - namesAt >= 60000
+      if (again) { sentNames.clear(); namesAt = now } // gửi lại định kỳ: phần nền bỏ tên tới lúc nó chưa sẵn sàng
       const hidden = new Set(hs.hidden)
       const names = [], droppedHosts = new Set()
       for (const row of Array.from(document.querySelectorAll('[anim-data-id]')).slice(0, 300)) {
@@ -321,12 +334,20 @@
         const photo = core.rowAvatar(Array.from(row.querySelectorAll('img, [style*="background"]')).slice(0, 12)
           .map(el => el.tagName === 'IMG' ? el.src : /url\(["']?([^"')]+)/.exec(el.style.backgroundImage)?.[1]).filter(Boolean), isGroup)
         const sent = `${name}\n${core.avatarKey(photo.url)}`
+        if (photo.url && photoOwner === ownerUid) { photoBook.set(key, { threadId, isGroup, url: photo.url }); sentNames.set(`anh ${key}`, core.avatarKey(photo.url)) } // ảnh đang hiện là ảnh mới nhất
         if ((!name && !photo.url) || sentNames.get(key) === sent) continue
         sentNames.set(key, sent)
         for (const host of photo.bo) droppedHosts.add(host)
         names.push({ threadId, isGroup, name, ...(photo.url ? { avatar: photo.url } : {}) })
       }
-      if (names.length) emit({ kind: 'names', ownerUid, names, anhBo: [...droppedHosts].slice(0, 8) })
+      for (const [key, { threadId, isGroup, url }] of photoOwner === ownerUid ? photoBook : []) {
+        const chat = [...knownTokens.get(threadId)?.values() || []].find(row => row.isGroup === isGroup)
+        if (!chat || core.isHiddenChat(hidden, chat) || core.isHiddenChat(hidden, { threadId, isGroup }) || sentNames.get(`anh ${key}`) === core.avatarKey(url)) continue
+        sentNames.set(`anh ${key}`, core.avatarKey(url))
+        names.push({ threadId, isGroup, name: '', avatar: url })
+      }
+      if (again) for (const host of photoHosts) droppedHosts.add(host)
+      for (let at = 0; at < Math.max(names.length, droppedHosts.size ? 1 : 0); at += 300) emit({ kind: 'names', ownerUid, names: names.slice(at, at + 300), anhBo: at ? [] : [...droppedHosts].slice(0, 8) })
     })
     quiet(() => setInterval(() => scanNames(), 5000))
     const listReady = uid => { if (loginUid !== uid) return; listKnown = uid; scanNames(true); retryClick() }
@@ -465,13 +486,14 @@
       const reduced = core.reduceHidden(hs, { uid: ownUid(), hidden: found.hidden || null })
       if (hs.hidden !== reduced.state.hidden || hs.hiddenOwner !== reduced.state.hiddenOwner) hiddenGen++
       hs = reduced.state
-      if (reduced.resetGroups) { groups = []; prepared = null; recent = []; knownTokens.clear(); knownChats.clear(); listKnown = ''; waitingClick = null; sentNames.clear() }
+      if (reduced.resetGroups) { groups = []; prepared = null; recent = []; knownTokens.clear(); knownChats.clear(); listKnown = ''; waitingClick = null; sentNames.clear(); photoBook.clear() }
       const accountChanged = stringify(account()) !== before
       if (accountChanged) emitAccount()
       if (reduced.emitHidden) { emitHidden(); scanNames(true); retryClick() }
       if (selfChanged) emitProfile()
       if (found.groups?.length) { groups = [...groups, ...found.groups].slice(-1000); emit({ kind: 'groups', ownerUid: ownUid(), groups: found.groups }) }
       noteFlags(value)
+      notePhotos(value)
       return { messages: found.messages || [], uid: found.uid }
     }
 
@@ -620,6 +642,7 @@
         let decoded
         try { decoded = await core.readGroupNames(groupKey, response) } catch { return result(id, { ok: false, reason: 'loi-giai-ma' }) }
         const members = record.task === 'group-members'
+        if (decoded.payload && record.uid === ownUid()) notePhotos(decoded.payload)
         // Mã riêng của một nhóm (như lúc lấy tin cũ): chỉ nhóm này không xem được, không phải lỗi tài khoản.
         if (members && core.CLOUD_END.has(decoded.errorCode)) return result(id, { ok: true, reason: 'da-gui', count: 0, nguoiNhom: { khongCo: true }, errorCode: decoded.errorCode })
         if (decoded.errorCode) return result(id, { ok: false, reason: 'loi-zalo', errorCode: decoded.errorCode })

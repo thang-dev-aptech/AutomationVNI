@@ -1683,7 +1683,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.15.0')
+    assert.equal(report.phienBan, '1.15.1')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2622,7 +2622,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.15.0')
+    assert.equal(manifest.version, '1.15.1')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -5935,5 +5935,26 @@ test('Chromium 1.15.0: CRM từ chối thì chỉ báo ở nút, Zalo lỗi thì
     await w.pressMore()
     await w.waitFor(async () => (await w.line())?.startsWith('Tiện ích đang dừng an toàn'), async () => `đang dừng: ${await w.line()}`)
     assert.equal(zalo.cloud().length, 3)
+  } finally { await w.close() }
+})
+
+// ── 1.15.1: ảnh của chat chưa hiện trên màn hình ──
+test('Chromium 1.15.1: danh sách bạn bè có ảnh thì chat chưa cuộn tới vẫn có ảnh ở CRM; người không có chat và chat ẩn thì không', { timeout: 180000 }, async () => {
+  const photo = name => `https://s120-ava-talk.zadn.vn/0/${name}.jpg`
+  const w = await memberWorld({ 1001: memberInfo(2) }, world => {
+    world.crm.contactList = true
+    world.zalo.contacts = ['100001', '100004', '880999999']
+    world.zalo.photos = { 100001: photo('ban'), 100004: photo('ANH-CHAT-AN'), 880999999: photo('NGUOI-LA') }
+    world.zalo.hiddenIds = ['1003', '100004']
+  })
+  try {
+    const msgs = ['100001', '100002'].map(uid => ({ msgId: `rieng-${uid}`, uidFrom: uid, idTo: '0', dName: `Khách ${uid}`, ts: String(Date.now()), msgType: 'webchat', content: 'chào' }))
+    await w.run(w.zaloTab, `JSON.parse(${JSON.stringify(JSON.stringify({ data: { msgs } }))}); 1`)
+    await contactsReady(w, 2)
+    await w.waitFor(() => JSON.stringify(putBodies(w.crm).at(-1)?.body || '').includes('/ban.jpg'), 'ảnh của bạn bè chưa lên CRM', 90000)
+    assert.equal(putBodies(w.crm).at(-1).body.chats.find(chat => chat.threadId === '100001').avatarUrl, photo('ban'))
+    assert.equal(contactCalls(w).length, 1, 'không gọi Zalo thêm để lấy ảnh')
+    const kept = JSON.stringify(w.crm.log) + await w.run(w.sw, `Promise.all([chrome.storage.local.get(null), chrome.storage.session.get(null)]).then(JSON.stringify)`)
+    assert.doesNotMatch(kept, /ANH-CHAT-AN|NGUOI-LA/)
   } finally { await w.close() }
 })
