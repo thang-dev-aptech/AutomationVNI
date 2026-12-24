@@ -5904,9 +5904,27 @@ test('Chromium 1.15.0: CRM từ chối thì chỉ báo ở nút, Zalo lỗi thì
     assert.equal((await w.store('history')).status, before)
     assert.equal(await w.store('activeHalt'), null)
     crm.refuseKind = {}
-    // Phần tự động chưa chạy: bấm lấy trang đầu, sau đó phần tự động đi tiếp trang sau chứ không lấy lại.
+    // Còn phải đợi lâu hơn thời gian giữ lần bấm: báo ngay chứ không đếm ngược.
+    await w.setStore({ nextActiveAt: Date.now() + 20 * 60000 })
     await w.pressMore()
+    await w.waitFor(async () => (await w.line())?.startsWith('Tiện ích phải đợi hơn 10 phút'), async () => `đợi lâu: ${await w.line()}`)
+    await w.setStore({ nextActiveAt: 0 })
+    // Danh sách ẩn thành chưa biết trong lúc CRM đang cấp phép: không gọi Zalo, biết lại thì lần bấm tự chạy tiếp.
+    let release; crm.holdReserve = new Promise(done => { release = done })
+    const asked = () => crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST' && r.body.kind === 'group-history').length
+    const askedBefore = asked()
+    await w.pressMore()
+    await w.waitFor(() => asked() > askedBefore, 'chưa xin giấy phép', 40000)
+    const { hiddenTabs } = await w.run(w.sw, `chrome.storage.session.get('hiddenTabs')`)
+    await w.run(w.sw, `chrome.storage.session.set({ hiddenTabs: {} }).then(() => 1)`)
+    crm.holdReserve = null; release()
+    await w.waitFor(async () => !await w.store('activeRun'), 'chưa trả lượt')
+    assert.equal(zalo.cloud().length, 0, 'chưa biết nhóm nào ẩn mà vẫn gọi Zalo')
+    assert.equal((await w.store('historyMore')).status, 'waiting')
+    await w.run(w.sw, `chrome.storage.session.set(${JSON.stringify({ hiddenTabs })}).then(() => (wakeFriends(), 1))`)
+    // Phần tự động chưa chạy: lần bấm lấy trang đầu, sau đó phần tự động đi tiếp trang sau chứ không lấy lại.
     await w.waitFor(async () => (await w.line()) === 'Đã lấy thêm 50 tin cũ. Bấm lần nữa để lấy tin cũ hơn.', async () => `trang đầu: ${await w.line()}`, 40000)
+    assert.equal(await w.run(w.sw, `historyMeta(${JSON.stringify(zalo.uid)}).then(meta => meta.groups['1001001'].calls)`), 0, 'lần bấm không tiêu lượt của phần tự động')
     await w.startHistory()
     await w.waitFor(async () => (await w.store('history')).status === 'done', 'phần tự động chưa xong', 60000)
     assert.deepEqual(w.cursors(), ['0', zalo.groups['1001001'][49].msgId])

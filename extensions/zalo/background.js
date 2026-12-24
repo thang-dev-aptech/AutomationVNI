@@ -2142,6 +2142,7 @@ const openRun = async friend => {
   const gapAt = C.isFriendTask(run.task)
     ? Math.max(C.friendNextAt({ task: run.task, pace: state.friendPace, callLog: state.callLog, retryAt: state.friendRetryAt, now }), state.waitHandoff ? state.nextActiveAt || 0 : 0)
     : C.groupNextAt({ pace: state.friendPace, callLog: state.callLog, nextActiveAt: state.nextActiveAt, now, live: scaledPace() })
+  if (more && run.moreId && gapAt > more.at + C.MORE_WAIT_MS) { await save({ historyMore: { ...more, status: 'error', reason: 'cho-lau', at: now } }); return { at: now + 1000 } } // chắc chắn không kịp thì báo ngay
   if (gapAt > now) return { at: gapAt }
   liveRunId = run.runId
   await save({ activeRun: run })
@@ -2155,6 +2156,7 @@ const MORE_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', '
 const moreWait = (state, run, reason, ms) => MORE_RETRY.has(reason) ? softDelay(state, Math.max(5000, ms || 0)) : { ...softDelay(state, ms || 0), ...morePart(state, run, { status: 'error', reason }) }
 /** Chat nhóm đúng mã này mà CRM đã nhận và không ẩn; hai chat trùng mã thì không biết gửi vào đâu nên không lấy. */
 const moreChat = (state, hidden, groupId) => {
+  if (!hidden) return null // chưa biết nhóm nào đang ẩn
   const found = C.isHiddenGroup(hidden, groupId) ? [] : sendableGroupChats(state).filter(chat => C.canonicalGroupId(String(chat.threadId)) === groupId)
   return found.length === 1 ? found[0] : null
 }
@@ -2244,7 +2246,8 @@ const driveRun = async (run, peerUid = null, memberIds = []) => {
     }
     // Đạt: ghi calls, nhật ký, nextActiveAt trước khi gửi (C3.4).
     const at = Date.now()
-    if (run.task === 'group-history') await incrementCalls(run.uid, run.groupId, run.cursor, run.isOld)
+    // `calls` là số lượt của phần tự động: lượt nhân viên bấm không được tiêu mất.
+    if (run.task === 'group-history' && !run.moreId) await incrementCalls(run.uid, run.groupId, run.cursor, run.isOld)
     const log = C.recordCall(state.callLog, at)
     before = state.friendPace?.[C.paceKey(run.task)] || 0
     const patch = { callLog: log, nextActiveAt: C.nextCallAt(log, at, Math.random(), scaledPace()), friendPace: { ...state.friendPace, [C.paceKey(run.task)]: at }, activeRun: { ...state.activeRun, phase: 'sending', ttlMs: decision.ttlMs }, waitHandoff: false }
