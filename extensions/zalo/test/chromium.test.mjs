@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.12.0')
+    assert.equal(report.phienBan, '1.12.1')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,7 +2618,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.12.0')
+    assert.equal(manifest.version, '1.12.1')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -3799,6 +3799,12 @@ test('Chromium 1.8.0: màn Chat cập nhật số chờ khi nhận state-changed
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('· 7 chờ'), 'màn Chat chưa cập nhật số chờ')
     assert.ok((await w.run(page, `document.querySelector('button.head')?.textContent`)) === 'Chat')
     assert.equal(await w.run(page, 'document.activeElement?.textContent'), 'Chat', 'vẽ lại màn phải giữ nút đang được chọn')
+    // Chat chỉ có mã số: đếm và nói rõ, không liệt kê mã số.
+    const chats = [{ threadId: '7000001', isGroup: false, name: '7000001' }, { threadId: '7000002', isGroup: true, name: 'Nhóm chưa rõ tên 7000002' }, { threadId: '7000003', isGroup: false, name: 'Chị Lan' }]
+    await w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, chats: ${JSON.stringify(chats)} } }).catch(() => {})).then(() => 1)`)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('2 chat chưa có tên'), 'màn Chat chưa ghi số chat chưa có tên')
+    const shown = await w.run(page, 'document.body.textContent')
+    assert.ok(shown.includes('Chị Lan') && !/700000/.test(shown), shown)
   } finally { await w.close() }
 })
 

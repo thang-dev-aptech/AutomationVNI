@@ -161,12 +161,18 @@
     if (['customer','tags','notes','history'].includes(id)) panel.renderCustomerScreen(body, id, lastView)
     else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else panel.renderRepliesScreen(body, lastView) }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
-    else if (id === 'chat') { node('p', `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, body); screenBar(body, 'chat'); for (const chat of state.chats || []) node('p', chat.name || '', body) }
+    else if (id === 'chat') { node('p', `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, body); screenBar(body, 'chat'); chatNames(body, state.chats || []) }
     else if (id === 'old') { node('p', `${oldSub()} nhóm đã lấy tin cũ · ${state.history?.messages || 0} tin`, body); screenBar(body, 'old'); if (state.history?.status === 'paused' && state.history.reason) node('p', core.stopText(state.history.reason), body, 'warnbox'); button(body, 'Tạm dừng', () => send({ type: 'history-pause' })); button(body, 'Tiếp tục', () => send({ type: 'history-resume' })) }
     else if (id === 'names') { const missing = state.setup?.steps?.names?.missing || 0; node('p', namesAsked() ? (missing ? `Đã hỏi hết. Zalo chưa trả tên cho ${missing} nhóm` : 'Đã có tên mọi nhóm') : `Nhóm chưa có tên: ${namesSub()}`, body); screenBar(body, 'names'); button(body, 'Thử lấy tên nhóm', () => send({ type: 'group-names-retry' })) }
   }
   // Nền chặn mở khi seq cũ; bảng làm mới như các thao tác trong panel.js.
   async function crm(page) { if (!lastView || lastView.show === 'blocked') return; const r = await send({ type: 'panel-open-crm', tabId, seq: lastView.seq, ...(page ? { page } : {}) }); if (r?.error === 'stale' || r?.error === 'not-found' || r?.show === 'reload') refresh() }
+  // Kho của Zalo Web có cả chat không còn trong danh sách nhân viên thấy; chat đó không có tên, và CRM chưa hiện khi chưa có tin.
+  const chatNames = (body, chats) => {
+    const named = chats.filter(chat => chat.name && chat.name !== chat.threadId && !chat.name.startsWith('Nhóm chưa rõ tên'))
+    if (named.length < chats.length) node('p', `${chats.length - named.length} chat chưa có tên nên CRM chưa hiện khi chưa có tin. Cuộn chậm danh sách chat trong Zalo từ trên xuống để lấy tên và ảnh. Chat Zalo Web còn lưu mà bạn không thấy trong danh sách thì vẫn không có tên.`, body, 'muted')
+    for (const chat of named) node('p', chat.name, body)
+  }
   const oldSub = () => `${state.history?.groupsDone || 0}/${state.history?.groupsTotal || 0}`
   // Đã hỏi hết chưa chắc đã đủ tên: Zalo có thể không trả tên cho vài nhóm.
   const namesAsked = () => { const n = state.setup?.steps?.names; return n ? n.state === 'done' : state.groupNames?.status === 'done' }

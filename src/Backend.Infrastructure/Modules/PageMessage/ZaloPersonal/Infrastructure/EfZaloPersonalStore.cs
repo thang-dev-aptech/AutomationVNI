@@ -282,33 +282,40 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
     }
 
     /// <summary>
-    /// Mỗi chat trong danh sách có một hội thoại, kể cả khi chưa có tin nào, để hộp thư CRM đủ số chat như Zalo. Hội thoại mới chưa có
-    /// người phụ trách và không tạo khách: hai việc đó chờ tin đầu tiên của khách. Chat rời danh sách (bỏ chọn, vừa ẩn) thì xoá hẳn
-    /// hội thoại của nó nếu chưa có gì bên trong, để CRM không giữ lại tên chat; đã có tin hoặc có người dùng tới thì giữ nguyên. Người gọi đã giữ khoá hàng kênh.
+    /// Mỗi chat đã có tên trong danh sách có một hội thoại, kể cả khi chưa có tin nào, để hộp thư CRM đủ số chat như Zalo. Chat chưa có tên
+    /// thì chưa tạo: kho của Zalo Web giữ cả chat không còn trong danh sách người dùng thấy, và chat đó chỉ có mã số. Tên tới sau, hoặc có
+    /// tin, thì hội thoại mới được tạo. Hội thoại mới chưa có người phụ trách và không tạo khách: hai việc đó chờ tin đầu tiên của khách.
+    /// Hội thoại chưa có gì bên trong bị xoá hẳn khi chat rời danh sách (bỏ chọn, vừa ẩn) hoặc khi nó vẫn chỉ mang mã số; đã có tin hoặc
+    /// có người thao tác thì giữ nguyên. Mở ra xem (đánh dấu đã đọc) không tính là thao tác. Người gọi đã giữ khoá hàng kênh.
     /// </summary>
     private async Task SyncEmptyConversationsAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, DateTime now, CancellationToken ct)
     {
-        var rows = chats.Select(x => (x.ThreadId, x.IsGroup)).Distinct().ToList();
-        var keys = rows.Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToArray();
+        static string Key(string threadId, bool isGroup) => (isGroup ? "zalo-group:" : "zalo-direct:") + threadId;
+        var rows = chats.Where(HasRealName).Select(x => (x.ThreadId, x.IsGroup)).Distinct().ToList();
+        var keys = rows.Select(x => Key(x.ThreadId, x.IsGroup)).ToArray();
+        var listed = chats.Select(x => Key(x.ThreadId, x.IsGroup)).Distinct().ToArray();
+        const int group = (int)ZaloConversationKind.GmfGroup;
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             WITH gone AS (
                 SELECT c."Id" FROM "PageConversations" AS c
                 WHERE c."SocialChannelId" = {channelId} AND NOT c."IsDeleted"
                   AND c."ExternalConversationId" LIKE 'zalo-%' AND NOT (c."ExternalConversationId" = ANY({keys}))
+                  AND (NOT (c."ExternalConversationId" = ANY({listed}))
+                       OR COALESCE(btrim(CASE WHEN c."ConversationKind" = {group} THEN c."GroupName" ELSE c."ParticipantName" END), '') IN ('', c."ParticipantExternalId"))
                   AND c."LastMessageAt" IS NULL AND c."MessageCount" = 0 AND c."AssignedUserId" IS NULL
                   AND COALESCE(btrim(c."InternalNote"), '') = '' AND c."InboxStatus" = {(int)MessageInboxStatus.New}
                   AND NOT EXISTS (SELECT 1 FROM "PageMessages" AS m WHERE m."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "CrmTagLinks" AS t WHERE t."TargetId" = c."Id" AND t."TargetType" = {(int)CrmTagTargetType.PageConversation})
                   AND NOT EXISTS (SELECT 1 FROM "CrmOpportunities" AS o WHERE o."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "CrmScheduledMessages" AS s WHERE s."PageConversationId" = c."Id")
-                  AND NOT EXISTS (SELECT 1 FROM "MessageActionLogs" AS l WHERE l."PageConversationId" = c."Id")
-                ORDER BY c."Id" FOR UPDATE OF c)
+                  AND NOT EXISTS (SELECT 1 FROM "MessageActionLogs" AS l WHERE l."PageConversationId" = c."Id" AND l."ActionType" <> {(int)MessageActionType.MarkRead})
+                ORDER BY c."Id" FOR UPDATE OF c),
+            reads AS (DELETE FROM "MessageActionLogs" AS l USING gone WHERE l."PageConversationId" = gone."Id")
             DELETE FROM "PageConversations" AS c USING gone WHERE c."Id" = gone."Id"
             """, ct);
         if (rows.Count == 0) return;
         var ids = rows.Select(x => x.ThreadId).ToArray();
         var kinds = rows.Select(x => (int)(x.IsGroup ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct)).ToArray();
-        const int group = (int)ZaloConversationKind.GmfGroup;
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "PageConversations" ("Id", "SocialChannelId", "ConversationKind", "ExternalConversationId", "ParticipantExternalId", "ParticipantName", "GroupName", "UnreadCount", "MessageCount", "InboxStatus", "CreatedAt", "IsDeleted")
             SELECT gen_random_uuid(), {channelId}, n.kind, n.key, n.id, CASE WHEN n.kind = {group} THEN NULL ELSE n.id END,
@@ -318,6 +325,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             """, ct);
     }
 
+    private static bool HasRealName(ZaloPersonalChat chat) => !string.IsNullOrWhiteSpace(chat.Name) && chat.Name.Trim() != chat.ThreadId;
+
     /// <summary>
     /// Tên thật thường tới sau tin đầu tiên, nên hội thoại đã tạo còn mang mã chat làm tên. Điền tên cho hội thoại, định danh và khách
     /// đang chưa có tên (trống hoặc trùng mã); tên đã có thì giữ nguyên. Người gọi đã giữ khoá hàng kênh.
@@ -325,7 +334,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
     /// </summary>
     private async Task FillMissingNamesAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct)
     {
-        var named = chats.Where(x => !string.IsNullOrWhiteSpace(x.Name) && x.Name.Trim() != x.ThreadId).ToList();
+        var named = chats.Where(HasRealName).ToList();
         if (named.Count == 0) return;
         var keys = named.Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToArray();
         var ids = named.Select(x => x.ThreadId).ToArray();

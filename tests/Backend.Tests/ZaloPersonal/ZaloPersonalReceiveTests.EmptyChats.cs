@@ -29,7 +29,7 @@ public sealed partial class ZaloPersonalReceiveTests
     public async Task EveryListedChatIsInTheInboxBelowChatsWithMessages()
     {
         var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"), new ZaloPersonalChat("nhom", true, "Lớp A"),
-            new ZaloPersonalChat("ha", false, "ha"));
+            new ZaloPersonalChat("ha", false, "Hà"));
         Assert.Equal(["accepted"], await SendAsync(device, Msg("m1", "lan", "lan", "Chị Lan", "Chào", TimeSpan.FromMinutes(-3))));
         // Mở xem một chat trống chỉ đánh dấu đã đọc, không được đẩy nó lên trên chat có tin.
         var group = (await LiveConversationsAsync(device.ChannelId)).Single(x => x.ConversationKind == ZaloConversationKind.GmfGroup);
@@ -40,7 +40,7 @@ public sealed partial class ZaloPersonalReceiveTests
 
         Assert.Equal(3, total);
         Assert.Equal("Chị Lan", items[0].DisplayName);
-        Assert.Equal(["Lớp A", "ha"], items.Skip(1).Select(x => x.DisplayName!).Order(StringComparer.Ordinal));
+        Assert.Equal(["Hà", "Lớp A"], items.Skip(1).Select(x => x.DisplayName!).Order(StringComparer.Ordinal));
         Assert.All(items.Skip(1), x => { Assert.Null(x.LastCustomerActivityAt); Assert.Equal(0, x.UnreadCount); });
         // Lọc theo ngày chỉ lấy hội thoại thật sự có tin trong khoảng đó.
         Assert.Equal(1, (await InboxAsync(new() { Index = 1, Size = 20, From = DateTime.UtcNow.AddDays(-1) })).Total);
@@ -50,7 +50,7 @@ public sealed partial class ZaloPersonalReceiveTests
     [Fact]
     public async Task SavingTheSameListAgainAddsNothingAndKeepsRealConversations()
     {
-        ZaloPersonalChat lan = new("lan", false, "Chị Lan"), group = new("nhom", true, "nhom");
+        ZaloPersonalChat lan = new("lan", false, "Chị Lan"), group = new("nhom", true, "Lớp");
         var device = await PairAsync("me", lan, group);
         var other = await PairAsync("khac", lan);
         await SendAsync(device, Msg("m1", "lan", "lan", "Chị Lan", "Chào"));
@@ -60,7 +60,7 @@ public sealed partial class ZaloPersonalReceiveTests
 
         var after = await LiveConversationsAsync(device.ChannelId);
         Assert.Equal(before.Select(x => x.Id), after.Select(x => x.Id));
-        Assert.Equal((null, "Lớp A"), (after[1].ParticipantName, after[1].GroupName));
+        Assert.Equal((null, "Lớp"), (after[1].ParticipantName, after[1].GroupName));
         Assert.Equal(("Chị Lan", 1), (after[0].ParticipantName, after[0].MessageCount));
         Assert.Single(await LiveConversationsAsync(other.ChannelId));
     }
@@ -95,6 +95,56 @@ public sealed partial class ZaloPersonalReceiveTests
         Assert.Equal(["cohoi", "lan", "noted"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
         await SaveChatsAsync(device, all);
         Assert.Equal(5, (await LiveConversationsAsync(device.ChannelId)).Count);
+    }
+
+    [Fact]
+    public async Task ListedChatWithoutANameWaitsForItsNameOrItsFirstMessage()
+    {
+        ZaloPersonalChat person = new("7001", false, "7001"), group = new("7002", true, " "), talks = new("7003", false, "7003");
+        var device = await PairAsync("me", person, group, talks, new("lan", false, "Chị Lan"));
+        Assert.Equal(["lan"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
+
+        // Có tin thì có hội thoại, dù chat vẫn chưa có tên; lần lưu danh sách sau không xoá nó.
+        Assert.Equal(["accepted"], await SendAsync(device, Msg("m1", "7003", "7003", null, "Chào")));
+        await SaveChatsAsync(device, person with { Name = "Bình" }, group with { Name = "Lớp B" }, talks, new("lan", false, "lan"));
+
+        var rows = await LiveConversationsAsync(device.ChannelId);
+        Assert.Equal(["7001", "7003", "lan", "7002"], rows.Select(x => x.ParticipantExternalId));
+        Assert.Equal(("Bình", 1, "Chị Lan", "Lớp B"), (rows[0].ParticipantName, rows[1].MessageCount, rows[2].ParticipantName, rows[3].GroupName));
+    }
+
+    [Fact]
+    public async Task EmptyConversationsNamedOnlyByTheirIdAreRemovedUnlessSomeoneWorkedOnThem()
+    {
+        // Bản 1.12.0 đã tạo hội thoại cho cả chat chưa có tên; dựng lại dữ liệu đó.
+        ZaloPersonalChat[] all = [new("8001", false, "A"), new("8002", false, "B"), new("8003", false, "C"), new("8004", true, "D"), new("8005", false, "E")];
+        var device = await PairAsync("me", all);
+        var other = await PairAsync("khac", all);
+        await using (var db = new Backend.Data.AppDbContext(_database.Options))
+        {
+            await db.PageConversations.Where(x => x.ExternalConversationId.StartsWith("zalo-direct:"))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ParticipantName, x => x.ParticipantExternalId));
+            await db.PageConversations.Where(x => x.ExternalConversationId.StartsWith("zalo-group:"))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.GroupName, x => x.ParticipantExternalId));
+        }
+        var ids = (await LiveConversationsAsync(device.ChannelId)).ToDictionary(x => x.ParticipantExternalId, x => x.Id);
+        await using (var scope = _sp.CreateAsyncScope())
+            foreach (var id in new[] { "8002", "8003" })
+                await scope.ServiceProvider.GetRequiredService<ICrmInboxQueries>().MarkReadAsync(CrmInboxItemKind.Message, ids[id], default);
+        await using (var db = new Backend.Data.AppDbContext(_database.Options))
+        {
+            db.MessageActionLogs.Add(new() { PageConversationId = ids["8003"], ActionType = MessageActionType.SetStatus, Success = true, CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        await SaveChatsAsync(device, [.. all.Take(4).Select(x => x with { Name = x.ThreadId }), all[4]]);
+
+        // Chỉ mở xem thì vẫn xoá, cùng dấu đã đọc; đã đổi trạng thái thì giữ; vừa có tên thì giữ và mang tên; kênh khác không đổi.
+        var left = await LiveConversationsAsync(device.ChannelId);
+        Assert.Equal([ids["8003"], ids["8005"]], left.Select(x => x.Id));
+        Assert.Equal("E", left[1].ParticipantName);
+        Assert.Equal([ids["8003"]], await ReadAsync(db => db.MessageActionLogs.Select(x => x.PageConversationId).Distinct().ToListAsync()));
+        Assert.Equal(5, (await LiveConversationsAsync(other.ChannelId)).Count);
     }
 
     [Fact]

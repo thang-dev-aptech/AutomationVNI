@@ -111,10 +111,10 @@
   const eventsFromSocket = (cmd, payload, ownUid = '') => SOCKET_COMMANDS.has(Number(cmd)) ? eventsFromPayload(payload?.data, ownUid) : []
   // ── Hồ sơ chính chủ (kế hoạch 16/12): ảnh đại diện và trạng thái số, KHÔNG chép chữ số ──
   /**
-   * Miền ảnh đại diện được nhận, so đúng cả tên miền. Lấy từ ví dụ công khai của zca-js, CHƯA đối chiếu trên Zalo Web thật.
+   * Miền ảnh đại diện được nhận, so đúng cả tên miền: cỡ ảnh, rồi có thể thêm số máy chủ (Zalo Web thật dùng cả s120- lẫn s160-26-).
    * Giữ trùng với ZaloPersonalProfileRules.AvatarHostRegex ở backend: ảnh từ miền khác bị bỏ, CRM hiện chữ cái đầu.
    */
-  const AVATAR_HOST = /^(?:s\d{1,3}-)?ava(-grp)?-talk\.zadn\.vn$/
+  const AVATAR_HOST = /^(?:s\d{1,3}-(?:\d{1,3}-)?)?ava(-grp)?-talk\.zadn\.vn$/
   const PHONE_STATUSES = new Set(['full', 'hidden', 'missing', 'unverified'])
   /** Ảnh hợp lệ: HTTPS, đúng miền trong AVATAR_HOST, cổng mặc định, không thông tin đăng nhập, không tham số, không phần sau #. */
   const validAvatarUrl = value => {
@@ -130,8 +130,8 @@
    * ghép từ ảnh của vài thành viên, không được lấy một trong số đó làm ảnh nhóm. Trùng ZaloPersonalProfileRules.ChatAvatar ở backend.
    */
   const chatAvatar = (value, isGroup) => validAvatarUrl(value) && !!AVATAR_HOST.exec(new URL(value).hostname)[1] === !!isGroup ? value : null
-  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120-, hoặc mục số ngay trước tên tệp như /120/) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
-  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
+  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120- hay s160-26-, hoặc mục số ngay trước tên tệp như /120/) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
+  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-(?:\d{1,3}-)?/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
   /** Ảnh trong một dòng của danh sách chat: chỉ nhận khi có đúng một ảnh hợp lệ. `bo` cho báo cáo biết vì sao ảnh bị bỏ:
    * tên máy chủ lạ, hoặc `nhom-ghep` (ảnh thành viên trong dòng nhóm), `nhieu-anh`, `sai-dang` (máy chủ đúng, địa chỉ sai dạng). Không có đường dẫn. */
   const rowAvatar = (urls, isGroup) => {

@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.12.0')
+  assert.equal(manifest.version, '1.12.1')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1459,6 +1459,12 @@ test('1.11.0: ảnh chat chỉ từ máy chủ ảnh của Zalo, đúng loại n
   const sized = n => `https://s${n}-ava-talk.zadn.vn/0/a/7/4/${n}/abc.jpg`
   assert.deepEqual(core.rowAvatar([sized(120), sized(240)], false), { url: sized(120), bo: [] }, 'cỡ ảnh nằm cả trong đường dẫn')
   assert.notEqual(core.avatarKey(sized(120)), core.avatarKey(sized(120).replace('abc', 'abd')))
+  // Zalo Web thật có cả máy chủ mang số sau cỡ ảnh: vẫn là ảnh đại diện, và cùng ảnh đó với dạng ngắn.
+  const numbered = person.replace('s120-', 's160-26-')
+  assert.deepEqual(core.rowAvatar([numbered, person], false), { url: numbered, bo: [] })
+  assert.equal(core.chatAvatar(numbered, true), null, 'ảnh người không thành ảnh nhóm')
+  assert.ok(core.chatAvatar(group.replace(/\/\/(?:s\d+-)?/, '//s160-26-'), true))
+  for (const host of ['s160-26-7-ava-talk', '26-ava-talk', 's160--ava-talk', 's160-2600-ava-talk']) assert.equal(core.validAvatarUrl(`https://${host}.zadn.vn/a.jpg`), false, host)
   assert.deepEqual(core.rowAvatar(['https://la.example.com/x.jpg?khoa=1', 'data:,x'], false), { url: null, bo: ['la.example.com'] })
 })
 
