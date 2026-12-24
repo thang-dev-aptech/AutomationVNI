@@ -211,7 +211,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 
 - **Theo nhóm đang mở:** ở màn Thành viên nhóm, bấm mở một nhóm trong Zalo thì bảng tự hiện thành viên của nhóm đó. Bảng không tự đổi khi đã tick người, đang gửi, đang gõ ô tìm hoặc đang khoá; lúc đó chỉ hiện nút để tự bấm đổi. Chat ẩn, chat 1-1 và chat chưa chắc là chat nào thì không theo.
 - **Khoá khi đợi Zalo:** trong lúc tải thành viên, một hộp che cả bảng, ghi tiến độ và số giây còn lại. Có hai nút: **Dùng luôn phần đã có** (vẫn tải tiếp) và **Dừng**. Lấy tin cũ, lấy tên nhóm và lượt gửi lời mời chạy nền, không khoá bảng; chuyển sang màn khác không làm chúng dừng.
-- **Đủ chat trong CRM:** mỗi chat trong danh sách đã gửi có một hội thoại trong hộp thư, kể cả khi chưa có tin. Hội thoại chưa có tin luôn nằm cuối, không tính là việc mới, không có người phụ trách và không tạo khách cho tới tin đầu tiên của khách. Chat rời danh sách thì hội thoại trống của nó được cất; hội thoại đã có tin, ghi chú, thẻ hoặc người phụ trách thì giữ. Cài bản mới xong, tiện ích tự gửi lại danh sách một lần.
+- **Đủ chat trong CRM:** mỗi chat trong danh sách đã gửi có một hội thoại trong hộp thư, kể cả khi chưa có tin. Hội thoại chưa có tin luôn nằm cuối, không tính là việc mới, không có người phụ trách và không tạo khách cho tới tin đầu tiên của khách. Chat rời danh sách thì hội thoại trống của nó bị xoá hẳn; hội thoại đã có tin, ghi chú, thẻ, người phụ trách, cơ hội bán hàng hoặc đã có người thao tác thì giữ. Cài bản mới xong, tiện ích tự gửi lại danh sách một lần.
 - **Ảnh trong chat:** CRM hiện ảnh ngay trong khung hội thoại, bấm để mở ảnh gốc. Ảnh nằm ở máy chủ của Zalo; không tải được thì hiện liên kết thay cho ảnh.
 - **Không thêm lời gọi Zalo:** các phần trên chỉ dùng những lời gọi đã có.
 

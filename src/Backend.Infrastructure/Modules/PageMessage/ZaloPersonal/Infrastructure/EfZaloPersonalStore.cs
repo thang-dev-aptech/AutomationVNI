@@ -283,8 +283,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
 
     /// <summary>
     /// Mỗi chat trong danh sách có một hội thoại, kể cả khi chưa có tin nào, để hộp thư CRM đủ số chat như Zalo. Hội thoại mới chưa có
-    /// người phụ trách và không tạo khách: hai việc đó chờ tin đầu tiên của khách. Chat rời danh sách (bỏ chọn, vừa ẩn) thì cất hội thoại
-    /// của nó nếu chưa có gì bên trong; đã có tin hoặc có người dùng tới thì giữ nguyên. Người gọi đã giữ khoá hàng kênh.
+    /// người phụ trách và không tạo khách: hai việc đó chờ tin đầu tiên của khách. Chat rời danh sách (bỏ chọn, vừa ẩn) thì xoá hẳn
+    /// hội thoại của nó nếu chưa có gì bên trong, để CRM không giữ lại tên chat; đã có tin hoặc có người dùng tới thì giữ nguyên. Người gọi đã giữ khoá hàng kênh.
     /// </summary>
     private async Task SyncEmptyConversationsAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, DateTime now, CancellationToken ct)
     {
@@ -298,10 +298,12 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
                   AND c."LastMessageAt" IS NULL AND c."MessageCount" = 0 AND c."AssignedUserId" IS NULL
                   AND COALESCE(btrim(c."InternalNote"), '') = '' AND c."InboxStatus" = {(int)MessageInboxStatus.New}
                   AND NOT EXISTS (SELECT 1 FROM "PageMessages" AS m WHERE m."PageConversationId" = c."Id")
-                  AND NOT EXISTS (SELECT 1 FROM "CrmTagLinks" AS t WHERE t."TargetId" = c."Id" AND NOT t."IsDeleted"
-                    AND t."TargetType" = {(int)CrmTagTargetType.PageConversation})
+                  AND NOT EXISTS (SELECT 1 FROM "CrmTagLinks" AS t WHERE t."TargetId" = c."Id" AND t."TargetType" = {(int)CrmTagTargetType.PageConversation})
+                  AND NOT EXISTS (SELECT 1 FROM "CrmOpportunities" AS o WHERE o."PageConversationId" = c."Id")
+                  AND NOT EXISTS (SELECT 1 FROM "CrmScheduledMessages" AS s WHERE s."PageConversationId" = c."Id")
+                  AND NOT EXISTS (SELECT 1 FROM "MessageActionLogs" AS l WHERE l."PageConversationId" = c."Id")
                 ORDER BY c."Id" FOR UPDATE OF c)
-            UPDATE "PageConversations" AS c SET "IsDeleted" = true, "UpdatedAt" = {now} FROM gone WHERE c."Id" = gone."Id"
+            DELETE FROM "PageConversations" AS c USING gone WHERE c."Id" = gone."Id"
             """, ct);
         if (rows.Count == 0) return;
         var ids = rows.Select(x => x.ThreadId).ToArray();

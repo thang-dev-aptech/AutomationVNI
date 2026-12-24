@@ -1,5 +1,7 @@
+using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Inbox.Application;
+using Backend.Modules.Crm.Opportunities;
 using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
@@ -66,23 +68,33 @@ public sealed partial class ZaloPersonalReceiveTests
     [Fact]
     public async Task ChatLeavingTheListTakesOnlyItsEmptyConversationAway()
     {
-        ZaloPersonalChat[] all = [new("lan", false, "Chị Lan"), new("ha", false, "Hà"), new("noted", false, "Có ghi chú"), new("nhom", true, "Lớp A")];
+        ZaloPersonalChat[] all = [new("lan", false, "Chị Lan"), new("ha", false, "Hà"), new("noted", false, "Có ghi chú"), new("cohoi", false, "Có cơ hội"), new("nhom", true, "Lớp A")];
         var device = await PairAsync("me", all);
         var other = await PairAsync("khac", all);
         await SendAsync(device, Msg("m1", "lan", "lan", "Chị Lan", "Chào"));
         await using (var db = new Backend.Data.AppDbContext(_database.Options))
             await db.PageConversations.Where(x => x.SocialChannelId == device.ChannelId && x.ParticipantExternalId == "noted")
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.InternalNote, "gọi lại"));
+        var opened = (await LiveConversationsAsync(device.ChannelId)).Single(x => x.ParticipantExternalId == "cohoi").Id;
+        await using (var db = new Backend.Data.AppDbContext(_database.Options))
+        {
+            var customer = new CrmCustomerModel { DisplayName = "Có cơ hội" };
+            var stage = await db.CrmOpportunityStages.FirstOrDefaultAsync() ?? db.CrmOpportunityStages.Add(new() { Name = "Mới" }).Entity;
+            db.AddRange(customer, new CrmOpportunityModel { CrmCustomerId = customer.Id, StageId = stage.Id, Title = "Tư vấn", PageConversationId = opened });
+            await db.SaveChangesAsync();
+        }
 
-        await SaveChatsAsync(device, all[3]);
+        await SaveChatsAsync(device, all[4]);
 
-        Assert.Equal(["lan", "noted", "nhom"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
-        Assert.Equal(4, (await LiveConversationsAsync(other.ChannelId)).Count);
+        Assert.Equal(["cohoi", "lan", "noted", "nhom"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
+        // Xoá hẳn, không để lại tên của chat đã rời danh sách.
+        Assert.False(await ReadAsync(db => db.PageConversations.IgnoreQueryFilters().AnyAsync(x => x.SocialChannelId == device.ChannelId && x.ParticipantExternalId == "ha")));
+        Assert.Equal(5, (await LiveConversationsAsync(other.ChannelId)).Count);
 
         await SaveChatsAsync(device);
-        Assert.Equal(["lan", "noted"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
+        Assert.Equal(["cohoi", "lan", "noted"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
         await SaveChatsAsync(device, all);
-        Assert.Equal(4, (await LiveConversationsAsync(device.ChannelId)).Count);
+        Assert.Equal(5, (await LiveConversationsAsync(device.ChannelId)).Count);
     }
 
     [Fact]
@@ -97,7 +109,9 @@ public sealed partial class ZaloPersonalReceiveTests
         Assert.Equal(["Chị Lan"], await ReadAsync(db => db.CrmCustomers.Where(x => !x.IsDeleted).Select(x => x.DisplayName).ToListAsync()));
         await using (var scope = _sp.CreateAsyncScope())
         {
-            var summary = await scope.ServiceProvider.GetRequiredService<IPageConversationReadStore>().SummaryAsync(default);
+            var reads = scope.ServiceProvider.GetRequiredService<IPageConversationReadStore>();
+            Assert.Equal(["lan", "ha"], (await reads.FilterAsync(new() { Index = 1, Size = 10 }, default)).Items.Select(x => x.ParticipantExternalId));
+            var summary = await reads.SummaryAsync(default);
             Assert.Equal((2, 1), (summary.Total, summary.NewCount));
         }
     }

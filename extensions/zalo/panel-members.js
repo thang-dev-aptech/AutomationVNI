@@ -70,12 +70,13 @@
   const setBar = (bar, view, total) => { if (total) { bar.max = total; bar.value = total - view.left } else bar.removeAttribute('value') }
 
   // ── Đi theo nhóm đang mở trong Zalo ───────────────────────────────────────────────
-  /** Màn chính gọi khi vào màn và mỗi khi chat đang mở trong Zalo đổi. Đang tải, đã tick người hay đang gửi thì không tự đổi nhóm: chỉ hiện nút. */
+  /** Màn chính gọi khi vào màn và mỗi khi chat đang mở trong Zalo đổi. Đang tải, đã tick người, đang gửi hay đang gõ ô tìm thì không tự đổi nhóm: chỉ hiện nút. */
   function follow(group) {
     const changed = group && group.id !== zaloOpen?.id
     zaloOpen = group
     if (!ui) return
-    if (changed && group.id !== s.group?.id && !s.search.trim() && !s.selected.size && !s.sending && !ui.locked) return openGroup(group)
+    const busy = s.group ? s.filter.trim() || s.selected.size || s.sending || ui.locked : s.search.trim() // chữ ở ô tìm nhóm còn lại từ màn trước thì không tính
+    if (changed && group.id !== s.group?.id && !busy) return openGroup(group)
     drawOffer()
   }
   function drawOffer() {

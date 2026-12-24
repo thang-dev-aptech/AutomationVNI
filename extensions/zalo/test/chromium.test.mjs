@@ -5608,6 +5608,16 @@ test('Chromium 1.12.0: màn thành viên mở đúng nhóm đang mở trong Zalo
     assert.equal(await locked(), false)
     await w.waitFor(async () => (await memberText(w, page)).includes('60 thành viên, không tính bạn'), 'mở khoá rồi thì ngừng tải', 60000)
     assert.equal(await locked(), false)
+    // Đang gõ tìm thành viên: không đổi nhóm, không mất chữ. Xoá chữ rồi thì lần bấm sau lại đổi theo.
+    const type = (label, text) => w.run(page, `(() => { const i = [...document.querySelectorAll('input[type="search"]')].find(x => x.closest('label').textContent.includes(${JSON.stringify(label)})); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()`)
+    await type('Tìm trong nhóm', 'Người 88')
+    await clickRow(w, w.zaloTab, 'g1001004'); await zaloShows('1001004')
+    await w.waitFor(async () => (await offered()).endsWith('Lớp 1001004'), 'đang gõ tìm mà chưa mời chuyển nhóm', 10000)
+    assert.equal(await title(), 'Lớp 1001001')
+    assert.equal(await w.run(page, `document.querySelector('input[type="search"]').value`), 'Người 88')
+    await type('Tìm trong nhóm', '')
+    await clickRow(w, w.zaloTab, 'g1001002'); await zaloShows('1001002')
+    await w.waitFor(async () => await title() === 'Lớp 1001002' && !await locked() && (await memberBoxes(w, page)).length === 2, 'xoá chữ rồi mà không đổi theo', 60000)
 
     // Chưa tick ai: bấm nhóm khác trong Zalo là màn đổi theo. Xong việc thì tự mở khoá.
     await clickRow(w, w.zaloTab, 'g1001004'); await zaloShows('1001004')
@@ -5630,5 +5640,11 @@ test('Chromium 1.12.0: màn thành viên mở đúng nhóm đang mở trong Zalo
     await w.run(w.zaloTab, `window.pushHidden(['g1001002', '1001002']); 1`)
     await w.waitFor(async () => (await w.run(w.sw, `panelOpenGroup(${id})`)).group === null, 'nhóm ẩn vẫn được báo')
     await w.waitFor(async () => (await offered()) === '', 'nhóm ẩn vẫn còn trên màn', 10000)
+    // Tìm rồi chọn một nhóm: chữ ở ô tìm nhóm không chặn việc đi theo Zalo sau đó.
+    await type('chọn nhóm', '1001004')
+    await w.run(page, `document.querySelector('[data-part="groups"] [data-id="1001004"]').click(); 1`)
+    await w.waitFor(async () => await title() === 'Lớp 1001004' && !await locked() && (await memberBoxes(w, page)).length === 2, 'chưa mở được nhóm vừa tìm', 60000)
+    await clickRow(w, w.zaloTab, 'g1001001'); await zaloShows('1001001')
+    await w.waitFor(async () => await title() === 'Lớp 1001001', 'tìm nhóm xong thì không đi theo Zalo nữa', 10000)
   } finally { await w.close() }
 })
