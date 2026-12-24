@@ -116,6 +116,10 @@ test('bấm Kết nối: tự tải lại tab Zalo rồi tab CRM, mỗi tab đú
   const kept0 = C.connectStep(start(), facts({ zaloTabs: [old] })).flow
   const paired0 = C.connectStep(kept0, facts({ zaloTabs: [old], paired: true, pairedUid: 'u1', now: T0 + 2000 }))
   assert.deepEqual([paired0.flow.step, paired0.actions], ['hidden', []], 'ghép xong giữa chừng cũng không quay lại tải tab Zalo')
+  for (const paired of [false, true]) {
+    const blank = C.connectStep(kept0, facts({ zaloTabs: [zaloTab({ docId: 'doc-cu', uid: '' })], paired, pairedUid: paired ? 'u1' : '', now: T0 + 2000 }))
+    assert.equal(blank.actions.some(a => a.type === 'reload-zalo'), false, 'tab đã giữ mà tài khoản rỗng trong chốc lát: không tải lại')
+  }
   let step = C.connectStep(start(), facts({ zaloTabs: [zaloTab({ docId: 'doc-cu', hookReady: false, uid: '', complete: true })] }))
   assert.deepEqual(step.actions, [{ type: 'reload-zalo', tabId: 7 }], 'tiện ích chưa chạy trong tab: tải lại')
   for (const docId of ['doc-cu', '']) {

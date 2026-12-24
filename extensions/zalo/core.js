@@ -1590,8 +1590,8 @@
     const tab = tabs[0]
     // Chưa ghép mà trang đang chạy tốt thì không tải lại: trang đang giữ các tin tải từ trước, ghép xong sẽ phát lại cho CRM; tải lại là mất.
     // Tiện ích chạy mà chưa thấy tài khoản thì vẫn tải lại: trang chỉ báo tài khoản lúc nạp, hụt lần đó thì chờ mãi không có.
-    // Giữ tab thì nhớ luôn trong luồng: ghép xong giữa chừng cũng không quay lại tải.
-    const live = tab.hookReady && !!tab.uid && (!f.paired || !!flow.keptTab)
+    // Giữ tab thì nhớ luôn trong luồng: ghép xong giữa chừng, hay tài khoản rỗng trong chốc lát, cũng không quay lại tải.
+    const live = tab.hookReady && (!!flow.keptTab || (!!tab.uid && !f.paired))
     if (live && !flow.keptTab) flow = { ...flow, keptTab: true }
     if (!flow.openedZalo && !flow.reloadedTab && !live) {
       // Tab có sẵn: tải lại đúng tab đó một lần, trừ lúc có lượt gọi ở pha sending. Tab do luồng vừa mở thì không cần.
