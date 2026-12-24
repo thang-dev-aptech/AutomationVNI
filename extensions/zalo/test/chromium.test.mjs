@@ -6049,6 +6049,12 @@ test('Chromium 1.16.0: CRM cũ hoặc Zalo lỗi thì chỉ báo ở nút, khôn
     await says(w, 'CRM cần cập nhật để dùng nút này.', 'CRM cũ')
     assert.equal(w.asked('group-list').length, 0)
     crm.noOldChats = false; zalo.groupListError = 221
+    // CRM hết lượt lấy danh sách nhóm trong ngày: lần bấm kế sang chat cá nhân.
+    crm.refuseKind = { 'group-list': 'het-han-ngay' }
+    await press()
+    await says(w, 'Đã đủ số lần hỏi Zalo hôm nay', 'hết lượt')
+    assert.equal((await w.store('oldChats')).skipList, true)
+    crm.refuseKind = {}; await w.setStore({ oldChats: null }); await w.waitFor(async () => (await w.line())?.startsWith('Mỗi lần bấm'), 'chưa về lúc đầu')
     await press()
     await says(w, 'Zalo báo lỗi 221', 'Zalo lỗi mà nút không báo') // đợi bảng, vì nút còn khoá tới khi bảng nhận trạng thái mới
     assert.equal(w.asked('group-list').length, 1)

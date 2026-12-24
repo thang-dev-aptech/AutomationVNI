@@ -156,7 +156,7 @@ Mở một nhóm trong Zalo Web, mở ô **Tin cũ** ở bảng bên rồi bấm
 - **Mỗi lần bấm là đúng một lời gọi Zalo, tối đa 50 tin, cho nhóm đang mở.** Lần sau đi tiếp từ chỗ lần trước dừng, kể cả chỗ phần tự động dừng ở 100 tin. Bấm nhiều lần khi đang đợi vẫn là một lượt.
 - Lượt bấm dùng chung giấy phép CRM, khoảng cách giữa hai lời gọi và trần 60 lời gọi/giờ, 200 lời gọi/ngày với các việc khác. Nó đi trước tên nhóm và tin cũ tự động, nhưng phải đợi các tin đang chờ gửi về CRM xong.
 - Tới tin đầu tiên của nhóm thì bảng báo đã hết tin cũ và nút không gọi Zalo nữa.
-- Nhóm đang ẩn, nhóm CRM chưa nhận và chat cá nhân không dùng được nút này. Zalo không có API lấy tin cũ cho chat cá nhân.
+- Nhóm đang ẩn, nhóm CRM chưa nhận và chat cá nhân không dùng được nút này. Zalo không cho lấy tin cũ của riêng một chat cá nhân; xem **Tải thêm chat cũ**.
 - CRM từ chối, hoặc phải đợi quá 10 phút, thì chỉ báo ở nút. Lần bấm không đổi trạng thái và không tính vào 2 lượt của phần tự động.
 - Mỗi lúc chỉ giữ một lần bấm: bấm ở nhóm khác khi đang đợi thì lần bấm trước bị thay.
 - Zalo trả lỗi thì theo luật dừng an toàn chung.

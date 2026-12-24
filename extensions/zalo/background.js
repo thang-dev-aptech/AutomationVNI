@@ -1786,7 +1786,7 @@ const pageResult = answer => answer && typeof answer === 'object' ? answer : nul
 /** Chat đã có tin thật đi qua máy này (msgSeen của UID ghép). Hỏi tên chỉ xét chat này, nhóm trong danh sách 15 và nhóm vừa lấy bằng nút Tải thêm chat cũ. */
 const seenKeys = state => new Set((state.msgSeen || {})[state.pairedUid] || [])
 const nameAllowed = state => {
-  const seen = seenKeys(state), picked = new Set([...onlyFor(state) || [], ...state.oldChats?.uid === state.pairedUid ? state.oldChats.groups || [] : []])
+  const seen = seenKeys(state), picked = new Set([...onlyFor(state) || [], ...state.oldChats && state.oldChats.uid === state.pairedUid ? state.oldChats.groups || [] : []])
   return chat => seen.has(C.chatKey(chat)) || (!!chat.isGroup && picked.has(C.canonicalGroupId(String(chat.threadId ?? ''))))
 }
 const nameCandidates = (state, hidden, max = C.NAME_BATCH) => {
@@ -2114,6 +2114,7 @@ const openRun = async friend => {
     run = { ...base, task: 'group-history', groupId: more.groupId, crmThreadId: String(chat.threadId), cursor: g?.cursor ?? null, isOld: g?.isOld ?? 0, moreId: more.id }
   }
   else if (older) {
+    if ((state.selectedChats || []).length >= MAX_CHATS) { await save({ oldChats: { ...older, status: 'error', reason: 'du-chat', at: now } }); return { at: now + 1000 } } // vừa đủ chỗ trong lúc đợi
     if ((await queueRows()).length > C.QUEUE_ROOM) return null
     const step = C.oldChatsStep(older, link)
     if (!step) { await save({ oldChats: { ...older, status: 'done', added: 0, at: now } }); return { at: now + 1000 } }
@@ -2166,9 +2167,11 @@ const morePart = (state, run, patch) => run.moreId && state.historyMore?.id === 
   : run.oldId && state.oldChats?.id === run.oldId ? { oldChats: { ...state.oldChats, at: Date.now(), ...patch } } : {}
 /** Zalo không trả được cho lần bấm này. Danh sách nhóm hỏng thì lần bấm kế sang chat cá nhân, và ngược lại. */
 const pressFail = (state, run, reason) => morePart(state, run, { status: 'error', reason, ...(run.oldId ? { skipList: run.task === 'group-list' } : {}) })
+/** Danh sách nhóm không gọi được trong hôm nay hoặc trong trang này: lần bấm kế sang chat cá nhân, không kẹt ở nhóm. */
+const LIST_SKIP = new Set(['khong-co-dia-chi', 'het-han-ngay'])
 const MORE_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab'])
 /** Chưa gọi được Zalo: lý do tạm thời thì giữ lần bấm và tự thử lại; lý do khác thì báo ngay. Không đụng trạng thái của phần tự động. */
-const moreWait = (state, run, reason, ms) => MORE_RETRY.has(reason) ? softDelay(state, Math.max(5000, ms || 0)) : { ...softDelay(state, ms || 0), ...morePart(state, run, { status: 'error', reason }) }
+const moreWait = (state, run, reason, ms) => MORE_RETRY.has(reason) ? softDelay(state, Math.max(5000, ms || 0)) : { ...softDelay(state, ms || 0), ...(LIST_SKIP.has(reason) ? pressFail(state, run, reason) : morePart(state, run, { status: 'error', reason })) }
 /** Chat nhóm đúng mã này mà CRM đã nhận và không ẩn; hai chat trùng mã thì không biết gửi vào đâu nên không lấy. */
 const moreChat = (state, hidden, groupId) => {
   if (!hidden) return null // chưa biết nhóm nào đang ẩn

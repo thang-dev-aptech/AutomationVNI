@@ -1040,7 +1040,7 @@
    * Danh sách nhóm vừa lỗi (`skipList`) thì lần kế sang chat cá nhân, để một bên hỏng không chặn bên kia.
    */
   const oldChatsStep = (old, link) => {
-    const own = old?.link === link ? old : {}
+    const own = old && old.link === link ? old : {}
     return !own.listed && !own.skipList ? 'group-list' : !own.ended ? 'old-messages' : !own.listed ? 'group-list' : null
   }
   /** Trạng thái của nút để hiện. status: idle | waiting | done | error; `ended` là không còn gì để tải. */
@@ -1052,9 +1052,9 @@
     if (own.status === 'waiting') return { status: late ? 'error' : 'waiting', part: own.part, added: 0, ended, reason: late ? 'qua-lau' : '' }
     return { status: own.status, part: own.part, added: own.added || 0, ended, reason: own.reason || '' }
   }
-  /** Sau một lô tin cũ: đi tiếp từ tin cũ nhất. Zalo trả lô rỗng là hết; hai lô liền không lùi thêm được cũng coi là hết, để không hỏi mãi một chỗ. */
+  /** Sau một lô tin cũ: đi tiếp từ tin cũ nhất. Zalo trả lô rỗng là hết (trừ lô đầu tiên: có thể Zalo chưa trả được, cho bấm lại); hai lô liền không lùi thêm được cũng coi là hết, để không hỏi mãi một chỗ. */
   const oldChatsNext = (old, { tin, cuNhat }) => {
-    if (!tin) return { cursor: old.cursor ?? null, stuck: 0, ended: true, skipList: false }
+    if (!tin) return { cursor: old.cursor ?? null, stuck: 0, ended: !!old.cursor, skipList: false }
     const moved = !!cuNhat && (!old.cursor || BigInt(cuNhat) < BigInt(old.cursor)), stuck = moved ? 0 : (old.stuck || 0) + 1
     return { cursor: moved ? cuNhat : old.cursor ?? null, stuck, ended: stuck >= 2, skipList: false }
   }

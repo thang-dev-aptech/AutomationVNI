@@ -1538,6 +1538,7 @@ test('1.16.0: gói xin tin cũ đúng định dạng, con trỏ lạ thì không
 test('1.16.0: thứ tự các lần bấm Tải thêm chat cũ', () => {
   const step = old => core.oldChatsStep({ link: 'a', ...old }, 'a')
   assert.equal(core.oldChatsStep(null, 'a'), 'group-list')
+  assert.equal(core.oldChatsStep(undefined, undefined), 'group-list', 'chưa ghép: hai bên cùng trống không phải là cùng một ô')
   assert.equal(core.oldChatsStep({ link: 'khac', listed: true, ended: true }, 'a'), 'group-list', 'ô của lần ghép khác không tính')
   assert.equal(step({ listed: true }), 'old-messages')
   assert.equal(step({ skipList: true }), 'old-messages', 'danh sách nhóm vừa hỏng')
@@ -1546,6 +1547,7 @@ test('1.16.0: thứ tự các lần bấm Tải thêm chat cũ', () => {
   // Con trỏ chỉ lùi về tin cũ hơn; lô rỗng là hết; hai lô liền không lùi được cũng là hết.
   assert.deepEqual({ ...core.oldChatsNext({}, { tin: 3, cuNhat: '90' }) }, { cursor: '90', stuck: 0, ended: false, skipList: false })
   assert.deepEqual({ ...core.oldChatsNext({ cursor: '90' }, { tin: 0, cuNhat: '' }) }, { cursor: '90', stuck: 0, ended: true, skipList: false })
+  assert.equal(core.oldChatsNext({}, { tin: 0, cuNhat: '' }).ended, false, 'lô đầu tiên rỗng thì vẫn cho bấm lại')
   const once = core.oldChatsNext({ cursor: '90' }, { tin: 3, cuNhat: '95' })
   assert.deepEqual([once.cursor, once.ended, core.oldChatsNext({ ...once }, { tin: 3, cuNhat: '90' }).ended], ['90', false, true])
 })
