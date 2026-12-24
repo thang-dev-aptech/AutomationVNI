@@ -1833,7 +1833,9 @@ test('Chromium 1.9.6: đã chốt 0 nhóm rồi mới có danh sách: bổ sung 
     assert.ok(!picked.includes('8103'), 'nhóm ẩn lọt vào danh sách')
     const outside = ids.filter(id => !picked.includes(id))
     assert.equal(outside.length, 2)
-    const called = JSON.stringify(cloud()) + JSON.stringify((await w.idb('historyGroups')).map(g => g.groupId))
+    // So đúng mã nhóm: tìm chuỗi con trong cả bản ghi thì có lúc trùng với dãy số của giờ gọi.
+    const called = [...cloud().map(r => r.params.groupId), ...(await w.idb('historyGroups')).map(g => g.groupId)]
+    assert.ok(called.length >= 2)
     for (const id of outside) assert.ok(!called.includes(id), `nhóm ${id} ngoài danh sách bị gọi`)
     await w.alarmTicks(2)
     assert.deepEqual(await groups(), picked, 'danh sách đã đủ 15 thì không đổi')
@@ -5704,7 +5706,7 @@ test('Chromium 1.13.0: danh sách bạn bè hỏi một lần, chỉ giữ mã t
 
     assert.doesNotMatch(JSON.stringify(w.crm.log) + JSON.stringify(w.crm.friendPanel), new RegExp(`${stranger}|880555555|880666666|TEN-BAN-KHONG-GUI|84900000099`), 'danh sách bạn bè không được lên CRM')
     assert.doesNotMatch(await everythingKept(w), /TEN-BAN-KHONG-GUI|84900000099/, 'chỉ giữ mã')
-    const report = JSON.stringify(await w.report())
+    const report = JSON.stringify(await w.report()).replace(/\b\d{13}\b/g, 'GIO') // giờ (ms) có thể tình cờ chứa các dãy số dưới đây
     assert.doesNotMatch(report, /8809|8805|8806/); assert.match(report, /"soNguoi":1/)
   } finally { await w.close() }
 })
