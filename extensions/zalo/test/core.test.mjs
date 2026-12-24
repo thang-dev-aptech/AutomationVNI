@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.12.1')
+  assert.equal(manifest.version, '1.13.0')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1475,4 +1475,17 @@ test('1.11.0: danh sách chat giữ ảnh khi lên lại; ảnh thành viên ch�
   const info = { totalMember: 3, setting: { lockViewMember: 0 }, memVerList: ['5_0', '7_0', '8_0'], currentMems: [{ id: '7', dName: 'A', avatar }, { id: '8', dName: 'B', avatar: 'https://la.example.com/b.jpg' }] }
   assert.deepEqual(core.readMembers(info, '5', new Set()).ds, [{ id: '7', ten: 'A', anh: avatar }, { id: '8', ten: 'B' }])
   assert.deepEqual(core.cleanMembers({ ds: [{ id: '7', ten: 'A', anh: avatar }, { id: '8', ten: 'B', anh: 'https://la.example.com/b.jpg' }] }).ds, [{ id: '7', ten: 'A', anh: avatar }, { id: '8', ten: 'B' }])
+})
+
+test('1.13.0: hỏi danh sách bạn bè mỗi ngày một lần, bấm cập nhật thì hỏi lại, mốc chờ được giữ, đổi tài khoản là hỏi mới', () => {
+  const now = Date.UTC(2026, 0, 2), hour = 3600000, due = extra => core.contactDue({ uid: 'me', triedAt: now - hour, ...extra }, 'me', now)
+  assert.equal(core.contactDue(undefined, 'me', now), true); assert.equal(core.contactDue(undefined, '', now), false)
+  assert.equal(due({}), false); assert.equal(due({ asked: true }), true); assert.equal(due({ asked: true, retryAt: now + 1 }), false)
+  assert.equal(due({ triedAt: now - 24 * hour }), true); assert.equal(due({ triedAt: now + hour }), true, 'đồng hồ bị vặn lùi')
+  assert.equal(due({ uid: 'khac' }), true)
+})
+test('1.13.0: chỉ nói "chưa kết bạn" khi có cờ riêng hoặc đã có đủ danh sách', () => {
+  const book = (yes, no, full) => ({ yes: new Set(yes), no: new Set(no), full })
+  assert.equal(core.friendStateOf(book(['1'], [], false), '1'), 'yes'); assert.equal(core.friendStateOf(book([], [], false), '1'), '')
+  assert.equal(core.friendStateOf(book([], ['1'], false), '1'), 'no'); assert.equal(core.friendStateOf(book([], [], true), '1'), 'no')
 })

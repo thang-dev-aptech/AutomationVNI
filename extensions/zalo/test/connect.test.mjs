@@ -98,15 +98,60 @@ test('tin qua cổng: chỉ đúng các trường, không UID, không chữ số
 })
 
 const T0 = 1_000_000
-const zaloTab = (patch = {}) => ({ id: 7, hookReady: true, uid: 'u1', complete: true, ...patch })
+const zaloTab = (patch = {}) => ({ id: 7, hookReady: true, uid: 'u1', complete: true, docId: 'doc-moi', ...patch })
 const facts = (patch = {}) => ({
   now: T0, origins: ONE, zaloTabs: [zaloTab()], account: { uid: 'u1', name: 'Lan' }, paired: false, pairedUid: '',
   ports: [{ origin: 'https://crm.vni.edu.vn', canPair: true }], sending: false, hiddenKnown: false, ...patch,
 })
 const start = () => C.connectStart(null, T0, 'flow-1')
+/** Luồng đã tải lại cả hai trang: phần còn lại của luồng chạy như thường. */
+const reloaded = () => ({ ...start(), reloadedTab: true, reloadedDoc: 'doc-cu', reloadedCrm: true })
+const CRM = 'https://crm.vni.edu.vn'
+
+test('bấm Kết nối: tự tải lại tab Zalo rồi tab CRM, mỗi tab đúng một lần, xong mới xin token', () => {
+  const old = zaloTab({ docId: 'doc-cu' })
+  let step = C.connectStep(start(), facts({ zaloTabs: [old] }))
+  assert.deepEqual(step.actions, [{ type: 'reload-zalo', tabId: 7 }], 'tab Zalo đang chạy tốt cũng được tải lại')
+  for (const docId of ['doc-cu', '']) {
+    const wait = C.connectStep(step.flow, facts({ zaloTabs: [zaloTab({ docId })], now: T0 + 1000 }))
+    assert.deepEqual([wait.flow.step, wait.actions], ['zalo-tab', []], 'trang cũ còn trả lời thì chưa tin')
+  }
+  const kept = C.connectStep(step.flow, facts({ zaloTabs: [old], now: T0 + 16000 }))
+  assert.equal(kept.flow.step, 'crm', 'không tải lại được trang thì dùng trang đang có, không kẹt')
+  step = C.connectStep(step.flow, facts({ now: T0 + 3000 }))
+  assert.deepEqual(step.actions, [{ type: 'reload-crm', origin: CRM }], 'trang CRM đang nối: tải lại tại chỗ')
+  assert.deepEqual(C.connectStep(step.flow, facts({ ports: [], now: T0 + 5000 })).actions, [], 'chờ trang CRM nối lại')
+  const login = C.connectStep(step.flow, facts({ ports: [], now: T0 + 14000 }))
+  assert.deepEqual(login.actions, [{ type: 'open-crm', origin: CRM, reload: false }], 'tải lại mà không nối (cần đăng nhập): đưa tab ra trước, không tải lại nữa')
+  assert.deepEqual(C.connectStep(login.flow, facts({ ports: [], now: T0 + 30000 })).actions, [])
+  step = C.connectStep(step.flow, facts({ now: T0 + 5000 }))
+  assert.deepEqual(step.actions, [{ type: 'request-token', origin: CRM }])
+  const again = C.connectEvent(step.flow, { type: 'token-error', reason: 'busy' }, T0 + 6000)
+  assert.deepEqual(C.connectStep(again, facts({ now: T0 + 6000 })).actions, [{ type: 'request-token', origin: CRM }], 'xin token lại không kéo theo tải lại')
+})
+
+test('đã ghép rồi thì Kết nối chỉ tải lại tab Zalo; tab đang tải dở thì đợi, kẹt thì vẫn tải lại', () => {
+  const paired = { paired: true, pairedUid: 'u1' }
+  let step = C.connectStep(start(), facts(paired))
+  assert.deepEqual(step.actions, [{ type: 'reload-zalo', tabId: 7 }])
+  step = C.connectStep({ ...step.flow, reloadedDoc: 'doc-cu' }, facts({ ...paired, now: T0 + 3000 }))
+  assert.deepEqual([step.flow.step, step.actions], ['hidden', []])
+  const busy = { zaloTabs: [zaloTab({ hookReady: false, uid: '', complete: false, docId: '' })] }
+  const wait = C.connectStep(start(), facts(busy))
+  assert.deepEqual(wait.actions, [])
+  assert.deepEqual(C.connectStep(wait.flow, facts({ ...busy, now: T0 + 16000 })).actions, [{ type: 'reload-zalo', tabId: 7 }])
+})
+
+test('chưa trang CRM nào nối: chỉ một CRM đang có tab thì dùng nó, không hỏi', () => {
+  const none = { origins: ORIGINS, ports: [] }
+  const flow = { ...reloaded(), reloadedCrm: false }
+  assert.deepEqual(C.connectStep(flow, facts({ ...none, openOrigins: [ORIGINS[1].origin] })).actions, [{ type: 'open-crm', origin: ORIGINS[1].origin, reload: true }])
+  assert.equal(C.connectStep(flow, facts({ ...none, openOrigins: ORIGINS.map(item => item.origin) })).flow.step, 'choose-crm')
+  assert.equal(C.connectStep(flow, facts({ ...none, openOrigins: ['https://evil.example'] })).flow.step, 'choose-crm')
+})
 
 test('nút Kết nối: đủ điều kiện thì xin token ngay qua cổng của đúng CRM', () => {
-  const { flow, actions } = C.connectStep(start(), facts())
+  const { flow, actions } = C.connectStep(reloaded(), facts())
   assert.equal(flow.step, 'pairing')
   assert.equal(flow.zaloName, 'Lan')
   assert.deepEqual(actions, [{ type: 'request-token', origin: 'https://crm.vni.edu.vn' }])
@@ -131,29 +176,29 @@ test('tab Zalo: không có thì mở đúng một tab; nhiều tab thì dừng, 
 })
 
 test('đăng nhập Zalo chờ 3 phút, CRM chờ 5 phút; nhiều CRM thì hỏi chọn; thiếu quyền thì báo sau vài giây', () => {
-  const login = C.connectStep(start(), facts({ zaloTabs: [zaloTab({ uid: '' })], account: null }))
+  const login = C.connectStep(reloaded(), facts({ zaloTabs: [zaloTab({ uid: '' })], account: null }))
   assert.equal(login.flow.step, 'zalo-account')
   assert.equal(C.connectStep(login.flow, facts({ zaloTabs: [zaloTab({ uid: '' })], account: null, now: T0 + 181000 })).flow.error, 'zalo-login-timeout')
-  const crm = C.connectStep(start(), facts({ ports: [] }))
-  assert.deepEqual(crm.actions, [{ type: 'open-crm', origin: 'https://crm.vni.edu.vn' }])
+  const crm = C.connectStep({ ...reloaded(), reloadedCrm: false }, facts({ ports: [] }))
+  assert.deepEqual(crm.actions, [{ type: 'open-crm', origin: 'https://crm.vni.edu.vn', reload: true }])
   assert.deepEqual(C.connectStep(crm.flow, facts({ ports: [], now: T0 + 1000 })).actions, [], 'không mở tab CRM lần hai')
   assert.equal(C.connectStep(crm.flow, facts({ ports: [], now: T0 + 301000 })).flow.error, 'crm-timeout')
-  const choose = C.connectStep(start(), facts({ origins: ORIGINS, ports: [] }))
+  const choose = C.connectStep(reloaded(), facts({ origins: ORIGINS, ports: [] }))
   assert.equal(choose.flow.step, 'choose-crm')
   assert.deepEqual(choose.flow.choices, ORIGINS.map(item => item.origin))
-  const both = C.connectStep(start(), facts({ origins: ORIGINS, ports: [{ origin: ORIGINS[0].origin, canPair: true }, { origin: ORIGINS[1].origin, canPair: true }] }))
+  const both = C.connectStep(reloaded(), facts({ origins: ORIGINS, ports: [{ origin: ORIGINS[0].origin, canPair: true }, { origin: ORIGINS[1].origin, canPair: true }] }))
   assert.equal(both.flow.step, 'choose-crm', 'nhiều tab CRM khác địa chỉ: hỏi, không đoán')
   assert.equal(C.connectEvent(both.flow, { type: 'choose', origin: 'https://evil.example' }, T0), both.flow)
   const chosen = C.connectEvent(both.flow, { type: 'choose', origin: ORIGINS[0].origin }, T0)
   assert.deepEqual(C.connectStep(chosen, facts({ origins: ORIGINS, ports: [{ origin: ORIGINS[0].origin, canPair: true }] })).actions, [{ type: 'request-token', origin: ORIGINS[0].origin }])
-  const noPermission = C.connectStep(start(), facts({ ports: [{ origin: 'https://crm.vni.edu.vn', canPair: false }] }))
+  const noPermission = C.connectStep(reloaded(), facts({ ports: [{ origin: 'https://crm.vni.edu.vn', canPair: false }] }))
   assert.equal(noPermission.flow.step, 'crm')
   assert.equal(C.connectStep(noPermission.flow, facts({ ports: [{ origin: 'https://crm.vni.edu.vn', canPair: false }], now: T0 + 6000 })).flow.error, 'no-permission')
-  assert.equal(C.connectStep(start(), facts({ ports: [{ origin: 'https://evil.example', canPair: true }] })).actions[0].type, 'open-crm', 'cổng lạ không tính')
+  assert.equal(C.connectStep({ ...reloaded(), reloadedCrm: false }, facts({ ports: [{ origin: 'https://evil.example', canPair: true }] })).actions[0].type, 'open-crm', 'cổng lạ không tính')
 })
 
 test('kết quả ghép: 409 mở cảnh báo tài khoản mới, đồng ý thì xin token mới; 403 kênh đã ngắt; thành công chờ chat ẩn', () => {
-  const pairing = C.connectStep(start(), facts()).flow
+  const pairing = C.connectStep(reloaded(), facts()).flow
   const confirm = C.connectEvent(pairing, { type: 'pair-result', status: 409, errorCode: 'can-xac-nhan-tai-khoan-moi' }, T0)
   assert.equal(confirm.step, 'confirm-new')
   assert.deepEqual(C.connectStep(confirm, facts()).actions, [], 'chưa đồng ý thì không xin token')
@@ -180,5 +225,5 @@ test('kết quả ghép: 409 mở cảnh báo tài khoản mới, đồng ý th�
   assert.deepEqual(slow.actions, [{ type: 'reload-zalo', tabId: 7, why: 'hidden' }], 'chờ chat ẩn quá 60 giây: tải lại một lần')
   assert.equal(C.connectStep(slow.flow, facts({ ...paired, now: T0 + 122000 })).flow.note, 'hidden-slow')
   assert.deepEqual(C.connectStep(hidden, facts({ ...paired, now: T0 + 61000, sending: true })).actions, [], 'K5')
-  assert.equal(C.connectStep(start(), facts({ paired: true, pairedUid: 'other' })).flow.error, 'wrong-account', 'đã ghép tài khoản khác thì không ghép chồng')
+  assert.equal(C.connectStep(reloaded(), facts({ paired: true, pairedUid: 'other' })).flow.error, 'wrong-account', 'đã ghép tài khoản khác thì không ghép chồng')
 })

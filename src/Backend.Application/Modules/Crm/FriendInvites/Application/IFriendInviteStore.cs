@@ -8,6 +8,8 @@ public interface IFriendInviteStore
     Task<(List<FriendCandidateRow> Items, int Total)> SearchCandidatesAsync(string? search, Guid? tagId, int page, int size, CancellationToken ct);
     /// <summary>Theo đúng thứ tự mã đưa vào; bỏ khách không còn hoặc không có số di động hợp lệ.</summary>
     Task<List<FriendCandidateRow>> ListCandidatesAsync(IReadOnlyList<Guid> customerIds, CancellationToken ct);
+    /// <summary>Mã Zalo của khách trên tài khoản Zalo này. Khách chưa có mã thì không có trong kết quả.</summary>
+    Task<ILookup<Guid, string>> ZaloIdsAsync(Guid channelId, IReadOnlyCollection<Guid> customerIds, CancellationToken ct);
     Task<FriendInviteBatchModel?> FindByRequestAsync(Guid clientRequestId, CancellationToken ct);
     Task<bool> HasOpenBatchAsync(Guid channelId, CancellationToken ct);
     Task<string> GetChannelNameAsync(Guid channelId, CancellationToken ct);

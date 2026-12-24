@@ -429,6 +429,19 @@
     let groupKey = ''
     let groupMap = null
     let prepared = null // bản chuẩn bị duy nhất của tài liệu này
+    // Cờ "là bạn" trang tự tải: chưa biết danh sách ẩn thì giữ lại trong trang, chat ẩn thì không bao giờ phát.
+    let flags = new Map(), flagsOwner = ''
+    const noteFlags = value => {
+      const owner = ownUid()
+      if (flagsOwner !== owner) { flags = new Map(); flagsOwner = owner }
+      if (!owner) return
+      for (const row of core.friendFlags(value)) if (row.id !== owner && (flags.has(row.id) || flags.size < core.FRIEND_MAX)) flags.set(row.id, row.friend)
+      if (!flags.size || !hs.hidden || hs.hiddenOwner !== owner) return
+      const hidden = new Set(hs.hidden)
+      const rows = [...flags].filter(([id]) => !hidden.has(id) && !core.isHiddenGroup(hidden, id)).map(([id, friend]) => ({ id, friend }))
+      flags = new Map()
+      if (rows.length) emit({ kind: 'friend-flags', ownerUid: owner, flags: rows })
+    }
     const readObject = value => {
       for (const layer of [value, value?.data, value?.data?.data]) {
         if (layer && typeof layer === 'object' && typeof layer.zpw_enk === 'string') { groupKey = layer.zpw_enk; groupMap = layer.zpw_service_map_v3 || layer.zpw_service_map || null }
@@ -458,6 +471,7 @@
       if (reduced.emitHidden) { emitHidden(); scanNames(true); retryClick() }
       if (selfChanged) emitProfile()
       if (found.groups?.length) { groups = [...groups, ...found.groups].slice(-1000); emit({ kind: 'groups', ownerUid: ownUid(), groups: found.groups }) }
+      noteFlags(value)
       return { messages: found.messages || [], uid: found.uid }
     }
 
@@ -529,7 +543,7 @@
     const markUsed = nonce => { used.add(nonce); if (used.size > 200) used.delete(used.values().next().value) }
     const readiness = task => ({
       hasKey: !!core.keyBytes(groupKey),
-      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'group-members' ? !!core.groupBase(groupMap) && !!core.profileBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
+      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'contact-list' ? !!core.profileBase(groupMap) : task === 'group-members' ? !!core.groupBase(groupMap) && !!core.profileBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
       hasImei: !!imeiOf(),
       hasVersion: !!versionOf(),
     })
@@ -546,7 +560,7 @@
     const prepare = async (command, id) => {
       const task = command.task
       const stub = { nonce: command.nonce, uid: command.uid, groupId: command.groupId, ids: command.ids, cursor: command.cursor, isOld: command.isOld, itemId: command.itemId, peerUid: command.peerUid }
-      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'group-members', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
+      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'group-members', 'contact-list', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
       const prepMono = performance.now()
       const prepWall = Date.now()
       const reason = core.preSendReason(contextFor('prepare', task, stub, null))
@@ -561,6 +575,9 @@
         if (task === 'group-history') {
           const encrypted = await core.aesEncode(groupKey, stringify(core.cloudParams({ groupId: command.groupId, cursor: command.cursor ?? null, imei: imeiOf() })))
           url = core.cloudUrl(core.cloudBase(groupMap), command.isOld, version, encrypted)
+          init = { method: 'GET' }
+        } else if (task === 'contact-list') {
+          url = core.contactUrl(core.profileBase(groupMap), version, await core.aesEncode(groupKey, stringify(core.contactParams(imeiOf()))))
           init = { method: 'GET' }
         } else if (task === 'group-members' && command.ids?.length) {
           url = `${core.profileBase(groupMap)}/api/social/group/members?zpw_ver=${version.ver}&zpw_type=${version.type}`
@@ -607,6 +624,13 @@
         if (members && core.CLOUD_END.has(decoded.errorCode)) return result(id, { ok: true, reason: 'da-gui', count: 0, nguoiNhom: { khongCo: true }, errorCode: decoded.errorCode })
         if (decoded.errorCode) return result(id, { ok: false, reason: 'loi-zalo', errorCode: decoded.errorCode })
         if (!decoded.payload) return result(id, { ok: false, reason: 'sai-du-lieu' })
+        if (record.task === 'contact-list') {
+          const list = core.readFriendIds(decoded.payload)
+          if (!list) return result(id, { ok: false, reason: 'sai-du-lieu' })
+          if (record.uid !== ownUid() || !hs.hidden || hs.hiddenOwner !== ownUid()) return result(id, { ok: true, reason: 'da-gui', count: 0 })
+          const hidden = new Set(hs.hidden)
+          return result(id, { ok: true, reason: 'da-gui', count: 0, banBe: { ds: list.ds.filter(peer => peer !== record.uid && !hidden.has(peer) && !core.isHiddenGroup(hidden, peer)), du: list.du } })
+        }
         if (members) {
           // Trang đã đổi tài khoản, hoặc danh sách ẩn chưa biết: không đưa ai ra ngoài.
           if (record.uid !== ownUid() || !hs.hidden || hs.hiddenOwner !== ownUid()) return result(id, { ok: true, reason: 'da-gui', count: 0, nguoiNhom: { khongCo: true } })

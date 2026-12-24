@@ -68,9 +68,9 @@ node scripts/build-extension.mjs --check
 
 1. Mở `chrome://extensions`, bật **Chế độ dành cho nhà phát triển** và chọn **Tải tiện ích đã giải nén**, chọn thư mục `extensions/zalo`. Bản giải nén có trường `key` nên ID luôn là `naapfeeaajikgifjbacbondahhpgdlnh`; CRM đọc ID này từ `VITE_ZALO_EXTENSION_ID` (xem `CrmApp/.env.example`). Bản phát hành sẽ đi qua Chrome Web Store, ID do Web Store cấp.
 2. Bấm biểu tượng tiện ích: popup mở ra (không còn mở tab riêng). Bấm **Kết nối**. Phần nền tự làm các bước:
-   - không có tab Zalo thì mở `https://chat.zalo.me/`; có đúng một tab mà tiện ích chưa gắn được thì tải lại tab đó một lần (không khi đang có lượt gọi Zalo ở pha gửi); từ hai tab trở lên thì dừng và báo, không tự đóng tab;
+   - không có tab Zalo thì mở `https://chat.zalo.me/`; đang có đúng một tab thì tải lại tab đó một lần (không khi đang có lượt gọi Zalo ở pha gửi); từ hai tab trở lên thì dừng và báo, không tự đóng tab;
    - chờ đăng nhập Zalo (quét QR) tối đa 3 phút;
-   - chưa có tab CRM thì mở trang Zalo cá nhân của CRM trong danh sách (nhiều địa chỉ thì hỏi chọn), chờ đăng nhập CRM tối đa 5 phút;
+   - đang mở sẵn CRM thì tải lại tab đó một lần; chưa có thì mở trang Zalo cá nhân của CRM trong danh sách (nhiều địa chỉ mà không có tab nào đang mở thì hỏi chọn), chờ đăng nhập CRM tối đa 5 phút. Chữ đang gõ dở ở hai trang có thể mất khi tải lại;
    - trang CRM (người có quyền: Admin, hoặc nhân viên được cấp **Ghép Zalo cá nhân**) xin token ghép một lần qua cổng `vni-crm/1`; phần nền đổi token cùng `verifier` của nó lấy mã thiết bị;
    - chờ Zalo tải danh sách chat ẩn (quá 60 giây thì tải lại tab Zalo một lần).
 3. Nhân viên ghép một tài khoản Zalo chưa có trong CRM thì popup hiện cảnh báo, phải tick **Tôi hiểu, đây là Zalo dùng cho công việc** rồi mới **Đồng ý và kết nối**. Tài khoản Admin đã ngắt thì nhân viên không bật lại được.
@@ -252,7 +252,7 @@ Mục `nhanTaiKhoan` cho biết vì sao chưa nhận ra tài khoản Zalo: quy�
 - **Nhóm khoá xem thành viên:** không lấy danh sách, trừ khi tài khoản là trưởng nhóm hoặc phó nhóm. Không đọc được một trong các trường cần để biết điều đó thì coi như khoá. Việc lọc nằm ngay trong trang Zalo.
 - **Danh sách chỉ ở trong bộ nhớ** khi màn còn mở. Rời màn, đóng bảng, ngắt kết nối hay đổi tài khoản là mất. Để biết ai đã được mời, tiện ích gửi các mã người đang hiện lên CRM; CRM trả trạng thái và không lưu. Chỉ người được tick và bấm gửi mới được CRM lưu, và không ai tự thành khách hàng.
 - **Chat ẩn:** nhóm ẩn không có trong danh sách nhóm. Người thuộc chat ẩn bị bỏ khỏi danh sách trước khi rời trang; màn chỉ nói "Có người không hiện được".
-- **Gửi:** không có nút chọn cả nhóm. Tối đa 200 người một lượt, dùng chung lượt gửi, nhịp và mức 30 lời mời mỗi ngày với phần Kết bạn. Người CRM đã ghi là đã mời, đã là bạn, đang trong lượt hoặc có thẻ "Không liên hệ Zalo" không tick được. CRM chỉ biết một người đã là bạn qua lần mời trước: người đã kết bạn sẵn trên Zalo vẫn tick được, khi gửi thì Zalo báo đã là bạn và vẫn tính vào mức mỗi ngày. Zalo nhận đúng nguồn "từ danh sách thành viên nhóm" kèm mã nhóm, như khi mời bằng tay trong Zalo Web.
+- **Gửi:** không có nút chọn cả nhóm. Tối đa 200 người một lượt, dùng chung lượt gửi, nhịp và mức 30 lời mời mỗi ngày với phần Kết bạn. Người CRM đã ghi là đã mời, đã là bạn, đang trong lượt hoặc có thẻ "Không liên hệ Zalo" không tick được. Người đã là bạn trong danh sách bạn bè (bản 1.13.0) cũng không tick được; người vừa kết bạn sau lần lấy gần nhất thì vẫn tick được, khi gửi Zalo báo đã là bạn và vẫn tính vào mức mỗi ngày. Zalo nhận đúng nguồn "từ danh sách thành viên nhóm" kèm mã nhóm, như khi mời bằng tay trong Zalo Web.
 - **Cần CRM:** bản CRM có phần này, và `ZaloFriendInvites:Mode` là `On`. Ở mức `TestPhones` xem được thành viên nhưng không mời được, vì không biết số điện thoại của họ.
 
 Phần này chưa được đo trên Zalo thật. Thử trước với một nhóm nhỏ và một lời mời.
@@ -268,6 +268,17 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - Đang mở nhiều tab Zalo thì chưa nhận ảnh mới; còn một tab thì trang gửi lại trong khoảng một phút.
 - Cần CRM có migration `AddZaloChatAvatars` (thêm một cột cho phép trống). CRM cũ bỏ qua trường ảnh.
 - **Chưa đối chiếu trên Zalo Web thật:** tên máy chủ và cách trang đặt ảnh. Nếu CRM vẫn hiện chữ cái đầu, xem `anh-bo_…` trong báo cáo.
+
+## Nhận ra người đã là bạn, tự tải lại khi kết nối (bản 1.13.0)
+
+- **Danh sách bạn bè:** mỗi ngày tiện ích hỏi Zalo một lần (`social/friend/getfriends`), đi trước tên nhóm và tin cũ. Lời gọi cần giấy phép CRM loại `contact-list` (tối đa 5 mỗi ngày) và cách lời gọi khác ít nhất 15 giây. Nút **Cập nhật bạn bè** ở màn Kết bạn và Thành viên nhóm hỏi lại ngay khi tới lượt.
+- **Đọc thêm từ trang:** khi nhân viên mở một chat, Zalo Web tự tải hồ sơ của người đó, trong đó có cờ "là bạn". Tiện ích chỉ đọc cờ này, không gọi thêm.
+- **Dùng ở đâu:** màn Khách đang chat hiện "Đã là bạn", "Chưa kết bạn" hoặc "Chưa rõ đã kết bạn chưa". Ở màn Thành viên nhóm và Kết bạn, người đã là bạn không chọn được. Khách mà CRM chỉ có số điện thoại, chưa có mã Zalo ở tài khoản này, thì vẫn phải tìm rồi mới biết.
+- **Dữ liệu:** chỉ giữ mã người, trong trình duyệt. Tên, số điện thoại và danh sách bạn bè không lên CRM. Người thuộc chat ẩn bị bỏ ngay trong trang. Ngắt kết nối là xoá.
+- **Khi hỏng:** Zalo báo lỗi hoặc không rõ kết quả thì chỉ ghi lại và đợi hôm sau, không dừng an toàn. Báo cáo kỹ thuật có `banBe`: số người, đã có danh sách chưa, mã lỗi.
+- **Bấm Kết nối:** tab Zalo và tab CRM đang mở đều được tải lại một lần, chưa mở thì được mở.
+- **Cập nhật cả hai, CRM trước rồi tới tiện ích.** CRM cũ thì màn hiện "CRM chưa cập nhật bản có phần này", mọi phần khác vẫn chạy. Không có migration.
+- **Chưa thử trên Zalo thật:** địa chỉ, tham số và dạng trả lời của danh sách bạn bè.
 
 ## Chat không thấy trong Zalo và ảnh đại diện còn thiếu (bản 1.12.1)
 

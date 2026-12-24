@@ -4,7 +4,7 @@
 // Danh sách chỉ có trong lúc màn này mở. Phần nền giữ mã và tên, màn chỉ nói ai được tick. Không có nút chọn cả nhóm.
 ;(() => {
   const core = globalThis.ZaloExtensionCore, friends = globalThis.ZaloFriends
-  const { node, button, ask, PERSON, MAX_PEOPLE, MAX_MESSAGE } = friends.shared
+  const { node, button, ask, PERSON, contactRow, MAX_PEOPLE, MAX_MESSAGE } = friends.shared
   const SHOWN = 100, PING = 20000
   const PROBLEM = {
     'khong-co-nhom': 'Zalo không trả thông tin nhóm này. Có thể tài khoản đã rời nhóm.', 'chua-san-sang': 'Tiện ích đang chuẩn bị dữ liệu, chờ xong rồi thử lại.', 'crm-cu': 'CRM chưa cập nhật bản có phần này. Nhờ quản trị viên cập nhật CRM.',
@@ -19,7 +19,7 @@
   let zaloOpen = null // nhóm đang mở trong Zalo, do màn chính báo: { id, name }
 
   const nameOf = id => s.view?.people.find(person => person.id === id)?.name || ''
-  const canPick = person => !!person.name && !!s.states && !s.states.has(person.id)
+  const canPick = person => !!person.name && !person.friend && !!s.states && !s.states.has(person.id)
   const batchOpen = session => ['running', 'paused'].includes(session.current?.batch?.status)
 
   // ── Cổng tới phần nền ──────────────────────────────────────────────────────────
@@ -104,7 +104,7 @@
   }
   function keepSelectable() {
     const people = new Map((s.view?.people || []).map(person => [person.id, person]))
-    for (const id of s.selected) if (!people.has(id) || s.states?.has(id)) s.selected.delete(id)
+    for (const id of s.selected) if (!people.has(id) || people.get(id).friend || s.states?.has(id)) s.selected.delete(id)
   }
 
   /** Gọi mỗi khi tiện ích có trạng thái mới, hoặc màn Kết bạn vừa đọc lại CRM. */
@@ -123,6 +123,7 @@
     clearTimeout(loginRetry)
     if (!ui) return
     if (session.unverified && session.error && !['need-crm', 'forbidden'].includes(session.error)) loginRetry = setTimeout(() => { if (ui) friends.reload() }, 10000)
+    ui.contacts?.(state)
     if (s.group) drawMembers(); else drawGroups()
   }
 
@@ -168,6 +169,7 @@
     ui.problem = node('p', '', root, 'warnbox'); ui.problem.setAttribute('role', 'alert'); ui.again = button(root, 'Thử lại', dial)
 
     const pick = ui.pick = node('section', null, root); pick.dataset.part = 'pick'
+    ui.contacts = contactRow(pick)
     const find = node('label', 'Tìm trong nhóm', pick); ui.filter = node('input', null, find, 'search'); ui.filter.type = 'search'; ui.filter.maxLength = 100
     ui.filter.addEventListener('input', () => { s.filter = ui.filter.value; drawRows() })
     ui.people = node('div', null, pick, 'people'); ui.people.dataset.part = 'people'; ui.people.setAttribute('role', 'group'); ui.people.setAttribute('aria-label', 'Thành viên')
@@ -236,7 +238,7 @@
       const known = s.states?.get(person.id), able = canPick(person)
       drawFace(row, person)
       row.name.textContent = person.name || (s.view.status === 'loading' ? 'Đang lấy tên…' : '(không có tên)')
-      row.state.textContent = known ? PERSON[known] || known : s.states ? '' : s.stateError ? 'Chưa rõ' : 'Đang kiểm tra'
+      row.state.textContent = person.friend ? PERSON.friend : known ? PERSON[known] || known : s.states ? '' : s.stateError ? 'Chưa rõ' : 'Đang kiểm tra'
       row.box.checked = s.selected.has(person.id); row.box.disabled = !able; row.label.classList.toggle('off', !able)
       row.label.hidden = !!text && !core.normalizeQuickReplySearch(person.name).includes(text)
     }

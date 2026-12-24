@@ -211,7 +211,7 @@
   }
   friends.onChange(() => { if (mode === 'home' && state) updateHome(); members.update() })
   members.onFollow(() => { mode = 'screen:friends'; screen('friends') })
-  chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateToken; applyState(message.state) } else if (message?.type === 'panel-changed' && message.tabId === tabId) refresh() })
+  chrome.runtime.onMessage.addListener(message => { if (message?.type === 'state-changed') { ++stateToken; applyState(message.state) } else if (message?.type === 'panel-changed' && message.tabId === tabId) refresh(); else if (message?.type === 'friend-changed' && message.tabId === tabId) { if (lastView) lastView.friend = message.friend; panel.setFriend(message.friend) } })
   // Chỉ theo tab của cửa sổ chứa bảng: CRM mở hay được đưa lên ở cửa sổ khác không được kéo bảng rời tab Zalo.
   let ownWindow = null
   const early = new Map() // cửa sổ → tab được chọn trong lúc chưa biết bảng thuộc cửa sổ nào

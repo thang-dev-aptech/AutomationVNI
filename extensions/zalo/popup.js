@@ -146,11 +146,11 @@ const stepLine = (flow, next) => {
   const name = flow.zaloName || next.accountName || ''
   const crm = crmNameOf(flow.crmOrigin)
   switch (flow.step) {
-    case 'zalo-tab': return flow.wait === 'sending' ? 'Đang đợi một lượt gọi Zalo kết thúc rồi mới tải lại tab Zalo.' : 'Đang mở tab Zalo và chờ tiện ích gắn vào…'
+    case 'zalo-tab': return flow.wait === 'sending' ? 'Đang đợi một lượt gọi Zalo kết thúc rồi mới tải lại tab Zalo.' : flow.reloaded ? 'Đang tải lại tab Zalo…' : 'Đang mở tab Zalo và chờ tiện ích gắn vào…'
     case 'zalo-account': return 'Hãy đăng nhập Zalo trên tab chat.zalo.me (quét mã QR). Tiện ích chờ tối đa 3 phút.'
     case 'crm': {
       const seen = (next.crm?.seen || []).find(item => item.origin === flow.crmOrigin)
-      return seen ? 'Đang kiểm tra quyền trên CRM…' : `Hãy đăng nhập ${crm} trên tab vừa mở. Tiện ích chờ tối đa 5 phút.`
+      return seen ? 'Đang kiểm tra quyền trên CRM…' : !flow.crmShown ? `Đang tải lại trang ${crm}…` : `Hãy đăng nhập ${crm} trên tab vừa mở (nếu được hỏi). Tiện ích chờ tối đa 5 phút.`
     }
     case 'choose-crm': return 'Chọn CRM để kết nối.'
     case 'pairing': return `Đang ghép Zalo “${name}” vào ${crm}…`

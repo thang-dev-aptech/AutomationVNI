@@ -1279,3 +1279,32 @@ test('friend: mời từ danh sách thành viên mang nguồn nhóm; mã nhóm l
   assert.deepEqual({ reqsrc, srcParams }, { reqsrc: 21, srcParams: '{"groupid":"1001"}' })
   assert.equal((await w.call('friend-request', { groupId: 'abc' })).reason, 'sai-lenh'); assert.equal(w.p.fetches.length, 1)
 })
+
+// ── 1.13.0: danh sách bạn bè ──
+const contactWorld = (rows, code = 0) => { const w = friendWorld(() => ({ error_code: code, data: code ? null : rows })); return { ...w, contacts: () => w.call('contact-list', { itemId: undefined }, {}) } }
+const flagEvents = p => p.events.filter(e => e.kind === 'friend-flags')
+test('contact-list: một lời gọi GET, chỉ mã người ra khỏi trang; bỏ chính mình và chat ẩn', async () => {
+  const w = contactWorld([{ userId: '9101', isFr: 1, displayName: 'Lan', phoneNumber: '84900000000' }, { userId: '9102', isFr: 1 }, { userId: '9103', isFr: 0 }, { userId: '9104' }, { userId: 'me', isFr: 1 }]); w.p.hide(['9102'])
+  const answer = await w.contacts()
+  assert.equal(answer.reason, 'da-gui')
+  assert.deepEqual(JSON.parse(JSON.stringify(answer.banBe)), { ds: ['9101', '9104'], du: true })
+  const [{ url, init }] = w.p.fetches, at = new URL(url)
+  assert.equal(at.origin + at.pathname, 'https://pr.zalo.me/api/social/friend/getfriends'); assert.equal(init.method, 'GET'); assert.equal(init.body, undefined)
+  const params = JSON.parse(await w.p.core.aesDecode(KEY, at.searchParams.get('params')))
+  assert.deepEqual([params.page, params.count, params.incInvalid], [1, 20000, 1])
+  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind !== 'hidden')]), /Lan|84900000000|IMEI-1234|9102/)
+})
+test('contact-list: dữ liệu lạ và mã lỗi đều không có danh sách', async () => {
+  assert.equal((await contactWorld({ la: 1 }).contacts()).reason, 'sai-du-lieu')
+  const refused = await contactWorld([], 114).contacts()
+  assert.deepEqual([refused.reason, refused.errorCode], ['loi-zalo', 114]); assert.equal(refused.banBe, undefined)
+  assert.deepEqual(JSON.parse(JSON.stringify((await contactWorld([]).contacts()).banBe)), { ds: [], du: true })
+})
+test('friend-flags: chưa biết chat ẩn thì giữ trong trang; biết rồi mới phát, không có người ẩn, chỉ mã và cờ', () => {
+  const p = makePage(); p.login('me')
+  panelParse(p, { error_code: 0, data: { changed_profiles: { '9101_0': { userId: '9101', isFr: 1, displayName: 'Lan' }, 9102: { isFr: 0 }, 9103: { isFr: 1 }, 9104: { displayName: 'không có cờ' } } } })
+  assert.equal(flagEvents(p).length, 0)
+  p.hide(['9103']); panelParse(p, { data: { unchanged_profiles: { 9105: { isFr: 1 } } } })
+  assert.deepEqual(flagEvents(p).flatMap(e => JSON.parse(JSON.stringify(e.flags))).sort((a, b) => a.id - b.id), [{ id: '9101', friend: true }, { id: '9102', friend: false }, { id: '9105', friend: true }])
+  assert.doesNotMatch(JSON.stringify(flagEvents(p)), /Lan|9103|9104/)
+})

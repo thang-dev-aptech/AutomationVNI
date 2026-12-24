@@ -361,7 +361,7 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
     public async Task<IActionResult> GrantActiveCall([FromBody] ActiveCallGrantRequest request, CancellationToken ct)
     {
         var friend = FriendCalls.IsFriend(request.Kind);
-        if ((!friend && request.Kind is not ("group-history" or "group-names" or "group-members")) || request.Nonce is not { } nonce || nonce == Guid.Empty
+        if ((!friend && request.Kind is not ("group-history" or "group-names" or "group-members" or "contact-list")) || request.Nonce is not { } nonce || nonce == Guid.Empty
             || friend != request.ItemId.HasValue || request.ItemId == Guid.Empty)
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Yêu cầu giấy phép không hợp lệ."));
         var reply = await service.GrantActiveCallAsync(DeviceId(), Uid(), request.Kind!, nonce, ct, request.ItemId);

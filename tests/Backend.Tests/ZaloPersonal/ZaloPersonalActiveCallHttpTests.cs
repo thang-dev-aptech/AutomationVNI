@@ -122,6 +122,8 @@ public sealed class ZaloPersonalActiveCallHttpTests
         Assert.False(waitingJson.GetProperty("success").GetBoolean());
         Assert.Equal("cho-ban-giao", waitingJson.GetProperty("data").GetProperty("reason").GetString());
         Assert.Equal(300000, waitingJson.GetProperty("data").GetProperty("retryAfterMs").GetInt32());
+        // Loại lời gọi lấy danh sách bạn bè được nhận và đi qua cùng luật.
+        Assert.Equal(HttpStatusCode.Conflict, (await client.SendAsync(Req(HttpMethod.Post, Base, token, new { kind = "contact-list", nonce = Guid.NewGuid() }))).StatusCode);
 
         var stateBefore = await JsonAsync(await client.SendAsync(Req(HttpMethod.Get, Base + "/state", token)));
         Assert.True(stateBefore.GetProperty("success").GetBoolean());

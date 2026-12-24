@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.12.1')
+    assert.equal(report.phienBan, '1.13.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,7 +2618,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.12.1')
+    assert.equal(manifest.version, '1.13.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -5652,5 +5652,117 @@ test('Chromium 1.12.0: màn thành viên mở đúng nhóm đang mở trong Zalo
     await w.waitFor(async () => await title() === 'Lớp 1001004' && !await locked() && (await memberBoxes(w, page)).length === 2, 'chưa mở được nhóm vừa tìm', 60000)
     await clickRow(w, w.zaloTab, 'g1001001'); await zaloShows('1001001')
     await w.waitFor(async () => await title() === 'Lớp 1001001', 'tìm nhóm xong thì không đi theo Zalo nữa', 10000)
+  } finally { await w.close() }
+})
+
+// ── 1.13.0: nhận ra người đã là bạn; bấm Kết nối thì tự tải lại hai trang ─────────────
+const contactCalls = w => w.zalo.requests.filter(row => row.kind === 'contacts')
+const contactsReady = (w, count) => w.waitFor(async () => { const { contacts } = await w.state(); return contacts?.at && contacts.count === count }, async () => `chưa có danh sách bạn bè: ${JSON.stringify((await w.state()).contacts)}`, 60000)
+const memberBoxesByName = (w, page) => w.run(page, `[...document.querySelectorAll('[data-part="people"] .person')].map(row => ({ off: row.querySelector('input').disabled, state: row.querySelector('.st').textContent }))`)
+const contactText = (w, page) => partText(w, page, 'contacts')
+
+test('Chromium 1.13.0: danh sách bạn bè hỏi một lần, chỉ giữ mã trên máy; thành viên và khách đã là bạn không mời lại được', { timeout: 300000 }, async () => {
+  const people = screenPeople(3), stranger = '880999999'
+  const w = await memberWorld({ 1001: memberInfo(5) }, world => {
+    world.crm.contactList = true; world.crm.friendPeople = people
+    world.crm.zaloIds = { [people[1].customerId]: ['880555555'], [people[2].customerId]: ['880666666'] }
+    world.zalo.contacts = [memberId(1), '880555555', stranger]
+  })
+  try {
+    await contactsReady(w, 3)
+    assert.equal(contactCalls(w).length, 1)
+    assert.deepEqual(Object.keys(contactCalls(w)[0].params).sort(), ['actiontime', 'avatar_size', 'count', 'imei', 'incInvalid', 'page'])
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberText(w, page)).includes('5 thành viên, không tính bạn'), 'chưa lấy xong tên', 90000)
+    await w.waitFor(async () => (await memberBoxes(w, page)).some(row => row.state === 'Đã là bạn'), 'chưa nhận ra người đã là bạn')
+    assert.deepEqual((await memberBoxes(w, page)).filter(row => row.off).map(row => row.id), [memberId(1)])
+    // Kể cả khi màn bị sửa để tick được, phần nền vẫn từ chối người đã là bạn.
+    assert.equal(await w.run(w.sw, `load().then(s => friendBook(s).yes.has(${JSON.stringify(memberId(1))}))`), true)
+
+    const list = await openFriends(w, { rows: 3 })
+    const rows = () => memberBoxesByName(w, list)
+    await w.waitFor(async () => (await rows()).filter(row => row.off).length === 1, async () => JSON.stringify(await rows()))
+    assert.deepEqual((await rows()).map(row => [row.off, row.state]), [[false, 'Chưa mời'], [true, 'Đã là bạn'], [false, 'Chưa mời']])
+    await w.run(list, `document.querySelector('[data-action="pick-all"]').click(); 1`)
+    await w.waitFor(async () => (await sendButton(w, list)).text === 'Gửi lời mời cho 2 người', async () => (await sendButton(w, list)).text)
+    assert.match(await contactText(w, list), /Danh sách bạn bè: 3 người/)
+
+    // Cập nhật tay: hết là bạn thì mở lại, thành bạn thì khoá và bỏ khỏi lựa chọn.
+    w.zalo.contacts = ['880666666']
+    await w.run(list, `document.querySelector('[data-action="contacts-refresh"]').click(); 1`)
+    await contactsReady(w, 1)
+    assert.equal(contactCalls(w).length, 2)
+    const calls = w.zalo.requests.filter(row => ['contacts', 'names', 'profiles', 'cloud'].includes(row.kind))
+    for (const gap of gaps(calls)) assert.ok(gap >= 15000, `hai lời gọi chỉ cách ${gap} ms`)
+    await w.waitFor(async () => JSON.stringify((await rows()).map(row => row.off)) === '[false,false,true]', async () => JSON.stringify(await rows()), 20000)
+    await w.waitFor(async () => (await sendButton(w, list)).text === 'Gửi lời mời cho 1 người', async () => (await sendButton(w, list)).text)
+
+    assert.doesNotMatch(JSON.stringify(w.crm.log) + JSON.stringify(w.crm.friendPanel), new RegExp(`${stranger}|880555555|880666666|TEN-BAN-KHONG-GUI|84900000099`), 'danh sách bạn bè không được lên CRM')
+    assert.doesNotMatch(await everythingKept(w), /TEN-BAN-KHONG-GUI|84900000099/, 'chỉ giữ mã')
+    const report = JSON.stringify(await w.report())
+    assert.doesNotMatch(report, /8809|8805|8806/); assert.match(report, /"soNguoi":1/)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: Zalo báo lỗi hoặc CRM bản cũ thì chỉ ghi lại, không dừng an toàn, không hỏi lại trong ngày', { timeout: 240000 }, async () => {
+  const w = await screenWorld(screenPeople(2), undefined, world => { world.crm.contactList = true; world.zalo.contactCode = 114 })
+  try {
+    await w.waitFor(async () => (await w.state()).contacts?.error, 'chưa ghi lỗi', 60000)
+    const state = await w.state()
+    assert.equal(state.contacts.error, 'loi-zalo-114'); assert.equal(state.halt ?? null, null); assert.equal(haltOf(w).haltReason ?? null, null)
+    const page = await openFriends(w, { rows: 2 })
+    assert.match(await contactText(w, page), /Zalo báo lỗi 114/)
+    await w.alarmTicks(3)
+    assert.equal(contactCalls(w).length, 1)
+    w.crm.contactList = false
+    await w.run(page, `document.querySelector('[data-action="contacts-refresh"]').click(); 1`)
+    await w.waitFor(async () => (await contactText(w, page)).includes('CRM chưa cập nhật'), async () => contactText(w, page), 40000)
+    assert.equal(contactCalls(w).length, 1); assert.equal((await w.state()).halt ?? null, null)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: nhãn bạn bè của khách đang chat đổi tại chỗ theo dữ liệu Zalo tự tải, ghi chú đang gõ còn nguyên', { timeout: 180000 }, async () => {
+  const { w, id, open } = await setupPanelFoundation()
+  try {
+    const peer = '880777777', other = '880888888'
+    await setupDone(w, w.zalo.uid); await panelTestAuth(w)
+    await w.setStore({ serverChats: [`direct:${peer}`] })
+    w.crm.panelChats.set(peer, { kind: 'direct', canWrite: true, customer: { id: crypto.randomUUID(), displayName: 'Khách thử', phoneE164: '', tags: [], notes: [] } })
+    await open({ threadId: peer, isGroup: false })
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await panelScreen(w, page, 'customer')
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-part="friend"]')`), async () => w.run(page, 'document.body.innerText'))
+    assert.equal(await partText(w, page, 'friend'), 'Chưa rõ đã kết bạn chưa')
+    await w.run(page, `document.querySelector('textarea').value = 'đang gõ dở'; 1`)
+    const profile = (who, isFr) => w.run(w.zaloTab, `JSON.parse(${JSON.stringify(JSON.stringify({ error_code: 0, data: { changed_profiles: { [who]: { userId: who, isFr, displayName: 'TEN-BAN-KHONG-GUI' } } } }))}); 1`)
+    await profile(other, 1); await profile(peer, 1)
+    await w.waitFor(async () => await partText(w, page, 'friend') === 'Đã là bạn', async () => partText(w, page, 'friend'), 10000)
+    await profile(peer, 0)
+    await w.waitFor(async () => await partText(w, page, 'friend') === 'Chưa kết bạn', async () => partText(w, page, 'friend'), 10000)
+    assert.equal(await w.run(page, `document.querySelector('textarea').value`), 'đang gõ dở')
+    assert.doesNotMatch(await everythingKept(w), /TEN-BAN-KHONG-GUI/)
+    assert.doesNotMatch(JSON.stringify(w.crm.log), new RegExp(other))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: bấm Kết nối thì tab Zalo và tab CRM đang mở đều được tải lại đúng một lần, không mở thêm tab', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  w.zalo.hiddenIds = []
+  try {
+    await w.launch(); await loggedIn(w)
+    const crmUrl = `http://127.0.0.1:${w.crm.port}/`
+    const { targetId } = (await w.call('Target.createTarget', { url: `${crmUrl}Inbox` })).result
+    const crmTab = (await w.call('Target.attachToTarget', { targetId, flatten: true })).result.sessionId
+    await w.waitFor(async () => await w.run(crmTab, `document.readyState === 'complete'`), 'trang CRM chưa tải')
+    for (const session of [w.zaloTab, crmTab]) await w.run(session, 'window.__truocKhiNoi = 1')
+    await w.pair()
+    assert.equal(await w.run(w.zaloTab, 'window.__truocKhiNoi ?? null'), null, 'tab Zalo chưa được tải lại')
+    assert.equal(await w.run(crmTab, 'window.__truocKhiNoi ?? null'), null, 'tab CRM chưa được tải lại')
+    const pages = (await w.call('Target.getTargets')).result.targetInfos.filter(x => x.type === 'page')
+    assert.equal(pages.filter(x => x.url.startsWith(crmUrl)).length, 1, 'không mở thêm tab CRM')
+    assert.equal(pages.filter(x => x.url.startsWith(`http://127.0.0.1:${w.zalo.port}/`)).length, 1)
+    for (const session of [w.zaloTab, crmTab]) await w.run(session, 'window.__sauKhiNoi = 1')
+    await sleep(3000)
+    for (const session of [w.zaloTab, crmTab]) assert.equal(await w.run(session, 'window.__sauKhiNoi ?? null'), 1, 'nối xong rồi thì không tải lại nữa')
   } finally { await w.close() }
 })

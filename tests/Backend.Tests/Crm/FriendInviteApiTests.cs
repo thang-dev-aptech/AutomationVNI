@@ -280,7 +280,7 @@ public sealed partial class FriendInviteApiTests
         Assert.Equal(["items", "total"], data.EnumerateObject().Select(x => x.Name).Order());
         Assert.Equal(1, data.GetProperty("total").GetInt32());
         var item = Assert.Single(data.GetProperty("items").EnumerateArray().ToList());
-        Assert.Equal(["canInvite", "customerId", "name", "phone", "state", "stateAt"], item.EnumerateObject().Select(x => x.Name).Order());
+        Assert.Equal(["canInvite", "customerId", "name", "phone", "state", "stateAt", "zaloIds"], item.EnumerateObject().Select(x => x.Name).Order());
         Assert.Equal((id, "Trần Thị B", "+84912345678", "none"), (item.GetProperty("customerId").GetGuid(), item.GetProperty("name").GetString(),
             item.GetProperty("phone").GetString(), item.GetProperty("state").GetString()));
     }

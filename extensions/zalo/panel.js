@@ -29,6 +29,15 @@ async function load(tabId, viewToken) {
   current.seq = r.seq
   return r
 }
+const FRIEND_TEXT = { yes: 'Đã là bạn', no: 'Chưa kết bạn' }
+/** Đã là bạn với tài khoản Zalo này chưa. Đổi thì sửa đúng nhãn này, để ghi chú đang gõ không mất. */
+function setFriend(friend) {
+  const label = document.querySelector('[data-part="friend"]'), text = FRIEND_TEXT[friend] || 'Chưa rõ đã kết bạn chưa'
+  if (!label) return
+  if (label.textContent !== text) label.textContent = text
+  label.className = friend === 'yes' ? 'pill' : 'muted'
+}
+function friendLabel(parent, friend) { const line = node('p', null, parent); node('span', '', line).dataset.part = 'friend'; setFriend(friend) }
 function renderCustomerScreen(el, screen, view) {
   root = el
   // Giữ đúng các thông báo của thẻ khách 1.7.0 (spec §3.4).
@@ -36,14 +45,15 @@ function renderCustomerScreen(el, screen, view) {
   if (!view || view.waiting) { node('p', 'Đang chờ tab Zalo', root); return }
   if (messages[view.show]) { const s = section(); node('p', messages[view.show], s); if (view.show === 'need-crm') button(s, 'Mở CRM', () => send('panel-open-crm')); return }
   if (view.data?.kind === 'group') { node('p', 'Chat nhóm không có thẻ khách.', root); return }
-  if (!view.data?.customer) { const s = section(); node('p', 'Chưa có trong CRM', s); button(s, 'Mở CRM', () => send('panel-open-crm')); return }
-  renderCustomer(view.data, screen)
+  if (!view.data?.customer) { const s = section(); node('p', 'Chưa có trong CRM', s); friendLabel(s, view.friend); button(s, 'Mở CRM', () => send('panel-open-crm')); return }
+  renderCustomer(view.data, screen, view.friend)
 }
 function renderRepliesScreen(el, view) { root = el; return renderReplies(view.data || {}) }
-function renderCustomer(data, screen) {
+function renderCustomer(data, screen, friend) {
   const c = data.customer, s = section('Khách CRM')
   if (screen !== 'customer' && screen !== 'tags') s.hidden = true
   node('p', c.displayName || '', s); if (c.phoneE164) node('p', c.phoneE164, s)
+  friendLabel(s, friend)
   button(s, 'Mở trong CRM', () => send('panel-open-crm', { customerId: c.id })).prepend(globalThis.ZaloIcons.icon('external-link'))
   const tags = node('div', null, s); node('span', 'Thẻ: ', tags)
   for (const tag of c.tags || []) { const chip = node('span', tag.name, tags, 'chip'); if (data.canWrite) button(chip, '×', async () => { const r = await send('panel-tag', { customerId: c.id, tagId: tag.id, on: false }); if (r?.ok) globalThis.ZaloPanelRefresh?.() }) }
@@ -73,4 +83,4 @@ async function renderReplies(data) {
     }
   }; input.addEventListener('input', draw); draw()
 }
-globalThis.ZaloPanel = { load, renderCustomerScreen, renderRepliesScreen }
+globalThis.ZaloPanel = { load, setFriend, renderCustomerScreen, renderRepliesScreen }

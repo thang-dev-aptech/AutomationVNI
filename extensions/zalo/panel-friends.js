@@ -90,9 +90,46 @@
     if (wasOpen && !batchOpen()) refreshRows()
   }
 
+  // ── Danh sách bạn bè (dùng chung với màn Thành viên nhóm) ─────────────────────────
+  const CONTACT_PROBLEM = {
+    'crm-cu': 'CRM chưa cập nhật bản có phần này. Nhờ quản trị viên cập nhật CRM.', 'loi-crm': 'Không gọi được CRM, tiện ích sẽ tự thử lại.', 'het-han-ngay': 'Hôm nay đã dùng hết số lần hỏi Zalo, mai cập nhật tiếp.',
+    'het-han-gio': 'Giờ này đã dùng hết số lần hỏi Zalo, tiện ích sẽ tự thử lại.', 'khong-phai-may-chinh': 'Máy khác của tài khoản này đang làm việc với Zalo.', 'chua-san-sang': 'Tiện ích đang chuẩn bị dữ liệu, sẽ tự thử lại.', 'khac-tai-khoan': 'Tab Zalo vừa đổi tài khoản, hãy cập nhật lại.',
+  }
+  const when = at => new Date(at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+  /** Dòng "Danh sách bạn bè" và nút cập nhật. Trả hàm vẽ lại theo trạng thái mới. */
+  function contactRow(parent) {
+    const box = node('div', null, parent, 'contacts'); box.dataset.part = 'contacts'
+    const text = node('p', '', box, 'muted'), problem = node('p', '', box, 'warnbox'); text.setAttribute('role', 'status'); problem.setAttribute('role', 'status')
+    // aria-disabled thay cho disabled: vừa bấm xong con trỏ bàn phím vẫn ở nút.
+    const again = button(box, '', async () => {
+      if (again.getAttribute('aria-disabled') === 'true') return
+      again.setAttribute('aria-disabled', 'true')
+      const answer = await send({ type: 'contacts-refresh' })
+      if (!answer?.ok) { draw(state); say(problem, answer?.reason === 'dang-dung' ? 'Zalo đang dừng an toàn, gỡ dừng rồi cập nhật lại.' : 'Chưa cập nhật được, hãy thử lại.') }
+    }); again.dataset.action = 'contacts-refresh'
+    const say = (element, value) => { if (element.textContent !== value) element.textContent = value; element.hidden = !value }
+    const draw = next => {
+      const contacts = next?.contacts, busy = !!contacts && contacts.status !== 'idle'
+      box.hidden = !contacts; if (!contacts) return
+      say(text, contacts.at ? `Danh sách bạn bè: ${contacts.count.toLocaleString('vi-VN')} người, lấy lúc ${when(contacts.at)}.` : 'Chưa lấy danh sách bạn bè, nên có thể chưa nhận ra người đã là bạn.')
+      say(problem, contacts.error ? CONTACT_PROBLEM[contacts.error] || core.stopText(contacts.error) : '')
+      const label = contacts.status === 'running' ? 'Đang cập nhật…' : busy ? 'Đang chờ tới lượt…' : 'Cập nhật bạn bè'
+      if (again.textContent !== label) again.textContent = label
+      again.setAttribute('aria-disabled', String(busy))
+    }
+    draw(state)
+    return draw
+  }
+
   /** Gọi mỗi khi có trạng thái mới. Chỉ phần tiến độ được vẽ lại. */
   function update(next) {
+    const before = state?.contacts
     state = next
+    if (ui?.root.isConnected) {
+      ui.contacts?.(next)
+      // Có danh sách bạn bè mới: hỏi lại các dòng đang hiện, ai đã là bạn thì khoá.
+      if (before && next?.contacts && (before.at !== next.contacts.at || before.count !== next.contacts.count) && !s.unverified) refreshRows()
+    }
     if (s.key !== keyOf(next)) { reset(keyOf(next)); if (ui?.root.isConnected) render(ui.root, next) }
     noteLogin(next)
     if (!next?.connected || !['done', 'skipped'].includes(next.setup?.status)) return
@@ -117,6 +154,7 @@
     const details = node('details', null, ui.progress); node('summary', 'Xem từng người', details); ui.progressRows = node('div', null, details, 'people')
 
     const pick = ui.pick = node('section', null, root); pick.dataset.part = 'pick'
+    ui.contacts = contactRow(pick)
     const bar = node('div', null, pick, 'row')
     ui.source = node('select', null, bar); ui.source.setAttribute('aria-label', 'Nguồn'); ui.source.addEventListener('change', () => { s.source = ui.source.value; emptyList(); loadList() })
     ui.import = button(bar, 'Nhập Excel', () => ui.file.click()); ui.import.prepend(globalThis.ZaloIcons.icon('upload'))
@@ -417,5 +455,5 @@
 
   // Màn Thành viên nhóm dùng chung phiên đăng nhập, lời chào và cách báo lỗi với màn này.
   const session = () => ({ key: s.key, staffId: s.staffId, unverified: s.unverified, error: s.currentError, current: s.current, replies: s.replies, seq: s.seq })
-  globalThis.ZaloFriends = { render, update, sub, session, reload: loadCurrent, loadReplies, greet, refusal, daysNeeded, shared: { node, button, ask, PERSON, MAX_PEOPLE, MAX_MESSAGE }, onChange: fn => { changed = fn } }
+  globalThis.ZaloFriends = { render, update, sub, session, reload: loadCurrent, loadReplies, greet, refusal, daysNeeded, shared: { node, button, ask, contactRow, PERSON, MAX_PEOPLE, MAX_MESSAGE }, onChange: fn => { changed = fn } }
 })()
