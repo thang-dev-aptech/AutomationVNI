@@ -1088,11 +1088,12 @@ test('friend: đổi tài khoản lúc mã hoá thì không phát; lúc chờ ph
 })
 
 test('friend: mã tìm được là chat ẩn, chính mình hoặc thiếu mã thì không gửi được; mã dạng số là sai dữ liệu', async () => {
+  // `id` là mã lệnh, có giờ hiện tại nên đôi khi tự chứa chuỗi 9001: bỏ ra trước khi so.
   for (const uid of ['9001', 'me', undefined]) {
     const w = friendWorld(() => ({ error_code: 0, data: { uid } })); w.p.hide(['9001'])
     const result = await w.call('friend-lookup')
     assert.equal(result.friendResult, 'unavailable'); assert.ok(!('peerUid' in result))
-    assert.doesNotMatch(JSON.stringify(w.p.events.filter(e => e.kind === 'request-result')), /9001/)
+    assert.doesNotMatch(JSON.stringify(w.p.events.filter(e => e.kind === 'request-result').map(({ id: _id, ...rest }) => rest)), /9001/)
   }
   const w = friendWorld(() => ({ error_code: 0, data: { uid: 9001 } }))
   assert.equal((await w.call('friend-lookup')).reason, 'sai-du-lieu')

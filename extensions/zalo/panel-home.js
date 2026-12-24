@@ -4,7 +4,7 @@
   const param = new URLSearchParams(location.search).get('tab')
   const pinned = param !== null && /^\d+$/.test(param) && Number.isSafeInteger(Number(param)) ? Number(param) : null
   const FOLLOW_DELAY = 800
-  let tabId = pinned, state = null, mode = '', lastView = null, stateToken = 0, viewToken = 0
+  let tabId = pinned, state = null, mode = '', lastView = null, openGroup, moreError = '', stateToken = 0, viewToken = 0
   const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.onclick = fn; return b }
   const send = msg => chrome.runtime.sendMessage(msg).catch(() => null)
@@ -13,7 +13,7 @@
   const open = () => state?.connected && ['done', 'skipped'].includes(state.setup?.status)
   const target = s => !s?.connected ? 'connect' : s.setup?.status === 'running' ? 'lock' : ['done', 'skipped'].includes(s.setup?.status) ? 'home' : 'lock'
   const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
-  const invalidate = () => { ++viewToken; lastView = null; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
+  const invalidate = () => { ++viewToken; lastView = null; openGroup = undefined; moreError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
   const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
@@ -117,7 +117,7 @@
   function applyState(next) {
     if (!next) return
     const previous = state, dest = target(next); state = next; friends.update(next); members.update(next)
-    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (['screen:chat', 'screen:old', 'screen:names'].includes(mode)) { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
+    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (mode === 'screen:old') drawOld(); else if (['screen:chat', 'screen:names'].includes(mode)) { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
     // iframe kết nối tự nghe state-changed: dựng lại sẽ làm mất bước ghép đang dở.
     if (dest === 'connect' && mode === 'connect') return
     // Đang ở màn Kết nối CRM mở từ màn khoá/màn ô: giữ nguyên khi vẫn cùng UID đã ghép.
@@ -141,13 +141,59 @@
     if (answer.reload) return followGroup(FOLLOW_DELAY)
     members.follow(answer.group)
   }
+  /** Màn Tin cũ cần biết nhóm nào đang mở trong Zalo. `openGroup`: undefined là đang hỏi, null là không mở nhóm nào. */
+  async function loadOpenGroup() {
+    const token = viewToken, answer = tabId == null ? null : await send({ type: 'panel-open-group', tabId })
+    if (token !== viewToken || mode !== 'screen:old' || answer?.waiting) return // đang chờ trang Zalo: phần nền sẽ báo `panel-changed`
+    if (answer?.reload) { await new Promise(done => setTimeout(done, FOLLOW_DELAY)); if (token === viewToken) loadOpenGroup(); return }
+    openGroup = answer?.group || null; drawOld()
+  }
+  /** Lần bấm "Lấy thêm tin cũ" của đúng nhóm đang mở đang tới đâu: chữ, hoặc đồng hồ đếm ngược. */
+  const moreLine = more => {
+    if (moreError) return core.moreText(moreError)
+    if (!more) return ''
+    if (more.status === 'waiting') return more.wait ? WAIT_TEXT[more.wait] || `Đang chờ: ${core.stopText(more.wait)}` : more.nextCallAt > Date.now() ? { until: more.nextCallAt, before: 'Hỏi Zalo sau', after: 'Đang hỏi Zalo' } : state.queueCount ? 'Đang gửi các tin đang chờ về CRM trước' : 'Đang hỏi Zalo'
+    if (more.status === 'error') return core.moreText(more.reason)
+    if (more.status === 'end') return 'Đã hết tin cũ của nhóm này.'
+    const got = more.added === null ? 'Đã lấy xong.' : more.added ? `Đã lấy thêm ${more.added} tin cũ.` : 'CRM đã có sẵn các tin vừa lấy.'
+    return `${got} ${more.ended ? 'Nhóm này đã hết tin cũ.' : 'Bấm lần nữa để lấy tin cũ hơn.'}`
+  }
+  const askMore = async () => {
+    const group = openGroup, token = viewToken; if (!group || root.querySelector('[data-part="more"] button')?.getAttribute('aria-disabled') === 'true') return
+    moreError = ''; const out = await send({ type: 'history-more', groupId: group.id })
+    if (token !== viewToken) return
+    moreError = out?.ok ? '' : out?.reason || 'loi-crm'; drawOld()
+  }
+  /** Dựng một lần rồi cập nhật tại chỗ, để nút đang chọn và dòng trạng thái không bị thay mới. */
+  function renderOld(body) {
+    body.dataset.part = 'old'
+    node('p', '', body).dataset.part = 'old-sum'; if (state.setup) node('progress', null, body)
+    node('p', '', body, 'warnbox').dataset.part = 'old-stop'
+    const auto = node('div', null, body, 'acts-row')
+    button(auto, 'Tạm dừng', () => send({ type: 'history-pause' })); button(auto, 'Tiếp tục', () => send({ type: 'history-resume' }))
+    const box = node('section', null, body, 'card more'); box.dataset.part = 'more'
+    node('h2', 'Nhóm đang mở', box); node('p', '', box).dataset.part = 'more-group'
+    button(box, 'Lấy thêm tin cũ', askMore, 'primary'); node('p', '', box, 'muted').setAttribute('role', 'status')
+    drawOld(); if (openGroup === undefined) loadOpenGroup()
+  }
+  function drawOld() {
+    const part = id => root.querySelector(`[data-part="${id}"]`), box = part('more'); if (!box) return
+    setText(part('old-sum'), `${oldSub()} nhóm đã lấy tin cũ · ${state.history?.messages || 0} tin`)
+    const bar = part('old').querySelector('progress'); if (bar && state.setup) drawBar(bar, tasks().find(task => task.id === 'old'))
+    const stop = state.history?.status === 'paused' && state.history.reason ? core.stopText(state.history.reason) : ''
+    part('old-stop').hidden = !stop; setText(part('old-stop'), stop)
+    const more = openGroup && state.more?.groupId === openGroup.id ? state.more : null, ended = more?.status === 'end' || !!more?.ended
+    setText(part('more-group'), openGroup ? openGroup.name : openGroup === null ? 'Hãy bấm mở một nhóm trong Zalo. Chat cá nhân không có nút này: hãy cuộn lên trong Zalo Web, tin hiện ra sẽ tự về CRM.' : 'Đang chờ tab Zalo')
+    const b = box.querySelector('button'); b.hidden = openGroup === null; b.setAttribute('aria-disabled', String(!openGroup || more?.status === 'waiting' || ended)) // không dùng `disabled`: nút đang chọn sẽ mất chỗ đứng của bàn phím
+    setText(box.querySelector('[role="status"]'), openGroup ? moreLine(more) || 'Mỗi lần bấm lấy tối đa 50 tin cũ hơn và hỏi Zalo một lần.' : '')
+  }
   async function refreshView() {
     if (mode === 'screen:members' && open()) return followGroup(FOLLOW_DELAY)
     if (!open() || !(mode === 'home' || mode.startsWith('screen:')) || mode === 'screen:friends') return // màn này không đọc gì về chat đang mở
     const token = viewToken, result = await panel.load(tabId, token)
     if (token !== viewToken || !open()) return
     lastView = result
-    if (mode === 'home') home(); else if (chatScreen()) screen(mode.slice(7)) // không dựng lại iframe kết nối
+    if (mode === 'home') home(); else if (chatScreen() && mode !== 'screen:old') screen(mode.slice(7)) // không dựng lại iframe kết nối; màn Tin cũ không dùng phần khách
   }
   // Chờ trạng thái mới rồi mới đọc khách: trạng thái cũ (vd UID khác đã xong) không được mở đường cho panel-view khi nền đang khoá.
   // Lần làm mới mới hơn (viewToken đổi) tự đọc khách; state-changed đến giữa chừng cũng mới hơn get-state này.
@@ -165,7 +211,7 @@
     else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else panel.renderRepliesScreen(body, lastView) }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
     else if (id === 'chat') { node('p', `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, body); screenBar(body, 'chat'); chatNames(body, state.chats || []) }
-    else if (id === 'old') { node('p', `${oldSub()} nhóm đã lấy tin cũ · ${state.history?.messages || 0} tin`, body); screenBar(body, 'old'); if (state.history?.status === 'paused' && state.history.reason) node('p', core.stopText(state.history.reason), body, 'warnbox'); button(body, 'Tạm dừng', () => send({ type: 'history-pause' })); button(body, 'Tiếp tục', () => send({ type: 'history-resume' })) }
+    else if (id === 'old') renderOld(body)
     else if (id === 'names') { const missing = state.setup?.steps?.names?.missing || 0; node('p', namesAsked() ? (missing ? `Đã hỏi hết. Zalo chưa trả tên cho ${missing} nhóm` : 'Đã có tên mọi nhóm') : `Nhóm chưa có tên: ${namesSub()}`, body); screenBar(body, 'names'); button(body, 'Thử lấy tên nhóm', () => send({ type: 'group-names-retry' })) }
   }
   // Nền chặn mở khi seq cũ; bảng làm mới như các thao tác trong panel.js.

@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.14.0')
+  assert.equal(manifest.version, '1.15.0')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1492,4 +1492,38 @@ test('1.13.0: chỉ nói "chưa kết bạn" khi có cờ riêng hoặc đã có
 test('1.13.0: lý do CRM từ chối giữ nguyên mã, chuỗi lạ thành "khac"', () => {
   for (const code of ['dang-co-luot', 'het-han-ngay', 'het-han-gio', 'khong-phai-may-chinh', 'dung-an-toan']) assert.equal(core.crmReason(code), code)
   for (const bad of ['Có chữ', 'a b', '<b>', '', 'x'.repeat(41), null]) assert.ok(['khac', 'null'].includes(core.crmReason(bad)))
+})
+
+// ── 1.15.0: nhân viên bấm "Lấy thêm tin cũ" ──
+test('1.15.0 planHistoryPage `more`: nhóm đã đủ 100 vẫn nhận trọn một trang, giữ trạng thái đã chốt, nhớ con trỏ và lúc hết tin', () => {
+  const many = Array.from({ length: 50 }, (_, i) => msg(i + 1))
+  const plan = (page, existing, more = true) => core.planHistoryPage({ messages: many, groupId: '123', crmThreadId: 'g123', hidden: new Set(), page: { next: '77', hasMore: 1, isOld: 1, count: 50, ...page }, more, existing: emptyExisting({ historyCount: 100, calls: 3, done: true, doneReason: 'du-100', ...existing }) })
+  let out = plan({}, {})
+  assert.deepEqual([out.puts.length, out.countAfter, out.overCap], [50, 150, 0])
+  assert.deepEqual(out.group, { done: true, doneReason: 'du-100', cursor: '77', isOld: 1 })
+  assert.equal(plan({}, {}, false).puts.length, 0) // phần tự động vẫn dừng ở 100
+  assert.equal(plan({ hasMore: 0 }, {}).group.ended, true)
+  assert.equal(plan({ next: null }, {}).group.ended, true)
+  assert.equal(plan({ next: null, hasMore: 0, count: 0, endCode: -69 }, {}).group.ended, true)
+  // Chốt vì hết lượt khi mới có 60 tin: lấy thêm không mở lại phần tự động.
+  out = plan({}, { historyCount: 20, calls: 1, doneReason: 'het-luot' })
+  assert.deepEqual([out.group.done, out.group.doneReason, out.countAfter], [true, 'het-luot', 70])
+  // Nhóm phần tự động chưa lấy: bấm một lần rồi phần tự động đi tiếp trang sau.
+  out = plan({}, { historyCount: 0, calls: 1, done: false, doneReason: '' })
+  assert.deepEqual(out.group, { done: false, doneReason: '', cursor: '77', isOld: 1 })
+})
+test('1.15.0 historyEnded: đọc được cả bản ghi của bản cũ', () => {
+  const g = extra => ({ calls: 2, cursor: '77', done: true, doneReason: 'du-100', ...extra })
+  assert.deepEqual([undefined, g(), g({ doneReason: 'het-luot' }), { calls: 1, cursor: null, done: false, doneReason: '' }, { calls: 0, cursor: null, done: true, doneReason: 'trung-ma' }].map(core.historyEnded), [false, false, false, false, false])
+  assert.deepEqual([g({ ended: true }), g({ doneReason: 'het-tin' }), g({ doneReason: 'zalo-10002' }), g({ doneReason: 'khong-con-tro' }), g({ cursor: null })].map(core.historyEnded), [true, true, true, true, true])
+})
+test('1.15.0 moreView: chỉ của đúng liên kết, đợi quá 10 phút thì bỏ, kết quả cũ thì ẩn', () => {
+  const now = 1_000_000_000, more = (status, age, extra = {}) => ({ id: 'x', link: 'L', groupId: '123', status, at: now - age, ...extra })
+  assert.equal(core.moreView(null, 'L', now), null)
+  assert.equal(core.moreView(more('waiting', 0), 'M', now), null)
+  assert.equal(core.moreView(more('waiting', 0), null, now), null)
+  assert.deepEqual(core.moreView(more('waiting', 599999), 'L', now), { groupId: '123', status: 'waiting', added: null, ended: false, reason: '' })
+  assert.deepEqual(core.moreView(more('waiting', 600000), 'L', now), { groupId: '123', status: 'error', added: null, ended: false, reason: 'qua-lau' })
+  assert.deepEqual(core.moreView(more('done', 5, { added: 30, ended: true }), 'L', now), { groupId: '123', status: 'done', added: 30, ended: true, reason: '' })
+  assert.equal(core.moreView(more('done', 600000), 'L', now), null)
 })

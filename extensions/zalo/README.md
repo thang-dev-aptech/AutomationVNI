@@ -133,9 +133,9 @@ Sau khi ghép và đã biết danh sách chat ẩn, trang đọc kho `conversati
 
 ## Lấy lịch sử nhóm (từ bản 1.4.0)
 
-Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTTP mà Zalo Web dùng (`getrecentv2`/`getoldv2` của dịch vụ `group_cloud_message`, như `getCloudMessage` của zca-js). Mỗi lần hỏi đúng một nhóm, tối đa 50 tin, và tối đa 2 lần mỗi nhóm.
+Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTTP mà Zalo Web dùng (`getrecentv2`/`getoldv2` của dịch vụ `group_cloud_message`, như `getCloudMessage` của zca-js). Mỗi lần hỏi đúng một nhóm, tối đa 50 tin. Phần tự động hỏi tối đa 2 lần mỗi nhóm; muốn cũ hơn thì nhân viên bấm **Lấy thêm tin cũ** (mục dưới).
 
-- **Trần 100 tin mỗi nhóm, tính theo lần cài.** Ngắt kênh, ghép lại hay đổi CRM không đặt lại bộ đếm (nằm trong IndexedDB). Chỉ có hai cách về đầu: gỡ tiện ích rồi cài lại, hoặc Admin bấm **Ngắt và xoá toàn bộ** trong CRM rồi ghép lại (từ 1.9.6, CRM báo qua trường `historyEpoch` của `POST /pair`; mỗi lần xoá chỉ đặt lại một lần và chỉ cho đúng tài khoản đó). Giới hạn 60 lời gọi mỗi giờ và 200 mỗi ngày do CRM đếm, không bị đặt lại.
+- **Phần tự động có trần 100 tin mỗi nhóm, tính theo lần cài.** Ngắt kênh, ghép lại hay đổi CRM không đặt lại bộ đếm (nằm trong IndexedDB). Chỉ có hai cách về đầu: gỡ tiện ích rồi cài lại, hoặc Admin bấm **Ngắt và xoá toàn bộ** trong CRM rồi ghép lại (từ 1.9.6, CRM báo qua trường `historyEpoch` của `POST /pair`; mỗi lần xoá chỉ đặt lại một lần và chỉ cho đúng tài khoản đó). Giới hạn 60 lời gọi mỗi giờ và 200 mỗi ngày do CRM đếm, không bị đặt lại.
 - **Chat cá nhân không lấy thêm**: Zalo không có API tương tự. Chat cá nhân giữ phần tin cũ đã có từ bản 1.3.0.
 - Tiện ích không còn tự gửi lệnh 510/511. Nút "Thử lấy tin cũ" đã bỏ.
 - Mọi lời gọi cần **giấy phép của CRM** (`POST active-calls`, dùng một lần, hạn 10 giây): CRM quyết định máy chính, khoảng cách (15 giây cùng máy tính từ lúc cấp lượt trước, 120 giây khác máy), 60 lời gọi mỗi giờ và 200 mỗi ngày (giờ Việt Nam). Tên nhóm cũng đi qua giấy phép này. Trang Zalo kiểm lại hạn phát ngay trước khi gọi.
@@ -148,6 +148,17 @@ Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTT
 **API cloud** lấy hình dạng từ zca-js (2026-11-27). Nếu Zalo đổi API, tiện ích dừng an toàn (`sai-du-lieu`, `loi-zalo-<mã>`), không lặp. Lần thử thật đầu nên xem `coImei`, `coDiaChiLichSu` và lý do dừng.
 
 **Mã riêng của một nhóm (1.9.10).** Hai mã là câu trả lời về mục đang hỏi chứ không phải lỗi của tài khoản, nên chỉ chốt mục đó rồi sang nhóm sau: `10002` (mục không có lịch sử nhóm để đọc; suy ra từ các thư viện mã nguồn mở, Zalo không công bố nghĩa) và `-69` (Zalo Web gọi là `ERR_STOP_RETRY`: hết tin). Lý do chốt ghi là `zalo-<mã>`, báo cáo đếm ở `tin-cu-het_<mã>`. Nếu `tin-cu-het_10002` bằng số nhóm thì phải xem lại nghĩa của mã. Mọi mã khác vẫn dừng an toàn.
+
+### Nút "Lấy thêm tin cũ" (từ bản 1.15.0)
+
+Mở một nhóm trong Zalo Web, mở ô **Tin cũ** ở bảng bên rồi bấm **Lấy thêm tin cũ**.
+
+- **Mỗi lần bấm là đúng một lời gọi Zalo, tối đa 50 tin, cho nhóm đang mở.** Lần sau đi tiếp từ chỗ lần trước dừng, kể cả chỗ phần tự động dừng ở 100 tin. Bấm nhiều lần khi đang đợi vẫn là một lượt.
+- Lượt bấm dùng chung giấy phép CRM, khoảng cách giữa hai lời gọi và trần 60 lời gọi/giờ, 200 lời gọi/ngày với các việc khác. Nó đi trước tên nhóm và tin cũ tự động, nhưng phải đợi các tin đang chờ gửi về CRM xong.
+- Tới tin đầu tiên của nhóm thì bảng báo đã hết tin cũ và nút không gọi Zalo nữa.
+- Nhóm đang ẩn, nhóm CRM chưa nhận và chat cá nhân không dùng được nút này. Zalo không có API lấy tin cũ cho chat cá nhân.
+- CRM từ chối hoặc lượt đợi quá 10 phút thì chỉ báo ở nút, phần tự động không đổi trạng thái. Zalo trả lỗi thì theo luật dừng an toàn chung.
+- Sau **Ngắt và xoá lịch sử chat**, CRM vẫn bỏ qua tin có trước mốc xoá, kể cả tin lấy bằng nút này.
 
 ## Ảnh đại diện và số điện thoại của tài khoản đã ghép (kế hoạch 16/12/2026)
 
@@ -188,7 +199,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 
 - Chat mã hóa đầu cuối mà trang không giải mã được.
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
-- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích lấy thêm tối đa 100 tin cũ mỗi nhóm (xem mục trên).
+- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích tự lấy thêm tối đa 100 tin cũ mỗi nhóm, và từ bản 1.15.0 nhân viên bấm lấy thêm được (xem mục trên).
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
 - Gửi tin nhắn vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi. Lời mời kết bạn: xem mục Kết bạn.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
