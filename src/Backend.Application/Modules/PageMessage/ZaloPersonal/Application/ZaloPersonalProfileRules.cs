@@ -17,11 +17,11 @@ public sealed record ZaloPersonalPhoneCheck(string Status, string? E164);
 public static partial class ZaloPersonalProfileRules
 {
     /// <summary>
-    /// Miền ảnh đại diện Zalo được chấp nhận: máy chủ ảnh đại diện của zadn.vn, chỉ khác nhau ở cỡ ảnh (s75-, s120-, s240-…)
-    /// và ở ảnh nhóm (ava-grp-talk). CHƯA đối chiếu trên Zalo Web thật: ảnh từ miền khác bị bỏ và CRM hiện chữ cái đầu.
+    /// Miền ảnh đại diện Zalo được chấp nhận: máy chủ ảnh đại diện của zadn.vn, chỉ khác nhau ở cỡ ảnh (s75-, s120-, s240-…),
+    /// số máy chủ đi sau cỡ (s160-26-…) và ở ảnh nhóm (ava-grp-talk). Ảnh từ miền khác bị bỏ và CRM hiện chữ cái đầu.
     /// Giữ trùng với AVATAR_HOST trong extensions/zalo/core.js.
     /// </summary>
-    [GeneratedRegex(@"\A(?:s[0-9]{1,3}-)?ava(?<group>-grp)?-talk\.zadn\.vn\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A(?:s[0-9]{1,3}-(?:[0-9]{1,3}-)?)?ava(?<group>-grp)?-talk\.zadn\.vn\z", RegexOptions.CultureInvariant)]
     private static partial Regex AvatarHostRegex();
 
     public const int MaxAvatarLength = 500;

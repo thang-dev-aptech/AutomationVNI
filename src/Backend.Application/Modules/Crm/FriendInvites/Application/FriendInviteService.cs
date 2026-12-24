@@ -15,22 +15,23 @@ public sealed class FriendInviteService(
     private const int MaxTemplate = 2000, MaxSearch = 100, SelectAllPageSize = 500, MaxMemberName = 300;
     private const string StaffPause = "nhan-vien";
 
-    public async Task<FriendCandidateList> SearchAsync(string? search, Guid? tagId, int page, CancellationToken ct)
+    public async Task<FriendCandidateList> SearchAsync(Guid channelId, string? search, Guid? tagId, int page, CancellationToken ct)
     {
         var (items, total) = await store.SearchCandidatesAsync(SearchText(search), tagId, Math.Clamp(page, 1, 100_000), PageSize, ct);
-        return new(items.Select(ToDto).ToList(), total);
+        return new(await ToDtosAsync(channelId, items, ct), total);
     }
 
     /// <summary>Đi hết các khách khớp bộ lọc cho tới khi đủ một lượt gửi, nên không bỏ sót người mời được nằm ở cuối.</summary>
-    public async Task<FriendCandidateList> SelectAllAsync(string? search, Guid? tagId, CancellationToken ct)
+    public async Task<FriendCandidateList> SelectAllAsync(Guid channelId, string? search, Guid? tagId, CancellationToken ct)
     {
         var text = SearchText(search);
-        var picked = new List<FriendCandidateDto>();
+        var picked = new List<FriendCandidateRow>();
         for (var page = 1; ; page++)
         {
             var (items, total) = await store.SearchCandidatesAsync(text, tagId, page, SelectAllPageSize, ct);
-            picked.AddRange(items.Select(ToDto).Where(x => x.CanInvite));
-            if (picked.Count >= MaxPeople || items.Count < SelectAllPageSize) return new(picked.Take(MaxPeople).ToList(), total);
+            picked.AddRange(items.Where(CanInvite));
+            if (picked.Count >= MaxPeople || items.Count < SelectAllPageSize)
+                return new(await ToDtosAsync(channelId, picked.Take(MaxPeople).ToList(), ct), total);
         }
     }
 
@@ -41,11 +42,11 @@ public sealed class FriendInviteService(
         return text.Length == 0 ? null : text;
     }
 
-    public async Task<FriendCandidateList> ListAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
+    public async Task<FriendCandidateList> ListAsync(Guid channelId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         if (ids.Count > MaxIds) throw Bad("TOO_MANY_IDS", $"Mỗi lần tối đa {MaxIds} khách.");
         var items = await store.ListCandidatesAsync(ids.Distinct().ToList(), ct);
-        return new(items.Select(ToDto).ToList(), items.Count);
+        return new(await ToDtosAsync(channelId, items, ct), items.Count);
     }
 
     public async Task<FriendImportPreview> PreviewImportAsync(FriendImportRequest request, CancellationToken ct)
@@ -248,8 +249,17 @@ public sealed class FriendInviteService(
         return rows.Select(x => x!).ToList();
     }
 
-    private static FriendCandidateDto ToDto(FriendCandidateRow row) => new(row.CustomerId, row.Name, row.PhoneE164, row.State, row.StateAt,
-        !row.Marked && row.State is not (FriendCandidateState.NoContact or FriendCandidateState.InBatch or FriendInviteStatus.Friend));
+    private static bool CanInvite(FriendCandidateRow row)
+        => !row.Marked && row.State is not (FriendCandidateState.NoContact or FriendCandidateState.InBatch or FriendInviteStatus.Friend);
+
+    private async Task<List<FriendCandidateDto>> ToDtosAsync(Guid channelId, List<FriendCandidateRow> rows, CancellationToken ct)
+    {
+        if (rows.Count == 0) return [];
+        var zalo = await store.ZaloIdsAsync(channelId, rows.Select(x => x.CustomerId).ToList(), ct);
+        return rows.Select(row => new FriendCandidateDto(row.CustomerId, row.Name, row.PhoneE164, row.State, row.StateAt, CanInvite(row),
+            zalo[row.CustomerId].ToList())).ToList();
+    }
+
     private static FriendInviteRuleException Bad(string code, string message) => new(400, code, message);
     private static FriendInviteRuleException ModeOff() => new(409, "FRIEND_INVITE_OFF", "Gửi lời mời kết bạn chưa được bật.");
     private static FriendInviteRuleException BatchOpen() => new(409, "BATCH_OPEN", "Tài khoản Zalo này đang có một lượt gửi chưa xong.");

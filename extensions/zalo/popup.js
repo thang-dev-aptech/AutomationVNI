@@ -91,7 +91,7 @@ let state = null
 const nameOf = chat => chat.name && chat.name !== chat.threadId ? chat.name : chat.isGroup ? 'Nhóm chưa rõ tên' : 'Chat cá nhân chưa rõ tên'
 const chatRow = chat => {
   const row = document.createElement('li')
-  row.className = 'chat-row'
+  row.className = 'chat-row list-group-item'
   row.dataset.key = keyOf(chat)
   const title = document.createElement('span')
   title.className = 'chat-label'
@@ -146,11 +146,11 @@ const stepLine = (flow, next) => {
   const name = flow.zaloName || next.accountName || ''
   const crm = crmNameOf(flow.crmOrigin)
   switch (flow.step) {
-    case 'zalo-tab': return flow.wait === 'sending' ? 'Đang đợi một lượt gọi Zalo kết thúc rồi mới tải lại tab Zalo.' : 'Đang mở tab Zalo và chờ tiện ích gắn vào…'
+    case 'zalo-tab': return flow.wait === 'sending' ? 'Đang đợi một lượt gọi Zalo kết thúc rồi mới tải lại tab Zalo.' : flow.reloaded ? 'Đang tải lại tab Zalo…' : 'Đang mở tab Zalo và chờ tiện ích gắn vào…'
     case 'zalo-account': return 'Hãy đăng nhập Zalo trên tab chat.zalo.me (quét mã QR). Tiện ích chờ tối đa 3 phút.'
     case 'crm': {
       const seen = (next.crm?.seen || []).find(item => item.origin === flow.crmOrigin)
-      return seen ? 'Đang kiểm tra quyền trên CRM…' : `Hãy đăng nhập ${crm} trên tab vừa mở. Tiện ích chờ tối đa 5 phút.`
+      return seen ? 'Đang kiểm tra quyền trên CRM…' : !flow.crmShown ? `Đang tải lại trang ${crm}…` : `Hãy đăng nhập ${crm} trên tab vừa mở (nếu được hỏi). Tiện ích chờ tối đa 5 phút.`
     }
     case 'choose-crm': return 'Chọn CRM để kết nối.'
     case 'pairing': return `Đang ghép Zalo “${name}” vào ${crm}…`
@@ -175,7 +175,7 @@ const renderChoices = flow => {
   box.replaceChildren(...choices.map(origin => {
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = 'secondary'
+    button.className = 'secondary btn btn-outline-primary'
     button.dataset.origin = origin
     const name = document.createElement('span')
     name.textContent = crmNameOf(origin)
@@ -366,6 +366,7 @@ function reset() {
   $('disconnect-button').textContent = 'Ngắt kết nối'
   $('disconnect-button').classList.remove('danger-confirm')
 }
+globalThis.ZaloUi.motionToggle($('motion-button'), off => setText('motion-button', off ? 'Bật nền động' : 'Tắt nền động'))
 $('history-toggle-button').addEventListener('click', async () => {
   const button = $('history-toggle-button')
   button.disabled = true // chặn bấm đúp

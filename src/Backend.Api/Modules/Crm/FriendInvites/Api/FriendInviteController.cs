@@ -30,10 +30,10 @@ public sealed class FriendInviteController : ControllerBase
     [HttpPost("candidates")]
     public Task<IActionResult> Candidates([FromBody] FriendCandidateQuery query, CancellationToken ct)
         => Run(async () => query.Ids is { } ids
-            ? await Invites.ListAsync(ids, ct)
+            ? await Invites.ListAsync(ChannelId, ids, ct)
             : query.All
-                ? await Invites.SelectAllAsync(query.Search, query.TagId, ct)
-                : await Invites.SearchAsync(query.Search, query.TagId, query.Page, ct));
+                ? await Invites.SelectAllAsync(ChannelId, query.Search, query.TagId, ct)
+                : await Invites.SearchAsync(ChannelId, query.Search, query.TagId, query.Page, ct));
 
     [HttpPost("import/preview")]
     [Authorize(AuthenticationSchemes = ZaloPanelAuthenticationHandler.SchemeName, Roles = Importers)]

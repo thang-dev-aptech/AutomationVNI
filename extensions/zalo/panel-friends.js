@@ -4,7 +4,7 @@
 ;(() => {
   const core = globalThis.ZaloExtensionCore, sheet = globalThis.ZaloSheet
   const MAX_PEOPLE = 200, MAX_MESSAGE = 150, MAX_FILE = 2 * 1024 * 1024, SHOWN = 100
-  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; parent?.append(e); return e }
+  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent?.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.addEventListener('click', fn); return b }
   const send = message => chrome.runtime.sendMessage(message).catch(() => null)
 
@@ -90,9 +90,46 @@
     if (wasOpen && !batchOpen()) refreshRows()
   }
 
+  // ── Danh sách bạn bè (dùng chung với màn Thành viên nhóm) ─────────────────────────
+  const CONTACT_PROBLEM = {
+    'crm-cu': 'CRM chưa cập nhật bản có phần này. Nhờ quản trị viên cập nhật CRM.', 'loi-crm': 'Không gọi được CRM, tiện ích sẽ tự thử lại.', 'het-han-ngay': 'Hôm nay đã dùng hết số lần hỏi Zalo, mai cập nhật tiếp.',
+    'het-han-gio': 'Giờ này đã dùng hết số lần hỏi Zalo, tiện ích sẽ tự thử lại.', 'khong-phai-may-chinh': 'Máy khác của tài khoản này đang làm việc với Zalo.', 'chua-san-sang': 'Tiện ích đang chuẩn bị dữ liệu, sẽ tự thử lại.', 'khac-tai-khoan': 'Tab Zalo vừa đổi tài khoản, hãy cập nhật lại.',
+  }
+  const when = at => new Date(at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+  /** Dòng "Danh sách bạn bè" và nút cập nhật. Trả hàm vẽ lại theo trạng thái mới. */
+  function contactRow(parent) {
+    const box = node('div', null, parent, 'contacts'); box.dataset.part = 'contacts'
+    const text = node('p', '', box, 'muted'), problem = node('p', '', box, 'warnbox'); text.setAttribute('role', 'status'); problem.setAttribute('role', 'status')
+    // aria-disabled thay cho disabled: vừa bấm xong con trỏ bàn phím vẫn ở nút.
+    const again = button(box, '', async () => {
+      if (again.getAttribute('aria-disabled') === 'true') return
+      again.setAttribute('aria-disabled', 'true')
+      const answer = await send({ type: 'contacts-refresh' })
+      if (!answer?.ok) { draw(state); say(problem, answer?.reason === 'dang-dung' ? 'Zalo đang dừng an toàn, gỡ dừng rồi cập nhật lại.' : 'Chưa cập nhật được, hãy thử lại.') }
+    }); again.dataset.action = 'contacts-refresh'
+    const say = (element, value) => { if (element.textContent !== value) element.textContent = value; element.hidden = !value }
+    const draw = next => {
+      const contacts = next?.contacts, busy = !!contacts && contacts.status !== 'idle'
+      box.hidden = !contacts; if (!contacts) return
+      say(text, contacts.at ? `Danh sách bạn bè: ${contacts.count.toLocaleString('vi-VN')} người, lấy lúc ${when(contacts.at)}.` : 'Chưa lấy danh sách bạn bè, nên có thể chưa nhận ra người đã là bạn.')
+      say(problem, contacts.error ? CONTACT_PROBLEM[contacts.error] || core.stopText(contacts.error) : '')
+      const label = contacts.status === 'running' ? 'Đang cập nhật…' : busy ? 'Đang chờ tới lượt…' : 'Cập nhật bạn bè'
+      if (again.textContent !== label) again.textContent = label
+      again.setAttribute('aria-disabled', String(busy))
+    }
+    draw(state)
+    return draw
+  }
+
   /** Gọi mỗi khi có trạng thái mới. Chỉ phần tiến độ được vẽ lại. */
   function update(next) {
+    const before = state?.contacts
     state = next
+    if (ui?.root.isConnected) {
+      ui.contacts?.(next)
+      // Có danh sách bạn bè mới: hỏi lại các dòng đang hiện, ai đã là bạn thì khoá.
+      if (before && next?.contacts && (before.at !== next.contacts.at || before.count !== next.contacts.count) && !s.unverified) refreshRows()
+    }
     if (s.key !== keyOf(next)) { reset(keyOf(next)); if (ui?.root.isConnected) render(ui.root, next) }
     noteLogin(next)
     if (!next?.connected || !['done', 'skipped'].includes(next.setup?.status)) return
@@ -111,13 +148,14 @@
 
     ui.progress = node('section', null, root); ui.progress.dataset.part = 'progress'
     ui.progressText = node('p', '', ui.progress); ui.progressReason = node('p', '', ui.progress, 'muted')
-    const controls = node('div', null, ui.progress, 'row')
+    const controls = node('div', null, ui.progress, 'acts-row')
     ui.pause = button(controls, 'Tạm dừng', () => change('pause')); ui.resume = button(controls, 'Tiếp tục', () => change('resume'))
     ui.cancel = button(controls, 'Huỷ phần còn lại', () => { if (confirm('Huỷ mọi lời mời chưa gửi trong lượt này?')) change('cancel') })
     const details = node('details', null, ui.progress); node('summary', 'Xem từng người', details); ui.progressRows = node('div', null, details, 'people')
 
     const pick = ui.pick = node('section', null, root); pick.dataset.part = 'pick'
-    const bar = node('div', null, pick, 'row')
+    ui.contacts = contactRow(pick)
+    const bar = node('div', null, pick, 'acts-row')
     ui.source = node('select', null, bar); ui.source.setAttribute('aria-label', 'Nguồn'); ui.source.addEventListener('change', () => { s.source = ui.source.value; emptyList(); loadList() })
     ui.import = button(bar, 'Nhập Excel', () => ui.file.click()); ui.import.prepend(globalThis.ZaloIcons.icon('upload'))
     ui.file = node('input', null, bar); ui.file.type = 'file'; ui.file.accept = '.xlsx,.csv'; ui.file.hidden = true
@@ -126,7 +164,7 @@
     ui.search.addEventListener('input', () => { s.search = ui.search.value; clearTimeout(searchTimer); if (s.source === 'excel') return drawList(); ++listToken; ++selectToken; emptyList(); searchTimer = setTimeout(loadList, 300) })
     ui.sheet = node('div', null, pick); ui.sheet.dataset.part = 'sheet'
     // Hai nút riêng: chọn thêm theo bộ lọc đang xem, và bỏ hết mọi người đã chọn (kể cả ở bộ lọc trước). Một ô tick không nói rõ được hai việc này.
-    const all = node('div', null, pick, 'row'); ui.all = button(all, '', selectAll); ui.all.dataset.action = 'pick-all'; ui.none = button(all, 'Bỏ chọn', clearSelection); ui.none.dataset.action = 'pick-none'
+    const all = node('div', null, pick, 'acts-row'); ui.all = button(all, '', selectAll); ui.all.dataset.action = 'pick-all'; ui.none = button(all, 'Bỏ chọn', clearSelection); ui.none.dataset.action = 'pick-none'
     ui.rows = node('div', null, pick, 'people'); ui.rows.dataset.part = 'people'
     ui.more = button(pick, 'Xem thêm', () => s.source === 'excel' ? (s.page++, drawList()) : loadList(true))
     ui.listNote = node('p', '', pick, 'muted')
@@ -136,7 +174,7 @@
     const label = node('label', 'Lời chào', compose); ui.message = node('textarea', null, label); ui.message.rows = 3; ui.message.maxLength = 2000; ui.message.value = s.message
     ui.message.addEventListener('input', () => { s.message = ui.message.value; s.sendError = ''; drawCompose() })
     ui.preview = node('p', '', compose, 'muted'); ui.tooLong = node('p', '', compose, 'warnbox')
-    const consent = node('label', null, compose, 'person'); ui.consent = node('input', null, consent); ui.consent.type = 'checkbox'; ui.consent.checked = s.consent; node('span', 'Những người này đã cho số và biết trung tâm sẽ liên hệ qua Zalo', consent)
+    const consent = node('label', null, compose, 'person'); ui.consent = node('input', null, consent, 'form-check-input'); ui.consent.type = 'checkbox'; ui.consent.checked = s.consent; node('span', 'Những người này đã cho số và biết trung tâm sẽ liên hệ qua Zalo', consent)
     ui.consent.addEventListener('change', () => { s.consent = ui.consent.checked; drawCompose() })
     ui.send = button(compose, '', create, 'primary'); ui.send.dataset.action = 'send'
     ui.left = node('p', '', compose, 'muted'); ui.sendNote = node('p', '', compose, 'warnbox')
@@ -245,7 +283,7 @@
     const rows = matching(), total = s.source === 'excel' ? rows.length : s.total
     const shown = s.source === 'excel' ? rows.slice(0, SHOWN * Math.max(1, s.page)) : rows
     ui.rows.replaceChildren(...shown.map(row => {
-      const label = node('label', null, null, 'person'), box = node('input', null, label); box.type = 'checkbox'; box.dataset.id = row.customerId; box.checked = s.selected.has(row.customerId)
+      const label = node('label', null, null, 'person'), box = node('input', null, label, 'form-check-input'); box.type = 'checkbox'; box.dataset.id = row.customerId; box.checked = s.selected.has(row.customerId)
       box.disabled = !row.canInvite; if (!row.canInvite) label.classList.add('off')
       const text = node('span', null, label, 'nm'); node('span', row.name, text); node('span', phoneText(row.phone), text, 'sub')
       node('span', `${PERSON[row.state] || row.state}${row.stateAt ? ` ${dayText(row.stateAt)}` : ''}`, label, 'st')
@@ -340,7 +378,7 @@
       if (wrong.length) { const list = node('div', null, ui.sheet, 'people muted'); for (const row of wrong.slice(0, 20)) node('p', `Dòng ${row.line}: ${row.message || 'không hợp lệ'}`, list); if (wrong.length > 20) node('p', `… và ${wrong.length - 20} dòng khác`, list) }
     }
     if (file.status) node('p', file.status, ui.sheet, 'muted')
-    const row = node('div', null, ui.sheet, 'row')
+    const row = node('div', null, ui.sheet, 'acts-row')
     if (file.preview) { const save = button(row, 'Lưu vào CRM', commit); save.disabled = !!file.saving || !(file.preview.create + file.preview.existing) }
     else if (file.rows?.length && file.status && !file.status.startsWith('Đang')) button(row, 'Thử lại', preview)
     const close = button(row, 'Bỏ tệp này', () => { ++fileToken; s.file = null; drawSheet() }); close.disabled = !!file.saving
@@ -417,5 +455,5 @@
 
   // Màn Thành viên nhóm dùng chung phiên đăng nhập, lời chào và cách báo lỗi với màn này.
   const session = () => ({ key: s.key, staffId: s.staffId, unverified: s.unverified, error: s.currentError, current: s.current, replies: s.replies, seq: s.seq })
-  globalThis.ZaloFriends = { render, update, sub, session, reload: loadCurrent, loadReplies, greet, refusal, daysNeeded, shared: { node, button, ask, PERSON, MAX_PEOPLE, MAX_MESSAGE }, onChange: fn => { changed = fn } }
+  globalThis.ZaloFriends = { render, update, sub, session, reload: loadCurrent, loadReplies, greet, refusal, daysNeeded, shared: { node, button, ask, contactRow, PERSON, MAX_PEOPLE, MAX_MESSAGE }, onChange: fn => { changed = fn } }
 })()

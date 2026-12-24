@@ -4,6 +4,7 @@ using Backend.Modules.Crm.Customers;
 using Backend.Modules.Crm.FriendInvites;
 using Backend.Modules.Crm.FriendInvites.Application;
 using Backend.Modules.Crm.FriendInvites.Infrastructure;
+using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -34,6 +35,32 @@ public sealed partial class FriendInviteApiTests
         db.CrmCustomerIdentities.Add(new CrmCustomerIdentityModel { Id = Guid.NewGuid(), CrmCustomerId = customerId, Platform = SocialPlatform.Zalo,
             SocialChannelId = p.ChannelId, ExternalId = peer, CreatedAt = DateTime.UtcNow });
         await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Candidates_CarryZaloIdsOfThisAccountOnly()
+    {
+        await using var p = await Panel.StartAsync();
+        var (an, binh, chi) = (await p.CustomerAsync("An", "+84912345678"), await p.CustomerAsync("Bình", "+84912345679"), await p.CustomerAsync("Chi", "+84912345680"));
+        await LinkAsync(p, an, "7001");
+        await using (var db = p.Rig.Db())
+        {
+            var other = new SocialChannelModel { Id = Guid.NewGuid(), Platform = SocialPlatform.Zalo, ExternalPageId = "tai-khoan-khac", PageName = "Khác", CreatedAt = DateTime.UtcNow };
+            db.SocialChannels.Add(other);
+            db.CrmCustomerIdentities.Add(new CrmCustomerIdentityModel { Id = Guid.NewGuid(), CrmCustomerId = binh, Platform = SocialPlatform.Zalo,
+                SocialChannelId = other.Id, ExternalId = "7002", CreatedAt = DateTime.UtcNow });
+            db.CrmCustomerIdentities.Add(new CrmCustomerIdentityModel { Id = Guid.NewGuid(), CrmCustomerId = chi, Platform = SocialPlatform.Zalo,
+                SocialChannelId = p.ChannelId, ExternalId = "7003", CreatedAt = DateTime.UtcNow, IsDeleted = true });
+            await db.SaveChangesAsync();
+        }
+        foreach (var query in new object[] { new { }, new { all = true }, new { ids = new[] { an, binh, chi } } })
+        {
+            var items = (await DataAsync(await p.Http.PostAsJsonAsync(Base + "/candidates", query))).GetProperty("items").EnumerateArray()
+                .ToDictionary(x => x.GetProperty("customerId").GetGuid(), x => x.GetProperty("zaloIds").EnumerateArray().Select(id => id.GetString()).ToList());
+            Assert.Equal(["7001"], items[an]);
+            Assert.Empty(items[binh]);
+            Assert.Empty(items[chi]);
+        }
     }
 
     private static async Task MemberMarkAsync(Panel p, string peer)

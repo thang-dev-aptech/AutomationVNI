@@ -28,6 +28,8 @@ const createCrm = () => {
     panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [], panelRepliesStatus: 200, panelTagStatus: 200,
     // Lượt kết bạn: batch { id, uid, status, items: [{ id, phone, status, peer, tries }] }; marks: người đã nhận hoặc có thể đã nhận lời mời.
     batch: null, marks: [], friendPanel: [], friendPanelReply: null, friendPanelAfter: null, staffId: randomUUID(), requestsPerDay: 30, holdResult: null, holdGrant: null, nextPhones: [], friendPeople: [], friendMode: 'On', memberStates: {}, noMembers: false, canImport: true, friendRequests: new Map(),
+    // contactList: CRM đã có loại giấy phép 'contact-list' chưa (false: bản cũ, trả 400). zaloIds: mã khách -> mã Zalo mà CRM biết.
+    contactList: false, zaloIds: {}, refuseKind: {}, // refuseKind: loại lời gọi -> lý do 409
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
@@ -36,7 +38,7 @@ const createCrm = () => {
   const setHalt = (ch, reason) => { if (crm.batch?.uid === ch.uid && crm.batch.status === 'running') { crm.batch.status = 'paused'; crm.batch.pauseReason = reason } if (ch.haltReason) return; ch.haltReason = reason; ch.haltSeq += 1 }
   crm.setHalt = (uid, reason) => setHalt(channelOf(uid), reason)
   crm.revoke = token => { const info = crm.tokens.get(token); if (info) { const dev = channelOf(info.uid).devices.get(token); dev.revoked = true; if (!dev.handoff) { setHalt(channelOf(info.uid), 'chua-ban-giao'); channelOf(info.uid).quietUntil = Date.now() + 65 * 60000 } } }
-  const expireOpen = ch => { const open = ch.calls.find(c => !c.outcome); if (open && Date.now() > open.grantedAt + 10000 + 5000 + 30000 + 30000) { open.outcome = 'expired'; settleFriend(open, 'expired'); setHalt(ch, 'khong-ro-ket-qua') } }
+  const expireOpen = ch => { const open = ch.calls.find(c => !c.outcome); if (open && Date.now() > open.grantedAt + 10000 + 5000 + 30000 + 30000) { open.outcome = 'expired'; settleFriend(open, 'expired'); if (open.kind !== 'contact-list') setHalt(ch, 'khong-ro-ket-qua') } }
   // ── Kết bạn: bảng kết quả và nhịp H2 như backend (kế hoạch 22/12/2026, Task 2) ──
   const DONE = ['invited', 'friend', 'not_found', 'unavailable', 'unknown', 'cancelled']
   /** Nhân viên bấm Gửi cho các số này; dòng giữ đúng thứ tự. */
@@ -67,7 +69,7 @@ const createCrm = () => {
     items: batch.items.map(row => ({ id: row.id, customerId: row.customerId, name: row.name, status: row.status, statusAt: null, possibleDuplicate: false })) }
   const candidate = person => {
     const mark = crm.marks.find(x => x.phone === person.phone), state = person.state || (mark ? 'invited' : 'none')
-    return { customerId: person.customerId, name: person.name, phone: person.phone, state, stateAt: null, canInvite: !mark && !['no_contact', 'in_batch', 'friend'].includes(state) }
+    return { customerId: person.customerId, name: person.name, phone: person.phone, state, stateAt: null, canInvite: !mark && !['no_contact', 'in_batch', 'friend'].includes(state), ...(crm.contactList ? { zaloIds: crm.zaloIds[person.customerId] || [] } : {}) }
   }
   const importRows = rows => rows.map(row => {
     const digits = row.phone.replace(/\D/g, '').replace(/^0/, '84'), phone = `+${digits}`
@@ -230,6 +232,8 @@ const createCrm = () => {
         return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
       }
       if (path === 'active-calls' && req.method === 'POST') {
+        if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: 5000 }, 'ACTIVE_CALL_REFUSED')
+        if (body.kind === 'contact-list' && !crm.contactList) return send(res, 400, null, 'VALIDATION')
         if (crm.holdReserve) await crm.holdReserve
         if (crm.forceReserve) return reserveReply(res, crm.forceReserve.status, crm.forceReserve.data, crm.forceReserve.errorCode || null)
         expireOpen(ch)
@@ -270,8 +274,10 @@ const createCrm = () => {
         if (!call.outcome) {
           call.outcome = body.outcome; crm.results.push({ uid: info.uid, nonce: body.nonce, outcome: body.outcome, errorCode: body.errorCode ?? null, ...(call.itemId ? { itemId: call.itemId, friendResult: body.friendResult ?? null, peerId: body.peerId ?? null } : {}) })
           settleFriend(call, body.outcome, body.friendResult, body.peerId)
-          if (body.outcome === 'zalo-error') setHalt(ch, `loi-zalo-${body.errorCode}`)
-          if (body.outcome === 'unknown') setHalt(ch, 'khong-ro-ket-qua')
+          // Như CRM thật: danh sách bạn bè hỏng thì chỉ ghi vào sổ.
+          const quiet = call?.kind === 'contact-list'
+          if (body.outcome === 'zalo-error' && !quiet) setHalt(ch, `loi-zalo-${body.errorCode}`)
+          if (body.outcome === 'unknown' && !quiet) setHalt(ch, 'khong-ro-ket-qua')
         }
         if (crm.dropResultResponse) return req.socket.destroy()
         return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
@@ -315,7 +321,7 @@ const createZalo = () => {
   const zalo = {
     uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
     groups: {}, // id -> mảng tin, mới tới cũ
-    requests: [], groupInfo: {}, names: {}, // names: id -> tên thật của getmg-v2
+    requests: [], groupInfo: {}, names: {}, contacts: [], contactCode: 0, // names: id -> tên thật của getmg-v2
     cloudRefuse: null, cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
@@ -372,6 +378,11 @@ const createZalo = () => {
       const code = lookup ? (person ? person.lookup || 0 : 216) : person?.request || 0
       if (code) return json(res, { error_code: code, error_message: 'x', data: null })
       return json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, { error_code: 0, data: lookup ? { uid: person.uid, display_name: 'TEN-ZALO-KHONG-GUI' } : '' }) })
+    }
+    if (url.pathname === '/api/social/friend/getfriends') {
+      zalo.requests.push({ kind: 'contacts', at: Date.now(), params: JSON.parse(open(SECRETS.sessionKey, url.searchParams.get('params'))) })
+      if (zalo.contactCode) return json(res, { error_code: zalo.contactCode, error_message: 'x', data: null })
+      return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: zalo.contacts.map(userId => ({ userId, isFr: 1, displayName: 'TEN-BAN-KHONG-GUI', phoneNumber: '84900000099' })) }) })
     }
     if (url.pathname === '/api/social/group/members' && req.method === 'POST') {
       let raw = ''; for await (const chunk of req) raw += chunk

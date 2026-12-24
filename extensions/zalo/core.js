@@ -111,10 +111,10 @@
   const eventsFromSocket = (cmd, payload, ownUid = '') => SOCKET_COMMANDS.has(Number(cmd)) ? eventsFromPayload(payload?.data, ownUid) : []
   // ── Hồ sơ chính chủ (kế hoạch 16/12): ảnh đại diện và trạng thái số, KHÔNG chép chữ số ──
   /**
-   * Miền ảnh đại diện được nhận, so đúng cả tên miền. Lấy từ ví dụ công khai của zca-js, CHƯA đối chiếu trên Zalo Web thật.
+   * Miền ảnh đại diện được nhận, so đúng cả tên miền: cỡ ảnh, rồi có thể thêm số máy chủ (Zalo Web thật dùng cả s120- lẫn s160-26-).
    * Giữ trùng với ZaloPersonalProfileRules.AvatarHostRegex ở backend: ảnh từ miền khác bị bỏ, CRM hiện chữ cái đầu.
    */
-  const AVATAR_HOST = /^(?:s\d{1,3}-)?ava(-grp)?-talk\.zadn\.vn$/
+  const AVATAR_HOST = /^(?:s\d{1,3}-(?:\d{1,3}-)?)?ava(-grp)?-talk\.zadn\.vn$/
   const PHONE_STATUSES = new Set(['full', 'hidden', 'missing', 'unverified'])
   /** Ảnh hợp lệ: HTTPS, đúng miền trong AVATAR_HOST, cổng mặc định, không thông tin đăng nhập, không tham số, không phần sau #. */
   const validAvatarUrl = value => {
@@ -130,8 +130,8 @@
    * ghép từ ảnh của vài thành viên, không được lấy một trong số đó làm ảnh nhóm. Trùng ZaloPersonalProfileRules.ChatAvatar ở backend.
    */
   const chatAvatar = (value, isGroup) => validAvatarUrl(value) && !!AVATAR_HOST.exec(new URL(value).hostname)[1] === !!isGroup ? value : null
-  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120-, hoặc mục số ngay trước tên tệp như /120/) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
-  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
+  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120- hay s160-26-, hoặc mục số ngay trước tên tệp như /120/) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
+  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-(?:\d{1,3}-)?/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
   /** Ảnh trong một dòng của danh sách chat: chỉ nhận khi có đúng một ảnh hợp lệ. `bo` cho báo cáo biết vì sao ảnh bị bỏ:
    * tên máy chủ lạ, hoặc `nhom-ghep` (ảnh thành viên trong dòng nhóm), `nhieu-anh`, `sai-dang` (máy chủ đúng, địa chỉ sai dạng). Không có đường dẫn. */
   const rowAvatar = (urls, isGroup) => {
@@ -927,6 +927,8 @@
   // Lý do chỉ là hằng số hoặc loi-zalo-<số nguyên>: chuỗi lạ từ trang thành 'khac'.
   const NAME_REASONS = new Set(['da-gui', 'san-sang', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-ro-phien-ban', 'loi-mang', 'loi-giai-ma', 'sai-du-lieu', 'dang-chay', 'khong-co-hook', 'khong-ro-ket-qua', 'khac'])
   const nameReason = value => NAME_REASONS.has(value) || PRE_SEND.has(value) || AFTER_SEND.has(value) || /^loi-zalo--?\d{1,9}$/.test(String(value)) ? String(value) : 'khac'
+  /** Lý do CRM từ chối: giữ nguyên mã để màn hiện đúng câu và biết khi nào thử lại; chuỗi không đúng dạng mã thì bỏ. */
+  const crmReason = value => /^[a-z0-9-]{1,40}$/.test(String(value)) ? String(value) : 'khac'
   const UNNAMED_PREFIX_DEFAULT = 'Nhóm chưa rõ tên'
   /**
    * Nhóm cần hỏi tên: chưa có tên thật (trống, trùng mã, hoặc tên tạm), không ẩn, chưa hỏi trong 24 giờ qua. Mới có tin nhất trước, tối đa NAME_BATCH.
@@ -982,6 +984,47 @@
   const profileBase = map => {
     try { const url = new URL(String(map?.profile?.[0])); return groupHostOk(url) && !url.username && !url.password ? url.origin : '' } catch { return '' }
   }
+  // ── Bạn bè của tài khoản (1.13.0) ───────────────────────────────────────────
+  // Chỉ lấy mã người và cờ "là bạn"; không chép tên, số điện thoại hay ảnh. Kết quả chỉ nằm trong trình duyệt này, không gửi về CRM.
+  const FRIEND_MAX = 20000
+  const CONTACT_EVERY_MS = 24 * HOUR_MS
+  const contactParams = imei => ({ incInvalid: 1, page: 1, count: FRIEND_MAX, avatar_size: 120, actiontime: 0, imei })
+  const contactUrl = (base, version, encrypted) => {
+    const url = new URL(`${base}/api/social/friend/getfriends`)
+    url.searchParams.set('zpw_ver', version.ver)
+    url.searchParams.set('zpw_type', version.type)
+    url.searchParams.set('params', encrypted)
+    return url.href
+  }
+  const personId = value => { const id = idText(value).replace(/_0$/, ''); return validPeerUid(id) ? id : '' }
+  /** Phản hồi danh sách bạn bè → { ds: [mã], du: đã đủ }, hoặc null khi không đúng dạng. */
+  const readFriendIds = payload => {
+    const rows = layersOf(payload).find(Array.isArray)
+    if (!rows) return null
+    const known = rows.slice(0, FRIEND_MAX).filter(row => personId(row?.userId))
+    if (rows.length && !known.length) return null
+    return { ds: [...new Set(known.filter(row => row.isFr !== 0).map(row => personId(row.userId)))], du: rows.length > 0 && rows.length < FRIEND_MAX }
+  }
+  /** Cờ "là bạn" trong dữ liệu trang tự tải (hồ sơ của người vừa mở chat, danh sách bạn bè): [{ id, friend }]. */
+  const friendFlags = root => {
+    const flags = new Map()
+    const note = (id, row) => { if (id && row && typeof row === 'object' && (row.isFr === 0 || row.isFr === 1) && flags.size < FRIEND_MAX) flags.set(id, row.isFr === 1) }
+    for (const layer of layersOf(root)) {
+      if (Array.isArray(layer)) { if (layer[0] && typeof layer[0] === 'object' && 'isFr' in layer[0]) for (const row of layer) note(personId(row?.userId), row) } else {
+        for (const map of [layer.changed_profiles, layer.unchanged_profiles]) if (map && typeof map === 'object') for (const [key, row] of Object.entries(map)) note(personId(key) || personId(row?.userId), row)
+      }
+    }
+    return [...flags].map(([id, friend]) => ({ id, friend }))
+  }
+  /** Tới lúc hỏi danh sách bạn bè chưa: mỗi ngày một lần, hoặc nhân viên bấm cập nhật (`asked`); `retryAt` là mốc chờ của lần chưa hỏi được. */
+  const contactDue = (contacts, uid, now) => {
+    if (!uid) return false
+    if (contacts?.uid !== uid) return true
+    if (now < (contacts.retryAt || 0)) return false
+    return !!contacts.asked || !(now >= contacts.triedAt && now - contacts.triedAt < CONTACT_EVERY_MS)
+  }
+  /** 'yes' | 'no' | '' (chưa rõ). Chỉ nói "chưa kết bạn" khi có cờ riêng của người đó hoặc đã có đủ danh sách. */
+  const friendStateOf = (book, id) => book.yes.has(id) ? 'yes' : book.no.has(id) || book.full ? 'no' : ''
   const friendLookupParams = ({ phone, imei }) => ({ phone: phone.replace(/^\+/, ''), avatar_size: 240, language: 'vi', imei, reqSrc: 40 })
   /** Nguồn lời mời ghi đúng như Zalo Web: 21 và mã nhóm khi chọn người từ danh sách thành viên, 30 khi tìm bằng số. */
   const friendRequestParams = ({ peerUid, message, imei, groupId }) => ({ toid: peerUid, msg: message, reqsrc: groupId ? 21 : 30, imei, language: 'vi', srcParams: JSON.stringify(groupId ? { groupid: groupId } : { uidTo: peerUid }) })
@@ -1165,6 +1208,8 @@
       if (ids.length !== 1 || !canonicalGroupId(ids[0]) || ids[0] !== canonicalGroupId(ids[0]) || !validCursor(c.cursor) || (c.isOld !== 0 && c.isOld !== 1)) return 'sai-lenh'
     } else if (c.task === 'group-names') {
       if (!ids.length || ids.length > NAME_BATCH || !ids.every(validGroupId)) return 'sai-lenh'
+    } else if (c.task === 'contact-list') {
+      if (ids.length || c.groupId || c.itemId || c.peerUid) return 'sai-lenh'
     } else if (c.task === 'group-members') { // không có `ids` là bước lấy danh sách; có `ids` là bước hỏi tên
       if (!c.groupId || c.groupId !== canonicalGroupId(c.groupId) || ids.length > MEMBER_PAGE || !ids.every(validPeerUid)) return 'sai-lenh'
     } else if (c.task === 'friend-lookup' || c.task === 'friend-request') {
@@ -1185,7 +1230,7 @@
     if (!(c.sinceLastActive >= (c.task.startsWith('friend-') && c.lastWasFriend ? 0 : PACE.MIN_GAP_MS)) || (c.task.startsWith('friend-') && !(c.sinceSameKind >= FRIEND_MIN_MS))) return 'qua-som' // cùng khoảng cách tối thiểu với phần nền (1.8.0: 15 giây)
     if (!c.hasKey) return 'khong-co-khoa'
     if (!c.hasBase) return 'khong-co-dia-chi'
-    if ((c.task === 'group-history' || c.task.startsWith('friend-')) && !c.hasImei) return 'khong-co-imei'
+    if ((c.task === 'group-history' || c.task === 'contact-list' || c.task.startsWith('friend-')) && !c.hasImei) return 'khong-co-imei'
     if (!c.hasVersion) return 'khong-ro-phien-ban'
     if (c.busy) return 'dang-chay'
     return null
@@ -1334,15 +1379,28 @@
     return { next, duplicates: [...dup].filter(id => !groups[id]?.done), needed, finished }
   }
 
+  // ── Nhân viên bấm "Lấy thêm tin cũ" (1.15.0) ─────────────────────────────────
+  const MORE_WAIT_MS = 10 * 60000 // quá mức này thì bỏ lần bấm: nhân viên không còn đợi
+  /** Zalo không còn tin cũ hơn cho nhóm này. Bản ghi trước 1.15.0 không có `ended` thì suy từ lý do chốt, hoặc từ việc không còn con trỏ. */
+  const historyEnded = group => !!group && (group.ended === true || /^(?:het-tin|khong-con-tro|zalo-)/.test(group.doneReason || '') || (!!group.done && group.calls > 0 && group.cursor == null))
+  /** Trạng thái của lần bấm để hiện, hoặc null. `more`: { id, link, groupId, status: 'waiting' | 'done' | 'end' | 'error', added, ended, reason, at }. */
+  const moreView = (more, link, now) => {
+    if (!more || !link || more.link !== link) return null
+    const old = !(now >= more.at && now - more.at < MORE_WAIT_MS)
+    if (more.status !== 'waiting') return old ? null : { groupId: more.groupId, status: more.status, added: more.added ?? null, ended: !!more.ended, reason: more.reason || '' }
+    return { groupId: more.groupId, status: old ? 'error' : 'waiting', added: null, ended: false, reason: old ? 'qua-lau' : '' }
+  }
+
   // ── Nhận tin lịch sử (C5), hàm thuần dùng trong transaction IndexedDB ───────
   /**
    * Kế hoạch ghi một trang. `existing`: { queueKeys: Set 'messageId|type' đã có trong queue, queueLanes: Map key→lane, seenKeys: Set, historyIds: Set messageId, historyCount, calls (sau khi tăng), queueSize }.
-   * `write` sai (Q3) thì chỉ chốt tiến độ. Trả { puts, countAfter, overCap, abort, group: { done, doneReason, cursor, isOld, boTrang? }, historyIdsAdd }.
+   * `write` sai (Q3) thì chỉ chốt tiến độ. `more`: nhân viên bấm lấy thêm, nhận trọn một trang dù đã đủ 100. Trả { puts, countAfter, overCap, abort, group: { done, doneReason, cursor, isOld, boTrang? }, historyIdsAdd }.
    */
-  const planHistoryPage = ({ messages, groupId, crmThreadId, hidden, page, existing, write = true, cap = HISTORY_CAP, maxCalls = HISTORY_MAX_CALLS, maxQueue = QUEUE_HISTORY_MAX }) => {
+  const planHistoryPage = ({ messages, groupId, crmThreadId, hidden, page, existing, write = true, cap = HISTORY_CAP, maxCalls = HISTORY_MAX_CALLS, maxQueue = QUEUE_HISTORY_MAX, more = false }) => {
     const puts = []
     const idsAdd = []
     let count = existing.historyCount || 0
+    const limit = more ? count + HISTORY_PAGE : cap
     let overCap = 0
     const taken = new Set()
     const idsSeen = new Set(existing.historyIds || [])
@@ -1357,7 +1415,7 @@
         const row = { ...m, threadId: crmThreadId, lane: 'history' }
         if (m.type === 'recall') { if (!inQueue && !inSeen) puts.push(row); continue }
         if (idsSeen.has(m.messageId)) continue
-        if (count >= cap) { overCap++; continue }
+        if (count >= limit) { overCap++; continue }
         idsSeen.add(m.messageId); idsAdd.push(m.messageId); count++
         if (!inQueue && !inSeen) puts.push(row)
       }
@@ -1369,12 +1427,14 @@
       group.boTrang = page.count || 0
       return { puts: [], countAfter: existing.historyCount || 0, overCap: 0, abort: true, group, historyIdsAdd: [] }
     }
+    if (page.endCode || page.hasMore !== 1 || page.count === 0 || page.next == null) group.ended = true // nhớ riêng, vì lý do chốt nhóm có thể là 'du-100'
     if (count >= cap) finish('du-100')
     else if (page.endCode) finish(`zalo-${page.endCode}`)
     else if ((existing.calls || 0) >= maxCalls) finish('het-luot')
     else if (page.hasMore !== 1) finish('het-tin')
     else if (page.count === 0) finish('het-tin')
     else if (page.next === null || page.next === undefined) finish('khong-con-tro')
+    if (more && existing.done && !group.done) finish(existing.doneReason || 'het-luot') // nhóm đã chốt thì phần tự động không lấy lại
     return { puts, countAfter: count, overCap, abort: false, group, historyIdsAdd: idsAdd }
   }
 
@@ -1468,7 +1528,7 @@
   // Cổng `externally_connectable` giữa trang CRM và phần nền; luồng Kết nối là máy trạng thái thuần để test bằng node --test.
   const BRIDGE_PROTOCOL = 1
   const BRIDGE_PORT = `vni-crm/${BRIDGE_PROTOCOL}`
-  const CONNECT_LIMITS = Object.freeze({ zaloLoginMs: 180000, crmLoginMs: 300000, crmCallMs: 30000, permissionWaitMs: 5000, hiddenWaitMs: 60000 })
+  const CONNECT_LIMITS = Object.freeze({ zaloLoginMs: 180000, crmLoginMs: 300000, crmCallMs: 30000, permissionWaitMs: 5000, hiddenWaitMs: 60000, reloadWaitMs: 15000, crmStaleMs: 8000, crmReloadMs: 10000 })
   const CONNECT_ACTIVE = new Set(['zalo-tab', 'zalo-account', 'crm', 'choose-crm', 'pairing', 'confirm-new', 'hidden'])
   const B64URL_43 = /^[A-Za-z0-9_-]{43}$/
   const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/
@@ -1515,9 +1575,10 @@
   const enterStep = (flow, step, now, patch = {}) => flow.step === step ? { ...flow, ...patch } : { ...flow, ...patch, step, stepAt: now }
   const failFlow = (flow, error, now) => ({ flow: { ...flow, step: 'error', error, stepAt: now }, actions: [] })
   /**
-   * Một nhịp của luồng Kết nối. `facts`: { now, origins, zaloTabs: [{ id, hookReady, uid, complete }], account: { uid, name },
-   * paired, pairedUid, ports: [{ origin, canPair }], sending, hiddenKnown }. Trả { flow, actions }; hành động do phần nền làm:
-   * open-zalo, reload-zalo { tabId }, open-crm { origin }, request-token { origin }.
+   * Một nhịp của luồng Kết nối. `facts`: { now, origins, zaloTabs: [{ id, hookReady, uid, complete, docId }], account: { uid, name },
+   * paired, pairedUid, ports: [{ origin, canPair }], openOrigins: [origin đang có tab], sending, hiddenKnown }. Trả { flow, actions };
+   * hành động do phần nền làm: open-zalo, reload-zalo { tabId }, reload-crm { origin }, open-crm { origin, reload }, request-token { origin }.
+   * Mỗi lần bấm Kết nối tải lại tab CRM đúng một lần (chưa có tab thì mở). Tab Zalo cũng vậy, trừ khi chưa ghép mà trang đang chạy tốt: giữ nguyên để không mất tin.
    * Không bao giờ mở tab Zalo thứ hai, không đóng tab, không tải lại khi có lượt gọi ở pha sending (K2, K5).
    */
   const connectStep = (flow, facts) => {
@@ -1542,13 +1603,23 @@
       return now - next.stepAt > CONNECT_LIMITS.zaloLoginMs ? failFlow(next, 'zalo-timeout', now) : { flow: next, actions: [] }
     }
     const tab = tabs[0]
-    if (!tab.hookReady) {
+    // Chưa ghép mà trang đang chạy tốt thì không tải lại: trang đang giữ các tin tải từ trước, ghép xong sẽ phát lại cho CRM; tải lại là mất.
+    // Tiện ích chạy mà chưa thấy tài khoản thì vẫn tải lại: trang chỉ báo tài khoản lúc nạp, hụt lần đó thì chờ mãi không có.
+    // Giữ tab thì nhớ luôn trong luồng: ghép xong giữa chừng, hay tài khoản rỗng trong chốc lát, cũng không quay lại tải.
+    const live = tab.hookReady && (!!flow.keptTab || (!!tab.uid && !f.paired))
+    if (live && !flow.keptTab) flow = { ...flow, keptTab: true }
+    if (!flow.openedZalo && !flow.reloadedTab && !live) {
+      // Tab có sẵn: tải lại đúng tab đó một lần, trừ lúc có lượt gọi ở pha sending. Tab do luồng vừa mở thì không cần.
       const next = enterStep(flow, 'zalo-tab', now)
-      // Tab mở trước khi cài tiện ích: tải lại đúng tab đó một lần. Tab do luồng vừa mở thì hook tự gắn, chỉ chờ.
-      if (!flow.openedZalo && !flow.reloadedTab && tab.complete) {
-        if (f.sending) return { flow: { ...next, wait: 'sending' }, actions: [] }
-        return { flow: { ...next, reloadedTab: true, wait: '', stepAt: now }, actions: [{ type: 'reload-zalo', tabId: tab.id }] }
-      }
+      if (f.sending) return { flow: { ...next, wait: 'sending' }, actions: [] }
+      // Tab đang tải dở thì đợi nó xong; đợi mãi không xong (trang kẹt) thì vẫn tải lại.
+      if (!tab.hookReady && !tab.complete && now - next.stepAt <= CONNECT_LIMITS.reloadWaitMs) return { flow: { ...next, wait: '' }, actions: [] }
+      return { flow: { ...next, reloadedTab: true, reloadedDoc: tab.docId || '', wait: '', stepAt: now }, actions: [{ type: 'reload-zalo', tabId: tab.id }] }
+    }
+    // Vừa ra lệnh tải lại: trang cũ có thể còn trả lời trong chốc lát, chưa tin nó. Quá hạn mà vẫn là trang cũ thì dùng luôn.
+    const oldPage = !!flow.reloadedTab && flow.step === 'zalo-tab' && now - flow.stepAt <= CONNECT_LIMITS.reloadWaitMs && (!tab.docId || tab.docId === flow.reloadedDoc)
+    if (!tab.hookReady || oldPage) {
+      const next = enterStep(flow, 'zalo-tab', now)
       return now - next.stepAt > CONNECT_LIMITS.zaloLoginMs ? failFlow(next, 'zalo-not-ready', now) : { flow: next, actions: [] }
     }
     // 2. Tài khoản Zalo đã đăng nhập (người dùng quét QR nếu cần).
@@ -1566,14 +1637,22 @@
     if (!crmOrigin) {
       const seen = [...new Set(ports.map(port => port.origin))]
       if (seen.length > 1) return { flow: enterStep(flow, 'choose-crm', now, { zaloName, choices: seen }), actions: [] }
-      if (!seen.length && known.length > 1) return { flow: enterStep(flow, 'choose-crm', now, { zaloName, choices: known }), actions: [] }
-      crmOrigin = seen[0] || known[0]
+      // Chưa trang nào nối (mở từ trước khi cài tiện ích): chỉ một CRM đang có tab thì chính là nó, còn lại thì hỏi.
+      const opened = known.filter(origin => list(f.openOrigins).includes(origin))
+      if (!seen.length && known.length > 1 && opened.length !== 1) return { flow: enterStep(flow, 'choose-crm', now, { zaloName, choices: known }), actions: [] }
+      crmOrigin = seen[0] || (opened.length === 1 ? opened[0] : known[0])
       if (!crmOrigin) return failFlow(flow, 'no-crm', now)
     }
     let next = enterStep(flow, 'crm', now, { zaloName, crmOrigin, choices: undefined })
     const port = ports.find(item => item.origin === crmOrigin)
+    if (!next.reloadedCrm) {
+      // Trang đang nối thì tải lại tại chỗ, không chen lên trước mặt người dùng; chưa nối thì tải lại (hoặc mở) và đưa ra trước để đăng nhập.
+      next = { ...next, reloadedCrm: true, openedCrm: !port, stepAt: now }
+      return { flow: next, actions: [port ? { type: 'reload-crm', origin: crmOrigin } : { type: 'open-crm', origin: crmOrigin, reload: true }] }
+    }
     if (!port) {
-      if (!next.openedCrm) return { flow: { ...next, openedCrm: true, stepAt: now }, actions: [{ type: 'open-crm', origin: crmOrigin }] }
+      // Tải lại xong mà trang không nối lại (có thể phải đăng nhập lại CRM): đưa tab ra trước.
+      if (!next.openedCrm && now - next.stepAt > CONNECT_LIMITS.crmReloadMs) return { flow: { ...next, openedCrm: true, stepAt: now }, actions: [{ type: 'open-crm', origin: crmOrigin, reload: false }] }
       return now - next.stepAt > CONNECT_LIMITS.crmLoginMs ? failFlow(next, 'crm-timeout', now) : { flow: next, actions: [] }
     }
     if (!port.canPair) {
@@ -1675,6 +1754,16 @@ const STOP_REASONS = {
   'khong-ro-ket-qua': 'Không rõ kết quả lần gọi trước (tiện ích bị tạm dừng hoặc Zalo không trả lời đúng)', 'chua-ban-giao': 'Có máy cũ bị thu hồi khi chưa cập nhật tiện ích',
   'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo', 'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng',
 }
+/** Lý do chưa lấy thêm được tin cũ, nói bằng việc cần làm. Mã khác dùng `stopText`. */
+const MORE_TEXT = {
+  'qua-lau': 'Đợi quá lâu nên đã bỏ lần bấm này. Hãy bấm lại.', 'cho-lau': 'Tiện ích phải đợi hơn 10 phút nữa mới được hỏi Zalo. Hãy bấm lại sau.', 'chua-san-sang': 'Tiện ích chưa chuẩn bị xong dữ liệu. Hãy đợi rồi bấm lại.',
+  'khong-co-nhom': 'CRM chưa nhận nhóm này nên chưa lấy tin cũ được. Hãy đợi đồng bộ xong rồi bấm lại.', 'hang-doi-day': 'Tin đang chờ gửi về CRM quá nhiều. Hãy đợi gửi bớt rồi bấm lại.',
+  'het-han-gio': 'Đã đủ số lần hỏi Zalo trong giờ này. Hãy thử lại sau.', 'het-han-ngay': 'Đã đủ số lần hỏi Zalo hôm nay. Hãy thử lại vào ngày mai.',
+  'khong-phai-may-chinh': 'Máy khác của tài khoản này đang hỏi Zalo. Hãy thử lại sau vài phút.', 'cho-ban-giao': 'Đang chờ các máy khác cập nhật tiện ích.',
+  'dang-dung': 'Tiện ích đang dừng an toàn. Hãy gỡ dừng ở màn chính trước.', 'dung-an-toan': 'Tiện ích đang dừng an toàn. Hãy gỡ dừng ở màn chính trước.',
+  'tam-dung': 'CRM đang tạm dừng tài khoản Zalo này. Hãy hỏi Admin.', 'crm-cu': 'CRM cần cập nhật để dùng nút này.', 'loi-crm': 'CRM chưa trả lời. Hãy thử lại sau.', 'chua-ghep': 'Chưa kết nối CRM.',
+}
+const moreText = reason => MORE_TEXT[reason] || stopText(reason)
 const stopText = reason => {
   if (reason === 'crm-chua-tra-ds') return 'Chưa lấy được danh sách chat từ CRM. Tiện ích tự thử lại mỗi phút.'
   if (reason === 'ds-crm-khac') return 'Danh sách chat trên CRM có chat chưa có ở máy này. Bấm Bỏ qua, dùng luôn để dùng tiếp.'
@@ -1721,7 +1810,7 @@ function normalizeQuickReplySearch(text) {
     if (!hasToken) return { show: 'need-crm' }
     return { show: chat.isGroup ? 'group' : 'customer' }
   }
-  const api = { chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { MORE_WAIT_MS, historyEnded, moreView, crmReason, FRIEND_MAX, contactParams, contactUrl, readFriendIds, friendFlags, contactDue, friendStateOf, chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, moreText, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

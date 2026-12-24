@@ -125,6 +125,12 @@ internal sealed class EfFriendInviteStore(AppDbContext db) : IFriendInviteStore
         }).ToList();
     }
 
+    public async Task<ILookup<Guid, string>> ZaloIdsAsync(Guid channelId, IReadOnlyCollection<Guid> customerIds, CancellationToken ct)
+        => (await db.CrmCustomerIdentities.AsNoTracking()
+                .Where(x => !x.IsDeleted && x.SocialChannelId == channelId && customerIds.Contains(x.CrmCustomerId))
+                .OrderBy(x => x.Id).Select(x => new { x.CrmCustomerId, x.ExternalId }).ToListAsync(ct))
+            .ToLookup(x => x.CrmCustomerId, x => x.ExternalId);
+
     public Task<FriendInviteBatchModel?> FindByRequestAsync(Guid clientRequestId, CancellationToken ct)
         => db.FriendInviteBatches.AsNoTracking().FirstOrDefaultAsync(x => x.ClientRequestId == clientRequestId, ct);
 

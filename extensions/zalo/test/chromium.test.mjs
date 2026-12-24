@@ -675,6 +675,10 @@ test('Chromium 1.4.0: hook từ chối khi hết hạn, đồng hồ lùi, lện
     const { zalo } = w
     const tabId = await w.run(w.sw, "chrome.tabs.query({}).then(t=>t.find(x=>x.url?.startsWith('http://127.0.0.1:'+" + zalo.port + "))?.id)")
     const tab = message => w.run(w.sw, `chrome.tabs.sendMessage(${tabId}, ${JSON.stringify(message)}).then(JSON.stringify)`).then(JSON.parse)
+    // Hook chỉ giữ một bản chuẩn bị. Lượt danh sách bạn bè hằng ngày của phần nền cũng gửi `prepare`, rơi vào lúc chờ bên dưới thì thay mất
+    // bản của bài này: coi như hôm nay đã hỏi, và đợi lượt đang chạy dở xong.
+    await w.setStore({ contacts: { uid: 'my-work-uid', triedAt: Date.now(), asked: false, retryAt: 0 } })
+    await w.waitFor(async () => !await w.run(w.sw, 'activeBusy'), 'phần nền chưa xong lượt đang chạy')
     const nonce = () => crypto.randomUUID()
     const prepare = n => tab({ type: 'prepare', task: 'group-history', nonce: n, uid: 'my-work-uid', groupId: '1001', cursor: null, isOld: 0 })
     // Sẵn sàng thì prepare trả san-sang (chưa phát gì).
@@ -1679,7 +1683,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.12.0')
+    assert.equal(report.phienBan, '1.15.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,7 +2622,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.12.0')
+    assert.equal(manifest.version, '1.15.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -3799,6 +3803,12 @@ test('Chromium 1.8.0: màn Chat cập nhật số chờ khi nhận state-changed
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('· 7 chờ'), 'màn Chat chưa cập nhật số chờ')
     assert.ok((await w.run(page, `document.querySelector('button.head')?.textContent`)) === 'Chat')
     assert.equal(await w.run(page, 'document.activeElement?.textContent'), 'Chat', 'vẽ lại màn phải giữ nút đang được chọn')
+    // Chat chỉ có mã số: đếm và nói rõ, không liệt kê mã số.
+    const chats = [{ threadId: '7000001', isGroup: false, name: '7000001' }, { threadId: '7000002', isGroup: true, name: 'Nhóm chưa rõ tên 7000002' }, { threadId: '7000003', isGroup: false, name: 'Chị Lan' }]
+    await w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', state: { ...s, chats: ${JSON.stringify(chats)} } }).catch(() => {})).then(() => 1)`)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('2 chat chưa có tên'), 'màn Chat chưa ghi số chat chưa có tên')
+    const shown = await w.run(page, 'document.body.textContent')
+    assert.ok(shown.includes('Chị Lan') && !/700000/.test(shown), shown)
   } finally { await w.close() }
 })
 
@@ -4051,7 +4061,7 @@ test('Chromium 1.9.0 nền: 10 người, các lời mời cách nhau 5–10 giâ
     }
     const sent = JSON.stringify(w.crm.log)
     for (const mark of ['TEN-ZALO-KHONG-GUI', ...secretMarkers()]) assert.ok(!sent.includes(mark), `CRM nhận ${mark}`)
-    for (const row of w.crm.log.filter(row => row.path === 'active-calls')) assert.deepEqual(Object.keys(row.body).sort(), ['itemId', 'kind', 'nonce'])
+    for (const row of w.crm.log.filter(row => row.path === 'active-calls')) assert.deepEqual(Object.keys(row.body).sort(), row.body.kind === 'contact-list' ? ['kind', 'nonce'] : ['itemId', 'kind', 'nonce'])
   } finally { await w.close() }
 })
 
@@ -5646,5 +5656,284 @@ test('Chromium 1.12.0: màn thành viên mở đúng nhóm đang mở trong Zalo
     await w.waitFor(async () => await title() === 'Lớp 1001004' && !await locked() && (await memberBoxes(w, page)).length === 2, 'chưa mở được nhóm vừa tìm', 60000)
     await clickRow(w, w.zaloTab, 'g1001001'); await zaloShows('1001001')
     await w.waitFor(async () => await title() === 'Lớp 1001001', 'tìm nhóm xong thì không đi theo Zalo nữa', 10000)
+  } finally { await w.close() }
+})
+
+// ── 1.13.0: nhận ra người đã là bạn; bấm Kết nối thì tự tải lại hai trang ─────────────
+const contactCalls = w => w.zalo.requests.filter(row => row.kind === 'contacts')
+const contactsReady = (w, count) => w.waitFor(async () => { const { contacts } = await w.state(); return contacts?.at && contacts.count === count }, async () => `chưa có danh sách bạn bè: ${JSON.stringify((await w.state()).contacts)}`, 60000)
+const memberBoxesByName = (w, page) => w.run(page, `[...document.querySelectorAll('[data-part="people"] .person')].map(row => ({ off: row.querySelector('input').disabled, state: row.querySelector('.st').textContent }))`)
+const contactText = (w, page) => partText(w, page, 'contacts')
+
+test('Chromium 1.13.0: danh sách bạn bè hỏi một lần, chỉ giữ mã trên máy; thành viên và khách đã là bạn không mời lại được', { timeout: 300000 }, async () => {
+  const people = screenPeople(3), stranger = '880999999'
+  const w = await memberWorld({ 1001: memberInfo(5) }, world => {
+    world.crm.contactList = true; world.crm.friendPeople = people
+    world.crm.zaloIds = { [people[1].customerId]: ['880555555'], [people[2].customerId]: ['880666666'] }
+    world.zalo.contacts = [memberId(1), '880555555', stranger]
+  })
+  try {
+    await contactsReady(w, 3)
+    assert.equal(contactCalls(w).length, 1)
+    assert.deepEqual(Object.keys(contactCalls(w)[0].params).sort(), ['actiontime', 'avatar_size', 'count', 'imei', 'incInvalid', 'page'])
+    const page = await openMembers(w, '1001')
+    await w.waitFor(async () => (await memberText(w, page)).includes('5 thành viên, không tính bạn'), 'chưa lấy xong tên', 90000)
+    await w.waitFor(async () => (await memberBoxes(w, page)).some(row => row.state === 'Đã là bạn'), 'chưa nhận ra người đã là bạn')
+    assert.deepEqual((await memberBoxes(w, page)).filter(row => row.off).map(row => row.id), [memberId(1)])
+    // Kể cả khi màn bị sửa để tick được, phần nền vẫn từ chối người đã là bạn.
+    const forced = await w.run(page, `chrome.runtime.sendMessage({ type: 'friends-current', login: null }).then(now => chrome.runtime.sendMessage(${JSON.stringify({ type: 'members-create', groupId: '1001', memberIds: [memberId(1)], template: 'Chào bạn', consent: true })})).then(x => x ?? null)`)
+    assert.equal(forced?.ok ?? false, false); assert.equal(w.crm.friendPanel.filter(row => row.action === 'member-batches').length, 0)
+
+    const list = await openFriends(w, { rows: 3 })
+    const rows = () => memberBoxesByName(w, list)
+    await w.waitFor(async () => (await rows()).filter(row => row.off).length === 1, async () => JSON.stringify(await rows()))
+    assert.deepEqual((await rows()).map(row => [row.off, row.state]), [[false, 'Chưa mời'], [true, 'Đã là bạn'], [false, 'Chưa mời']])
+    await w.run(list, `document.querySelector('[data-action="pick-all"]').click(); 1`)
+    await w.waitFor(async () => (await sendButton(w, list)).text === 'Gửi lời mời cho 2 người', async () => (await sendButton(w, list)).text)
+    assert.match(await contactText(w, list), /Danh sách bạn bè: 3 người/)
+
+    // Cập nhật tay: hết là bạn thì mở lại, thành bạn thì khoá và bỏ khỏi lựa chọn.
+    w.zalo.contacts = ['880666666']
+    await w.run(list, `document.querySelector('[data-action="contacts-refresh"]').click(); 1`)
+    await contactsReady(w, 1)
+    assert.equal(contactCalls(w).length, 2)
+    const calls = w.zalo.requests.filter(row => ['contacts', 'names', 'profiles', 'cloud'].includes(row.kind))
+    for (const gap of gaps(calls)) assert.ok(gap >= 15000, `hai lời gọi chỉ cách ${gap} ms`)
+    await w.waitFor(async () => JSON.stringify((await rows()).map(row => row.off)) === '[false,false,true]', async () => JSON.stringify(await rows()), 20000)
+    await w.waitFor(async () => (await sendButton(w, list)).text === 'Gửi lời mời cho 1 người', async () => (await sendButton(w, list)).text)
+
+    assert.doesNotMatch(JSON.stringify(w.crm.log) + JSON.stringify(w.crm.friendPanel), new RegExp(`${stranger}|880555555|880666666|TEN-BAN-KHONG-GUI|84900000099`), 'danh sách bạn bè không được lên CRM')
+    assert.doesNotMatch(await everythingKept(w), /TEN-BAN-KHONG-GUI|84900000099/, 'chỉ giữ mã')
+    const report = JSON.stringify(await w.report())
+    assert.doesNotMatch(report, /8809|8805|8806/); assert.match(report, /"soNguoi":1/)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: Zalo báo lỗi hoặc CRM bản cũ thì chỉ ghi lại, không dừng an toàn, không hỏi lại trong ngày', { timeout: 240000 }, async () => {
+  const w = await screenWorld(screenPeople(2), undefined, world => { world.crm.contactList = true; world.zalo.contactCode = 114 })
+  try {
+    await w.waitFor(async () => (await w.state()).contacts?.error, 'chưa ghi lỗi', 60000)
+    const state = await w.state()
+    assert.equal(state.contacts.error, 'loi-zalo-114'); assert.equal(state.halt ?? null, null); assert.equal(haltOf(w).haltReason ?? null, null)
+    const page = await openFriends(w, { rows: 2 })
+    assert.match(await contactText(w, page), /Zalo báo lỗi 114/)
+    await w.alarmTicks(3)
+    assert.equal(contactCalls(w).length, 1)
+    w.crm.contactList = false
+    await w.run(page, `document.querySelector('[data-action="contacts-refresh"]').click(); 1`)
+    await w.waitFor(async () => (await contactText(w, page)).includes('CRM chưa cập nhật'), async () => contactText(w, page), 40000)
+    assert.equal(contactCalls(w).length, 1); assert.equal((await w.state()).halt ?? null, null)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: nhãn bạn bè của khách đang chat đổi tại chỗ theo dữ liệu Zalo tự tải, ghi chú đang gõ còn nguyên', { timeout: 180000 }, async () => {
+  const { w, id, open } = await setupPanelFoundation()
+  try {
+    const peer = '880777777', other = '880888888'
+    await setupDone(w, w.zalo.uid); await panelTestAuth(w)
+    await w.setStore({ serverChats: [`direct:${peer}`] })
+    w.crm.panelChats.set(peer, { kind: 'direct', canWrite: true, customer: { id: crypto.randomUUID(), displayName: 'Khách thử', phoneE164: '', tags: [], notes: [] } })
+    await open({ threadId: peer, isGroup: false })
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await panelScreen(w, page, 'customer')
+    await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-part="friend"]')`), async () => w.run(page, 'document.body.innerText'))
+    assert.equal(await partText(w, page, 'friend'), 'Chưa rõ đã kết bạn chưa')
+    await w.run(page, `document.querySelector('textarea').value = 'đang gõ dở'; 1`)
+    const profile = (who, isFr) => w.run(w.zaloTab, `JSON.parse(${JSON.stringify(JSON.stringify({ error_code: 0, data: { changed_profiles: { [who]: { userId: who, isFr, displayName: 'TEN-BAN-KHONG-GUI' } } } }))}); 1`)
+    await profile(other, 1); await profile(peer, 1)
+    await w.waitFor(async () => await partText(w, page, 'friend') === 'Đã là bạn', async () => partText(w, page, 'friend'), 10000)
+    await profile(peer, 0)
+    await w.waitFor(async () => await partText(w, page, 'friend') === 'Chưa kết bạn', async () => partText(w, page, 'friend'), 10000)
+    assert.equal(await w.run(page, `document.querySelector('textarea').value`), 'đang gõ dở')
+    assert.doesNotMatch(await everythingKept(w), /TEN-BAN-KHONG-GUI/)
+    assert.doesNotMatch(JSON.stringify(w.crm.log), new RegExp(other))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: bấm Kết nối thì tab CRM được tải lại đúng một lần, tab Zalo đang chạy tốt giữ nguyên, không mở thêm tab', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  w.zalo.hiddenIds = []
+  try {
+    await w.launch(); await loggedIn(w)
+    const crmUrl = `http://127.0.0.1:${w.crm.port}/`
+    const { targetId } = (await w.call('Target.createTarget', { url: `${crmUrl}Inbox` })).result
+    const crmTab = (await w.call('Target.attachToTarget', { targetId, flatten: true })).result.sessionId
+    await w.waitFor(async () => await w.run(crmTab, `document.readyState === 'complete'`), 'trang CRM chưa tải')
+    for (const session of [w.zaloTab, crmTab]) await w.run(session, 'window.__truocKhiNoi = 1')
+    await w.pair()
+    assert.equal(await w.run(w.zaloTab, 'window.__truocKhiNoi ?? null'), 1, 'tab Zalo bị tải lại: mất tin đã tải trước khi ghép')
+    assert.equal(await w.run(crmTab, 'window.__truocKhiNoi ?? null'), null, 'tab CRM chưa được tải lại')
+    const pages = (await w.call('Target.getTargets')).result.targetInfos.filter(x => x.type === 'page')
+    assert.equal(pages.filter(x => x.url.startsWith(crmUrl)).length, 1, 'không mở thêm tab CRM')
+    assert.equal(pages.filter(x => x.url.startsWith(`http://127.0.0.1:${w.zalo.port}/`)).length, 1)
+    for (const session of [w.zaloTab, crmTab]) await w.run(session, 'window.__sauKhiNoi = 1')
+    await sleep(3000)
+    for (const session of [w.zaloTab, crmTab]) assert.equal(await w.run(session, 'window.__sauKhiNoi ?? null'), 1, 'nối xong rồi thì không tải lại nữa')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: CRM từ chối thì màn nói đúng lý do; đang có lượt khác thì tự thử lại', { timeout: 180000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(2) }, world => { world.crm.contactList = true; world.crm.refuseKind = { 'contact-list': 'het-han-ngay', 'group-members': 'dang-co-luot' } })
+  try {
+    await w.waitFor(async () => (await w.state()).contacts?.error === 'het-han-ngay', async () => JSON.stringify((await w.state()).contacts), 30000)
+    const page = await openMembers(w, '1001'); await sleep(7000)
+    assert.doesNotMatch(await memberText(w, page), /Lỗi khác/)
+    w.crm.refuseKind = {}
+    await w.waitFor(async () => (await memberBoxes(w, page)).length === 2, async () => memberText(w, page), 60000)
+    assert.match(await contactText(w, page), /mai cập nhật tiếp/)
+    w.crm.refuseKind = { 'group-members': 'het-han-ngay' }
+    await panelHome(w, page); await panelScreen(w, page, 'members'); await w.run(page, `document.querySelector('[data-id="1001"]').click(); 1`)
+    await w.waitFor(async () => (await memberText(w, page)).includes('mai xem tiếp'), async () => memberText(w, page), 40000)
+    // Người bị ẩn sau khi đã lấy danh sách bạn bè: mã không còn trong kho.
+    const kept = await w.run(w.sw, `locked(async () => { const s = await load(); await save(bookPart(s.pairedUid, ['880111111', '880222222'], ['880333333'])); await dropHiddenLocal(await load(), new Set(['880111111', '880333333'])); return (await load()).contactIds })`)
+    assert.deepEqual([kept.yes, kept.no], ['880222222', ''])
+    // Bỏ ẩn lại: không được nói "Chưa kết bạn" với người mà danh sách từng ghi là bạn.
+    const after = await w.run(w.sw, `locked(async () => { const base = await load(); await save({ ...bookPart(base.pairedUid, ['880111111', '880222222'], []), contacts: { ...contactsOf(base), full: true, at: Date.now() } }); const seen = []; seen.push(friendBook(await load()).full); await dropHiddenLocal(await load(), new Set(['880111111'])); const book = friendBook(await load()); return [...seen, C.friendStateOf(book, '880111111'), C.friendStateOf(book, '880222222')] })`)
+    assert.deepEqual(after, [true, '', 'yes'])
+  } finally { await w.close() }
+})
+
+// ── 1.14.0: giao diện Bootstrap, nền động ─────────────
+test('Chromium 1.14.0: nền động có nút dừng và nhớ lựa chọn; máy xin giảm chuyển động thì đứng yên; không dùng ảnh data:', { timeout: 60000 }, async () => {
+  const { w, id } = await setupPanelFoundation()
+  try {
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await setupDone(w, w.zalo.uid); await panelTestAuth(w)
+    const run = code => w.run(page, code)
+    const states = target => w.run(target, `[...document.querySelectorAll('.bg-motion i')].flatMap(e => e.getAnimations()).map(a => a.playState).join()`)
+    const shown = `(b => !!b && getComputedStyle(b).display !== 'none' && b.getAttribute('aria-label'))(document.querySelector('.top .motion-toggle'))`
+    await w.waitFor(() => run(`!!document.querySelector('[data-tile="friends"]')`), 'chưa hiện màn chính')
+    const media = value => w.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] }, page)
+    await media('no-preference')
+    await w.waitFor(async () => (await states(page)) === 'running,running,running', 'nền không chạy')
+    assert.equal(await run(shown), 'Dừng nền động')
+    assert.equal(await run(`document.querySelector('.search').classList.contains('form-control') && document.querySelector('.bar button').classList.contains('btn')`), true)
+
+    await run(`document.querySelector('.top .motion-toggle').click(); 1`)
+    await w.waitFor(async () => (await states(page)) === 'paused,paused,paused', 'bấm dừng mà nền còn chạy')
+    assert.equal(await run(shown), 'Chạy nền động')
+    await w.waitFor(async () => (await w.run(w.popup, `document.querySelector('#motion-button').textContent`)) === 'Bật nền động', 'trang kia không theo lựa chọn')
+    await run(`location.reload(); 1`)
+    await w.waitFor(async () => (await run(shown).catch(() => null)) === 'Chạy nền động', 'tải lại thì quên lựa chọn')
+    assert.equal(await states(page), 'paused,paused,paused')
+    await run(`document.querySelector('.top .motion-toggle').click(); 1`)
+    await w.waitFor(async () => (await states(page)) === 'running,running,running', 'bấm chạy mà nền đứng yên')
+
+    await media('reduce')
+    await w.waitFor(async () => (await states(page)) === '', 'máy xin giảm chuyển động mà nền vẫn chạy')
+    assert.equal(await run(shown), false)
+
+    // Màn có ô chọn và ô tick: hình phải là tệp trong gói, vì CSP chặn ảnh data:.
+    await run(`document.querySelector('[data-tile="friends"]').click(); 1`)
+    assert.equal(await run(`!!document.querySelector('.head-line .head') && !!document.querySelector('.head-line .motion-toggle')`), true)
+    await w.waitFor(() => run(`!!document.querySelector('select.form-select') && !!document.querySelector('.form-check-input')`), 'chưa hiện màn Kết bạn')
+    const images = await run(`(() => { document.querySelector('.form-check-input').checked = true; return [...new Set([...document.querySelectorAll('*')].map(e => getComputedStyle(e).backgroundImage).filter(x => x.includes('url(')))] })()`)
+    assert.ok(images.some(x => x.includes('/assets/ui-chevron.svg')) && images.some(x => x.includes('/assets/ui-check.svg')), images.join())
+    assert.equal(images.some(x => x.includes('data:')), false)
+  } finally { await w.close() }
+})
+
+// ── 1.15.0: nút "Lấy thêm tin cũ" ─────────────
+const moreWorld = async count => {
+  const w = await memberWorld({ 1001001: memberInfo(2) }, world => { world.zalo.groups['1001001'] = makeGroupHistory('1001001', count) })
+  const id = await w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(t => t[0].id)')
+  const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+  // Tiện ích chỉ tin là hàng chat khi thấy ít nhất ba chat đã biết cạnh nhau.
+  const people = ['100001', '100002']
+  const msgs = people.map(uid => ({ msgId: `rieng-${uid}`, uidFrom: uid, idTo: '0', dName: `Khách ${uid}`, ts: String(Date.now()), msgType: 'webchat', content: 'chào' }))
+  await w.run(w.zaloTab, `JSON.parse(${JSON.stringify(JSON.stringify({ data: { msgs } }))}); 1`)
+  await w.waitFor(async () => { const { chats } = await w.state(); return people.every(uid => chats.some(chat => chat.threadId === uid)) }, 'chưa thấy chat cá nhân')
+  await chatRows(w, w.zaloTab, [['g1001001', 'Lớp 1001001'], ...people.map(uid => [uid, `Khách ${uid}`])])
+  const box = expr => w.run(page, `(() => { const box = document.querySelector('[data-part="more"]'); if (!box) return null; const b = box.querySelector('button'); return ${expr} })()`)
+  return Object.assign(w, {
+    page, line: () => box(`box.querySelector('[role="status"]').textContent`), group: () => box(`box.querySelector('[data-part="more-group"]').textContent`),
+    button: () => box(`[b.hidden, b.getAttribute('aria-disabled')]`), pressMore: () => box(`(b.focus(), b.click(), 1)`), focused: () => box('document.activeElement === b'),
+    cursors: () => w.zalo.cloud().map(r => r.params.globalMsgId), more: groupId => w.sendMessage({ type: 'history-more', groupId }),
+    texts: () => new Set(w.crm.accepted.map(m => m.text).filter(text => text?.startsWith('lich-su-1001001-'))).size,
+  })
+}
+test('Chromium 1.15.0: bấm Lấy thêm tin cũ thì đi tiếp từ chỗ phần tự động đã dừng, mỗi lần một lời gọi, tới khi hết tin', { timeout: 300000 }, async () => {
+  const w = await moreWorld(180)
+  try {
+    const { zalo } = w
+    await w.startHistory()
+    await w.waitFor(async () => (await w.store('history')).status === 'done', 'phần tự động chưa xong', 120000)
+    await w.waitFor(() => w.texts() === 100, () => `CRM có ${w.texts()} tin`, 20000)
+    assert.equal(zalo.cloud().length, 2)
+    await panelScreen(w, w.page, 'old')
+    await w.waitFor(async () => (await w.group())?.startsWith('Hãy bấm mở một nhóm'), async () => `chưa mở chat nào: ${await w.group()}`)
+    assert.deepEqual(await w.button(), [true, 'true'])
+    await clickRow(w, w.zaloTab, 'g1001001')
+    await w.waitFor(async () => JSON.stringify(await w.button()) === '[false,"false"]' && await w.group() === 'Lớp 1001001', async () => `chưa thấy nhóm đang mở: ${await w.group()} ${await w.button()}`)
+    // Bấm nhiều lần vẫn là một lượt; tạm dừng phần tự động không huỷ lượt đang đợi; nút giữ chỗ đứng của bàn phím.
+    await w.pressMore(); await w.pressMore()
+    await w.waitFor(async () => (await w.button())[1] === 'true', 'đang đợi mà nút còn bấm được')
+    await w.pressMore(); await w.sendMessage({ type: 'history-pause' })
+    await w.waitFor(async () => (await w.line()) === 'Đã lấy thêm 50 tin cũ. Bấm lần nữa để lấy tin cũ hơn.', async () => `sau lần 1: ${await w.line()}`, 40000)
+    assert.equal(await w.focused(), true)
+    assert.equal(zalo.cloud().length, 3)
+    assert.equal(w.cursors()[2], zalo.groups['1001001'][99].msgId, 'đi tiếp ngay sau tin thứ 100')
+    await w.waitFor(() => w.texts() === 150, () => `CRM có ${w.texts()} tin`, 20000)
+    await w.pressMore()
+    await w.waitFor(async () => (await w.line()) === 'Đã lấy thêm 30 tin cũ. Nhóm này đã hết tin cũ.', async () => `sau lần 2: ${await w.line()}`, 40000)
+    await w.waitFor(() => w.texts() === 180, () => `CRM có ${w.texts()} tin`, 20000)
+    assert.equal((await w.button())[1], 'true')
+    assert.equal((await w.store('history')).status, 'paused', 'nút này không tự chạy lại phần tự động')
+    // Đã biết hết tin thì hỏi nữa cũng không gọi Zalo.
+    assert.deepEqual(await w.more('1001001'), { ok: true })
+    await w.waitFor(async () => (await w.line()) === 'Đã hết tin cũ của nhóm này.', async () => `hết tin: ${await w.line()}`)
+    await sleep(1500)
+    assert.equal(zalo.cloud().length, 4)
+    assert.equal(w.crm.grants.filter(g => g.kind === 'group-history').length, 4, 'mỗi lời gọi một giấy phép')
+    await clickRow(w, w.zaloTab, '100001')
+    await w.waitFor(async () => (await w.button())?.[0] === true && (await w.group()).includes('Chat cá nhân không có nút này'), 'chat cá nhân mà còn nút')
+  } finally { await w.close() }
+})
+test('Chromium 1.15.0: CRM từ chối thì chỉ báo ở nút, Zalo lỗi thì dừng an toàn; nhóm ẩn hoặc lạ không gọi Zalo', { timeout: 300000 }, async () => {
+  const w = await moreWorld(120)
+  try {
+    const { zalo, crm } = w
+    const before = (await w.store('history')).status
+    await panelScreen(w, w.page, 'old'); await clickRow(w, w.zaloTab, 'g1001001')
+    await w.waitFor(async () => (await w.button())?.[1] === 'false', 'chưa thấy nhóm đang mở')
+    for (const id of ['999888', '100001x', '']) assert.deepEqual(await w.more(id), { ok: false, reason: 'khong-co-nhom' })
+    crm.refuseKind = { 'group-history': 'het-han-ngay' }
+    await w.pressMore()
+    await w.waitFor(async () => (await w.line()) === 'Đã đủ số lần hỏi Zalo hôm nay. Hãy thử lại vào ngày mai.', async () => `CRM từ chối: ${await w.line()}`, 40000)
+    assert.equal(zalo.cloud().length, 0)
+    assert.equal((await w.store('history')).status, before)
+    assert.equal(await w.store('activeHalt'), null)
+    crm.refuseKind = {}
+    // Còn phải đợi lâu hơn thời gian giữ lần bấm: báo ngay chứ không đếm ngược.
+    await w.setStore({ nextActiveAt: Date.now() + 20 * 60000 })
+    await w.pressMore()
+    await w.waitFor(async () => (await w.line())?.startsWith('Tiện ích phải đợi hơn 10 phút'), async () => `đợi lâu: ${await w.line()}`)
+    await w.setStore({ nextActiveAt: 0 })
+    // Danh sách ẩn thành chưa biết trong lúc CRM đang cấp phép: không gọi Zalo, biết lại thì lần bấm tự chạy tiếp.
+    let release; crm.holdReserve = new Promise(done => { release = done })
+    const asked = () => crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST' && r.body.kind === 'group-history').length
+    const askedBefore = asked()
+    await w.pressMore()
+    await w.waitFor(() => asked() > askedBefore, 'chưa xin giấy phép', 40000)
+    const { hiddenTabs } = await w.run(w.sw, `chrome.storage.session.get('hiddenTabs')`)
+    await w.run(w.sw, `chrome.storage.session.set({ hiddenTabs: {} }).then(() => 1)`)
+    crm.holdReserve = null; release()
+    await w.waitFor(async () => !await w.store('activeRun'), 'chưa trả lượt')
+    assert.equal(zalo.cloud().length, 0, 'chưa biết nhóm nào ẩn mà vẫn gọi Zalo')
+    assert.equal((await w.store('historyMore')).status, 'waiting')
+    await w.run(w.sw, `chrome.storage.session.set(${JSON.stringify({ hiddenTabs })}).then(() => (wakeFriends(), 1))`)
+    // Phần tự động chưa chạy: lần bấm lấy trang đầu, sau đó phần tự động đi tiếp trang sau chứ không lấy lại.
+    await w.waitFor(async () => (await w.line()) === 'Đã lấy thêm 50 tin cũ. Bấm lần nữa để lấy tin cũ hơn.', async () => `trang đầu: ${await w.line()}`, 40000)
+    assert.equal(await w.run(w.sw, `historyMeta(${JSON.stringify(zalo.uid)}).then(meta => meta.groups['1001001'].calls)`), 0, 'lần bấm không tiêu lượt của phần tự động')
+    await w.startHistory()
+    await w.waitFor(async () => (await w.store('history')).status === 'done', 'phần tự động chưa xong', 60000)
+    assert.deepEqual(w.cursors(), ['0', zalo.groups['1001001'][49].msgId])
+    zalo.cloudMode = 'outer-error'
+    await w.pressMore()
+    await w.waitFor(async () => (await w.store('activeHalt'))?.reason === 'loi-zalo-604', 'Zalo lỗi mà không dừng an toàn', 40000)
+    await w.waitFor(async () => (await w.line())?.startsWith('Zalo báo lỗi 604'), async () => `Zalo lỗi: ${await w.line()}`)
+    await w.pressMore()
+    await w.waitFor(async () => (await w.line())?.startsWith('Tiện ích đang dừng an toàn'), async () => `đang dừng: ${await w.line()}`)
+    assert.equal(zalo.cloud().length, 3)
   } finally { await w.close() }
 })

@@ -16,6 +16,7 @@ public sealed class ZaloPersonalActiveCallLedgerTests
     private static readonly TimeSpan Slack = TimeSpan.FromSeconds(5);
     private const string Uid = "ledger-uid";
     private const string History = "group-history";
+    private const string ContactList = "contact-list";
 
     private sealed class Clock(DateTimeOffset now) : TimeProvider
     {
@@ -320,6 +321,51 @@ public sealed class ZaloPersonalActiveCallLedgerTests
         var fresh = await rig.PairAsync();
         await rig.Store.HandoffAsync(fresh, Uid, false, null, default);
         Assert.Equal(quiet, (await rig.StateRowAsync()).LegacyQuietUntil);
+    }
+
+    [Fact]
+    public async Task ContactList_FailureOrExpiry_IsOnlyRecorded_WhileOtherKindsStillHalt()
+    {
+        await using var rig = await NewRigAsync();
+        var device = await rig.ReadyDeviceAsync();
+        foreach (var (outcome, code) in new (string, int?)[] { ("zalo-error", 112), ("unknown", null) })
+        {
+            var nonce = Guid.NewGuid();
+            Assert.Equal(ZaloPersonalActiveCallStatus.Ok, (await rig.GrantAsync(device, ContactList, nonce)).Status);
+            var reply = await rig.Store.ReportActiveCallResultAsync(device, Uid, nonce, outcome, code, default);
+            Assert.Equal((ZaloPersonalActiveCallStatus.Ok, null), (reply.Status, reply.HaltReason));
+            Assert.Equal((outcome, code), ((await rig.CallAsync(nonce)).Outcome, (await rig.CallAsync(nonce)).ErrorCode));
+            rig.Clock.Advance(TimeSpan.FromSeconds(20));
+        }
+        // Không có báo cáo: hết hạn cũng chỉ ghi sổ, lời gọi kế được cấp ngay.
+        var silent = Guid.NewGuid();
+        await rig.GrantAsync(device, ContactList, silent);
+        rig.Clock.Advance(TimeSpan.FromMinutes(5));
+        var history = Guid.NewGuid();
+        Assert.Equal(ZaloPersonalActiveCallStatus.Ok, (await rig.GrantAsync(device, nonce: history)).Status);
+        Assert.Equal("expired", (await rig.CallAsync(silent)).Outcome);
+        Assert.Null((await rig.StateRowAsync()).HaltReason);
+        // Lời gọi khác lỗi thì vẫn dừng an toàn, và danh sách bạn bè cũng phải chờ gỡ dừng.
+        await rig.Store.ReportActiveCallResultAsync(device, Uid, history, "unknown", null, default);
+        rig.Clock.Advance(TimeSpan.FromSeconds(20));
+        Assert.Equal("dung-an-toan", (await rig.GrantAsync(device, ContactList)).Reason);
+    }
+
+    [Fact]
+    public async Task ContactList_IsCappedAtFivePerDay_WithoutBlockingOtherKinds()
+    {
+        await using var rig = await NewRigAsync();
+        var device = await rig.ReadyDeviceAsync();
+        for (var i = 0; i < 5; i++)
+        {
+            var nonce = Guid.NewGuid();
+            Assert.Equal(ZaloPersonalActiveCallStatus.Ok, (await rig.GrantAsync(device, ContactList, nonce)).Status);
+            await rig.Store.ReportActiveCallResultAsync(device, Uid, nonce, "done", null, default);
+            Assert.Equal("qua-som", (await rig.GrantAsync(device, ContactList)).Reason);
+            rig.Clock.Advance(TimeSpan.FromSeconds(20));
+        }
+        Assert.Equal("het-han-ngay", (await rig.GrantAsync(device, ContactList)).Reason);
+        Assert.Equal(ZaloPersonalActiveCallStatus.Ok, (await rig.GrantAsync(device)).Status);
     }
 
     [Fact]

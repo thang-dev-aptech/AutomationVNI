@@ -1,6 +1,6 @@
 namespace Backend.Modules.PageMessage.Domain.ZaloPersonal;
 
-/// <summary>Một giấy phép gọi chủ động (group-history, group-names, group-members, friend-lookup hoặc friend-request) và kết quả của nó.</summary>
+/// <summary>Một giấy phép gọi chủ động (group-history, group-names, group-members, contact-list, friend-lookup hoặc friend-request) và kết quả của nó.</summary>
 public sealed class ZaloPersonalActiveCallModel
 {
     public Guid Id { get; set; }

@@ -37,8 +37,10 @@ public sealed record FriendMemberStateDto(string UserId, string State);
 
 public sealed record FriendMemberStates(IReadOnlyList<FriendMemberStateDto> Items);
 
-/// <summary><c>CanInvite</c>: false khi số này đã được mời, đang trong một lượt, đã là bạn hoặc có thẻ "Không liên hệ Zalo".</summary>
-public sealed record FriendCandidateDto(Guid CustomerId, string Name, string Phone, string State, DateTime? StateAt, bool CanInvite);
+/// <summary><c>CanInvite</c>: false khi số này đã được mời, đang trong một lượt, đã là bạn hoặc có thẻ "Không liên hệ Zalo".
+/// <c>ZaloIds</c>: mã Zalo của khách trên đúng tài khoản này, để máy của nhân viên tự so với danh sách bạn bè (CRM không giữ danh sách đó).</summary>
+public sealed record FriendCandidateDto(Guid CustomerId, string Name, string Phone, string State, DateTime? StateAt, bool CanInvite,
+    IReadOnlyList<string> ZaloIds);
 
 public sealed record FriendCandidateList(IReadOnlyList<FriendCandidateDto> Items, int Total);
 

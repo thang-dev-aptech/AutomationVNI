@@ -33,7 +33,7 @@
     chain = chain.then(() => deliver(stamped, sendUid))
   }
   forward({ kind: 'page-start' }) // trước mọi dữ liệu của trang này
-  const OWNED = ['open-chat', 'messages', 'groups', 'hidden', 'profile', 'conversations', 'names']
+  const OWNED = ['open-chat', 'messages', 'groups', 'hidden', 'profile', 'conversations', 'names', 'friend-flags']
   const clean = data => {
     const phase = data.phase === 'sau-phat' ? 'sau-phat' : 'truoc-phat'
     const shaped = typeof data.reason === 'string' && /^[a-z0-9-]{1,40}$/.test(data.reason) ? data.reason : null
@@ -63,6 +63,8 @@
       out.nguoiNhom = khoa === true ? { khoa: true } : khongCo === true || !Array.isArray(ds) ? { khongCo: true }
         : { ds: ds.slice(0, 500).filter(row => /^\d{1,30}$/.test(typeof row?.id === 'string' ? row.id : '')).map(row => ({ id: row.id, ten: text(row.ten, 100), ...(row.anh ? { anh: text(row.anh, 500) } : {}) })), thieu: thieu === true }
     }
+    // Danh sách bạn bè: chỉ chuyển mã người và cờ "đã đủ".
+    if (ok && phase === 'sau-phat' && Array.isArray(data.banBe?.ds)) out.banBe = { ds: data.banBe.ds.slice(0, 20000).filter(id => typeof id === 'string' && /^\d{1,30}$/.test(id)), du: data.banBe.du === true }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho
     if (typeof data.coDiaChiLichSu === 'boolean') out.coDiaChiLichSu = data.coDiaChiLichSu

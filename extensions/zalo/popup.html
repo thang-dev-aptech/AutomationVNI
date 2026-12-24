@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VNI Zalo → CRM</title>
+  <link rel="stylesheet" href="vendor/bootstrap.min.css">
   <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="ui.css">
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
@@ -12,20 +14,21 @@
     <header class="top">
       <img class="logo" src="assets/crm-logo.svg" alt="VNI CRM" width="24" height="24">
       <span class="title">Zalo → CRM</span>
-      <span id="status" class="pill" data-tone="gray" role="status">Đang kiểm tra…</span>
+      <span id="status" class="pill badge rounded-pill" data-tone="gray" role="status">Đang kiểm tra…</span>
       <div class="menu-wrap">
-        <button id="menu-button" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Thêm">⋯</button>
-        <div id="menu" class="menu" role="menu" hidden>
-          <button id="open-tab-button" type="button" role="menuitem">Mở toàn trang</button>
-          <button id="report-button" type="button" role="menuitem">Chép báo cáo kỹ thuật</button>
-          <button id="disconnect-button" class="danger" type="button" role="menuitem" hidden>Ngắt kết nối</button>
+        <button id="menu-button" class="icon-button btn btn-outline-primary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Thêm">⋯</button>
+        <div id="menu" class="menu dropdown-menu ui-enter" role="menu" hidden>
+          <button id="open-tab-button" class="dropdown-item" type="button" role="menuitem">Mở toàn trang</button>
+          <button id="motion-button" class="dropdown-item" type="button" role="menuitem">Tắt nền động</button>
+          <button id="report-button" class="dropdown-item" type="button" role="menuitem">Chép báo cáo kỹ thuật</button>
+          <button id="disconnect-button" class="dropdown-item danger" type="button" role="menuitem" hidden>Ngắt kết nối</button>
         </div>
       </div>
     </header>
 
-    <button id="open-panel-button" class="secondary" type="button" hidden>Mở bảng bên</button>
+    <button id="open-panel-button" class="secondary btn btn-outline-primary" type="button" hidden>Mở bảng bên</button>
 
-    <section class="card" aria-labelledby="zalo-heading">
+    <section class="card account" aria-labelledby="zalo-heading">
       <span id="zalo-initial" class="avatar" aria-hidden="true">Z</span>
       <div class="card-body">
         <h2 id="zalo-heading" class="card-label">Tài khoản Zalo</h2>
@@ -34,7 +37,7 @@
       </div>
     </section>
 
-    <section class="card" aria-labelledby="crm-heading">
+    <section class="card account" aria-labelledby="crm-heading">
       <span class="avatar avatar-crm" aria-hidden="true">CRM</span>
       <div class="card-body">
         <h2 id="crm-heading" class="card-label">CRM</h2>
@@ -43,12 +46,12 @@
       </div>
     </section>
 
-    <section id="choose-section" class="choose" aria-labelledby="choose-heading" hidden>
+    <section id="choose-section" class="choose ui-enter" aria-labelledby="choose-heading" hidden>
       <h2 id="choose-heading" class="section-title">Chọn CRM để kết nối</h2>
       <div id="choose-list" class="choose-list"></div>
     </section>
 
-    <section id="confirm-section" class="warning-card" role="alertdialog" aria-labelledby="confirm-heading" aria-describedby="confirm-body" hidden>
+    <section id="confirm-section" class="warning-card alert alert-warning ui-enter" role="alertdialog" aria-labelledby="confirm-heading" aria-describedby="confirm-body" hidden>
       <h2 id="confirm-heading"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg> <span id="confirm-title">Tài khoản Zalo này chưa có trong CRM</span></h2>
       <div id="confirm-body">
         <p>Khi kết nối:</p>
@@ -59,52 +62,52 @@
         </ul>
         <p class="strong">Chỉ kết nối Zalo dùng cho công việc, không kết nối Zalo cá nhân riêng tư.</p>
       </div>
-      <label class="check"><input id="confirm-check" type="checkbox"> Tôi hiểu, đây là Zalo dùng cho công việc</label>
-      <button id="confirm-button" class="primary" type="button" disabled>Đồng ý và kết nối</button>
-      <button id="confirm-cancel" class="link" type="button">Huỷ</button>
+      <label class="check"><input id="confirm-check" class="form-check-input" type="checkbox"> Tôi hiểu, đây là Zalo dùng cho công việc</label>
+      <button id="confirm-button" class="primary cta btn btn-primary" type="button" disabled>Đồng ý và kết nối</button>
+      <button id="confirm-cancel" class="link btn btn-link btn-sm" type="button">Huỷ</button>
     </section>
 
     <section id="connect-section" class="connect" aria-label="Kết nối">
       <p id="connect-line" class="connect-line" aria-live="polite"></p>
-      <button id="connect-button" class="primary" type="button"><span class="spinner" aria-hidden="true"></span><span id="connect-label">Kết nối</span></button>
-      <button id="cancel-button" class="link" type="button" hidden>Huỷ</button>
-      <ol id="steps" class="steps" hidden>
-        <li data-index="0">Tab Zalo</li>
-        <li data-index="1">Tài khoản Zalo</li>
-        <li data-index="2">Quyền CRM</li>
-        <li data-index="3">Ghép nối</li>
-        <li data-index="4">Danh sách chat ẩn</li>
+      <button id="connect-button" class="primary cta btn btn-primary" type="button"><span class="spinner spinner-border spinner-border-sm" aria-hidden="true"></span><span id="connect-label">Kết nối</span></button>
+      <button id="cancel-button" class="link btn btn-link btn-sm" type="button" hidden>Huỷ</button>
+      <ol id="steps" class="steps list-group ui-enter" hidden>
+        <li class="list-group-item" data-index="0">Tab Zalo</li>
+        <li class="list-group-item" data-index="1">Tài khoản Zalo</li>
+        <li class="list-group-item" data-index="2">Quyền CRM</li>
+        <li class="list-group-item" data-index="3">Ghép nối</li>
+        <li class="list-group-item" data-index="4">Danh sách chat ẩn</li>
       </ol>
-      <button id="panel-report-button" class="link" type="button">Chép báo cáo kỹ thuật</button>
+      <button id="panel-report-button" class="link btn btn-link btn-sm" type="button">Chép báo cáo kỹ thuật</button>
     </section>
 
-    <section id="halt-banner" class="halt-banner" role="alert" hidden>
+    <section id="halt-banner" class="halt-banner alert alert-danger ui-enter" role="alert" hidden>
       <p id="halt-text"></p>
-      <button id="halt-clear-button" class="secondary" type="button" hidden>Gỡ dừng an toàn</button>
+      <button id="halt-clear-button" class="secondary btn btn-outline-primary" type="button" hidden>Gỡ dừng an toàn</button>
     </section>
 
     <section id="metrics" aria-label="Thống kê hàng đợi" class="metrics" hidden>
-      <div><span>Tin đang chờ</span><strong id="queue-count">0</strong></div>
-      <div><span>Gửi gần nhất</span><strong id="last-sent">Chưa gửi</strong></div>
-      <div><span>Đã bỏ</span><strong id="dropped">0</strong></div>
+      <div class="card"><span>Tin đang chờ</span><strong id="queue-count">0</strong></div>
+      <div class="card"><span>Gửi gần nhất</span><strong id="last-sent">Chưa gửi</strong></div>
+      <div class="card"><span>Đã bỏ</span><strong id="dropped">0</strong></div>
     </section>
 
-    <section id="chat-section" class="block" aria-labelledby="chats-heading" hidden>
+    <section id="chat-section" class="block card" aria-labelledby="chats-heading" hidden>
       <h2 id="chats-heading" class="section-title">Chat đưa về CRM</h2>
       <p id="chat-summary" class="muted"></p>
       <label for="chat-search" class="visually-hidden">Tìm chat</label>
-      <input id="chat-search" type="search" autocomplete="off" placeholder="Tìm chat">
+      <input id="chat-search" class="form-control" type="search" autocomplete="off" placeholder="Tìm chat">
       <p id="chat-empty" class="muted">Chưa có chat nào có tin. Tin mới sẽ tự về CRM.</p>
-      <ul id="chat-list" class="chat-list" aria-labelledby="chats-heading"></ul>
+      <ul id="chat-list" class="chat-list list-group list-group-flush" aria-labelledby="chats-heading"></ul>
     </section>
 
-    <details id="history-section" class="block" hidden>
+    <details id="history-section" class="block card" hidden>
       <summary class="section-title">Lịch sử nhóm</summary>
       <p id="history-status" class="muted" role="status" aria-live="polite"></p>
       <p id="group-names-status" class="muted" role="status" aria-live="polite"></p>
-      <div class="row">
-        <button id="history-toggle-button" class="secondary" type="button" hidden>Tạm dừng lấy lịch sử</button>
-        <button id="group-names-button" class="secondary" type="button" hidden>Thử lấy tên nhóm</button>
+      <div class="acts-row">
+        <button id="history-toggle-button" class="secondary btn btn-outline-primary" type="button" hidden>Tạm dừng lấy lịch sử</button>
+        <button id="group-names-button" class="secondary btn btn-outline-primary" type="button" hidden>Thử lấy tên nhóm</button>
       </div>
     </details>
 
@@ -113,6 +116,7 @@
     <footer>Không tự gửi tin nhắn. Không chuyển chat ẩn.</footer>
   </main>
   <script src="core.js"></script>
+  <script src="ui.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
