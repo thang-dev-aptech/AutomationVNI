@@ -1129,8 +1129,8 @@ test('hook: tab mới mở biết ngay có tab cũ, không đợi nhịp báo 5 
 const listCmd = (page, uid = 'me') => page.command({ kind: 'replay', list: true, uid })
 const namedRows = rows => {
   const parent = { parentElement: null, children: [] }
-  parent.children = rows.map(([id, name]) => {
-    const row = { parentElement: parent, children: [], id, getAttribute: key => key === 'anim-data-id' ? row.id : null, getAttributeNames: () => ['anim-data-id'], getBoundingClientRect: () => ({ width: 300 }), querySelector: selector => selector === '.conv-item-title__name .truncate' ? { textContent: name } : null }
+  parent.children = rows.map(([id, name, photos = []]) => {
+    const row = { parentElement: parent, children: [], id, getAttribute: key => key === 'anim-data-id' ? row.id : null, getAttributeNames: () => ['anim-data-id'], getBoundingClientRect: () => ({ width: 300 }), querySelectorAll: () => photos.map(src => src.startsWith('nen:') ? { tagName: 'DIV', style: { backgroundImage: `url("${src.slice(4)}")` } } : { tagName: 'IMG', src }), querySelector: selector => selector === '.conv-item-title__name .truncate' ? { textContent: name } : null }
     return row
   })
   return parent.children
@@ -1185,8 +1185,20 @@ test('1.9.9: tên trên màn hình chỉ phát cho chat đã biết, không phá
   listCmd(p); await pause(60)
   assert.equal(nameEvents(p).length, 0, 'chưa biết danh sách ẩn thì không phát tên')
   p.hide([FOUR[3]]); await pause(10)
-  assert.deepEqual(nameEvents(p).at(-1), { kind: 'names', ownerUid: 'me', names: [{ threadId: '111111111', isGroup: true, name: 'Lớp thử' }, { threadId: FOUR[1], isGroup: false, name: 'Chị Lan' }] })
+  assert.deepEqual(nameEvents(p).at(-1), { kind: 'names', ownerUid: 'me', names: [{ threadId: '111111111', isGroup: true, name: 'Lớp thử' }, { threadId: FOUR[1], isGroup: false, name: 'Chị Lan' }], anhBo: [] })
   assert.ok(!JSON.stringify(p.events).includes('TEN-AN')); assert.ok(!JSON.stringify(p.events).includes('Người lạ'))
+})
+test('1.11.0: ảnh trong danh sách đi kèm tên; chat ẩn không có ảnh, nhóm ghép ảnh thành viên thì bỏ, máy chủ lạ chỉ ghi tên', async () => {
+  const p = lateTab([{ userId: 'g111111111', isGroup: true }, { userId: 'g222222223', isGroup: true }, ...FOUR.slice(1).map(userId => ({ userId, isGroup: false }))])
+  const person = n => `https://s120-ava-talk.zadn.vn/${n}.jpg`, group = 'https://s120-ava-grp-talk.zadn.vn/nhom.jpg'
+  const rows = namedRows([['g111111111', 'Lớp thử', [group]], ['g222222223', 'Nhóm ghép', [person('tv1'), person('tv2')]], [FOUR[1], 'Chị Lan', ['nen:' + person('lan')]], [FOUR[2], 'Anh Bình', ['https://anh-la.example.com/bi-mat.jpg?u=1']], [FOUR[3], 'TEN-AN', [person('ANH-AN')]]])
+  p.doc.querySelectorAll = selector => selector === '[anim-data-id]' ? rows : []
+  listCmd(p); await pause(60)
+  p.hide([FOUR[3]]); await pause(10)
+  const sent = JSON.parse(JSON.stringify(nameEvents(p).at(-1)))
+  assert.deepEqual(sent.names.map(row => [row.name, row.avatar]), [['Lớp thử', group], ['Nhóm ghép', undefined], ['Chị Lan', person('lan')], ['Anh Bình', undefined]])
+  assert.deepEqual(sent.anhBo, ['nhom-ghep', 'anh-la.example.com'])
+  assert.doesNotMatch(JSON.stringify(p.events), /ANH-AN|TEN-AN|bi-mat|tv1/)
 })
 test('1.9.9: tên tài khoản lấy từ gói phiên khi hồ sơ chưa có tên, và không theo sang tài khoản khác', () => {
   const p = makePage(); p.login('me')

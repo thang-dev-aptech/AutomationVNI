@@ -1364,6 +1364,14 @@
   cursor: pointer;
 }
 .crm-message-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.crm-message-attachments { display: flex; flex-wrap: wrap; gap: 6px; }
+.crm-message-attachments + .crm-message-text { margin-top: 6px; }
+.crm-message-picture { display: block; max-width: 100%; }
+.crm-message-picture img { display: block; width: 220px; max-width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: rgb(0 0 0 / 6%); }
+.crm-message-kind { flex-basis: 100%; font-size: 12px; opacity: .8; }
+.crm-message-file { color: inherit; overflow-wrap: anywhere; }
+a.crm-message-file, a.crm-message-picture .crm-message-file { text-decoration: underline; }
+a.crm-message-file:focus-visible, .crm-message-picture:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
 .crm-message-time { display: block; font-size: 11px; margin-top: 4px; opacity: .8; }
 .crm-message-highlight { box-shadow: 0 0 0 3px var(--crm-primary-light); transition: box-shadow 240ms var(--crm-ease-out); }
 

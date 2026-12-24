@@ -112,19 +112,40 @@
   // ── Hồ sơ chính chủ (kế hoạch 16/12): ảnh đại diện và trạng thái số, KHÔNG chép chữ số ──
   /**
    * Miền ảnh đại diện được nhận, so đúng cả tên miền. Lấy từ ví dụ công khai của zca-js, CHƯA đối chiếu trên Zalo Web thật.
-   * Giữ trùng với ZaloPersonalProfileRules.AvatarHosts ở backend: ảnh từ miền khác bị bỏ, CRM hiện chữ cái đầu.
+   * Giữ trùng với ZaloPersonalProfileRules.AvatarHostRegex ở backend: ảnh từ miền khác bị bỏ, CRM hiện chữ cái đầu.
    */
-  const AVATAR_HOSTS = new Set(['s120-ava-talk.zadn.vn', 's240-ava-talk.zadn.vn'])
+  const AVATAR_HOST = /^(?:s\d{1,3}-)?ava(-grp)?-talk\.zadn\.vn$/
   const PHONE_STATUSES = new Set(['full', 'hidden', 'missing', 'unverified'])
-  /** Ảnh hợp lệ: HTTPS, đúng miền trong AVATAR_HOSTS, cổng mặc định, không thông tin đăng nhập, không tham số, không phần sau #. */
+  /** Ảnh hợp lệ: HTTPS, đúng miền trong AVATAR_HOST, cổng mặc định, không thông tin đăng nhập, không tham số, không phần sau #. */
   const validAvatarUrl = value => {
     if (typeof value !== 'string' || !value || value.length > 500 || /[\x00-\x20\\\x7f-\uffff]/.test(value) || /[?#]/.test(value)) return false
     try {
       const u = new URL(value)
-      return u.protocol === 'https:' && !u.port && !u.username && !u.password && AVATAR_HOSTS.has(u.hostname)
+      return u.protocol === 'https:' && !u.port && !u.username && !u.password && AVATAR_HOST.test(u.hostname)
         && u.pathname.length > 1 && value.startsWith(`https://${u.hostname}/`)
     } catch { return false }
   }
+  /**
+   * Ảnh của một chat, null khi không hợp lệ. Ảnh nhóm phải ở máy chủ ảnh nhóm và ảnh người thì không: nhóm chưa đặt ảnh được Zalo Web
+   * ghép từ ảnh của vài thành viên, không được lấy một trong số đó làm ảnh nhóm. Trùng ZaloPersonalProfileRules.ChatAvatar ở backend.
+   */
+  const chatAvatar = (value, isGroup) => validAvatarUrl(value) && !!AVATAR_HOST.exec(new URL(value).hostname)[1] === !!isGroup ? value : null
+  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120-, hoặc mục số ngay trước tên tệp như /120/) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
+  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
+  /** Ảnh trong một dòng của danh sách chat: chỉ nhận khi có đúng một ảnh hợp lệ. `bo` cho báo cáo biết vì sao ảnh bị bỏ:
+   * tên máy chủ lạ, hoặc `nhom-ghep` (ảnh thành viên trong dòng nhóm), `nhieu-anh`, `sai-dang` (máy chủ đúng, địa chỉ sai dạng). Không có đường dẫn. */
+  const rowAvatar = (urls, isGroup) => {
+    const found = new Map(), bo = new Set()
+    for (const url of urls) {
+      if (chatAvatar(url, isGroup)) { if (!found.has(avatarKey(url))) found.set(avatarKey(url), url) } else {
+        const host = avatarHost(url)
+        if (host) bo.add(!AVATAR_HOST.test(host) ? host : isGroup && validAvatarUrl(url) ? 'nhom-ghep' : 'sai-dang')
+      }
+    }
+    if (found.size > 1) bo.add('nhieu-anh')
+    return { url: found.size === 1 ? [...found.values()][0] : null, bo: [...bo] }
+  }
+  const avatarHost = url => { try { const u = new URL(url); return u.protocol === 'https:' && /^[a-z0-9.-]{4,80}$/.test(u.hostname) ? u.hostname : '' } catch { return '' } }
   /**
    * Cùng bảng quy tắc với ZaloPersonalProfileRules.ClassifyPhone ở backend, nhưng CHỈ trả trạng thái:
    * chữ số không bao giờ rời hàm này. 'full' ở đây chỉ nghĩa là "trông như một số di động VN", backend mới xác nhận.
@@ -237,7 +258,7 @@
       const seen = names.get(key)
       const name = known && known !== row.threadId ? known : seen && !seen.startsWith(unnamed) ? seen : row.threadId
       const lastAt = Math.max(Number(current?.lastAt) || 0, Number(row.sentAt) || 0)
-      byKey.set(key, { threadId: row.threadId, isGroup: !!row.isGroup, name, lastAt })
+      byKey.set(key, { threadId: row.threadId, isGroup: !!row.isGroup, name, lastAt, ...(current?.avatar ? { avatar: current.avatar } : {}) })
     }
     // sort ổn định: chat cùng giờ giữ thứ tự cũ.
     const chats = [...byKey.values()].sort((a, b) => (Number(a.lastAt) || 0) - (Number(b.lastAt) || 0)).slice(-max)
@@ -863,6 +884,7 @@
   const MEMBER_MAX = 500 // nhiều hơn thì chỉ lấy bấy nhiêu và nói rõ là chưa đủ
   const MEMBER_PAGE = 50
   const memberName = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 100).toWellFormed() : ''
+  const memberPhoto = value => { const anh = chatAvatar(value, false); return anh ? { anh } : {} }
   /** Được xem danh sách khi đọc được là nhóm không khoá, hoặc tài khoản là trưởng, phó nhóm. Thiếu trường nào thì coi như khoá. */
   const membersAllowed = (info, ownUid) => { const { khoaXem, laQuanTri } = memberShape(info, ownUid); return khoaXem === false || laQuanTri === true }
   /**
@@ -872,14 +894,14 @@
   const readMembers = (info, ownUid, hidden) => {
     if (!info || typeof info !== 'object') return { khongCo: true }
     if (!membersAllowed(info, ownUid)) return { khoa: true }
-    const names = new Map()
+    const names = new Map(), photos = new Map()
     for (const raw of list(info.memVerList)) { const id = /^(\d{1,30})(?:_\d+)?$/.exec(idText(raw))?.[1]; if (id && !names.has(id)) names.set(id, '') }
-    for (const row of list(info.currentMems)) { const id = idText(row?.id); if (validPeerUid(id)) names.set(id, memberName(row.dName) || memberName(row.zaloName) || names.get(id) || '') }
+    for (const row of list(info.currentMems)) { const id = idText(row?.id); if (validPeerUid(id)) { names.set(id, memberName(row.dName) || memberName(row.zaloName) || names.get(id) || ''); photos.set(id, row.avatar) } }
     names.delete(idText(ownUid))
     const found = names.size
     for (const id of [...names.keys()]) if (hidden?.has(id) || isHiddenGroup(hidden, id)) names.delete(id)
     const total = Number.isSafeInteger(info.totalMember) ? info.totalMember - 1 : 0
-    const ds = [...names].slice(0, MEMBER_MAX).map(([id, ten]) => ({ id, ten }))
+    const ds = [...names].slice(0, MEMBER_MAX).map(([id, ten]) => ({ id, ten, ...memberPhoto(photos.get(id)) }))
     return { ds, thieu: info.hasMoreMember === 1 || info.hasMoreMember === true || total > found || ds.length < found }
   }
   /** Nội dung form của social/group/members, như getMemberInGroup của Zalo Web. `_0` là hỏi trọn hồ sơ. */
@@ -887,10 +909,10 @@
     if (!Array.isArray(ids) || !ids.length || ids.length > MEMBER_PAGE || !ids.every(validPeerUid)) throw new Error('bad-ids')
     return new URLSearchParams({ params: await aesEncode(keyText, JSON.stringify({ friend_pversion_map: ids.map(id => `${id}_0`) })) })
   }
-  /** Tên của đúng những người vừa hỏi. Người lạ và mọi trường khác (ảnh, trạng thái…) bị bỏ ngay trong trang. */
+  /** Tên và ảnh của đúng những người vừa hỏi. Người lạ và mọi trường khác (trạng thái, ngày sinh…) bị bỏ ngay trong trang. */
   const readMemberNames = (payload, ids) => {
     const profiles = layersOf(payload).map(layer => layer.profiles).find(map => map && typeof map === 'object') || {}
-    return { ds: ids.map(id => { const row = profiles[id] || profiles[`${id}_0`]; return { id, ten: memberName(row?.displayName) || memberName(row?.zaloName) } }) }
+    return { ds: ids.map(id => { const row = profiles[id] || profiles[`${id}_0`]; return { id, ten: memberName(row?.displayName) || memberName(row?.zaloName), ...memberPhoto(row?.avatar) } }) }
   }
   /** Dựng lại kết quả từ trang: chỉ các trường đã biết, sai dạng thì null. */
   const cleanMembers = input => {
@@ -899,7 +921,7 @@
     if (input.khongCo === true) return { khongCo: true }
     if (!Array.isArray(input.ds)) return null
     const seen = new Set()
-    const ds = input.ds.slice(0, MEMBER_MAX).filter(row => validPeerUid(row?.id) && !seen.has(row.id) && seen.add(row.id)).map(row => ({ id: row.id, ten: memberName(row.ten) }))
+    const ds = input.ds.slice(0, MEMBER_MAX).filter(row => validPeerUid(row?.id) && !seen.has(row.id) && seen.add(row.id)).map(row => ({ id: row.id, ten: memberName(row.ten), ...memberPhoto(row.anh) }))
     return { ds, thieu: input.thieu === true }
   }
   // Lý do chỉ là hằng số hoặc loi-zalo-<số nguyên>: chuỗi lạ từ trang thành 'khac'.
@@ -1699,7 +1721,7 @@ function normalizeQuickReplySearch(text) {
     if (!hasToken) return { show: 'need-crm' }
     return { show: chat.isGroup ? 'group' : 'customer' }
   }
-  const api = { screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOSTS, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

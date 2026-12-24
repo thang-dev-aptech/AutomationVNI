@@ -36,6 +36,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
                 && (personalDeviceId.HasValue ? x.ChannelType == SocialChannelType.ZaloPersonal : x.ChannelType != SocialChannelType.ZaloPersonal), ct)
             ?? throw new InvalidOperationException("Zalo channel no longer exists.");
         DateTime? selectedAt = null;
+        string? chatAvatar = null; // kênh cá nhân: ảnh tiện ích gửi kèm danh sách chat, thường tới trước tin đầu tiên
         if (personalDeviceId is { } deviceId)
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channel.Id} FOR UPDATE", ct);
@@ -47,9 +48,10 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             if (!activeDevice) throw new ZaloPersonalDeviceRevokedException();
             var selectedChat = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channel.Id
                 && x.ThreadId == dto.ConversationExternalId && x.IsGroup == (dto.Kind == ZaloOaIncomingMessageKind.GmfGroup))
-                .Select(x => new { x.SelectedAt, x.Name }).SingleOrDefaultAsync(ct);
+                .Select(x => new { x.SelectedAt, x.Name, x.AvatarUrl }).SingleOrDefaultAsync(ct);
             if (selectedChat is null) return false;
             selectedAt = selectedChat.SelectedAt;
+            chatAvatar = selectedChat.AvatarUrl;
             dto = dto with { ConversationName = selectedChat.Name };
         }
 
@@ -61,6 +63,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
             Limit(dto.ConversationExternalId, 200)!, ct, autoAssign: !personalDeviceId.HasValue);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"PageConversations\" WHERE \"Id\" = {conversation.Id} FOR UPDATE", ct);
         await db.Entry(conversation).ReloadAsync(ct);
+        if (chatAvatar is not null) conversation.ParticipantAvatarUrl = chatAvatar;
         if (personalDeviceId.HasValue && !string.IsNullOrWhiteSpace(dto.ConversationName))
         {
             // Chỉ điền khi chưa có tên, và không bao giờ lấy tên của chính mình (tin tự gửi) làm tên khách.
@@ -178,7 +181,7 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         if (isNew && countsAsNew && kind == ZaloConversationKind.Direct && !message.IsFromPage && !message.IsEcho)
         {
             var customerId = await customerLink.LinkParticipantAsync(SocialPlatform.Zalo, channel.Id,
-                Limit(dto.SenderExternalId, 200)!, Limit(senderName, 300), null, ct);
+                Limit(dto.SenderExternalId, 200)!, Limit(senderName, 300), chatAvatar, ct);
             if (customerId != Guid.Empty)
                 await customerLink.SuggestPhonesFromMessageAsync(customerId, RemoveNul(dto.Text), message.Id, ct);
         }

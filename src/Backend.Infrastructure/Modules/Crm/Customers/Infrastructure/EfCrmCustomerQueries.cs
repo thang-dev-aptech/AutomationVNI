@@ -1,3 +1,4 @@
+using Backend.Modules.SocialChannel.Enums;
 using Backend.Data;
 using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Customers.Domain;
@@ -238,7 +239,10 @@ internal sealed class EfCrmCustomerQueries(AppDbContext db) : ICrmCustomerQuerie
         => db.PageConversations.AsNoTracking()
             .Where(x => !x.IsDeleted && x.ParticipantExternalId != ""
                 && x.ConversationKind == Backend.Modules.PageMessage.Domain.ZaloOa.ZaloConversationKind.Direct)
-            .Join(db.SocialChannels.AsNoTracking(), conversation => conversation.SocialChannelId, channel => channel.Id, (conversation, _) => conversation.Id)
+            .Join(db.SocialChannels.AsNoTracking(), conversation => conversation.SocialChannelId, channel => channel.Id, (conversation, channel) => new { conversation, channel.ChannelType })
+            // Chat Zalo cá nhân chỉ mới có tên trong danh sách, chưa có tin nào, thì chưa phải khách.
+            .Where(x => x.ChannelType != SocialChannelType.ZaloPersonal || x.conversation.LastMessageAt != null)
+            .Select(x => x.conversation.Id)
             .ToListAsync(ct);
 
     public async Task<List<CustomerBackfillComment>> ListBackfillCommentsAsync(CancellationToken ct)

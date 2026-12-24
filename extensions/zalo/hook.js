@@ -309,7 +309,7 @@
       const now = performance.now()
       if (all || now - namesAt >= 60000) { sentNames.clear(); namesAt = now } // gửi lại định kỳ: phần nền bỏ tên tới lúc nó chưa sẵn sàng
       const hidden = new Set(hs.hidden)
-      const names = []
+      const names = [], droppedHosts = new Set()
       for (const row of Array.from(document.querySelectorAll('[anim-data-id]')).slice(0, 300)) {
         const found = core.matchChatAttr(row.getAttribute('anim-data-id'), knownTokens)
         if (found.kind !== 'one' || core.isHiddenChat(hidden, found.chat)) continue
@@ -317,11 +317,16 @@
         const threadId = isGroup ? core.canonicalGroupId(found.chat.threadId) || found.chat.threadId : found.chat.threadId
         const name = core.screenName((row.querySelector('.conv-item-title__name .truncate') || row.querySelector('.conv-item-title__name'))?.textContent, { threadId, isGroup })
         const key = core.chatKey({ threadId, isGroup })
-        if (!name || sentNames.get(key) === name) continue
-        sentNames.set(key, name)
-        names.push({ threadId, isGroup, name })
+        // Ảnh đang hiện trong chính dòng đó: thẻ img hoặc ảnh nền. Không gọi thêm Zalo.
+        const photo = core.rowAvatar(Array.from(row.querySelectorAll('img, [style*="background"]')).slice(0, 12)
+          .map(el => el.tagName === 'IMG' ? el.src : /url\(["']?([^"')]+)/.exec(el.style.backgroundImage)?.[1]).filter(Boolean), isGroup)
+        const sent = `${name}\n${core.avatarKey(photo.url)}`
+        if ((!name && !photo.url) || sentNames.get(key) === sent) continue
+        sentNames.set(key, sent)
+        for (const host of photo.bo) droppedHosts.add(host)
+        names.push({ threadId, isGroup, name, ...(photo.url ? { avatar: photo.url } : {}) })
       }
-      if (names.length) emit({ kind: 'names', ownerUid, names })
+      if (names.length) emit({ kind: 'names', ownerUid, names, anhBo: [...droppedHosts].slice(0, 8) })
     })
     quiet(() => setInterval(() => scanNames(), 5000))
     const listReady = uid => { if (loginUid !== uid) return; listKnown = uid; scanNames(true); retryClick() }

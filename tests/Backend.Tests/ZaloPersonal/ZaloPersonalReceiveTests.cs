@@ -27,7 +27,7 @@ using Xunit;
 namespace Backend.Tests.ZaloPersonal;
 
 /// <summary>Nhận tin từ extension với đúng dịch vụ CRM thật (liên kết khách, tự chia, danh sách hộp thư), OA đang tắt.</summary>
-public sealed class ZaloPersonalReceiveTests : IAsyncLifetime
+public sealed partial class ZaloPersonalReceiveTests : IAsyncLifetime
 {
     private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private ServiceProvider _sp = null!;
@@ -279,6 +279,62 @@ public sealed class ZaloPersonalReceiveTests : IAsyncLifetime
         Assert.Equal("Lan", rows.Single(x => x.ExternalConversationId == "zalo-direct:101").ParticipantName);
         Assert.Equal("Tên cũ", rows.Single(x => x.ExternalConversationId == "zalo-group:g900").GroupName);
         Assert.Equal("Phụ huynh Lan", await ReadAsync(db => db.CrmCustomers.Select(x => x.DisplayName).SingleAsync()));
+    }
+
+    private const string PersonPhoto = "https://s120-ava-talk.zadn.vn/fake/a.jpg", GroupPhoto = "https://s75-ava-grp-talk.zadn.vn/fake/g.jpg";
+
+    [Fact]
+    public async Task Avatar_SentBeforeTheFirstMessage_ReachesConversationAndCustomerIdentity()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("101", false, "Lan", PersonPhoto), new ZaloPersonalChat("g900", true, "Lớp A", GroupPhoto));
+        await SendAsync(device, Msg("d-1", "101", "101", "Lan", "hello"), Msg("g-1", "g900", "202", "Mai", "Hi", group: true));
+
+        var rows = await ReadAsync(db => db.PageConversations.AsNoTracking().ToListAsync());
+        Assert.Equal(PersonPhoto, rows.Single(x => x.ExternalConversationId == "zalo-direct:101").ParticipantAvatarUrl);
+        Assert.Equal(GroupPhoto, rows.Single(x => x.ExternalConversationId == "zalo-group:g900").ParticipantAvatarUrl);
+        var people = await ReadAsync(db => db.CrmCustomerIdentities.AsNoTracking().ToDictionaryAsync(x => x.ExternalId, x => x.AvatarUrl));
+        Assert.Equal(PersonPhoto, people["101"]);
+        Assert.Null(people["202"]); // ảnh nhóm không bao giờ thành ảnh của người nhắn
+    }
+
+    [Fact]
+    public async Task Avatar_SentAfterTheFirstMessage_IsUpdated_AndMissingOrBadOnesKeepTheOldOne()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("101", false, "Lan"), new ZaloPersonalChat("g900", true, "Lớp A"));
+        await SendAsync(device, Msg("d-1", "101", "101", "Lan", "hello"), Msg("g-1", "g900", "202", "Mai", "Hi", group: true));
+        async Task<(string? Direct, string? Group, string? Identity, string? Saved)> Now() => (
+            await ReadAsync(db => db.PageConversations.Where(x => x.ExternalConversationId == "zalo-direct:101").Select(x => x.ParticipantAvatarUrl).SingleAsync()),
+            await ReadAsync(db => db.PageConversations.Where(x => x.ExternalConversationId == "zalo-group:g900").Select(x => x.ParticipantAvatarUrl).SingleAsync()),
+            await ReadAsync(db => db.CrmCustomerIdentities.Where(x => x.ExternalId == "101").Select(x => x.AvatarUrl).SingleAsync()),
+            await ReadAsync(db => db.ZaloPersonalSelectedChats.Where(x => x.ThreadId == "101").Select(x => x.AvatarUrl).SingleAsync()));
+        Assert.Equal((null, null, null, null), await Now());
+
+        await SaveChatsAsync(device, new ZaloPersonalChat("101", false, "Lan", PersonPhoto), new ZaloPersonalChat("g900", true, "Lớp A", GroupPhoto));
+        Assert.Equal((PersonPhoto, GroupPhoto, PersonPhoto, PersonPhoto), await Now());
+
+        // Không kèm ảnh (tiện ích cũ), miền lạ, và ảnh người đặt nhầm cho nhóm: giữ ảnh đang có.
+        await SaveChatsAsync(device, new ZaloPersonalChat("101", false, "Lan"), new ZaloPersonalChat("g900", true, "Lớp A", PersonPhoto));
+        await SaveChatsAsync(device, new ZaloPersonalChat("101", false, "Lan", "https://evil.example/a.jpg"), new ZaloPersonalChat("g900", true, "Lớp A"));
+        Assert.Equal((PersonPhoto, GroupPhoto, PersonPhoto, PersonPhoto), await Now());
+
+        const string newer = "https://s120-ava-talk.zadn.vn/fake/b.jpg";
+        await SaveChatsAsync(device, new ZaloPersonalChat("101", false, "Lan", newer), new ZaloPersonalChat("g900", true, "Lớp A"));
+        Assert.Equal((newer, GroupPhoto, newer, newer), await Now());
+    }
+
+    [Fact]
+    public async Task Avatar_OfAnotherAccountsSameThread_IsUntouched()
+    {
+        var a = await PairAsync("me-a", new ZaloPersonalChat("101", false, "Lan"));
+        var b = await PairAsync("me-b", new ZaloPersonalChat("101", false, "Lan"));
+        await SendAsync(a, Msg("m-a", "101", "101", "Lan", "A"));
+        await SendAsync(b, Msg("m-b", "101", "101", "Lan", "B"));
+        await SaveChatsAsync(a, new ZaloPersonalChat("101", false, "Lan", PersonPhoto));
+
+        var rows = await ReadAsync(db => db.PageConversations.AsNoTracking().ToDictionaryAsync(x => x.SocialChannelId, x => x.ParticipantAvatarUrl));
+        Assert.Equal(PersonPhoto, rows[a.ChannelId]);
+        Assert.Null(rows[b.ChannelId]);
+        Assert.Equal(1, await ReadAsync(db => db.CrmCustomerIdentities.CountAsync(x => x.AvatarUrl != null)));
     }
 
     [Fact]

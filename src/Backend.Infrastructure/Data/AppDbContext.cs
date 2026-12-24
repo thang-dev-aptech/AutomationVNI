@@ -244,6 +244,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasKey(x => new { x.SocialChannelId, x.IsGroup, x.ThreadId });
             e.Property(x => x.ThreadId).HasMaxLength(300).IsRequired();
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.AvatarUrl).HasMaxLength(500);
             e.HasIndex(x => new { x.SocialChannelId, x.IsGroup, x.ThreadId }).IsUnique();
         });
         modelBuilder.Entity<ZaloPersonalActiveCallStateModel>(e =>

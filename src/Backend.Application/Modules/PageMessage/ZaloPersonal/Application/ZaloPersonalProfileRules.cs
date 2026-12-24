@@ -17,15 +17,12 @@ public sealed record ZaloPersonalPhoneCheck(string Status, string? E164);
 public static partial class ZaloPersonalProfileRules
 {
     /// <summary>
-    /// Miền ảnh đại diện Zalo được chấp nhận, so đúng cả tên miền. Danh sách lấy từ ví dụ công khai của zca-js,
-    /// CHƯA đối chiếu trên Zalo Web thật (kế hoạch 16/12, mục 1): ảnh từ miền khác bị bỏ và CRM hiện chữ cái đầu.
-    /// Giữ trùng với AVATAR_HOSTS trong extensions/zalo/core.js.
+    /// Miền ảnh đại diện Zalo được chấp nhận: máy chủ ảnh đại diện của zadn.vn, chỉ khác nhau ở cỡ ảnh (s75-, s120-, s240-…)
+    /// và ở ảnh nhóm (ava-grp-talk). CHƯA đối chiếu trên Zalo Web thật: ảnh từ miền khác bị bỏ và CRM hiện chữ cái đầu.
+    /// Giữ trùng với AVATAR_HOST trong extensions/zalo/core.js.
     /// </summary>
-    public static readonly IReadOnlySet<string> AvatarHosts = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "s120-ava-talk.zadn.vn",
-        "s240-ava-talk.zadn.vn",
-    };
+    [GeneratedRegex(@"\A(?:s[0-9]{1,3}-)?ava(?<group>-grp)?-talk\.zadn\.vn\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AvatarHostRegex();
 
     public const int MaxAvatarLength = 500;
 
@@ -65,7 +62,7 @@ public static partial class ZaloPersonalProfileRules
     }
 
     /// <summary>
-    /// Ảnh hợp lệ: HTTPS, đúng một miền trong <see cref="AvatarHosts"/>, cổng mặc định, không có thông tin đăng nhập,
+    /// Ảnh hợp lệ: HTTPS, đúng miền trong <see cref="AvatarHostRegex"/>, cổng mặc định, không có thông tin đăng nhập,
     /// không có tham số hay phần sau dấu #. URL có tham số có thể là URL ký ngắn hạn hoặc mang khoá phiên nên bị bỏ.
     /// </summary>
     public static bool ValidAvatarUrl(string? value)
@@ -74,7 +71,14 @@ public static partial class ZaloPersonalProfileRules
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return false;
         return uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo)
             && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) && !value.Contains('?') && !value.Contains('#')
-            && AvatarHosts.Contains(uri.Host) && uri.AbsolutePath.Length > 1
+            && AvatarHostRegex().IsMatch(uri.Host) && uri.AbsolutePath.Length > 1
             && value.StartsWith("https://" + uri.Host + "/", StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Ảnh của một chat trong danh sách, null khi không hợp lệ. Ảnh nhóm phải ở máy chủ ảnh nhóm và ảnh người thì không:
+    /// nhóm chưa đặt ảnh được Zalo Web ghép từ ảnh của vài thành viên, không được lấy một trong số đó làm ảnh nhóm.
+    /// </summary>
+    public static string? ChatAvatar(string? value, bool isGroup) =>
+        ValidAvatarUrl(value) && AvatarHostRegex().Match(new Uri(value!).Host).Groups["group"].Success == isGroup ? value : null;
 }

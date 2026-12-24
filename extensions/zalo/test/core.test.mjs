@@ -82,8 +82,11 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.10.1')
-  assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
+  assert.equal(manifest.version, '1.12.0')
+  // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
+  const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
+  assert.equal(csp.split(images).length, 2)
+  assert.doesNotMatch(csp.replace(images, ''), /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
 test('normalizes messages, long ids, self senders, attachments and recall origin id', () => {
@@ -1441,4 +1444,29 @@ test('members: bước mời từ CRM mang mã người và mã nhóm; mã sai d
   assert.deepEqual(core.friendStepOf({ friend }), { itemId, batchId: itemId, step: 'request', peerId: '9101', groupId: '1001' })
   assert.equal(core.friendStepOf({ friend: { ...friend, groupId: 'x' } }).groupId, '')
   assert.ok(!('peerId' in core.friendStepOf({ friend: { ...friend, peerId: 'x' } })))
+})
+
+test('1.11.0: ảnh chat chỉ từ máy chủ ảnh của Zalo, đúng loại người hay nhóm', () => {
+  const person = 'https://s120-ava-talk.zadn.vn/a/b.jpg', group = 'https://s75-ava-grp-talk.zadn.vn/a/b.jpg'
+  assert.equal(core.chatAvatar(person, false), person); assert.equal(core.chatAvatar(group, true), group)
+  assert.equal(core.chatAvatar('https://ava-talk.zadn.vn/b.jpg', false), 'https://ava-talk.zadn.vn/b.jpg')
+  for (const [url, isGroup] of [[person, true], [group, false], ['http://s120-ava-talk.zadn.vn/a.jpg', false], [person + '?t=1', false], ['https://s120-ava-talk.zadn.vn.example.com/a.jpg', false], ['https://x-s120-ava-talk.zadn.vn/a.jpg', false], ['data:image/png;base64,AA', false], [null, false]]) assert.equal(core.chatAvatar(url, isGroup), null, String(url))
+  assert.equal(core.avatarKey(person), core.avatarKey(person.replace('s120', 's240'))); assert.notEqual(core.avatarKey(person), core.avatarKey(group)); assert.equal(core.avatarKey(undefined), '')
+  assert.deepEqual(core.rowAvatar([person, person.replace('s120', 's240')], false), { url: person, bo: [] })
+  assert.deepEqual(core.rowAvatar([person, person.replace('b.jpg', 'c.jpg')], false), { url: null, bo: ['nhieu-anh'] }, 'hai ảnh khác nhau thì không đoán')
+  assert.deepEqual(core.rowAvatar([person], true), { url: null, bo: ['nhom-ghep'] }, 'ảnh thành viên không thành ảnh nhóm')
+  assert.deepEqual(core.rowAvatar([person + '?t=1'], false), { url: null, bo: ['sai-dang'] })
+  const sized = n => `https://s${n}-ava-talk.zadn.vn/0/a/7/4/${n}/abc.jpg`
+  assert.deepEqual(core.rowAvatar([sized(120), sized(240)], false), { url: sized(120), bo: [] }, 'cỡ ảnh nằm cả trong đường dẫn')
+  assert.notEqual(core.avatarKey(sized(120)), core.avatarKey(sized(120).replace('abc', 'abd')))
+  assert.deepEqual(core.rowAvatar(['https://la.example.com/x.jpg?khoa=1', 'data:,x'], false), { url: null, bo: ['la.example.com'] })
+})
+
+test('1.11.0: danh sách chat giữ ảnh khi lên lại; ảnh thành viên chỉ nhận ảnh người hợp lệ', () => {
+  const avatar = 'https://s120-ava-talk.zadn.vn/a.jpg'
+  const { chats } = core.includeChats([{ threadId: '7', isGroup: false, name: 'A', avatar }], [{ threadId: '7', isGroup: false, name: 'A', lastAt: 5 }], new Set())
+  assert.equal(chats.find(chat => chat.threadId === '7').avatar, avatar)
+  const info = { totalMember: 3, setting: { lockViewMember: 0 }, memVerList: ['5_0', '7_0', '8_0'], currentMems: [{ id: '7', dName: 'A', avatar }, { id: '8', dName: 'B', avatar: 'https://la.example.com/b.jpg' }] }
+  assert.deepEqual(core.readMembers(info, '5', new Set()).ds, [{ id: '7', ten: 'A', anh: avatar }, { id: '8', ten: 'B' }])
+  assert.deepEqual(core.cleanMembers({ ds: [{ id: '7', ten: 'A', anh: avatar }, { id: '8', ten: 'B', anh: 'https://la.example.com/b.jpg' }] }).ds, [{ id: '7', ten: 'A', anh: avatar }, { id: '8', ten: 'B' }])
 })

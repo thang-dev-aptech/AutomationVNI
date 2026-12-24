@@ -10,6 +10,7 @@ import { scheduledMessageApi } from '../api/scheduledMessageApi'
 import { opportunityApi } from '../../opportunities/api/opportunityApi'
 import { toast } from '../../../shared/utils/toast'
 import { useAuth } from '../../../auth/useAuth'
+import MessageAttachments from './MessageAttachments'
 import ScheduleMessagePopover from './ScheduleMessagePopover'
 import ScheduledMessageList from './ScheduledMessageList'
 import ActionMenu from '../../../shared/components/ActionMenu'
@@ -921,7 +922,8 @@ const InboxDetailBody = ({
                   data-testid={`msg-bubble-${id}`}>
                   {isGroup && !isOutgoing && firstInRun && <div className="crm-msg-sender">{name}</div>}
                   <QuotedMessage quote={m.quoted} channelName={conv.channelName} onJump={jumpToMessage} />
-                  <p className="crm-message-text">{m.text}</p>
+                  <MessageAttachments json={m.attachmentsJson} text={m.text} />
+                  {m.text && <p className="crm-message-text">{m.text}</p>}
                   <span className="crm-message-time" style={{ textAlign: isOutgoing ? 'right' : 'left' }}>{formatVietnamDateTime(m.sentAt)}</span>
                 </div>
               )

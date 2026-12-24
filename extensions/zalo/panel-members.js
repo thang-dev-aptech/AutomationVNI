@@ -1,5 +1,6 @@
 'use strict'
 // Màn "Thành viên nhóm": chọn nhóm, xem người trong nhóm, tick từng người rồi gửi lời mời kết bạn.
+// Vào màn là mở luôn nhóm đang mở trong Zalo. Trong lúc đợi Zalo, cả bảng được khoá bằng một hộp có nút Dừng.
 // Danh sách chỉ có trong lúc màn này mở. Phần nền giữ mã và tên, màn chỉ nói ai được tick. Không có nút chọn cả nhóm.
 ;(() => {
   const core = globalThis.ZaloExtensionCore, friends = globalThis.ZaloFriends
@@ -15,6 +16,7 @@
   const fresh = key => ({ key, staffId: null, search: '', shown: SHOWN, group: null, message: '', ...draft() })
   const draft = () => ({ view: null, states: null, stateError: '', filter: '', selected: new Set(), consent: false, requestId: crypto.randomUUID(), unsure: false, sending: false, sendError: '', note: '' })
   let s = fresh(''), state = null, ui = null, port = null, ping = 0, retry = 0, loginRetry = 0, stateToken = 0, seq = null, asked = 0, hiddenLogin = true
+  let zaloOpen = null // nhóm đang mở trong Zalo, do màn chính báo: { id, name }
 
   const nameOf = id => s.view?.people.find(person => person.id === id)?.name || ''
   const canPick = person => !!person.name && !!s.states && !s.states.has(person.id)
@@ -23,7 +25,7 @@
   // ── Cổng tới phần nền ──────────────────────────────────────────────────────────
   function hangUp() { clearInterval(ping); clearTimeout(retry); ++stateToken; const old = port; port = null; old?.disconnect() }
   function dial() {
-    hangUp(); s.view = { status: 'loading', reason: '', wait: '', partial: false, left: 0, people: [] }; s.states = null; s.stateError = ''; asked = 0
+    hangUp(); s.view = { status: 'loading', reason: '', wait: '', partial: false, left: 0, people: [] }; s.states = null; s.stateError = ''; asked = 0; ui.free = false
     const line = port = chrome.runtime.connect({ name: 'zalo-members' }), { id } = s.group
     line.onMessage.addListener(message => {
       if (line !== port || message?.type !== 'members' || message.groupId !== id) return
@@ -36,8 +38,55 @@
     ping = setInterval(() => { try { line.postMessage({ type: 'ping' }) } catch { /* cổng vừa đóng */ } }, PING)
     drawMembers()
   }
+  // ── Khoá bảng trong lúc đợi Zalo ─────────────────────────────────────────────────
+  /** Hộp gốc của trình duyệt (`showModal`) nên phần còn lại của bảng không bấm và không tab tới được. Chỉ hai nút trong hộp mở khoá. */
+  function lockBox(root) {
+    const box = node('dialog', null, root, 'wait'); box.dataset.part = 'wait'; box.setAttribute('closedby', 'none'); box.setAttribute('aria-labelledby', 'wait-title')
+    const title = node('h1', 'Đang hỏi Zalo', box); title.id = 'wait-title'; title.tabIndex = -1; title.autofocus = true
+    ui.waitName = node('p', s.group.name, box, 'nm'); ui.waitText = node('p', '', box); ui.waitText.setAttribute('role', 'status')
+    ui.waitBar = node('progress', null, box); ui.waitBar.setAttribute('aria-label', 'Đang lấy tên thành viên')
+    ui.waitNext = node('p', '', box, 'muted'); ui.waitNext.setAttribute('aria-live', 'off')
+    node('p', 'Bảng tạm khoá để không bấm nhầm làm mất danh sách. Giữ tab Zalo mở.', box, 'muted')
+    ui.early = button(box, 'Dùng luôn phần đã có', () => { ui.free = true; drawMembers() })
+    button(box, 'Dừng', () => { const { root } = ui; render(root); ui.search.focus() }).dataset.action = 'stop'
+    // Trình duyệt vẫn có thể đóng hộp (bấm Esc nhiều lần): coi như mở khoá, việc tải vẫn chạy tiếp ở phía sau.
+    box.addEventListener('cancel', event => event.preventDefault())
+    box.addEventListener('close', () => { if (ui?.box === box && ui.locked && !box.open) { ui.free = true; drawMembers() } })
+    return box
+  }
+  /** Chỉ khoá khi thật sự đang đợi Zalo trả lời. Đang vướng việc nhân viên phải tự xử lý (tab Zalo, dừng an toàn, CRM) thì không khoá. */
+  function drawLock(locked, total) {
+    const { box } = ui, { view } = s
+    ui.locked = locked
+    if (!locked) { if (box.open) box.close(); return }
+    say(ui.waitText, total ? `Đã có tên ${total - view.left}/${total} thành viên.` : 'Đang lấy danh sách thành viên.')
+    setBar(ui.waitBar, view, total)
+    const next = state?.setup?.now?.nextCallAt || 0
+    if (next > Date.now()) Object.assign(ui.waitNext.dataset, { until: next, before: 'Hỏi Zalo lần kế tiếp sau', after: 'Đang đợi Zalo trả lời' })
+    else { for (const key of ['until', 'before', 'after']) delete ui.waitNext.dataset[key]; ui.waitNext.textContent = 'Đang đợi Zalo trả lời' }
+    ui.early.hidden = !view.people.some(person => person.name)
+    if (!box.open) box.showModal()
+  }
+  const setBar = (bar, view, total) => { if (total) { bar.max = total; bar.value = total - view.left } else bar.removeAttribute('value') }
+
+  // ── Đi theo nhóm đang mở trong Zalo ───────────────────────────────────────────────
+  /** Màn chính gọi khi vào màn và mỗi khi chat đang mở trong Zalo đổi. Đang tải, đã tick người, đang gửi hay đang gõ ô tìm thì không tự đổi nhóm: chỉ hiện nút. */
+  function follow(group) {
+    const changed = group && group.id !== zaloOpen?.id
+    zaloOpen = group
+    if (!ui) return
+    const busy = s.group ? s.filter.trim() || s.selected.size || s.sending || ui.locked : s.search.trim() // chữ ở ô tìm nhóm còn lại từ màn trước thì không tính
+    if (changed && group.id !== s.group?.id && !busy) return openGroup(group)
+    drawOffer()
+  }
+  function drawOffer() {
+    const show = zaloOpen && zaloOpen.id !== s.group?.id
+    ui.offer.hidden = !show; if (show && ui.offer.textContent !== `Mở nhóm đang xem trong Zalo: ${zaloOpen.name}`) ui.offer.textContent = `Mở nhóm đang xem trong Zalo: ${zaloOpen.name}`
+  }
+  const offer = root => { ui.offer = button(root, '', () => openGroup(zaloOpen)); ui.offer.dataset.action = 'follow'; drawOffer() }
+
   /** Gọi khi màn bị thay: đóng cổng thì phần nền bỏ danh sách và không hỏi Zalo thêm. */
-  function close() { hangUp(); clearTimeout(loginRetry); ui = null; s = { ...s, group: null, ...draft() } }
+  function close() { hangUp(); clearTimeout(loginRetry); ui = null; zaloOpen = null; s = { ...s, group: null, ...draft() } }
 
   // ── Trạng thái từng người ở CRM ────────────────────────────────────────────────
   async function loadStates() {
@@ -84,7 +133,8 @@
     root.replaceChildren(); ui = { root }
     const session = friends.session(); if (s.key !== session.key) s = fresh(session.key)
     s.staffId = session.staffId; seq = session.seq
-    const label = node('label', 'Chọn nhóm để xem thành viên', root); ui.search = node('input', null, label, 'search'); ui.search.type = 'search'; ui.search.placeholder = 'Tìm tên nhóm'; ui.search.maxLength = 100; ui.search.value = s.search
+    node('p', 'Bấm mở một nhóm trong Zalo thì màn này tự hiện thành viên của nhóm đó.', root, 'muted'); offer(root)
+    const label = node('label', 'Hoặc chọn nhóm ở đây', root); ui.search = node('input', null, label, 'search'); ui.search.type = 'search'; ui.search.placeholder = 'Tìm tên nhóm'; ui.search.maxLength = 100; ui.search.value = s.search
     ui.search.addEventListener('input', () => { s.search = ui.search.value; s.shown = SHOWN; drawGroups() })
     ui.groups = node('div', null, root, 'groups'); ui.groups.dataset.part = 'groups'
     ui.more = button(root, 'Xem thêm', () => { s.shown += SHOWN; drawGroups() }); ui.empty = node('p', '', root, 'muted'); ui.empty.setAttribute('role', 'status')
@@ -111,6 +161,7 @@
     Object.assign(s, draft(), { group })
     root.replaceChildren(); ui = { root, rows: new Map() }
     button(root, 'Chọn nhóm khác', () => { render(root); ui.search.focus() })
+    offer(root); ui.box = lockBox(root)
     const title = node('h2', group.name, root); title.tabIndex = -1
     ui.status = node('p', '', root, 'muted'); ui.status.setAttribute('role', 'status')
     ui.bar = node('progress', null, root); ui.bar.setAttribute('aria-label', 'Đang lấy tên thành viên')
@@ -143,14 +194,30 @@
     const waiting = view.wait === 'dang-gui-ket-ban' ? 'Đang gửi lời mời kết bạn, sẽ tải tiếp khi rảnh.' : view.wait === 'dung-an-toan' ? 'Đang dừng an toàn. Về màn chính để gỡ.' : view.wait ? `Đang chờ: ${core.stopText(view.wait)}` : ''
     say(ui.status, session.unverified ? (session.error ? '' : 'Đang hỏi CRM ai đang đăng nhập…') : loading ? waiting || (total ? `${total} thành viên. Đang lấy tên, mỗi lần 50 người.` : 'Đang hỏi Zalo danh sách thành viên, có thể mất một lúc.') : view.status === 'done' ? (total ? `${total} thành viên, không tính bạn.${view.partial ? ' Có người không hiện được.' : ''}` : 'Không có thành viên nào để hiện.') : '')
     ui.bar.hidden = session.unverified || !loading
-    if (total) { ui.bar.max = total; ui.bar.value = total - view.left } else ui.bar.removeAttribute('value')
+    setBar(ui.bar, view, total)
     const trouble = session.unverified ? (session.error ? friends.refusal({ error: session.error }) : '') : view.status === 'locked' ? 'Nhóm này khoá xem thành viên, chỉ trưởng nhóm và phó nhóm xem được.' : view.status === 'gone' ? 'Danh sách đã đóng. Bấm Thử lại để tải lại.' : view.status === 'error' ? problem(view.reason) : s.stateError
     say(ui.problem, trouble); ui.again.hidden = session.unverified || !['error', 'gone'].includes(view.status)
     const hide = session.unverified || !total
     if (hide && !ui.pick.hidden && ui.root.contains(document.activeElement)) ui.focused = document.activeElement
     ui.pick.hidden = ui.compose.hidden = hide
     if (!hide && ui.focused) { if (ui.focused.isConnected && document.activeElement === document.body) ui.focused.focus(); ui.focused = null } // đang gõ thì phiên CRM được hỏi lại: trả con trỏ về chỗ cũ
-    drawRows(); drawCompose()
+    drawRows(); drawCompose(); drawOffer()
+    drawLock(loading && !waiting && !session.unverified && !ui.free, total)
+  }
+  /** Ảnh tải thẳng từ máy chủ ảnh của Zalo, không kèm địa chỉ trang. Chưa có ảnh hay tải hỏng thì hiện chữ cái đầu. */
+  function drawFace(row, person) {
+    const url = person.avatar || '', letter = Array.from((person.name || '').trim())[0]?.toLocaleUpperCase('vi') || '?'
+    if (row.photo !== url) {
+      row.photo = url; row.image = null
+      if (url) {
+        const image = row.image = document.createElement('img')
+        image.alt = ''; image.width = image.height = 32; image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer'
+        image.addEventListener('error', () => { if (row.image === image) { row.image = null; row.face.textContent = row.letter } })
+        image.src = url; row.face.replaceChildren(image)
+      }
+    }
+    row.letter = letter
+    if (!row.image && row.face.textContent !== letter) row.face.textContent = letter
   }
   /** Mỗi người một hàng, dựng một lần rồi sửa tại chỗ: tên tới dần mà con trỏ và chỗ cuộn không nhảy. */
   function drawRows() {
@@ -160,13 +227,14 @@
       let row = ui.rows.get(person.id)
       if (!row) {
         const label = node('label', null, ui.people, 'person'), box = node('input', null, label); box.type = 'checkbox'; box.dataset.id = person.id
-        row = { label, box, name: node('span', '', label, 'nm'), state: node('span', '', label, 'st') }; ui.rows.set(person.id, row)
+        row = { label, box, face: node('span', '', label, 'face'), name: node('span', '', label, 'nm'), state: node('span', '', label, 'st') }; row.face.setAttribute('aria-hidden', 'true'); ui.rows.set(person.id, row)
         box.addEventListener('change', () => {
           if (box.checked && s.selected.size >= MAX_PEOPLE) { box.checked = false; s.note = `Mỗi lượt tối đa ${MAX_PEOPLE} người.` } else { s.note = ''; if (box.checked) s.selected.add(person.id); else s.selected.delete(person.id) }
           drawCount(); drawCompose()
         })
       }
       const known = s.states?.get(person.id), able = canPick(person)
+      drawFace(row, person)
       row.name.textContent = person.name || (s.view.status === 'loading' ? 'Đang lấy tên…' : '(không có tên)')
       row.state.textContent = known ? PERSON[known] || known : s.states ? '' : s.stateError ? 'Chưa rõ' : 'Đang kiểm tra'
       row.box.checked = s.selected.has(person.id); row.box.disabled = !able; row.label.classList.toggle('off', !able)
@@ -225,5 +293,5 @@
   }
 
   let openFriends = () => {}
-  globalThis.ZaloMembers = { render, update, close, onFollow: fn => { openFriends = fn } }
+  globalThis.ZaloMembers = { render, update, close, follow, onFollow: fn => { openFriends = fn } }
 })()

@@ -74,7 +74,9 @@ public sealed partial class EfPageConversationReadStore(AppDbContext db, IZaloRe
         var index = Math.Max(1, request.Index);
         var size = Math.Clamp(request.Size, 1, 100);
         var entities = await query
-            .OrderByDescending(x => x.LastMessageAt ?? x.UpdatedAt ?? x.CreatedAt)
+            // Chat Zalo cá nhân chưa có tin nằm cuối, như hộp thư CRM.
+            .OrderBy(x => x.LastMessageAt == null && db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal))
+            .ThenByDescending(x => x.LastMessageAt ?? x.UpdatedAt ?? x.CreatedAt)
             .Skip((index - 1) * size)
             .Take(size)
             .ToListAsync(ct);
@@ -115,7 +117,9 @@ public sealed partial class EfPageConversationReadStore(AppDbContext db, IZaloRe
         return await query.GroupBy(_ => 1).Select(group => new MessageInboxSummaryResponse
         {
             Total = group.Count(),
-            NewCount = group.Count(x => x.InboxStatus == MessageInboxStatus.New),
+            // Chat Zalo cá nhân chưa có tin nào thì chưa có việc phải làm.
+            NewCount = group.Count(x => x.InboxStatus == MessageInboxStatus.New && (x.LastMessageAt != null
+                || !db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal))),
             InProgress = group.Count(x => x.InboxStatus == MessageInboxStatus.InProgress),
             Unread = group.Count(x => db.PageMessages.Any(m =>
                 !m.IsDeleted

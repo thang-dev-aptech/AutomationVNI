@@ -154,7 +154,8 @@ public sealed class ZaloPersonalHttpLifecycleTests
             var saved = await db.PageMessages.AsNoTracking().SingleAsync(x => x.ExternalMessageId == "incoming-mid-1");
             var conversation = await db.PageConversations.AsNoTracking().SingleAsync(x => x.Id == saved.PageConversationId);
             Assert.Equal("private body", saved.Text);
-            Assert.Equal("Customer", conversation.ParticipantName);
+            // Hội thoại có từ lúc gửi danh sách chat nên mang tên chat trong Zalo, không phải tên người gửi.
+            Assert.Equal("Selected", conversation.ParticipantName);
             Assert.Equal(1, conversation.UnreadCount);
         }
         using (var db = new AppDbContext(options))

@@ -3,6 +3,7 @@
   const root = document.getElementById('panel'), core = globalThis.ZaloExtensionCore, panel = globalThis.ZaloPanel, friends = globalThis.ZaloFriends, members = globalThis.ZaloMembers, { icon } = globalThis.ZaloIcons
   const param = new URLSearchParams(location.search).get('tab')
   const pinned = param !== null && /^\d+$/.test(param) && Number.isSafeInteger(Number(param)) ? Number(param) : null
+  const FOLLOW_DELAY = 800
   let tabId = pinned, state = null, mode = '', lastView = null, stateToken = 0, viewToken = 0
   const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; parent.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.onclick = fn; return b }
@@ -128,8 +129,19 @@
     if (!next) { if (!state) { clear(); node('p', 'Không đọc được trạng thái tiện ích.', root); button(root, 'Thử lại', refresh) } return false }
     applyState(next); return true
   }
+  /** Màn Thành viên nhóm chỉ cần biết nhóm nào đang mở trong Zalo. Bấm lướt qua nhiều nhóm thì đợi nhóm cuối, để không hỏi Zalo thừa. */
+  let followToken = 0
+  async function followGroup(delay = 0) {
+    const token = ++followToken, current = () => token === followToken && mode === 'screen:members'
+    if (delay) { await new Promise(done => setTimeout(done, delay)); if (!current()) return }
+    const answer = tabId == null ? null : await send({ type: 'panel-open-group', tabId })
+    if (!current() || answer?.tabId !== tabId || answer.waiting) return
+    if (answer.reload) return followGroup(FOLLOW_DELAY)
+    members.follow(answer.group)
+  }
   async function refreshView() {
-    if (!open() || !(mode === 'home' || mode.startsWith('screen:')) || ['screen:friends', 'screen:members'].includes(mode)) return // hai màn này không đọc gì về chat đang mở
+    if (mode === 'screen:members' && open()) return followGroup(FOLLOW_DELAY)
+    if (!open() || !(mode === 'home' || mode.startsWith('screen:')) || mode === 'screen:friends') return // màn này không đọc gì về chat đang mở
     const token = viewToken, result = await panel.load(tabId, token)
     if (token !== viewToken || !open()) return
     lastView = result
@@ -145,7 +157,7 @@
     if (id === 'connect') { const f = node('iframe', null, root); f.src = 'popup.html?view=panel'; f.title = title; return }
     const body = node('div', null, root, 'body')
     if (id === 'friends') return friends.render(body, state)
-    if (id === 'members') return members.render(body, state)
+    if (id === 'members') { members.render(body, state); followGroup(); return }
     if (['customer','tags','notes','history'].includes(id)) panel.renderCustomerScreen(body, id, lastView)
     else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else panel.renderRepliesScreen(body, lastView) }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
@@ -177,7 +189,7 @@
     const work = node('div', null, body, 'work'); work.dataset.part = 'work'; node('div', null, work, 'rows'); node('p', '', work, 'muted').setAttribute('role', 'status'); drawWork()
     const blocked = !lastView || ['blocked', 'no-chat', 'not-paired'].includes(lastView.show), data = lastView?.data || {}, c = data.customer
     const groups = [
-      ['KHÁCH HÀNG', [['user','Khách đang chat','customer', c?.displayName || (data.kind === 'group' ? 'Nhóm' : (!lastView || lastView.show === 'no-chat') ? 'Chưa mở chat' : 'Chưa có trong CRM')], ['tag','Thẻ','tags',`${c?.tags?.length || 0} thẻ`], ['note','Ghi chú','notes',`${data.notes?.length || 0} ghi chú`], ['clock','Lịch sử','history',''], ['user-plus','Kết bạn','friends',friends.sub()], ['users','Thành viên nhóm','members','Xem và mời kết bạn']]],
+      ['KHÁCH HÀNG', [['user','Khách đang chat','customer', c?.displayName || (data.kind === 'group' ? 'Nhóm' : (!lastView || lastView.show === 'no-chat') ? 'Chưa mở chat' : 'Chưa có trong CRM')], ['tag','Thẻ','tags',`${c?.tags?.length || 0} thẻ`], ['note','Ghi chú','notes',`${data.notes?.length || 0} ghi chú`], ['clock','Lịch sử','history',''], ['user-plus','Kết bạn','friends',friends.sub()], ['users','Thành viên nhóm','members','Của nhóm đang mở']]],
       ['TIN MẪU', [['message','Tin mẫu','replies','Bấm để chép']]],
       ['DỮ LIỆU CRM', [['inbox','Xuất hội thoại','inbox',''], ['users','File khách','customers',''], ['tags','Nhãn Zalo','disabled','Sắp có']]],
       ['ĐỒNG BỘ', [['refresh','Chat','chat',`${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`], ['archive','Tin cũ','old',oldSub()], ['group','Tên nhóm','names',namesSub()], ['eye-off','Chat ẩn','hidden','Đang lọc']]],

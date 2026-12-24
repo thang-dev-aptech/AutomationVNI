@@ -223,6 +223,22 @@ const panelView = async id => {
     return { tabId: id, seq, ...step.view, ...(step.name ? { zaloName: step.name } : {}), data: payload }
   })
 }
+/** Nhóm đang mở trong tab Zalo này, cho màn Thành viên nhóm. Cùng phép kiểm với `panelView` nhưng không gọi CRM: chat ẩn, chat chưa chắc chắn và chat 1-1 đều là null. */
+const panelOpenGroup = id => runInTab(id, async () => {
+  const seq0 = tabSeq.get(id) || 0
+  const state = await load(), uid = panelUids.get(id) || tabs.get(id) || ''
+  const { openChats = {}, hiddenIncomplete = {} } = await chrome.storage.session.get(['openChats', 'hiddenIncomplete'])
+  const ready = await panelHiddenReady(id, uid, state), hidden = await loadHidden(uid)
+  if ((tabSeq.get(id) || 0) !== seq0 || (appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, reload: true }
+  const latest = hiddenLatest.get(uid), chat = openChats[id]
+  const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hiddenOver: !!hiddenIncomplete[uid], hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: true })
+  if (view.waiting) { waitingViews.add(id); return { tabId: id, waiting: true } } // sẽ được báo `panel-changed` khi hết chờ
+  if (pendingOpen.has(id)) { retryPendingOpen(); return { tabId: id, waiting: true } }
+  const groupId = view.show === 'group' ? C.canonicalGroupId(chat.threadId) : ''
+  if (!groupId) return { tabId: id, group: null }
+  const name = [...(state.selectedChats || []), ...(state.chatDirectory || [])].find(item => C.chatKey(item) === C.chatKey(chat))?.name
+  return { tabId: id, group: { id: groupId, name: name || 'Nhóm chưa rõ tên' } }
+})
 const panelAction = async message => {
   const id = message.tabId
   const stale = () => ({ tabId: id, seq: tabSeq.get(id) || 0, error: 'stale' })
@@ -665,7 +681,7 @@ const pushSelectionOnce = async () => {
       const seen = new Set()
       // Tên tạm của nhóm (bản cũ có thể đã lưu kèm tên người nhắn, kể cả chủ tài khoản) không gửi lên: dùng mã chat.
       const chats = selected.filter(chat => !C.isHiddenChat(hidden, chat) && !seen.has(C.chatKey(chat)) && seen.add(C.chatKey(chat))).slice(0, MAX_CHATS)
-        .map(({ threadId, isGroup, name }) => ({ threadId, isGroup, name: !name || name.startsWith(UNNAMED_GROUP) ? threadId : name }))
+        .map(({ threadId, isGroup, name, avatar }) => ({ threadId, isGroup, name: !name || name.startsWith(UNNAMED_GROUP) ? threadId : name, ...(avatar ? { avatarUrl: avatar } : {}) }))
       return { state: now, chats }
     })
     if (built.done !== undefined) return built.done
@@ -1056,6 +1072,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     if (renamed) drain() // tên thật vừa thay tên tạm: CRM cần nhận lại danh sách chat
   }
   // Tên trên màn hình chỉ điền cho chat đã có trong danh sách mà chưa có tên; tên lấy từ tin hoặc từ nhóm thì giữ nguyên.
+  // Ảnh thì lấy ảnh đang hiện, vì chỉ có nguồn này; dòng không có ảnh không xoá ảnh cũ.
   // Chưa đủ điều kiện thì bỏ, không giữ lại: trang gửi lại mỗi phút.
   if (data.kind === 'names' && uid && tabId !== undefined && !replay && data.ownerUid === uid && Array.isArray(data.names)) {
     let filled = false
@@ -1063,16 +1080,32 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       if (!await isCurrentDoc(tabId, data) || !await hiddenReady(tabId, uid)) return
       const [state, hidden] = [await load(), await loadHidden(uid)]
       if (!state.deviceToken || uid !== state.pairedUid || state.pairRestore) return
-      const names = new Map()
+      const names = new Map(), photos = new Map()
       for (const row of data.names.slice(0, 300)) {
-        const name = C.screenName(text(row?.name, 200), row)
-        if (name && text(row.threadId, 200)) for (const key of C.chatKeyForms({ threadId: row.threadId, isGroup: !!row.isGroup })) names.set(key, name)
+        if (!text(row?.threadId, 200)) continue
+        const name = C.screenName(text(row.name, 200), row), photo = C.chatAvatar(row.avatar, !!row.isGroup)
+        for (const key of C.chatKeyForms({ threadId: row.threadId, isGroup: !!row.isGroup })) { if (name) names.set(key, name); if (photo) photos.set(key, photo) }
       }
+      // Đang mở nhiều tab Zalo thì lượt lưu danh sách có thể bị hoãn và giữ tin lại phía sau: để ảnh cho lần trang gửi lại.
+      if (photos.size && !await singleZaloTab(state)) photos.clear()
       const rows = (state.selectedChats || []).filter(chat => !C.isHiddenChat(hidden, chat) && (!chat.name || chat.name === chat.threadId || chat.name.startsWith(UNNAMED_GROUP)) && names.has(C.chatKey(chat)))
         .map(({ threadId, isGroup }) => ({ threadId, isGroup, name: names.get(C.chatKey({ threadId, isGroup })) }))
-      if (!rows.length) return
-      await save({ ...learnNames(state, rows), stats: bump(state.stats, { 'ten-man-hinh': rows.length }) })
-      filled = true
+      const learned = rows.length ? learnNames(state, rows) : {}
+      let changed = 0
+      const selectedChats = (learned.selectedChats || state.selectedChats || []).map(chat => {
+        const photo = C.isHiddenChat(hidden, chat) ? null : photos.get(C.chatKey(chat))
+        if (!photo || C.avatarKey(photo) === C.avatarKey(chat.avatar)) return chat
+        changed += 1
+        return { ...chat, avatar: photo }
+      })
+      // Tên máy chủ hoặc lý do của ảnh bị bỏ (không có đường dẫn) vào số đếm của báo cáo, để biết cần nhận thêm máy chủ nào.
+      const old = Object.keys(state.stats || {}).filter(key => key.startsWith('anh-bo_'))
+      const dropped = [...new Set((Array.isArray(data.anhBo) ? data.anhBo.slice(0, 8) : []).map(host => C.avatarHost(`https://${text(host, 80)}/`)).filter(Boolean))]
+        .map(host => `anh-bo_${host}`).filter(key => !old.includes(key)).slice(0, Math.max(0, 8 - old.length))
+      if (!rows.length && !changed && !dropped.length) return
+      await save({ ...learned, ...(changed ? { selectedChats, selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1 } : {}),
+        stats: bump(state.stats, { ...(rows.length ? { 'ten-man-hinh': rows.length } : {}), ...(changed ? { 'anh-man-hinh': changed } : {}), ...Object.fromEntries(dropped.map(key => [key, 1])) }) })
+      filled = !!rows.length || !!changed
     })
     if (filled) drain()
   }
@@ -1594,7 +1627,7 @@ const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
 
 // ── Xem thành viên của nhóm nhân viên vừa mở (1.10.0) ──
 // Kết quả chỉ nằm trong bộ nhớ phần nền và gắn với cổng của màn đang mở: đóng màn, mở nhóm khác, đổi tài khoản, ngắt kết nối hay phần nền ngủ là mất.
-// { id, port, link, uid, groupId, status: 'loading' | 'done' | 'locked' | 'error', reason, listed, people: Map mã → tên, left: [mã chưa có tên], partial, yielding }
+// { id, port, link, uid, groupId, status: 'loading' | 'done' | 'locked' | 'error', reason, listed, people: Map mã → tên, photos: Map mã → ảnh, left: [mã chưa có tên], partial, yielding }
 let memberView = null
 const MEMBER_REASONS = new Set(['', 'chua-san-sang', 'khong-co-nhom', 'crm-cu', 'loi-crm', 'het-han-ngay', 'het-han-gio', 'khong-phai-may-chinh', 'dung-an-toan', 'cho-ban-giao'])
 let memberSeq = 0
@@ -1609,7 +1642,7 @@ const pushMembers = async () => {
   if (!view) return
   const state = await load(), hidden = await friendHidden(state), wait = await memberWait(view, state)
   if (memberView !== view) return
-  const people = hidden ? [...view.people.keys()].filter(memberVisible(view, hidden)).map(id => ({ id, name: view.people.get(id) })) : []
+  const people = hidden ? [...view.people.keys()].filter(memberVisible(view, hidden)).map(id => ({ id, name: view.people.get(id), ...(view.photos.has(id) ? { avatar: view.photos.get(id) } : {}) })) : []
   postTo(view.port, { type: 'members', groupId: view.groupId, status: view.status, reason: view.reason, wait, partial: view.partial, left: view.left.length, people })
 }
 const openMembers = async (port, value) => {
@@ -1618,7 +1651,7 @@ const openMembers = async (port, value) => {
   if (seq !== memberSeq || closedPorts.has(port)) return
   const known = [...(state.selectedChats || []), ...(state.chatDirectory || [])].some(chat => chat.isGroup && C.canonicalGroupId(String(chat.threadId ?? '')) === groupId)
   const reason = !link || !['done', 'skipped'].includes(state.setup?.[state.pairedUid]?.status) ? 'chua-san-sang' : !hidden ? 'chua-biet-chat-an' : !groupId || !known || C.isHiddenGroup(hidden, groupId) ? 'khong-co-nhom' : ''
-  memberView = { id: crypto.randomUUID(), port, link, uid: state.pairedUid, groupId: groupId || String(value).slice(0, 40), status: reason ? 'error' : 'loading', reason, listed: false, people: new Map(), left: [], partial: false, yielding: false }
+  memberView = { id: crypto.randomUUID(), port, link, uid: state.pairedUid, groupId: groupId || String(value).slice(0, 40), status: reason ? 'error' : 'loading', reason, listed: false, people: new Map(), photos: new Map(), left: [], partial: false, yielding: false }
   pushMembers().catch(() => {})
   if (!reason) wakeFriends()
 }
@@ -1633,13 +1666,14 @@ const memberFail = (run, reason) => { if (memberView?.id === run.viewId) { membe
 const memberPatch = (state, run, reason, ms) => ['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab'].includes(reason) ? softDelay(state, Math.max(5000, ms || 0)) : (memberFail(run, reason), {})
 const takeMembers = (view, data, ids) => {
   if (!data || data.khongCo) { view.status = 'error'; view.reason = 'khong-co-nhom'; return }
-  if (data.khoa) { view.status = 'locked'; view.people.clear(); view.left = []; return }
+  if (data.khoa) { view.status = 'locked'; view.people.clear(); view.photos.clear(); view.left = []; return }
   if (!ids.length) { view.listed = true; view.partial = data.thieu; view.people = new Map(data.ds.map(row => [row.id, row.ten])); view.left = data.ds.filter(row => !row.ten).map(row => row.id) }
   else {
     const asked = new Set(ids)
     for (const row of data.ds) if (row.ten && asked.has(row.id) && view.people.has(row.id)) view.people.set(row.id, row.ten)
     view.left = view.left.filter(id => !asked.has(id))
   }
+  for (const row of data.ds) if (row.anh && view.people.has(row.id)) view.photos.set(row.id, row.anh)
   if (!view.left.length) view.status = 'done'
 }
 
@@ -2804,9 +2838,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối và báo cáo chỉ nhận từ trang của tiện ích.
   let work
   if (message?.type === 'page-event' && sender.tab) work = receivePageEvent(message, sender)
-  else if (['panel-view', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
+  else if (['panel-view', 'panel-open-group', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) && Number.isInteger(message.tabId)
-      ? (message.type === 'panel-view' ? panelView(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
+      ? (message.type === 'panel-view' ? panelView(message.tabId) : message.type === 'panel-open-group' ? panelOpenGroup(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
   } else if (FRIEND_TYPES.includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) ? friendsAction(message) : Promise.resolve(undefined)
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)

@@ -113,6 +113,7 @@ internal sealed class EfCrmInboxQueries(
         var unreadComments = CommentRootsQuery(unreadRequest, null, null, source);
 
         // SocialChannel chưa lưu avatar riêng. Trả null để giao diện dùng chữ cái đầu.
+        // Kênh chỉ có chat chưa có tin thì báo lúc danh sách chat về CRM, không báo mốc giả dùng để sắp xếp.
         return await (
             from channel in db.SocialChannels.AsNoTracking()
             where !channel.IsDeleted && channel.IsActive
@@ -125,7 +126,8 @@ internal sealed class EfCrmInboxQueries(
                 channel.Platform,
                 (includeMessages ? unreadMessages.Count(x => x.SocialChannelId == channel.Id) : 0)
                 + (includeComments ? unreadComments.Count(x => x.SocialChannelId == channel.Id) : 0),
-                row.LastMessageAt,
+                row.LastMessageAt != EmptyPersonalChatAt ? row.LastMessageAt
+                    : db.PageConversations.Where(x => x.SocialChannelId == channel.Id && !x.IsDeleted).Max(x => x.CreatedAt),
                 channel.ChannelType == SocialChannelType.ZaloPersonal)).ToListAsync(ct);
     }
 
@@ -450,9 +452,17 @@ internal sealed class EfCrmInboxQueries(
                 Kind = (int)CrmInboxItemKind.Message,
                 Id = x.Id,
                 SocialChannelId = x.SocialChannelId,
-                SortAt = x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.UpdatedAt ?? x.CreatedAt
+                SortAt = x.LastCustomerMessageAt ?? x.LastMessageAt
+                    ?? (db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal)
+                        ? EmptyPersonalChatAt : x.UpdatedAt ?? x.CreatedAt)
             });
     }
+
+    /// <summary>
+    /// Chat Zalo cá nhân đã có trong danh sách nhưng chưa có tin nào: ngày tạo chỉ là lúc đồng bộ, không phải lúc có hoạt động.
+    /// Dùng một mốc rất cũ để chúng luôn nằm dưới mọi hội thoại có tin và không lọt vào bộ lọc theo ngày.
+    /// </summary>
+    private static readonly DateTime EmptyPersonalChatAt = DateTime.UnixEpoch;
 
     private IQueryable<PageConversationModel> MessageRootsQuery(
         CrmInboxFilterRequest request,
@@ -497,6 +507,9 @@ internal sealed class EfCrmInboxQueries(
             query = query.Where(x => (x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.CreatedAt) >= request.From.Value);
         if (request.To.HasValue)
             query = query.Where(x => (x.LastCustomerMessageAt ?? x.LastMessageAt ?? x.CreatedAt) <= request.To.Value);
+        if (request.From.HasValue || request.To.HasValue)
+            query = query.Where(x => x.LastCustomerMessageAt != null || x.LastMessageAt != null
+                || !db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal));
         if (request.TagId.HasValue)
         {
             var tagId = request.TagId.Value;

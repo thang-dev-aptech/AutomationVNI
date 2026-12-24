@@ -378,7 +378,7 @@ const createZalo = () => {
       const ids = JSON.parse(open(SECRETS.sessionKey, new URLSearchParams(raw).get('params'))).friend_pversion_map.map(value => value.replace(/_0$/, ''))
       zalo.requests.push({ kind: 'profiles', at: Date.now(), ids })
       if (zalo.holdProfiles) await zalo.holdProfiles
-      return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { profiles: Object.fromEntries(ids.map(id => [id, { displayName: `Người ${id}`, avatar: 'ANH-KHONG-GUI' }])) } }) })
+      return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { profiles: Object.fromEntries(ids.map(id => [id, { displayName: `Người ${id}`, avatar: `https://s120-ava-talk.zadn.vn/ANH-KHONG-GUI-${id}.jpg` }])) } }) })
     }
     if (url.pathname === '/api/other/path') { zalo.requests.push({ kind: 'redirect-target', path: url.pathname, at: Date.now() }); return json(res, { error_code: 0 }) }
     if (url.pathname === '/api/group/getmg-v2' && req.method === 'POST') {
@@ -432,7 +432,7 @@ export const prepareCopy = ({ extension, zaloPort, crmPort, edit }) => {
   delete manifest.key
   manifest.host_permissions = [fakeZalo, ...(crmOrigin ? [`${crmOrigin}/*`] : [])]
   manifest.externally_connectable = { matches: crmOrigin ? [`${crmOrigin}/*`] : ['http://127.0.0.1:1/*'] }
-  manifest.content_security_policy = { extension_pages: `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; connect-src ${crmOrigin || "'none'"}` }
+  manifest.content_security_policy = { extension_pages: `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' https://*.zadn.vn; connect-src ${crmOrigin || "'none'"}` }
   manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
   edit?.(manifest)
   writeFileSync(manifestPath, JSON.stringify(manifest))
@@ -505,7 +505,7 @@ export const createWorld = async (options = {}) => {
   const w = { crm, zalo, root, extension, profile, binary, options }
   w.extId = extId
   w.launch = async () => {
-    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', ...(options.initialUrl ? ['--host-resolver-rules=MAP example.com ~NOTFOUND'] : []), options.initialUrl || 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', `--host-resolver-rules=MAP *.zadn.vn ~NOTFOUND${options.initialUrl ? ', MAP example.com ~NOTFOUND' : ''}`, options.initialUrl || 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
     const debugUrl = await new Promise((resolve, reject) => {
       let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 20000)
       w.browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
