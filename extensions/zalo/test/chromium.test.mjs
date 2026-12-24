@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.10.0')
+    assert.equal(report.phienBan, '1.10.1')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,7 +2618,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.10.0')
+    assert.equal(manifest.version, '1.10.1')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -3319,7 +3319,7 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     await w.run(w.sw, `{ const send = chrome.runtime.sendMessage.bind(chrome.runtime); chrome.runtime.sendMessage = (m, ...rest) => m?.type === 'state-changed' && !m.gia ? Promise.resolve() : send(m, ...rest) } 1`)
     const history = { status: 'paused', reason: 'khong-co-imei' }
     await w.setStore({ history: { ...((await w.store('history')) || {}), ...history } })
-    const push = (steps, extra = {}, status = 'running') => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', gia: true, state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: '${status}', etaMs: 60000, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
+    const push = (steps, extra = {}, status = 'running', now = {}) => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', gia: true, state: { ...s, halt: null, history: { ...s.history, groupsDone: 1, groupsTotal: 3, messages: 150, ...${JSON.stringify({ ...history, ...extra })} }, setup: { uid: s.pairedUid, status: '${status}', etaMs: 60000, now: ${JSON.stringify(now)}, steps: ${JSON.stringify(steps)} } } }).catch(() => {})).then(() => 1)`)
     const bars = () => w.run(page, `[...document.querySelectorAll('progress')].map(p => [p.getAttribute('aria-label'), Math.round(p.position * 100), p.getBoundingClientRect().width > 150])`)
     await push({ sync: 'done', history: { state: 'running', done: 1, total: 3, part: 0.5 }, names: { state: 'running', left: 1, missing: 2, total: 5 }, stopped: 'khong-co-imei' })
     await w.waitFor(async () => (await bars()).length === 3, 'chưa có ba thanh tiến độ')
@@ -3347,8 +3347,91 @@ test('Chromium 1.9.4: màn chuẩn bị có thanh tiến độ tin cũ và tên 
     await push({ sync: 'done', history: { state: 'done', done: 4, total: 4, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'done')
     await w.waitFor(async () => (await bars()).length === 0, 'xong hết mà còn thanh')
     assert.deepEqual(await work(), [true, 'Đã đồng bộ xong'])
+    // 1.10.1: đang vướng thì màn chính cũng nói lý do; hết vướng thì bỏ.
+    const half = { sync: 'done', history: { state: 'running', done: 1, total: 4, part: 0 }, names: { state: 'done', left: 0, missing: 0, total: 3 }, stopped: '' }
+    for (const [wait, text] of [['khong-co-tab', 'Đang chờ: Chưa mở tab Zalo nào (khong-co-tab)'], ['cho-ban-giao', 'Chờ các máy khác cập nhật. Nếu máy cũ không còn dùng, hãy thu hồi nó trong CRM.'], ['', '']]) {
+      await push(half, { status: 'running', reason: '' }, 'skipped', { wait })
+      await w.waitFor(async () => JSON.stringify(await work()) === JSON.stringify([false, text]), `màn chính nói sai lý do chờ "${wait}"`)
+    }
     await push({ sync: 'done', history: { state: 'done', done: 3, total: 3, part: 0 }, names: { state: 'done', left: 0, missing: 1, total: 3 }, stopped: '' }, { status: 'done', reason: '' }, 'done')
     await w.waitFor(async () => await w.run(page, `document.querySelector('[data-tile="names"] .sub')?.textContent === 'còn 1'`), 'đã hỏi hết nhưng còn nhóm chưa có tên thì ô không được ghi xong')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.10.1: màn chuẩn bị nói rõ đang làm gì, cập nhật tại chỗ và vừa bảng hẹp', { timeout: 180000 }, async () => {
+  const { w, id } = await setupPanelFoundation()
+  try {
+    const page = await tracedPanel180(w, id, false)
+    await w.waitFor(async () => (await w.run(page, '__panelResults')).some(r => r.type === 'get-state'), 'bảng chưa đọc trạng thái đầu')
+    await w.run(w.sw, `{ const send = chrome.runtime.sendMessage.bind(chrome.runtime); chrome.runtime.sendMessage = (m, ...rest) => m?.type === 'state-changed' && !m.gia ? Promise.resolve() : send(m, ...rest) } 1`)
+    const push = (steps, now, extra = {}) => w.run(w.sw, `publicState().then(s => chrome.runtime.sendMessage({ type: 'state-changed', gia: true, state: { ...s, halt: null, history: { ...s.history, status: 'running', reason: '' }, ...${JSON.stringify(extra)}, setup: { ...s.setup, status: 'running', etaMs: 60000, now: { startsAt: 0, nextCallAt: 0, group: '', wait: '', ...${JSON.stringify(now)} }, steps: { stopped: '', ...${JSON.stringify(steps)} } } } })).catch(() => 0).then(() => 1)`)
+    const line = task => w.run(page, `document.querySelector('[data-task="${task}"] .now')?.textContent`)
+    const status = task => w.run(page, `document.querySelector('[data-task="${task}"] .st')?.textContent`)
+    const part = name => w.run(page, `document.querySelector('[data-part="${name}"]')?.textContent`)
+    const waiting = { state: 'waiting', done: 0, total: 0, part: 0 }, none = { state: 'done', left: 0, missing: 0, total: 0 }
+
+    await push({ sync: 'running', syncAt: 1, syncDone: 1, syncTotal: 4, history: waiting, names: none }, { startsAt: Date.now() + 90000 }, { history: { status: 'idle' } })
+    await w.waitFor(async () => (await line('chat')) === 'Đang lấy danh sách chat đã lưu ở CRM', 'không nói bước con đang làm')
+    assert.match(await line('old'), /^Bắt đầu sau 1:[0-3]\d$/)
+    const before = await line('old')
+    await w.waitFor(async () => (await line('old')) !== before, 'đồng hồ không chạy')
+    // Chưa có danh sách chat thì chưa thể nói tên nhóm đã xong.
+    assert.deepEqual([await status('names'), await line('names')], ['Sắp bắt đầu', 'Chờ có danh sách chat'])
+
+    // Cập nhật tại chỗ: nút đang chọn không bị dựng lại.
+    await w.run(page, `globalThis.__nut = [...document.querySelectorAll('.bar button')][1]; __nut.focus(); 1`)
+    const steps = { sync: 'running', syncAt: 3, syncDone: 3, syncTotal: 4, history: { state: 'running', done: 2, total: 15, part: 0 }, names: { state: 'running', left: 4, missing: 4, total: 15 } }
+    const group = 'Phụ huynh lớp Mầm Non '.repeat(4).trim()
+    await push(steps, { group, nextCallAt: Date.now() + 40000 }, { queueCount: 12 })
+    await w.waitFor(async () => (await line('chat')) === 'Đang gửi 12 tin lên CRM', 'không nói đang gửi tin')
+    assert.equal(await line('old'), `Đang lấy tin của nhóm: ${group}`)
+    assert.equal(await line('names'), 'Đang hỏi Zalo tên của 4 nhóm')
+    assert.match(await part('pace'), /^Hỏi Zalo lần kế tiếp sau 0:\d\d$/)
+    assert.equal(await w.run(page, `document.activeElement === __nut && __nut.isConnected`), true)
+
+    // Bảng hẹp: chữ đúng cỡ khai, không tràn ngang; màn Kết nối cũng co theo bảng.
+    await w.call('Emulation.setDeviceMetricsOverride', { width: 280, height: 640, deviceScaleFactor: 1, mobile: false }, page)
+    assert.deepEqual(await w.run(page, `[getComputedStyle(document.body).fontSize, document.documentElement.scrollWidth <= innerWidth, [...document.querySelectorAll('.bar button')].every(b => b.scrollWidth <= b.clientWidth)]`), ['14px', true, true])
+
+    // Vướng tab Zalo: nói lý do, không ghi là đang hỏi.
+    await push(steps, { group, nextCallAt: Date.now() + 40000, wait: 'khong-co-tab' }, { queueCount: 12 })
+    await w.waitFor(async () => (await part('acts')).includes('Chưa mở tab Zalo nào'), 'không nói lý do đang chờ')
+    assert.deepEqual([await line('old'), await line('names'), await part('pace')], ['', '', ''])
+    await push({ ...steps, syncAt: 0, syncDone: 0 }, { wait: 'khong-co-tab' }, { queueCount: 12 })
+    await w.waitFor(async () => (await line('chat')) === 'Chờ tab Zalo · 12 tin chờ gửi', 'đóng tab Zalo mà vẫn ghi đang đọc từ Zalo')
+    await push(steps, { wait: 'crm-mat-mang', nextCallAt: Date.now() - 1 }, { queueCount: 12 })
+    await w.waitFor(async () => (await line('chat')) === 'Chờ CRM · 12 tin chờ gửi', 'mất CRM mà vẫn ghi đang gửi')
+    assert.deepEqual([await part('pace'), (await part('acts')).includes('CRM chưa nhận được yêu cầu')], ['', true])
+    await push({ ...steps, syncAt: 2, syncDone: 2 }, { wait: 'nhieu-tab' })
+    await w.waitFor(async () => (await line('chat'))?.startsWith('Chờ tab Zalo'), 'mở hai tab Zalo mà vẫn ghi đang gửi danh sách')
+
+    await clickText180(w, page, 'Kết nối')
+    const frame = expression => w.run(page, `(f => { const d = f?.contentDocument, v = f?.contentWindow; return d?.body?.classList.contains('panel-view') ? ${expression} : null })(document.querySelector('iframe'))`)
+    await w.waitFor(async () => await frame('true'), 'màn Kết nối chưa mở')
+    assert.deepEqual(await frame(`[d.documentElement.scrollWidth <= v.innerWidth, v.getComputedStyle(d.body).fontSize]`), [true, '14px'])
+    await w.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 640, deviceScaleFactor: 1, mobile: false }, page)
+    await w.waitFor(async () => (await frame(`d.querySelector('.card').getBoundingClientRect().width`)) > 500, 'màn Kết nối không rộng theo bảng')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.10.1: tên nhóm đang lấy tin chỉ lên màn hình khi đã biết chat ẩn, không vào báo cáo', { timeout: 180000 }, async () => {
+  const { w, uid } = await setupPanelFoundation()
+  try {
+    const name = 'Nhóm đang lấy tin'
+    const now = (hidden, known, history, extra = {}) => w.run(w.sw, `(async () => {
+      const state = await load(), chat = { threadId: '123', isGroup: true, name: ${JSON.stringify(name)} }
+      const s = { ...state, msgSeen: { [state.pairedUid]: ['group:123'] }, selectedChats: [chat], chatDirectory: [], serverChats: ['group:123'], setup: { [state.pairedUid]: { status: 'running', groups: ['123'], startedAt: 1, syncedAt: 1 } }, history: ${JSON.stringify(history)}, ...${JSON.stringify(extra)} }
+      return setupNow(s, new Set(${JSON.stringify(hidden)}), ${known})
+    })()`)
+    const running = { uid, status: 'running', eligibleAt: 5 }
+    assert.equal((await now([], true, running)).group, name)
+    assert.equal((await now([], false, running)).group, '')
+    assert.equal((await now(['123'], true, running)).group, '')
+    for (const weak of ['Nhóm chưa rõ tên (có Lan)', '123']) assert.equal((await now([], true, running, { selectedChats: [{ threadId: '123', isGroup: true, name: weak }] })).group, '')
+    assert.deepEqual([(await now([], true, running)).wait, (await now([], true, running, { blocked: true })).wait, (await now([], true, running, { netError: '502' })).wait], ['', 'crm-tu-choi', 'crm-mat-mang'])
+    assert.deepEqual([(await now([], true, running)).startsAt, (await now([], true, { uid, status: 'idle', eligibleAt: 5 })).startsAt], [0, 5])
+    await w.setStore({ selectedChats: [{ threadId: '123', isGroup: true, name }], history: { ...((await w.store('history')) || {}), ...running } })
+    assert.ok(!JSON.stringify(await w.report()).includes(name))
   } finally { await w.close() }
 })
 

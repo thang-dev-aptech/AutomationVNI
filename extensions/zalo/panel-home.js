@@ -13,30 +13,72 @@
   const target = s => !s?.connected ? 'connect' : s.setup?.status === 'running' ? 'lock' : ['done', 'skipped'].includes(s.setup?.status) ? 'home' : 'lock'
   const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
   const invalidate = () => { ++viewToken; lastView = null; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
-  const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép' } }
+  const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
   const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
   function iframe() { clear(); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
   function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill') }
   /** Thanh tiến độ gốc của trình duyệt: trình đọc màn hình tự đọc được phần trăm theo nhãn. Chưa biết tổng thì không đặt `value`: thanh chạy không số. */
-  const progress = (parent, task) => {
-    const p = node('progress', null, parent); p.setAttribute('aria-label', `Tiến độ: ${task.label}`)
-    if (task.state === 'done') { p.max = 1; p.value = 1 } else if (task.state === 'waiting') { p.max = 1; p.value = 0 } else if (task.max > 0) { p.max = task.max; p.value = Math.min(task.value, task.max) }
+  const setBar = (p, task) => {
+    const [value, max] = task.state === 'done' ? [1, 1] : task.state === 'waiting' ? [0, 1] : task.max > 0 ? [Math.min(task.value, task.max), task.max] : []
+    p.setAttribute('aria-label', `Tiến độ: ${task.label}`)
+    if (max) { p.max = max; p.value = value } else p.removeAttribute('value')
   }
-  /** Ba việc chuẩn bị, dùng chung cho màn chuẩn bị, đầu màn chính và từng màn con. `state`: waiting | running | done. */
+  /** Dòng chữ, hoặc đồng hồ đếm ngược `{ until, before, after }`: tới giờ thì đổi sang `after`. Đồng hồ không được đọc to mỗi giây. */
+  const setText = (e, value) => {
+    const timer = typeof value === 'object' && value
+    if (timer) { Object.assign(e.dataset, { until: timer.until, before: timer.before, after: timer.after }); e.setAttribute('aria-live', 'off'); tick(e) }
+    else { for (const key of ['until', 'before', 'after']) delete e.dataset[key]; e.removeAttribute('aria-live'); if (e.textContent !== (value || '')) e.textContent = value || '' }
+  }
+  const tick = e => {
+    const left = Math.ceil((Number(e.dataset.until) - Date.now()) / 1000)
+    const text = left > 0 ? `${e.dataset.before} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : e.dataset.after
+    if (e.textContent !== text) e.textContent = text
+  }
+  setInterval(() => root.querySelectorAll('[data-until]').forEach(tick), 1000)
+  const SYNC_NOW = ['Đang đọc danh sách chat ẩn từ Zalo để chừa ra', 'Đang lấy danh sách chat đã lưu ở CRM', 'Đang gửi danh sách chat lên CRM']
+  const TAB_WAITS = ['khong-co-tab', 'nhieu-tab', 'chua-co-hook', 'khac-tai-khoan']
+  const WAIT_TEXT = {
+    'chua-co-hook': 'Đang chờ tab Zalo tải xong. Nếu quá 1 phút, hãy tải lại tab Zalo.',
+    'crm-tu-choi': 'CRM đang từ chối máy này, có thể tài khoản Zalo đã bị ngừng. Hãy hỏi Admin.',
+    'crm-mat-mang': 'CRM chưa nhận được yêu cầu. Tin được giữ trên máy này và tiện ích tự thử lại.',
+    'cho-ban-giao': 'Chờ các máy khác cập nhật. Nếu máy cũ không còn dùng, hãy thu hồi nó trong CRM.',
+  }
+  /** Ba việc chuẩn bị, dùng chung cho màn chuẩn bị, đầu màn chính và từng màn con. `state`: waiting | running | done; `now`: đang làm gì. */
   const tasks = () => {
-    const { sync, syncDone = 0, syncTotal = 0, history: h, names: n } = state.setup?.steps || {}, waiting = state.queueCount || 0
+    const { sync, syncDone = 0, syncTotal = 0, syncAt = -1, history: h, names: n, stopped } = state.setup?.steps || {}, now = state.setup?.now || {}, waiting = state.queueCount || 0
     const word = v => v === 'done' ? 'Xong' : v === 'waiting' ? 'Sắp bắt đầu' : 'Đang làm'
-    const paused = state.history?.status === 'paused' ? ' · tạm dừng' : ''
+    const paused = state.history?.status === 'paused', halted = !!(state.halt || stopped), asking = !halted && !now.wait // đang vướng tab Zalo thì không nói là đang hỏi
+    const noChats = sync !== 'done' && !n?.total && n?.state !== 'running' // chưa có danh sách chat thì "không thiếu tên nào" chưa phải là xong
+    const old = h?.state || 'waiting', names = noChats ? 'waiting' : n?.state || 'waiting'
+    const queue = waiting ? `${waiting} tin` : 'tin'
+    const syncNow = (syncAt === 0 && TAB_WAITS.includes(now.wait)) || (syncAt === 2 && now.wait === 'nhieu-tab') ? 'Chờ tab Zalo' : syncAt > 0 && ['crm-tu-choi', 'crm-mat-mang'].includes(now.wait) ? 'Chờ CRM'
+      : syncAt === 1 && stopped ? '' : syncAt === 3 ? `Đang gửi ${queue} lên CRM` : SYNC_NOW[syncAt]
     return [
-      { id: 'chat', label: 'Đồng bộ chat', state: sync || 'running', value: syncDone, max: syncTotal, text: sync === 'done' ? 'Xong' : syncTotal ? `${syncDone}/${syncTotal} bước${waiting ? ` · ${waiting} tin chờ gửi` : ''}` : word(sync) },
-      { id: 'old', label: 'Tin cũ', state: h?.state || 'waiting', value: (h?.done || 0) + (h?.part || 0), max: h?.total || 0, text: h?.state === 'running' ? `${h.done}/${h.total} nhóm · ${state.history?.messages || 0} tin${paused}` : word(h?.state || 'waiting') },
-      { id: 'names', label: 'Tên nhóm', state: n?.state || 'waiting', value: n ? n.total - n.missing : 0, max: n?.total || 0, text: !n?.missing ? word(n?.state || 'waiting') : n.state === 'done' ? `Đã hỏi hết, còn ${n.missing} nhóm chưa có tên` : `${n.total - n.missing}/${n.total} nhóm` },
+      { id: 'chat', label: 'Đồng bộ chat', state: sync || 'running', value: syncDone, max: syncTotal, text: sync === 'done' ? 'Xong' : syncTotal ? `${syncDone}/${syncTotal} bước` : word(sync),
+        now: sync === 'done' ? '' : [syncNow, waiting && !syncNow?.includes(queue) && `${waiting} tin chờ gửi`].filter(Boolean).join(' · ') },
+      { id: 'old', label: 'Tin cũ', state: old, value: (h?.done || 0) + (h?.part || 0), max: h?.total || 0, text: old === 'running' ? `${h.done}/${h.total} nhóm · ${state.history?.messages || 0} tin${paused ? ' · tạm dừng' : ''}` : word(old),
+        now: halted || paused ? '' : old === 'waiting' && now.startsAt ? { until: now.startsAt, before: 'Bắt đầu sau', after: 'Đang chờ tới lượt' } : old === 'running' && asking && now.group ? `Đang lấy tin của nhóm: ${now.group}` : '' },
+      { id: 'names', label: 'Tên nhóm', state: names, value: n ? n.total - n.missing : 0, max: n?.total || 0, text: noChats ? word('waiting') : !n?.missing ? word(names) : names === 'done' ? `Đã hỏi hết, còn ${n.missing} nhóm chưa có tên` : `${n.total - n.missing}/${n.total} nhóm`,
+        now: halted ? '' : noChats ? 'Chờ có danh sách chat' : names === 'running' && asking ? `Đang hỏi Zalo tên của ${n.left || n.missing} nhóm` : '' },
     ]
   }
+  /** Nhịp hỏi Zalo chung cho tin cũ và tên nhóm. */
+  const paceLine = list => state.halt || state.setup?.steps?.stopped || !state.setup?.now?.nextCallAt || state.setup.now.wait || !list.some(task => task.id !== 'chat' && task.state === 'running') ? ''
+    : { until: state.setup.now.nextCallAt, before: 'Hỏi Zalo lần kế tiếp sau', after: 'Đang hỏi Zalo' }
+  const waitLine = () => {
+    const code = state.setup?.now?.wait
+    if (!code || code === 'chua-biet-chat-an' || state.halt || state.setup.steps.stopped) return '' // bước đầu của Đồng bộ chat đã nói việc này
+    return WAIT_TEXT[code] || `Đang chờ: ${core.stopText(code)}`
+  }
   // Đã hỏi hết tên mà Zalo chưa trả đủ: thanh dừng ở phần đã có, không vẽ đầy.
-  const taskBar = (parent, task) => progress(parent, task.id === 'names' && task.state === 'done' && task.value < task.max ? { ...task, state: 'running' } : task)
-  const taskRow = (parent, task, title = task.label) => { const row = node('div', null, parent, `step ${task.state}`); node('span', title, row); node('span', task.text, row, 'st'); taskBar(row, task) }
+  const drawBar = (bar, task) => setBar(bar, task.id === 'names' && task.state === 'done' && task.value < task.max ? { ...task, state: 'running' } : task)
+  const taskBar = (parent, task) => drawBar(node('progress', null, parent), task)
+  function drawRow(row, task) {
+    row.className = `step ${task.state}`
+    setText(row.querySelector('.st'), task.text); drawBar(row.querySelector('progress'), task); setText(row.querySelector('.now'), task.now)
+  }
+  const taskRow = (parent, task, title = task.label) => { const row = node('div', null, parent); row.dataset.task = task.id; node('span', title, row); node('span', '', row, 'st'); node('progress', null, row); node('p', '', row, 'now'); drawRow(row, task) }
   const screenBar = (parent, id) => { if (state.setup) taskBar(parent, tasks().find(task => task.id === id)) }
   /** Đầu màn chính: việc nào chưa xong thì hiện thanh; xong hết thì ẩn và báo một câu cho trình đọc màn hình. */
   function drawWork() {
@@ -44,19 +86,30 @@
     const left = state.setup ? tasks().filter(task => task.state !== 'done') : [], list = box.querySelector('.rows'), note = box.querySelector('[role="status"]')
     const had = list.childElementCount > 0
     list.replaceChildren(); for (const task of left) taskRow(list, task)
-    list.hidden = !left.length; note.textContent = left.length ? '' : had ? 'Đã đồng bộ xong' : note.textContent
+    list.hidden = !left.length; setText(note, left.length ? waitLine() : had ? 'Đã đồng bộ xong' : note.textContent)
   }
+  /** Dựng một lần rồi cập nhật tại chỗ: trạng thái tới liên tục, vẽ lại cả màn sẽ mất nút đang chọn và đọc lại từ đầu. */
   function lock() {
-    clear(); header(root, state.halt ? 'Dừng an toàn' : 'Đang chuẩn bị')
-    const body = node('div', null, root, 'body lock'); node('h1', 'Đang chuẩn bị dữ liệu', body)
-    if (Number.isFinite(state.setup?.etaMs)) node('p', `Còn khoảng ${Math.ceil(state.setup.etaMs / 60000)} phút`, body, 'muted')
-    tasks().forEach((task, index) => taskRow(body, task, `${index + 1}. ${task.label}`))
-    const reason = state.halt?.reason || state.setup?.steps?.stopped
-    if (reason) node('p', core.stopText(reason), body, 'warnbox')
-    if (state.halt) button(body, 'Gỡ dừng an toàn', clearHalt)
-    if (!state.halt && state.history?.status === 'paused') button(body, 'Tiếp tục', () => send({ type: 'history-resume' }))
-    if (state.setup?.steps?.stopped) button(body, 'Bỏ qua, dùng luôn', () => send({ type: 'setup-skip', uid: state.pairedUid }))
-    const bar = node('div', null, body, 'bar'); button(bar, 'Kết nối', () => { mode = 'screen:connect'; screen('connect') }); const b = button(bar, 'Chép báo cáo', () => report(b)); button(bar, 'Ngắt kết nối', disconnect)
+    if (!root.querySelector('[data-part="lock"]')) {
+      clear(); header(root, '')
+      const body = node('div', null, root, 'body lock'); body.dataset.part = 'lock'; node('h1', 'Đang chuẩn bị dữ liệu', body)
+      for (const part of ['eta', 'pace']) node('p', '', body, 'muted').dataset.part = part
+      tasks().forEach((task, index) => taskRow(body, task, `${index + 1}. ${task.label}`))
+      node('div', null, body, 'acts').dataset.part = 'acts'
+      const bar = node('div', null, root, 'bar'); button(bar, 'Kết nối', () => { mode = 'screen:connect'; screen('connect') }); const b = button(bar, 'Chép báo cáo', () => report(b)); button(bar, 'Ngắt kết nối', disconnect)
+    }
+    const part = id => root.querySelector(`[data-part="${id}"]`), list = tasks(), eta = state.setup?.etaMs
+    setText(root.querySelector('.pill'), state.halt ? 'Dừng an toàn' : 'Đang chuẩn bị')
+    setText(part('eta'), Number.isFinite(eta) && eta > 0 ? `Còn khoảng ${Math.ceil(eta / 60000)} phút. Hãy để tab Zalo mở.` : 'Hãy để tab Zalo mở.')
+    setText(part('pace'), paceLine(list))
+    for (const task of list) drawRow(root.querySelector(`[data-task="${task.id}"]`), task)
+    const stopped = state.setup?.steps?.stopped, reason = state.halt?.reason || stopped, wait = waitLine(), resume = !state.halt && state.history?.status === 'paused'
+    const acts = part('acts'), key = JSON.stringify([reason, wait, !!state.halt, resume, !!stopped]); if (acts.dataset.key === key) return
+    acts.dataset.key = key; acts.replaceChildren()
+    if (reason || wait) node('p', reason ? core.stopText(reason) : wait, acts, 'warnbox')
+    if (state.halt) button(acts, 'Gỡ dừng an toàn', clearHalt)
+    if (resume) button(acts, 'Tiếp tục', () => send({ type: 'history-resume' }))
+    if (stopped) button(acts, 'Bỏ qua, dùng luôn', () => send({ type: 'setup-skip', uid: state.pairedUid }))
   }
   function applyState(next) {
     if (!next) return

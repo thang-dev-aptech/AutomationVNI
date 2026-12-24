@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.10.0')
+  assert.equal(manifest.version, '1.10.1')
   assert.doesNotMatch(manifest.content_security_policy.extension_pages, /unsafe-eval|unsafe-inline|https:\/\/\*|\*/)
 })
 
@@ -1343,6 +1343,10 @@ test('1.8.0: nhịp, chọn nhóm và tiến độ', () => {
   assert.deepEqual(pick(null).duplicates, ['3'])
   const args = { connected: true, knowsHidden: true, synced: true, groups: null, historyPicked: { needed: 0, finished: 0 }, namesLeft: 0 }
   assert.equal(core.setupSteps(args).history.state, 'waiting')
+  // 1.10.1: bước con đầu tiên chưa xong, để màn chuẩn bị nói rõ đang làm gì; xong hết thì -1.
+  assert.equal(core.setupSteps(args).syncAt, -1)
+  assert.equal(core.setupSteps({ ...args, synced: false, syncParts: [true, false, false, true] }).syncAt, 1)
+  assert.equal(core.setupSteps({ ...args, synced: false, syncParts: [true, true, true, false] }).syncAt, 3)
   assert.equal(core.setupSteps(args).done, false)
   args.groups = []
   assert.equal(core.setupSteps(args).history.state, 'done')
