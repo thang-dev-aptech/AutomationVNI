@@ -276,7 +276,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - **Dùng ở đâu:** màn Khách đang chat hiện "Đã là bạn", "Chưa kết bạn" hoặc "Chưa rõ đã kết bạn chưa". Ở màn Thành viên nhóm và Kết bạn, người đã là bạn không chọn được. Khách mà CRM chỉ có số điện thoại, chưa có mã Zalo ở tài khoản này, thì vẫn phải tìm rồi mới biết.
 - **Dữ liệu:** chỉ giữ mã người, trong trình duyệt. Tên, số điện thoại và danh sách bạn bè không lên CRM. Người thuộc chat ẩn bị bỏ ngay trong trang. Ngắt kết nối là xoá.
 - **Khi hỏng:** Zalo báo lỗi hoặc không rõ kết quả thì chỉ ghi lại và đợi hôm sau, không dừng an toàn. Báo cáo kỹ thuật có `banBe`: số người, đã có danh sách chưa, mã lỗi.
-- **Bấm Kết nối:** tab Zalo và tab CRM đang mở đều được tải lại một lần, chưa mở thì được mở.
+- **Bấm Kết nối:** tab Zalo và tab CRM đang mở đều được tải lại một lần, chưa mở thì được mở. Riêng tab Zalo có thể tải lại thêm một lần nếu sau 60 giây vẫn chưa thấy danh sách chat ẩn.
 - **Cập nhật cả hai, CRM trước rồi tới tiện ích.** CRM cũ thì màn hiện "CRM chưa cập nhật bản có phần này", mọi phần khác vẫn chạy. Không có migration.
 - **Chưa thử trên Zalo thật:** địa chỉ, tham số và dạng trả lời của danh sách bạn bè.
 

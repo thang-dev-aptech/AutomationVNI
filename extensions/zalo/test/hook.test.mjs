@@ -1287,7 +1287,7 @@ test('contact-list: một lời gọi GET, chỉ mã người ra khỏi trang; b
   const w = contactWorld([{ userId: '9101', isFr: 1, displayName: 'Lan', phoneNumber: '84900000000' }, { userId: '9102', isFr: 1 }, { userId: '9103', isFr: 0 }, { userId: '9104' }, { userId: 'me', isFr: 1 }]); w.p.hide(['9102'])
   const answer = await w.contacts()
   assert.equal(answer.reason, 'da-gui')
-  assert.deepEqual(JSON.parse(JSON.stringify(answer.banBe)), { ds: ['9101', '9104'], du: true })
+  assert.deepEqual(JSON.parse(JSON.stringify(answer.banBe)), { ds: ['9101', '9104'], du: false }, 'có bạn thuộc chat ẩn thì không nói là đủ')
   const [{ url, init }] = w.p.fetches, at = new URL(url)
   assert.equal(at.origin + at.pathname, 'https://pr.zalo.me/api/social/friend/getfriends'); assert.equal(init.method, 'GET'); assert.equal(init.body, undefined)
   const params = JSON.parse(await w.p.core.aesDecode(KEY, at.searchParams.get('params')))
@@ -1298,7 +1298,8 @@ test('contact-list: dữ liệu lạ và mã lỗi đều không có danh sách'
   assert.equal((await contactWorld({ la: 1 }).contacts()).reason, 'sai-du-lieu')
   const refused = await contactWorld([], 114).contacts()
   assert.deepEqual([refused.reason, refused.errorCode], ['loi-zalo', 114]); assert.equal(refused.banBe, undefined)
-  assert.deepEqual(JSON.parse(JSON.stringify((await contactWorld([]).contacts()).banBe)), { ds: [], du: true })
+  assert.deepEqual(JSON.parse(JSON.stringify((await contactWorld([]).contacts()).banBe)), { ds: [], du: false })
+  assert.equal((await contactWorld([{ userId: '9101', isFr: 1 }, { userId: 'me' }]).contacts()).banBe.du, true)
 })
 test('friend-flags: chưa biết chat ẩn thì giữ trong trang; biết rồi mới phát, không có người ẩn, chỉ mã và cờ', () => {
   const p = makePage(); p.login('me')

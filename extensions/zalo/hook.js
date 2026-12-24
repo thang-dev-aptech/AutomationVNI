@@ -629,7 +629,9 @@
           if (!list) return result(id, { ok: false, reason: 'sai-du-lieu' })
           if (record.uid !== ownUid() || !hs.hidden || hs.hiddenOwner !== ownUid()) return result(id, { ok: true, reason: 'da-gui', count: 0 })
           const hidden = new Set(hs.hidden)
-          return result(id, { ok: true, reason: 'da-gui', count: 0, banBe: { ds: list.ds.filter(peer => peer !== record.uid && !hidden.has(peer) && !core.isHiddenGroup(hidden, peer)), du: list.du } })
+          const shown = list.ds.filter(peer => !hidden.has(peer) && !core.isHiddenGroup(hidden, peer))
+          // Có bạn thuộc chat ẩn thì danh sách không còn đủ: không được dùng nó để nói ai "Chưa kết bạn".
+          return result(id, { ok: true, reason: 'da-gui', count: 0, banBe: { ds: shown.filter(peer => peer !== record.uid), du: list.du && shown.length === list.ds.length } })
         }
         if (members) {
           // Trang đã đổi tài khoản, hoặc danh sách ẩn chưa biết: không đưa ai ra ngoài.

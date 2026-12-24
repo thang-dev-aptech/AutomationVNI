@@ -5677,7 +5677,8 @@ test('Chromium 1.13.0: danh sách bạn bè hỏi một lần, chỉ giữ mã t
     await w.waitFor(async () => (await memberBoxes(w, page)).some(row => row.state === 'Đã là bạn'), 'chưa nhận ra người đã là bạn')
     assert.deepEqual((await memberBoxes(w, page)).filter(row => row.off).map(row => row.id), [memberId(1)])
     // Kể cả khi màn bị sửa để tick được, phần nền vẫn từ chối người đã là bạn.
-    assert.equal(await w.run(w.sw, `load().then(s => friendBook(s).yes.has(${JSON.stringify(memberId(1))}))`), true)
+    const forced = await w.run(page, `chrome.runtime.sendMessage({ type: 'friends-current', login: null }).then(now => chrome.runtime.sendMessage(${JSON.stringify({ type: 'members-create', groupId: '1001', memberIds: [memberId(1)], template: 'Chào bạn', consent: true })})).then(x => x ?? null)`)
+    assert.equal(forced?.ok ?? false, false); assert.equal(w.crm.friendPanel.filter(row => row.action === 'member-batches').length, 0)
 
     const list = await openFriends(w, { rows: 3 })
     const rows = () => memberBoxesByName(w, list)
@@ -5764,5 +5765,23 @@ test('Chromium 1.13.0: bấm Kết nối thì tab Zalo và tab CRM đang mở đ
     for (const session of [w.zaloTab, crmTab]) await w.run(session, 'window.__sauKhiNoi = 1')
     await sleep(3000)
     for (const session of [w.zaloTab, crmTab]) assert.equal(await w.run(session, 'window.__sauKhiNoi ?? null'), 1, 'nối xong rồi thì không tải lại nữa')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.13.0: CRM từ chối thì màn nói đúng lý do; đang có lượt khác thì tự thử lại', { timeout: 180000 }, async () => {
+  const w = await memberWorld({ 1001: memberInfo(2) }, world => { world.crm.contactList = true; world.crm.refuseKind = { 'contact-list': 'het-han-ngay', 'group-members': 'dang-co-luot' } })
+  try {
+    await w.waitFor(async () => (await w.state()).contacts?.error === 'het-han-ngay', async () => JSON.stringify((await w.state()).contacts), 30000)
+    const page = await openMembers(w, '1001'); await sleep(7000)
+    assert.doesNotMatch(await memberText(w, page), /Lỗi khác/)
+    w.crm.refuseKind = {}
+    await w.waitFor(async () => (await memberBoxes(w, page)).length === 2, async () => memberText(w, page), 60000)
+    assert.match(await contactText(w, page), /mai cập nhật tiếp/)
+    w.crm.refuseKind = { 'group-members': 'het-han-ngay' }
+    await panelHome(w, page); await panelScreen(w, page, 'members'); await w.run(page, `document.querySelector('[data-id="1001"]').click(); 1`)
+    await w.waitFor(async () => (await memberText(w, page)).includes('mai xem tiếp'), async () => memberText(w, page), 40000)
+    // Người bị ẩn sau khi đã lấy danh sách bạn bè: mã không còn trong kho.
+    const kept = await w.run(w.sw, `locked(async () => { const s = await load(); await save(bookPart(s.pairedUid, ['880111111', '880222222'], ['880333333'])); await dropHiddenLocal(await load(), new Set(['880111111', '880333333'])); return (await load()).contactIds })`)
+    assert.deepEqual([kept.yes, kept.no], ['880222222', ''])
   } finally { await w.close() }
 })

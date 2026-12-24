@@ -29,7 +29,7 @@ const createCrm = () => {
     // Lượt kết bạn: batch { id, uid, status, items: [{ id, phone, status, peer, tries }] }; marks: người đã nhận hoặc có thể đã nhận lời mời.
     batch: null, marks: [], friendPanel: [], friendPanelReply: null, friendPanelAfter: null, staffId: randomUUID(), requestsPerDay: 30, holdResult: null, holdGrant: null, nextPhones: [], friendPeople: [], friendMode: 'On', memberStates: {}, noMembers: false, canImport: true, friendRequests: new Map(),
     // contactList: CRM đã có loại giấy phép 'contact-list' chưa (false: bản cũ, trả 400). zaloIds: mã khách -> mã Zalo mà CRM biết.
-    contactList: false, zaloIds: {},
+    contactList: false, zaloIds: {}, refuseKind: {}, // refuseKind: loại lời gọi -> lý do 409
   }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
@@ -232,6 +232,7 @@ const createCrm = () => {
         return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
       }
       if (path === 'active-calls' && req.method === 'POST') {
+        if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: 5000 }, 'ACTIVE_CALL_REFUSED')
         if (body.kind === 'contact-list' && !crm.contactList) return send(res, 400, null, 'VALIDATION')
         if (crm.holdReserve) await crm.holdReserve
         if (crm.forceReserve) return reserveReply(res, crm.forceReserve.status, crm.forceReserve.data, crm.forceReserve.errorCode || null)

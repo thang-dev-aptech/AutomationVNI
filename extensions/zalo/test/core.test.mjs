@@ -1489,3 +1489,7 @@ test('1.13.0: chỉ nói "chưa kết bạn" khi có cờ riêng hoặc đã có
   assert.equal(core.friendStateOf(book(['1'], [], false), '1'), 'yes'); assert.equal(core.friendStateOf(book([], [], false), '1'), '')
   assert.equal(core.friendStateOf(book([], ['1'], false), '1'), 'no'); assert.equal(core.friendStateOf(book([], [], true), '1'), 'no')
 })
+test('1.13.0: lý do CRM từ chối giữ nguyên mã, chuỗi lạ thành "khac"', () => {
+  for (const code of ['dang-co-luot', 'het-han-ngay', 'het-han-gio', 'khong-phai-may-chinh', 'dung-an-toan']) assert.equal(core.crmReason(code), code)
+  for (const bad of ['Có chữ', 'a b', '<b>', '', 'x'.repeat(41), null]) assert.ok(['khac', 'null'].includes(core.crmReason(bad)))
+})

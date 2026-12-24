@@ -970,6 +970,9 @@ const dropHiddenLocal = async (state, hidden) => {
   const friendUids = await loadFriendUids()
   const friendKept = Object.entries(friendUids).filter(([, row]) => !hidden.has(row.peerUid) && !C.isHiddenGroup(hidden, row.peerUid))
   if (friendKept.length !== Object.keys(friendUids).length) await chrome.storage.session.set({ friendUids: Object.fromEntries(friendKept) })
+  // Mã bạn bè cũng vậy. Danh sách đang giữ không còn là đủ: chat bỏ ẩn sau này không được hiện nhầm "Chưa kết bạn".
+  const book = friendBook(state), isHidden = id => hidden.has(id) || C.isHiddenGroup(hidden, id)
+  if ([...book.yes, ...book.no].some(isHidden)) await save(bookPart(state.pairedUid, [...book.yes].filter(id => !isHidden(id)), [...book.no].filter(id => !isHidden(id))))
   // Mã nhóm đã hỏi tên cũng là mã chat: chat ẩn thì không giữ lại.
   const asked = Object.entries(state.groupAskedAt || {}).filter(([id]) => !hidden.has(id) && !C.isHiddenGroup(hidden, id))
   if (asked.length !== Object.keys(state.groupAskedAt || {}).length) await save({ groupAskedAt: Object.fromEntries(asked) })
@@ -1639,6 +1642,7 @@ const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
 // ── Bạn bè của tài khoản đang ghép (1.13.0) ──
 // Chỉ giữ mã người, trong storage.local của trình duyệt này; không gửi về CRM. Ngắt kết nối thì `disconnect` xoá cả hai khoá.
 // contacts: { uid, at, count, full, error, triedAt, asked, retryAt }; contactIds: { uid, yes: 'mã,mã', no: 'mã,mã' }.
+const CONTACT_FRESH_MS = 3 * 24 * 3600000 // lấy lỗi nhiều ngày thì không còn dựa vào danh sách để nói "Chưa kết bạn"
 const CONTACT_NO_MAX = 3000 // người được báo riêng là "chưa là bạn" trong lúc chưa có đủ danh sách
 const contactsOf = state => state.contacts?.uid === state.pairedUid ? state.contacts : { uid: state.pairedUid }
 const contactPart = (state, patch) => ({ contacts: { ...contactsOf(state), ...patch } })
@@ -1646,7 +1650,7 @@ const friendBook = state => {
   const own = !!state.pairedUid && state.contactIds?.uid === state.pairedUid ? state.contactIds : {}
   const split = value => new Set(typeof value === 'string' && value ? value.split(',') : [])
   const { at, full } = contactsOf(state)
-  return { yes: split(own.yes), no: split(own.no), full: !!at && !!full }
+  return { yes: split(own.yes), no: split(own.no), full: !!full && Date.now() - at < CONTACT_FRESH_MS }
 }
 const bookPart = (uid, yes, no) => ({ contactIds: { uid, yes: [...yes].join(','), no: [...no].slice(-CONTACT_NO_MAX).join(',') } })
 /** Chat 1-1 đang mở trong tab: đã là bạn chưa. Đổi thì báo riêng cho bảng, để không vẽ lại cả thẻ khách. */
@@ -1675,7 +1679,8 @@ const CONTACT_SOON = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han',
 const contactPatch = (state, reason, ms = 0) => {
   const now = Date.now()
   if (reason === 'crm-cu') return contactPart(state, { error: reason, triedAt: now, asked: false, retryAt: 0 })
-  return CONTACT_SOON.has(reason) ? contactPart(state, { retryAt: now + Math.max(60000, ms || 0) }) : contactPart(state, { error: reason, retryAt: now + Math.max(5 * 60000, ms || 0) })
+  if (CONTACT_SOON.has(reason)) return contactPart(state, { retryAt: now + Math.max(60000, ms || 0) })
+  return contactPart(state, { error: reason, retryAt: now + Math.max(reason === 'khong-phai-may-chinh' ? 3600000 : 5 * 60000, ms || 0) }) // máy phụ: CRM không nói phải chờ bao lâu
 }
 const contactsPublic = async state => {
   if (!state.deviceToken) return null
@@ -2177,7 +2182,7 @@ const driveRun = async (run, peerUid = null, memberIds = []) => {
       return null
     }
     if (decision.kind === 'release') {
-      const refused = reply.status === 409 && typeof body?.reason === 'string' ? C.nameReason(body.reason) : [400, 404].includes(reply.status) ? 'crm-cu' : 'loi-crm'
+      const refused = reply.status === 409 && typeof body?.reason === 'string' ? C.crmReason(body.reason) : [400, 404].includes(reply.status) ? 'crm-cu' : 'loi-crm'
       const patch = friend ? friendWait(state, decision.pause ? 60000 : decision.delayMs) : member ? memberPatch(state, run, refused, decision.delayMs) : contact ? contactPatch(state, refused, decision.delayMs) : softDelay(state, decision.delayMs || 0)
       if (decision.waitHandoff) patch.nextActiveAt = Date.now() + decision.delayMs
       if (decision.pause && !friend && !member && !contact) patch.history = { ...state.history, status: 'paused', reason: decision.pause }
@@ -2250,7 +2255,7 @@ const finalizeRun = async (run, answer, before = 0, memberIds = []) => {
       else {
         const hidden = await loadHidden(run.uid)
         const ids = answer.banBe.ds.filter(id => C.validPeerUid(id) && id !== run.uid && !hidden.has(id) && !C.isHiddenGroup(hidden, id))
-        Object.assign(patch, contactPart(state, { at: receivedAt, full: answer.banBe.du === true, error: '' }), bookPart(run.uid, ids, []))
+        Object.assign(patch, contactPart(state, { at: receivedAt, full: answer.banBe.du === true && ids.length === answer.banBe.ds.length, error: '' }), bookPart(run.uid, ids, []))
         friendsChanged = true
       }
     } else if (run.task === 'group-members') {
