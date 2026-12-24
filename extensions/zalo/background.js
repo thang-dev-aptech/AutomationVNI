@@ -2171,7 +2171,10 @@ const pressFail = (state, run, reason) => morePart(state, run, { status: 'error'
 const LIST_SKIP = new Set(['khong-co-dia-chi', 'het-han-ngay'])
 const MORE_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab'])
 /** Chưa gọi được Zalo: lý do tạm thời thì giữ lần bấm và tự thử lại; lý do khác thì báo ngay. Không đụng trạng thái của phần tự động. */
-const moreWait = (state, run, reason, ms) => MORE_RETRY.has(reason) ? softDelay(state, Math.max(5000, ms || 0)) : { ...softDelay(state, ms || 0), ...(LIST_SKIP.has(reason) ? pressFail(state, run, reason) : morePart(state, run, { status: 'error', reason })) }
+const moreWait = (state, run, reason, ms) => MORE_RETRY.has(reason) ? softDelay(state, Math.max(5000, ms || 0))
+  // Hết trần ngày riêng của nút Tải thêm chat cũ: không lùi giờ gọi chung, vì tên nhóm, tin cũ và thành viên nhóm vẫn còn lượt.
+  // Nếu thật ra là hết trần chung thì việc kế tiếp tự nhận cùng lý do và tự đợi.
+  : { ...(run.oldId && reason === 'het-han-ngay' ? {} : softDelay(state, ms || 0)), ...(run.task === 'group-list' && LIST_SKIP.has(reason) ? pressFail(state, run, reason) : morePart(state, run, { status: 'error', reason })) }
 /** Chat nhóm đúng mã này mà CRM đã nhận và không ẩn; hai chat trùng mã thì không biết gửi vào đâu nên không lấy. */
 const moreChat = (state, hidden, groupId) => {
   if (!hidden) return null // chưa biết nhóm nào đang ẩn

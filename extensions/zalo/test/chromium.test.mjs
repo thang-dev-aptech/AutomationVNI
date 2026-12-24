@@ -6050,17 +6050,26 @@ test('Chromium 1.16.0: CRM cũ hoặc Zalo lỗi thì chỉ báo ở nút, khôn
     assert.equal(w.asked('group-list').length, 0)
     crm.noOldChats = false; zalo.groupListError = 221
     // CRM hết lượt lấy danh sách nhóm trong ngày: lần bấm kế sang chat cá nhân.
-    crm.refuseKind = { 'group-list': 'het-han-ngay' }
+    crm.refuseKind = { 'group-list': 'het-han-ngay', 'old-messages': 'het-han-ngay' }; crm.refuseAfterMs = 10 * 3600000 // như CRM thật: đợi tới nửa đêm
+    await w.run(w.zaloTab, 'window.openSocket()')
     await press()
     await says(w, 'Đã đủ số lần hỏi Zalo hôm nay', 'hết lượt')
     assert.equal((await w.store('oldChats')).skipList, true)
-    crm.refuseKind = {}; await w.setStore({ oldChats: null }); await w.waitFor(async () => (await w.line())?.startsWith('Mỗi lần bấm'), 'chưa về lúc đầu')
+    const late = async () => (await w.store('nextActiveAt') || 0) - Date.now()
+    assert.ok(await late() < 120000, 'trần riêng của nút làm việc khác phải đợi tới nửa đêm')
+    const wanted = () => crm.log.filter(r => r.path === 'active-calls' && r.method === 'POST' && r.body.kind === 'old-messages').length
+    await press()
+    await w.waitFor(() => wanted() === 1, async () => `chưa sang chat cá nhân: ${await w.line()}`, 40000)
+    await says(w, 'Đã đủ số lần hỏi Zalo hôm nay', 'hết lượt chat cá nhân')
+    assert.ok(await late() < 120000, 'trần riêng của nút làm việc khác phải đợi tới nửa đêm')
+    assert.equal(w.asked('group-list').length + w.asked('old-messages').length, 0)
+    crm.refuseKind = {}; crm.refuseAfterMs = 0; await w.run(w.zaloTab, 'window.__ws.close(), 1'); await w.setStore({ oldChats: null }); await w.run(w.sw, '(announce(), 1)'); await w.waitFor(async () => (await w.line())?.startsWith('Mỗi lần bấm'), 'chưa về lúc đầu')
     await press()
     await says(w, 'Zalo báo lỗi 221', 'Zalo lỗi mà nút không báo') // đợi bảng, vì nút còn khoá tới khi bảng nhận trạng thái mới
     assert.equal(w.asked('group-list').length, 1)
-    // Danh sách nhóm hỏng thì lần kế sang chat cá nhân. Chưa có socket: không gọi, báo rõ.
+    // Danh sách nhóm hỏng thì lần kế sang chat cá nhân. Socket đã đóng: không gọi, báo rõ, và lần kế vẫn là chat cá nhân.
     await press()
-    await says(w, 'Zalo Web chưa nối xong máy chủ tin nhắn', 'chưa có socket')
+    await says(w, 'Zalo Web đang mất kết nối', 'socket đã đóng')
     assert.equal(w.asked('old-messages').length, 0)
     await w.run(w.zaloTab, 'window.openSocket()')
     zalo.oldMode = 'loi'

@@ -322,7 +322,7 @@ Zalo Web chỉ giữ một phần lịch sử ("Sử dụng ứng dụng Zalo PC
 - **Mỗi lần bấm là một lời gọi.** Lần đầu lấy danh sách nhóm tài khoản còn tham gia (`group/getlg/v4`). Các lần sau lấy từng lô tin cũ của nhiều chat cá nhân, qua kết nối tin nhắn sẵn có của Zalo Web (lệnh 510), lùi dần về trước cho tới khi Zalo không trả thêm.
 - **Nhóm cũ:** có trong danh sách chat ngay, tên và ảnh lấy dần bằng việc **Tên nhóm**. Muốn có tin cũ của nhóm thì mở nhóm đó rồi bấm **Lấy thêm tin cũ**.
 - **Chat cá nhân cũ:** hiện ở CRM cùng những tin vừa lấy được. Bạn bè chưa từng nhắn tin thì không có hội thoại.
-- **Giới hạn:** cần giấy phép CRM (`group-list` tối đa 5 lần/ngày, `old-messages` tối đa 30 lần/ngày) và nằm trong trần chung 60 lời gọi/giờ, 200 lời gọi/ngày. Zalo báo lỗi thì chỉ báo ở nút, không dừng an toàn; lần bấm kế thử phần còn lại. Tiện ích giữ tối đa 500 chat, đủ rồi thì nút khoá.
+- **Giới hạn:** cần giấy phép CRM (`group-list` tối đa 5 lần/ngày, `old-messages` tối đa 30 lần/ngày) và nằm trong trần chung 60 lời gọi/giờ, 200 lời gọi/ngày. Zalo báo lỗi thì chỉ báo ở nút, không dừng an toàn; lần bấm kế thử phần còn lại. Hết lượt riêng của nút thì các việc khác vẫn chạy. Tiện ích giữ tối đa 500 chat, đủ rồi thì nút khoá.
 - **Chat ẩn:** bị bỏ trong trang Zalo và lọc lại lần nữa ở phần nền; không lên CRM, không vào báo cáo.
 - **CRM phải là bản có hai loại giấy phép này.** CRM cũ thì nút báo "CRM cần cập nhật để dùng nút này."
 - **Hạn chế đã biết:** chat mà mọi tin lấy được đều do chính tài khoản gửi có thể chỉ hiện mã số thay cho tên. Câu trả lời lệnh 510 của Zalo không kèm mã yêu cầu, nên nếu Zalo Web tự xin tin cũ đúng lúc đó thì tin ấy cũng được tính vào lượt bấm.

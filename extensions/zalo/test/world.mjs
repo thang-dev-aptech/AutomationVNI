@@ -232,7 +232,7 @@ const createCrm = () => {
         return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
       }
       if (path === 'active-calls' && req.method === 'POST') {
-        if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: 5000 }, 'ACTIVE_CALL_REFUSED')
+        if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: crm.refuseAfterMs || 5000 }, 'ACTIVE_CALL_REFUSED')
         if (body.kind === 'contact-list' && !crm.contactList) return send(res, 400, null, 'VALIDATION')
         if (['group-list', 'old-messages'].includes(body.kind) && crm.noOldChats) return send(res, 400, null, 'VALIDATION') // CRM bản trước 1.16.0
         if (crm.holdReserve) await crm.holdReserve
