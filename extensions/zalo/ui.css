@@ -16,7 +16,8 @@
   --bs-link-hover-color-rgb: 28, 75, 126;
   --ui-blue: #2867AC;
   --ui-blue-dark: #1C4B7E;
-  --ui-orange: #F56400;
+  --ui-orange: #F56400; /* màu nút "Đăng ký tư vấn" của website VNI: dùng cho chữ của nút */
+  --ui-orange-dark: #C24A00;
   --ui-spring: cubic-bezier(.34, 1.4, .64, 1);
   color-scheme: light;
   font: 14px/1.45 var(--bs-body-font-family);
@@ -47,20 +48,20 @@
   --bs-btn-disabled-border-color: var(--ui-blue);
 }
 .btn-outline-primary {
-  --bs-btn-color: var(--ui-blue);
+  --bs-btn-color: var(--ui-orange);
   --bs-btn-bg: #fff;
   --bs-btn-border-color: #A9C2DE;
-  --bs-btn-hover-color: var(--ui-blue-dark);
+  --bs-btn-hover-color: var(--ui-orange-dark);
   --bs-btn-hover-bg: #E6F0FB;
   --bs-btn-hover-border-color: var(--ui-blue);
   --bs-btn-active-color: #fff;
   --bs-btn-active-bg: var(--ui-blue);
   --bs-btn-active-border-color: var(--ui-blue);
-  --bs-btn-disabled-color: var(--ui-blue);
+  --bs-btn-disabled-color: var(--ui-orange);
   --bs-btn-disabled-bg: #fff;
   --bs-btn-disabled-border-color: #A9C2DE;
 }
-.btn-link { --bs-btn-font-weight: 500; --bs-btn-color: var(--ui-blue-dark); --bs-btn-hover-color: #0B1F4F; --bs-btn-active-color: #0B1F4F; }
+.btn-link { --bs-btn-font-weight: 500; --bs-btn-color: var(--ui-orange); --bs-btn-hover-color: var(--ui-orange-dark); --bs-btn-active-color: var(--ui-orange-dark); }
 .card { --bs-card-bg: rgb(255 255 255 / 90%); --bs-card-border-color: #DCE3EC; --bs-card-border-radius: 14px; --bs-card-inner-border-radius: 13px; box-shadow: 0 1px 2px rgb(11 31 79 / 5%), 0 6px 16px rgb(11 31 79 / 5%); }
 .alert { --bs-alert-padding-x: 12px; --bs-alert-padding-y: 10px; --bs-alert-margin-bottom: 10px; --bs-alert-border-radius: 10px; }
 .alert-warning { --bs-alert-bg: #FFF7E6; --bs-alert-color: #93370D; --bs-alert-border-color: #FEDF89; }

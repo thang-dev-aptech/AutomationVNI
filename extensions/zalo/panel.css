@@ -35,10 +35,10 @@ iframe { width: 100%; flex: 1; min-height: 70vh; border: 0; }
 [data-collapsed="1"] .sh { margin-bottom: 0; }
 [data-collapsed="1"] .sh .icon { rotate: 180deg; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: 8px; }
-.tile.btn { --bs-btn-padding-x: 8px; --bs-btn-padding-y: 8px; --bs-btn-color: #344054; --bs-btn-bg: #fff; --bs-btn-border-color: #DCE3EC; --bs-btn-hover-color: #1C4B7E; --bs-btn-hover-bg: #EDF4FC; --bs-btn-hover-border-color: #A9C2DE; --bs-btn-active-bg: #D6E6F7; --bs-btn-active-border-color: #2867AC; justify-content: flex-start; gap: 8px; min-height: 52px; text-align: left; }
+.tile.btn { --bs-btn-padding-x: 8px; --bs-btn-padding-y: 8px; --bs-btn-color: var(--ui-orange); --bs-btn-bg: #fff; --bs-btn-border-color: #DCE3EC; --bs-btn-hover-color: var(--ui-orange-dark); --bs-btn-hover-bg: #EDF4FC; --bs-btn-hover-border-color: #A9C2DE; --bs-btn-active-bg: #D6E6F7; --bs-btn-active-border-color: #2867AC; justify-content: flex-start; gap: 8px; min-height: 52px; text-align: left; }
 .tile > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .tile.off { opacity: .6; cursor: default; }
-.tile.off:hover { background: #fff; border-color: #DCE3EC; color: #344054; }
+.tile.off:hover { background: #fff; border-color: #DCE3EC; color: var(--ui-orange); }
 .ic { display: grid; place-items: center; flex: none; width: 32px; height: 32px; background: #E6F0FB; color: #2867AC; border-radius: 9px; }
 .ic .icon { margin: 0; }
 .tile.warning { background: #FFF7E6; border-color: #FEDF89; color: #93370D; }

@@ -59,7 +59,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, b
   const command = body => { const id = `c${++n}`; doc.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ id, ...body }) })); return id }
   const result = async id => { for (let i = 0; i < 200; i++) { const hit = events.find(e => e.kind === 'request-result' && e.id === id); if (hit) return hit; await pause(2) } throw new Error('no result') }
   const run = async body => result(command(body))
-  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'], friend: ['https://f.zalo.me'], profile: ['https://pr.zalo.me'] } } }))})`, sandbox)
+  const login = uid => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { uid, zpw_enk: KEY, zpw_service_map_v3: { group_cloud_message: ['https://g.zalo.me/x'], group: ['https://g.zalo.me'], group_poll: ['https://gp.zalo.me'], friend: ['https://f.zalo.me'], profile: ['https://pr.zalo.me'] } } }))})`, sandbox)
   const hide = ids => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data: { pin: 'p', threads: ids.map(thread_id => ({ thread_id })) } }))})`, sandbox)
   return { fake, events, fetches, command, result, run, login, hide, core, doc, sandbox, spies, advance, addTitle: () => { titlePresent = true; doc.dispatchEvent(new Event('DOMContentLoaded')) }, title: value => { doc.title = value; observer?.() }, click: (target, isTrusted = true) => listeners.forEach(x => x.fn({ target, isTrusted, preventDefault: () => spies.preventDefault++, stopPropagation: () => spies.stopPropagation++ })), keydown: (target, isTrusted = true) => keyListeners.forEach(x => x.fn({ target, isTrusted })), listeners }
 }
@@ -1201,6 +1201,40 @@ test('1.11.0: ảnh trong danh sách đi kèm tên; chat ẩn không có ảnh, 
   assert.deepEqual(sent.anhBo, ['nhom-ghep', 'anh-la.example.com'])
   assert.doesNotMatch(JSON.stringify(p.events), /ANH-AN|TEN-AN|bi-mat|tv1/)
 })
+test('1.15.1: chat chưa hiện trên màn hình lấy ảnh từ danh sách bạn bè, hồ sơ và thông tin nhóm trang đã nhận; chat ẩn và người không có chat thì không', async () => {
+  const p = lateTab([{ userId: 'g222222223', isGroup: true }, ...FOUR.map(userId => ({ userId, isGroup: false }))])
+  const person = n => `https://s120-ava-talk.zadn.vn/${n}.jpg`, group = 'https://s120-ava-grp-talk.zadn.vn/nhom.jpg'
+  p.doc.querySelectorAll = () => []
+  panelParse(p, { data: [{ userId: FOUR[0], isFr: 1, avatar: person('ban') }, { userId: FOUR[3], isFr: 1, avatar: person('ANH-AN') }, { userId: '880000001', isFr: 1, avatar: person('NGUOI-LA') }] })
+  panelParse(p, { data: { changed_profiles: { [`${FOUR[1]}_0`]: { userId: FOUR[1], avatar: person('ho-so') }, [FOUR[2]]: { avatar: 'https://anh-la.example.com/bi-mat.jpg' } } } })
+  panelParse(p, { data: { gridInfoMap: { 222222223: { name: 'Lớp thử', avt: group } } } })
+  listCmd(p); await pause(60)
+  assert.equal(nameEvents(p).length, 0, 'chưa biết danh sách ẩn thì không phát ảnh')
+  p.hide([FOUR[3]]); await pause(10)
+  const sent = JSON.parse(JSON.stringify(nameEvents(p)))
+  assert.deepEqual(sent.flatMap(event => event.names).map(row => [row.threadId, row.isGroup, row.name, row.avatar]).sort(), [['222222223', true, '', group], [FOUR[0], false, '', person('ban')], [FOUR[1], false, '', person('ho-so')]].sort())
+  assert.deepEqual(sent[0].anhBo, ['anh-la.example.com'])
+  assert.doesNotMatch(JSON.stringify(p.events), /ANH-AN|NGUOI-LA|bi-mat/)
+  // Ảnh đang hiện trong danh sách là ảnh mới nhất: thắng ảnh cũ trong dữ liệu trang.
+  p.doc.querySelectorAll = selector => selector === '[anim-data-id]' ? namedRows([[FOUR[0], 'Chị Mai', [person('dang-hien')]]]) : []
+  p.hide([FOUR[3], '990000001']); await pause(10)
+  const last = JSON.parse(JSON.stringify(nameEvents(p).at(-1))).names.filter(row => row.threadId === FOUR[0])
+  assert.deepEqual(last.map(row => row.avatar), [person('dang-hien')])
+})
+test('1.15.1: đổi tài khoản Zalo thì bỏ ảnh đã nhận của tài khoản cũ', async () => {
+  const chats = () => convStore(FOUR.map(userId => ({ userId, isGroup: false })))
+  const p = makePage({ indexedDB: fakeIdb({ zdb_me: chats(), zdb_khac: chats() }).idb, panelClock: true }), photo = n => `https://s120-ava-talk.zadn.vn/${n}.jpg`
+  p.doc.querySelectorAll = () => []
+  p.login('me')
+  panelParse(p, { data: [{ userId: FOUR[0], isFr: 1, avatar: photo('ANH-CU') }, { userId: FOUR[2], isFr: 1, avatar: 'https://may-chu-cu.example.com/a.jpg' }] })
+  p.login('khac')
+  panelParse(p, { data: [{ userId: FOUR[1], isFr: 1, avatar: photo('anh-moi') }] })
+  listCmd(p, 'khac'); await pause(60)
+  p.hide([]); await pause(10)
+  const sent = JSON.parse(JSON.stringify(nameEvents(p)))
+  assert.deepEqual(sent.flatMap(event => event.names).map(row => [row.threadId, row.avatar]), [[FOUR[1], photo('anh-moi')]])
+  assert.doesNotMatch(JSON.stringify(p.events), /ANH-CU|may-chu-cu/)
+})
 test('1.9.9: tên tài khoản lấy từ gói phiên khi hồ sơ chưa có tên, và không theo sang tài khoản khác', () => {
   const p = makePage(); p.login('me')
   panelParse(p, { data: { info: { avatar: 'x', name: 'Tên của tôi' }, logged: true, session_chat_valid: true } })
@@ -1309,4 +1343,23 @@ test('friend-flags: chưa biết chat ẩn thì giữ trong trang; biết rồi 
   p.hide(['9103']); panelParse(p, { data: { unchanged_profiles: { 9105: { isFr: 1 } } } })
   assert.deepEqual(flagEvents(p).flatMap(e => JSON.parse(JSON.stringify(e.flags))).sort((a, b) => a.id - b.id), [{ id: '9101', friend: true }, { id: '9102', friend: false }, { id: '9105', friend: true }])
   assert.doesNotMatch(JSON.stringify(flagEvents(p)), /Lan|9103|9104/)
+})
+
+const groupListWorld = (data, code = 0) => { const w = friendWorld(() => ({ error_code: code, data })); return { ...w, list: () => w.call('group-list', { itemId: undefined }, {}) } }
+test('1.16.0 group-list: một lời gọi GET đúng địa chỉ, chỉ mã nhóm ra khỏi trang, bỏ nhóm ẩn', async () => {
+  const w = groupListWorld({ version: '1', gridVerMap: { 9201: '1', 9202: '2', 'la-ma': '3' } }); w.p.hide(['9202'])
+  const answer = await w.list()
+  assert.deepEqual(JSON.parse(JSON.stringify(answer.nhomCu)), { ds: ['9201'] })
+  assert.equal(w.p.fetches.length, 1)
+  const [{ url, init }] = w.p.fetches, at = new URL(url)
+  assert.equal(at.origin + at.pathname, 'https://gp.zalo.me/api/group/getlg/v4'); assert.equal(init.method, 'GET'); assert.equal(init.body, undefined)
+  assert.deepEqual([...at.searchParams.keys()].sort(), ['zpw_type', 'zpw_ver'], 'không kèm imei hay khoá')
+  assert.doesNotMatch(JSON.stringify(w.p.events.filter(event => event.kind !== 'hidden')), /9202|IMEI-1234/)
+})
+test('1.16.0 group-list: mã lỗi và dữ liệu lạ đều không có danh sách; chưa có socket thì không xin tin cũ', async () => {
+  const refused = await groupListWorld(null, 221).list()
+  assert.deepEqual([refused.ok, refused.errorCode, 'nhomCu' in refused], [false, 221, false])
+  for (const data of [{}, { gridVerMap: [] }, { gridVerMap: { x: 1 } }]) { const odd = await groupListWorld(data).list(); assert.deepEqual([odd.ok, 'nhomCu' in odd], [false, false], JSON.stringify(data)) }
+  const w = groupListWorld({}), early = await w.call('old-messages', { itemId: undefined, cursor: null }, {})
+  assert.deepEqual([early.ok, early.phase, early.reason, w.p.fetches.length], [false, 'truoc-phat', 'khong-co-khoa', 0])
 })

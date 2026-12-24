@@ -232,8 +232,9 @@ const createCrm = () => {
         return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
       }
       if (path === 'active-calls' && req.method === 'POST') {
-        if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: 5000 }, 'ACTIVE_CALL_REFUSED')
+        if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: crm.refuseAfterMs || 5000 }, 'ACTIVE_CALL_REFUSED')
         if (body.kind === 'contact-list' && !crm.contactList) return send(res, 400, null, 'VALIDATION')
+        if (['group-list', 'old-messages'].includes(body.kind) && crm.noOldChats) return send(res, 400, null, 'VALIDATION') // CRM bản trước 1.16.0
         if (crm.holdReserve) await crm.holdReserve
         if (crm.forceReserve) return reserveReply(res, crm.forceReserve.status, crm.forceReserve.data, crm.forceReserve.errorCode || null)
         expireOpen(ch)
@@ -275,7 +276,7 @@ const createCrm = () => {
           call.outcome = body.outcome; crm.results.push({ uid: info.uid, nonce: body.nonce, outcome: body.outcome, errorCode: body.errorCode ?? null, ...(call.itemId ? { itemId: call.itemId, friendResult: body.friendResult ?? null, peerId: body.peerId ?? null } : {}) })
           settleFriend(call, body.outcome, body.friendResult, body.peerId)
           // Như CRM thật: danh sách bạn bè hỏng thì chỉ ghi vào sổ.
-          const quiet = call?.kind === 'contact-list'
+          const quiet = ['contact-list', 'group-list', 'old-messages'].includes(call?.kind)
           if (body.outcome === 'zalo-error' && !quiet) setHalt(ch, `loi-zalo-${body.errorCode}`)
           if (body.outcome === 'unknown' && !quiet) setHalt(ch, 'khong-ro-ket-qua')
         }
@@ -321,10 +322,12 @@ const createZalo = () => {
   const zalo = {
     uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
     groups: {}, // id -> mảng tin, mới tới cũ
-    requests: [], groupInfo: {}, names: {}, contacts: [], contactCode: 0, // names: id -> tên thật của getmg-v2
+    requests: [], groupInfo: {}, names: {}, contacts: [], photos: {}, contactCode: 0, // names: id -> tên thật của getmg-v2
     cloudRefuse: null, cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
+    hiddenPeople: [], groupList: [], groupListError: 0, // groupList: mã nhóm tài khoản còn tham gia (getlg/v4)
+    oldMessages: [], oldPage: 4, oldMode: 'ok', // oldMessages: tin cũ của chat cá nhân, mới tới cũ; oldMode: 'ok' | 'im-lang' | 'loi'
     sockets: new Set(), // holdHidden: một promise để trả danh sách chat ẩn chậm
   }
   const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
@@ -334,11 +337,15 @@ const createZalo = () => {
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
     if (url.pathname === '/api/login/getServerInfo' && url.searchParams.has('cham')) return setTimeout(() => json(res, { error_code: 0, data: {} }), Number(url.searchParams.get('cham')))
     if (url.pathname === '/api/login/getServerInfo') return json(res, { error_code: 0, data: {} }) // như Zalo Web thật: chỉ địa chỉ này có imei
-    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin], friend: [origin], profile: [origin] } } } })
+    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin], group_poll: [origin], friend: [origin], profile: [origin] } } } })
     if (url.pathname === '/chua-dang-nhap') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Zalo giả chưa đăng nhập</title>') }
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
-    if (url.pathname === '/hidden') { if (zalo.holdHidden) await zalo.holdHidden; return json(res, { error_code: 0, data: { pin: 'x', threads: zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })) } }) }
+    if (url.pathname === '/hidden') { if (zalo.holdHidden) await zalo.holdHidden; return json(res, { error_code: 0, data: { pin: 'x', threads: [...zalo.hiddenIds.map(thread_id => ({ is_group: 1, thread_id })), ...zalo.hiddenPeople.map(thread_id => ({ is_group: 0, thread_id }))] } }) }
+    if (url.pathname === '/api/group/getlg/v4') {
+      zalo.requests.push({ kind: 'group-list', at: Date.now(), search: url.search, method: req.method })
+      return json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, zalo.groupListError ? { error_code: zalo.groupListError, data: null } : { error_code: 0, data: { version: '1', gridVerMap: Object.fromEntries(zalo.groupList.map(id => [id, '1'])) } }) })
+    }
     if (url.pathname === '/api/cm/getrecentv2' || url.pathname === '/api/cm/getoldv2') {
       const params = JSON.parse(open(SECRETS.sessionKey, url.searchParams.get('params')))
       const entry = { kind: 'cloud', path: url.pathname, at: Date.now(), params, search: url.search, nretry: url.searchParams.get('nretry'), cookie: !!req.headers.cookie }
@@ -382,7 +389,7 @@ const createZalo = () => {
     if (url.pathname === '/api/social/friend/getfriends') {
       zalo.requests.push({ kind: 'contacts', at: Date.now(), params: JSON.parse(open(SECRETS.sessionKey, url.searchParams.get('params'))) })
       if (zalo.contactCode) return json(res, { error_code: zalo.contactCode, error_message: 'x', data: null })
-      return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: zalo.contacts.map(userId => ({ userId, isFr: 1, displayName: 'TEN-BAN-KHONG-GUI', phoneNumber: '84900000099' })) }) })
+      return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: zalo.contacts.map(userId => ({ userId, isFr: 1, displayName: 'TEN-BAN-KHONG-GUI', phoneNumber: '84900000099', ...(zalo.photos[userId] ? { avatar: zalo.photos[userId] } : {}) })) }) })
     }
     if (url.pathname === '/api/social/group/members' && req.method === 'POST') {
       let raw = ''; for await (const chunk of req) raw += chunk
@@ -413,7 +420,27 @@ const createZalo = () => {
     return { encrypt: 2, data: encodeURIComponent(Buffer.concat([iv, aad, Buffer.from(ciphertext)]).toString('base64')) }
   }
   zalo.server.on('upgrade', (req, socket) => {
-    socket.on('error', () => {}); socket.on('data', () => {}) // trang không gửi gì lên; mọi gói trang gửi bị bỏ qua
+    socket.on('error', () => {})
+    let pending = Buffer.alloc(0)
+    // Gói trang gửi lên (luôn có mặt nạ). Chỉ trả lời gói xin tin cũ 510; Zalo thật cũng trả nhiều gói không kèm mã yêu cầu.
+    socket.on('data', async chunk => {
+      pending = Buffer.concat([pending, chunk])
+      while (pending.length >= 6) {
+        const long = (pending[1] & 127) === 126, head = long ? 4 : 2
+        if (long && pending.length < 8) return
+        const size = long ? pending.readUInt16BE(2) : pending[1] & 127
+        if (pending.length < head + 4 + size) return
+        const mask = pending.subarray(head, head + 4), body = Buffer.from(pending.subarray(head + 4, head + 4 + size)).map((b, i) => b ^ mask[i % 4])
+        const binary = (pending[0] & 15) === 2; pending = pending.subarray(head + 4 + size)
+        if (!binary || body.readUInt16LE(1) !== 510) continue
+        const params = JSON.parse(body.subarray(4).toString('utf8'))
+        zalo.requests.push({ kind: 'old-messages', at: Date.now(), params, header: [...body.subarray(0, 4)] })
+        if (zalo.oldMode === 'im-lang') continue
+        if (zalo.oldMode === 'loi') { socket.write(wsFrame(packet(510, await sealSocket({ error_code: 221, data: null }), 1))); continue }
+        const rows = zalo.oldMessages.filter(m => !params.lastId || BigInt(m.msgId) < BigInt(params.lastId)).slice(0, zalo.oldPage), half = Math.ceil(rows.length / 2)
+        for (const msgs of rows.length ? [rows.slice(0, half), rows.slice(half)] : [[]]) socket.write(wsFrame(packet(510, await sealSocket({ error_code: 0, data: { msgs } }), 1)))
+      }
+    })
     zalo.sockets.add(socket); socket.on('close', () => zalo.sockets.delete(socket))
     const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)

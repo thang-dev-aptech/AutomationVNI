@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.15.0')
+  assert.equal(manifest.version, '1.16.0')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1526,4 +1526,39 @@ test('1.15.0 moreView: chỉ của đúng liên kết, đợi quá 10 phút thì
   assert.deepEqual(core.moreView(more('waiting', 600000), 'L', now), { groupId: '123', status: 'error', added: null, ended: false, reason: 'qua-lau' })
   assert.deepEqual(core.moreView(more('done', 5, { added: 30, ended: true }), 'L', now), { groupId: '123', status: 'done', added: 30, ended: true, reason: '' })
   assert.equal(core.moreView(more('done', 600000), 'L', now), null)
+})
+
+test('1.16.0: gói xin tin cũ đúng định dạng, con trỏ lạ thì không tạo gói', () => {
+  const bytes = core.encodeOldRequest('123', 'crm_1')
+  assert.deepEqual([...bytes.slice(0, 4)], [1, 254, 1, 1])
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes.slice(4))), { first: true, lastId: '123', preIds: [], req_id: 'crm_1' })
+  assert.equal(JSON.parse(new TextDecoder().decode(core.encodeOldRequest(null, 'x').slice(4))).lastId, null)
+  for (const odd of ['abc', '-1', '1e5']) assert.equal(core.encodeOldRequest(odd, 'x'), null, odd)
+})
+test('1.16.0: thứ tự các lần bấm Tải thêm chat cũ', () => {
+  const step = old => core.oldChatsStep({ link: 'a', ...old }, 'a')
+  assert.equal(core.oldChatsStep(null, 'a'), 'group-list')
+  assert.equal(core.oldChatsStep(undefined, undefined), 'group-list', 'chưa ghép: hai bên cùng trống không phải là cùng một ô')
+  assert.equal(core.oldChatsStep({ link: 'khac', listed: true, ended: true }, 'a'), 'group-list', 'ô của lần ghép khác không tính')
+  assert.equal(step({ listed: true }), 'old-messages')
+  assert.equal(step({ skipList: true }), 'old-messages', 'danh sách nhóm vừa hỏng')
+  assert.equal(step({ ended: true, skipList: true }), 'group-list', 'hết chat cá nhân thì thử lại danh sách nhóm')
+  assert.equal(step({ listed: true, ended: true }), null)
+  // Con trỏ chỉ lùi về tin cũ hơn; lô rỗng là hết; hai lô liền không lùi được cũng là hết.
+  assert.deepEqual({ ...core.oldChatsNext({}, { tin: 3, cuNhat: '90' }) }, { cursor: '90', stuck: 0, ended: false, skipList: false })
+  assert.deepEqual({ ...core.oldChatsNext({ cursor: '90' }, { tin: 0, cuNhat: '' }) }, { cursor: '90', stuck: 0, ended: true, skipList: false })
+  assert.equal(core.oldChatsNext({}, { tin: 0, cuNhat: '' }).ended, false, 'lô đầu tiên rỗng thì vẫn cho bấm lại')
+  const once = core.oldChatsNext({ cursor: '90' }, { tin: 3, cuNhat: '95' })
+  assert.deepEqual([once.cursor, once.ended, core.oldChatsNext({ ...once }, { tin: 3, cuNhat: '90' }).ended], ['90', false, true])
+})
+test('1.16.0: trạng thái của nút Tải thêm chat cũ', () => {
+  const view = (old, now = 1000) => core.oldChatsView(old && { link: 'a', at: 0, ...old }, 'a', now)
+  assert.equal(core.oldChatsView(null, null, 0), null)
+  assert.equal(view(null).status, 'idle')
+  assert.equal(view({ status: 'waiting', part: 'groups' }).status, 'waiting')
+  assert.deepEqual([view({ status: 'waiting' }, core.MORE_WAIT_MS).status, view({ status: 'waiting' }, core.MORE_WAIT_MS).reason], ['error', 'qua-lau'])
+  const done = view({ status: 'done', part: 'people', added: 4, listed: true, ended: true })
+  assert.deepEqual([done.status, done.added, done.ended], ['done', 4, true])
+  const later = view({ status: 'done', added: 4, listed: true, ended: true }, core.MORE_WAIT_MS)
+  assert.deepEqual([later.status, later.ended], ['idle', true], 'kết quả cũ không hiện mãi, nhưng vẫn nhớ là đã hết')
 })
