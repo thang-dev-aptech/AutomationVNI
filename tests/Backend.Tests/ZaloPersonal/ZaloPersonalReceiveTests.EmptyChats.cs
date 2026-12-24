@@ -145,6 +145,12 @@ public sealed partial class ZaloPersonalReceiveTests
         Assert.Equal("E", left[1].ParticipantName);
         Assert.Equal([ids["8003"]], await ReadAsync(db => db.MessageActionLogs.Select(x => x.PageConversationId).Distinct().ToListAsync()));
         Assert.Equal(5, (await LiveConversationsAsync(other.ChannelId)).Count);
+
+        // Có tên thật nhưng chỉ mới được mở xem: rời danh sách thì vẫn xoá, để tên chat vừa ẩn không ở lại CRM.
+        await using (var scope = _sp.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<ICrmInboxQueries>().MarkReadAsync(CrmInboxItemKind.Message, ids["8005"], default);
+        await SaveChatsAsync(device, all[0]);
+        Assert.DoesNotContain(ids["8005"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.Id));
     }
 
     [Fact]

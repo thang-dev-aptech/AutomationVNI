@@ -273,7 +273,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 
 - **Chat chỉ có mã số:** kho của Zalo Web giữ cả chat không còn trong danh sách nhân viên thấy. CRM chỉ tạo hội thoại trống cho chat đã có tên; chat chưa có tên thì chờ tới khi có tên hoặc có tin. Hội thoại trống chỉ mang mã số do bản 1.12.0 tạo bị xoá ở lần gửi danh sách kế tiếp, trừ khi đã có ghi chú, thẻ, người phụ trách, cơ hội bán hàng hoặc thao tác khác ngoài mở xem.
 - **Lấy tên và ảnh của chat 1-1:** trang chỉ đọc được các dòng đang hiện, nên cần cuộn danh sách chat trong Zalo từ trên xuống, chậm rãi, một lượt. Màn **Chat** trong bảng ghi còn bao nhiêu chat chưa có tên.
-- **Máy chủ ảnh:** nhận thêm tên máy chủ có số đi sau cỡ ảnh, dạng `s160-26-ava-talk.zadn.vn`. Bản cũ bỏ các ảnh này. Cần cập nhật cả tiện ích lẫn CRM.
+- **Máy chủ ảnh:** nhận thêm tên máy chủ có số đi sau cỡ ảnh, dạng `s160-26-ava-talk.zadn.vn`. Bản cũ bỏ các ảnh này. Cần cập nhật cả hai, CRM trước rồi mới tới tiện ích: tiện ích chỉ tự gửi lại danh sách một lần ngay sau khi cập nhật.
 
 ## Theo nhóm đang mở, khoá khi đợi Zalo, đủ chat trong CRM (bản 1.12.0)
 
