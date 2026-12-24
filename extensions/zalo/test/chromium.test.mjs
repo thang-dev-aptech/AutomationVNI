@@ -5576,32 +5576,32 @@ test('Chromium 1.10.0: đang lấy tin cũ và có lượt kết bạn chờ th�
 
 test('Chromium 1.12.0: màn thành viên mở đúng nhóm đang mở trong Zalo, khoá bảng khi đợi Zalo, không tự đổi khi đã tick người', { timeout: 300000 }, async () => {
   const named = ids => ({ currentMems: ids.map(i => ({ id: memberId(i), dName: `Tên ${i}` })) })
-  const w = await memberWorld({ 1001: memberInfo(60), 1002: memberInfo(2, named([0, 1])), 1004: memberInfo(2, named([0, 1])) })
+  const w = await memberWorld({ 1001001: memberInfo(60), 1001002: memberInfo(2, named([0, 1])), 1001004: memberInfo(2, named([0, 1])) })
   try {
-    await w.waitFor(async () => ['group:1001', 'group:1002', 'group:1004'].every(key => w.crm.channel(FRIEND_UID).chats.some(chat => `group:${chat.threadId.replace(/^g/, '')}` === key)), 'nhóm chưa được CRM xác nhận')
+    await w.waitFor(async () => ['group:1001001', 'group:1001002', 'group:1001004'].every(key => w.crm.channel(FRIEND_UID).chats.some(chat => `group:${chat.threadId.replace(/^g/, '')}` === key)), 'nhóm chưa được CRM xác nhận')
     const id = await w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(t => t[0].id)')
     const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
-    await chatRows(w, w.zaloTab, ['1001', '1002', '1004'].map(x => [`g${x}`, `Lớp ${x}`]))
+    await chatRows(w, w.zaloTab, ['1001001', '1001002', '1001004'].map(x => [`g${x}`, `Lớp ${x}`]))
     const title = () => w.run(page, `document.querySelector('h2')?.textContent || ''`)
     const locked = () => w.run(page, `!!document.querySelector('dialog.wait:modal')`)
     const offered = () => w.run(page, `(() => { const b = document.querySelector('[data-action="follow"]'); return b && !b.hidden ? b.textContent : '' })()`)
     const press = text => w.run(page, `[...document.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(text)} && !b.hidden).click(); 1`)
     const zaloShows = group => w.waitFor(async () => (await w.run(w.sw, `panelOpenGroup(${id})`)).group?.id === group, async () => `Zalo mở ${group} mà phần nền thấy ${JSON.stringify(await w.run(w.sw, `panelOpenGroup(${id})`))}`)
 
-    await clickRow(w, w.zaloTab, 'g1001'); await zaloShows('1001')
+    await clickRow(w, w.zaloTab, 'g1001001'); await zaloShows('1001001')
     await panelScreen(w, page, 'members')
-    await w.waitFor(async () => await title() === 'Lớp 1001', async () => `chưa mở đúng nhóm: ${await memberText(w, page)}`, 10000)
+    await w.waitFor(async () => await title() === 'Lớp 1001001', async () => `chưa mở đúng nhóm: ${await memberText(w, page)}`, 10000)
     await w.waitFor(locked, 'đợi Zalo mà chưa khoá bảng', 10000)
     // Bấm chuột thật vào nút quay về: hộp che cả bảng nên không có gì xảy ra. Esc cũng không mở khoá.
     const back = await w.run(page, `(() => { const r = document.querySelector('.head').getBoundingClientRect(); return { x: r.x + 20, y: r.y + r.height / 2 } })()`)
     for (const type of ['mousePressed', 'mouseReleased']) await w.call('Input.dispatchMouseEvent', { type, ...back, button: 'left', clickCount: 1 }, page)
     for (const type of ['keyDown', 'keyUp']) await w.call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, page)
     await sleep(300)
-    assert.deepEqual([await title(), await locked()], ['Lớp 1001', true])
+    assert.deepEqual([await title(), await locked()], ['Lớp 1001001', true])
     // Đang đợi mà bấm nhóm khác trong Zalo: giữ nhóm đang tải, chỉ mời chuyển.
-    await clickRow(w, w.zaloTab, 'g1002'); await zaloShows('1002')
-    await w.waitFor(async () => (await offered()) === 'Mở nhóm đang xem trong Zalo: Lớp 1002', 'chưa có nút chuyển nhóm', 10000)
-    assert.deepEqual([await title(), await locked()], ['Lớp 1001', true])
+    await clickRow(w, w.zaloTab, 'g1001002'); await zaloShows('1001002')
+    await w.waitFor(async () => (await offered()) === 'Mở nhóm đang xem trong Zalo: Lớp 1001002', 'chưa có nút chuyển nhóm', 10000)
+    assert.deepEqual([await title(), await locked()], ['Lớp 1001001', true])
     // Có vài tên rồi thì được dùng luôn, việc tải vẫn chạy tiếp tới hết.
     await w.waitFor(async () => await w.run(page, `[...document.querySelectorAll('dialog.wait button')].some(b => b.textContent === 'Dùng luôn phần đã có' && !b.hidden)`), 'chưa cho dùng phần đã có', 60000)
     await press('Dùng luôn phần đã có'); await sleep(300)
@@ -5610,24 +5610,24 @@ test('Chromium 1.12.0: màn thành viên mở đúng nhóm đang mở trong Zalo
     assert.equal(await locked(), false)
 
     // Chưa tick ai: bấm nhóm khác trong Zalo là màn đổi theo. Xong việc thì tự mở khoá.
-    await clickRow(w, w.zaloTab, 'g1004'); await zaloShows('1004')
-    await w.waitFor(async () => await title() === 'Lớp 1004', 'không đổi theo nhóm vừa bấm', 10000)
+    await clickRow(w, w.zaloTab, 'g1001004'); await zaloShows('1001004')
+    await w.waitFor(async () => await title() === 'Lớp 1001004', 'không đổi theo nhóm vừa bấm', 10000)
     await w.waitFor(async () => { const rows = await memberBoxes(w, page); return rows.length === 2 && rows.every(row => !row.off) }, 'chưa tick được', 60000)
     assert.equal(await locked(), false)
     // Đã tick: không tự bỏ lựa chọn.
     await tickMember(w, page, memberId(0))
-    await clickRow(w, w.zaloTab, 'g1002'); await zaloShows('1002')
-    await w.waitFor(async () => (await offered()).endsWith('Lớp 1002'), 'chưa mời chuyển nhóm', 10000)
-    assert.equal(await title(), 'Lớp 1004'); assert.equal((await memberBoxes(w, page))[0].on, true)
-    await press('Mở nhóm đang xem trong Zalo: Lớp 1002')
-    await w.waitFor(async () => await title() === 'Lớp 1002' && await locked(), 'bấm nút mà không chuyển nhóm', 10000)
+    await clickRow(w, w.zaloTab, 'g1001002'); await zaloShows('1001002')
+    await w.waitFor(async () => (await offered()).endsWith('Lớp 1001002'), 'chưa mời chuyển nhóm', 10000)
+    assert.equal(await title(), 'Lớp 1001004'); assert.equal((await memberBoxes(w, page))[0].on, true)
+    await press('Mở nhóm đang xem trong Zalo: Lớp 1001002')
+    await w.waitFor(async () => await title() === 'Lớp 1001002' && await locked(), 'bấm nút mà không chuyển nhóm', 10000)
     // Dừng: về chỗ chọn nhóm, không tự mở lại nhóm vừa dừng.
     await press('Dừng'); await sleep(1500)
     assert.deepEqual([await title(), await locked()], ['', false])
     assert.equal(await w.run(page, `!!document.querySelector('[data-part="groups"]')`), true)
 
     // Nhóm vừa bị ẩn thì phần nền không nói tên nó cho màn nữa.
-    await w.run(w.zaloTab, `window.pushHidden(['g1002', '1002']); 1`)
+    await w.run(w.zaloTab, `window.pushHidden(['g1001002', '1001002']); 1`)
     await w.waitFor(async () => (await w.run(w.sw, `panelOpenGroup(${id})`)).group === null, 'nhóm ẩn vẫn được báo')
     await w.waitFor(async () => (await offered()) === '', 'nhóm ẩn vẫn còn trên màn', 10000)
   } finally { await w.close() }
