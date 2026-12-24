@@ -68,7 +68,7 @@ node scripts/build-extension.mjs --check
 
 1. Mở `chrome://extensions`, bật **Chế độ dành cho nhà phát triển** và chọn **Tải tiện ích đã giải nén**, chọn thư mục `extensions/zalo`. Bản giải nén có trường `key` nên ID luôn là `naapfeeaajikgifjbacbondahhpgdlnh`; CRM đọc ID này từ `VITE_ZALO_EXTENSION_ID` (xem `CrmApp/.env.example`). Bản phát hành sẽ đi qua Chrome Web Store, ID do Web Store cấp.
 2. Bấm biểu tượng tiện ích: popup mở ra (không còn mở tab riêng). Bấm **Kết nối**. Phần nền tự làm các bước:
-   - không có tab Zalo thì mở `https://chat.zalo.me/`; đang có đúng một tab thì dùng tab đó. Tiện ích chưa chạy trong tab, hoặc tài khoản đã ghép từ trước, thì tải lại tab một lần (không khi đang có lượt gọi Zalo ở pha gửi). Chưa ghép mà tab đang chạy tốt thì không tải lại, để không mất các tin Zalo đã tải; từ hai tab trở lên thì dừng và báo, không tự đóng tab;
+   - không có tab Zalo thì mở `https://chat.zalo.me/`; đang có đúng một tab thì dùng tab đó. Tiện ích chưa chạy trong tab, chưa thấy tài khoản nào trong tab, hoặc tài khoản đã ghép từ trước, thì tải lại tab một lần (không khi đang có lượt gọi Zalo ở pha gửi). Chưa ghép mà tab đang chạy tốt thì không tải lại, để không mất các tin Zalo đã tải; từ hai tab trở lên thì dừng và báo, không tự đóng tab;
    - chờ đăng nhập Zalo (quét QR) tối đa 3 phút;
    - đang mở sẵn CRM thì tải lại tab đó một lần; chưa có thì mở trang Zalo cá nhân của CRM trong danh sách (nhiều địa chỉ mà không có tab nào đang mở thì hỏi chọn), chờ đăng nhập CRM tối đa 5 phút. Chữ đang gõ dở ở hai trang có thể mất khi tải lại;
    - trang CRM (người có quyền: Admin, hoặc nhân viên được cấp **Ghép Zalo cá nhân**) xin token ghép một lần qua cổng `vni-crm/1`; phần nền đổi token cùng `verifier` của nó lấy mã thiết bị;
@@ -284,7 +284,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - **Dùng ở đâu:** màn Khách đang chat hiện "Đã là bạn", "Chưa kết bạn" hoặc "Chưa rõ đã kết bạn chưa". Ở màn Thành viên nhóm và Kết bạn, người đã là bạn không chọn được. Khách mà CRM chỉ có số điện thoại, chưa có mã Zalo ở tài khoản này, thì vẫn phải tìm rồi mới biết.
 - **Dữ liệu:** chỉ giữ mã người, trong trình duyệt. Tên, số điện thoại và danh sách bạn bè không lên CRM. Người thuộc chat ẩn bị bỏ ngay trong trang. Ngắt kết nối là xoá.
 - **Khi hỏng:** Zalo báo lỗi hoặc không rõ kết quả thì chỉ ghi lại và đợi hôm sau, không dừng an toàn. Báo cáo kỹ thuật có `banBe`: số người, đã có danh sách chưa, mã lỗi.
-- **Bấm Kết nối:** tab Zalo và tab CRM chưa mở thì được mở; tab CRM đang mở được tải lại một lần. Tab Zalo chỉ được tải lại khi tiện ích chưa chạy trong đó, hoặc khi tài khoản đã ghép từ trước. Riêng tab Zalo có thể tải lại thêm một lần nếu sau 60 giây vẫn chưa thấy danh sách chat ẩn.
+- **Bấm Kết nối:** tab Zalo và tab CRM chưa mở thì được mở; tab CRM đang mở được tải lại một lần. Tab Zalo chỉ được tải lại khi tiện ích chưa chạy trong đó, khi chưa thấy tài khoản nào, hoặc khi tài khoản đã ghép từ trước. Riêng tab Zalo có thể tải lại thêm một lần nếu sau 60 giây vẫn chưa thấy danh sách chat ẩn.
 - **Cập nhật cả hai, CRM trước rồi tới tiện ích.** CRM cũ thì màn hiện "CRM chưa cập nhật bản có phần này", mọi phần khác vẫn chạy. Không có migration.
 - **Chưa thử trên Zalo thật:** địa chỉ, tham số và dạng trả lời của danh sách bạn bè.
 

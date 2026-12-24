@@ -1563,7 +1563,7 @@
    * Một nhịp của luồng Kết nối. `facts`: { now, origins, zaloTabs: [{ id, hookReady, uid, complete, docId }], account: { uid, name },
    * paired, pairedUid, ports: [{ origin, canPair }], openOrigins: [origin đang có tab], sending, hiddenKnown }. Trả { flow, actions };
    * hành động do phần nền làm: open-zalo, reload-zalo { tabId }, reload-crm { origin }, open-crm { origin, reload }, request-token { origin }.
-   * Mỗi lần bấm Kết nối tải lại tab Zalo và tab CRM đúng một lần (chưa có tab thì mở), để người dùng không phải tự tải lại.
+   * Mỗi lần bấm Kết nối tải lại tab CRM đúng một lần (chưa có tab thì mở). Tab Zalo cũng vậy, trừ khi chưa ghép mà trang đang chạy tốt: giữ nguyên để không mất tin.
    * Không bao giờ mở tab Zalo thứ hai, không đóng tab, không tải lại khi có lượt gọi ở pha sending (K2, K5).
    */
   const connectStep = (flow, facts) => {
@@ -1589,8 +1589,9 @@
     }
     const tab = tabs[0]
     // Chưa ghép mà trang đang chạy tốt thì không tải lại: trang đang giữ các tin tải từ trước, ghép xong sẽ phát lại cho CRM; tải lại là mất.
+    // Tiện ích chạy mà chưa thấy tài khoản thì vẫn tải lại: trang chỉ báo tài khoản lúc nạp, hụt lần đó thì chờ mãi không có.
     // Giữ tab thì nhớ luôn trong luồng: ghép xong giữa chừng cũng không quay lại tải.
-    const live = tab.hookReady && (!f.paired || !!flow.keptTab)
+    const live = tab.hookReady && !!tab.uid && (!f.paired || !!flow.keptTab)
     if (live && !flow.keptTab) flow = { ...flow, keptTab: true }
     if (!flow.openedZalo && !flow.reloadedTab && !live) {
       // Tab có sẵn: tải lại đúng tab đó một lần, trừ lúc có lượt gọi ở pha sending. Tab do luồng vừa mở thì không cần.

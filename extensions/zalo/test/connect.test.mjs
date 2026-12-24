@@ -112,6 +112,7 @@ const CRM = 'https://crm.vni.edu.vn'
 test('bấm Kết nối: tự tải lại tab Zalo rồi tab CRM, mỗi tab đúng một lần, xong mới xin token', () => {
   const old = zaloTab({ docId: 'doc-cu' })
   assert.deepEqual(C.connectStep(start(), facts({ zaloTabs: [old] })).actions, [{ type: 'reload-crm', origin: CRM }], 'chưa ghép mà trang Zalo đang chạy tốt: không tải lại, để giữ tin đã tải')
+  assert.deepEqual(C.connectStep(start(), facts({ zaloTabs: [zaloTab({ uid: '' })], account: null })).actions, [{ type: 'reload-zalo', tabId: 7 }], 'chưa thấy tài khoản: tải lại một lần để trang báo lại')
   const kept0 = C.connectStep(start(), facts({ zaloTabs: [old] })).flow
   const paired0 = C.connectStep(kept0, facts({ zaloTabs: [old], paired: true, pairedUid: 'u1', now: T0 + 2000 }))
   assert.deepEqual([paired0.flow.step, paired0.actions], ['hidden', []], 'ghép xong giữa chừng cũng không quay lại tải tab Zalo')

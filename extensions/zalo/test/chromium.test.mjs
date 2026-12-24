@@ -675,6 +675,10 @@ test('Chromium 1.4.0: hook từ chối khi hết hạn, đồng hồ lùi, lện
     const { zalo } = w
     const tabId = await w.run(w.sw, "chrome.tabs.query({}).then(t=>t.find(x=>x.url?.startsWith('http://127.0.0.1:'+" + zalo.port + "))?.id)")
     const tab = message => w.run(w.sw, `chrome.tabs.sendMessage(${tabId}, ${JSON.stringify(message)}).then(JSON.stringify)`).then(JSON.parse)
+    // Hook chỉ giữ một bản chuẩn bị. Lượt danh sách bạn bè hằng ngày của phần nền cũng gửi `prepare`, rơi vào lúc chờ bên dưới thì thay mất
+    // bản của bài này: coi như hôm nay đã hỏi, và đợi lượt đang chạy dở xong.
+    await w.setStore({ contacts: { uid: 'my-work-uid', triedAt: Date.now(), asked: false, retryAt: 0 } })
+    await w.waitFor(async () => !await w.run(w.sw, 'activeBusy'), 'phần nền chưa xong lượt đang chạy')
     const nonce = () => crypto.randomUUID()
     const prepare = n => tab({ type: 'prepare', task: 'group-history', nonce: n, uid: 'my-work-uid', groupId: '1001', cursor: null, isOld: 0 })
     // Sẵn sàng thì prepare trả san-sang (chưa phát gì).
