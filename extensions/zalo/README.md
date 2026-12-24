@@ -207,6 +207,14 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - Cần CRM có migration `AddZaloChatAvatars` (thêm một cột cho phép trống). CRM cũ bỏ qua trường ảnh.
 - **Chưa đối chiếu trên Zalo Web thật:** tên máy chủ và cách trang đặt ảnh. Nếu CRM vẫn hiện chữ cái đầu, xem `anh-bo_…` trong báo cáo.
 
+## Theo nhóm đang mở, khoá khi đợi Zalo, đủ chat trong CRM (bản 1.12.0)
+
+- **Theo nhóm đang mở:** ở màn Thành viên nhóm, bấm mở một nhóm trong Zalo thì bảng tự hiện thành viên của nhóm đó. Bảng không tự đổi khi đã tick người, đang gửi, đang gõ ô tìm hoặc đang khoá; lúc đó chỉ hiện nút để tự bấm đổi. Chat ẩn, chat 1-1 và chat chưa chắc là chat nào thì không theo.
+- **Khoá khi đợi Zalo:** trong lúc tải thành viên, một hộp che cả bảng, ghi tiến độ và số giây còn lại. Có hai nút: **Dùng luôn phần đã có** (vẫn tải tiếp) và **Dừng**. Lấy tin cũ, lấy tên nhóm và lượt gửi lời mời chạy nền, không khoá bảng; chuyển sang màn khác không làm chúng dừng.
+- **Đủ chat trong CRM:** mỗi chat trong danh sách đã gửi có một hội thoại trong hộp thư, kể cả khi chưa có tin. Hội thoại chưa có tin luôn nằm cuối, không tính là việc mới, không có người phụ trách và không tạo khách cho tới tin đầu tiên của khách. Chat rời danh sách thì hội thoại trống của nó được cất; hội thoại đã có tin, ghi chú, thẻ hoặc người phụ trách thì giữ. Cài bản mới xong, tiện ích tự gửi lại danh sách một lần.
+- **Ảnh trong chat:** CRM hiện ảnh ngay trong khung hội thoại, bấm để mở ảnh gốc. Ảnh nằm ở máy chủ của Zalo; không tải được thì hiện liên kết thay cho ảnh.
+- **Không thêm lời gọi Zalo:** các phần trên chỉ dùng những lời gọi đã có.
+
 ## Màn chuẩn bị nói rõ đang làm gì (bản 1.10.1)
 
 - Mỗi việc có một dòng cho biết đang làm gì: đọc danh sách chat ẩn, lấy hay gửi danh sách chat, gửi bao nhiêu tin, đang lấy tin của nhóm nào, đang hỏi tên bao nhiêu nhóm.

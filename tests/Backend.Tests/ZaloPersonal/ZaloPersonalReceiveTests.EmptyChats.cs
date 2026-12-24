@@ -1,0 +1,114 @@
+using Backend.Modules.Crm.Customers.Application;
+using Backend.Modules.Crm.Inbox.Application;
+using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
+using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Backend.Tests.ZaloPersonal;
+
+/// <summary>Chat có trong danh sách nhưng chưa có tin: hiện đủ trong hộp thư, nằm cuối, và chưa phải là khách.</summary>
+public sealed partial class ZaloPersonalReceiveTests
+{
+    private async Task<(int Total, List<CrmInboxListItemResponse> Items)> InboxAsync(CrmInboxFilterRequest request)
+    {
+        await using var scope = _sp.CreateAsyncScope();
+        var page = await scope.ServiceProvider.GetRequiredService<CrmInboxService>().FilterAsync(request);
+        return (page.Total, page.Items.ToList());
+    }
+
+    private Task<List<PageConversationModel>> LiveConversationsAsync(Guid channelId) => ReadAsync(db => db.PageConversations.AsNoTracking()
+        .Where(x => x.SocialChannelId == channelId && !x.IsDeleted).OrderBy(x => x.ExternalConversationId).ToListAsync());
+
+    [Fact]
+    public async Task EveryListedChatIsInTheInboxBelowChatsWithMessages()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"), new ZaloPersonalChat("nhom", true, "Lớp A"),
+            new ZaloPersonalChat("ha", false, "ha"));
+        Assert.Equal(["accepted"], await SendAsync(device, Msg("m1", "lan", "lan", "Chị Lan", "Chào", TimeSpan.FromMinutes(-3))));
+        // Mở xem một chat trống chỉ đánh dấu đã đọc, không được đẩy nó lên trên chat có tin.
+        var group = (await LiveConversationsAsync(device.ChannelId)).Single(x => x.ConversationKind == ZaloConversationKind.GmfGroup);
+        await using (var scope = _sp.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<ICrmInboxQueries>().MarkReadAsync(CrmInboxItemKind.Message, group.Id, default);
+
+        var (total, items) = await InboxAsync(new() { Index = 1, Size = 20 });
+
+        Assert.Equal(3, total);
+        Assert.Equal("Chị Lan", items[0].DisplayName);
+        Assert.Equal(["Lớp A", "ha"], items.Skip(1).Select(x => x.DisplayName!).Order(StringComparer.Ordinal));
+        Assert.All(items.Skip(1), x => { Assert.Null(x.LastCustomerActivityAt); Assert.Equal(0, x.UnreadCount); });
+        // Lọc theo ngày chỉ lấy hội thoại thật sự có tin trong khoảng đó.
+        Assert.Equal(1, (await InboxAsync(new() { Index = 1, Size = 20, From = DateTime.UtcNow.AddDays(-1) })).Total);
+        Assert.Equal(1, (await InboxAsync(new() { Index = 1, Size = 20, To = DateTime.UtcNow.AddDays(1) })).Total);
+    }
+
+    [Fact]
+    public async Task SavingTheSameListAgainAddsNothingAndKeepsRealConversations()
+    {
+        ZaloPersonalChat lan = new("lan", false, "Chị Lan"), group = new("nhom", true, "nhom");
+        var device = await PairAsync("me", lan, group);
+        var other = await PairAsync("khac", lan);
+        await SendAsync(device, Msg("m1", "lan", "lan", "Chị Lan", "Chào"));
+        var before = await LiveConversationsAsync(device.ChannelId);
+
+        await SaveChatsAsync(device, lan, group with { Name = "Lớp A" });
+
+        var after = await LiveConversationsAsync(device.ChannelId);
+        Assert.Equal(before.Select(x => x.Id), after.Select(x => x.Id));
+        Assert.Equal((null, "Lớp A"), (after[1].ParticipantName, after[1].GroupName));
+        Assert.Equal(("Chị Lan", 1), (after[0].ParticipantName, after[0].MessageCount));
+        Assert.Single(await LiveConversationsAsync(other.ChannelId));
+    }
+
+    [Fact]
+    public async Task ChatLeavingTheListTakesOnlyItsEmptyConversationAway()
+    {
+        ZaloPersonalChat[] all = [new("lan", false, "Chị Lan"), new("ha", false, "Hà"), new("noted", false, "Có ghi chú"), new("nhom", true, "Lớp A")];
+        var device = await PairAsync("me", all);
+        var other = await PairAsync("khac", all);
+        await SendAsync(device, Msg("m1", "lan", "lan", "Chị Lan", "Chào"));
+        await using (var db = new Backend.Data.AppDbContext(_database.Options))
+            await db.PageConversations.Where(x => x.SocialChannelId == device.ChannelId && x.ParticipantExternalId == "noted")
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.InternalNote, "gọi lại"));
+
+        await SaveChatsAsync(device, all[3]);
+
+        Assert.Equal(["lan", "noted", "nhom"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
+        Assert.Equal(4, (await LiveConversationsAsync(other.ChannelId)).Count);
+
+        await SaveChatsAsync(device);
+        Assert.Equal(["lan", "noted"], (await LiveConversationsAsync(device.ChannelId)).Select(x => x.ParticipantExternalId));
+        await SaveChatsAsync(device, all);
+        Assert.Equal(4, (await LiveConversationsAsync(device.ChannelId)).Count);
+    }
+
+    [Fact]
+    public async Task ListedChatWithoutMessagesIsNotACustomerAndNotNewWork()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"), new ZaloPersonalChat("ha", false, "Hà"));
+        await SendAsync(device, Msg("m1", "lan", "lan", "Chị Lan", "Chào"));
+
+        await using (var scope = _sp.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<CrmCustomerService>().BackfillAsync();
+
+        Assert.Equal(["Chị Lan"], await ReadAsync(db => db.CrmCustomers.Where(x => !x.IsDeleted).Select(x => x.DisplayName).ToListAsync()));
+        await using (var scope = _sp.CreateAsyncScope())
+        {
+            var summary = await scope.ServiceProvider.GetRequiredService<IPageConversationReadStore>().SummaryAsync(default);
+            Assert.Equal((2, 1), (summary.Total, summary.NewCount));
+        }
+    }
+
+    [Fact]
+    public async Task ChannelWithOnlyEmptyChatsReportsWhenItsListArrived()
+    {
+        var device = await PairAsync("me", new ZaloPersonalChat("lan", false, "Chị Lan"));
+        await using var scope = _sp.CreateAsyncScope();
+        var row = Assert.Single(await scope.ServiceProvider.GetRequiredService<ICrmInboxQueries>().GetChannelActivityAsync(null, default));
+        Assert.Equal(device.ChannelId, row.SocialChannelId);
+        Assert.True(row.LastMessageAt > DateTime.UtcNow.AddHours(-1));
+    }
+}

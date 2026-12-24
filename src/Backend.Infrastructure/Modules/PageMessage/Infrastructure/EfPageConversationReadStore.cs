@@ -115,7 +115,9 @@ public sealed partial class EfPageConversationReadStore(AppDbContext db, IZaloRe
         return await query.GroupBy(_ => 1).Select(group => new MessageInboxSummaryResponse
         {
             Total = group.Count(),
-            NewCount = group.Count(x => x.InboxStatus == MessageInboxStatus.New),
+            // Chat Zalo cá nhân chưa có tin nào thì chưa có việc phải làm.
+            NewCount = group.Count(x => x.InboxStatus == MessageInboxStatus.New && (x.LastMessageAt != null
+                || !db.SocialChannels.Any(c => c.Id == x.SocialChannelId && c.ChannelType == SocialChannelType.ZaloPersonal))),
             InProgress = group.Count(x => x.InboxStatus == MessageInboxStatus.InProgress),
             Unread = group.Count(x => db.PageMessages.Any(m =>
                 !m.IsDeleted

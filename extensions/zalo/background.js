@@ -223,6 +223,22 @@ const panelView = async id => {
     return { tabId: id, seq, ...step.view, ...(step.name ? { zaloName: step.name } : {}), data: payload }
   })
 }
+/** Nhóm đang mở trong tab Zalo này, cho màn Thành viên nhóm. Cùng phép kiểm với `panelView` nhưng không gọi CRM: chat ẩn, chat chưa chắc chắn và chat 1-1 đều là null. */
+const panelOpenGroup = id => runInTab(id, async () => {
+  const seq0 = tabSeq.get(id) || 0
+  const state = await load(), uid = panelUids.get(id) || tabs.get(id) || ''
+  const { openChats = {}, hiddenIncomplete = {} } = await chrome.storage.session.get(['openChats', 'hiddenIncomplete'])
+  const ready = await panelHiddenReady(id, uid, state), hidden = await loadHidden(uid)
+  if ((tabSeq.get(id) || 0) !== seq0 || (appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0)) return { tabId: id, reload: true }
+  const latest = hiddenLatest.get(uid), chat = openChats[id]
+  const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hiddenOver: !!hiddenIncomplete[uid], hidden: new Set([...hidden, ...(latest || [])]), serverChats: new Set(state.serverChats || []), chat, hasToken: true })
+  if (view.waiting) { waitingViews.add(id); return { tabId: id, waiting: true } } // sẽ được báo `panel-changed` khi hết chờ
+  if (pendingOpen.has(id)) { retryPendingOpen(); return { tabId: id, waiting: true } }
+  const groupId = view.show === 'group' ? C.canonicalGroupId(chat.threadId) : ''
+  if (!groupId) return { tabId: id, group: null }
+  const name = [...(state.selectedChats || []), ...(state.chatDirectory || [])].find(item => C.chatKey(item) === C.chatKey(chat))?.name
+  return { tabId: id, group: { id: groupId, name: name || 'Nhóm chưa rõ tên' } }
+})
 const panelAction = async message => {
   const id = message.tabId
   const stale = () => ({ tabId: id, seq: tabSeq.get(id) || 0, error: 'stale' })
@@ -2822,9 +2838,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   // Trang Zalo chỉ được đưa dữ liệu vào; ghép nối và báo cáo chỉ nhận từ trang của tiện ích.
   let work
   if (message?.type === 'page-event' && sender.tab) work = receivePageEvent(message, sender)
-  else if (['panel-view', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
+  else if (['panel-view', 'panel-open-group', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) && Number.isInteger(message.tabId)
-      ? (message.type === 'panel-view' ? panelView(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
+      ? (message.type === 'panel-view' ? panelView(message.tabId) : message.type === 'panel-open-group' ? panelOpenGroup(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
   } else if (FRIEND_TYPES.includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) ? friendsAction(message) : Promise.resolve(undefined)
   } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)

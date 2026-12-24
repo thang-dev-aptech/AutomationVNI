@@ -27,7 +27,7 @@ using Xunit;
 namespace Backend.Tests.ZaloPersonal;
 
 /// <summary>Nhận tin từ extension với đúng dịch vụ CRM thật (liên kết khách, tự chia, danh sách hộp thư), OA đang tắt.</summary>
-public sealed class ZaloPersonalReceiveTests : IAsyncLifetime
+public sealed partial class ZaloPersonalReceiveTests : IAsyncLifetime
 {
     private readonly PostgresTestDatabase _database = PostgresTestDatabase.Create();
     private ServiceProvider _sp = null!;

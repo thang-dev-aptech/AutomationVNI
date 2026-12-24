@@ -8,3 +8,4 @@ body{margin:0;font:inherit}#panel{min-height:100vh;display:flex;flex-direction:c
 .primary{width:100%;background:#2867AC;border-color:#2867AC;color:#fff;font-weight:600;margin:8px 0}button:disabled{opacity:.5;cursor:default}
 #panel p{overflow-wrap:anywhere}
 .groups{display:grid;gap:6px;margin-bottom:10px}.groups button{text-align:left;overflow-wrap:anywhere}#panel h2{font-size:16px;margin:10px 0 4px;overflow-wrap:anywhere}#panel h2:focus{outline:none}
+.wait{width:min(320px,calc(100% - 24px));border:1px solid #A9C2DE;border-radius:12px;padding:16px;color:#101828}.wait:modal{overscroll-behavior:contain}.wait::backdrop{background:rgb(16 24 40/45%);overflow:hidden;overscroll-behavior:contain}.wait h1{font-size:16px;margin:0 0 6px}.wait h1:focus{outline:none}.wait p{margin:6px 0}.wait .nm{font-weight:600}.wait button{width:100%;margin-top:8px}

@@ -1,3 +1,4 @@
+using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
 using System.Security.Cryptography;
 using System.Text;
@@ -273,10 +274,46 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             row.SelectedByDeviceId = deviceId;
         }
         await db.SaveChangesAsync(ct);
+        await SyncEmptyConversationsAsync(identity.ChannelId, chats, now, ct);
         await FillMissingNamesAsync(identity.ChannelId, chats, ct);
         await UpdateAvatarsAsync(identity.ChannelId, chats, ct);
         await tx.CommitAsync(ct);
         return true;
+    }
+
+    /// <summary>
+    /// Mỗi chat trong danh sách có một hội thoại, kể cả khi chưa có tin nào, để hộp thư CRM đủ số chat như Zalo. Hội thoại mới chưa có
+    /// người phụ trách và không tạo khách: hai việc đó chờ tin đầu tiên của khách. Chat rời danh sách (bỏ chọn, vừa ẩn) thì cất hội thoại
+    /// của nó nếu chưa có gì bên trong; đã có tin hoặc có người dùng tới thì giữ nguyên. Người gọi đã giữ khoá hàng kênh.
+    /// </summary>
+    private async Task SyncEmptyConversationsAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, DateTime now, CancellationToken ct)
+    {
+        var rows = chats.Select(x => (x.ThreadId, x.IsGroup)).Distinct().ToList();
+        var keys = rows.Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH gone AS (
+                SELECT c."Id" FROM "PageConversations" AS c
+                WHERE c."SocialChannelId" = {channelId} AND NOT c."IsDeleted"
+                  AND c."ExternalConversationId" LIKE 'zalo-%' AND NOT (c."ExternalConversationId" = ANY({keys}))
+                  AND c."LastMessageAt" IS NULL AND c."MessageCount" = 0 AND c."AssignedUserId" IS NULL
+                  AND COALESCE(btrim(c."InternalNote"), '') = '' AND c."InboxStatus" = {(int)MessageInboxStatus.New}
+                  AND NOT EXISTS (SELECT 1 FROM "PageMessages" AS m WHERE m."PageConversationId" = c."Id")
+                  AND NOT EXISTS (SELECT 1 FROM "CrmTagLinks" AS t WHERE t."TargetId" = c."Id" AND NOT t."IsDeleted"
+                    AND t."TargetType" = {(int)CrmTagTargetType.PageConversation})
+                ORDER BY c."Id" FOR UPDATE OF c)
+            UPDATE "PageConversations" AS c SET "IsDeleted" = true, "UpdatedAt" = {now} FROM gone WHERE c."Id" = gone."Id"
+            """, ct);
+        if (rows.Count == 0) return;
+        var ids = rows.Select(x => x.ThreadId).ToArray();
+        var kinds = rows.Select(x => (int)(x.IsGroup ? ZaloConversationKind.GmfGroup : ZaloConversationKind.Direct)).ToArray();
+        const int group = (int)ZaloConversationKind.GmfGroup;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PageConversations" ("Id", "SocialChannelId", "ConversationKind", "ExternalConversationId", "ParticipantExternalId", "ParticipantName", "GroupName", "UnreadCount", "MessageCount", "InboxStatus", "CreatedAt", "IsDeleted")
+            SELECT gen_random_uuid(), {channelId}, n.kind, n.key, n.id, CASE WHEN n.kind = {group} THEN NULL ELSE n.id END,
+                CASE WHEN n.kind = {group} THEN n.id END, 0, 0, {(int)MessageInboxStatus.New}, {now}, false
+            FROM unnest({keys}, {ids}, {kinds}) AS n(key, id, kind)
+            ON CONFLICT ("SocialChannelId", "ExternalConversationId") WHERE "ExternalConversationId" LIKE 'zalo-%' AND "IsDeleted" = false DO NOTHING
+            """, ct);
     }
 
     /// <summary>
