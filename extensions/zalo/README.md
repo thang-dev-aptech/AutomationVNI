@@ -2,6 +2,68 @@
 
 Extension Manifest V3, JavaScript thuần; đưa mọi chat có tin về CRM, trừ chat ẩn. Không tự gửi tin nhắn; chỉ gửi lời mời kết bạn khi nhân viên yêu cầu (từ bản 1.9.0, mặc định tắt ở CRM).
 
+## Chạy thử trên máy (backend + CRM + tiện ích)
+
+Cần .NET SDK 10, Node.js, Docker và Chrome. Các lệnh bắt đầu từ thư mục gốc repository.
+
+**1. Backend.** Zalo cá nhân tắt sẵn trong `appsettings.json`, phải bật. Lần đầu chạy một lần (cấu hình lưu ngoài repository, chỉ có tác dụng ở môi trường Development):
+
+```bash
+cd src/Backend.Api
+dotnet user-secrets set "ZaloPersonal:Enabled" "true"
+```
+
+Mỗi lần chạy:
+
+```bash
+docker compose -f docker-compose.dev.yml up -d --wait
+cd src/Backend.Api
+dotnet run
+```
+
+API ở `http://localhost:5068`, tự áp migration và tạo tài khoản admin dev khi database còn trống. Lần đầu với database trống, log có một dòng `fail` về bảng `__EFMigrationsHistory`: bình thường, bảng chưa có nên được tạo ngay sau đó.
+
+**2. CRM.** Tạo tệp `CrmApp/.env.local` (không commit) có một dòng:
+
+```
+VITE_ZALO_EXTENSION_ID=naapfeeaajikgifjbacbondahhpgdlnh
+```
+
+Rồi chạy ở cửa sổ khác:
+
+```bash
+cd CrmApp
+npm install
+npx vite --port 5173 --strictPort
+```
+
+Phải là cổng **5173**: `npm run dev` của CrmApp mở cổng 5174, mà bản dev của tiện ích chỉ nhận `http://localhost:5173`. ClientApp cũng dùng 5173 nên không chạy cùng lúc. Đăng nhập bằng tài khoản dev trong [`Readme.md`](../../Readme.md#4-admin-dev-login).
+
+**3. Tiện ích.** Làm theo mục **Cài và kết nối** bên dưới. Khi có bản mới: vào `chrome://extensions` bấm **Tải lại** ở tiện ích, rồi tải lại tab Zalo. Chỉ sửa trong `extensions/zalo` thì không cần chạy lại backend hay CRM.
+
+**4. Kết bạn (tùy chọn).** `ZaloFriendInvites:Mode` mặc định là `Off`. `TestPhones` chỉ mời các số đã khai, `On` mời được cả thành viên nhóm. Hai mức này gửi lời mời **thật** từ tài khoản Zalo đang mở, nên thử `TestPhones` trước, trong `src/Backend.Api`:
+
+```bash
+dotnet user-secrets set "ZaloFriendInvites:Mode" "TestPhones"
+dotnet user-secrets set "ZaloFriendInvites:TestPhones:0" "SO_DIEN_THOAI_THU"
+```
+
+Đổi cấu hình xong phải chạy lại backend.
+
+| Gặp | Kiểm tra |
+|-----|----------|
+| CRM không có mục Zalo cá nhân, API `/api/zalo-personal/…` trả 404 | Chưa bật `ZaloPersonal:Enabled`, hoặc chưa chạy lại backend |
+| Tiện ích không nhận ra CRM | CRM không ở cổng 5173, hoặc thiếu `VITE_ZALO_EXTENSION_ID` (sửa xong phải chạy lại Vite) |
+| Màn kết bạn báo "CRM chưa bật gửi lời mời kết bạn" | `ZaloFriendInvites:Mode` còn là `Off` |
+
+**Chạy test** (không cần backend hay Zalo):
+
+```bash
+cd extensions/zalo
+node --test test/core.test.mjs test/connect.test.mjs test/quickreply-parity.test.mjs test/hook.test.mjs test/sheet.test.mjs
+node scripts/build-extension.mjs --check
+```
+
 ## Cài và kết nối (bản 1.5.1, một nút)
 
 1. Mở `chrome://extensions`, bật **Chế độ dành cho nhà phát triển** và chọn **Tải tiện ích đã giải nén**, chọn thư mục `extensions/zalo`. Bản giải nén có trường `key` nên ID luôn là `naapfeeaajikgifjbacbondahhpgdlnh`; CRM đọc ID này từ `VITE_ZALO_EXTENSION_ID` (xem `CrmApp/.env.example`). Bản phát hành sẽ đi qua Chrome Web Store, ID do Web Store cấp.
