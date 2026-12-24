@@ -202,7 +202,8 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - **Nhóm chưa đặt ảnh:** Zalo Web ghép ảnh vài thành viên. Tiện ích không lấy ảnh ghép; CRM hiện chữ cái đầu.
 - **Chat ẩn:** không lấy ảnh.
 - **Thành viên nhóm:** ảnh có sẵn trong câu trả lời của Zalo khi xem thành viên, chỉ hiện trong bảng, không lưu và không gửi lên CRM.
-- **Báo cáo kỹ thuật:** `anh-man-hinh` là số ảnh mới nhận; `anh-bo_<máy chủ>` là tên máy chủ lạ đã bị bỏ (tối đa 8), không có đường dẫn hay tên người.
+- **Báo cáo kỹ thuật:** `anh-man-hinh` là số ảnh mới nhận; `anh-bo_…` là ảnh bị bỏ (tối đa 8 loại): tên máy chủ lạ, `nhom-ghep` (ảnh ghép của nhóm), `nhieu-anh` (một dòng có nhiều ảnh khác nhau), `sai-dang` (địa chỉ sai dạng). Không có đường dẫn hay tên người.
+- Đang mở nhiều tab Zalo thì chưa nhận ảnh mới; còn một tab thì trang gửi lại trong khoảng một phút.
 - Cần CRM có migration `AddZaloChatAvatars` (thêm một cột cho phép trống). CRM cũ bỏ qua trường ảnh.
 - **Chưa đối chiếu trên Zalo Web thật:** tên máy chủ và cách trang đặt ảnh. Nếu CRM vẫn hiện chữ cái đầu, xem `anh-bo_…` trong báo cáo.
 

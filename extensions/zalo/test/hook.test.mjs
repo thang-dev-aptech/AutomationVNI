@@ -1197,7 +1197,7 @@ test('1.11.0: ảnh trong danh sách đi kèm tên; chat ẩn không có ảnh, 
   p.hide([FOUR[3]]); await pause(10)
   const sent = JSON.parse(JSON.stringify(nameEvents(p).at(-1)))
   assert.deepEqual(sent.names.map(row => [row.name, row.avatar]), [['Lớp thử', group], ['Nhóm ghép', undefined], ['Chị Lan', person('lan')], ['Anh Bình', undefined]])
-  assert.deepEqual(sent.anhBo, ['anh-la.example.com'])
+  assert.deepEqual(sent.anhBo, ['nhom-ghep', 'anh-la.example.com'])
   assert.doesNotMatch(JSON.stringify(p.events), /ANH-AN|TEN-AN|bi-mat|tv1/)
 })
 test('1.9.9: tên tài khoản lấy từ gói phiên khi hồ sơ chưa có tên, và không theo sang tài khoản khác', () => {

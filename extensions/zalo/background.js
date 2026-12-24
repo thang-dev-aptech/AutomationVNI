@@ -1070,6 +1070,8 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
         const name = C.screenName(text(row.name, 200), row), photo = C.chatAvatar(row.avatar, !!row.isGroup)
         for (const key of C.chatKeyForms({ threadId: row.threadId, isGroup: !!row.isGroup })) { if (name) names.set(key, name); if (photo) photos.set(key, photo) }
       }
+      // Đang mở nhiều tab Zalo thì lượt lưu danh sách có thể bị hoãn và giữ tin lại phía sau: để ảnh cho lần trang gửi lại.
+      if (photos.size && !await singleZaloTab(state)) photos.clear()
       const rows = (state.selectedChats || []).filter(chat => !C.isHiddenChat(hidden, chat) && (!chat.name || chat.name === chat.threadId || chat.name.startsWith(UNNAMED_GROUP)) && names.has(C.chatKey(chat)))
         .map(({ threadId, isGroup }) => ({ threadId, isGroup, name: names.get(C.chatKey({ threadId, isGroup })) }))
       const learned = rows.length ? learnNames(state, rows) : {}
@@ -1080,7 +1082,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
         changed += 1
         return { ...chat, avatar: photo }
       })
-      // Tên máy chủ của ảnh bị bỏ (không có đường dẫn) vào số đếm của báo cáo, để biết cần nhận thêm máy chủ nào.
+      // Tên máy chủ hoặc lý do của ảnh bị bỏ (không có đường dẫn) vào số đếm của báo cáo, để biết cần nhận thêm máy chủ nào.
       const old = Object.keys(state.stats || {}).filter(key => key.startsWith('anh-bo_'))
       const dropped = [...new Set((Array.isArray(data.anhBo) ? data.anhBo.slice(0, 8) : []).map(host => C.avatarHost(`https://${text(host, 80)}/`)).filter(Boolean))]
         .map(host => `anh-bo_${host}`).filter(key => !old.includes(key)).slice(0, Math.max(0, 8 - old.length))

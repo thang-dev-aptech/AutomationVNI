@@ -318,7 +318,7 @@
         const name = core.screenName((row.querySelector('.conv-item-title__name .truncate') || row.querySelector('.conv-item-title__name'))?.textContent, { threadId, isGroup })
         const key = core.chatKey({ threadId, isGroup })
         // Ảnh đang hiện trong chính dòng đó: thẻ img hoặc ảnh nền. Không gọi thêm Zalo.
-        const photo = core.rowAvatar(Array.from(row.querySelectorAll('img, [style*="background-image"]')).slice(0, 12)
+        const photo = core.rowAvatar(Array.from(row.querySelectorAll('img, [style*="background"]')).slice(0, 12)
           .map(el => el.tagName === 'IMG' ? el.src : /url\(["']?([^"')]+)/.exec(el.style.backgroundImage)?.[1]).filter(Boolean), isGroup)
         const sent = `${name}\n${core.avatarKey(photo.url)}`
         if ((!name && !photo.url) || sentNames.get(key) === sent) continue

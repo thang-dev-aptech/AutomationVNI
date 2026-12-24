@@ -1453,8 +1453,12 @@ test('1.11.0: ảnh chat chỉ từ máy chủ ảnh của Zalo, đúng loại n
   for (const [url, isGroup] of [[person, true], [group, false], ['http://s120-ava-talk.zadn.vn/a.jpg', false], [person + '?t=1', false], ['https://s120-ava-talk.zadn.vn.example.com/a.jpg', false], ['https://x-s120-ava-talk.zadn.vn/a.jpg', false], ['data:image/png;base64,AA', false], [null, false]]) assert.equal(core.chatAvatar(url, isGroup), null, String(url))
   assert.equal(core.avatarKey(person), core.avatarKey(person.replace('s120', 's240'))); assert.notEqual(core.avatarKey(person), core.avatarKey(group)); assert.equal(core.avatarKey(undefined), '')
   assert.deepEqual(core.rowAvatar([person, person.replace('s120', 's240')], false), { url: person, bo: [] })
-  assert.deepEqual(core.rowAvatar([person, person.replace('b.jpg', 'c.jpg')], false), { url: null, bo: [] }, 'hai ảnh khác nhau thì không đoán')
-  assert.deepEqual(core.rowAvatar([person], true), { url: null, bo: [] }, 'ảnh thành viên không thành ảnh nhóm')
+  assert.deepEqual(core.rowAvatar([person, person.replace('b.jpg', 'c.jpg')], false), { url: null, bo: ['nhieu-anh'] }, 'hai ảnh khác nhau thì không đoán')
+  assert.deepEqual(core.rowAvatar([person], true), { url: null, bo: ['nhom-ghep'] }, 'ảnh thành viên không thành ảnh nhóm')
+  assert.deepEqual(core.rowAvatar([person + '?t=1'], false), { url: null, bo: ['sai-dang'] })
+  const sized = n => `https://s${n}-ava-talk.zadn.vn/0/a/7/4/${n}/abc.jpg`
+  assert.deepEqual(core.rowAvatar([sized(120), sized(240)], false), { url: sized(120), bo: [] }, 'cỡ ảnh nằm cả trong đường dẫn')
+  assert.notEqual(core.avatarKey(sized(120)), core.avatarKey(sized(120).replace('abc', 'abd')))
   assert.deepEqual(core.rowAvatar(['https://la.example.com/x.jpg?khoa=1', 'data:,x'], false), { url: null, bo: ['la.example.com'] })
 })
 

@@ -130,14 +130,19 @@
    * ghép từ ảnh của vài thành viên, không được lấy một trong số đó làm ảnh nhóm. Trùng ZaloPersonalProfileRules.ChatAvatar ở backend.
    */
   const chatAvatar = (value, isGroup) => validAvatarUrl(value) && !!AVATAR_HOST.exec(new URL(value).hostname)[1] === !!isGroup ? value : null
-  /** Cùng một ảnh ở các cỡ khác nhau (s75-, s120-…) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
-  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-/, 'https://') : ''
-  /** Ảnh trong một dòng của danh sách chat: chỉ nhận khi có đúng một ảnh hợp lệ. `bo` là tên máy chủ lạ của ảnh bị bỏ, không có đường dẫn. */
+  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120-, hoặc mục số ngay trước tên tệp như /120/) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
+  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
+  /** Ảnh trong một dòng của danh sách chat: chỉ nhận khi có đúng một ảnh hợp lệ. `bo` cho báo cáo biết vì sao ảnh bị bỏ:
+   * tên máy chủ lạ, hoặc `nhom-ghep` (ảnh thành viên trong dòng nhóm), `nhieu-anh`, `sai-dang` (máy chủ đúng, địa chỉ sai dạng). Không có đường dẫn. */
   const rowAvatar = (urls, isGroup) => {
     const found = new Map(), bo = new Set()
     for (const url of urls) {
-      if (chatAvatar(url, isGroup)) { if (!found.has(avatarKey(url))) found.set(avatarKey(url), url) } else { const host = avatarHost(url); if (host && !AVATAR_HOST.test(host)) bo.add(host) }
+      if (chatAvatar(url, isGroup)) { if (!found.has(avatarKey(url))) found.set(avatarKey(url), url) } else {
+        const host = avatarHost(url)
+        if (host) bo.add(!AVATAR_HOST.test(host) ? host : isGroup && validAvatarUrl(url) ? 'nhom-ghep' : 'sai-dang')
+      }
     }
+    if (found.size > 1) bo.add('nhieu-anh')
     return { url: found.size === 1 ? [...found.values()][0] : null, bo: [...bo] }
   }
   const avatarHost = url => { try { const u = new URL(url); return u.protocol === 'https:' && /^[a-z0-9.-]{4,80}$/.test(u.hostname) ? u.hostname : '' } catch { return '' } }

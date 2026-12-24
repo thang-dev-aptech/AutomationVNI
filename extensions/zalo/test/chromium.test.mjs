@@ -5274,7 +5274,7 @@ test('Chromium 1.11.0: ảnh trong danh sách chat lên CRM một lần; ảnh c
   const w = await createWorld()
   try {
     const { session } = await reopened(w)
-    const photo = (n, size = 's120') => `https://${size}-ava-talk.zadn.vn/${n}.jpg`
+    const photo = (n, size = '120') => `https://s${size}-ava-talk.zadn.vn/0/a/${size}/${n}.jpg`
     await chatRows(w, session, [['100001', 'Chị Lan', photo('lan')], ['100002', 'Anh Bình', 'https://anh-la.example.com/DUONG-DAN-LA.jpg'], ['100003', '100003', photo('ba')], ['100004', 'TEN-CHAT-AN', photo('ANH-CHAT-AN')]])
     await w.waitFor(() => JSON.stringify(putBodies(w.crm).at(-1)?.body || '').includes('/ba.jpg'), 'ảnh chưa lên CRM', 30000)
     assert.deepEqual(Object.fromEntries(putBodies(w.crm).at(-1).body.chats.map(chat => [chat.threadId, chat.avatarUrl])), { 100001: photo('lan'), 100002: undefined, 100003: photo('ba') })
@@ -5283,11 +5283,20 @@ test('Chromium 1.11.0: ảnh trong danh sách chat lên CRM một lần; ảnh c
     assert.doesNotMatch(JSON.stringify(report), /zadn\.vn|\.jpg/)
     // Cùng ảnh ở cỡ khác thì không gửi lại; ảnh mới thì gửi.
     const count = putBodies(w.crm).length
-    await chatRows(w, session, [['100001', 'Chị Lan', photo('lan', 's240')]]); await sleep(7000)
+    await chatRows(w, session, [['100001', 'Chị Lan', photo('lan', '240')]]); await sleep(7000)
     assert.equal(putBodies(w.crm).length, count, 'đổi cỡ ảnh mà gửi lại')
     await chatRows(w, session, [['100001', 'Chị Lan', photo('lan-moi')]])
     await w.waitFor(() => JSON.stringify(putBodies(w.crm).at(-1).body).includes('/lan-moi.jpg'), 'ảnh mới chưa lên CRM', 20000)
     assert.equal(putBodies(w.crm).at(-1).body.chats.find(chat => chat.threadId === '100003').avatarUrl, photo('ba'), 'dòng khuất màn hình phải giữ ảnh cũ')
+    // Mở hai tab Zalo thì chưa nhận ảnh mới, để không giữ tin lại; đóng bớt thì nhận.
+    const second = await w.openZaloTab()
+    await w.waitFor(async () => (await w.run(w.sw, `chrome.tabs.query({ url: ZALO_URLS }).then(t => t.length)`)) === 2, 'chưa mở tab thứ hai')
+    const before = putBodies(w.crm).length
+    await chatRows(w, session, [['100001', 'Chị Lan', photo('hai-tab')]]); await sleep(7000)
+    assert.equal(putBodies(w.crm).slice(before).some(row => JSON.stringify(row.body).includes('hai-tab')), false)
+    assert.equal(await w.store('selectionPending'), false, 'ảnh không được làm danh sách chat phải chờ')
+    await w.call('Target.closeTarget', { targetId: second })
+    await w.waitFor(() => JSON.stringify(putBodies(w.crm).at(-1).body).includes('/hai-tab.jpg'), 'đóng bớt tab mà ảnh không lên', 90000)
     const kept = JSON.stringify(w.crm.log) + await w.run(w.sw, `Promise.all([chrome.storage.local.get(null), chrome.storage.session.get(null)]).then(JSON.stringify)`)
     assert.doesNotMatch(kept, /ANH-CHAT-AN|DUONG-DAN-LA/)
   } finally { await w.close() }
