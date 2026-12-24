@@ -3,8 +3,8 @@
 :root {
   --bs-primary: #2867AC;
   --bs-primary-rgb: 40, 103, 172;
-  --bs-secondary-rgb: 86, 97, 117;
-  --bs-secondary-color: #566175;
+  --bs-secondary-rgb: 71, 84, 103;
+  --bs-secondary-color: #475467;
   --bs-body-color: #101828;
   --bs-body-bg: transparent;
   --bs-body-font-family: "VNI Sans", "Segoe UI", system-ui, sans-serif;
@@ -60,7 +60,7 @@
   --bs-btn-disabled-bg: #fff;
   --bs-btn-disabled-border-color: #A9C2DE;
 }
-.btn-link { --bs-btn-font-weight: 500; }
+.btn-link { --bs-btn-font-weight: 500; --bs-btn-color: var(--ui-blue-dark); --bs-btn-hover-color: #0B1F4F; --bs-btn-active-color: #0B1F4F; }
 .card { --bs-card-bg: rgb(255 255 255 / 90%); --bs-card-border-color: #DCE3EC; --bs-card-border-radius: 14px; --bs-card-inner-border-radius: 13px; box-shadow: 0 1px 2px rgb(11 31 79 / 5%), 0 6px 16px rgb(11 31 79 / 5%); }
 .alert { --bs-alert-padding-x: 12px; --bs-alert-padding-y: 10px; --bs-alert-margin-bottom: 10px; --bs-alert-border-radius: 10px; }
 .alert-warning { --bs-alert-bg: #FFF7E6; --bs-alert-color: #93370D; --bs-alert-border-color: #FEDF89; }
@@ -83,12 +83,13 @@ progress[value]::-webkit-progress-value { border-radius: 99px; background: linea
 .btn-primary:focus-visible { outline-color: var(--ui-blue-dark); }
 .form-control:focus, .form-select:focus, .form-check-input:focus { border-color: var(--ui-blue); }
 
-/* ---- Nền động ---- */
+/* ---- Nền động ----
+   Màu nhạt có chủ ý: chữ mờ #475467 và liên kết #1C4B7E nằm thẳng trên nền vẫn đạt tương phản 4,5 khi cả ba mảng chồng lên nhau. */
 .bg-motion { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .bg-motion i { position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; }
-.bg-motion i:nth-child(1) { top: -45vmax; left: -40vmax; background: radial-gradient(closest-side, rgb(40 103 172 / 30%), rgb(40 103 172 / 0%)); }
-.bg-motion i:nth-child(2) { top: 15vmax; right: -55vmax; background: radial-gradient(closest-side, rgb(245 100 0 / 17%), rgb(245 100 0 / 0%)); }
-.bg-motion i:nth-child(3) { bottom: -50vmax; left: -25vmax; background: radial-gradient(closest-side, rgb(62 160 219 / 26%), rgb(62 160 219 / 0%)); }
+.bg-motion i:nth-child(1) { top: -45vmax; left: -40vmax; background: radial-gradient(closest-side, rgb(180 211 245 / 80%), rgb(180 211 245 / 0%)); }
+.bg-motion i:nth-child(2) { top: 15vmax; right: -55vmax; background: radial-gradient(closest-side, rgb(255 214 184 / 80%), rgb(255 214 184 / 0%)); }
+.bg-motion i:nth-child(3) { bottom: -50vmax; left: -25vmax; background: radial-gradient(closest-side, rgb(181 229 248 / 80%), rgb(181 229 248 / 0%)); }
 body.panel-view .bg-motion { display: none; } /* trong bảng bên đã có nền của bảng */
 
 /* ---- Chuyển động: chỉ khi máy không xin giảm chuyển động ---- */

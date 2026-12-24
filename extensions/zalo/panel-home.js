@@ -17,7 +17,7 @@
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
   const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
-  function iframe() { clear(); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
+  function iframe() { clear(); header(root, 'Chưa kết nối'); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
   function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill'); motionButton(h) }
   /** Nền động chạy mãi nên đầu bảng luôn có nút dừng; máy xin giảm chuyển động thì không có gì để dừng, CSS ẩn nút. */
   const motionButton = parent => { const b = button(parent, '', () => {}); globalThis.ZaloUi.motionToggle(b, off => { const label = off ? 'Chạy nền động' : 'Dừng nền động'; b.replaceChildren(icon(off ? 'play' : 'pause', 16)); b.title = label; b.setAttribute('aria-label', label) }) }
@@ -155,7 +155,8 @@
   globalThis.ZaloPanelRefresh = refresh
   function screen(id) {
     clear(); const title = ({customer:'Khách đang chat', tags:'Thẻ', notes:'Ghi chú', history:'Lịch sử', replies:'Tin mẫu', chat:'Chat', old:'Tin cũ', names:'Tên nhóm', hidden:'Chat ẩn', connect:'Kết nối CRM', friends:'Kết bạn', members:'Thành viên nhóm'})[id] || id
-    button(root, title, () => { if (open()) { mode = 'home'; home(); if (!lastView) refreshView() } else { mode = ''; applyState(state) } }, 'head').prepend(icon('back', 18))
+    const line = node('div', null, root, 'head-line')
+    button(line, title, () => { if (open()) { mode = 'home'; home(); if (!lastView) refreshView() } else { mode = ''; applyState(state) } }, 'head').prepend(icon('back', 18)); motionButton(line)
     if (id === 'connect') { const f = node('iframe', null, root); f.src = 'popup.html?view=panel'; f.title = title; return }
     const body = node('div', null, root, 'body')
     if (id === 'friends') return friends.render(body, state)

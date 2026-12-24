@@ -15,20 +15,20 @@
   }
 
   // Nền chạy lâu hơn 5 giây nên phải có chỗ dừng. Lựa chọn nằm trong localStorage của tiện ích, dùng chung cho mọi trang của nó.
-  const KEY = 'ui-motion', root = document.documentElement, toggles = new Set()
+  const KEY = 'ui-motion', root = document.documentElement, toggles = new Map()
   let idle = false, idleTimer
   const isOff = () => { try { return localStorage.getItem(KEY) === 'off' } catch { return false } }
   function draw() {
     const off = isOff()
     root.dataset.motion = off ? 'off' : idle ? 'idle' : 'on'
-    for (const paint of toggles) if (paint(off) === false) toggles.delete(paint)
+    for (const [button, paint] of toggles) if (button.isConnected) paint(off)
   }
-  /** Gắn việc dừng/chạy nền vào một nút. `paint(off)` vẽ lại nút; trả false khi nút đã rời trang. */
+  /** Gắn việc dừng/chạy nền vào một nút. `paint(off)` vẽ lại nút. Nút phải ở trên trang rồi; nút cũ đã rời trang được bỏ ngay. */
   function motionToggle(button, paint) {
     button.classList.add('motion-toggle')
     button.addEventListener('click', () => { try { localStorage.setItem(KEY, isOff() ? 'on' : 'off') } catch { /* trình duyệt chặn kho: chỉ không nhớ được */ } draw() })
-    let placed = false
-    toggles.add(off => { if (button.isConnected) placed = true; else if (placed) return false; paint(off) })
+    for (const old of toggles.keys()) if (!old.isConnected) toggles.delete(old)
+    toggles.set(button, paint)
     paint(isOff())
     return button
   }
