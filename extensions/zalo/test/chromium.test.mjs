@@ -1596,7 +1596,7 @@ test('Chromium: đồng bộ ban đầu — phần nền khởi động lại kh
   try {
     await w.launch()
     await w.pair()
-    assert.notEqual(await w.store('pairSettled'), false, 'ghép xong phải đã settle')
+    await w.waitFor(async () => (await w.store('pairSettled')) !== false, 'ghép xong phải đã settle') // pair() còn vài lời gọi CRM sau khi đã có mã thiết bị
     await w.setStore({ pairSettled: false })
     await w.restartWorker()
     await w.waitFor(async () => (await w.store('pairSettled')) === true, 'pairSettled vẫn false sau khi phần nền khởi động lại', 20000)
@@ -5843,6 +5843,8 @@ const moreWorld = async count => {
   const msgs = people.map(uid => ({ msgId: `rieng-${uid}`, uidFrom: uid, idTo: '0', dName: `Khách ${uid}`, ts: String(Date.now()), msgType: 'webchat', content: 'chào' }))
   await w.run(w.zaloTab, `JSON.parse(${JSON.stringify(JSON.stringify({ data: { msgs } }))}); 1`)
   await w.waitFor(async () => { const { chats } = await w.state(); return people.every(uid => chats.some(chat => chat.threadId === uid)) }, 'chưa thấy chat cá nhân')
+  // Bảng chỉ mở chat mà CRM đã nhận trong danh sách.
+  await w.waitFor(() => w.run(w.sw, `load().then(state => (state.serverChats || []).includes(C.chatKey({ threadId: '1001001', isGroup: true })))`), 'CRM chưa nhận nhóm trong danh sách')
   await chatRows(w, w.zaloTab, [['g1001001', 'Lớp 1001001'], ...people.map(uid => [uid, `Khách ${uid}`])])
   const box = expr => w.run(page, `(() => { const box = document.querySelector('[data-part="more"]'); if (!box) return null; const b = box.querySelector('button'); return ${expr} })()`)
   return Object.assign(w, {

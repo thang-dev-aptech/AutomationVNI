@@ -315,6 +315,12 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - **Ảnh trong chat:** CRM hiện ảnh ngay trong khung hội thoại, bấm để mở ảnh gốc. Ảnh nằm ở máy chủ của Zalo; không tải được thì hiện liên kết thay cho ảnh.
 - **Không thêm lời gọi Zalo:** các phần trên chỉ dùng những lời gọi đã có.
 
+## Ngắt rồi kết nối lại (bản 1.15.1)
+
+- Ngắt khi vừa ghép xong và còn chờ danh sách chat ẩn thì bấm **Kết nối** lại là ghép được ngay.
+- Hạn chế: CRM trả lời chậm mà bấm **Ngắt** đúng lúc đang ghép dở thì luồng cũ có thể đứng tới khoảng 2 phút và tải lại tab Zalo một lần, rồi mới kết nối lại được.
+- Nhóm vừa xuất hiện mà CRM chưa nhận trong danh sách thì bảng chưa mở được; bấm lại nhóm đó sau vài giây.
+
 ## Màn chuẩn bị nói rõ đang làm gì (bản 1.10.1)
 
 - Mỗi việc có một dòng cho biết đang làm gì: đọc danh sách chat ẩn, lấy hay gửi danh sách chat, gửi bao nhiêu tin, đang lấy tin của nhóm nào, đang hỏi tên bao nhiêu nhóm.
