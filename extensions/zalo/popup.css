@@ -21,7 +21,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; width: 360px; max-height: 580px; overflow-y: auto; background: #fff; }
+/* Chrome tự đặt chữ của trang tiện ích còn 75%: lấy lại phông và cỡ chữ khai ở :root. */
+body { margin: 0; font: inherit; width: 360px; max-height: 580px; overflow-y: auto; background: #fff; }
 body.tab-view { width: auto; max-width: 640px; max-height: none; margin: 0 auto; }
 main { padding: 14px; display: grid; gap: 12px; }
 p { margin: 2px 0; }
@@ -117,5 +118,7 @@ body.tab-view .chat-list { max-height: none; }
 .notice:empty { display: none; }
 footer { text-align: center; }
 
+/* Trong bảng bên: rộng theo bảng, cao theo nội dung. */
+body.panel-view { width: auto; max-width: 640px; max-height: none; margin: 0 auto; }
 body:not(.panel-view) #panel-report-button { display: none; } /* cửa sổ nhỏ đã có mục này trong menu ⋯ */
 body.panel-view #menu-button, body.panel-view #open-panel-button, body.panel-view #chat-section, body.panel-view #history-section, body.panel-view #metrics, body.panel-view .top { display: none !important; }

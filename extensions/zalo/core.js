@@ -1285,7 +1285,8 @@
     // Bước đồng bộ đếm theo bước con đã xong; chưa xong hẳn thì không bao giờ đầy.
     const syncTotal = syncParts.length || 1
     const syncDone = sync === 'done' ? syncTotal : Math.min(syncTotal - 1, syncParts.filter(Boolean).length)
-    return { sync, syncDone, syncTotal, history, names, done: sync === 'done' && history.state === 'done' && names.state === 'done', stopped: halt?.reason || restoreProblem || (historyStatus === 'paused' && historyReason) || (namesStatus === 'paused' && namesReason) || '' }
+    const syncAt = sync === 'done' ? -1 : syncParts.findIndex(part => !part) // bước con đang chờ, để màn hình nói rõ đang làm gì
+    return { sync, syncDone, syncTotal, syncAt, history, names, done: sync === 'done' && history.state === 'done' && names.state === 'done', stopped: halt?.reason || restoreProblem || (historyStatus === 'paused' && historyReason) || (namesStatus === 'paused' && namesReason) || '' }
   }
   const setupEtaMs = ({ historyLeft, namesLeft, pace = PACE }) => (historyLeft * HISTORY_MAX_CALLS + Math.ceil(namesLeft / NAME_BATCH)) * (pace.MIN_GAP_MS + pace.JITTER_MS / 2)
   const pickHistoryGroup = ({ chats, hidden, groups = {}, counts = {}, cap = HISTORY_CAP, maxCalls = HISTORY_MAX_CALLS, only }) => {

@@ -194,3 +194,11 @@ Mục `nhanTaiKhoan` cho biết vì sao chưa nhận ra tài khoản Zalo: quy�
 - **Cần CRM:** bản CRM có phần này, và `ZaloFriendInvites:Mode` là `On`. Ở mức `TestPhones` xem được thành viên nhưng không mời được, vì không biết số điện thoại của họ.
 
 Phần này chưa được đo trên Zalo thật. Thử trước với một nhóm nhỏ và một lời mời.
+
+## Màn chuẩn bị nói rõ đang làm gì (bản 1.10.1)
+
+- Mỗi việc có một dòng cho biết đang làm gì: đọc danh sách chat ẩn, lấy hay gửi danh sách chat, gửi bao nhiêu tin, đang lấy tin của nhóm nào, đang hỏi tên bao nhiêu nhóm.
+- Tin cũ chưa tới giờ thì đếm ngược tới lúc bắt đầu (2 phút sau khi ghép). Khi đang chạy, màn đếm ngược tới lần hỏi Zalo kế tiếp.
+- Đang vướng tab Zalo (chưa mở, mở nhiều tab, khác tài khoản) thì màn nói lý do, không ghi là đang hỏi.
+- Tên nhóm đang lấy chỉ gửi cho trang của tiện ích, chỉ khi đã biết danh sách chat ẩn, và không vào báo cáo kỹ thuật.
+- Chrome đặt chữ của trang tiện ích còn 75%; `panel.css` và `popup.css` lấy lại cỡ 14px. Màn Kết nối rộng theo bảng bên thay vì cố định 360px.

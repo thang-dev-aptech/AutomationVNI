@@ -479,7 +479,7 @@ const refreshSetup = async (state, hidden) => {
   for (const key of Object.keys(setup).filter(key => key !== uid).sort((a, b) => (setup[a].startedAt || 0) - (setup[b].startedAt || 0)).slice(0, Math.max(0, Object.keys(setup).length - 20))) delete setup[key]
   const scoped = { ...state, setup }
   const meta = await historyMeta(uid)
-  const picked = C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: onlyFor(scoped) })
+  const picked = C.pickHistoryGroup({ chats: sendableGroupChats(state), hidden, groups: meta.groups, counts: meta.counts, only: shownGroups(scoped, hidden) })
   const namesLeft = nameCandidates(scoped, hidden, Infinity).length
   // Phần đã xong của nhóm đang lấy dở, để thanh tiến độ nhích theo từng trang tin; chưa xong thì không bao giờ đầy.
   const historyPart = picked.next ? Math.min(0.9, (meta.counts[picked.next.groupId] || 0) / C.HISTORY_CAP) : 0
@@ -491,7 +491,15 @@ const refreshSetup = async (state, hidden) => {
   const steps = C.setupSteps({ connected: true, knowsHidden, synced: !!entry.syncedAt, syncParts, restoreProblem, groups: entry.groups, historyPicked: picked, historyPart, namesLeft, namesMissing, namesTotal, halt, historyStatus: state.history?.status, historyReason: state.history?.reason, namesStatus: state.groupNames?.status, namesReason: state.groupNames?.reason })
   if (steps.done && entry.status === 'running') entry.status = 'done'
   if (JSON.stringify(setup) !== JSON.stringify(state.setup || {})) await save({ setup })
-  return { uid, status: entry.status, steps, etaMs: C.setupEtaMs({ historyLeft: picked.needed, namesLeft }) }
+  const startWait = state.history?.status === 'idle' && picked.needed ? Math.max(0, (state.history.eligibleAt || 0) - Date.now()) : 0
+  return { uid, status: entry.status, steps, etaMs: startWait + C.setupEtaMs({ historyLeft: picked.needed, namesLeft }) }
+}
+/** Việc đang diễn ra ngay lúc này, chỉ để màn hình của tiện ích nói rõ; không vào báo cáo kỹ thuật. Tên nhóm chỉ có khi đã biết danh sách chat ẩn. */
+const setupNow = async (state, hidden, knowsHidden) => {
+  const { status, eligibleAt } = state.history || {}
+  const next = status === 'running' && knowsHidden ? (await pickGroup(state, state.pairedUid, hidden)).next : null
+  const chat = next && [...(state.selectedChats || []), ...(state.chatDirectory || [])].find(c => c.isGroup && C.canonicalGroupId(String(c.threadId)) === next.groupId && c.name && c.name !== UNNAMED_GROUP)
+  return { startsAt: status === 'idle' ? eligibleAt || 0 : 0, nextCallAt: state.nextActiveAt || 0, group: chat?.name || '', wait: await tabProblem(state, knowsHidden) }
 }
 /** Số tin cũ đã lấy để hiện và để báo cáo: bỏ nhóm đang ẩn, kể cả nhóm bị ẩn sau khi đã lấy. */
 const historyMessages = (counts, hidden, only = null) => Object.entries(counts).filter(([id]) => (!only || only.has(id)) && !C.isHiddenGroup(hidden, id)).reduce((sum, [, n]) => sum + n, 0)
@@ -533,6 +541,7 @@ const publicState = async () => {
   const setup = await locked(async () => { const current = await load(); return refreshSetup(current, await loadHidden(ownerUid(current))) })
   state = await load()
   const [hidden, knowsHidden, queueCount] = [await loadHidden(ownerUid(state)), await hiddenKnown(state), await readStore('queue', 'count').catch(() => 0)]
+  if (setup && !setup.steps.done) setup.now = await setupNow(state, hidden, knowsHidden)
   const selected = state.selectedChats || []
   const chosen = new Set(selected.map(C.chatKey))
   const directory = (state.chatDirectory || []).filter(chat => !C.isHiddenChat(hidden, chat) && !chosen.has(C.chatKey(chat)))
