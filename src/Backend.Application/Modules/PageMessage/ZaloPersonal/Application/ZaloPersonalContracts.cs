@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 
@@ -21,7 +22,9 @@ public sealed record ZaloPersonalProfileWriteResult(bool AvatarApplied, bool Pho
 public sealed record ZaloPersonalDeviceInfo(Guid Id, string Name, DateTime CreatedAt,
     DateTime? LastSeenAt, DateTime? RevokedAt, Guid? CreatedByUserId = null, string? CreatedByName = null,
     bool CreatedByLocked = false);
-public sealed record ZaloPersonalChat(string ThreadId, bool IsGroup, string Name);
+/// <param name="AvatarUrl">Chỉ có khi tiện ích gửi lên và đã thấy ảnh; thiếu hoặc sai thì giữ ảnh cũ.</param>
+public sealed record ZaloPersonalChat(string ThreadId, bool IsGroup, string Name,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AvatarUrl = null);
 /// <summary><paramref name="HistoryEpoch"/>: mã lần "xoá toàn bộ" xong gần nhất của kênh, null nếu chưa có. Tiện ích dựa vào đó để lấy lại tin cũ từ đầu.</summary>
 public sealed record ZaloPersonalPairResult(string DeviceToken, Guid ChannelId, Guid? HistoryEpoch = null);
 public sealed record ZaloPersonalDeviceIdentity(Guid DeviceId, Guid ChannelId, string ZaloUserId);

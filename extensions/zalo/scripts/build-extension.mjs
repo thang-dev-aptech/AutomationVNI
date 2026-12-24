@@ -49,7 +49,7 @@ export const DEV_KEY = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkb8MJNsq/i6S
 export const extensionIdOf = key => createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32)
   .replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c, 16)))
 
-const CSP_BASE = "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'"
+const CSP_BASE = "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' https://*.zadn.vn"
 
 /** Manifest sinh từ manifest hiện có và danh sách địa chỉ. Bản phát hành bỏ `key` và mục devOnly. */
 export function buildManifest(manifest, list, { release = false } = {}) {

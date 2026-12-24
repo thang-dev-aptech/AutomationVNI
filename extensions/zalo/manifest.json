@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VNI Zalo → CRM",
-  "version": "1.10.1",
+  "version": "1.11.0",
   "description": "Chuyển tin từ mọi chat Zalo (trừ chat ẩn) sang CRM. Không tự gửi tin nhắn; gửi lời mời kết bạn khi nhân viên yêu cầu.",
   "permissions": [
     "storage",
@@ -53,7 +53,7 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; connect-src http://localhost:5173 https://crm.vni.edu.vn"
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' https://*.zadn.vn; connect-src http://localhost:5173 https://crm.vni.edu.vn"
   },
   "externally_connectable": {
     "matches": [

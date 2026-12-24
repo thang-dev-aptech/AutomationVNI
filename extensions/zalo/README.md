@@ -92,7 +92,7 @@ Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTT
 Tiện ích gửi lên CRM ảnh đại diện và **trạng thái** số điện thoại của chính tài khoản Zalo đang ghép (không phải của khách). Chỉ Admin thấy, trong Cài đặt → Zalo cá nhân.
 
 - **Nguồn:** object `profile` mà Zalo Web tự đọc (`userId`, `avatar`, `phoneNumber`, như `fetchAccountInfo` của zca-js). Chỉ nhận khi `userId` trùng UID đăng nhập; hồ sơ của người khác bị bỏ. Trường nào trang không có thì coi là chưa biết, không xoá dữ liệu cũ.
-- **Ảnh:** chỉ HTTPS, đúng miền trong `AVATAR_HOSTS` (`core.js`, trùng `ZaloPersonalProfileRules.AvatarHosts` ở backend), cổng mặc định, không tham số, không phần sau `#`. Ảnh miền khác bị bỏ và CRM hiện chữ cái đầu. CRM tải ảnh với `referrerPolicy="no-referrer"`.
+- **Ảnh:** chỉ HTTPS, đúng máy chủ ảnh theo `AVATAR_HOST` (`core.js`, trùng `ZaloPersonalProfileRules.AvatarHostRegex` ở backend), cổng mặc định, không tham số, không phần sau `#`. Ảnh miền khác bị bỏ và CRM hiện chữ cái đầu. CRM tải ảnh với `referrerPolicy="no-referrer"`.
 - **Số:** hook phân loại ngay trong trang (`classifyOwnPhone`, cùng bảng quy tắc với backend): `full`, `hidden` (có ký tự che), `missing` (trống), `unverified` (còn lại). **Chữ số không bao giờ rời trang**: sự kiện DOM, bộ nhớ tiện ích, hàng đợi, báo cáo và request chỉ có trạng thái. Vì kênh DOM giữa trang và tiện ích không riêng tư, `full` được gửi thành `unverified` cho tới khi có đường truyền riêng (kế hoạch mục 3.2). Backend và CRM đã sẵn sàng cho `full` kèm số E.164 (CRM che số, bấm mới hiện).
 - **Gửi:** `PUT /api/zalo-personal/profile` của đúng liên kết và UID đang ghép, chỉ khi tab của tài khoản đó đang mở. Mỗi phần giữ lần thấy mới nhất (backend cũng so `observedAt`). CRM chưa có API này (404/405) thì nghỉ 24 giờ; 400/403 thì bỏ bản chờ; lỗi mạng thì thử lại có giãn cách. Lỗi hồ sơ không khoá tin, danh sách ẩn hay ghép nối. Ngắt tài khoản trong CRM xoá hồ sơ; ghép lại không khôi phục.
 - **Chưa đối chiếu trên Zalo Web thật** (kế hoạch mục 1): tên trường, miền ảnh và các dạng số mới lấy từ zca-js và dữ liệu giả. Lần thử thật đầu nên xem CRM hiện ảnh hay chữ cái đầu, và trạng thái số.
@@ -194,6 +194,17 @@ Mục `nhanTaiKhoan` cho biết vì sao chưa nhận ra tài khoản Zalo: quy�
 - **Cần CRM:** bản CRM có phần này, và `ZaloFriendInvites:Mode` là `On`. Ở mức `TestPhones` xem được thành viên nhưng không mời được, vì không biết số điện thoại của họ.
 
 Phần này chưa được đo trên Zalo thật. Thử trước với một nhóm nhỏ và một lời mời.
+
+## Ảnh đại diện của khách, nhóm và thành viên (bản 1.11.0)
+
+- **Khách và nhóm:** tiện ích đọc ảnh đang hiện trong danh sách chat của Zalo Web, cùng lúc đọc tên. Không gọi thêm Zalo. Chat chưa cuộn tới thì chưa có ảnh. CRM chỉ lưu đường dẫn; trình duyệt của nhân viên tải ảnh thẳng từ Zalo.
+- Chỉ nhận HTTPS từ máy chủ ảnh của Zalo (`ava-talk.zadn.vn`, `ava-grp-talk.zadn.vn`, có hoặc không có cỡ như `s120-`). Tiện ích và CRM cùng kiểm tra.
+- **Nhóm chưa đặt ảnh:** Zalo Web ghép ảnh vài thành viên. Tiện ích không lấy ảnh ghép; CRM hiện chữ cái đầu.
+- **Chat ẩn:** không lấy ảnh.
+- **Thành viên nhóm:** ảnh có sẵn trong câu trả lời của Zalo khi xem thành viên, chỉ hiện trong bảng, không lưu và không gửi lên CRM.
+- **Báo cáo kỹ thuật:** `anh-man-hinh` là số ảnh mới nhận; `anh-bo_<máy chủ>` là tên máy chủ lạ đã bị bỏ (tối đa 8), không có đường dẫn hay tên người.
+- Cần CRM có migration `AddZaloChatAvatars` (thêm một cột cho phép trống). CRM cũ bỏ qua trường ảnh.
+- **Chưa đối chiếu trên Zalo Web thật:** tên máy chủ và cách trang đặt ảnh. Nếu CRM vẫn hiện chữ cái đầu, xem `anh-bo_…` trong báo cáo.
 
 ## Màn chuẩn bị nói rõ đang làm gì (bản 1.10.1)
 

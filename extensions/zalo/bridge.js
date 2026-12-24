@@ -61,7 +61,7 @@
     if (ok && phase === 'sau-phat' && data.nguoiNhom && typeof data.nguoiNhom === 'object') {
       const { khoa, khongCo, ds, thieu } = data.nguoiNhom
       out.nguoiNhom = khoa === true ? { khoa: true } : khongCo === true || !Array.isArray(ds) ? { khongCo: true }
-        : { ds: ds.slice(0, 500).filter(row => /^\d{1,30}$/.test(typeof row?.id === 'string' ? row.id : '')).map(row => ({ id: row.id, ten: text(row.ten, 100) })), thieu: thieu === true }
+        : { ds: ds.slice(0, 500).filter(row => /^\d{1,30}$/.test(typeof row?.id === 'string' ? row.id : '')).map(row => ({ id: row.id, ten: text(row.ten, 100), ...(row.anh ? { anh: text(row.anh, 500) } : {}) })), thieu: thieu === true }
     }
     if (typeof data.coImei === 'boolean') out.coImei = data.coImei
     if (typeof data.coMaTrongKho === 'boolean') out.coMaTrongKho = data.coMaTrongKho

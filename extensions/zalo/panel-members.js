@@ -152,6 +152,21 @@
     if (!hide && ui.focused) { if (ui.focused.isConnected && document.activeElement === document.body) ui.focused.focus(); ui.focused = null } // đang gõ thì phiên CRM được hỏi lại: trả con trỏ về chỗ cũ
     drawRows(); drawCompose()
   }
+  /** Ảnh tải thẳng từ máy chủ ảnh của Zalo, không kèm địa chỉ trang. Chưa có ảnh hay tải hỏng thì hiện chữ cái đầu. */
+  function drawFace(row, person) {
+    const url = person.avatar || '', letter = Array.from((person.name || '').trim())[0]?.toLocaleUpperCase('vi') || '?'
+    if (row.photo !== url) {
+      row.photo = url; row.image = null
+      if (url) {
+        const image = row.image = document.createElement('img')
+        image.alt = ''; image.width = image.height = 32; image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer'
+        image.addEventListener('error', () => { if (row.image === image) { row.image = null; row.face.textContent = row.letter } })
+        image.src = url; row.face.replaceChildren(image)
+      }
+    }
+    row.letter = letter
+    if (!row.image && row.face.textContent !== letter) row.face.textContent = letter
+  }
   /** Mỗi người một hàng, dựng một lần rồi sửa tại chỗ: tên tới dần mà con trỏ và chỗ cuộn không nhảy. */
   function drawRows() {
     const text = core.normalizeQuickReplySearch(s.filter.trim()), ids = new Set(s.view.people.map(person => person.id))
@@ -160,13 +175,14 @@
       let row = ui.rows.get(person.id)
       if (!row) {
         const label = node('label', null, ui.people, 'person'), box = node('input', null, label); box.type = 'checkbox'; box.dataset.id = person.id
-        row = { label, box, name: node('span', '', label, 'nm'), state: node('span', '', label, 'st') }; ui.rows.set(person.id, row)
+        row = { label, box, face: node('span', '', label, 'face'), name: node('span', '', label, 'nm'), state: node('span', '', label, 'st') }; row.face.setAttribute('aria-hidden', 'true'); ui.rows.set(person.id, row)
         box.addEventListener('change', () => {
           if (box.checked && s.selected.size >= MAX_PEOPLE) { box.checked = false; s.note = `Mỗi lượt tối đa ${MAX_PEOPLE} người.` } else { s.note = ''; if (box.checked) s.selected.add(person.id); else s.selected.delete(person.id) }
           drawCount(); drawCompose()
         })
       }
       const known = s.states?.get(person.id), able = canPick(person)
+      drawFace(row, person)
       row.name.textContent = person.name || (s.view.status === 'loading' ? 'Đang lấy tên…' : '(không có tên)')
       row.state.textContent = known ? PERSON[known] || known : s.states ? '' : s.stateError ? 'Chưa rõ' : 'Đang kiểm tra'
       row.box.checked = s.selected.has(person.id); row.box.disabled = !able; row.label.classList.toggle('off', !able)

@@ -262,14 +262,19 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var oldKeys = existing.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
         db.ZaloPersonalSelectedChats.AddRange(chats.Where(x => !oldKeys.Contains((x.IsGroup, x.ThreadId)))
             .Select(x => new ZaloPersonalSelectedChatModel { SocialChannelId = identity.ChannelId,
-                ThreadId = x.ThreadId, IsGroup = x.IsGroup, Name = x.Name, SelectedAt = now, SelectedByDeviceId = deviceId }));
+                ThreadId = x.ThreadId, IsGroup = x.IsGroup, Name = x.Name,
+                AvatarUrl = ZaloPersonalProfileRules.ChatAvatar(x.AvatarUrl, x.IsGroup), SelectedAt = now, SelectedByDeviceId = deviceId }));
         foreach (var chat in chats)
         {
             var row = existing.SingleOrDefault(x => x.IsGroup == chat.IsGroup && x.ThreadId == chat.ThreadId);
-            if (row is not null) { row.Name = chat.Name; row.SelectedByDeviceId = deviceId; }
+            if (row is null) continue;
+            row.Name = chat.Name;
+            row.AvatarUrl = ZaloPersonalProfileRules.ChatAvatar(chat.AvatarUrl, chat.IsGroup) ?? row.AvatarUrl;
+            row.SelectedByDeviceId = deviceId;
         }
         await db.SaveChangesAsync(ct);
         await FillMissingNamesAsync(identity.ChannelId, chats, ct);
+        await UpdateAvatarsAsync(identity.ChannelId, chats, ct);
         await tx.CommitAsync(ct);
         return true;
     }
@@ -321,6 +326,40 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
                 WHERE i."SocialChannelId" = {channelId} AND COALESCE(btrim(i."DisplayName"), '') IN ('', i."ExternalId")
                 ORDER BY i."Id" FOR UPDATE OF i)
             UPDATE "CrmCustomerIdentities" AS i SET "DisplayName" = held.name FROM held WHERE i."Id" = held."Id"
+            """, ct);
+    }
+
+    /// <summary>
+    /// Ảnh mới nhất thay ảnh cũ ở hội thoại đã có, và ở định danh của khách với chat 1-1. Chat không kèm ảnh hợp lệ thì giữ nguyên.
+    /// Người gọi đã giữ khoá hàng kênh; khoá hội thoại trước, định danh sau, mỗi loại theo Id như <see cref="FillMissingNamesAsync"/>.
+    /// </summary>
+    private async Task UpdateAvatarsAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct)
+    {
+        var seen = chats.Select(x => (x.IsGroup, x.ThreadId, Url: ZaloPersonalProfileRules.ChatAvatar(x.AvatarUrl, x.IsGroup)))
+            .Where(x => x.Url is not null).ToList();
+        if (seen.Count == 0) return;
+        var keys = seen.Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToArray();
+        var urls = seen.Select(x => x.Url!).ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH held AS (
+                SELECT c."Id", n.url FROM "PageConversations" AS c
+                JOIN unnest({keys}, {urls}) AS n(key, url) ON n.key = c."ExternalConversationId"
+                WHERE c."SocialChannelId" = {channelId} AND NOT c."IsDeleted" AND c."ParticipantAvatarUrl" IS DISTINCT FROM n.url
+                ORDER BY c."Id" FOR UPDATE OF c)
+            UPDATE "PageConversations" AS c SET "ParticipantAvatarUrl" = held.url FROM held WHERE c."Id" = held."Id"
+            """, ct);
+
+        var people = seen.Where(x => !x.IsGroup).ToList();
+        if (people.Count == 0) return;
+        var ids = people.Select(x => x.ThreadId).ToArray();
+        urls = people.Select(x => x.Url!).ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH held AS (
+                SELECT i."Id", n.url FROM "CrmCustomerIdentities" AS i
+                JOIN unnest({ids}, {urls}) AS n(id, url) ON n.id = i."ExternalId"
+                WHERE i."SocialChannelId" = {channelId} AND i."AvatarUrl" IS DISTINCT FROM n.url
+                ORDER BY i."Id" FOR UPDATE OF i)
+            UPDATE "CrmCustomerIdentities" AS i SET "AvatarUrl" = held.url FROM held WHERE i."Id" = held."Id"
             """, ct);
     }
 

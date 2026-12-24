@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.10.1')
+    assert.equal(report.phienBan, '1.11.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,13 +2618,13 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.10.1')
+    assert.equal(manifest.version, '1.11.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
     assert.equal(manifest.side_panel, undefined)
     const original = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'))
-    assert.equal(original.content_security_policy.extension_pages, "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; connect-src http://localhost:5173 https://crm.vni.edu.vn")
+    assert.equal(original.content_security_policy.extension_pages, "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' https://*.zadn.vn; connect-src http://localhost:5173 https://crm.vni.edu.vn")
     // Tab example.com được mở khi Chromium khởi động; DNS bị chặn trong thế giới giả.
     // Tiện ích không có quyền "tabs" hay quyền host example.com nên không đọc được URL của tab này:
     // lấy mọi tab không phải trang tiện ích và không phải tab Zalo (gồm tab example.com mở lúc khởi động).
@@ -5186,8 +5186,9 @@ test('Chromium 1.9.7: bảng bên chỉ theo tab của cửa sổ mình; mở CR
 const chatRows = (w, session, rows) => w.run(session, `(() => {
   document.querySelector('#panel-test-list')?.remove()
   const list = document.createElement('div'); list.id = 'panel-test-list'; list.style.cssText = 'position:fixed;left:0;top:0;width:300px;z-index:9'
-  for (const [id, name] of ${JSON.stringify(rows)}) {
+  for (const [id, name, photo] of ${JSON.stringify(rows)}) {
     const row = document.createElement('div'); row.className = 'msg-item'; row.setAttribute('anim-data-id', id); row.style.cssText = 'width:300px;height:40px;background:#eee'
+    if (photo) { const image = document.createElement('img'); image.src = photo; row.append(image) }
     const title = document.createElement('div'); title.className = 'conv-item-title__name'; const text = document.createElement('div'); text.className = 'truncate'; text.textContent = name
     title.append(text); row.append(title); list.append(row)
   }
@@ -5267,6 +5268,29 @@ test('Chromium 1.9.9: bấm chat lúc trang chưa biết danh sách ẩn thì t�
     assert.ok(!JSON.stringify(w.crm.log).includes('TEN-CHAT-AN'), 'tên chat ẩn không được lên CRM')
     assert.ok(!(await w.run(w.sw, `Promise.all([chrome.storage.local.get(null), chrome.storage.session.get(null)]).then(JSON.stringify)`)).includes('TEN-CHAT-AN'), 'tên chat ẩn không được lưu')
   } finally { release?.(); await w.close() }
+})
+
+test('Chromium 1.11.0: ảnh trong danh sách chat lên CRM một lần; ảnh chat ẩn và đường dẫn ảnh lạ không rời trang', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { session } = await reopened(w)
+    const photo = (n, size = 's120') => `https://${size}-ava-talk.zadn.vn/${n}.jpg`
+    await chatRows(w, session, [['100001', 'Chị Lan', photo('lan')], ['100002', 'Anh Bình', 'https://anh-la.example.com/DUONG-DAN-LA.jpg'], ['100003', '100003', photo('ba')], ['100004', 'TEN-CHAT-AN', photo('ANH-CHAT-AN')]])
+    await w.waitFor(() => JSON.stringify(putBodies(w.crm).at(-1)?.body || '').includes('/ba.jpg'), 'ảnh chưa lên CRM', 30000)
+    assert.deepEqual(Object.fromEntries(putBodies(w.crm).at(-1).body.chats.map(chat => [chat.threadId, chat.avatarUrl])), { 100001: photo('lan'), 100002: undefined, 100003: photo('ba') })
+    const report = await w.report()
+    assert.equal(report.soDem['anh-man-hinh'], 2); assert.equal(report.soDem['anh-bo_anh-la.example.com'], 1)
+    assert.doesNotMatch(JSON.stringify(report), /zadn\.vn|\.jpg/)
+    // Cùng ảnh ở cỡ khác thì không gửi lại; ảnh mới thì gửi.
+    const count = putBodies(w.crm).length
+    await chatRows(w, session, [['100001', 'Chị Lan', photo('lan', 's240')]]); await sleep(7000)
+    assert.equal(putBodies(w.crm).length, count, 'đổi cỡ ảnh mà gửi lại')
+    await chatRows(w, session, [['100001', 'Chị Lan', photo('lan-moi')]])
+    await w.waitFor(() => JSON.stringify(putBodies(w.crm).at(-1).body).includes('/lan-moi.jpg'), 'ảnh mới chưa lên CRM', 20000)
+    assert.equal(putBodies(w.crm).at(-1).body.chats.find(chat => chat.threadId === '100003').avatarUrl, photo('ba'), 'dòng khuất màn hình phải giữ ảnh cũ')
+    const kept = JSON.stringify(w.crm.log) + await w.run(w.sw, `Promise.all([chrome.storage.local.get(null), chrome.storage.session.get(null)]).then(JSON.stringify)`)
+    assert.doesNotMatch(kept, /ANH-CHAT-AN|DUONG-DAN-LA/)
+  } finally { await w.close() }
 })
 
 test('Chromium 1.9.9: cú bấm đánh thức phần nền, hoặc tới trước danh sách ẩn, vẫn mở đúng chat; mã chat đang chờ không ghi vào storage', { timeout: 180000 }, async () => {
@@ -5390,6 +5414,12 @@ test('Chromium 1.10.0: 120 người là một lời gọi danh sách và ba lờ
     for (const gap of gaps(times)) assert.ok(gap >= 15000, `hai lời gọi chỉ cách ${gap} ms`)
     const rows = await memberBoxes(w, page)
     assert.equal(rows[0].name, `Người ${memberId(0)}`)
+    // Ảnh thành viên chỉ hiện trong bảng. Trình duyệt thử không ra mạng nên ảnh trong tầm nhìn tải hỏng và hiện chữ cái đầu; ảnh ở xa chưa tải.
+    const far = await w.run(page, `(() => { const i = document.querySelector('[data-part="people"] input[data-id="${memberId(119)}"]').closest('.person').querySelector('.face img'); return i && [i.getAttribute('src'), i.loading, i.referrerPolicy, i.alt] })()`)
+    assert.deepEqual(far, [`https://s120-ava-talk.zadn.vn/ANH-KHONG-GUI-${memberId(119)}.jpg`, 'lazy', 'no-referrer', ''])
+    await w.waitFor(async () => await w.run(page, `document.querySelector('[data-part="people"] .person .face').textContent`) === 'N', 'ảnh hỏng mà không hiện chữ cái đầu')
+    const blocked = host => w.run(page, `new Promise(done => { const i = new Image(); let bad = false; const mark = () => { bad = true }; document.addEventListener('securitypolicyviolation', mark); i.onerror = () => setTimeout(() => { document.removeEventListener('securitypolicyviolation', mark); done(bad) }, 200); i.src = 'https://${host}/x.jpg' })`)
+    assert.deepEqual([await blocked('s75-ava-talk.zadn.vn'), await blocked('anh.example.com')], [false, true], 'chính sách ảnh của bảng')
     assert.deepEqual(rows.filter(row => row.off).map(row => [row.id, row.state]), [[memberId(3), 'Đã là bạn']])
     const kept = await everythingKept(w)
     assert.doesNotMatch(kept, /8800000|8800001|ANH-KHONG-GUI/); assert.match(kept, /"soNguoi":120/)
@@ -5406,6 +5436,7 @@ test('Chromium 1.10.0: 120 người là một lời gọi danh sách và ba lờ
     const [sent] = w.crm.friendPanel.filter(row => row.action === 'member-batches')
     assert.deepEqual(sent.body.members, [1, 100].map(i => ({ userId: memberId(i), name: `Người ${memberId(i)}` })))
     assert.equal(sent.body.groupThreadId, '1001'); assert.equal(sent.body.consent, true)
+    assert.doesNotMatch(JSON.stringify(w.crm.log) + JSON.stringify(w.crm.friendPanel), /ANH-KHONG-GUI/, 'ảnh thành viên không được lên CRM')
     await w.waitFor(async () => w.crm.batch.status === 'done', 'chưa mời xong', 90000)
     const invites = w.zalo.friend('request')
     assert.deepEqual(invites.map(row => [row.peer, row.message, row.reqsrc, row.srcParams]), [1, 100].map(i => [memberId(i), FRIEND_TEXT, 21, '{"groupid":"1001"}']))
