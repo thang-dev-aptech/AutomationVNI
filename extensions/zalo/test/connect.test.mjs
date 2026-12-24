@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -226,4 +227,17 @@ test('kết quả ghép: 409 mở cảnh báo tài khoản mới, đồng ý th�
   assert.equal(C.connectStep(slow.flow, facts({ ...paired, now: T0 + 122000 })).flow.note, 'hidden-slow')
   assert.deepEqual(C.connectStep(hidden, facts({ ...paired, now: T0 + 61000, sending: true })).actions, [], 'K5')
   assert.equal(C.connectStep(reloaded(), facts({ paired: true, pairedUid: 'other' })).flow.error, 'wrong-account', 'đã ghép tài khoản khác thì không ghép chồng')
+})
+
+test('1.14.0: Bootstrap nằm trong gói, đúng bản gốc 5.3.9; trang của tiện ích không nạp gì từ mạng', () => {
+  const css = readFileSync(join(ROOT, 'vendor/bootstrap.min.css'))
+  assert.match(css.toString('utf8', 0, 200), /Bootstrap\s+v5\.3\.9/)
+  assert.equal(createHash('sha256').update(css).digest('hex'), '9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d')
+  assert.ok(existsSync(join(ROOT, 'vendor/BOOTSTRAP-LICENSE.txt')))
+  for (const page of ['panel.html', 'popup.html']) {
+    const html = readFileSync(join(ROOT, page), 'utf8')
+    const links = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map(x => x[1])
+    for (const link of links) { assert.doesNotMatch(link, /^(?:[a-z]+:|\/\/)/i); assert.ok(existsSync(join(ROOT, link)), link) }
+    assert.ok(links.indexOf('vendor/bootstrap.min.css') < links.indexOf('ui.css') && links.includes('ui.js'), page)
+  }
 })

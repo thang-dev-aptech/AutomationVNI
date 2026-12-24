@@ -91,7 +91,7 @@ let state = null
 const nameOf = chat => chat.name && chat.name !== chat.threadId ? chat.name : chat.isGroup ? 'Nhóm chưa rõ tên' : 'Chat cá nhân chưa rõ tên'
 const chatRow = chat => {
   const row = document.createElement('li')
-  row.className = 'chat-row'
+  row.className = 'chat-row list-group-item'
   row.dataset.key = keyOf(chat)
   const title = document.createElement('span')
   title.className = 'chat-label'
@@ -175,7 +175,7 @@ const renderChoices = flow => {
   box.replaceChildren(...choices.map(origin => {
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = 'secondary'
+    button.className = 'secondary btn btn-outline-primary'
     button.dataset.origin = origin
     const name = document.createElement('span')
     name.textContent = crmNameOf(origin)
@@ -366,6 +366,7 @@ function reset() {
   $('disconnect-button').textContent = 'Ngắt kết nối'
   $('disconnect-button').classList.remove('danger-confirm')
 }
+globalThis.ZaloUi.motionToggle($('motion-button'), off => setText('motion-button', off ? 'Bật nền động' : 'Tắt nền động'))
 $('history-toggle-button').addEventListener('click', async () => {
   const button = $('history-toggle-button')
   button.disabled = true // chặn bấm đúp

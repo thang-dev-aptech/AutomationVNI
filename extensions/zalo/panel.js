@@ -3,7 +3,7 @@ const core = globalThis.ZaloExtensionCore
 let root = null
 const current = { tabId: null, seq: null }
 let loadId = 0
-const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; parent.append(e); return e }
+const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
 const button = (parent, label, action) => { const b = node('button', label, parent); b.type = 'button'; b.addEventListener('click', action); return b }
 const section = (title) => { const s = node('section', null, root); if (title) node('h2', title, s); return s }
 const send = async (type, extra = {}, { quiet404 = false } = {}) => {
@@ -35,7 +35,7 @@ function setFriend(friend) {
   const label = document.querySelector('[data-part="friend"]'), text = FRIEND_TEXT[friend] || 'Chưa rõ đã kết bạn chưa'
   if (!label) return
   if (label.textContent !== text) label.textContent = text
-  label.className = friend === 'yes' ? 'pill' : 'muted'
+  label.className = friend === 'yes' ? 'pill' : 'muted'; globalThis.ZaloUi.dress(label)
 }
 function friendLabel(parent, friend) { const line = node('p', null, parent); node('span', '', line).dataset.part = 'friend'; setFriend(friend) }
 function renderCustomerScreen(el, screen, view) {

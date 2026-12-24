@@ -1,0 +1,132 @@
+/* Lớp giao diện chung của bảng bên và cửa sổ nhỏ, nạp sau vendor/bootstrap.min.css.
+   Gồm: màu VNI cho Bootstrap, nền động, hiệu ứng của nút và ô nhập. Chỉ giao diện sáng. */
+:root {
+  --bs-primary: #2867AC;
+  --bs-primary-rgb: 40, 103, 172;
+  --bs-secondary-rgb: 86, 97, 117;
+  --bs-secondary-color: #566175;
+  --bs-body-color: #101828;
+  --bs-body-bg: transparent;
+  --bs-body-font-family: "VNI Sans", "Segoe UI", system-ui, sans-serif;
+  --bs-border-color: #DCE3EC;
+  --bs-border-radius: 10px;
+  --bs-link-color: #2867AC;
+  --bs-link-hover-color: #1C4B7E;
+  --bs-link-color-rgb: 40, 103, 172;
+  --bs-link-hover-color-rgb: 28, 75, 126;
+  --ui-blue: #2867AC;
+  --ui-blue-dark: #1C4B7E;
+  --ui-orange: #F56400;
+  --ui-spring: cubic-bezier(.34, 1.4, .64, 1);
+  color-scheme: light;
+  font: 14px/1.45 var(--bs-body-font-family);
+  background: #F3F6FB;
+}
+[hidden] { display: none !important; }
+
+/* ---- Thành phần Bootstrap theo màu VNI ---- */
+.btn {
+  --bs-btn-padding-x: 12px;
+  --bs-btn-padding-y: 7px;
+  --bs-btn-font-size: 1rem;
+  --bs-btn-font-weight: 600;
+  --bs-btn-border-radius: 10px;
+  --bs-btn-disabled-opacity: .5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn-primary {
+  --bs-btn-bg: var(--ui-blue);
+  --bs-btn-border-color: var(--ui-blue);
+  --bs-btn-hover-bg: #225A98;
+  --bs-btn-hover-border-color: #225A98;
+  --bs-btn-active-bg: var(--ui-blue-dark);
+  --bs-btn-active-border-color: var(--ui-blue-dark);
+  --bs-btn-disabled-bg: var(--ui-blue);
+  --bs-btn-disabled-border-color: var(--ui-blue);
+}
+.btn-outline-primary {
+  --bs-btn-color: var(--ui-blue);
+  --bs-btn-bg: #fff;
+  --bs-btn-border-color: #A9C2DE;
+  --bs-btn-hover-color: var(--ui-blue-dark);
+  --bs-btn-hover-bg: #E6F0FB;
+  --bs-btn-hover-border-color: var(--ui-blue);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--ui-blue);
+  --bs-btn-active-border-color: var(--ui-blue);
+  --bs-btn-disabled-color: var(--ui-blue);
+  --bs-btn-disabled-bg: #fff;
+  --bs-btn-disabled-border-color: #A9C2DE;
+}
+.btn-link { --bs-btn-font-weight: 500; }
+.card { --bs-card-bg: rgb(255 255 255 / 90%); --bs-card-border-color: #DCE3EC; --bs-card-border-radius: 14px; --bs-card-inner-border-radius: 13px; box-shadow: 0 1px 2px rgb(11 31 79 / 5%), 0 6px 16px rgb(11 31 79 / 5%); }
+.alert { --bs-alert-padding-x: 12px; --bs-alert-padding-y: 10px; --bs-alert-margin-bottom: 10px; --bs-alert-border-radius: 10px; }
+.alert-warning { --bs-alert-bg: #FFF7E6; --bs-alert-color: #93370D; --bs-alert-border-color: #FEDF89; }
+.alert-danger { --bs-alert-bg: #FDECEC; --bs-alert-color: #B3261E; --bs-alert-border-color: #F5C2C0; }
+.form-control, .form-select { border-color: #A9B9CC; background-color: #fff; }
+.form-control::placeholder { color: #5F6C82; }
+/* CSP của tiện ích không cho ảnh data: nên thay hình nhúng của Bootstrap bằng tệp trong gói. */
+.form-select { --bs-form-select-bg-img: none; background-image: url("/assets/ui-chevron.svg"); }
+.form-check-input { flex: none; width: 1.2em; height: 1.2em; border-color: #7D8DA3; cursor: pointer; }
+.form-check-input:checked { background-color: var(--ui-blue); border-color: var(--ui-blue); }
+.form-check-input:checked[type="checkbox"] { --bs-form-check-bg-image: none; background-image: url("/assets/ui-check.svg"); }
+
+progress { width: 100%; height: 8px; accent-color: var(--ui-blue); }
+progress[value] { appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: #DCE6F2; }
+progress[value]::-webkit-progress-bar { background: #DCE6F2; }
+progress[value]::-webkit-progress-value { border-radius: 99px; background: linear-gradient(90deg, var(--ui-blue), #3E8BDB); }
+
+/* Vòng chọn: luôn thấy rõ khi dùng bàn phím, cả khi tắt hiệu ứng. */
+:is(.btn, .form-control, .form-select, .form-check-input, summary):focus-visible { outline: 2px solid var(--ui-blue); outline-offset: 2px; box-shadow: none; }
+.btn-primary:focus-visible { outline-color: var(--ui-blue-dark); }
+.form-control:focus, .form-select:focus, .form-check-input:focus { border-color: var(--ui-blue); }
+
+/* ---- Nền động ---- */
+.bg-motion { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.bg-motion i { position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; }
+.bg-motion i:nth-child(1) { top: -45vmax; left: -40vmax; background: radial-gradient(closest-side, rgb(40 103 172 / 30%), rgb(40 103 172 / 0%)); }
+.bg-motion i:nth-child(2) { top: 15vmax; right: -55vmax; background: radial-gradient(closest-side, rgb(245 100 0 / 17%), rgb(245 100 0 / 0%)); }
+.bg-motion i:nth-child(3) { bottom: -50vmax; left: -25vmax; background: radial-gradient(closest-side, rgb(62 160 219 / 26%), rgb(62 160 219 / 0%)); }
+body.panel-view .bg-motion { display: none; } /* trong bảng bên đã có nền của bảng */
+
+/* ---- Chuyển động: chỉ khi máy không xin giảm chuyển động ---- */
+@media (prefers-reduced-motion: reduce) { .motion-toggle { display: none !important; } }
+@media (prefers-reduced-motion: no-preference) {
+  .bg-motion i { animation: 22s ease-in-out infinite alternate; }
+  .bg-motion i:nth-child(1) { animation-name: ui-drift-1; }
+  .bg-motion i:nth-child(2) { animation-name: ui-drift-2; animation-duration: 27s; }
+  .bg-motion i:nth-child(3) { animation-name: ui-drift-3; animation-duration: 31s; }
+  html:not([data-motion="on"]) .bg-motion i { animation-play-state: paused; }
+
+  .btn { transition: color .15s ease-out, background-color .15s ease-out, border-color .15s ease-out, box-shadow .2s ease-out, translate .2s var(--ui-spring), scale .2s var(--ui-spring); }
+  .btn:hover:not(:disabled, [aria-disabled="true"], .off) { translate: 0 -1px; box-shadow: 0 4px 12px rgb(11 31 79 / 14%); }
+  .btn:active:not(:disabled, [aria-disabled="true"], .off) { translate: 0; scale: .96; box-shadow: none; }
+  .btn .icon { transition: scale .25s var(--ui-spring); }
+  .btn:hover:not(.off) .icon { scale: 1.12; }
+
+  /* Vệt sáng lướt qua nút chính khi rê chuột */
+  .btn-primary { position: relative; overflow: hidden; }
+  .btn-primary::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 35%) 50%, transparent 70%); translate: -110% 0; }
+  .btn-primary:hover::after { translate: 110% 0; transition: translate .6s ease-out; }
+
+  /* Ô nhập: khung chọn thu vào sát ô, quầng sáng lan ra */
+  .form-control, .form-select { outline: 2px solid transparent; outline-offset: 7px; transition: border-color .2s ease-out, box-shadow .25s ease-out, outline-color .2s ease-out, outline-offset .25s ease-out; }
+  .form-control:hover:not(:disabled), .form-select:hover:not(:disabled) { border-color: var(--ui-blue); }
+  :is(.form-control, .form-select):focus-visible { outline: 2px solid var(--ui-blue); outline-offset: 0; box-shadow: 0 6px 18px rgb(40 103 172 / 22%); }
+  .form-control::placeholder { transition: opacity .2s ease-out; }
+  .form-control:focus::placeholder { opacity: .6; }
+  .form-check-input { transition: background-color .15s ease-out, border-color .15s ease-out, scale .25s var(--ui-spring); }
+  .form-check-input:hover:not(:disabled) { scale: 1.1; }
+  .form-check-input:active:not(:disabled) { scale: .8; }
+
+  progress[value]::-webkit-progress-value { transition: inline-size .4s ease-out; }
+
+  /* Khối vừa hiện ra: trượt nhẹ vào chỗ */
+  .ui-enter { transition: opacity .25s ease-out, translate .3s ease-out; }
+  @starting-style { .ui-enter { opacity: 0; translate: 0 8px; } }
+}
+@keyframes ui-drift-1 { to { transform: translate(34vw, 22vh) scale(1.15); } }
+@keyframes ui-drift-2 { to { transform: translate(-38vw, 18vh) scale(.88); } }
+@keyframes ui-drift-3 { to { transform: translate(40vw, -26vh) scale(1.12); } }

@@ -269,6 +269,14 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - Cần CRM có migration `AddZaloChatAvatars` (thêm một cột cho phép trống). CRM cũ bỏ qua trường ảnh.
 - **Chưa đối chiếu trên Zalo Web thật:** tên máy chủ và cách trang đặt ảnh. Nếu CRM vẫn hiện chữ cái đầu, xem `anh-bo_…` trong báo cáo.
 
+## Giao diện Bootstrap (bản 1.14.0)
+
+- Bảng bên và cửa sổ nhỏ dùng CSS của Bootstrap 5.3.9, chép nguyên bản vào `vendor/` (giấy phép MIT đi kèm). Tiện ích không tải gì từ mạng lúc chạy.
+- Thứ tự nạp: Bootstrap, `ui.css` (màu VNI, nền động, hiệu ứng nút và ô nhập), rồi `panel.css` hoặc `popup.css`. `ui.js` gắn lớp Bootstrap cho phần tử dựng bằng JS.
+- Nền động có nút dừng ở đầu bảng và trong menu ⋯ của cửa sổ nhỏ; lựa chọn được nhớ. Một phút không có thao tác thì nền tự nghỉ. Máy bật "giảm chuyển động" thì không có chuyển động trang trí.
+- CSP chỉ cho ảnh trong gói và ảnh Zalo, nên mũi tên ô chọn và dấu tick là tệp trong `assets/`, không dùng ảnh `data:` của Bootstrap.
+- Nâng Bootstrap: thay hai tệp trong `vendor/` bằng bản từ npm và sửa mã băm trong `test/connect.test.mjs`.
+
 ## Nhận ra người đã là bạn, tự tải lại khi kết nối (bản 1.13.0)
 
 - **Danh sách bạn bè:** mỗi ngày tiện ích hỏi Zalo một lần (`social/friend/getfriends`), đi trước tên nhóm và tin cũ. Lời gọi cần giấy phép CRM loại `contact-list` (tối đa 5 mỗi ngày) và cách lời gọi khác ít nhất 15 giây. Nút **Cập nhật bạn bè** ở màn Kết bạn và Thành viên nhóm hỏi lại ngay khi tới lượt.

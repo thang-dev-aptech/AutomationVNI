@@ -5,7 +5,7 @@
   const pinned = param !== null && /^\d+$/.test(param) && Number.isSafeInteger(Number(param)) ? Number(param) : null
   const FOLLOW_DELAY = 800
   let tabId = pinned, state = null, mode = '', lastView = null, stateToken = 0, viewToken = 0
-  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; parent.append(e); return e }
+  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.onclick = fn; return b }
   const send = msg => chrome.runtime.sendMessage(msg).catch(() => null)
   /** Mọi lần thay màn đều qua đây: rời màn thành viên là bỏ danh sách và ngừng hỏi Zalo. */
@@ -18,7 +18,9 @@
   const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
   function iframe() { clear(); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
-  function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill') }
+  function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill'); motionButton(h) }
+  /** Nền động chạy mãi nên đầu bảng luôn có nút dừng; máy xin giảm chuyển động thì không có gì để dừng, CSS ẩn nút. */
+  const motionButton = parent => { const b = button(parent, '', () => {}); globalThis.ZaloUi.motionToggle(b, off => { const label = off ? 'Chạy nền động' : 'Dừng nền động'; b.replaceChildren(icon(off ? 'play' : 'pause', 16)); b.title = label; b.setAttribute('aria-label', label) }) }
   /** Thanh tiến độ gốc của trình duyệt: trình đọc màn hình tự đọc được phần trăm theo nhãn. Chưa biết tổng thì không đặt `value`: thanh chạy không số. */
   const setBar = (p, task) => {
     const [value, max] = task.state === 'done' ? [1, 1] : task.state === 'waiting' ? [0, 1] : task.max > 0 ? [Math.min(task.value, task.max), task.max] : []
@@ -76,7 +78,7 @@
   const drawBar = (bar, task) => setBar(bar, task.id === 'names' && task.state === 'done' && task.value < task.max ? { ...task, state: 'running' } : task)
   const taskBar = (parent, task) => drawBar(node('progress', null, parent), task)
   function drawRow(row, task) {
-    row.className = `step ${task.state}`
+    row.className = `card step ${task.state}`
     setText(row.querySelector('.st'), task.text); drawBar(row.querySelector('progress'), task); setText(row.querySelector('.now'), task.now)
   }
   const taskRow = (parent, task, title = task.label) => { const row = node('div', null, parent); row.dataset.task = task.id; node('span', title, row); node('span', '', row, 'st'); node('progress', null, row); node('p', '', row, 'now'); drawRow(row, task) }

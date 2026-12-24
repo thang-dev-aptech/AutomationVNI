@@ -181,7 +181,7 @@
     const label = node('label', 'Lời chào', compose); ui.message = node('textarea', null, label); ui.message.rows = 3; ui.message.maxLength = 2000; ui.message.value = s.message
     ui.message.addEventListener('input', () => { s.message = ui.message.value; s.sendError = ''; drawCompose() })
     ui.preview = node('p', '', compose, 'muted'); ui.tooLong = node('p', '', compose, 'warnbox')
-    const consent = node('label', null, compose, 'person'); ui.consent = node('input', null, consent); ui.consent.type = 'checkbox'; node('span', 'Tôi đã chọn từng người và nhóm này có liên quan tới trung tâm', consent)
+    const consent = node('label', null, compose, 'person'); ui.consent = node('input', null, consent, 'form-check-input'); ui.consent.type = 'checkbox'; node('span', 'Tôi đã chọn từng người và nhóm này có liên quan tới trung tâm', consent)
     ui.consent.addEventListener('change', () => { s.consent = ui.consent.checked; drawCompose() })
     ui.send = button(compose, '', create, 'primary'); ui.send.dataset.action = 'send'
     ui.left = node('p', '', compose, 'muted'); ui.sendNote = node('p', '', compose, 'warnbox'); ui.sendNote.setAttribute('role', 'alert')
@@ -228,7 +228,7 @@
     for (const person of s.view.people) {
       let row = ui.rows.get(person.id)
       if (!row) {
-        const label = node('label', null, ui.people, 'person'), box = node('input', null, label); box.type = 'checkbox'; box.dataset.id = person.id
+        const label = node('label', null, ui.people, 'person'), box = node('input', null, label, 'form-check-input'); box.type = 'checkbox'; box.dataset.id = person.id
         row = { label, box, face: node('span', '', label, 'face'), name: node('span', '', label, 'nm'), state: node('span', '', label, 'st') }; row.face.setAttribute('aria-hidden', 'true'); ui.rows.set(person.id, row)
         box.addEventListener('change', () => {
           if (box.checked && s.selected.size >= MAX_PEOPLE) { box.checked = false; s.note = `Mỗi lượt tối đa ${MAX_PEOPLE} người.` } else { s.note = ''; if (box.checked) s.selected.add(person.id); else s.selected.delete(person.id) }

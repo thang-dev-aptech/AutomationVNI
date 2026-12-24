@@ -1679,7 +1679,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.13.0')
+    assert.equal(report.phienBan, '1.14.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2618,7 +2618,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.13.0')
+    assert.equal(manifest.version, '1.14.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -5783,5 +5783,44 @@ test('Chromium 1.13.0: CRM từ chối thì màn nói đúng lý do; đang có l
     // Người bị ẩn sau khi đã lấy danh sách bạn bè: mã không còn trong kho.
     const kept = await w.run(w.sw, `locked(async () => { const s = await load(); await save(bookPart(s.pairedUid, ['880111111', '880222222'], ['880333333'])); await dropHiddenLocal(await load(), new Set(['880111111', '880333333'])); return (await load()).contactIds })`)
     assert.deepEqual([kept.yes, kept.no], ['880222222', ''])
+  } finally { await w.close() }
+})
+
+// ── 1.14.0: giao diện Bootstrap, nền động ─────────────
+test('Chromium 1.14.0: nền động có nút dừng và nhớ lựa chọn; máy xin giảm chuyển động thì đứng yên; không dùng ảnh data:', { timeout: 60000 }, async () => {
+  const { w, id } = await setupPanelFoundation()
+  try {
+    const page = await w.target(`chrome-extension://${w.extId}/panel.html?tab=${id}`)
+    await setupDone(w, w.zalo.uid); await panelTestAuth(w)
+    const run = code => w.run(page, code)
+    const states = target => w.run(target, `[...document.querySelectorAll('.bg-motion i')].flatMap(e => e.getAnimations()).map(a => a.playState).join()`)
+    const shown = `(b => !!b && getComputedStyle(b).display !== 'none' && b.getAttribute('aria-label'))(document.querySelector('.top .motion-toggle'))`
+    await w.waitFor(() => run(`!!document.querySelector('[data-tile="friends"]')`), 'chưa hiện màn chính')
+    const media = value => w.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] }, page)
+    await media('no-preference')
+    await w.waitFor(async () => (await states(page)) === 'running,running,running', 'nền không chạy')
+    assert.equal(await run(shown), 'Dừng nền động')
+    assert.equal(await run(`document.querySelector('.search').classList.contains('form-control') && document.querySelector('.bar button').classList.contains('btn')`), true)
+
+    await run(`document.querySelector('.top .motion-toggle').click(); 1`)
+    await w.waitFor(async () => (await states(page)) === 'paused,paused,paused', 'bấm dừng mà nền còn chạy')
+    assert.equal(await run(shown), 'Chạy nền động')
+    await w.waitFor(async () => (await w.run(w.popup, `document.querySelector('#motion-button').textContent`)) === 'Bật nền động', 'trang kia không theo lựa chọn')
+    await run(`location.reload(); 1`)
+    await w.waitFor(async () => (await run(shown).catch(() => null)) === 'Chạy nền động', 'tải lại thì quên lựa chọn')
+    assert.equal(await states(page), 'paused,paused,paused')
+    await run(`document.querySelector('.top .motion-toggle').click(); 1`)
+    await w.waitFor(async () => (await states(page)) === 'running,running,running', 'bấm chạy mà nền đứng yên')
+
+    await media('reduce')
+    await w.waitFor(async () => (await states(page)) === '', 'máy xin giảm chuyển động mà nền vẫn chạy')
+    assert.equal(await run(shown), false)
+
+    // Màn có ô chọn và ô tick: hình phải là tệp trong gói, vì CSP chặn ảnh data:.
+    await run(`document.querySelector('[data-tile="friends"]').click(); 1`)
+    await w.waitFor(() => run(`!!document.querySelector('select.form-select') && !!document.querySelector('.form-check-input')`), 'chưa hiện màn Kết bạn')
+    const images = await run(`(() => { document.querySelector('.form-check-input').checked = true; return [...new Set([...document.querySelectorAll('*')].map(e => getComputedStyle(e).backgroundImage).filter(x => x.includes('url(')))] })()`)
+    assert.ok(images.some(x => x.includes('/assets/ui-chevron.svg')) && images.some(x => x.includes('/assets/ui-check.svg')), images.join())
+    assert.equal(images.some(x => x.includes('data:')), false)
   } finally { await w.close() }
 })
