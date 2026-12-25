@@ -103,6 +103,12 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
           else error = ARRIVED
         }
       }
+      // Lượt gửi lại mất phản hồi mà đã tới: bỏ lỗi mạng.
+      entry?.resendIds.forEach((requestId, oldId) => {
+        if (requestId !== attempt?.requestId) return
+        entry.resendIds.delete(oldId)
+        error = ''
+      })
       current.view = view
       delay = isSending(attempt) ? SENDING_MS : IDLE_MS
       const key = threadKey(attempt)

@@ -43,7 +43,8 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
       calls.push({ method: config.method, url: config.url, body })
       if (config.method !== 'get') return post(config)
       const state = states[config.url.split('/').pop()]
-      return typeof state === 'number' ? fail(config, state, {}) : ok(config, state ?? view())
+      // Bản sao như máy chủ thật: mỗi lần hỏi là một đối tượng mới, hiệu ứng theo lượt phải chạy lại.
+      return typeof state === 'number' ? fail(config, state, {}) : ok(config, structuredClone(state ?? view()))
     }
   })
   afterEach(() => { cleanup(); vi.useRealTimers(); crmApi.defaults.adapter = adapter; useAuthStore.getState().clearAuth() })
@@ -501,6 +502,19 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     }
     expect(posts()).toHaveLength(2)
     expect(posts()[1].body.requestId).toBe(posts()[0].body.requestId)
+  })
+
+  it('gửi lại mất phản hồi nhưng đã tới: bỏ lỗi mạng khi thấy lượt mới', async () => {
+    states.z1 = view({ attempt: unknown() })
+    post = lost
+    await open()
+    await press(button('Gửi lại'))
+    await press(button('Vẫn gửi lại'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Không kết nối được')
+    states.z1 = view({ attempt: attempt({ id: 'a2', requestId: sentId() }) })
+    await wait(15000)
+    expect(bubble()).toHaveTextContent('Đang gửi')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it.each([
