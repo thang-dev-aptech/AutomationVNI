@@ -1,0 +1,143 @@
+using Backend.Data;
+using Backend.Modules.PageMessage;
+using Backend.Modules.PageMessage.Domain.ZaloPersonal;
+using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
+using Backend.Tests.Infrastructure;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Backend.Tests.ZaloPersonal;
+
+/// <summary>Bộ dựng test gửi tin: PostgreSQL thật, tài khoản đã ghép và đã bật gửi. Mỗi <see cref="Store"/> có DbContext riêng.</summary>
+internal sealed class SendRig : IAsyncDisposable
+{
+    // 10:00 giờ Việt Nam, xa nửa đêm.
+    public static readonly DateTimeOffset Morning = new(2026, 12, 14, 3, 0, 0, TimeSpan.Zero);
+    private const string Uid = "send-uid";
+    private readonly PostgresTestDatabase database;
+    private readonly List<AppDbContext> contexts = [];
+
+    private SendRig(PostgresTestDatabase database) => this.database = database;
+
+    public Clock Clock { get; } = new(Morning);
+    public ZaloPersonalSendOptions Options { get; } = new() { Mode = ZaloPersonalSendOptions.On };
+    public IZaloPersonalSendProtector Protector { get; set; } = NewProtector();
+    public ZaloPersonalSendSignal Signal { get; } = new();
+    public Guid Channel { get; private set; }
+    public Guid Device { get; private set; }
+    public Guid Minh { get; } = Guid.NewGuid();
+    public Guid Ha { get; } = Guid.NewGuid();
+    public Guid Lan { get; } = Guid.NewGuid();
+    public DateTime Now => Clock.GetUtcNow().UtcDateTime;
+
+    public static IZaloPersonalSendProtector NewProtector() => new ZaloPersonalSendProtector(new EphemeralDataProtectionProvider());
+
+    public static async Task<SendRig> CreateAsync()
+    {
+        var rig = new SendRig(await PostgresTestDatabase.CreateAsync());
+        rig.Device = await rig.PairAsync();
+        await rig.WriteAsync(async db =>
+        {
+            rig.Channel = await db.SocialChannels.Select(x => x.Id).SingleAsync();
+            db.ZaloPersonalSendStates.Add(new ZaloPersonalSendStateModel { SocialChannelId = rig.Channel, Enabled = true });
+            foreach (var (id, name) in new[] { (rig.Minh, "Minh"), (rig.Ha, "Ha"), (rig.Lan, "Lan") })
+                db.Users.Add(new ApplicationUser { Id = id, UserName = name.ToLowerInvariant(), Email = $"{id:N}@test.local", FullName = name });
+        });
+        return rig;
+    }
+
+    public AppDbContext NewDb()
+    {
+        var db = new AppDbContext(database.Options);
+        lock (contexts) contexts.Add(db);
+        return db;
+    }
+
+    public EfZaloPersonalSendStore Store()
+    {
+        var db = NewDb();
+        return new EfZaloPersonalSendStore(db, Clock, Microsoft.Extensions.Options.Options.Create(Options),
+            new ZaloPersonalSendLedger(db, Clock, Protector), Protector, Signal, new EfZaloPersonalStore(db, Clock));
+    }
+
+    public async Task WriteAsync(Func<AppDbContext, Task> change)
+    {
+        await using var db = new AppDbContext(database.Options);
+        await change(db);
+        await db.SaveChangesAsync();
+    }
+
+    public async Task<T> ReadAsync<T>(Func<AppDbContext, Task<T>> query)
+    {
+        await using var db = new AppDbContext(database.Options);
+        return await query(db);
+    }
+
+    /// <summary>Ghép thêm một máy vào đúng tài khoản.</summary>
+    public async Task<Guid> PairAsync()
+    {
+        var store = new EfZaloPersonalStore(NewDb(), Clock);
+        var code = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
+        Assert.NotNull(await store.PairAsync(code.Code, Uid, "Tài khoản thử", "Máy", default));
+        return await ReadAsync(db => db.ZaloPersonalDevices.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
+            .Select(x => x.Id).FirstAsync());
+    }
+
+    /// <summary>Chat đang được nhận vào CRM.</summary>
+    public async Task<Guid> ConversationAsync(string peer = "1001", bool group = false)
+    {
+        var id = Guid.NewGuid();
+        await WriteAsync(db =>
+        {
+            db.PageConversations.Add(new PageConversationModel
+            {
+                Id = id, SocialChannelId = Channel, ExternalConversationId = (group ? "zalo-group:" : "zalo-direct:") + peer,
+                ParticipantExternalId = peer, CreatedAt = Now,
+            });
+            db.ZaloPersonalSelectedChats.Add(new ZaloPersonalSelectedChatModel
+            { SocialChannelId = Channel, ThreadId = peer, IsGroup = group, Name = "Chat " + peer, SelectedAt = Now, SelectedByDeviceId = Device });
+            return Task.CompletedTask;
+        });
+        return id;
+    }
+
+    public async Task ReadyAsync(Guid? device = null, bool busy = false)
+        => Assert.NotNull(await Store().BeginPollAsync(device ?? Device, busy, default));
+
+    public async Task<Guid> SendAsync(Guid conversation, string text = "Dạ còn ạ", Guid? staff = null)
+    {
+        var reply = await Store().CreateAsync(conversation, Guid.NewGuid(), text, staff ?? Minh, default);
+        Assert.NotNull(reply);
+        Assert.Null(reply.Error);
+        return reply.View!.Attempt!.Id;
+    }
+
+    public async Task<ZaloPersonalSendClaim> ClaimAsync(Guid? device = null, Guid? nonce = null)
+    {
+        var reply = await Store().ClaimAsync(device ?? Device, nonce ?? Guid.NewGuid(), default);
+        Assert.NotNull(reply);
+        Assert.Null(reply.Reason);
+        return reply.Claim!;
+    }
+
+    public Task<ZaloPersonalSendAttemptModel> AttemptAsync(Guid id) => ReadAsync(db => db.ZaloPersonalSendAttempts.SingleAsync(x => x.Id == id));
+    public Task<List<ZaloPersonalSendAttemptModel>> AttemptsAsync() => ReadAsync(db => db.ZaloPersonalSendAttempts.ToListAsync());
+    public Task<int> AttemptCountAsync() => ReadAsync(db => db.ZaloPersonalSendAttempts.CountAsync());
+    public Task<ZaloPersonalSendStateModel> StateAsync() => ReadAsync(db => db.ZaloPersonalSendStates.SingleAsync());
+    public Task<List<PageMessageModel>> MessagesAsync(Guid conversation)
+        => ReadAsync(db => db.PageMessages.Where(x => x.PageConversationId == conversation).ToListAsync());
+
+    /// <summary>Thay cho báo cáo của máy (chưa có ở bước này): chốt lượt đã nhận là "Đã gửi".</summary>
+    public Task FinishAsync(Guid attempt) => WriteAsync(db => db.ZaloPersonalSendAttempts.Where(x => x.Id == attempt)
+        .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ZaloPersonalSendStatus.Sent).SetProperty(x => x.IsOpen, false)
+            .SetProperty(x => x.SettledAt, Now)));
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var db in contexts) await db.DisposeAsync();
+        await database.DisposeAsync();
+    }
+}

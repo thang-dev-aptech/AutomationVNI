@@ -420,7 +420,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         if (identity is null) return null;
         if (zaloIngestor is null) throw new InvalidOperationException("Zalo message ingestion is unavailable.");
         var results = new List<ZaloPersonalMessageResult>(messages.Count);
-        var selected = (await db.ZaloPersonalSelectedChats.AsNoTracking().Where(x => x.SocialChannelId == identity.ChannelId)
+        var selected = (await ZaloPersonalSendGate.ReceivedChats(db, identity.ChannelId)
             .Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct)).Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
         // Mốc của lần xoá lịch sử gần nhất: tin cũ mà Zalo Web hiện lại sau khi ghép lại không được ghi lại vào CRM.
         // Lần gần nhất là "xoá toàn bộ" thì không chặn: Admin đã chọn để tài khoản này được lấy lại như mới.

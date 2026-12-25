@@ -18,14 +18,6 @@ public sealed class ZaloPersonalActiveCallLedgerTests
     private const string History = "group-history";
     private const string ContactList = "contact-list";
 
-    private sealed class Clock(DateTimeOffset now) : TimeProvider
-    {
-        private DateTimeOffset _now = now;
-        public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan amount) => _now += amount;
-        public void Set(DateTimeOffset value) => _now = value;
-    }
-
     private sealed class Rig(PostgresTestDatabase database, Clock clock) : IAsyncDisposable
     {
         public PostgresTestDatabase Database { get; } = database;
