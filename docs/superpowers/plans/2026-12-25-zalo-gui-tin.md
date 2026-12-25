@@ -57,6 +57,7 @@ Người review kế hoạch cần xác nhận các điểm này.
 | Tin hẹn giờ: tạo, sửa, tới giờ chạy | `CrmScheduledMessageService.cs:44`, `:72`, `:129` | giữ nguyên |
 | Gửi lại của Zalo OA (`ZaloOaOutboundRecovery`) | chỉ đọc bảng lượt gửi của OA | bảng mới tách riêng |
 | AI gợi ý, mẫu trả lời nhanh, bảng bên của tiện ích | chỉ trả chữ hoặc ghi chú, nhãn; không gửi | giữ nguyên |
+| Lời mời kết bạn (có câu chào) | đường riêng đã có, nhân viên bấm, hạn mức riêng | giữ nguyên |
 | **Đường mới** | — | chỉ `ZaloPersonalSendController` được tạo lượt; Task 5 có test quét mã nguồn |
 
 ## File Structure
@@ -158,6 +159,9 @@ Chỉ mục của bảng `ZaloPersonalSendAttempts`: duy nhất `(SocialChannelI
 [InlineData(Unknown, Resent, true, ZaloMessage, Sent, true, true, false)]
 [InlineData(Unknown, Resent, true, NotCalled, Unknown, false, false, false)]
 [InlineData(Sent, None, true, NotCalled, Sent, false, false, false)]
+[InlineData(Sent, None, true, ZaloMessage, Sent, false, false, false)]
+[InlineData(Sent, None, true, Unclear, Sent, false, false, false)]
+[InlineData(Unknown, Resent, true, Unclear, Unknown, false, false, false)]
 public void DecideFollowsTheTable(...) => Assert.Equal(new ZaloPersonalSendVerdict(expected, changed, attach, audit), Decide(status, resolution, claimed, evidence));
 
 [Fact] public void CleanKeepsTwoThousandAndRefusesMore()
@@ -252,10 +256,10 @@ Task<ZaloPersonalSendAttemptModel> AttemptAsync(Guid id); Task<List<PageMessageM
 ```
 
 **Luật bắt buộc**
-- Mọi hàm ghi: mở giao dịch, khoá dòng `SocialChannels` (như `LockDeviceAsync`), gọi `ledger.SettleAsync` trước, rồi mới làm việc của mình. Khoá kênh trước, hội thoại sau, giống đường nhận tin.
-- `CreateAsync`: kiểm theo thứ tự `chua-bat` (công tắc, công tắc tổng, kênh đã ngắt hay đang xoá) → `tam-dung` → `khong-gui-duoc` (chat không còn được nhận, hoặc lượt mới nhất vừa bị từ chối với lý do này chưa quá 10 phút) → `het-han-muc` (`ClaimedToday` + số lượt chờ ≥ hạn mức) → máy sẵn sàng → `sai-noi-dung` → `dang-co-tin`. Cùng `RequestId`, cùng hội thoại và cùng người thì trả lượt cũ; khác thì `da-xu-ly`. Mode của `GetViewAsync` dùng đúng thứ tự này.
+- Mọi hàm ghi: mở giao dịch, khoá dòng `SocialChannels` (như `LockDeviceAsync`), gọi `ledger.SettleAsync` **và lưu** (`SaveChangesAsync`) trước, rồi mới làm việc của mình; gộp một lần lưu thì EF có thể ghi lượt mới trước lượt cũ và vỡ chỉ mục duy nhất. Khoá kênh trước, hội thoại sau, giống đường nhận tin.
+- `CreateAsync`: xét `RequestId` **trước mọi kiểm tra khác**: đã có, cùng hội thoại và cùng người thì trả lượt cũ dù máy đã tắt hay đang tạm dừng; đã có mà khác thì `da-xu-ly`. Chưa có mới kiểm theo thứ tự `chua-bat` (công tắc, công tắc tổng, kênh đã ngắt hay đang xoá) → `tam-dung` → `khong-gui-duoc` (chat không còn được nhận, hoặc lượt mới nhất vừa bị từ chối với lý do này chưa quá 10 phút) → `het-han-muc` (`ClaimedToday` + số lượt chờ ≥ hạn mức) → máy sẵn sàng → `sai-noi-dung` → `dang-co-tin`. Mode của `GetViewAsync` dùng đúng thứ tự này.
 - Phân loại khi không có máy sẵn sàng, chỉ xét máy có nhịp báo sống trong 2 phút: có máy đủ phiên bản → `chua-san-sang`; chỉ có bản cũ → `ban-cu`; không có → `khong-co-may`.
-- `SettleAsync` theo thứ tự: (1) đã nhận quá 45 giây → "Chưa rõ"; (2) chờ quá 2 phút → "Chưa gửi" `qua-lau`; (3) tính lượt đầu hàng; (4) quá 24 giờ từ `CreatedAt` → xoá nội dung, `IsOpen = false`.
+- `SettleAsync` theo thứ tự: (1) đã nhận quá 45 giây → "Chưa rõ"; (2) chờ quá 2 phút → "Chưa gửi" `qua-lau`; (3) tính lượt đầu hàng; (4) quá 24 giờ từ `CreatedAt` → xoá nội dung, `IsOpen = false`. Lượt "Chưa rõ" có nội dung không giải mã được xử lý như bước 4 ngay, để hội thoại không bị khoá mà không có nút gỡ.
 - Lượt đầu hàng (bước 3), khi không có lượt "đã nhận" và đã đủ 3 giây từ `LastClaimAt`: khác `TurnAttemptId` thì đặt lại `TurnIdleMs = 0`; giống thì cộng thời gian từ `TurnCheckedAt`, **trừ** khi có ít nhất một máy sẵn sàng và mọi máy sẵn sàng đều bận. Đủ 30.000 thì mọi lượt chờ → "Chưa gửi" `khong-may-nhan`.
 - `ClaimAsync`: mã đã dùng hoặc nằm trong bảng mã bị từ chối → `da-dung`; có lượt đã nhận hoặc chưa đủ 3 giây → `qua-som` kèm `RetryAfterMs`; rồi kiểm lại như lúc tạo: công tắc, công tắc tổng, tạm dừng, hạn mức; không đạt thì mọi lượt chờ thành "Chưa gửi" với lý do đó (công tắc tổng ở mức chạy thử thì xét từng hội thoại) và trả `khong-co-viec`. Sau đó lấy lượt chờ cũ nhất, bỏ qua và chốt "Chưa gửi" các lượt không còn hợp lệ (chat không còn được nhận: `khong-gui-duoc`; không giải mã được: `chua-goi`) tới khi gặp lượt gửi được. Nhận được thì tăng `ClaimedToday`, đặt `LastClaimAt`, và ghi `SendPollStartedAt = now` cho máy để máy không bị coi là tắt trong lúc gửi. `TtlMs = 10000`.
 - Sau khi commit một việc làm hàng chờ đổi, gọi `signal.Raise(channelId)`.
@@ -278,6 +282,9 @@ public async Task ReadinessLastsFortySecondsFromPollStart(int seconds, string mo
   Assert.Equal(30, claims.Select(x => x.AttemptId).Distinct().Count()); Assert.All(Gaps(claimTimes), g => Assert.True(g >= TimeSpan.FromSeconds(3))); Assert.Equal(1, maxClaimedAtOnce); }
 [Fact] public async Task CancelAndClaimExcludeEachOther()                        // AC6: 20 vòng chạy song song; đúng một bên thắng; huỷ sau khi nhận → "da-xu-ly"
 [Fact] public async Task SameRequestTwiceIsOneAttempt()                          // AC9: hai CreateAsync song song cùng RequestId → cùng mã lượt
+[Theory] [InlineData("may-tat")] [InlineData("tam-dung")] [InlineData("da-gui")]
+public async Task RetryOfTheSameRequestReturnsTheOldAttempt(string since)       // AC9: Error null, cùng mã lượt, tổng 1 lượt
+[Fact] public async Task ExpiringOneAndClaimingTheNextWorksInEitherIdOrder()     // lượt cũ quá 45 giây; chạy với Id cũ < Id mới và ngược lại
 [Fact] public async Task ConversationHoldsOneOpenAttempt()                       // "dang-co-tin"
 [Fact] public async Task TheTwoHundredAndFirstIsRefusedAndMidnightResets()       // AC17, Review Focus 3
 { /* ClaimedToday = 199, một lượt chờ */ Assert.Equal("het-han-muc", error); /* 16:59:59Z → 17:00:00Z */ Assert.Null(errorAfterMidnight); Assert.Equal(1, state.ClaimedToday); }
@@ -285,6 +292,7 @@ public async Task ReadinessLastsFortySecondsFromPollStart(int seconds, string mo
 [Fact] public async Task QueueOlderThanTwoMinutesFails()                         // AC45: lượt trước 2 phút vẫn nhận được, lượt quá 2 phút "qua-lau"
 [Fact] public async Task ChatNoLongerReceivedIsSkippedWithTheCommonReason()      // AC47: lượt đầu "khong-gui-duoc", cùng lần gọi trả lượt sau
 [Fact] public async Task UnreadableTextIsNotSentAndTheNextOneRuns()              // Review Focus 2: đổi protector giữa chừng
+[Fact] public async Task UnreadableUnknownDoesNotLockTheConversation()           // Review Focus 2: Unknown, đổi protector → IsOpen false, Status Unknown
 [Fact] public async Task NulIsRemovedBeforeSending()                             // Review Focus 1
 { await rig.SendAsync(c, "a\0b"); Assert.Equal("ab", (await rig.ClaimAsync()).Text); }
 [Fact] public async Task TextLimitIsCheckedBeforeCreating()                      // AC20: 2.000 ký tự có dấu, biểu tượng, xuống dòng nhận về nguyên văn; 2.001 → "sai-noi-dung", 0 lượt
@@ -306,7 +314,7 @@ public async Task ReadinessLastsFortySecondsFromPollStart(int seconds, string mo
 ### Task 3: Kết quả, ghi vào hội thoại, khớp bản tin, gỡ tin "Chưa rõ"
 
 **Files:**
-- Modify: `Infra/ZaloPersonalSendLedger.cs`, hai file `EfZaloPersonalSendStore`, `App/ZaloPersonalSendContracts.cs`, `App/ZaloPersonalContracts.cs`, `Infra/EfZaloPersonalStore.ActiveCalls.cs`, `src/Backend.Infrastructure/Modules/PageMessage/Infrastructure/PageMessageIngestor.ZaloOa.cs` (cạnh dòng 205, trong giao dịch, sau khi đã ghi tin), `src/Backend.Application/Modules/PageMessage/Application/PageMessageDtos.cs`, `src/Backend.Infrastructure/Modules/PageMessage/Infrastructure/EfPageConversationReadStore.cs` (cạnh dòng 174)
+- Modify: `Infra/ZaloPersonalSendLedger.cs`, hai file `EfZaloPersonalSendStore`, `App/ZaloPersonalSendContracts.cs`, `App/ZaloPersonalContracts.cs`, `Infra/EfZaloPersonalStore.ActiveCalls.cs`, `src/Backend.Infrastructure/Modules/PageMessage/Infrastructure/PageMessageIngestor.ZaloOa.cs` (trước `transaction.CommitAsync` ở dòng 203, sau `SaveChangesAsync`), `src/Backend.Application/Modules/PageMessage/Application/PageMessageDtos.cs`, `src/Backend.Infrastructure/Modules/PageMessage/Infrastructure/EfPageConversationReadStore.cs` (cạnh dòng 174); `T/ZaloPersonalAuthenticationPipelineTests.cs:59` (`FakeStore` thêm hàm mới của `IZaloPersonalStore`)
 - Test: `T/ZaloPersonalSendResultTests.cs`
 
 **Interfaces — Produces:**
@@ -330,15 +338,19 @@ Task HaltFromSendAsync(Guid channelId, int errorCode, DateTime now, Cancellation
 
 **Luật bắt buộc**
 - `ApplyAsync` gọi `ZaloPersonalSendRules.Decide`. Chuyển sang "Đã gửi": ghi tin theo cách của `RecordZaloOutboundAsync` (dòng 211–246: `ON CONFLICT DO NOTHING`, giờ của bản tin thấy lại thắng), gọi `ZaloOaConversationReplyState.ApplyAsync`, gán người phụ trách khi `AssignedUserId` null **và** `AssignedTo` trống, xoá nội dung nếu có mã tin.
-- Lượt vừa rời trạng thái "đã nhận", hoặc vừa thành "Chưa rõ": gọi `RematchAsync`. Đường nhận tin cũng gọi `RematchAsync` sau khi ghi một tin do chính tài khoản gửi, kể cả khi dòng tin đã có sẵn.
-- `RematchAsync`: dừng nếu hội thoại có lượt "đã nhận". Xét lượt còn nội dung và là "Chưa rõ", "Khách đã nhận" (chưa có mã tin) hoặc `Resent`, theo `ClaimedAt` tăng dần. Mỗi lượt lấy tin sớm nhất có `IsFromPage`, chưa thuộc lượt nào, mã không bắt đầu bằng `crm-`, `SameText`, `SentAt` trong `[ClaimedAt − 5 giây, ClaimedAt + 60 giây]`.
+- **Có mã tin mà nội dung không còn đọc được** (khoá mất, hoặc quá 24 giờ): vẫn chốt "Đã gửi", lưu `ZaloMessageId`, gán người phụ trách; dòng tin đã có thì gắn vào, chưa có thì **không** tạo dòng và `MessageId` để null. Không bao giờ trả lỗi cho tiện ích vì thiếu nội dung.
+- Lượt vừa rời trạng thái "đã nhận", hoặc vừa thành "Chưa rõ": gọi `RematchAsync`. Đường nhận tin cũng gọi `RematchAsync` sau khi ghi một tin mới do chính tài khoản gửi.
+- `RematchAsync`: trước hết gắn lượt có `ZaloMessageId` nhưng chưa có `MessageId` với dòng tin cùng mã, không cần nội dung. Sau đó khớp theo nội dung: dừng nếu hội thoại có lượt "đã nhận"; xét lượt còn nội dung và là "Chưa rõ", "Khách đã nhận" (chưa có mã tin) hoặc `Resent`, theo `ClaimedAt` tăng dần. Mỗi lượt lấy tin sớm nhất có `IsFromPage`, chưa thuộc lượt nào, mã không bắt đầu bằng `crm-`, `SameText`, `SentAt` trong `[ClaimedAt − 5 giây, ClaimedAt + 60 giây]`.
 - Báo cáo có `msgId` mà dòng tin đó đang thuộc lượt khác nhờ khớp nội dung: gỡ khỏi lượt kia. Lượt kia về đúng cách gỡ của nó: `Resent` hoặc `None` → "Chưa rõ" với `IsOpen = false`; `ConfirmedByStaff` → "Đã gửi" với dòng tạm `crm-<mã lượt>`.
 - Lượt đang khớp nội dung với tin X rồi có báo cáo `msgId` Y: trỏ sang Y, X trở lại tin thường.
-- Bộ đếm "Chưa rõ" liên tiếp: chốt "Chưa rõ" thì +1, đủ 3 → `PauseAsync("ba-lan-chua-ro")`; "Đã gửi" hoặc "Chưa gửi" từ một lượt đã nhận thì về 0.
+- Chuyển `MessageId` giữa hai lượt: gỡ và lưu trước, rồi mới gán.
+- Dòng tạm `crm-<mã lượt>`: `SentAt = ClaimedAt`, `IsFromPage = true`, `SenderName` như tin gửi khác. Khi thay bằng dòng thật: xoá dòng tạm, trừ `MessageCount` và tính lại `Snippet`, `LastMessageAt` từ tin mới nhất. Khi phải dựng lại dòng tạm mà nội dung đã xoá thì lấy chữ của tin vừa gỡ.
+- Bộ đếm "Chưa rõ" liên tiếp: chạy `RematchAsync` xong mới đếm; lượt vẫn "Chưa rõ" thì +1, đủ 3 → `PauseAsync("ba-lan-chua-ro")`; "Đã gửi" hoặc "Chưa gửi" từ một lượt đã nhận thì về 0.
 - `zalo-error`: mã trong `NotSentCodes` → bằng chứng `NotCalled`, lý do `khong-gui-duoc` nếu thuộc `RecipientOnlyCodes`; mã khác → `Unclear`. Trừ `RecipientOnlyCodes`, luôn `PauseAsync("loi-zalo-<mã>")` và `HaltFromSendAsync`.
 - Lý do trong báo cáo `not-sent` chỉ được là `khong-gui-duoc`; mọi chữ khác lưu thành `chua-goi`, không lưu nguyên văn. `Outcome` lạ → `Invalid`.
-- Báo cáo mã chưa từng nhận: `not-sent` → ghi vào bảng mã bị từ chối (dọn sau 24 giờ), trả `Ok`; loại khác → `NotFound`. Máy khác với máy đã nhận → `NotFound`. `sent` thiếu mã tin hợp lệ (`^\d{1,30}$`) → coi là `unknown`. Báo cáo lặp lại → `Ok`, không đổi gì.
-- `ConfirmAsync` chỉ nhận lượt "Chưa rõ" đang mở. `ResendAsync` chạy đủ các kiểm tra của `CreateAsync` trong **cùng giao dịch**; không đạt thì lượt cũ giữ nguyên. Lượt đã được gỡ → `da-xu-ly`.
+- Báo cáo mã chưa từng nhận: `not-sent` → ghi vào bảng mã bị từ chối (dọn sau 24 giờ), trả `Ok`; loại khác → `NotFound`. Máy khác với máy đã nhận → `NotFound`. `sent` thiếu mã tin hợp lệ (`^\d{1,30}$`) → coi là `unknown`. 
+- **Báo cáo lặp** trả `Ok` và thoát **trước** `PauseAsync`, `HaltFromSendAsync` và bộ đếm. `zalo-error` là lặp khi lượt đã có `ErrorCode`; mã lỗi tới lần đầu thì vẫn lưu `ErrorCode` và tạm dừng, kể cả khi lượt đã "Chưa rõ" vì quá 45 giây. Báo cáo khác là lặp khi `Decide` trả `Changed`, `AttachMessage`, `Audit` đều `false`, hoặc lượt đã có đúng `ZaloMessageId` đó.
+- `ConfirmAsync` chỉ nhận lượt "Chưa rõ" đang mở. `ResendAsync` chạy đủ các kiểm tra của `CreateAsync` trong **cùng giao dịch**, trừ `dang-co-tin` do chính lượt cũ gây ra; đạt thì đóng lượt cũ (`Resent`, `IsOpen = false`), lưu, rồi mới chèn lượt mới; không đạt thì lượt cũ giữ nguyên. Lượt đã được gỡ → `da-xu-ly`.
 - `SentByStaffName` lấy từ lượt có `MessageId` trùng, một truy vấn cho cả trang tin.
 
 - [ ] **Step 1: Viết test hỏng**
@@ -363,8 +375,14 @@ public async Task ContentMatchWindow(int seconds, bool matches)
 [Fact] public async Task LateReportsFollowTheTable()                             // AC31: chạy từng ô của bảng §7 qua ReportAsync thật, gồm "Khách đã nhận" + not-sent → có dòng nhật ký GuiTinTraiXacNhan
 [Fact] public async Task UnmeasuredCodePausesAndHalts()                          // AC18: Unknown; PauseReason "loi-zalo-216"; HaltReason "loi-zalo-216"; CreateAsync → "tam-dung"
 [Fact] public async Task ThreeUnknownInARowPause()                               // AC33; hai Unknown, một Sent, hai Unknown → không tạm dừng
+[Fact] public async Task ThirdUnknownThatMatchesAStoredEchoDoesNotPause()        // bản tin đã có sẵn → Sent, UnknownStreak 0, PauseReason null
 [Fact] public async Task NotSentBeforeClaimRefusesThatNonce()                    // AC46: báo cáo trước → claim "da-dung"; lượt vẫn chờ; máy khác nhận được
 [Fact] public async Task RepeatedReportChangesNothing()                          // gửi báo cáo hai lần: một dòng, UnknownStreak không tăng hai
+[Fact] public async Task RepeatedErrorReportDoesNotPauseAgainAfterResume()        // loi-zalo-216 → Admin mở lại → gửi lại đúng báo cáo: PauseReason null; mã lỗi đến lần đầu sau 45 giây thì vẫn tạm dừng
+[Theory] [InlineData("doi-khoa")] [InlineData("qua-24-gio")]
+public async Task SentReportWithoutReadableTextStillSettles(string why)          // Ok, Sent, 0 dòng; rồi thấy lại 9001 → một dòng, SentByStaffName "Minh"
+[Fact] public async Task MsgIdReplacesAContentMatchedEcho()                      // lượt đang khớp tin X, báo cáo mã Y → MessageId là Y, X không có tên nhân viên
+[Fact] public async Task ReplacingTheTemporaryRowKeepsCountAndSnippet()          // MessageCount 1, Snippet là chữ của tin thật
 [Fact] public async Task ReportFromAnotherAccountsMachineIsNotFound()            // AC13
 ```
 
@@ -436,7 +454,7 @@ public async Task PurgeKeepsTheCounterAndThePause(string kind)                  
 | `POST conversations/{id}` | như trên | `{requestId, text}` → view | 409 `{reason}` |
 | `POST attempts/{id}/cancel`, `/confirm` | như trên | view | 409 `{reason}` |
 | `POST attempts/{id}/resend` | như trên | `{requestId}` → view | 409 `{reason}` |
-| `POST accounts/{channelId}/switch` | `Admin` | `{enabled}` | 404 |
+| `POST accounts/{channelId}/switch` | `Admin` | `{enabled}` | 404, gồm cả khi bật cho kênh đã ngắt, đã xoá hoặc còn việc xoá chưa xong |
 | `POST accounts/{channelId}/resume` | `Admin` | — | 404 |
 | `POST poll` | thẻ máy | `{busy}` → `{work, off}` | 401 |
 | `POST claim` | thẻ máy | `{nonce}` → `ZaloPersonalSendClaim` | 409 `{reason, retryAfterMs}` |
@@ -468,10 +486,11 @@ public sealed record ZaloPersonalSendAccountInfo(bool Enabled, int ClaimedToday,
 [Fact] public async Task AbandonedPollStops()                    // huỷ yêu cầu → vòng chờ kết thúc trong 1 giây
 [Fact] public async Task LostPollReplyKeepsTheAttempt()          // AC28
 [Fact] public async Task HiddenAndNoLongerReceivedLookTheSame()  // AC15: body JSON của GET sau "not-sent"+"khong-gui-duoc" giống hệt sau khi chat rời danh sách, trừ id và giờ
-[Fact] public async Task LogsHoldNoTextOrPeer()                  // AC39: thu mọi dòng ILogger của một vòng gửi, một lần lỗi; không có nội dung, không có mã "1001"
+[Fact] public async Task LogsHoldNoTextOrPeer()                  // AC39: thu mọi dòng ILogger của một vòng gửi, một lần lỗi; không có nội dung, không có mã người nhận (test dùng "7300000000000000019")
 [Fact] public async Task ScheduledMessagesStayBlocked()          // AC21: tạo hẹn giờ cho hội thoại Zalo cá nhân, cả khi công tắc bật → bị từ chối; /api/PageMessage/{id}/send → 403
-[Fact] public void OnlyTheSendControllerCreatesAttempts()        // ràng buộc 1: quét src/**/*.cs; "IZaloPersonalSendStore" chỉ có ở contracts, store, đăng ký, controller, worker
+[Fact] public void OnlyTheSendControllerCreatesAttempts()        // ràng buộc 1: quét src/**/*.cs; "IZaloPersonalSendStore" và "EfZaloPersonalSendStore" chỉ có ở contracts, store, đăng ký, controller, worker; "new ZaloPersonalSendAttemptModel" chỉ có trong store
 [Fact] public async Task SwitchAndResumeAreAudited()
+[Fact] public async Task SwitchCannotBeTurnedOnBeforePairingAgain()   // AC22: đã ngắt, đang xoá → 404; ghép lại → Enabled vẫn false
 [Fact] public async Task InboxStillSeesAPersonalAccount()        // AC42: bật gửi → replyPolicy.reasonCode vẫn "ZaloPersonalReplyInZalo", isZaloPersonal của dòng kênh vẫn true
 ```
 
@@ -567,6 +586,8 @@ chatSendReports: [{ link, nonce, outcome, msgId?, errorCode?, reason? }]   // t�
 - Cặp của việc khác giữ `acquire('other')` từ trước `prepare` tới hết `finalizeRun` (bọc lời gọi `driveRun` ở dòng 2481).
 - Lần hỏi đang mở mà trạng thái bận đổi: huỷ lần hỏi. Vừa bận → mở lần hỏi `busy: true`. Vừa rảnh → thử nhận lượt ngay (`acquire('send')` được trước), rồi mở lần hỏi mới.
 - Thời hạn `callCrm`: `poll` 28 giây, `claim` 8 giây, `result` 10 giây. `claim` không có phản hồi hoặc 5xx: không gọi Zalo, báo `not-sent`. `claim` 409: thả chỗ, không báo gì, quay lại hỏi chờ.
+- Lời gọi tới trang có thời hạn ở **phần nền**, vì tab bị Chrome đóng băng thì thời hạn trong `bridge.js` cũng không chạy: `send-ready` và `prepare` 6 giây (quá thì thả chỗ, không `claim`), `fire` 22 giây (quá hạn hoặc trả null thì `unknown`, không bao giờ `not-sent`). `release` nằm trong `finally`. Áp dụng thời hạn này cho cả `prepare` (6 giây) và `fire` (22 giây) của `driveRun`, kết quả như khi `sendTab` trả null hiện nay; nếu không, việc khác treo sẽ chặn gửi tin.
+- Vòng có việc mà không đi tới `fire` không được hỏi lại ngay: `prepare` hỏng hoặc `claim` 5xx/mất phản hồi thì lùi dần 2 → 60 giây; `claim` 409 thì đợi `retryAfterMs`, tối thiểu 1 giây. Tới được `fire` thì về 0.
 - Lưu `phase` **trước** mỗi bước. Phần nền thức dậy thấy `chatSendRun`: xử lý theo `sendWakeDecision`, không bao giờ gọi Zalo.
 - Ngay trước `fire`: liên kết, tab và `docId` phải còn đúng như lúc `prepare`; không thì báo `not-sent`.
 - Báo cáo: 200, 404, 400 thì bỏ; còn lại giữ và thử lại. Báo cáo của liên kết cũ thì bỏ.
@@ -584,6 +605,8 @@ test('Chromium 1.17.0: đang lấy tin cũ thì tin gửi ngay sau cặp đang c
 test('Chromium 1.17.0: bận 60 giây vẫn sẵn sàng, không quá 5 lần hỏi')             // AC44
 test('Chromium 1.17.0: phần nền bị tắt ở từng pha')                               // AC27: claiming → not-sent; sending → unknown; 0 lời gọi Zalo thêm
 test('Chromium 1.17.0: mất phản hồi hỏi chờ và mất phản hồi nhận lượt')             // AC28
+test('Chromium 1.17.0: trang không trả lời ở prepare, ở fire')                   // prepare: 0 claim, chỗ được thả; fire: báo unknown; sau đó lấy tin cũ và gửi tin đều chạy được
+test('Chromium 1.17.0: prepare hỏng hoặc claim 5xx liên tục trong 30 giây')      // không quá 6 lần hỏi chờ và 6 lần xin nhận
 test('Chromium 1.17.0: đóng tab, hai tab, phiên bị ngắt thì thôi hỏi chờ')          // AC3, AC38: không có poll mới trong 45 giây; mở lại thì có
 test('Chromium 1.17.0: mở tab Zalo thứ hai hoặc đổi tài khoản sau khi nhận lượt')   // AC16: 0 lời gọi, báo not-sent
 test('Chromium 1.17.0: dừng an toàn chung bật vẫn gửi được tin')                   // §8
@@ -651,6 +674,7 @@ modeText(view) → { tone, text, locked, hidden }; reasonText(reason); pauseText
 - 409 `da-xu-ly` hiện "Tin này đã được xử lý" và tải lại trạng thái.
 - Hiện số ký tự từ 1.800; quá 2.000 thì không gửi được. Có mẫu trả lời nhanh (`QuickReplyInput`); không có nút hẹn giờ, không có AI tự gửi.
 - Hướng dẫn cũ ở `InboxDetail.jsx:1053` đổi câu đầu thành "Tài khoản này chưa bật gửi từ CRM."; phần còn lại và nút Mở Zalo Web giữ nguyên.
+- Trạng thái chưa tải xong lần đầu, 404 hoặc lỗi: hiện hướng dẫn cũ, không hiện ô soạn (`zaloPersonalUi.test.jsx:183` đang đòi như vậy). Đã tải được rồi mới lỗi: khoá ô soạn, giữ chữ. Chữ bị sửa sau một lần gửi lỗi mạng thì dùng `requestId` mới.
 - Người chỉ đọc vẫn thấy khung "Chế độ Chỉ đọc" như cũ.
 
 - [ ] **Step 1: Viết test hỏng**
@@ -668,6 +692,7 @@ it('2.000 ký tự gửi được, 2.001 không gọi API')                     
 it('người khác phụ trách thì có nhắc và vẫn gửi được')
 it('chat ẩn và chat không còn nhận hiện cùng một câu')                      // AC15
 it('không có nút hẹn giờ; huy hiệu nguồn vẫn là Zalo cá nhân')              // AC21, AC42
+it('chưa tải được trạng thái thì hiện hướng dẫn cũ; lỗi sau khi đã tải thì khoá và giữ chữ')
 ```
 
 - [ ] **Step 2: Chạy** `cd CrmApp && npx vitest run src/test/zaloPersonalSend.test.jsx`. Expected: FAIL.
