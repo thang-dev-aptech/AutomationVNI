@@ -21,7 +21,7 @@ internal sealed class SendRig : IAsyncDisposable
 {
     // 10:00 giờ Việt Nam, xa nửa đêm.
     public static readonly DateTimeOffset Morning = new(2026, 12, 14, 3, 0, 0, TimeSpan.Zero);
-    private const string Uid = "send-uid";
+    public const string Uid = "send-uid";
     private readonly PostgresTestDatabase database;
     private readonly List<AppDbContext> contexts = [];
 

@@ -111,6 +111,9 @@ public interface IZaloPersonalStore
         string deviceName, CancellationToken ct);
     Task<ZaloPersonalDeviceIdentity?> AuthenticateDeviceAsync(string token, CancellationToken ct);
     Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct);
+    /// <summary>Nhịp kèm phiên bản tiện ích; không có phiên bản thì ghi trống.</summary>
+    Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct, string? extensionVersion)
+        => HeartbeatAsync(deviceId, zaloUserId, displayName, ct);
     Task<IReadOnlyList<ZaloPersonalChat>?> GetChatsAsync(Guid deviceId, string zaloUserId, CancellationToken ct);
     Task<bool> ReplaceChatsAsync(Guid deviceId, string zaloUserId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct);
     Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid deviceId, string zaloUserId,
@@ -183,7 +186,8 @@ public sealed class ZaloPersonalService(IZaloPersonalStore store)
     public Task<ZaloPersonalPairResult?> PairAsync(string code, string uid, string display, string device, CancellationToken ct)
         => store.PairAsync(code, uid, display, device, ct);
     public Task<ZaloPersonalDeviceIdentity?> AuthenticateDeviceAsync(string token, CancellationToken ct) => store.AuthenticateDeviceAsync(token, ct);
-    public Task<bool> HeartbeatAsync(Guid device, string uid, string? displayName, CancellationToken ct) => store.HeartbeatAsync(device, uid, displayName, ct);
+    public Task<bool> HeartbeatAsync(Guid device, string uid, string? displayName, CancellationToken ct, string? extensionVersion = null)
+        => store.HeartbeatAsync(device, uid, displayName, ct, extensionVersion);
     public Task<IReadOnlyList<ZaloPersonalChat>?> GetChatsAsync(Guid device, string uid, CancellationToken ct) => store.GetChatsAsync(device, uid, ct);
     public Task<bool> ReplaceChatsAsync(Guid device, string uid, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct) => store.ReplaceChatsAsync(device, uid, chats, ct);
     public Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid device, string uid,

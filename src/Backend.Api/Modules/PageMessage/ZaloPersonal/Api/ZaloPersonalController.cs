@@ -262,7 +262,7 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
         var deviceId = Guid.Parse(User.FindFirstValue("device_id")!);
         // Tên chỉ để hiện: sai dạng thì bỏ tên, vẫn ghi nhận thiết bị còn sống.
         var displayName = Valid(request.DisplayName, 200) ? request.DisplayName : null;
-        return await service.HeartbeatAsync(deviceId, request.ZaloUserId!, displayName, ct)
+        return await service.HeartbeatAsync(deviceId, request.ZaloUserId!, displayName, ct, request.ExtensionVersion)
             ? Ok(ApiResponse.Ok(new { active = true })) : Forbid();
     }
 
@@ -452,7 +452,7 @@ public sealed record PairRequest(string? Code, string? ZaloUserId, string? Displ
 public sealed record PairTokenRequest(string? Challenge);
 public sealed record PurgeRequest(string? ConfirmName, string? Scope = null, string? Fingerprint = null);
 public sealed record GrantPairerRequest(Guid? UserId);
-public sealed record HeartbeatRequest(string? ZaloUserId, string? DisplayName = null);
+public sealed record HeartbeatRequest(string? ZaloUserId, string? DisplayName = null, string? ExtensionVersion = null);
 public sealed record UpdateProfileRequest(string? ZaloUserId, ProfileAvatarRequest? Avatar, ProfilePhoneRequest? Phone);
 public sealed record ProfileAvatarRequest(long? ObservedAt, string? Url);
 public sealed record ProfilePhoneRequest(long? ObservedAt, string? Status, string? Number);
