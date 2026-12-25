@@ -162,6 +162,9 @@ Chỉ mục của bảng `ZaloPersonalSendAttempts`: duy nhất `(SocialChannelI
 [InlineData(Sent, None, true, ZaloMessage, Sent, false, false, false)]
 [InlineData(Sent, None, true, Unclear, Sent, false, false, false)]
 [InlineData(Unknown, Resent, true, Unclear, Unknown, false, false, false)]
+[InlineData(Sent, Resent, true, ZaloMessage, Sent, false, false, false)]
+[InlineData(Sent, Resent, true, NotCalled, Sent, false, false, false)]
+[InlineData(Sent, Resent, true, Unclear, Sent, false, false, false)]
 public void DecideFollowsTheTable(...) => Assert.Equal(new ZaloPersonalSendVerdict(expected, changed, attach, audit), Decide(status, resolution, claimed, evidence));
 
 [Fact] public void CleanKeepsTwoThousandAndRefusesMore()
@@ -344,12 +347,12 @@ Task HaltFromSendAsync(Guid channelId, int errorCode, DateTime now, Cancellation
 - Báo cáo có `msgId` mà dòng tin đó đang thuộc lượt khác nhờ khớp nội dung: gỡ khỏi lượt kia. Lượt kia về đúng cách gỡ của nó: `Resent` hoặc `None` → "Chưa rõ" với `IsOpen = false`; `ConfirmedByStaff` → "Đã gửi" với dòng tạm `crm-<mã lượt>`.
 - Lượt đang khớp nội dung với tin X rồi có báo cáo `msgId` Y: trỏ sang Y, X trở lại tin thường.
 - Chuyển `MessageId` giữa hai lượt: gỡ và lưu trước, rồi mới gán.
-- Dòng tạm `crm-<mã lượt>`: `SentAt = ClaimedAt`, `IsFromPage = true`, `SenderName` như tin gửi khác. Khi thay bằng dòng thật: xoá dòng tạm, trừ `MessageCount` và tính lại `Snippet`, `LastMessageAt` từ tin mới nhất. Khi phải dựng lại dòng tạm mà nội dung đã xoá thì lấy chữ của tin vừa gỡ.
+- Dòng tạm `crm-<mã lượt>`: `SentAt = ClaimedAt`, `IsFromPage = true`, `SenderName` như tin gửi khác. Khi thay bằng dòng thật: xoá dòng tạm, **đếm lại** `MessageCount` từ bảng tin (không trừ: `ZaloOaConversationReplyState.ApplyAsync` cũng đếm lại) và tính lại `Snippet`, `LastMessageAt` từ tin mới nhất, vì hàm đó không lùi hai trường này. Khi phải dựng lại dòng tạm mà nội dung đã xoá thì lấy chữ của tin vừa gỡ.
 - Bộ đếm "Chưa rõ" liên tiếp: chạy `RematchAsync` xong mới đếm; lượt vẫn "Chưa rõ" thì +1, đủ 3 → `PauseAsync("ba-lan-chua-ro")`; "Đã gửi" hoặc "Chưa gửi" từ một lượt đã nhận thì về 0.
 - `zalo-error`: mã trong `NotSentCodes` → bằng chứng `NotCalled`, lý do `khong-gui-duoc` nếu thuộc `RecipientOnlyCodes`; mã khác → `Unclear`. Trừ `RecipientOnlyCodes`, luôn `PauseAsync("loi-zalo-<mã>")` và `HaltFromSendAsync`.
 - Lý do trong báo cáo `not-sent` chỉ được là `khong-gui-duoc`; mọi chữ khác lưu thành `chua-goi`, không lưu nguyên văn. `Outcome` lạ → `Invalid`.
-- Báo cáo mã chưa từng nhận: `not-sent` → ghi vào bảng mã bị từ chối (dọn sau 24 giờ), trả `Ok`; loại khác → `NotFound`. Máy khác với máy đã nhận → `NotFound`. `sent` thiếu mã tin hợp lệ (`^\d{1,30}$`) → coi là `unknown`. 
-- **Báo cáo lặp** trả `Ok` và thoát **trước** `PauseAsync`, `HaltFromSendAsync` và bộ đếm. `zalo-error` là lặp khi lượt đã có `ErrorCode`; mã lỗi tới lần đầu thì vẫn lưu `ErrorCode` và tạm dừng, kể cả khi lượt đã "Chưa rõ" vì quá 45 giây. Báo cáo khác là lặp khi `Decide` trả `Changed`, `AttachMessage`, `Audit` đều `false`, hoặc lượt đã có đúng `ZaloMessageId` đó.
+- Báo cáo mã chưa từng nhận: `not-sent` → ghi vào bảng mã bị từ chối (dọn sau 24 giờ), trả `Ok`; loại khác → `NotFound`. Máy khác với máy đã nhận → `NotFound`. `sent` thiếu mã tin hợp lệ (`^\d{1,30}$`) → coi là `unknown`.
+- **Báo cáo lặp** trả `Ok` và thoát **trước** `PauseAsync`, `HaltFromSendAsync` và bộ đếm. `zalo-error` là lặp khi lượt đã có `ErrorCode`; mã lỗi tới lần đầu thì vẫn lưu `ErrorCode` và tạm dừng, kể cả khi lượt đã "Chưa rõ" vì quá 45 giây. `sent` là lặp chỉ khi lượt đã có đúng `ZaloMessageId` đó; mang mã khác trên lượt có `MatchedBy = Content` thì đi tiếp luật "trỏ sang Y" ở trên; mang mã khác trên lượt đã có mã tin từ báo cáo thì giữ mã đầu. `not-sent` và `unknown` là lặp khi `Decide` trả `Changed`, `AttachMessage`, `Audit` đều `false`. `Audit` chỉ ghi một lần cho mỗi lượt: ghi xong đặt `Reason = "trai-xac-nhan"`, đã có thì là lặp.
 - `ConfirmAsync` chỉ nhận lượt "Chưa rõ" đang mở. `ResendAsync` chạy đủ các kiểm tra của `CreateAsync` trong **cùng giao dịch**, trừ `dang-co-tin` do chính lượt cũ gây ra; đạt thì đóng lượt cũ (`Resent`, `IsOpen = false`), lưu, rồi mới chèn lượt mới; không đạt thì lượt cũ giữ nguyên. Lượt đã được gỡ → `da-xu-ly`.
 - `SentByStaffName` lấy từ lượt có `MessageId` trùng, một truy vấn cho cả trang tin.
 
@@ -587,7 +590,7 @@ chatSendReports: [{ link, nonce, outcome, msgId?, errorCode?, reason? }]   // t�
 - Lần hỏi đang mở mà trạng thái bận đổi: huỷ lần hỏi. Vừa bận → mở lần hỏi `busy: true`. Vừa rảnh → thử nhận lượt ngay (`acquire('send')` được trước), rồi mở lần hỏi mới.
 - Thời hạn `callCrm`: `poll` 28 giây, `claim` 8 giây, `result` 10 giây. `claim` không có phản hồi hoặc 5xx: không gọi Zalo, báo `not-sent`. `claim` 409: thả chỗ, không báo gì, quay lại hỏi chờ.
 - Lời gọi tới trang có thời hạn ở **phần nền**, vì tab bị Chrome đóng băng thì thời hạn trong `bridge.js` cũng không chạy: `send-ready` và `prepare` 6 giây (quá thì thả chỗ, không `claim`), `fire` 22 giây (quá hạn hoặc trả null thì `unknown`, không bao giờ `not-sent`). `release` nằm trong `finally`. Áp dụng thời hạn này cho cả `prepare` (6 giây) và `fire` (22 giây) của `driveRun`, kết quả như khi `sendTab` trả null hiện nay; nếu không, việc khác treo sẽ chặn gửi tin.
-- Vòng có việc mà không đi tới `fire` không được hỏi lại ngay: `prepare` hỏng hoặc `claim` 5xx/mất phản hồi thì lùi dần 2 → 60 giây; `claim` 409 thì đợi `retryAfterMs`, tối thiểu 1 giây. Tới được `fire` thì về 0.
+- Vòng có việc mà không đi tới `fire` không được hỏi lại ngay: `prepare` hỏng hoặc `claim` 5xx/mất phản hồi thì lùi dần 2 → 60 giây; `claim` 409 thì đợi `retryAfterMs`, tối thiểu 1 giây. Về 0 khi tới được `fire`, khi hỏi chờ trả "không có việc", và khi tab hoặc `docId` đổi, để tải lại trang Zalo là sẵn sàng ngay.
 - Lưu `phase` **trước** mỗi bước. Phần nền thức dậy thấy `chatSendRun`: xử lý theo `sendWakeDecision`, không bao giờ gọi Zalo.
 - Ngay trước `fire`: liên kết, tab và `docId` phải còn đúng như lúc `prepare`; không thì báo `not-sent`.
 - Báo cáo: 200, 404, 400 thì bỏ; còn lại giữ và thử lại. Báo cáo của liên kết cũ thì bỏ.
@@ -606,6 +609,7 @@ test('Chromium 1.17.0: bận 60 giây vẫn sẵn sàng, không quá 5 lần h�
 test('Chromium 1.17.0: phần nền bị tắt ở từng pha')                               // AC27: claiming → not-sent; sending → unknown; 0 lời gọi Zalo thêm
 test('Chromium 1.17.0: mất phản hồi hỏi chờ và mất phản hồi nhận lượt')             // AC28
 test('Chromium 1.17.0: trang không trả lời ở prepare, ở fire')                   // prepare: 0 claim, chỗ được thả; fire: báo unknown; sau đó lấy tin cũ và gửi tin đều chạy được
+test('Chromium 1.17.0: trang không trả lời fire của tin cũ')                     // chỗ được thả sau 22 giây, tin đang chờ vẫn gửi được
 test('Chromium 1.17.0: prepare hỏng hoặc claim 5xx liên tục trong 30 giây')      // không quá 6 lần hỏi chờ và 6 lần xin nhận
 test('Chromium 1.17.0: đóng tab, hai tab, phiên bị ngắt thì thôi hỏi chờ')          // AC3, AC38: không có poll mới trong 45 giây; mở lại thì có
 test('Chromium 1.17.0: mở tab Zalo thứ hai hoặc đổi tài khoản sau khi nhận lượt')   // AC16: 0 lời gọi, báo not-sent
@@ -674,7 +678,8 @@ modeText(view) → { tone, text, locked, hidden }; reasonText(reason); pauseText
 - 409 `da-xu-ly` hiện "Tin này đã được xử lý" và tải lại trạng thái.
 - Hiện số ký tự từ 1.800; quá 2.000 thì không gửi được. Có mẫu trả lời nhanh (`QuickReplyInput`); không có nút hẹn giờ, không có AI tự gửi.
 - Hướng dẫn cũ ở `InboxDetail.jsx:1053` đổi câu đầu thành "Tài khoản này chưa bật gửi từ CRM."; phần còn lại và nút Mở Zalo Web giữ nguyên.
-- Trạng thái chưa tải xong lần đầu, 404 hoặc lỗi: hiện hướng dẫn cũ, không hiện ô soạn (`zaloPersonalUi.test.jsx:183` đang đòi như vậy). Đã tải được rồi mới lỗi: khoá ô soạn, giữ chữ. Chữ bị sửa sau một lần gửi lỗi mạng thì dùng `requestId` mới.
+- Trạng thái chưa tải xong lần đầu, 404 hoặc lỗi: hiện hướng dẫn cũ, không hiện ô soạn (`zaloPersonalUi.test.jsx:183` đang đòi như vậy). Đã tải được rồi mới lỗi: khoá ô soạn, giữ chữ. Chữ bị sửa sau một lần gửi lỗi mạng thì tải lại trạng thái trước: lần đầu đã tạo lượt thì hiện lượt đó và giữ chữ, chưa có mới gửi bằng `requestId` mới.
+- Lượt "Chưa rõ" không còn chữ (`text` null): "Không còn nội dung tin này. Kiểm tra trên Zalo trước khi gửi lại." Lượt "Đã gửi" chưa có dòng tin: "Đã gửi. Nội dung sẽ hiện khi Zalo Web gửi lại tin này về CRM."
 - Người chỉ đọc vẫn thấy khung "Chế độ Chỉ đọc" như cũ.
 
 - [ ] **Step 1: Viết test hỏng**
@@ -692,6 +697,8 @@ it('2.000 ký tự gửi được, 2.001 không gọi API')                     
 it('người khác phụ trách thì có nhắc và vẫn gửi được')
 it('chat ẩn và chat không còn nhận hiện cùng một câu')                      // AC15
 it('không có nút hẹn giờ; huy hiệu nguồn vẫn là Zalo cá nhân')              // AC21, AC42
+it('gửi lỗi mạng rồi sửa chữ: tải lại trạng thái, lượt đầu đã đi thì không gửi thêm')
+it('lượt không còn chữ hiện câu nhắc kiểm tra trên Zalo')
 it('chưa tải được trạng thái thì hiện hướng dẫn cũ; lỗi sau khi đã tải thì khoá và giữ chữ')
 ```
 
