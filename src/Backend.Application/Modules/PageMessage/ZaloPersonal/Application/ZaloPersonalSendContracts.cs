@@ -51,4 +51,8 @@ public interface IZaloPersonalSendStore
     Task<ZaloPersonalSendReply?> ResendAsync(Guid attemptId, Guid requestId, Guid staffId, CancellationToken ct);
     Task<IReadOnlyList<Guid>> ListDueChannelsAsync(CancellationToken ct);
     Task SettleAsync(Guid channelId, CancellationToken ct);
+    /// <summary>Công tắc của tài khoản. False: không có tài khoản này, hoặc bật cho tài khoản đã ngắt, đã xoá, còn việc xoá chưa xong.</summary>
+    Task<bool> SetSwitchAsync(Guid channelId, bool enabled, Guid adminId, CancellationToken ct);
+    /// <summary>"Mở lại" sau khi tạm dừng; không đụng dừng an toàn chung. False: không có tài khoản này.</summary>
+    Task<bool> ResumeAsync(Guid channelId, Guid adminId, CancellationToken ct);
 }

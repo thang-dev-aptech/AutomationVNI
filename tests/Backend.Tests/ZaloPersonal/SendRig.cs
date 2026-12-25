@@ -37,6 +37,9 @@ internal sealed class SendRig : IAsyncDisposable
     public Guid Ha { get; } = Guid.NewGuid();
     public Guid Lan { get; } = Guid.NewGuid();
     public DateTime Now => Clock.GetUtcNow().UtcDateTime;
+    public string ConnectionString => database.ConnectionString;
+    /// <summary>Thẻ máy của mỗi máy đã ghép, cho test đi qua HTTP.</summary>
+    public Dictionary<Guid, string> DeviceTokens { get; } = [];
 
     public static IZaloPersonalSendProtector NewProtector() => new ZaloPersonalSendProtector(new EphemeralDataProtectionProvider());
 
@@ -122,7 +125,9 @@ internal sealed class SendRig : IAsyncDisposable
         var code = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
         var paired = await store.PairAsync(code.Code, Uid, "Tài khoản thử", "Máy", default);
         // Đồng hồ đứng yên: không thể tìm máy vừa ghép theo giờ tạo.
-        return (await store.AuthenticateDeviceAsync(paired!.DeviceToken, default))!.DeviceId;
+        var id = (await store.AuthenticateDeviceAsync(paired!.DeviceToken, default))!.DeviceId;
+        DeviceTokens[id] = paired.DeviceToken;
+        return id;
     }
 
     /// <summary>Chat đang được nhận vào CRM.</summary>

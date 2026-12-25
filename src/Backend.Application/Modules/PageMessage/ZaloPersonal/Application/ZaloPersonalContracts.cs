@@ -8,7 +8,9 @@ public sealed record PairingCodeResult(string Code, DateTime ExpiresAt);
 public sealed record ZaloPersonalAccount(Guid ChannelId, string ZaloUserId, string DisplayName,
     bool IsActive, IReadOnlyList<ZaloPersonalDeviceInfo> Devices, ZaloPersonalProfileInfo? Profile = null,
     ZaloPersonalStaffPairing? StaffPairing = null, ZaloPersonalPurgeInfo? Purge = null,
-    int ConversationCount = 0, int MessageCount = 0);
+    int ConversationCount = 0, int MessageCount = 0, ZaloPersonalSendAccountInfo? Send = null);
+/// <summary>Gửi tin từ CRM của một tài khoản. <c>Mode</c> là công tắc tổng của máy chủ.</summary>
+public sealed record ZaloPersonalSendAccountInfo(bool Enabled, int ClaimedToday, int DailyLimit, string? PauseReason, DateTime? PausedAt, string Mode);
 /// <summary>Hồ sơ chính chủ trả cho Admin. <c>PhoneE164</c> chỉ có khi <c>PhoneStatus</c> là <c>full</c>.</summary>
 public sealed record ZaloPersonalProfileInfo(string? AvatarUrl, DateTime? AvatarObservedAt, string? PhoneStatus,
     string? PhoneE164, DateTime? PhoneObservedAt, DateTime UpdatedAt);

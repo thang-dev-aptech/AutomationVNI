@@ -10,11 +10,13 @@ using System.Text.Json;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 
 public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
-    IZaloOaPageMessageIngestor? zaloIngestor = null, IFriendCallPort? friendCalls = null) : IZaloPersonalStore
+    IZaloOaPageMessageIngestor? zaloIngestor = null, IFriendCallPort? friendCalls = null,
+    IOptions<ZaloPersonalSendOptions>? sendOptions = null) : IZaloPersonalStore
 {
     public async Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct)
     {
@@ -42,6 +44,10 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             .Select(x => new { x.Id, Name = x.FullName ?? x.Email, x.LockoutEnd }).ToDictionaryAsync(x => x.Id, ct);
         var nowOffset = clock.GetUtcNow();
         var purges = await LatestPurgesAsync(ids, ct);
+        var sends = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
+            .ToDictionaryAsync(x => x.SocialChannelId, ct);
+        var sendSettings = sendOptions?.Value ?? new ZaloPersonalSendOptions();
+        var today = ZaloPersonalSendRules.VietnamDay(nowOffset.UtcDateTime);
         // Số dòng sẽ bị xoá nếu Admin bấm "xoá lịch sử chat", tính cả hội thoại đã ẩn trước đó (worker xoá cả chúng).
         var conversationCounts = await db.PageConversations.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
             .GroupBy(x => x.SocialChannelId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
@@ -60,7 +66,12 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             staff.TryGetValue(c.Id, out var sp)
                 ? new ZaloPersonalStaffPairing(sp.PairedByUserId, users.TryGetValue(sp.PairedByUserId, out var su) ? su.Name : null, sp.PairedAt)
                 : null,
-            purges.GetValueOrDefault(c.Id), conversationCounts.GetValueOrDefault(c.Id), messageCounts.GetValueOrDefault(c.Id))).ToArray();
+            purges.GetValueOrDefault(c.Id), conversationCounts.GetValueOrDefault(c.Id), messageCounts.GetValueOrDefault(c.Id),
+            SendInfo(sends.GetValueOrDefault(c.Id)))).ToArray();
+
+        ZaloPersonalSendAccountInfo SendInfo(ZaloPersonalSendStateModel? state)
+            => new(state?.Enabled ?? false, state is not null && state.Day == today ? state.ClaimedToday : 0, sendSettings.DailyLimit,
+                state?.PauseReason, state?.PausedAt, sendSettings.EffectiveMode);
     }
 
     public Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct) => RevokeDeviceAsync(deviceId, Guid.Empty, null, ct);

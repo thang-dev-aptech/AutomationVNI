@@ -184,6 +184,51 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         }, ct);
     }
 
+    public async Task<bool> SetSwitchAsync(Guid channelId, bool enabled, Guid adminId, CancellationToken ct)
+        => await InChannelAsync(channelId, async () =>
+        {
+            if (await LiveAccountAsync(channelId, ct) is not { } live || enabled && !live) return (false, false);
+            var now = Now;
+            if (!enabled)
+                await ZaloPersonalSendGate.DisableAsync(db, channelId, ZaloPersonalSendReasons.DaTat, now, ct);
+            else if (await db.ZaloPersonalSendStates.Where(x => x.SocialChannelId == channelId)
+                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.Enabled, true), ct) == 0)
+            {
+                // Dừng an toàn do lỗi Zalo có từ trước khi có hàng trạng thái: chưa ai ghi tạm dừng gửi, nên ghi lúc này.
+                var halt = await db.ZaloPersonalActiveCallStates.AsNoTracking().Where(x => x.SocialChannelId == channelId)
+                    .Select(x => x.HaltReason).SingleOrDefaultAsync(ct);
+                var zaloError = halt == "loi-zalo" || halt?.StartsWith("loi-zalo-", StringComparison.Ordinal) == true;
+                db.ZaloPersonalSendStates.Add(new ZaloPersonalSendStateModel
+                { SocialChannelId = channelId, Enabled = true, PauseReason = zaloError ? halt : null, PausedAt = zaloError ? now : null });
+            }
+            Audit(now, adminId, enabled ? ZaloPersonalAuditActions.BatGuiTin : ZaloPersonalAuditActions.TatGuiTin, channelId);
+            await db.SaveChangesAsync(ct);
+            return (true, true);
+        }, ct);
+
+    public async Task<bool> ResumeAsync(Guid channelId, Guid adminId, CancellationToken ct)
+        => await InChannelAsync(channelId, async () =>
+        {
+            if (await LiveAccountAsync(channelId, ct) is null) return (false, false);
+            await db.ZaloPersonalSendStates.Where(x => x.SocialChannelId == channelId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.PauseReason, (string?)null)
+                    .SetProperty(x => x.PausedAt, (DateTime?)null).SetProperty(x => x.UnknownStreak, 0), ct);
+            Audit(Now, adminId, ZaloPersonalAuditActions.MoLaiGuiTin, channelId);
+            await db.SaveChangesAsync(ct);
+            return (true, true);
+        }, ct);
+
+    /// <summary>Null: không có tài khoản Zalo cá nhân này. False: đã ngắt, đã xoá hoặc còn việc xoá chưa xong.</summary>
+    private Task<bool?> LiveAccountAsync(Guid channelId, CancellationToken ct)
+        => db.SocialChannels.AsNoTracking().Where(x => x.Id == channelId && x.ChannelType == SocialChannelType.ZaloPersonal)
+            .Select(c => (bool?)(c.IsActive && !c.IsDeleted && !db.ZaloPersonalPurgeJobs
+                .Any(j => j.SocialChannelId == c.Id && j.Status != ZaloPersonalPurgeStatus.Done)))
+            .SingleOrDefaultAsync(ct);
+
+    private void Audit(DateTime at, Guid actor, string action, Guid channelId)
+        => db.ZaloPersonalAuditEntries.Add(new ZaloPersonalAuditEntryModel
+        { Id = Guid.NewGuid(), At = at, ActorUserId = actor, Action = action, SocialChannelId = channelId });
+
     public async Task<IReadOnlyList<Guid>> ListDueChannelsAsync(CancellationToken ct)
     {
         var oldest = Now - ZaloPersonalSendLedger.ContentKeptFor;
