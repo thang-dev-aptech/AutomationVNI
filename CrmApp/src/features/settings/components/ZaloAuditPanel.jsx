@@ -15,6 +15,11 @@ const ACTION_TEXT = {
   XoaLichSuXong: 'đã xoá lịch sử chat',
   YeuCauXoaToanBo: 'yêu cầu xoá toàn bộ dữ liệu tài khoản',
   XoaToanBoXong: 'đã xoá toàn bộ dữ liệu tài khoản',
+  BatGuiTin: 'bật gửi tin từ CRM',
+  TatGuiTin: 'tắt gửi tin từ CRM',
+  MoLaiGuiTin: 'mở lại gửi tin sau khi tạm dừng',
+  // Đã chốt "Khách đã nhận" mà sau đó máy báo chưa gọi Zalo; người đứng tên đích là người gõ tin.
+  GuiTinTraiXacNhan: 'đã xác nhận khách nhận tin nhưng máy báo chưa gửi; người gõ tin:',
 }
 
 const describe = (entry) => {
