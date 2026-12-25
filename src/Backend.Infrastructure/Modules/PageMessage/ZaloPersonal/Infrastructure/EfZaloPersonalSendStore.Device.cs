@@ -53,6 +53,8 @@ public sealed partial class EfZaloPersonalSendStore
                     evidence = ZaloPersonalSendEvidence.ZaloMessage;
                     break;
                 case "not-sent":
+                    // Đã có mã lỗi nghĩa là đã gọi Zalo: không bao giờ thành "Chưa gửi".
+                    if (attempt.ErrorCode is not null) return (ZaloPersonalSendReportStatus.Ok, false);
                     evidence = ZaloPersonalSendEvidence.NotCalled;
                     // Không lưu nguyên văn chữ của máy.
                     reason = report.Reason == ZaloPersonalSendReasons.KhongGuiDuoc

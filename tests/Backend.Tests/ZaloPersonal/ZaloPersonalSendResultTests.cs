@@ -91,14 +91,20 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.UnreadCount, 2).SetProperty(x => x.InboxStatus, MessageInboxStatus.New)));
         var sent = await ClaimedAsync(c);
 
-        if (echoFirst) await rig.EchoAsync(c, "9001", "Dạ còn ạ");
+        var claimedAt = (await rig.AttemptAsync(sent.Id)).ClaimedAt!.Value;
+        rig.Clock.Advance(Seconds(2));
+        var zaloTime = claimedAt.AddSeconds(1);
+
+        if (echoFirst) await rig.EchoAsync(c, "9001", "Dạ còn ạ", zaloTime);
         await rig.ReportAsync(sent.Nonce, "sent", "9001");
-        if (!echoFirst) await rig.EchoAsync(c, "9001", "Dạ còn ạ");
+        if (!echoFirst) await rig.EchoAsync(c, "9001", "Dạ còn ạ", zaloTime);
 
         var m = Assert.Single(await rig.MessagesAsync(c));
         var a = await rig.AttemptAsync(sent.Id);
         Assert.Equal("9001", m.ExternalMessageId);
         Assert.True(m.IsFromPage);
+        // Bản thấy lại tới trước thì giữ giờ của nó; không thì dòng do báo cáo dựng mang giờ nhận lượt.
+        Assert.Equal(echoFirst ? zaloTime : claimedAt, m.SentAt);
         Assert.Equal(m.Id, a.MessageId);
         Assert.Equal(ZaloPersonalSendStatus.Sent, a.Status);
         Assert.Equal("9001", a.ZaloMessageId);
@@ -143,6 +149,24 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
         row = await ConversationRowAsync(named);
         Assert.Null(row.AssignedUserId);
         Assert.Equal("Lan", row.AssignedTo);
+    }
+
+    [Theory]
+    [InlineData(198, 200)]
+    [InlineData(199, 199)]
+    public async Task LongStaffNameIsCutForTheAssignee(int lead, int kept) // AssignedTo chỉ chứa 200 ký tự
+    {
+        var name = new string('a', lead) + "😀" + new string('b', 50);
+        // Họ tên chỉ chứa 200 ký tự; chỉ tên đăng nhập (256), dùng khi không có họ tên, mới dài hơn được.
+        await rig.WriteAsync(db => db.Users.Where(x => x.Id == rig.Minh)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.FullName, "").SetProperty(x => x.UserName, name)));
+        var c = await NewConversationAsync();
+
+        await SucceedAsync(c, "9001");
+
+        var row = await ConversationRowAsync(c);
+        Assert.Equal(rig.Minh, row.AssignedUserId);
+        Assert.Equal(name[..kept], row.AssignedTo);
     }
 
     [Fact]
@@ -266,6 +290,64 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
         Assert.Equal(ZaloPersonalSendMatch.None, loser.MatchedBy);
         Assert.Equal("Ha", await WriterAsync(c, "9002"));
         Assert.Single(await rig.MessagesAsync(c));
+    }
+
+    [Fact]
+    public async Task EchoFreedByAMessageIdGoesToTheNextUnknownAttempt()
+    {
+        var c = await NewConversationAsync();
+        var first = await UnknownAsync(c);
+        var resent = await ResendAsync(first.Id);
+        var second = new Sent(resent.View!.Attempt!.Id, await ClaimNextAsync());
+        await rig.ReportAsync(second.Nonce, "unknown");
+        await rig.EchoAsync(c, "9001", "Dạ còn ạ");
+        var freed = await MessageAsync(c, "9001");
+        Assert.Equal(freed.Id, (await rig.AttemptAsync(first.Id)).MessageId);
+
+        await rig.ReportAsync(first.Nonce, "sent", "9002");
+
+        var taker = await rig.AttemptAsync(second.Id);
+        Assert.Equal(ZaloPersonalSendStatus.Sent, taker.Status);
+        Assert.Equal(freed.Id, taker.MessageId);
+        Assert.Equal("Ha", await WriterAsync(c, "9001"));
+        Assert.Equal("9002", (await rig.AttemptAsync(first.Id)).ZaloMessageId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GroupReportAndEchoInEitherOrderGiveOneRow(bool echoFirst)
+    {
+        var c = await rig.ConversationAsync("3001", group: true);
+        var sent = await ClaimedAsync(c);
+
+        if (echoFirst) await rig.EchoAsync(c, "9001", "Dạ còn ạ");
+        await rig.ReportAsync(sent.Nonce, "sent", "9001");
+        if (!echoFirst) await rig.EchoAsync(c, "9001", "Dạ còn ạ");
+
+        var m = Assert.Single(await rig.MessagesAsync(c));
+        Assert.Equal(m.Id, (await rig.AttemptAsync(sent.Id)).MessageId);
+        Assert.Equal("Minh", await WriterAsync(c, "9001"));
+        var conversation = await ConversationRowAsync(c);
+        Assert.Equal(MessageInboxStatus.Replied, conversation.InboxStatus);
+        Assert.Equal(rig.Minh, conversation.AssignedUserId);
+        Assert.Equal(1, conversation.MessageCount);
+    }
+
+    [Fact]
+    public async Task GroupEchoMatchesByTextButAMemberNeverDoes()
+    {
+        var c = await rig.ConversationAsync("3001", group: true);
+        var sent = await UnknownAsync(c);
+        await rig.EchoAsync(c, "9001", "Dạ còn ạ", self: false);
+        Assert.Equal(ZaloPersonalSendStatus.Unknown, (await rig.AttemptAsync(sent.Id)).Status);
+
+        await rig.EchoAsync(c, "9002", "Dạ còn ạ");
+
+        var a = await rig.AttemptAsync(sent.Id);
+        Assert.Equal(ZaloPersonalSendStatus.Sent, a.Status);
+        Assert.Equal((await MessageAsync(c, "9002")).Id, a.MessageId);
+        Assert.Null(await WriterAsync(c, "9001"));
     }
 
     [Theory]
@@ -620,6 +702,25 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
         Assert.Equal(216, (await rig.AttemptAsync(late.Id)).ErrorCode);
     }
 
+    [Fact]
+    public async Task NotSentAfterAZaloErrorChangesNothing()
+    {
+        var c = await NewConversationAsync();
+        var sent = await ClaimedAsync(c);
+        await rig.ReportAsync(sent.Nonce, "zalo-error", errorCode: 216);
+        var before = await rig.AttemptAsync(sent.Id);
+
+        // Có mã lỗi nghĩa là đã gọi Zalo: không bao giờ thành "Chưa gửi".
+        await rig.ReportAsync(sent.Nonce, "not-sent");
+
+        var after = await rig.AttemptAsync(sent.Id);
+        Assert.Equal(ZaloPersonalSendStatus.Unknown, after.Status);
+        Assert.True(after.IsOpen);
+        Assert.Equal(before.Reason, after.Reason);
+        Assert.Equal(before.SettledAt, after.SettledAt);
+        Assert.Equal(1, (await rig.StateAsync()).UnknownStreak);
+    }
+
     /// <summary>Như Admin bấm "Mở lại" và người dùng gỡ dừng trong tiện ích.</summary>
     private Task ResumeAsync() => rig.WriteAsync(async db =>
     {
@@ -671,9 +772,19 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
         await rig.ReportAsync(sent.Nonce, "sent", "9002");
         if (!realRowStored)
         {
-            Assert.Null((await rig.AttemptAsync(sent.Id)).MessageId);
+            // Chưa thấy tin 9002: tin đã tới khách vẫn hiện, bằng dòng tạm mang chữ của tin vừa gỡ.
+            var temporary = await MessageAsync(c, $"crm-{sent.Id}");
+            Assert.Equal("Dạ còn ạ", temporary.Text);
+            Assert.Equal(temporary.Id, (await rig.AttemptAsync(sent.Id)).MessageId);
+            Assert.Equal("Minh", await WriterAsync(c, $"crm-{sent.Id}"));
+            Assert.Equal(2, (await ConversationRowAsync(c)).MessageCount);
+            rig.Clock.Advance(Seconds(5));
             await rig.EchoAsync(c, "9002", "Dạ còn ạ");
         }
+        Assert.Equal(["9001", "9002"], (await rig.MessagesAsync(c)).Select(x => x.ExternalMessageId).Order());
+        var conversation = await ConversationRowAsync(c);
+        Assert.Equal(2, conversation.MessageCount);
+        Assert.Equal((await MessageAsync(c, "9002")).SentAt, conversation.LastMessageAt);
 
         var a = await rig.AttemptAsync(sent.Id);
         Assert.Equal((await MessageAsync(c, "9002")).Id, a.MessageId);
@@ -743,6 +854,9 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
     [InlineData(null)]
     [InlineData("")]
     [InlineData("12\n")]
+    [InlineData("0")]
+    [InlineData("000")]
+    [InlineData("012")]
     [InlineData("١٢")]
     [InlineData("1234567890123456789012345678901")]
     public async Task SentWithoutAUsableMessageIdIsUnknown(string? msgId)

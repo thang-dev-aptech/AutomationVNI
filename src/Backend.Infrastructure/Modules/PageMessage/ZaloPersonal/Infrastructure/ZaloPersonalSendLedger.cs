@@ -81,6 +81,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         else if (verdict.Changed && verdict.Status == ZaloPersonalSendStatus.Unknown)
             MarkUnknown(attempt, now);
 
+        var freed = false;
         if (evidence == ZaloPersonalSendEvidence.ZaloMessage)
         {
             var byId = matchedBy == ZaloPersonalSendMatch.ZaloMessageId;
@@ -91,10 +92,15 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
             // Lượt đã có mã từ báo cáo thì giữ mã đầu. Mã của báo cáo thì thắng mã khớp theo nội dung, kể cả khi bảng nói giữ nguyên.
             else if (attempt.MatchedBy != ZaloPersonalSendMatch.ZaloMessageId
                      && (verdict.AttachMessage || byId && attempt.MatchedBy == ZaloPersonalSendMatch.Content))
+            {
+                freed = attempt.MatchedBy == ZaloPersonalSendMatch.Content;
                 await AttachAsync(attempt, zaloMessageId!, matchedBy, now, ct);
+            }
         }
         await db.SaveChangesAsync(ct);
         if (held && attempt.Status != ZaloPersonalSendStatus.Claimed) await LeftClaimedAsync(attempt, ct);
+        // Tin vừa được nhả có thể là của một lượt "Chưa rõ" khác.
+        else if (freed) await RematchAsync(attempt.PageConversationId, ct);
     }
 
     /// <summary>"Khách đã nhận": tính là "Đã gửi" và ghi một dòng tin tạm cho tới khi thấy lại tin thật.</summary>
@@ -120,14 +126,16 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
     internal async Task RematchAsync(Guid conversationId, CancellationToken ct)
     {
         await LockConversationAsync(conversationId, ct);
+        // Đã có mã tin nhưng chưa có dòng, hoặc còn đứng tạm.
         var unlinked = await db.ZaloPersonalSendAttempts
-            .Where(x => x.PageConversationId == conversationId && x.ZaloMessageId != null && x.MessageId == null).ToListAsync(ct);
+            .Where(x => x.PageConversationId == conversationId && x.ZaloMessageId != null && (x.MessageId == null
+                || db.PageMessages.Any(m => m.Id == x.MessageId && m.ExternalMessageId.StartsWith(TemporaryPrefix))))
+            .ToListAsync(ct);
         foreach (var attempt in unlinked)
         {
-            if (await FindMessageAsync(attempt.SocialChannelId, attempt.ZaloMessageId!, ct) is not { IsFromPage: true } row
-                || row.PageConversationId != conversationId || !await ReleaseAsync(row, attempt.Id, ct)) continue;
-            attempt.MessageId = row.Id;
-            await db.SaveChangesAsync(ct);
+            if (await FindMessageAsync(attempt.SocialChannelId, attempt.ZaloMessageId!, ct) is { IsFromPage: true } row
+                && row.PageConversationId == conversationId)
+                await AttachAsync(attempt, attempt.ZaloMessageId!, attempt.MatchedBy, clock.GetUtcNow().UtcDateTime, ct);
         }
 
         if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.PageConversationId == conversationId
@@ -183,6 +191,9 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         // Nội dung không còn đọc được thì không tự dựng dòng tin; dòng tạm còn đó thì lấy chữ của nó.
         if (row is null && (protector.Unprotect(attempt.EncryptedText) ?? temporary?.Text) is { } text)
             row = await InsertMessageAsync(attempt, zaloMessageId, text, now, ct);
+        // Đổi sang mã chưa thấy tin, nội dung đã xoá: giữ tin đã tới khách bằng dòng tạm mang chữ của tin vừa gỡ.
+        else if (row is null && temporary is null && previous?.Text is { } matched)
+            temporary = await InsertMessageAsync(attempt, TemporaryId(attempt), matched, now, ct);
         if (row is not null && (row.PageConversationId != attempt.PageConversationId || !row.IsFromPage
                 || !await ReleaseAsync(row, attempt.Id, ct)))
             row = null;
@@ -203,7 +214,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         var replaced = row is not null && temporary is not null;
         if (replaced) await db.PageMessages.Where(x => x.Id == temporary!.Id).ExecuteDeleteAsync(ct);
         if (becameSent) await AssignIfFreeAsync(attempt, now, ct);
-        if (row is not null) await MarkRepliedAsync(row, now, ct);
+        if ((row ?? temporary) is { } shown) await MarkRepliedAsync(shown, now, ct);
         if (replaced) await RecountAsync(attempt.PageConversationId, now, ct);
     }
 
@@ -265,10 +276,15 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
 
     /// <summary>Người gửi thành công đầu tiên phụ trách hội thoại chưa có ai, kể cả tên cũ dạng chữ.</summary>
     private Task AssignIfFreeAsync(ZaloPersonalSendAttemptModel attempt, DateTime now, CancellationToken ct)
-        => db.PageConversations.Where(x => x.Id == attempt.PageConversationId && x.AssignedUserId == null
+    {
+        // AssignedTo chỉ chứa 200 ký tự; không cắt đôi một cặp surrogate.
+        var name = attempt.StaffName;
+        if (name.Length > 200) name = name[..(char.IsHighSurrogate(name[199]) ? 199 : 200)];
+        return db.PageConversations.Where(x => x.Id == attempt.PageConversationId && x.AssignedUserId == null
                 && (x.AssignedTo == null || x.AssignedTo.Trim() == ""))
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.AssignedUserId, (Guid?)attempt.StaffUserId)
-                .SetProperty(x => x.AssignedTo, attempt.StaffName).SetProperty(x => x.UpdatedAt, now), ct);
+                .SetProperty(x => x.AssignedTo, name).SetProperty(x => x.UpdatedAt, now), ct);
+    }
 
     private Task MarkRepliedAsync(PageMessageModel row, DateTime now, CancellationToken ct)
         => ZaloOaConversationReplyState.ApplyAsync(db, row.PageConversationId, row.Text ?? "Tin nhắn", row.SentAt ?? row.CreatedAt, now, ct);
