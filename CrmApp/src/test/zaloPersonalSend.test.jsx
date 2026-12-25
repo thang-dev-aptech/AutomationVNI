@@ -14,7 +14,8 @@ const detail = (id, messages = [], extra) => ({ kind: 1, tags: [], conversation:
   replyPolicy: { state: 'Blocked', reasonCode: 'ZaloPersonalReplyInZalo' }, messages, ...extra } })
 const view = (extra) => ({ mode: 'san-sang', accountName: 'Tư vấn', pauseReason: null, attempt: null, ...extra })
 const attempt = (extra) => ({ id: 'a1', status: 'cho-may', reason: null, text: 'Chào bạn', staffName: 'Nhân viên A',
-  createdAt: '2026-12-25T01:00:00Z', canCancel: true, canResolve: false, waitSeconds: null, ...extra })
+  createdAt: '2026-12-25T01:00:00Z', canCancel: true, canResolve: false, waitSeconds: null,
+  requestId: 'r-khac', hasMessage: false, ...extra })
 const unknown = (extra) => attempt({ status: 'chua-ro', canCancel: false, canResolve: true, ...extra })
 
 describe('gửi tin Zalo cá nhân từ hộp thư', () => {
@@ -35,7 +36,7 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     useAuthStore.getState().setAuth('t', { id: 'u1', displayName: 'Nhân viên A', roles: ['Reviewer'] })
     states = {}
     calls = []
-    post = (config) => ok(config, view({ attempt: attempt({ text: JSON.parse(config.data).text }) }))
+    post = (config) => ok(config, view({ attempt: attempt(JSON.parse(config.data)) }))
     crmApi.defaults.adapter = (config) => {
       if (!config.url.startsWith('/zalo-personal/send')) return ok(config, [])
       const body = config.data ? JSON.parse(config.data) : undefined
@@ -124,10 +125,18 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     expect(box()).toHaveValue('')
   })
 
-  it('tin chưa gửi trả chữ về ô trống, mỗi lượt một lần; ô có chữ mới thì giữ và có nút', async () => {
-    const failed = view({ attempt: attempt({ status: 'chua-gui', reason: 'qua-lau', canCancel: false }) })
-    states.z1 = failed
+  const sentId = () => posts().at(-1).body.requestId
+  const failed = (extra) => view({ attempt: attempt({ status: 'chua-gui', reason: 'qua-lau', canCancel: false, ...extra }) })
+  const sendThenFail = async (text = 'Chào bạn') => {
     await open()
+    type(text)
+    await press(sendButton())
+    states.z1 = failed({ text, requestId: sentId() })
+  }
+
+  it('tin chưa gửi của trang này tự về ô trống, mỗi lượt một lần', async () => {
+    await sendThenFail()
+    await wait(2000)
     expect(box()).toHaveValue('Chào bạn')
     expect(bubble()).toHaveTextContent('Chưa gửi')
     expect(bubble()).toHaveTextContent('Chờ quá lâu nên không gửi')
@@ -135,15 +144,42 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     type('')
     await wait(15000)
     expect(box()).toHaveValue('')
+    await press(button('Đưa vào ô soạn'))
+    expect(box()).toHaveValue('Chào bạn')
+  })
+
+  it('ô đã có chữ mới thì giữ; nút nối chữ cũ xuống dòng dưới, không ghi đè', async () => {
+    await sendThenFail()
     type('chữ mới')
+    await wait(2000)
     expect(box()).toHaveValue('chữ mới')
     await press(button('Đưa vào ô soạn'))
+    expect(box()).toHaveValue('chữ mới\nChào bạn')
+    expect(screen.queryByRole('button', { name: 'Đưa vào ô soạn' })).toBeNull()
+  })
+
+  it('lượt của đồng nghiệp, hoặc thấy lần đầu sau khi tải lại trang, chỉ có nút', async () => {
+    states.z1 = failed()
+    await open()
+    expect(box()).toHaveValue('')
+    await press(button('Đưa vào ô soạn'))
+    expect(box()).toHaveValue('Chào bạn')
+  })
+
+  it('lượt gửi lại hỏng thì chữ tự về ô soạn', async () => {
+    states.z1 = view({ attempt: unknown() })
+    post = (config) => ok(config, view({ attempt: attempt({ id: 'a2', ...JSON.parse(config.data) }) }))
+    await open()
+    await press(button('Gửi lại'))
+    await press(button('Vẫn gửi lại'))
+    states.z1 = failed({ id: 'a2', requestId: sentId() })
+    await wait(2000)
     expect(box()).toHaveValue('Chào bạn')
   })
 
   it('chuyển hội thoại khi đang gửi: chữ hỏng không rơi vào khách khác; quay lại thì thấy', async () => {
     let finish
-    post = (config) => new Promise((resolve) => { finish = () => resolve(ok(config, view({ attempt: attempt() }))) })
+    post = (config) => new Promise((resolve) => { finish = () => resolve(ok(config, view({ attempt: attempt(JSON.parse(config.data)) }))) })
     const page = await open('z1')
     type('Chào bạn')
     await press(sendButton())
@@ -152,7 +188,7 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     type('cho khách hai')
     await act(async () => { finish() })
     await flush()
-    states.z1 = view({ attempt: attempt({ status: 'chua-gui', reason: 'chua-goi', canCancel: false }) })
+    states.z1 = failed({ reason: 'chua-goi', requestId: sentId() })
     await wait(15000)
     expect(box()).toHaveValue('cho khách hai')
     expect(screen.queryByTestId('zalo-send-attempt')).toBeNull()
@@ -258,12 +294,41 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     expect(screen.getByTestId('msg-bubble-m2')).not.toHaveTextContent('gửi từ CRM')
   })
 
+  const done = (extra) => view({ attempt: attempt({ status: 'da-gui', text: null, canCancel: false, ...extra }) })
+
   it('đã gửi chưa có dòng tin thì báo sẽ hiện sau; có dòng tin thì không hiện bong bóng', async () => {
-    states.z1 = view({ attempt: attempt({ status: 'da-gui', text: null, canCancel: false }) })
+    states.z1 = done()
     await open()
     expect(bubble()).toHaveTextContent('Đã gửi. Nội dung sẽ hiện khi Zalo Web gửi lại tin này về CRM.')
     cleanup()
-    await open('z1', { messages: [{ id: 'm1', isFromPage: true, text: 'Chào bạn', sentByStaffName: 'Nhân viên A', sentAt: '2026-12-25T01:00:03Z' }] })
+    states.z1 = done({ hasMessage: true })
+    await open()
+    expect(screen.queryByTestId('zalo-send-attempt')).toBeNull()
+  })
+
+  it('tải lần đầu không gọi onSent; dòng tin có sau thì tải lại thêm một lần', async () => {
+    states.z1 = done()
+    const onRefreshDetail = vi.fn(() => Promise.resolve({}))
+    await open('z1', { onRefreshDetail })
+    expect(onRefreshDetail).not.toHaveBeenCalled()
+    states.z1 = done({ hasMessage: true })
+    await wait(15000)
+    expect(onRefreshDetail).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('zalo-send-attempt')).toBeNull()
+    await wait(15000)
+    expect(onRefreshDetail).toHaveBeenCalledTimes(1)
+  })
+
+  it('tải lại hội thoại hỏng thì giữ bong bóng và thử lại tới khi được', async () => {
+    const onRefreshDetail = vi.fn(() => Promise.resolve(false))
+    await open('z1', { onRefreshDetail })
+    states.z1 = done({ hasMessage: true })
+    await wait(15000)
+    expect(bubble()).toHaveTextContent('Đã gửi')
+    expect(bubble()).not.toHaveTextContent('Nội dung sẽ hiện')
+    onRefreshDetail.mockImplementation(() => Promise.resolve({}))
+    await wait(15000)
+    expect(onRefreshDetail).toHaveBeenCalledTimes(2)
     expect(screen.queryByTestId('zalo-send-attempt')).toBeNull()
   })
 
@@ -341,30 +406,275 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     expect(screen.getByText('Zalo cá nhân')).toBeInTheDocument()
   })
 
-  it('gửi lỗi mạng rồi sửa chữ: tải lại trạng thái, lượt đầu đã đi thì không gửi thêm', async () => {
+  const loseThenType = async (next) => {
     post = lost
-    await open()
     type('Chào bạn')
     await press(sendButton())
-    type('Chào bạn nhé')
-    states.z1 = view({ attempt: attempt({ status: 'da-gui', text: null, canCancel: false }) })
+    if (next !== undefined) type(next)
+    post = (config) => ok(config, view({ attempt: attempt({ id: 'a9', ...JSON.parse(config.data) }) }))
+  }
+
+  it('gửi lỗi mạng rồi sửa chữ: lượt đầu đã tới thì báo, giữ chữ, không gửi thêm', async () => {
+    await open()
+    await loseThenType('Chào bạn nhé')
+    states.z1 = done({ requestId: sentId() })
     await press(sendButton())
     expect(posts()).toHaveLength(1)
     expect(box()).toHaveValue('Chào bạn nhé')
     expect(screen.getByRole('alert')).toHaveTextContent('Tin trước đã tới CRM')
   })
 
-  it('gửi lỗi mạng rồi sửa chữ: chưa có lượt nào thì gửi bằng requestId mới', async () => {
-    post = lost
+  it.each([
+    ['chưa có lượt nào', null],
+    ['lượt mới nhất vẫn là lượt từ trước lần gửi', attempt({ id: 'a0', status: 'chua-gui', canCancel: false, text: 'cũ' })],
+  ])('gửi lỗi mạng rồi sửa chữ, %s: gửi bản mới bằng requestId mới', async (_, before) => {
+    states.z1 = view({ attempt: before })
+    await open()
+    await loseThenType('Chào bạn nhé')
+    const count = gets()
+    await press(sendButton())
+    expect(gets()).toBe(count + 1)
+    expect(posts()).toHaveLength(2)
+    expect(posts()[1].body.requestId).not.toBe(posts()[0].body.requestId)
+  })
+
+  it.each([['Chào bạn nhé'], [undefined]])('lượt mới nhất là của người khác (chữ %s): báo một lần, bấm nữa mới gửi', async (next) => {
+    await open()
+    await loseThenType(next)
+    states.z1 = done({ id: 'a7' })
+    if (next === undefined) await wait(15000)
+    await press(sendButton())
+    expect(posts()).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Chưa chắc tin trước đã tới CRM')
+    await press(sendButton())
+    expect(posts()).toHaveLength(2)
+    expect(posts()[1].body.requestId).not.toBe(posts()[0].body.requestId)
+  })
+
+  it('mất phản hồi nhưng tin đã tới: xoá ô và lỗi mạng; gõ lại đúng chữ đó là tin mới', async () => {
+    await open()
+    await loseThenType()
+    states.z1 = done({ requestId: sentId(), hasMessage: true })
+    await wait(15000)
+    expect(box()).toHaveValue('')
+    expect(screen.queryByRole('alert')).toBeNull()
+    type('Chào bạn')
+    await press(sendButton())
+    expect(posts()[1].body.requestId).not.toBe(posts()[0].body.requestId)
+  })
+
+  it('mất phản hồi, ô đã sửa thì báo tin trước đã tới và giữ chữ', async () => {
+    await open()
+    await loseThenType('chữ khác')
+    states.z1 = done({ requestId: sentId() })
+    await wait(15000)
+    expect(box()).toHaveValue('chữ khác')
+    expect(screen.getByRole('alert')).toHaveTextContent('Tin trước đã tới CRM')
+  })
+
+  it('mất phản hồi rồi lượt hỏng: chữ còn đó, lần bấm sau là requestId mới', async () => {
+    await open()
+    await loseThenType()
+    states.z1 = failed({ requestId: sentId() })
+    await wait(15000)
+    expect(box()).toHaveValue('Chào bạn')
+    await press(sendButton())
+    expect(posts()[1].body.requestId).not.toBe(posts()[0].body.requestId)
+  })
+
+  it('5xx không phải từ chối: thử lại dùng cùng requestId', async () => {
+    post = (config) => fail(config, 502, {})
     await open()
     type('Chào bạn')
     await press(sendButton())
-    type('Chào bạn nhé')
-    const before = gets()
     await press(sendButton())
-    expect(gets()).toBe(before + 1)
+    expect(posts()[1].body.requestId).toBe(posts()[0].body.requestId)
+  })
+
+  it('gửi lại bị lỗi mạng rồi bấm lại vẫn dùng cùng requestId', async () => {
+    states.z1 = view({ attempt: unknown() })
+    post = lost
+    await open()
+    for (let i = 0; i < 2; i += 1) {
+      await press(button('Gửi lại'))
+      await press(button('Vẫn gửi lại'))
+    }
     expect(posts()).toHaveLength(2)
-    expect(posts()[1].body.requestId).not.toBe(posts()[0].body.requestId)
+    expect(posts()[1].body.requestId).toBe(posts()[0].body.requestId)
+  })
+
+  it.each([
+    ['send', null],
+    ['cancel', attempt()],
+    ['confirm', unknown()],
+    ['resend', unknown()],
+  ])('200 không có trạng thái (%s): coi như không rõ kết quả, giữ chữ', async (kind, latest) => {
+    states.z1 = view({ attempt: latest })
+    post = (config) => Promise.resolve({ status: 200, data: '<html></html>', headers: {}, config })
+    await open()
+    type('Chào bạn')
+    if (kind === 'send') await press(sendButton())
+    if (kind === 'cancel') await press(button('Huỷ'))
+    if (kind === 'confirm') await press(button('Khách đã nhận'))
+    if (kind === 'resend') { await press(button('Gửi lại')); await press(button('Vẫn gửi lại')) }
+    expect(box()).toHaveValue('Chào bạn')
+    expect(screen.getByRole('alert')).toHaveTextContent('Không kết nối được')
+    if (kind === 'send') {
+      await press(sendButton())
+      expect(posts()[1].body.requestId).toBe(posts()[0].body.requestId)
+    }
+  })
+
+  it('từ chối đến trễ không bỏ requestId của lần gửi mới hơn', async () => {
+    const replies = []
+    post = (config) => new Promise((resolve, reject) => { replies.push({ config, reject }) })
+    const page = await open('z1')
+    type('tin một')
+    await press(sendButton())
+    page.rerender(ui('z2'))
+    page.rerender(ui('z1'))
+    await flush()
+    type('tin hai')
+    await press(sendButton())
+    await act(async () => { replies[1].reject(new Error('Network Error')) })
+    await act(async () => { conflict(replies[0].config, 'dang-co-tin').catch(replies[0].reject) })
+    await flush()
+    await press(sendButton())
+    expect(posts().at(-1).body.requestId).toBe(posts().at(-2).body.requestId)
+  })
+
+  it('trả lời cũ tới sau khi đổi người dùng không xoá chữ của người mới', async () => {
+    let finish
+    post = (config) => new Promise((resolve) => { finish = () => resolve(ok(config, view())) })
+    await open()
+    type('Chào bạn')
+    await press(sendButton())
+    cleanup()
+    useAuthStore.getState().clearAuth()
+    useAuthStore.getState().setAuth('t2', { id: 'u9', roles: ['Reviewer'] })
+    await open()
+    type('Chào bạn')
+    await act(async () => { finish() })
+    await flush()
+    expect(box()).toHaveValue('Chào bạn')
+  })
+
+  it('quay lại khi POST đang bay: trả lời trễ tải lại ngay; chữ đã sửa thì giữ', async () => {
+    let finish
+    post = (config) => new Promise((resolve) => { finish = () => resolve(ok(config, view({ attempt: attempt(JSON.parse(config.data)) }))) })
+    const page = await open('z1')
+    type('Chào bạn')
+    await press(sendButton())
+    page.rerender(ui('z2'))
+    await flush()
+    page.rerender(ui('z1'))
+    await flush()
+    type('chữ đã sửa')
+    states.z1 = view({ attempt: attempt({ requestId: sentId() }) })
+    await act(async () => { finish() })
+    await flush()
+    expect(bubble()).toHaveTextContent('Đang gửi')
+    expect(box()).toHaveValue('chữ đã sửa')
+  })
+
+  it('GET cũ về sau một thao tác mới thì bị bỏ', async () => {
+    states.z1 = view({ attempt: attempt() })
+    await open()
+    let late
+    const normal = crmApi.defaults.adapter
+    crmApi.defaults.adapter = (config) => (config.method === 'get' && config.url.startsWith('/zalo-personal/send')
+      ? new Promise((resolve) => { late = () => resolve(ok(config, view({ attempt: attempt() }))) })
+      : normal(config))
+    await wait(2000)
+    crmApi.defaults.adapter = normal
+    post = (config) => ok(config, view({ attempt: attempt({ status: 'chua-gui', reason: 'da-huy', canCancel: false }) }))
+    await press(button('Huỷ'))
+    await act(async () => { late() })
+    await flush()
+    expect(bubble()).toHaveTextContent('Chưa gửi')
+  })
+
+  it('GET của hội thoại đã rời về trễ không làm nó được hỏi tiếp', async () => {
+    let late
+    const normal = crmApi.defaults.adapter
+    crmApi.defaults.adapter = (config) => (config.url === '/zalo-personal/send/conversations/z1'
+      ? new Promise((resolve) => { late = () => resolve(ok(config, view({ attempt: attempt() }))) })
+      : normal(config))
+    const page = await open('z1')
+    crmApi.defaults.adapter = normal
+    page.rerender(ui('z2'))
+    await flush()
+    await act(async () => { late() })
+    calls.length = 0
+    await wait(15000)
+    expect(calls.map((call) => call.url)).toEqual(['/zalo-personal/send/conversations/z2'])
+  })
+
+  it('mode lạ thì khoá', async () => {
+    states.z1 = view({ mode: 'mode-moi' })
+    await open()
+    expect(box()).toBeDisabled()
+    expect(status()).toHaveTextContent('Chưa gửi được từ CRM')
+  })
+
+  it('cắt khoảng trắng đúng như máy chủ: bỏ U+0085, giữ U+FEFF', async () => {
+    await open()
+    type('\u0085chào\uFEFF')
+    await press(sendButton())
+    expect(posts()[0].body.text).toBe('chào\uFEFF')
+  })
+
+  it.each(['cho-may', 'da-nhan'])('còn lượt %s thì chưa gửi tin mới', async (state) => {
+    states.z1 = view({ attempt: attempt({ status: state }) })
+    await open()
+    type('tin mới')
+    expect(sendButton()).toBeDisabled()
+  })
+
+  it('hai lần gửi liền trước khi vẽ lại chỉ gọi API một lần', async () => {
+    post = () => new Promise(() => {})
+    await open()
+    type('Chào bạn')
+    const form = screen.getByTestId('zalo-send-form')
+    await act(async () => { fireEvent.submit(form); fireEvent.submit(form) })
+    await flush()
+    expect(posts()).toHaveLength(1)
+  })
+
+  it('tài khoản tắt gửi mà còn lượt chưa rõ: lỗi khi gửi lại vẫn hiện', async () => {
+    states.z1 = view({ mode: 'chua-bat', attempt: unknown() })
+    post = (config) => conflict(config, 'chua-bat')
+    await open()
+    await press(button('Gửi lại'))
+    await press(button('Vẫn gửi lại'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Tài khoản này chưa bật gửi từ CRM')
+  })
+
+  it('đọc đổi trạng thái cho trình đọc màn hình, không đọc số giây', async () => {
+    states.z1 = view({ attempt: attempt({ waitSeconds: 8 }) })
+    await open()
+    const announce = () => screen.getByTestId('zalo-send-announce')
+    expect(announce()).toHaveAttribute('role', 'status')
+    expect(announce()).toHaveTextContent('Đang gửi')
+    expect(announce()).not.toHaveTextContent(/\d/)
+    states.z1 = failed()
+    await wait(2000)
+    expect(announce()).toHaveTextContent('Chưa gửi. Chờ quá lâu nên không gửi')
+    states.z1 = view({ attempt: unknown() })
+    await wait(15000)
+    expect(announce()).toHaveTextContent('Chưa rõ. Mở Zalo xem')
+    states.z1 = done({ hasMessage: true })
+    await wait(15000)
+    expect(announce()).toHaveTextContent('Đã gửi')
+  })
+
+  it('màn hẹp dùng ô soạn gọn như Zalo OA', async () => {
+    vi.stubGlobal('matchMedia', (query) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} }))
+    await open()
+    expect(screen.getByTestId('zalo-send-form')).toHaveClass('crm-chat-input-box--compact')
+    expect(sendButton().parentElement).toHaveClass('crm-reply-toolbar')
+    expect(sendButton().parentElement).not.toHaveClass('crm-reply-toolbar--inline')
+    vi.unstubAllGlobals()
   })
 
   it('chưa tải được trạng thái thì hiện hướng dẫn cũ; lỗi sau khi đã tải thì khoá và giữ chữ', async () => {

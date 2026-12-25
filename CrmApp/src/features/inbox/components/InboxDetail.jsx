@@ -1063,7 +1063,7 @@ const InboxDetailBody = ({
             assignedName={assignedName}
             isMine={Boolean(auth.user?.id) && assignedUserId === auth.user.id}
             variables={replyVariables}
-            messages={loading ? undefined : conv?.messages}
+            narrow={narrow}
             onSent={() => onRefreshDetail?.()}
             guide={(
               <div className="crm-zalo-reply-notice crm-zalo-personal-guide" data-tone="info" data-testid="zalo-personal-reply-guide">
