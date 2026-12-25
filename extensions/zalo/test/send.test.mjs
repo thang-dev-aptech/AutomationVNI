@@ -205,3 +205,21 @@ test('tab đông cứng lúc dò: coi là chưa sẵn sàng sau 6 giây và th�
   assert.equal(w.pageTurn.holder(), '')
   assert.equal(w.of('send/claim').length, 0)
 })
+
+test('lần hỏi "bận" không có việc không đặt lại thời gian lùi', async () => {
+  // Trả lời nhận lượt sai dạng: vòng có việc mà không đi tới fire.
+  const w = world({ crm: { 'send/poll': body => body.busy ? idle : ok({ work: true, off: false }), 'send/claim': () => ok({}), 'send/result': () => ok({}) } })
+  w.chatSendWake()
+  await w.run()
+  assert.equal(w.of('send/claim').length, 1) // lùi 2 giây
+  const free = await w.pageTurn.acquire('other')
+  await w.run(2500)
+  assert.ok(w.of('send/poll').some(call => call.body.busy))
+  free()
+  await w.run()
+  assert.equal(w.of('send/claim').length, 2)
+  await w.run(3000) // lần hỏng thứ hai phải lùi 4 giây, không quay về 2 giây
+  assert.equal(w.of('send/claim').length, 2)
+  await w.run(2000)
+  assert.equal(w.of('send/claim').length, 3)
+})
