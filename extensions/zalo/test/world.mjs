@@ -31,6 +31,79 @@ const createCrm = () => {
     // contactList: CRM đã có loại giấy phép 'contact-list' chưa (false: bản cũ, trả 400). zaloIds: mã khách -> mã Zalo mà CRM biết.
     contactList: false, zaloIds: {}, refuseKind: {}, // refuseKind: loại lời gọi -> lý do 409
   }
+  // ── Gửi tin từ CRM (1.17.0): send/poll, send/claim, send/result theo hợp đồng ZaloPersonalSendController. Mặc định tắt: 404 như CRM bản cũ.
+  const sending = crm.send = {
+    on: false, off: false, pollMs: 25000, gapMs: 3000, claimStatus: 0, holdClaim: null, drop: { poll: 0, claim: 0 },
+    attempts: [], claims: [], results: [], polls: [], refused: new Set(), lastClaimAt: 0, open: 0, maxOpen: 0, waiters: new Set(),
+  }
+  const wake = () => { for (const notify of [...sending.waiters]) notify() }
+  /** Nhân viên bấm Gửi: lượt "chờ máy". */
+  crm.press = ({ threadId, isGroup = false, text }) => {
+    const attempt = { id: randomUUID(), threadId, isGroup, text, clientId: String(1700000000000 + sending.attempts.length), status: 'waiting', nonce: null, pressedAt: Date.now(), doneAt: 0 }
+    sending.attempts.push(attempt); wake()
+    return attempt
+  }
+  const workDelay = () => {
+    if (!sending.attempts.some(a => a.status === 'waiting') || sending.attempts.some(a => a.status === 'claimed')) return null
+    return Math.max(0, sending.lastClaimAt + sending.gapMs - Date.now())
+  }
+  // Phản hồi bị mất: đã có đầu trả lời rồi mới ngắt, nếu không Chrome tự phát lại ở tầng mạng.
+  const loseResponse = res => { res.writeHead(200, { 'content-length': '999', ...CORS }); res.write('{'); setTimeout(() => res.socket?.destroy(), 50) }
+  const sendRoute = async (req, res, path, body) => {
+    if (!sending.on) return send(res, 404, null, 'NOT_FOUND')
+    if (path === 'send/poll') {
+      const poll = { at: Date.now(), busy: body.busy === true, endedAt: 0, work: false }
+      sending.polls.push(poll); sending.open++; sending.maxOpen = Math.max(sending.maxOpen, sending.open)
+      let gone = false
+      const closed = () => { if (poll.endedAt) return; gone = true; poll.endedAt = Date.now(); sending.open--; wake() }
+      res.on('close', closed)
+      const reply = data => { if (gone) return; closed(); return send(res, 200, data) }
+      if (sending.off) return reply({ work: false, off: true })
+      const until = poll.at + sending.pollMs
+      while (!gone && Date.now() < until) {
+        const wait = poll.busy ? null : workDelay()
+        if (wait === 0) {
+          if (sending.drop.poll > 0) { sending.drop.poll--; closed(); return loseResponse(res) }
+          poll.work = true
+          return reply({ work: true, off: false })
+        }
+        await new Promise(resolve => {
+          const timer = setTimeout(done, Math.max(1, Math.min(wait ?? until, until - Date.now())))
+          function done() { clearTimeout(timer); sending.waiters.delete(done); resolve() }
+          sending.waiters.add(done)
+        })
+      }
+      return reply({ work: false, off: false })
+    }
+    if (path === 'send/claim') {
+      const claim = { at: Date.now(), nonce: body.nonce, reply: '' }
+      sending.claims.push(claim)
+      const refuse = (reason, retryAfterMs = null) => { claim.reply = reason; return send(res, 409, { reason, retryAfterMs }, 'ZALO_SEND_REFUSED') }
+      if (sending.claimStatus === 409) return refuse('qua-som', 5000)
+      if (sending.claimStatus) { claim.reply = String(sending.claimStatus); return send(res, sending.claimStatus, null, 'TEST') }
+      if (sending.refused.has(body.nonce) || sending.attempts.some(a => a.nonce === body.nonce)) return refuse('da-dung')
+      const gap = sending.lastClaimAt + sending.gapMs - Date.now()
+      if (gap > 0 || sending.attempts.some(a => a.status === 'claimed')) return refuse('qua-som', gap > 0 ? gap : 1000)
+      const attempt = sending.attempts.find(a => a.status === 'waiting')
+      if (!attempt) return refuse('khong-co-viec')
+      Object.assign(attempt, { status: 'claimed', nonce: body.nonce })
+      sending.lastClaimAt = Date.now(); claim.reply = 'ok'
+      if (sending.holdClaim) await sending.holdClaim // đã giao lượt, phản hồi còn trên đường
+      if (sending.drop.claim > 0) { sending.drop.claim--; return loseResponse(res) }
+      return send(res, 200, { attemptId: attempt.id, threadId: attempt.threadId, isGroup: attempt.isGroup, text: attempt.text, clientId: attempt.clientId, ttlMs: crm.ttlMs })
+    }
+    if (path === 'send/result') {
+      sending.results.push({ at: Date.now(), ...body })
+      const attempt = sending.attempts.find(a => a.nonce === body.nonce)
+      if (!attempt) {
+        if (body.outcome !== 'not-sent') return send(res, 404, null, 'NOT_FOUND')
+        sending.refused.add(body.nonce); return send(res, 200, { accepted: true })
+      }
+      attempt.status = body.outcome; attempt.doneAt = Date.now(); wake()
+      return send(res, 200, { accepted: true })
+    }
+    return send(res, 404, null, 'NOT_FOUND')
+  }
   const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
   crm.channel = channelOf
   const send = (res, status, data, errorCode = null) => { res.writeHead(status, { 'content-type': 'application/json', ...CORS }); res.end(JSON.stringify({ success: status >= 200 && status < 300, data, message: '', errorCode })) }
@@ -199,6 +272,7 @@ const createCrm = () => {
         return send(res, 404, null, 'NOT_FOUND')
       }
       if (path === 'heartbeat') return send(res, 200, { active: true })
+      if (path.startsWith('send/') && req.method === 'POST') return sendRoute(req, res, path, body)
       if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; if (crm.failChats) { res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ success: true, data: [] })) } return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
       if (path === 'profile' && req.method === 'PUT') {
         crm.profiles.push({ uid: info.uid, body, raw, at: Date.now() })
@@ -232,6 +306,8 @@ const createCrm = () => {
         return send(res, 200, { haltReason: ch.haltReason, haltSeq: ch.haltSeq })
       }
       if (path === 'active-calls' && req.method === 'POST') {
+        const sendLeft = sending.lastClaimAt + 15000 - Date.now()
+        if (sending.attempts.some(a => a.status === 'claimed') || sendLeft > 0) return reserveReply(res, 409, { reason: 'qua-som', retryAfterMs: Math.max(1000, sendLeft) }, 'ACTIVE_CALL_REFUSED')
         if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: crm.refuseAfterMs || 5000 }, 'ACTIVE_CALL_REFUSED')
         if (body.kind === 'contact-list' && !crm.contactList) return send(res, 400, null, 'VALIDATION')
         if (['group-list', 'old-messages'].includes(body.kind) && crm.noOldChats) return send(res, 400, null, 'VALIDATION') // CRM bản trước 1.16.0
@@ -328,6 +404,7 @@ const createZalo = () => {
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
     hiddenPeople: [], groupList: [], groupListError: 0, // groupList: mã nhóm tài khoản còn tham gia (getlg/v4)
     oldMessages: [], oldPage: 4, oldMode: 'ok', // oldMessages: tin cũ của chat cá nhân, mới tới cũ; oldMode: 'ok' | 'im-lang' | 'loi'
+    sends: [], holdSend: null, sendCode: 0, sendSeq: 0, // gửi tin chữ: mỗi yêu cầu nhận được là một dòng của `sends`
     sockets: new Set(), // holdHidden: một promise để trả danh sách chat ẩn chậm
   }
   const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
@@ -337,7 +414,7 @@ const createZalo = () => {
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
     if (url.pathname === '/api/login/getServerInfo' && url.searchParams.has('cham')) return setTimeout(() => json(res, { error_code: 0, data: {} }), Number(url.searchParams.get('cham')))
     if (url.pathname === '/api/login/getServerInfo') return json(res, { error_code: 0, data: {} }) // như Zalo Web thật: chỉ địa chỉ này có imei
-    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { group_cloud_message: [origin], group: [origin], group_poll: [origin], friend: [origin], profile: [origin] } } } })
+    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { chat: [origin], group_cloud_message: [origin], group: [origin], group_poll: [origin], friend: [origin], profile: [origin] } } } })
     if (url.pathname === '/chua-dang-nhap') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Zalo giả chưa đăng nhập</title>') }
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
@@ -397,6 +474,19 @@ const createZalo = () => {
       zalo.requests.push({ kind: 'profiles', at: Date.now(), ids })
       if (zalo.holdProfiles) await zalo.holdProfiles
       return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: { profiles: Object.fromEntries(ids.map(id => [id, { displayName: `Người ${id}`, avatar: `https://s120-ava-talk.zadn.vn/ANH-KHONG-GUI-${id}.jpg` }])) } }) })
+    }
+    if (url.pathname === '/api/message/sms' || url.pathname === '/api/group/sendmsg') {
+      let raw = ''; for await (const chunk of req) raw += chunk
+      const params = JSON.parse(open(SECRETS.sessionKey, new URLSearchParams(raw).get('params')))
+      const isGroup = url.pathname === '/api/group/sendmsg', msgId = String(7000000000000 + ++zalo.sendSeq)
+      zalo.sends.push({ at: Date.now(), isGroup, threadId: isGroup ? params.grid : params.toid, text: params.message, clientId: String(params.clientId), msgId, uid: zalo.uid })
+      if (zalo.holdSend) await zalo.holdSend
+      if (zalo.sendCode) return json(res, { error_code: zalo.sendCode, error_message: 'x', data: null })
+      json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, { error_code: 0, data: { msgId: Number(msgId) } }) })
+      // Zalo phát lại chính tin vừa gửi qua socket (chỉ khi test đã mở socket).
+      const echo = [{ msgId, cliMsgId: String(params.clientId), uidFrom: '0', idTo: isGroup ? params.grid : params.toid, ts: String(Date.now()), msgType: 'webchat', content: params.message }]
+      await zalo.pushSocket(isGroup ? 521 : 501, { data: isGroup ? { groupMsgs: echo } : { msgs: echo } })
+      return
     }
     if (url.pathname === '/api/other/path') { zalo.requests.push({ kind: 'redirect-target', path: url.pathname, at: Date.now() }); return json(res, { error_code: 0 }) }
     if (url.pathname === '/api/group/getmg-v2' && req.method === 'POST') {

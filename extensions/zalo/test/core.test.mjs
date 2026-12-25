@@ -1599,3 +1599,53 @@ test('classifySend: không chắc chưa gọi thì là không rõ', () => {
     ...[undefined, 0, '5', 1.5, 2 ** 31, -(2 ** 31) - 1].map(errorCode => ({ phase: 'sau-phat', reason: 'loi-zalo', errorCode }))]
   for (const answer of unknown) assert.deepEqual({ ...core.classifySend(answer) }, { outcome: 'unknown' }, JSON.stringify(answer))
 })
+
+test('lượt dùng trang: gửi tin chen trước ba việc khác đang đợi, không bao giờ có hai người giữ', async () => {
+  const turn = core.createPageTurn(), order = []
+  let holding = 0
+  const job = async (kind, name) => {
+    const release = await turn.acquire(kind)
+    holding++; assert.equal(holding, 1, `${name} giữ cùng lúc với người khác`); assert.equal(turn.holder(), kind)
+    order.push(name)
+    await new Promise(resolve => setImmediate(resolve))
+    holding--; release(); release() // gọi hai lần vô hại
+  }
+  const first = await turn.acquire('other')
+  const jobs = [job('other', 'a'), job('other', 'b'), job('other', 'c'), job('send', 'gửi')]
+  assert.equal(turn.holder(), 'other')
+  first(); first()
+  await Promise.all(jobs)
+  assert.deepEqual(order, ['gửi', 'a', 'b', 'c'])
+  assert.equal(turn.holder(), '')
+})
+
+test('lượt dùng trang: release hai lần không thả chỗ của người sau, changed() báo mỗi lần đổi người giữ', async () => {
+  const turn = core.createPageTurn()
+  let seen = turn.changed()
+  const first = await turn.acquire('other')
+  await seen
+  const second = turn.acquire('other')
+  seen = turn.changed()
+  first()
+  await seen
+  const release = await second
+  first()
+  assert.equal(turn.holder(), 'other', 'release cũ không được thả chỗ của lượt sau')
+  release()
+  assert.equal(turn.holder(), '')
+})
+
+test('phần nền thức dậy giữa lượt gửi: theo pha, không bao giờ gọi Zalo', () => {
+  assert.equal(core.sendWakeDecision('preparing'), 'drop')
+  assert.equal(core.sendWakeDecision('claiming'), 'not-sent')
+  assert.equal(core.sendWakeDecision('sending'), 'unknown')
+  assert.equal(core.sendWakeDecision('la'), 'unknown', 'pha lạ thì không được nói là chưa gửi')
+})
+
+test('tin của mình giữ cliMsgId để đếm, pickMessage không đưa trường đó vào hàng đợi', () => {
+  const raw = { msgId: '900', cliMsgId: '1700000000123', uidFrom: '0', idTo: '42', ts: '1700000000000', msgType: 'webchat', content: 'x' }
+  const mine = core.normalizeMessage(raw, false, 'me')
+  assert.equal(mine.cliMsgId, '1700000000123')
+  assert.equal('cliMsgId' in core.pickMessage(mine), false)
+  assert.equal('cliMsgId' in core.normalizeMessage({ ...raw, uidFrom: '77' }, false, 'me'), false, 'tin của khách không cần')
+})
