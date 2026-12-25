@@ -135,6 +135,68 @@ describe('công tắc gửi tin Zalo', () => {
   })
 })
 
+describe('công tắc gửi tin: sau review', () => {
+  it('Off: đang bật vẫn tắt được, đang tắt thì khoá; câu "chưa bật" gắn với công tắc', async () => {
+    show(account({}, { mode: 'Off', enabled: true }))
+    expect(screen.getByRole('switch', SWITCH)).toBeEnabled()
+    expect(screen.getByRole('switch', SWITCH)).toHaveAccessibleDescription('Máy chủ chưa bật gửi tin')
+    await click(screen.getByRole('switch', SWITCH))
+    expect(calls).toEqual([{ request: 'post /zalo-personal/send/accounts/c1/switch', body: { enabled: false } }])
+    cleanup()
+    show(account({}, { mode: 'Off' }))
+    expect(screen.getByRole('switch', SWITCH)).toBeDisabled()
+    expect(screen.getByRole('switch', SWITCH)).toHaveAccessibleDescription('Máy chủ chưa bật gửi tin')
+    cleanup()
+    show(account())
+    expect(screen.getByRole('switch', SWITCH)).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('nhãn công tắc và nút "Mở lại" nêu tên tài khoản', () => {
+    show(account({}, { pauseReason: 'loi-zalo' }))
+    expect(screen.getByRole('switch')).toHaveAccessibleName('Cho phép gửi từ CRM Zalo Tư vấn')
+    expect(screen.getByRole('button', { name: 'Mở lại gửi tin Zalo Tư vấn' })).toBeInTheDocument()
+  })
+
+  it('xác nhận xong thì hộp đóng ngay, không đợi máy chủ', async () => {
+    answer = () => new Promise(() => {})
+    show(account())
+    await click(screen.getByRole('switch', SWITCH))
+    await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Bật gửi' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('làm xong một thao tác thì làm tiếp được, cả công tắc lẫn "Mở lại"; "Mở lại" khoá khi đang chạy', async () => {
+    let answerNow
+    answer = (config) => new Promise((resolve) => { answerNow = () => resolve(ok(config)) })
+    show(account({}, { enabled: true, pauseReason: 'loi-zalo' }))
+    const resume = screen.getByRole('button', { name: /Mở lại/ })
+    for (const element of [screen.getByRole('switch', SWITCH), screen.getByRole('switch', SWITCH), resume, resume]) {
+      await click(element)
+      expect(resume).toBeDisabled()
+      await act(async () => answerNow())
+      expect(resume).toBeEnabled()
+    }
+    expect(requests().map((request) => request.split('/').pop())).toEqual(['switch', 'switch', 'resume', 'resume'])
+  })
+
+  it('hộp xác nhận không tự hiện lại hay còn bấm được khi khối bị ẩn, máy chủ tắt hoặc tài khoản đã bật', async () => {
+    const changes = [account({ isActive: false }), account({ purge: { status: 'cho' } }), account({ send: undefined }),
+      account({}, { mode: 'Off' }), account({}, { enabled: true })]
+    for (const changed of changes) {
+      const onChanged = vi.fn()
+      const view = show(account(), { onChanged })
+      await click(screen.getByRole('switch', SWITCH))
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      view.rerender(<ZaloSendSwitch account={changed} isAdmin onChanged={onChanged} />)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      view.rerender(<ZaloSendSwitch account={account()} isAdmin onChanged={onChanged} />)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      cleanup()
+    }
+    expect(calls).toEqual([])
+  })
+})
+
 describe('công tắc gửi tin trong Cài đặt', () => {
   const open = async (accounts, onSwitch) => {
     let current = accounts
@@ -164,6 +226,22 @@ describe('công tắc gửi tin trong Cài đặt', () => {
     expect(screen.getByText('Đã ngắt')).toBeInTheDocument()
   })
 
+  it('hai tài khoản: bật tài khoản thứ hai thì hộp hỏi và yêu cầu đúng của nó', async () => {
+    await open([account(), account({ channelId: 'c2', displayName: 'Zalo Tuyển sinh' })], (config) => ok(config))
+    await click(screen.getByRole('switch', { name: 'Cho phép gửi từ CRM Zalo Tuyển sinh' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Bật gửi từ CRM cho Zalo Tuyển sinh?')
+    await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Bật gửi' }))
+    expect(requests().filter((request) => request.startsWith('post '))).toEqual(['post /zalo-personal/send/accounts/c2/switch'])
+  })
+
+  it('bật mà máy chủ lỗi 500 thì báo lỗi chung, không nói tài khoản đã ngắt', async () => {
+    await open([account()], (config) => reply(config, 500, {}))
+    await click(screen.getByRole('switch', SWITCH))
+    await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Bật gửi' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Không lưu được thay đổi gửi tin. Hãy thử lại.')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('đã ngắt')
+  })
+
   it('lỗi khác thì báo không lưu được, công tắc giữ trạng thái thật', async () => {
     await open([account({}, { enabled: true })], (config) => reply(config, 500, {}))
     await click(screen.getByRole('switch', SWITCH))
@@ -177,7 +255,9 @@ describe('nhật ký gửi tin Zalo', () => {
   it('bốn thao tác mới có chữ tiếng Việt', async () => {
     const entry = (action, extra) => ({ at: '2026-12-10T01:00:00Z', actorName: 'Quản trị A', action, accountDisplayName: 'Zalo Tư vấn', ...extra })
     answer = (config) => ok(config, [entry('BatGuiTin'), entry('TatGuiTin'), entry('MoLaiGuiTin'),
-      entry('GuiTinTraiXacNhan', { targetName: 'Nhân viên B' })])
+      entry('GuiTinTraiXacNhan', { targetName: 'Nhân viên B', deviceName: 'Máy 1' }),
+      entry('GuiTinTraiXacNhan', { deviceName: 'Máy 1' }), entry('GuiTinTraiXacNhan', { targetName: 'Nhân viên B' }),
+      entry('GuiTinTraiXacNhan')])
     render(<ZaloAuditPanel />)
     const panel = screen.getByTestId('zalo-audit')
     await act(async () => { panel.open = true; fireEvent(panel, new Event('toggle')) })
@@ -185,6 +265,11 @@ describe('nhật ký gửi tin Zalo', () => {
     expect(lines[0]).toHaveTextContent('Quản trị A bật gửi tin từ CRM (Zalo “Zalo Tư vấn”)')
     expect(lines[1]).toHaveTextContent('Quản trị A tắt gửi tin từ CRM (Zalo “Zalo Tư vấn”)')
     expect(lines[2]).toHaveTextContent('Quản trị A mở lại gửi tin sau khi tạm dừng (Zalo “Zalo Tư vấn”)')
-    expect(lines[3]).toHaveTextContent('Quản trị A đã xác nhận khách nhận tin nhưng máy báo chưa gửi; người gõ tin: Nhân viên B (Zalo “Zalo Tư vấn”)')
+    const head = 'Quản trị A đã xác nhận khách nhận tin nhưng máy báo chưa gửi'
+    const tail = '(Zalo “Zalo Tư vấn”)'
+    expect(lines.slice(3).map((line) => line.textContent.replace(/^.*?(?=Quản trị A)/, ''))).toEqual([
+      `${head} (người gõ: Nhân viên B; máy: “Máy 1”) ${tail}`, `${head} (máy: “Máy 1”) ${tail}`,
+      `${head} (người gõ: Nhân viên B) ${tail}`, `${head} ${tail}`,
+    ])
   })
 })

@@ -18,14 +18,20 @@ const ACTION_TEXT = {
   BatGuiTin: 'bật gửi tin từ CRM',
   TatGuiTin: 'tắt gửi tin từ CRM',
   MoLaiGuiTin: 'mở lại gửi tin sau khi tạm dừng',
-  // Đã chốt "Khách đã nhận" mà sau đó máy báo chưa gọi Zalo; người đứng tên đích là người gõ tin.
-  GuiTinTraiXacNhan: 'đã xác nhận khách nhận tin nhưng máy báo chưa gửi; người gõ tin:',
+  // Đã chốt "Khách đã nhận" mà sau đó máy báo chưa gọi Zalo.
+  GuiTinTraiXacNhan: 'đã xác nhận khách nhận tin nhưng máy báo chưa gửi',
 }
 
 const describe = (entry) => {
   const parts = [entry.actorName || 'Người dùng', ACTION_TEXT[entry.action] || entry.action]
-  if (entry.targetName) parts.push(entry.targetName)
-  if (entry.deviceName) parts.push(`“${entry.deviceName}”`)
+  if (entry.action === 'GuiTinTraiXacNhan') {
+    // Đích là người gõ tin, thiết bị là máy nhận lượt: phải ghi nhãn, không thì tên máy đọc như tên người.
+    const detail = [entry.targetName && `người gõ: ${entry.targetName}`, entry.deviceName && `máy: “${entry.deviceName}”`].filter(Boolean)
+    if (detail.length) parts.push(`(${detail.join('; ')})`)
+  } else {
+    if (entry.targetName) parts.push(entry.targetName)
+    if (entry.deviceName) parts.push(`“${entry.deviceName}”`)
+  }
   if (entry.accountDisplayName) parts.push(`(Zalo “${entry.accountDisplayName}”)`)
   if (entry.newChannel) parts.push('· tài khoản mới')
   if (['XoaLichSuXong', 'XoaToanBoXong'].includes(entry.action) && entry.purgeConversations != null)

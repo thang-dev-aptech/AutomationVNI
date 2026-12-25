@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useId, useRef, useState } from 'react'
 import Button from '../../../shared/components/Button'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { pauseText } from '../../inbox/components/zaloPersonalSendText'
@@ -15,9 +15,13 @@ export default function ZaloSendSwitch({ account, isAdmin, onChanged }) {
   const [busy, setBusy] = useState(false)
   // Ref chặn bấm đúp trước khi React kịp khoá nút.
   const busyRef = useRef(false)
+  const offNoteId = useId()
   const { send } = account
   // Máy chủ không cho bật khi đã ngắt hoặc còn việc xoá chưa xong (kể cả xoá lỗi).
-  if (!send || !account.isActive || purgeOpen(account.purge) || purgeFailed(account.purge)) return null
+  const hidden = !send || !account.isActive || purgeOpen(account.purge) || purgeFailed(account.purge)
+  // Không còn bật được thì bỏ luôn câu hỏi đang mở, để nó không tự hiện lại về sau.
+  if (asking && (hidden || send.mode === 'Off' || send.enabled)) setAsking(false)
+  if (hidden) return null
 
   const run = async (action, errorFor) => {
     if (busyRef.current) return
@@ -47,14 +51,15 @@ export default function ZaloSendSwitch({ account, isAdmin, onChanged }) {
     <div className="crm-zalo-send">
       {isAdmin ? (
         <label>
-          <input type="checkbox" role="switch" checked={send.enabled} disabled={busy || send.mode === 'Off'}
+          <input type="checkbox" role="switch" checked={send.enabled} disabled={busy || (send.mode === 'Off' && !send.enabled)}
+            aria-describedby={send.mode === 'Off' ? offNoteId : undefined}
             aria-label={`Cho phép gửi từ CRM ${account.displayName}`}
             onChange={() => (send.enabled ? setEnabled(false) : setAsking(true))} />
           {' '}Cho phép gửi từ CRM
         </label>
       ) : <span>Gửi từ CRM: {send.enabled ? 'đang bật' : 'đang tắt'}</span>}
       <small>Lượt gửi hôm nay: {send.claimedToday}/{send.dailyLimit}</small>
-      {send.mode === 'Off' && <small>Máy chủ chưa bật gửi tin</small>}
+      {send.mode === 'Off' && <small id={offNoteId}>Máy chủ chưa bật gửi tin</small>}
       {send.mode === 'TestConversations' && <small>Đang chạy thử, chỉ một số chat gửi được</small>}
       {send.pauseReason && (
         <div className="crm-zalo-send-pause">
