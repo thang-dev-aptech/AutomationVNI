@@ -374,6 +374,8 @@ Mỗi hội thoại sẽ đo phải có một dòng riêng (`:0`, `:1`, `:2`…)
 
 **Khi có lỗi.** Zalo trả một mã lỗi chưa đo thì tin đó là "Chưa rõ", tài khoản tạm dừng gửi và dừng an toàn chung cũng bật. Admin bấm **Mở lại** trong Cài đặt là gửi được tiếp; dừng an toàn chung vẫn gỡ bằng **Gỡ dừng an toàn** trong tiện ích, trên máy ghép mới nhất. Ba lượt liên tiếp "Chưa rõ" cũng làm tài khoản tạm dừng.
 
+**Tab Zalo đứng.** Trang không trả lời trong 22 giây thì tin là "Chưa rõ". Trang tỉnh lại và cho biết chắc là chưa gọi Zalo thì CRM tự đổi thành "Chưa gửi" (lần đó vẫn được đếm vào ba lượt "Chưa rõ" liên tiếp). Vẫn ở "Chưa rõ" khi Chrome đã cho phần nền của tiện ích nghỉ trước lúc trang trả lời, hoặc trang đứng giữa lúc mã hoá rồi quá hạn 20 giây của cầu nối.
+
 **Cách gọi Zalo** tham khảo [zca-js](https://github.com/RFS-ADRENO/zca-js) 2.4.0 (giấy phép MIT), chỉ xem cách gọi, không nhúng thư viện.
 
 **Thứ tự triển khai:** cập nhật CRM trước, công tắc tổng tắt; cập nhật tiện ích trên các máy; đo; bật cho một tài khoản của trung tâm trong vài ngày; rồi mới bật cho các tài khoản khác.

@@ -153,8 +153,12 @@ const chatSendAttempt = async release => {
     const call = chatSendExpect(claim.clientId)
     const { threadId, isGroup, text, clientId, ttlMs } = claim
     // Đã chuyển lệnh: im lặng, quá hạn hay sai dạng đều là "không rõ". Chỉ gửi CRM những gì classifySend trả.
-    const verdict = C.classifySend(await within(sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ttlMs, threadId, isGroup, text, clientId }), PAGE_FIRE_MS))
+    const answering = sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ttlMs, threadId, isGroup, text, clientId })
+    const answer = await within(answering, PAGE_FIRE_MS)
+    const verdict = C.classifySend(answer)
     await chatSendFinish(run, verdict)
+    // Tab đứng quá hạn thì câu trả lời vẫn có thể tới sau. `run` giữ đúng nonce của lần này.
+    if (answer === null) answering.then(late => chatSendLate(run, late)).catch(() => {})
     if (verdict.msgId) { call.msgId = verdict.msgId; chatSendMatch() }
   } finally {
     // Lỗi giữa chừng còn để lại lượt dở: xử như phần nền vừa thức dậy.
@@ -164,24 +168,37 @@ const chatSendAttempt = async release => {
 
 // ── Báo cáo ─────────────────────────────────────────────────────────────────
 const SEND_COUNTS = { sent: 'gui_ok', 'not-sent': 'gui_khong-goi', unknown: 'gui_khong-ro' }
-/** Xoá lượt dở và lưu báo cáo trong cùng một lần ghi. Không có `report` thì chỉ xoá. */
-const chatSendFinish = (run, report) => locked(async () => {
+/** Xoá lượt dở và lưu báo cáo trong cùng một lần ghi. Không có `report` thì chỉ xoá. `clear` false: giữ lượt dở (của lần khác). */
+const chatSendFinish = (run, report, clear = true) => locked(async () => {
   const state = await load()
   await save({
-    chatSendRun: null,
+    ...(clear ? { chatSendRun: null } : {}),
     ...(report ? {
       chatSendReports: [...(state.chatSendReports || []), { link: run.link, nonce: run.nonce, ...report }].slice(-20),
       stats: bump(state.stats, { [report.outcome === 'zalo-error' ? `gui_loi_${report.errorCode}` : SEND_COUNTS[report.outcome]]: 1 }),
     } : {}),
   })
 })
+/**
+ * Câu trả lời muộn của trang (AC26): chỉ nhận câu "chắc chắn chưa gọi Zalo"; còn lại giữ "không rõ" đã báo.
+ * Phần nền bị tắt trước đó thì lời hứa mất theo, lượt cũng ở lại "không rõ".
+ */
+const chatSendLate = async (run, answer) => {
+  const verdict = C.classifySend(answer)
+  if (verdict.outcome !== 'not-sent') return
+  await chatSendFinish(run, verdict, false)
+  chatSendPollAbort?.abort() // vòng kế gửi báo cáo ngay, không đợi hết lần hỏi chờ
+  chatSendNap?.done()
+  chatSendWake()
+}
 const chatSendRecover = async () => {
   const { chatSendRun: run } = await load()
   if (!run) return
   const decision = C.sendWakeDecision(run.phase)
   await chatSendFinish(run, decision === 'drop' ? null : decision === 'not-sent' ? { outcome: 'not-sent', reason: 'chua-goi' } : { outcome: 'unknown' })
 }
-const chatSendForget = nonce => locked(async () => save({ chatSendReports: ((await load()).chatSendReports || []).filter(report => report.nonce !== nonce) }))
+// Một nonce có thể có hai báo cáo ("không rõ" rồi "chưa gửi" tới muộn): chỉ bỏ đúng báo cáo vừa xử.
+const chatSendForget = ({ nonce, outcome }) => locked(async () => save({ chatSendReports: ((await load()).chatSendReports || []).filter(report => report.nonce !== nonce || report.outcome !== outcome) }))
 const flushSendReports = async () => {
   const state = await load()
   if (!state.chatSendReports?.length) return
@@ -193,7 +210,7 @@ const flushSendReports = async () => {
       if (status === 0) return // không tới được CRM: vòng sau thử tiếp
       if (![200, 404, 400].includes(status)) continue // giữ lại, không chặn các báo cáo sau
     }
-    await chatSendForget(report.nonce)
+    await chatSendForget(report)
   }
 }
 

@@ -44,6 +44,7 @@ const world = ({ store = {}, crm = {} } = {}) => {
     loadTabDocs: async () => ({ 1: { docId: 'doc' } }),
     sendTab: async (tabId, message) => {
       page.push(message)
+      if (message.type === 'fire' && w.onFire) return w.onFire(message)
       if (message.type === 'send-ready' || message.type === 'prepare') return { ok: true, phase: 'truoc-phat', reason: 'san-sang' }
       return { ok: true, phase: 'sau-phat', reason: 'da-gui', msgId: '7001' }
     },
@@ -222,4 +223,83 @@ test('lần hỏi "bận" không có việc không đặt lại thời gian lùi
   assert.equal(w.of('send/claim').length, 2)
   await w.run(2000)
   assert.equal(w.of('send/claim').length, 3)
+})
+
+// ── Câu trả lời của trang tới sau hạn 22 giây (AC26) ──
+const HELD = { phase: 'truoc-phat', reason: 'het-han', ok: false }
+/** Mỗi lần fire treo; `answer[i](câu trả lời)` thả lần thứ i. */
+const frozen = (options = {}) => {
+  const answer = []
+  const w = world({ ...options, crm: { 'send/claim': () => ok(CLAIM), 'send/result': () => ({ status: 200 }), 'send/poll': workOnce(), ...options.crm } })
+  w.onFire = () => new Promise(resolve => answer.push(resolve))
+  return { w, answer }
+}
+const reported = w => w.of('send/result').map(call => `${call.body.nonce} ${call.body.outcome} ${call.body.reason ?? ''}`.trim())
+
+test('tab đứng quá 22 giây rồi trả "chưa gọi": báo thêm "chưa gửi" đúng nonce đó', async () => {
+  const { w, answer } = frozen()
+  w.chatSendWake()
+  await w.run(30000)
+  assert.deepEqual(reported(w), ['nonce-1 unknown'])
+  answer[0](HELD)
+  await w.run()
+  assert.deepEqual(reported(w), ['nonce-1 unknown', 'nonce-1 not-sent chua-goi'])
+  assert.deepEqual(w.data.chatSendReports, [])
+  assert.equal(w.fires().length, 1)
+})
+
+test('trả lời muộn mà có thể đã gọi Zalo (đã gửi, lỗi, không rõ, mất trang): vẫn chỉ "không rõ"', async () => {
+  for (const late of [{ phase: 'sau-phat', reason: 'da-gui', msgId: '7001' }, { phase: 'sau-phat', reason: 'loi-zalo', errorCode: 5 }, { phase: 'sau-phat', reason: 'khong-ro' }, { phase: 'truoc-phat', reason: 'la' }, null]) {
+    const { w, answer } = frozen()
+    w.chatSendWake()
+    await w.run(30000)
+    answer[0](late)
+    await w.run()
+    assert.deepEqual(reported(w), ['nonce-1 unknown'], JSON.stringify(late))
+  }
+})
+
+test('CRM chưa tới được khi câu muộn về: giữ cả hai báo cáo và gửi đúng thứ tự', async () => {
+  let online = false
+  const { w, answer } = frozen({ crm: { 'send/result': () => ({ status: online ? 200 : 0 }) } })
+  w.chatSendWake()
+  await w.run(30000)
+  answer[0](HELD)
+  await w.run()
+  assert.deepEqual(w.data.chatSendReports.map(row => row.outcome), ['unknown', 'not-sent'])
+  online = true
+  const before = w.of('send/result').length
+  w.chatSendReset()
+  await w.run()
+  assert.deepEqual(reported(w).slice(before), ['nonce-1 unknown', 'nonce-1 not-sent chua-goi'])
+  assert.deepEqual(w.data.chatSendReports, [])
+})
+
+test('câu muộn của lượt cũ không đụng lượt đang gửi', async () => {
+  let polls = 0
+  const { w, answer } = frozen({ crm: { 'send/poll': () => ++polls <= 2 ? ok({ work: true, off: false }) : undefined } })
+  w.chatSendWake()
+  await w.run(23000)
+  assert.equal(w.fires().length, 2)
+  answer[0](HELD)
+  await w.run()
+  assert.deepEqual(w.data.chatSendReports.map(row => `${row.nonce} ${row.outcome}`), ['nonce-1 not-sent']) // đi sau khi lượt này xong
+  assert.equal(w.data.chatSendRun.nonce, 'nonce-2') // lượt dở của lần sau còn nguyên
+  answer[1]({ phase: 'sau-phat', reason: 'da-gui', msgId: '7002' })
+  await w.run()
+  assert.deepEqual(reported(w), ['nonce-1 unknown', 'nonce-1 not-sent chua-goi', 'nonce-2 sent'])
+})
+
+test('phần nền bị tắt giữa chừng: chỉ "không rõ", không bao giờ "chưa gửi"', async () => {
+  for (const ms of [5000, 30000]) { // tắt trước và sau hạn 22 giây
+    const first = frozen()
+    first.w.chatSendWake()
+    await first.w.run(ms)
+    const second = world({ store: first.w.data, crm: { 'send/result': () => ({ status: 200 }) } })
+    second.chatSendWake()
+    await second.run(1000)
+    assert.ok([...reported(first.w), ...reported(second)].every(row => row === 'nonce-1 unknown'), `${ms}`)
+    assert.ok(reported(first.w).length + reported(second).length >= 1)
+    assert.equal(second.fires().length, 0)
+  }
 })
