@@ -61,8 +61,8 @@ public sealed partial class EfZaloPersonalSendStore
             var refusal = await ClaimRefusalAsync(channelId, state, now, ct);
             if (refusal is not null)
             {
-                await ZaloPersonalSendGate.CancelWaitingAsync(db, channelId, refusal, now, ct);
-                return (new(null, ZaloPersonalSendReasons.KhongCoViec), true);
+                var cancelled = await ZaloPersonalSendGate.CancelWaitingAsync(db, channelId, refusal, now, ct);
+                return (new(null, ZaloPersonalSendReasons.KhongCoViec), cancelled > 0);
             }
 
             var queue = await db.ZaloPersonalSendAttempts

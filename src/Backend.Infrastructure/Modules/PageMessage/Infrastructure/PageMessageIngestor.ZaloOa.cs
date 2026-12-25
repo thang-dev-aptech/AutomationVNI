@@ -1,3 +1,4 @@
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using Backend.Data;
@@ -46,8 +47,8 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
                     && c.IsActive && !c.IsDeleted && c.ExternalPageId == dto.OaExternalId
                 select d.Id).AnyAsync(ct);
             if (!activeDevice) throw new ZaloPersonalDeviceRevokedException();
-            var selectedChat = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channel.Id
-                && x.ThreadId == dto.ConversationExternalId && x.IsGroup == (dto.Kind == ZaloOaIncomingMessageKind.GmfGroup))
+            var selectedChat = await ZaloPersonalSendGate.ReceivedChats(db, channel.Id).Where(x => x.ThreadId == dto.ConversationExternalId
+                && x.IsGroup == (dto.Kind == ZaloOaIncomingMessageKind.GmfGroup))
                 .Select(x => new { x.SelectedAt, x.Name, x.AvatarUrl }).SingleOrDefaultAsync(ct);
             if (selectedChat is null) return false;
             selectedAt = selectedChat.SelectedAt;

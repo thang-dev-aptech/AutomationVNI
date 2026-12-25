@@ -14,8 +14,8 @@ internal static class ZaloPersonalSendGate
     public static Task<bool> IsReceivedAsync(AppDbContext db, Guid channelId, bool isGroup, string threadId, CancellationToken ct)
         => ReceivedChats(db, channelId).AnyAsync(x => x.IsGroup == isGroup && x.ThreadId == threadId, ct);
 
-    /// <summary>Mọi lượt đang chờ của tài khoản thành "Chưa gửi". Ghi thẳng xuống cơ sở dữ liệu, trong giao dịch của người gọi.</summary>
-    public static Task CancelWaitingAsync(AppDbContext db, Guid channelId, string reason, DateTime now, CancellationToken ct)
+    /// <summary>Mọi lượt đang chờ của tài khoản thành "Chưa gửi". Ghi thẳng xuống cơ sở dữ liệu, trong giao dịch của người gọi; trả số lượt đã đổi.</summary>
+    public static Task<int> CancelWaitingAsync(AppDbContext db, Guid channelId, string reason, DateTime now, CancellationToken ct)
         => db.ZaloPersonalSendAttempts.Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ZaloPersonalSendStatus.NotSent).SetProperty(x => x.Reason, reason)
                 .SetProperty(x => x.IsOpen, false).SetProperty(x => x.SettledAt, now), ct);

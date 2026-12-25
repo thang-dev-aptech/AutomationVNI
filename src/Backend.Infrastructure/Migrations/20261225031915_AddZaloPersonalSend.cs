@@ -157,6 +157,12 @@ namespace Backend.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "IX_ZaloPersonalSendAttempts_SocialChannelId_CreatedAt",
+                table: "ZaloPersonalSendAttempts",
+                columns: new[] { "SocialChannelId", "CreatedAt" },
+                filter: "\"IsOpen\" OR \"EncryptedText\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ZaloPersonalSendAttempts_SocialChannelId_Nonce",
                 table: "ZaloPersonalSendAttempts",
                 columns: new[] { "SocialChannelId", "Nonce" },

@@ -56,11 +56,42 @@ internal sealed class SendRig : IAsyncDisposable
         return db;
     }
 
-    public EfZaloPersonalSendStore Store()
+    public EfZaloPersonalSendStore Store() => Store(NewDb());
+
+    public EfZaloPersonalSendStore Store(AppDbContext db)
     {
-        var db = NewDb();
         return new EfZaloPersonalSendStore(db, Clock, Microsoft.Extensions.Options.Options.Create(Options),
             new ZaloPersonalSendLedger(db, Clock, Protector), Protector, Signal, new EfZaloPersonalStore(db, Clock));
+    }
+
+    /// <summary>
+    /// Giữ khoá hàng kênh, cho <paramref name="first"/> rồi <paramref name="second"/> xếp hàng chờ khoá, sau đó thả:
+    /// PostgreSQL cấp khoá theo thứ tự xếp hàng nên bên tới trước chạy trước.
+    /// </summary>
+    public async Task<(TFirst, TSecond)> RaceAsync<TFirst, TSecond>(Func<Task<TFirst>> first, Func<Task<TSecond>> second)
+    {
+        await using var holder = new AppDbContext(database.Options);
+        await using var tx = await holder.Database.BeginTransactionAsync();
+        await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {Channel} FOR UPDATE");
+        var a = Task.Run(first);
+        await BlockedAsync(1);
+        var b = Task.Run(second);
+        await BlockedAsync(2);
+        await tx.RollbackAsync();
+        return (await a, await b);
+    }
+
+    private async Task BlockedAsync(int count)
+    {
+        for (var i = 0; i < 1000; i++)
+        {
+            var blocked = await ReadAsync(db => db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+                .SingleAsync());
+            if (blocked >= count) return;
+            await Task.Delay(10);
+        }
+        Assert.Fail($"Không thấy đủ {count} giao dịch chờ khoá kênh.");
     }
 
     public async Task WriteAsync(Func<AppDbContext, Task> change)

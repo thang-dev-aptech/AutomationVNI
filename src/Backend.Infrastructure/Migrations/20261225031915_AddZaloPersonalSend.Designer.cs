@@ -4102,6 +4102,9 @@ namespace Backend.Migrations
                     b.HasIndex("SocialChannelId", "ClientMessageId")
                         .IsUnique();
 
+                    b.HasIndex("SocialChannelId", "CreatedAt")
+                        .HasFilter("\"IsOpen\" OR \"EncryptedText\" IS NOT NULL");
+
                     b.HasIndex("SocialChannelId", "Nonce")
                         .IsUnique()
                         .HasFilter("\"Nonce\" IS NOT NULL");

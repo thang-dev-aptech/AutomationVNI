@@ -222,29 +222,44 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
     [Fact]
     public async Task CancelAndClaimExcludeEachOther() // AC6
     {
-        for (var i = 0; i < 20; i++)
+        var outcomes = new HashSet<bool>();
+        for (var i = 0; i < 10; i++)
         {
             await rig.ReadyAsync();
             var id = await rig.SendAsync(await rig.ConversationAsync($"{3000 + i}"));
             var (cancelStore, claimStore) = (rig.Store(), rig.Store());
-            var cancel = Task.Run(() => cancelStore.CancelAsync(id, rig.Minh, default));
-            var claim = Task.Run(() => claimStore.ClaimAsync(rig.Device, Guid.NewGuid(), default));
-            await Task.WhenAll(cancel, claim);
-            var (cancelled, claimed) = (await cancel, (await claim)!);
+            Task<ZaloPersonalSendReply?> Cancel() => cancelStore.CancelAsync(id, rig.Minh, default);
+            Task<ZaloPersonalSendClaimReply?> Claim() => claimStore.ClaimAsync(rig.Device, Guid.NewGuid(), default);
+            var cancelFirst = i % 2 == 0;
+            ZaloPersonalSendReply cancelled;
+            ZaloPersonalSendClaimReply claimed;
+            if (cancelFirst)
+            {
+                var (x, y) = await rig.RaceAsync(Cancel, Claim);
+                (cancelled, claimed) = (x!, y!);
+            }
+            else
+            {
+                var (y, x) = await rig.RaceAsync(Claim, Cancel);
+                (cancelled, claimed) = (x!, y!);
+            }
+            outcomes.Add(claimed.Claim is null);
+            Assert.Equal(cancelFirst, claimed.Claim is null);
             if (claimed.Claim is null)
             {
-                Assert.Null(cancelled!.Error);
+                Assert.Null(cancelled.Error);
                 Assert.Equal("khong-co-viec", claimed.Reason);
                 await AssertNotSentAsync(id, "da-huy");
             }
             else
             {
-                Assert.Equal("da-xu-ly", cancelled!.Error);
+                Assert.Equal("da-xu-ly", cancelled.Error);
                 Assert.Equal(ZaloPersonalSendStatus.Claimed, await StatusAsync(id));
                 await rig.FinishAsync(id);
             }
             rig.Clock.Advance(Seconds(5));
         }
+        Assert.Equal(2, outcomes.Count);
     }
 
     [Fact]
@@ -670,5 +685,78 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         Assert.NotEqual(since, rig.Signal.Version(rig.Channel));
         // Đã đổi từ trước khi chờ thì trả ngay.
         Assert.True(rig.Signal.WaitAsync(rig.Channel, since, TimeSpan.FromMinutes(1), default).IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task ContentOfAClosedAttemptIsDroppedAfterADay()
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync();
+        var id = await rig.SendAsync(c);
+        await rig.Store().CancelAsync(id, rig.Minh, default);
+        Assert.Empty(await rig.Store().ListDueChannelsAsync(default));
+
+        rig.Clock.Advance(TimeSpan.FromHours(24));
+        Assert.Contains(rig.Channel, await rig.Store().ListDueChannelsAsync(default));
+        await SettleAsync();
+        Assert.Null((await rig.AttemptAsync(id)).EncryptedText);
+        Assert.Null((await rig.Store().GetViewAsync(c, default))!.Attempt!.Text);
+        Assert.Empty(await rig.Store().ListDueChannelsAsync(default));
+    }
+
+    [Fact]
+    public async Task ClaimingKeepsTheMachineReady()
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync();
+        await rig.SendAsync(c);
+        rig.Clock.Advance(Seconds(30));
+        await rig.ClaimAsync();
+        rig.Clock.Advance(Seconds(20));
+        Assert.Equal("san-sang", await ModeAsync(c));
+    }
+
+    [Fact]
+    public async Task TheFirstFailingCheckNamesTheRefusal()
+    {
+        var c = await rig.ConversationAsync();
+        // Không có máy đứng trước chữ sai.
+        Assert.Equal("khong-co-may", await CreateErrorAsync(c, "   "));
+        await rig.ReadyAsync();
+        await rig.SendAsync(c);
+        // Chữ sai đứng trước "đang có tin".
+        Assert.Equal("sai-noi-dung", await CreateErrorAsync(c, "   "));
+        // Tạm dừng đứng trước chat không còn được nhận.
+        await rig.WriteAsync(db => db.ZaloPersonalSelectedChats.ExecuteDeleteAsync());
+        await rig.WriteAsync(db => db.ZaloPersonalSendStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.PauseReason, "x")));
+        Assert.Equal("tam-dung", await CreateErrorAsync(c));
+    }
+
+    [Fact]
+    public async Task ARefusedClaimWithNothingWaitingDoesNotWakeThePoll()
+    {
+        await rig.ReadyAsync();
+        rig.Options.Mode = ZaloPersonalSendOptions.Off;
+        var since = rig.Signal.Version(rig.Channel);
+        Assert.Equal("khong-co-viec", await ClaimReasonAsync());
+        Assert.Equal(since, rig.Signal.Version(rig.Channel));
+    }
+
+    /// <summary>Trả về giá trị mà PostgreSQL không nhận, để lần lưu lượt mới ném lỗi.</summary>
+    private sealed class UnsavableProtector : IZaloPersonalSendProtector
+    {
+        public string Protect(string text) => "\0";
+        public string? Unprotect(string? value) => value;
+    }
+
+    [Fact]
+    public async Task AFailedWriteLeavesNothingToBeSavedLater()
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync();
+        rig.Protector = new UnsavableProtector();
+        await using var db = rig.NewDb();
+        await Assert.ThrowsAsync<DbUpdateException>(() => rig.Store(db).CreateAsync(c, Guid.NewGuid(), "x", rig.Minh, default));
+        Assert.Empty(db.ChangeTracker.Entries());
     }
 }

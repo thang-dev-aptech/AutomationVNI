@@ -288,6 +288,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => new { x.SocialChannelId, x.Status, x.CreatedAt });
             // Chỉ mục lọc "IsOpen" không phủ lượt đã đóng.
             e.HasIndex(x => new { x.PageConversationId, x.CreatedAt });
+            // Việc nền tìm tài khoản có lượt tới hạn: chỉ những lượt còn mở hoặc còn nội dung.
+            e.HasIndex(x => new { x.SocialChannelId, x.CreatedAt }).HasFilter("\"IsOpen\" OR \"EncryptedText\" IS NOT NULL");
             e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
             // Restrict: không việc dọn nào được xoá mất lượt trong im lặng.
             e.HasOne<PageConversationModel>().WithMany().HasForeignKey(x => x.PageConversationId).OnDelete(DeleteBehavior.Restrict);

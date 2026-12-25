@@ -110,8 +110,10 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     {
         var oldest = Now - ZaloPersonalSendLedger.ContentKeptFor;
         var due = await db.ZaloPersonalSendAttempts.AsNoTracking()
+            // Điều kiện đầu trùng bộ lọc của chỉ mục; lượt chờ và đã nhận luôn đang mở.
+            .Where(x => x.IsOpen || x.EncryptedText != null)
             .Where(x => x.Status == ZaloPersonalSendStatus.Waiting || x.Status == ZaloPersonalSendStatus.Claimed
-                || x.CreatedAt <= oldest && (x.EncryptedText != null || x.IsOpen))
+                || x.CreatedAt <= oldest)
             .Select(x => x.SocialChannelId).Distinct().ToListAsync(ct);
         var unresolved = await db.ZaloPersonalSendAttempts.AsNoTracking()
             .Where(x => x.Status == ZaloPersonalSendStatus.Unknown && x.IsOpen)
@@ -131,14 +133,21 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         db.ChangeTracker.Clear();
         T result;
         bool changed;
-        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        try
         {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
             var settled = await ledger.SettleAsync(channelId, MinGap, ct);
             db.ChangeTracker.Clear();
             (result, var worked) = await work();
             changed = settled || worked;
             await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            // Giao dịch đã huỷ: bỏ cả những gì còn theo dõi để lần lưu sau trên cùng DbContext không ghi nó.
+            db.ChangeTracker.Clear();
+            throw;
         }
         if (changed) signal.Raise(channelId);
         return result;
