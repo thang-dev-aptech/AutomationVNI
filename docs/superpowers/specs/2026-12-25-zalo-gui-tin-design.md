@@ -86,9 +86,13 @@ Trạng thái tự cập nhật khi hội thoại đang mở; máy tắt thì ô
 | Đang gửi | CRM đã nhận, đang chờ máy hoặc chờ Zalo | Huỷ, chỉ khi chưa máy nào nhận |
 | Đã gửi | Zalo trả mã tin, hoặc CRM thấy lại chính tin đó | — |
 | Chưa gửi | chắc chắn khách chưa nhận: không máy nào nhận trong 30 giây, bị huỷ, hoặc Zalo từ chối | Chữ trở lại ô soạn, sửa rồi gửi lại |
-| Chưa rõ | máy đã nhận nhưng không có kết quả chắc chắn | Kiểm tra trên Zalo; "Gửi lại" phải xác nhận khách có thể nhận hai lần |
+| Chưa rõ | máy đã nhận nhưng không có kết quả chắc chắn | Kiểm tra trên Zalo rồi chọn "Khách đã nhận" hoặc "Gửi lại" |
 
 - Mỗi hội thoại chỉ có một tin đang gửi hoặc chưa rõ. Muốn gửi tin tiếp thì chờ tin trước có kết quả. Đây là quy tắc đang dùng cho Zalo OA.
+- **Gỡ một tin "Chưa rõ" [đề xuất]:**
+  - "Khách đã nhận": tính là "Đã gửi", ghi tên người xác nhận. Người phụ trách và trạng thái hội thoại đổi như một tin gửi thành công của người đã gõ.
+  - "Gửi lại": gửi đúng nội dung cũ, sau khi nhân viên xác nhận khách có thể nhận hai lần. Tin cũ được đóng.
+  - Sau 24 giờ không ai xử lý: hội thoại tự mở khoá, tin vẫn ghi là "Chưa rõ", nội dung đã bị xoá nên không gửi lại được.
 - Ô soạn đã có chữ mới thì chữ của tin "Chưa gửi" không ghi đè; nó hiện ở tin lỗi kèm nút "Đưa vào ô soạn". **[đề xuất]**
 - Tin gửi thẳng trên điện thoại hoặc Zalo Web hiện như hiện nay, không gắn tên nhân viên.
 - Mẫu trả lời nhanh dùng được như Zalo OA. Nút hẹn giờ không hiện.
@@ -117,7 +121,7 @@ Nhân viên bấm Gửi
 
 **Hai loại thẻ.** Phiên đăng nhập CRM tạo, huỷ và xác nhận gửi lại. Thẻ thiết bị chỉ nhận lượt và báo kết quả của đúng kênh mình; không tạo được lượt.
 
-**Thứ tự với các việc khác của tiện ích [đề xuất].** Gửi tin được ưu tiên hơn tin cũ, tên nhóm và kết bạn. Nó chỉ chờ lời gọi đang chạy dở kết thúc, không chờ khoảng cách 15 giây. Các việc khác vẫn cách lần gọi Zalo gần nhất ít nhất 15 giây, tính cả lần gửi tin.
+**Thứ tự với các việc khác của tiện ích [đề xuất].** Gửi tin được ưu tiên hơn tin cũ, tên nhóm và kết bạn. Nó chỉ chờ lời gọi đang chạy dở kết thúc, không chờ khoảng cách 15 giây. Các việc khác giữ nguyên khoảng cách đang có giữa chúng với nhau, và phải cách lần gửi tin gần nhất ít nhất 15 giây.
 
 ## 6. Gửi tới Zalo
 
@@ -146,7 +150,7 @@ Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng 
 ## 7. Ghi vào CRM
 
 - **Một tin, một dòng.** Kết quả gửi và bản tin tiện ích thấy lại có thể tới theo thứ tự bất kỳ. Cả hai mang cùng mã tin Zalo và phải ra đúng một tin trong hội thoại, có tên người gõ.
-- **Tin "Chưa rõ" tự được chốt** khi tiện ích thấy lại nó. Ưu tiên khớp theo mã phía máy gửi (`clientId`) nếu số đo cho thấy mã này quay lại trong bản tin (`cliMsgId`). Nếu không thì khớp theo hội thoại, nội dung và thời gian như Zalo OA.
+- **Tin "Chưa rõ" tự được chốt** khi tiện ích thấy lại nó. Ưu tiên khớp theo mã phía máy gửi (`clientId`) nếu số đo cho thấy mã này quay lại trong bản tin (`cliMsgId`). Nếu không thì khớp theo hội thoại, nội dung và thời gian như Zalo OA. Tin đã được xác nhận bằng tay mà sau đó tiện ích mới thấy lại thì vẫn chỉ là một dòng.
 - **Người phụ trách:** chỉ ghi khi lượt chuyển sang "Đã gửi" và hội thoại chưa có người phụ trách, kể cả tên cũ dạng chữ. Hai người gửi gần nhau thì lượt thành công trước được ghi. Hội thoại đã được gán tay hoặc tự chia thì giữ nguyên.
 - **Trạng thái hội thoại** sau khi gửi: "Đã trả lời", số chưa đọc về 0, như các kênh khác.
 - **Nội dung chờ gửi** được mã hoá trong lượt gửi, xoá khi lượt đã chốt. Lượt "Chưa rõ" giữ tối đa 24 giờ. Nhật ký máy chủ không ghi nội dung tin hay mã Zalo của khách.
@@ -161,13 +165,15 @@ Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng 
 | Việc xảy ra | Phản ứng |
 |---|---|
 | Mã lỗi đã biết là của riêng một người nhận (bị chặn, không còn trong nhóm…) | chỉ tin đó "Chưa gửi" |
-| Mã lỗi khác từ Zalo khi gửi tin | tạm dừng gửi của tài khoản, và đặt dừng an toàn chung hiện có |
+| Mã lỗi khác từ Zalo khi gửi tin | tạm dừng gửi của tài khoản; đặt cả dừng an toàn chung hiện có để các việc khác cũng dừng |
 | Ba lượt "Chưa rõ" liên tiếp | tạm dừng gửi của tài khoản |
-| Dừng an toàn chung đang bật vì **lỗi Zalo** từ việc khác | chặn gửi tin cho tới khi dừng chung được gỡ |
-| Dừng an toàn chung vì lý do khác (không rõ kết quả, chưa bàn giao) | không chặn gửi tin |
+| Việc khác (tin cũ, kết bạn…) gặp **lỗi Zalo** làm bật dừng an toàn chung | tạm dừng gửi của tài khoản |
+| Dừng an toàn chung bật vì lý do khác (không rõ kết quả, chưa bàn giao) | không ảnh hưởng gửi tin |
 
+- **Hai trạng thái tách nhau, mỗi bên một chỗ gỡ.** Gửi tin chỉ nhìn "tạm dừng gửi" của tài khoản. Admin bấm "Mở lại" trong Cài đặt là gửi được ngay, dù dừng an toàn chung còn bật. Dừng an toàn chung vẫn gỡ trong tiện ích, trên máy ghép mới nhất, như hiện nay; "Mở lại" không đụng tới nó. **[đề xuất]**
 - Danh sách mã "của riêng một người nhận" ban đầu **rỗng** và chỉ thêm mã đã đo (§11).
-- Admin mở lại trong Cài đặt. Mở lại không tự gửi tin nào. Dừng an toàn chung vẫn gỡ trong tiện ích như hiện nay.
+- Vì danh sách này rỗng lúc đầu, khách đầu tiên đã chặn tài khoản sẽ làm tài khoản tạm dừng. Do đó mục đo 5 phải làm trước khi bật rộng.
+- Mở lại không tự gửi tin nào.
 
 **Công tắc tổng ở máy chủ**, cùng kiểu với kết bạn: **tắt** (mặc định), **chỉ chat thử** (chỉ các hội thoại ghi trong cấu hình), **bật**. Gửi được khi cả công tắc tổng và công tắc của tài khoản đều cho phép.
 
@@ -205,12 +211,14 @@ Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng 
 | AC15 | Chat vừa chuyển sang ẩn | 0 lời gọi Zalo; phản hồi không để lộ là chat ẩn |
 | AC16 | Đổi tài khoản Zalo, hoặc mở tab Zalo thứ hai, sau khi nhận lượt | 0 lời gọi Zalo, "Chưa gửi" |
 | AC17 | Tin thứ 201 trong ngày; hai tin cách nhau dưới 3 giây | tin 201 bị từ chối; tin thứ hai chờ đủ 3 giây |
-| AC18 | Zalo trả mã lạ | tin đó "Chưa gửi", tài khoản tạm dừng, lượt sau bị từ chối tới khi Admin mở lại |
+| AC18 | Zalo trả mã lạ | tin đó "Chưa gửi", tài khoản tạm dừng, lượt sau bị từ chối; Admin mở lại thì gửi được ngay, dù dừng an toàn chung còn bật |
 | AC19 | Đang lấy tin cũ hoặc kết bạn thì có tin cần gửi | tin gửi ngay sau lời gọi đang chạy; việc cũ chạy tiếp, không bị tính lỗi |
 | AC20 | Tin 2.000 và 2.001 ký tự, có dấu, biểu tượng cảm xúc, xuống dòng | 2.000 gửi nguyên văn; 2.001 bị từ chối trước khi tạo lượt |
 | AC21 | Hẹn giờ tin cho hội thoại Zalo cá nhân | vẫn bị từ chối |
 | AC22 | Xoá lịch sử tài khoản có lượt gửi | không còn lượt gửi nào của tài khoản |
-| AC23 | Bộ test hiện có của Zalo OA, Messenger, nhận tin, kết bạn, tin cũ | đạt như trước |
+| AC23 | Tin "Chưa rõ", nhân viên bấm "Khách đã nhận", sau đó tiện ích thấy lại tin | hội thoại mở khoá; một dòng tin; người phụ trách là người đã gõ |
+| AC24 | Tin "Chưa rõ" quá 24 giờ | hội thoại mở khoá, nội dung lưu tạm đã xoá, 0 lời gọi Zalo thêm |
+| AC25 | Bộ test hiện có của Zalo OA, Messenger, nhận tin, kết bạn, tin cũ | đạt như trước |
 
 ## 11. Đo trên Zalo thật trước khi bật
 
