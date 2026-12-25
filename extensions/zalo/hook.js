@@ -1,4 +1,4 @@
-// Chạy trong trang Zalo Web. Chỉ nghe, trừ hai loại lời gọi chủ động khi phần nền yêu cầu và đã có giấy phép của CRM: lịch sử một nhóm (getrecentv2/getoldv2, như getCloudMessage của zca-js) và tên nhóm (getmg-v2). Mỗi lời gọi đi hai bước prepare rồi fire. Không gửi tin, không sửa dữ liệu trang nhận được, không bao giờ phát ra khoá phiên, cookie hay imei.
+// Chạy trong trang Zalo Web. Chỉ nghe, trừ hai loại lời gọi chủ động khi phần nền yêu cầu và đã có giấy phép của CRM: lịch sử một nhóm (getrecentv2/getoldv2, như getCloudMessage của zca-js) và tên nhóm (getmg-v2). Từ 1.17.0 thêm gửi một tin chữ nhân viên bấm gửi trên CRM (send-text). Mỗi lời gọi đi hai bước prepare rồi fire. Không tự gửi tin, không sửa dữ liệu trang nhận được, không bao giờ phát ra khoá phiên, cookie hay imei.
 (() => {
   'use strict'
   try {
@@ -504,10 +504,17 @@
     const nativeSend = NativeWebSocket?.prototype?.send
     let keySocket = null // socket mới nhất của trang đã nhận khoá phiên; không bao giờ là Worker
     let oldWait = null // { socket, page(messages, payload), error(code), bad() }: đang đợi các gói tin cũ vừa xin
+    // Phiên bị Zalo ngắt (nơi khác mở Zalo Web): nhớ socket đang giữ khoá lúc đó, socket mới nhận khoá thì dấu tự hết.
+    // Dấu hiệu theo zca-js (lệnh 3000, đóng 3000/3003), chưa đo trên Zalo thật.
+    let cutSocket = null
+    const sessionCut = () => !!cutSocket && cutSocket === keySocket
     const enqueue = (data, channel, source) => {
       const owner = ownUid() // chủ của dữ liệu là UID lúc frame vào trang, không phải lúc giải mã xong
       const next = (chains.get(channel) || Promise.resolve()).then(async () => {
-        const frame = core.readFrame(data instanceof Blob ? await data.arrayBuffer() : data)
+        const raw = data instanceof Blob ? await data.arrayBuffer() : data
+        const head = core.toBytes(raw)
+        if (channel === keySocket && head?.[0] === 1 && (head[1] | head[2] << 8) === 3000 && head[3] === 0) cutSocket = channel // gói này có thể không có thân JSON
+        const frame = core.readFrame(raw)
         if (!frame) return
         if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel; return }
         const waiting = frame.cmd === core.OLD_CMD && frame.subCmd === 1 && oldWait?.socket === channel ? oldWait : null
@@ -533,18 +540,24 @@
       }).catch(() => {})
       chains.set(channel, next)
     }
-    const wrap = (name, listen) => quiet(() => {
+    // Đi cùng hàng với các gói của socket đó: đóng ngay sau gói khoá vẫn được tính.
+    const closed = (code, socket) => {
+      if (code !== 3000 && code !== 3003) return
+      chains.set(socket, (chains.get(socket) || Promise.resolve()).then(() => { if (socket === keySocket) cutSocket = socket }))
+    }
+    const wrap = (name, listen, onClose) => quiet(() => {
       const Original = globalThis[name]
       if (typeof Original !== 'function') return
       globalThis[name] = new Proxy(Original, {
         construct(target, args, newTarget) {
           const instance = Reflect.construct(target, args, newTarget)
           quiet(() => instance.addEventListener('message', event => quiet(() => listen(event.data, instance))))
+          if (onClose) quiet(() => instance.addEventListener('close', event => quiet(() => onClose(event.code, instance))))
           return instance
         },
       })
     })
-    wrap('WebSocket', (data, socket) => enqueue(data, socket, 'socket'))
+    wrap('WebSocket', (data, socket) => enqueue(data, socket, 'socket'), closed)
     wrap('Worker', (value, worker) => {
       if (core.toBytes(value) || value instanceof Blob) enqueue(value, worker, 'socket')
       else if (value && typeof value === 'object') { noteShape('worker', value); const read = readObject(value); emitMessages(read.messages, 'page', undefined, read.uid) }
@@ -573,7 +586,7 @@
     const markUsed = nonce => { used.add(nonce); if (used.size > 200) used.delete(used.values().next().value) }
     const readiness = task => task === 'old-messages' ? { hasKey: !!keySocket && keys.has(keySocket), hasBase: keySocket?.readyState === 1 && typeof nativeSend === 'function', hasImei: true, hasVersion: true } : ({
       hasKey: !!core.keyBytes(groupKey),
-      hasBase: task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'contact-list' ? !!core.profileBase(groupMap) : task === 'group-list' ? !!core.groupListBase(groupMap) : task === 'group-members' ? !!core.groupBase(groupMap) && !!core.profileBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
+      hasBase: task === core.SEND_TASK ? !!core.chatBase(groupMap) && !!core.groupBase(groupMap) : task.startsWith('friend-') ? !!core.friendBase(groupMap) : task === 'contact-list' ? !!core.profileBase(groupMap) : task === 'group-list' ? !!core.groupListBase(groupMap) : task === 'group-members' ? !!core.groupBase(groupMap) && !!core.profileBase(groupMap) : task === 'group-history' ? !!core.cloudBase(groupMap) : !!core.groupBase(groupMap),
       hasImei: !!imeiOf(),
       hasVersion: !!versionOf(),
     })
@@ -582,6 +595,7 @@
       mode, task, nonce: command.nonce, uid: record?.uid ?? command.uid, ownUid: ownUid(), hidden: hs.hidden ? new Set(hs.hidden) : null, hiddenOwner: hs.hiddenOwner,
       itemId: command.itemId, peerUid: command.peerUid, groupId: command.groupId, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor === undefined ? null : command.cursor, isOld: command.isOld,
       usedNonces: used, preparedNonce: record?.nonce, ttlMs: command.ttlMs,
+      cut: sessionCut(), send: { threadId: command.threadId, isGroup: command.isGroup, text: command.text, clientId: command.clientId },
       monoAge: record ? performance.now() - record.prepMono : NaN, wallAge: record ? Date.now() - record.prepWall : NaN,
       otherDocAge: otherDocAt === null ? null : performance.now() - otherDocAt,
       sinceLastActive: performance.now() - lastActiveAt, lastWasFriend: lastActiveTask.startsWith('friend-'), sinceSameKind: performance.now() - (friendAt[task] ?? -Infinity), busy, ...readiness(task),
@@ -590,12 +604,12 @@
     const prepare = async (command, id) => {
       const task = command.task
       const stub = { nonce: command.nonce, uid: command.uid, groupId: command.groupId, ids: command.ids, cursor: command.cursor, isOld: command.isOld, itemId: command.itemId, peerUid: command.peerUid }
-      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'group-members', 'contact-list', 'group-list', 'old-messages', 'friend-lookup', 'friend-request'].includes(task))) return refuse(id, 'sai-lenh')
+      if (typeof command.uid !== 'string' || (!['group-history', 'group-names', 'group-members', 'contact-list', 'group-list', 'old-messages', 'friend-lookup', 'friend-request', core.SEND_TASK].includes(task))) return refuse(id, 'sai-lenh')
       const prepMono = performance.now()
       const prepWall = Date.now()
       const reason = core.preSendReason(contextFor('prepare', task, stub, null))
       if (reason) return refuse(id, reason)
-      if (task.startsWith('friend-') || task === 'old-messages') {
+      if (task.startsWith('friend-') || task === 'old-messages' || task === core.SEND_TASK) {
         prepared = { ...stub, task, prepMono, prepWall }
         return emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
       }
@@ -634,6 +648,10 @@
           if (!reply.ok) return result(id, { ok: false, reason: 'loi-mang' })
           text = await reply.text()
         } catch { return result(id, { ok: false, reason: 'loi-mang' }) }
+        if (record.task === core.SEND_TASK) {
+          const decoded = await core.readSendReply(record.key, text)
+          return result(id, { ok: decoded.reason === 'da-gui', ...decoded, ageMs: undefined }) // gửi tin không tính vào nhịp của việc khác
+        }
         if (record.task.startsWith('friend-')) {
           const decoded = await core.readFriendReply(groupKey, text, record.task === 'friend-lookup' ? 'lookup' : 'request')
           if (decoded.reason !== 'da-gui') return result(id, { ok: false, ...decoded })
@@ -739,6 +757,7 @@
       if (friend && (record.task === 'friend-lookup' ? typeof command.phone !== 'string' || !/^\+84\d{9}$/.test(command.phone) || command.message !== undefined : typeof command.message !== 'string' || !command.message || command.message.length > 150 || command.phone !== undefined)) return refuse(id, 'sai-lenh')
       busy = true
       markUsed(record.nonce)
+      if (record.task === core.SEND_TASK) return fireSend(command, id, record)
       if (friend) {
         try {
           const version = versionOf()
@@ -758,13 +777,41 @@
       lastActiveTask = record.task
       if (friend) friendAt[record.task] = lastActiveAt
       if (record.task === 'old-messages') return askOld(record, id)
+      call(record, id)
+    }
+    const call = (record, id) => {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 15000)
       let request
       try {
+        record.called = true // từ đây không còn được nói "chưa gọi"
         request = nativeFetch.call(globalThis, record.url, { ...record.init, credentials: 'include', redirect: 'error', cache: 'no-store', signal: controller.signal })
       } catch { request = Promise.reject(new Error('fetch')) }
       finish(record, id, request, controller).finally(() => clearTimeout(timer))
+    }
+    // Gửi tin: mã hoá xong mới kiểm lại, rồi gọi ngay. Không đụng lastActiveAt/lastActiveTask và không có giới hạn giờ.
+    const fireSend = async (command, id, record) => {
+      try {
+        const { threadId, isGroup, text, clientId } = command
+        record.key = groupKey
+        const params = core.sendTextParams({ text, clientId, imei: imeiOf(), threadId: isGroup ? core.canonicalGroupId(threadId) : threadId, isGroup })
+        const encrypted = await core.aesEncode(record.key, stringify(params))
+        record.url = core.sendTextUrl({ map: groupMap, version: versionOf(), isGroup })
+        record.init = { method: 'POST', body: new URLSearchParams({ params: encrypted }) }
+      } catch { busy = false; return refuse(id, 'sai-lenh') }
+      const again = core.preSendReason({ ...contextFor('fire', record.task, { ...command, uid: record.uid }, record), busy: false })
+      if (again) { busy = false; return refuse(id, again) }
+      if (groupKey !== record.key) { busy = false; return refuse(id, 'khac-ban-chuan-bi') } // đã mã hoá bằng khoá của phiên trước
+      try { call(record, id) } catch (error) {
+        if (!record.called) { busy = false; throw error }
+        result(id, { ok: false, reason: 'khong-ro', ageMs: undefined })
+      }
+    }
+    // Phần nền hỏi trước khi chờ việc: đủ điều kiện gửi hay chưa. Không giữ bản chuẩn bị, không gọi mạng; đang bận vẫn là sẵn sàng.
+    const sendReady = (command, id) => {
+      const reason = core.preSendReason({ ...contextFor('prepare', core.SEND_TASK, { nonce: crypto.randomUUID(), uid: command.uid }, null), busy: false })
+      if (reason) return refuse(id, reason)
+      emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
     }
     const dryRun = id => {
       const names = readiness('group-names')
@@ -780,6 +827,7 @@
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'fire': fire(command, id).catch(() => refuse(id, 'sai-lenh')); return
+        case 'send-ready': sendReady(command, id); return
         case 'replay': if (command.messages === true) { if (replayRecent(command.gen, command.uid)) emitConversations(command.gen, command.uid).catch(() => {}) } else if (command.list === true) learnList(command.uid).catch(() => {}); else announce(); return
         case 'shape-report': shapeReport(id).catch(() => {}); return
         case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run

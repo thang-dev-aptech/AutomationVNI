@@ -76,6 +76,9 @@ export const zaloPersonalApi = {
     const clockOffset = Number.isNaN(serverTime) ? 0 : serverTime - Date.now()
     return { accounts: unwrap(res) ?? [], now: Date.now() + clockOffset, clockOffset }
   },
+  /** Gửi tin từ CRM: chỉ Admin. 404 khi bật nghĩa là tài khoản đã ngắt hoặc đang xoá. */
+  setSend: async (channelId, enabled) => unwrap(await crmApi.post(`/zalo-personal/send/accounts/${channelId}/switch`, { enabled })),
+  resumeSend: async (channelId) => unwrap(await crmApi.post(`/zalo-personal/send/accounts/${channelId}/resume`)),
   createPairingCode: async () => unwrap(await crmApi.post('/zalo-personal/pairing-codes')),
   revokeDevice: async (id) => crmApi.delete(`/zalo-personal/devices/${id}`),
   disconnect: async (channelId) => crmApi.delete(`/zalo-personal/accounts/${channelId}`),

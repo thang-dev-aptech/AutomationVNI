@@ -10,11 +10,13 @@ using System.Text.Json;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 
 public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
-    IZaloOaPageMessageIngestor? zaloIngestor = null, IFriendCallPort? friendCalls = null) : IZaloPersonalStore
+    IZaloOaPageMessageIngestor? zaloIngestor = null, IFriendCallPort? friendCalls = null,
+    IOptions<ZaloPersonalSendOptions>? sendOptions = null) : IZaloPersonalStore
 {
     public async Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct)
     {
@@ -42,6 +44,10 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             .Select(x => new { x.Id, Name = x.FullName ?? x.Email, x.LockoutEnd }).ToDictionaryAsync(x => x.Id, ct);
         var nowOffset = clock.GetUtcNow();
         var purges = await LatestPurgesAsync(ids, ct);
+        var sends = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
+            .ToDictionaryAsync(x => x.SocialChannelId, ct);
+        var sendSettings = sendOptions?.Value ?? new ZaloPersonalSendOptions();
+        var today = ZaloPersonalSendRules.VietnamDay(nowOffset.UtcDateTime);
         // Số dòng sẽ bị xoá nếu Admin bấm "xoá lịch sử chat", tính cả hội thoại đã ẩn trước đó (worker xoá cả chúng).
         var conversationCounts = await db.PageConversations.AsNoTracking().Where(x => ids.Contains(x.SocialChannelId))
             .GroupBy(x => x.SocialChannelId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
@@ -60,7 +66,12 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             staff.TryGetValue(c.Id, out var sp)
                 ? new ZaloPersonalStaffPairing(sp.PairedByUserId, users.TryGetValue(sp.PairedByUserId, out var su) ? su.Name : null, sp.PairedAt)
                 : null,
-            purges.GetValueOrDefault(c.Id), conversationCounts.GetValueOrDefault(c.Id), messageCounts.GetValueOrDefault(c.Id))).ToArray();
+            purges.GetValueOrDefault(c.Id), conversationCounts.GetValueOrDefault(c.Id), messageCounts.GetValueOrDefault(c.Id),
+            SendInfo(sends.GetValueOrDefault(c.Id)))).ToArray();
+
+        ZaloPersonalSendAccountInfo SendInfo(ZaloPersonalSendStateModel? state)
+            => new(state?.Enabled ?? false, state is not null && state.Day == today ? state.ClaimedToday : 0, sendSettings.DailyLimit,
+                state?.PauseReason, state?.PausedAt, sendSettings.EffectiveMode);
     }
 
     public Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct) => RevokeDeviceAsync(deviceId, Guid.Empty, null, ct);
@@ -121,6 +132,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
         await HaltForUnhandedRevocationAsync(channelId, active, now, ct);
         await PauseFriendsAsync(channelId, FriendCalls.ConnectionPause, now, ct);
+        // Ghép lại phải do Admin bật gửi lại. Lượt đã nhận có thể đã tới Zalo nên để nguyên, quá hạn thì thành "Chưa rõ".
+        await ZaloPersonalSendGate.DisableAsync(db, channelId, ZaloPersonalSendReasons.ChuaBat, now, ct);
         // Ghép lại phải chọn chat từ đầu, không tự chuyển tiếp các chat đã chọn trước khi ngắt.
         await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         // Ngắt kênh xoá hồ sơ chính chủ (ảnh, số): ghép lại phải nhận hồ sơ mới từ tiện ích.
@@ -220,11 +233,17 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
     /// <summary>Tên tạm tiện ích dùng khi chưa đọc được tên tài khoản. Phải trùng với chữ trong tiện ích.</summary>
     private const string UnknownAccountName = "Tài khoản Zalo";
 
-    public async Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct)
+    public Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct)
+        => HeartbeatAsync(deviceId, zaloUserId, displayName, ct, null);
+
+    public async Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct,
+        string? extensionVersion)
     {
         var now = clock.GetUtcNow().UtcDateTime;
+        // Chữ do máy gửi: quá cột (20) hay có ký tự lạ thì coi như không có, không làm hỏng nhịp báo sống.
+        var version = extensionVersion?.Trim() is { Length: > 0 and <= 20 } text && text.All(c => c is > ' ' and <= '~') ? text : null;
         var active = await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE "ZaloPersonalDevices" AS d SET "LastSeenAt" = {now}
+            UPDATE "ZaloPersonalDevices" AS d SET "LastSeenAt" = {now}, "ExtensionVersion" = {version}
             FROM "SocialChannels" AS c
             WHERE d."Id" = {deviceId} AND d."SocialChannelId" = c."Id" AND d."RevokedAt" IS NULL
               AND c."IsActive" AND NOT c."IsDeleted" AND c."ChannelType" = {(int)SocialChannelType.ZaloPersonal}
@@ -285,7 +304,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
     /// Mỗi chat đã có tên trong danh sách có một hội thoại, kể cả khi chưa có tin nào, để hộp thư CRM đủ số chat như Zalo. Chat chưa có tên
     /// thì chưa tạo: kho của Zalo Web giữ cả chat không còn trong danh sách người dùng thấy, và chat đó chỉ có mã số. Tên tới sau, hoặc có
     /// tin, thì hội thoại mới được tạo. Hội thoại mới chưa có người phụ trách và không tạo khách: hai việc đó chờ tin đầu tiên của khách.
-    /// Hội thoại chưa có gì bên trong bị xoá hẳn khi chat rời danh sách (bỏ chọn, vừa ẩn) hoặc khi nó vẫn chỉ mang mã số; đã có tin hoặc
+    /// Hội thoại chưa có gì bên trong bị xoá hẳn khi chat rời danh sách (bỏ chọn, vừa ẩn) hoặc khi nó vẫn chỉ mang mã số; đã có tin, lượt gửi hoặc
     /// có người thao tác thì giữ nguyên. Mở ra xem (đánh dấu đã đọc) không tính là thao tác. Người gọi đã giữ khoá hàng kênh.
     /// </summary>
     private async Task SyncEmptyConversationsAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, DateTime now, CancellationToken ct)
@@ -308,6 +327,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
                   AND NOT EXISTS (SELECT 1 FROM "CrmTagLinks" AS t WHERE t."TargetId" = c."Id" AND t."TargetType" = {(int)CrmTagTargetType.PageConversation})
                   AND NOT EXISTS (SELECT 1 FROM "CrmOpportunities" AS o WHERE o."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "CrmScheduledMessages" AS s WHERE s."PageConversationId" = c."Id")
+                  AND NOT EXISTS (SELECT 1 FROM "ZaloPersonalSendAttempts" AS a WHERE a."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "MessageActionLogs" AS l WHERE l."PageConversationId" = c."Id" AND l."ActionType" <> {(int)MessageActionType.MarkRead})
                 ORDER BY c."Id" FOR UPDATE OF c),
             reads AS (DELETE FROM "MessageActionLogs" AS l USING gone WHERE l."PageConversationId" = gone."Id")
@@ -420,7 +440,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         if (identity is null) return null;
         if (zaloIngestor is null) throw new InvalidOperationException("Zalo message ingestion is unavailable.");
         var results = new List<ZaloPersonalMessageResult>(messages.Count);
-        var selected = (await db.ZaloPersonalSelectedChats.AsNoTracking().Where(x => x.SocialChannelId == identity.ChannelId)
+        var selected = (await ZaloPersonalSendGate.ReceivedChats(db, identity.ChannelId)
             .Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct)).Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
         // Mốc của lần xoá lịch sử gần nhất: tin cũ mà Zalo Web hiện lại sau khi ghép lại không được ghi lại vào CRM.
         // Lần gần nhất là "xoá toàn bộ" thì không chặn: Admin đã chọn để tài khoản này được lấy lại như mới.

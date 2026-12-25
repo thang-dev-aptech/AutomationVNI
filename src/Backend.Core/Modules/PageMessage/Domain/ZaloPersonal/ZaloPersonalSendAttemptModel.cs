@@ -1,0 +1,40 @@
+namespace Backend.Modules.PageMessage.Domain.ZaloPersonal;
+
+public enum ZaloPersonalSendStatus { Waiting = 0, Claimed = 1, Sent = 2, NotSent = 3, Unknown = 4 }
+public enum ZaloPersonalSendResolution { None = 0, ConfirmedByStaff = 1, Resent = 2 }
+public enum ZaloPersonalSendMatch { None = 0, ZaloMessageId = 1, Content = 2 }
+
+/// <summary>Một lượt nhân viên bấm gửi tin từ CRM và kết quả của nó.</summary>
+public sealed class ZaloPersonalSendAttemptModel
+{
+    public Guid Id { get; set; }
+    public Guid SocialChannelId { get; set; }
+    public Guid PageConversationId { get; set; }
+    public Guid RequestId { get; set; }
+    /// <summary>Chừa chỗ cho ảnh.</summary>
+    public string Kind { get; set; } = "text";
+    /// <summary>null: nội dung tạm đã xoá.</summary>
+    public string? EncryptedText { get; set; }
+    public Guid StaffUserId { get; set; }
+    public string StaffName { get; set; } = string.Empty;
+    /// <summary>Mili giây Unix, tăng 1 tới khi không trùng trong kênh.</summary>
+    public long ClientMessageId { get; set; }
+    public ZaloPersonalSendStatus Status { get; set; }
+    public ZaloPersonalSendResolution Resolution { get; set; }
+    public ZaloPersonalSendMatch MatchedBy { get; set; }
+    /// <summary>Đang chặn hội thoại: chờ máy, đã nhận, hoặc chưa rõ chưa gỡ.</summary>
+    public bool IsOpen { get; set; }
+    public string? Reason { get; set; }
+    public int? ErrorCode { get; set; }
+    public Guid? Nonce { get; set; }
+    public Guid? DeviceId { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? ClaimedAt { get; set; }
+    public DateTime? SettledAt { get; set; }
+    public string? ZaloMessageId { get; set; }
+    /// <summary>Dòng PageMessages của lượt.</summary>
+    public Guid? MessageId { get; set; }
+    public Guid? ResolvedByUserId { get; set; }
+    public string? ResolvedByName { get; set; }
+    public Guid? RetryOfAttemptId { get; set; }
+}

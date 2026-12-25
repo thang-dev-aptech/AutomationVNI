@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import InboxDetail from '../features/inbox/components/InboxDetail'
+import { inboxApi } from '../features/inbox/api/inboxApi'
 import crmApi from '../api/crmApi'
 import { scheduledMessageApi } from '../features/inbox/api/scheduledMessageApi'
 import { opportunityApi } from '../features/opportunities/api/opportunityApi'
@@ -17,6 +18,8 @@ let get
 beforeEach(() => {
   vi.spyOn(scheduledMessageApi, 'listByConversation').mockResolvedValue([])
   vi.spyOn(opportunityApi, 'byConversation').mockResolvedValue(null)
+  // Ô soạn hỏi trạng thái gửi qua cùng crmApi.get: chặn để không ăn mất câu trả lời giả của danh sách thành viên.
+  vi.spyOn(inboxApi, 'zaloSendState').mockRejectedValue(new Error('chưa bật'))
   get = vi.spyOn(crmApi, 'get')
   // jsdom chưa có showModal/close của <dialog>.
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }

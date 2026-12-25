@@ -29,6 +29,7 @@ using Backend.Modules.SocialConnection.Api;
 using Backend.Modules.PageMessage.ZaloOa.Api;
 using Backend.Modules.PageMessage.ZaloOa.Infrastructure;
 using Backend.Modules.PageMessage.ZaloPersonal.Api;
+using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Backend.Shared;
 using Backend.Shared.Ai;
@@ -165,6 +166,7 @@ builder.Services.AddScoped<SocialCommentService>();
 builder.Services.AddPageMessaging();
 builder.Services.AddZaloOa(builder.Configuration);
 builder.Services.Configure<FriendInviteOptions>(builder.Configuration.GetSection("ZaloFriendInvites"));
+builder.Services.Configure<ZaloPersonalSendOptions>(builder.Configuration.GetSection("ZaloPersonalSend"));
 builder.Services.AddZaloPersonal(builder.Configuration);
 if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
 {

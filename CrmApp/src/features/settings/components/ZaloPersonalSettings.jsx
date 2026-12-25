@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Badge from '../../../shared/components/Badge'
 import Button from '../../../shared/components/Button'
+import { useAuth } from '../../../auth/useAuth'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import { formatVietnamDateTime } from '../../../shared/utils/dateUtils'
 import { useZaloExtensionStore } from '../../zaloExtension/zaloExtensionStore'
@@ -9,6 +10,7 @@ import ZaloAuditPanel from './ZaloAuditPanel'
 import ZaloExtensionStatus from './ZaloExtensionStatus'
 import ZaloPairersPanel from './ZaloPairersPanel'
 import { PurgeDialog, PurgeStatus, WipeDialog } from './ZaloPurgeHistory'
+import ZaloSendSwitch from './ZaloSendSwitch'
 import { purgeEverything, purgeFailed, purgeOpen } from './zaloPurgeStatus'
 
 const OFFLINE_AFTER_MS = 2 * 60 * 1000
@@ -88,6 +90,7 @@ function DeviceRow({ device, now, busy, onRevoke }) {
 
 /** Quản lý tài khoản Zalo cá nhân đã ghép với tiện ích Chrome. `initial` là lần tải SettingsFeature dùng để quyết định hiện tab. */
 export default function ZaloPersonalSettings({ initial, active = true, onDisabled }) {
+  const { isAdmin } = useAuth()
   const [snapshot, setSnapshot] = useState(initial)
   const [loadError, setLoadError] = useState(initial.error ? 'Không tải được danh sách tài khoản Zalo.' : '')
   const [actionError, setActionError] = useState('')
@@ -240,6 +243,11 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
     }, kind === 'device' ? 'Không thu hồi được thiết bị.' : 'Không ngắt được tài khoản.')
   }
 
+  const sendChanged = async (message) => {
+    setActionError(message)
+    await refresh()
+  }
+
   const { accounts, now } = snapshot
   return (
     <section data-testid="settings-zalo-personal-pane">
@@ -322,6 +330,7 @@ export default function ZaloPersonalSettings({ initial, active = true, onDisable
             <PurgeStatus purge={account.purge} busy={busy} testId={`zalo-purge-${account.channelId}`}
               onRetry={account.purge ? () => void retryPurge(account.purge.jobId) : undefined} />
             {account.isActive && active && <AccountProfile account={account} />}
+            <ZaloSendSwitch account={account} isAdmin={isAdmin} onChanged={sendChanged} />
             {devices.length > 0 ? (
               <ul className="crm-zalo-personal-devices">
                 {devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={busy}

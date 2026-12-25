@@ -19,7 +19,7 @@ public sealed partial class EfZaloPersonalStore
     private static readonly TimeSpan OtherDeviceGap = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan LegacyQuiet = TimeSpan.FromMinutes(65);
     private static readonly TimeSpan HandoffRetry = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
+    private static readonly TimeSpan VietnamOffset = ZaloPersonalSendRules.VietnamOffset;
     private const int HourLimit = 60;
     private const int DayLimit = 200;
     /// <summary>Xem thành viên nhóm: 500 người của một nhóm hết 11 lời gọi.</summary>
@@ -107,6 +107,14 @@ public sealed partial class EfZaloPersonalStore
     {
         SetHalt(state, reason, now, keepExisting);
         await PauseFriendsAsync(state.SocialChannelId, FriendCalls.HaltPause, now, ct);
+    }
+
+    /// <summary>Gửi tin gặp lỗi Zalo: đặt dừng an toàn chung. Người gọi đã mở giao dịch và khoá kênh.</summary>
+    public async Task HaltFromSendAsync(Guid channelId, int errorCode, DateTime now, CancellationToken ct)
+    {
+        var state = await GetOrCreateStateAsync(channelId, now, ct);
+        await HaltAsync(state, $"loi-zalo-{errorCode}", now, keepExisting: false, ct);
+        await db.SaveChangesAsync(ct);
     }
 
     private Task PauseFriendsAsync(Guid channelId, string reason, DateTime now, CancellationToken ct)
@@ -227,6 +235,9 @@ public sealed partial class EfZaloPersonalStore
             await ExpireAsync(open, state, now, ct);
             if (state.HaltReason is not null) return Conflict("dung-an-toan", state, withHalt: true);
         }
+        // Đang hoặc vừa gửi tin thì mọi việc khác chờ; không đặt dừng.
+        if (await ZaloPersonalSendGate.OtherCallsWaitAsync(db, channelId, now, ct) is { } sending)
+            return Conflict("qua-som", state, Millis(sending));
         // 4. Khoảng cách tới lời gọi gần nhất. Cùng máy: 15 s kể từ lúc cấp lượt trước, nhưng không sớm hơn NotAfter + SLACK.
         //    Khác máy: 120 s kể từ NotAfter + SLACK. Riêng hai lời gọi kết bạn liền nhau trên cùng máy, khi lượt trước đã có
         //    kết quả, chỉ cần cách lần cùng loại gần nhất 5 s.
@@ -326,7 +337,12 @@ public sealed partial class EfZaloPersonalStore
             // Kết quả lỗi luôn đặt lần dừng mới (đổi lý do, tăng HaltSeq) để người dùng thấy lỗi mới nhất khi gỡ.
             if (IsQuiet(call.Kind)) { /* lỗi chỉ ghi vào sổ */ }
             else if (outcome == "zalo-error")
-                await HaltAsync(state, errorCode is { } code ? $"loi-zalo-{code}" : "loi-zalo", now, keepExisting: false, ct);
+            {
+                var reason = errorCode is { } code ? $"loi-zalo-{code}" : "loi-zalo";
+                await HaltAsync(state, reason, now, keepExisting: false, ct);
+                // Zalo trả lỗi cho việc khác thì gửi tin cũng tạm dừng; dừng vì lý do khác không đụng tới gửi tin.
+                await ZaloPersonalSendGate.PauseAsync(db, channelId, reason, now, ct);
+            }
             else if (outcome == "unknown")
                 await HaltAsync(state, "khong-ro-ket-qua", now, keepExisting: false, ct);
             reply = OkWithHalt(state);

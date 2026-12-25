@@ -1,5 +1,12 @@
 import crmApi from '../../../api/crmApi'
 
+// 200 mà không có view (ví dụ trang HTML của proxy) là không rõ kết quả: ném lỗi không kèm response.
+const sendView = (res) => {
+  const view = res.data?.data
+  if (typeof view?.mode !== 'string') throw new Error('Trạng thái gửi không hợp lệ')
+  return view
+}
+
 export const inboxApi = {
   exportMessage: async (id, format) => {
     const res = await crmApi.get(`/CrmInbox/message/${id}/export`, { params: { format }, responseType: 'blob' })
@@ -26,6 +33,31 @@ export const inboxApi = {
   listZaloMembers: async (id, { search, take }) => {
     const res = await crmApi.get(`/CrmInbox/message/${id}/zalo-members`, { params: { search: search || undefined, take } })
     return res.data?.data || res.data
+  },
+
+  zaloSendState: async (conversationId) => {
+    const res = await crmApi.get(`/zalo-personal/send/conversations/${conversationId}`, { timeout: 15000 })
+    return sendView(res)
+  },
+
+  zaloSend: async (conversationId, { requestId, text }) => {
+    const res = await crmApi.post(`/zalo-personal/send/conversations/${conversationId}`, { requestId, text }, { timeout: 30000 })
+    return sendView(res)
+  },
+
+  zaloSendCancel: async (attemptId) => {
+    const res = await crmApi.post(`/zalo-personal/send/attempts/${attemptId}/cancel`, {}, { timeout: 30000 })
+    return sendView(res)
+  },
+
+  zaloSendConfirm: async (attemptId) => {
+    const res = await crmApi.post(`/zalo-personal/send/attempts/${attemptId}/confirm`, {}, { timeout: 30000 })
+    return sendView(res)
+  },
+
+  zaloSendResend: async (attemptId, { requestId }) => {
+    const res = await crmApi.post(`/zalo-personal/send/attempts/${attemptId}/resend`, { requestId }, { timeout: 30000 })
+    return sendView(res)
   },
 
   getComment: async (id) => {

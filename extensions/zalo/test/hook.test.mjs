@@ -14,7 +14,7 @@ const TestBroadcastChannel = class extends BroadcastChannel { constructor(name) 
 
 let pageCount = 0
 // Mỗi trang giả một kênh riêng, trừ khi `browser` đặt chung (nhiều tab của một trình duyệt).
-const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, browser = `rieng-${++pageCount}` } = {}) => {
+const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, browser = `rieng-${++pageCount}`, Socket } = {}) => {
   const PageChannel = class extends TestBroadcastChannel { constructor(name) { super(browser ? `${name}|${browser}` : name) } }
   const fake = { mono: 100000, wall: 1_800_000_000_000 }
   const doc = new EventTarget()
@@ -43,7 +43,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, b
     document: doc, CustomEvent, Event, EventTarget, BroadcastChannel: PageChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
     setTimeout: later, clearTimeout: cancel, setInterval: () => 0, AbortController, atob, btoa, ArrayBuffer, Date: FakeDate, console,
     MutationObserver: class { constructor(fn) { observer = fn } observe() {} },
-    XMLHttpRequest: class { open() { spies.xhr++ } }, WebSocket: class { constructor() { spies.websocket++ } },
+    XMLHttpRequest: class { open() { spies.xhr++ } }, WebSocket: Socket ?? class { constructor() { spies.websocket++ } },
     performance: { now: () => fake.mono, timeOrigin: 1, getEntriesByType: () => [
       { name: 'https://wpa.chat.zalo.me/api/login/getLoginInfo?imei=IMEI-1234&zpw_ver=645&zpw_type=30' },
     ] },
@@ -1362,4 +1362,398 @@ test('1.16.0 group-list: mã lỗi và dữ liệu lạ đều không có danh s
   for (const data of [{}, { gridVerMap: [] }, { gridVerMap: { x: 1 } }]) { const odd = await groupListWorld(data).list(); assert.deepEqual([odd.ok, 'nhomCu' in odd], [false, false], JSON.stringify(data)) }
   const w = groupListWorld({}), early = await w.call('old-messages', { itemId: undefined, cursor: null }, {})
   assert.deepEqual([early.ok, early.phase, early.reason, w.p.fetches.length], [false, 'truoc-phat', 'khong-co-khoa', 0])
+})
+
+// ── Gửi tin chữ (send-text). Mọi mã Zalo dưới đây là mã bịa. ──
+const PEER = '700000000001', GROUP = '800000000002'
+const SEND_MAP = { chat: ['https://c.zalo.me/x'], group: ['https://g.zalo.me'] }
+const session = (page, data) => vm.runInContext(`JSON.parse(${JSON.stringify(JSON.stringify({ data }))})`, page.sandbox)
+const sendPage = (inner = () => ({ error_code: 0, data: { msgId: '123456789012345678' } }), options = {}) => {
+  const hold = { wait: null }
+  const page = makePage({ ...options, fetchImpl: options.fetchImpl ?? (async url => { await hold.wait; return new Response(JSON.stringify({ error_code: 0, data: await page.core.aesEncode(KEY, JSON.stringify(inner(String(url)))) })) }) })
+  page.login('me'); session(page, { zpw_enk: KEY, zpw_service_map_v3: SEND_MAP }); page.hide([])
+  return Object.assign(page, { hold })
+}
+let sendCount = 0
+const sendPrep = async page => { const nonce = NONCE(20000 + ++sendCount); const ready = await page.run({ kind: 'prepare', task: 'send-text', nonce, uid: 'me' }); return { nonce, ready } }
+const fireBody = (nonce, extra = {}) => ({ kind: 'fire', nonce, ttlMs: 10000, threadId: PEER, isGroup: false, text: 'Chào bạn', clientId: '1800000000001', ...extra })
+const send = async (page, extra = {}) => { const { nonce, ready } = await sendPrep(page); assert.equal(ready.reason, 'san-sang'); return page.run(fireBody(nonce, extra)) }
+const sentParams = async (page, at = 0) => JSON.parse(await page.core.aesDecode(KEY, page.fetches[at].init.body.get('params')))
+const refused = (result, reason, note) => assert.deepEqual([result.ok, result.phase, result.reason], [false, 'truoc-phat', reason], note)
+
+test('send-text: đúng địa chỉ và tham số cho cá nhân và nhóm', async () => {
+  for (const [isGroup, threadId, address, params] of [
+    [false, PEER, 'https://c.zalo.me/api/message/sms', { message: 'Chào bạn', clientId: 1800000000001, imei: 'IMEI-1234', ttl: 0, toid: PEER }],
+    [true, GROUP, 'https://g.zalo.me/api/group/sendmsg', { message: 'Chào bạn', clientId: 1800000000001, ttl: 0, visibility: 0, grid: GROUP }],
+    [true, `g${GROUP}`, 'https://g.zalo.me/api/group/sendmsg', { message: 'Chào bạn', clientId: 1800000000001, ttl: 0, visibility: 0, grid: GROUP }],
+  ]) {
+    const page = sendPage()
+    const { nonce, ready } = await sendPrep(page)
+    assert.equal(ready.reason, 'san-sang'); assert.equal(page.fetches.length, 0, 'prepare không gọi mạng')
+    const fired = await page.run(fireBody(nonce, { isGroup, threadId }))
+    assert.deepEqual([fired.ok, fired.phase, fired.reason, fired.msgId], [true, 'sau-phat', 'da-gui', '123456789012345678'])
+    assert.equal(page.fetches.length, 1)
+    const { url, init } = page.fetches[0], sent = new URL(url)
+    assert.equal(sent.origin + sent.pathname, address)
+    assert.deepEqual(Object.fromEntries(sent.searchParams), { nretry: '0', zpw_ver: '645', zpw_type: '30' })
+    assert.deepEqual([init.method, init.credentials, init.redirect, init.cache], ['POST', 'include', 'error', 'no-store'])
+    assert.deepEqual(await sentParams(page), params)
+  }
+})
+
+test('send-text: chữ có dấu, biểu tượng, xuống dòng tới Zalo nguyên văn; 2.001 ký tự không phát', async () => {
+  const text = 'Tiếng Việt: ữ ẫ đ\nDòng 2 "nháy" \\ & = +\r\n\t👨‍👩‍👧 🎉'
+  const page = sendPage()
+  assert.equal((await send(page, { text })).reason, 'da-gui')
+  assert.equal((await sentParams(page)).message, text)
+  assert.equal((await send(page, { text: 'a'.repeat(2000) })).reason, 'da-gui')
+  assert.equal((await sentParams(page, 1)).message.length, 2000)
+  for (const bad of ['a'.repeat(2001), '', ' \n\t ', null, 5]) refused(await send(page, { text: bad }), 'sai-lenh', String(bad).slice(0, 10))
+  assert.equal(page.fetches.length, 2)
+})
+
+test('send-text: mã chat, loại chat, clientId sai dạng hoặc gửi cho chính mình thì không phát', async () => {
+  const page = sendPage()
+  for (const extra of [{ threadId: 'abc' }, { threadId: '' }, { threadId: 700000000001 }, { threadId: `g${PEER}` }, { isGroup: true, threadId: 'gg1' }, { isGroup: 'false' }, { isGroup: undefined }, { clientId: '' }, { clientId: '12a' }, { clientId: 12 }, { clientId: undefined }, { phone: '+84901234567' }, { message: 'x' }]) refused(await send(page, extra), 'sai-lenh', JSON.stringify(extra))
+  const own = sendPage(); own.login('900000000009'); session(own, { zpw_enk: KEY, zpw_service_map_v3: SEND_MAP }); own.hide([])
+  const nonce = NONCE(20999)
+  assert.equal((await own.run({ kind: 'prepare', task: 'send-text', nonce, uid: '900000000009' })).reason, 'san-sang')
+  refused(await own.run(fireBody(nonce, { threadId: '900000000009' })), 'sai-lenh')
+  assert.equal(page.fetches.length + own.fetches.length, 0)
+})
+
+test('send-text: quá hạn theo từng đồng hồ thì không phát', async () => {
+  for (const clock of ['mono', 'wall']) {
+    const before = sendPage(), first = await sendPrep(before)
+    before.fake[clock] += 9001
+    refused(await before.run(fireBody(first.nonce)), 'het-han', `${clock} trước fire`)
+    // Quá hạn trong lúc đang mã hoá: lần kiểm lại ngay trước lời gọi phải chặn.
+    const during = sendPage(), second = await sendPrep(during)
+    const id = during.command(fireBody(second.nonce)); during.fake[clock] += 9001
+    refused(await during.result(id), 'het-han', `${clock} lúc mã hoá`)
+    assert.equal(before.fetches.length + during.fetches.length, 0, clock)
+    const edge = sendPage(), third = await sendPrep(edge)
+    edge.fake[clock] += 9000
+    assert.equal((await edge.run(fireBody(third.nonce))).reason, 'da-gui', `${clock} đúng 9 giây`)
+  }
+})
+
+test('send-text: đổi tài khoản, tab thứ hai, chat vừa ẩn sau prepare thì không phát', async () => {
+  const changes = [
+    ['khac-tai-khoan', page => { page.login('other'); session(page, { zpw_enk: KEY, zpw_service_map_v3: SEND_MAP }) }, {}], // trước fire thì bản chuẩn bị đã bị bỏ cùng tài khoản cũ
+    ['chat-an', page => page.hide([PEER]), {}],
+    ['chat-an', page => page.hide([`g${GROUP}`]), { isGroup: true, threadId: GROUP }],
+    ['chat-an', page => page.hide([GROUP]), { isGroup: true, threadId: `g${GROUP}` }],
+    ['nhieu-tab', null, {}],
+  ]
+  for (const [reason, change, extra] of changes) for (const during of [false, true]) {
+    const browser = `gui-${reason}-${++sendCount}`
+    const page = sendPage(undefined, { browser })
+    const { nonce, ready } = await sendPrep(page)
+    assert.equal(ready.reason, 'san-sang')
+    let id
+    if (change) {
+      if (during) id = page.command(fireBody(nonce, extra))
+      change(page)
+    } else { // tab thứ hai: tin của nó tới bất đồng bộ nên lúc mã hoá phải giữ lời gọi mã hoá lại
+      let release
+      if (during) {
+        const real = page.core.aesEncode, gate = new Promise(resolve => { release = resolve })
+        page.core.aesEncode = async (...args) => { await gate; return real(...args) }
+        id = page.command(fireBody(nonce, extra))
+      }
+      makePage({ browser })
+      await pause(50)
+      release?.()
+    }
+    refused(id ? await page.result(id) : await page.run(fireBody(nonce, extra)), reason === 'khac-tai-khoan' && !during ? 'khac-ban-chuan-bi' : reason, `${reason} during=${during}`)
+    assert.equal(page.fetches.length, 0, `${reason} during=${during}`)
+  }
+})
+
+test('send-text: một mã chỉ phát một lần', async () => {
+  const page = sendPage(), { nonce } = await sendPrep(page)
+  const first = page.command(fireBody(nonce)), second = page.command(fireBody(nonce))
+  assert.equal((await page.result(first)).reason, 'da-gui')
+  refused(await page.result(second), 'khac-ban-chuan-bi')
+  refused(await page.run(fireBody(nonce)), 'khac-ban-chuan-bi')
+  refused((await page.run({ kind: 'prepare', task: 'send-text', nonce, uid: 'me' })), 'da-dung')
+  assert.equal(page.fetches.length, 1)
+})
+
+test('send-text: không bị chặn 15 giây và không làm việc khác bị chặn', async () => {
+  const names = () => ({ error_code: 0, data: { gridInfoMap: {}, msgId: '5' } })
+  const page = sendPage(names)
+  page.fake.wall = Date.parse('2026-12-22T18:00:00Z') // 1 giờ sáng giờ Việt Nam: không có giới hạn giờ
+  const job = async n => { const ready = await page.run({ kind: 'prepare', task: 'group-names', nonce: NONCE(n), uid: 'me', ids: ['123'] }); return ready.ok ? page.run({ kind: 'fire', nonce: NONCE(n), ttlMs: 10000 }) : ready }
+  assert.equal((await job(1)).reason, 'da-gui')
+  assert.equal((await send(page)).reason, 'da-gui', 'ngay sau việc khác')
+  assert.equal((await send(page)).reason, 'da-gui', 'hai tin liền nhau')
+  page.fake.mono += 15000
+  assert.equal((await job(2)).reason, 'da-gui', 'việc khác chỉ tính từ việc khác gần nhất')
+  assert.equal((await job(3)).reason, 'qua-som')
+  // Tin vừa gửi không đẩy lùi mốc của việc khác.
+  page.fake.mono += 14000; await send(page); page.fake.mono += 1000
+  assert.equal((await job(4)).reason, 'da-gui')
+})
+
+test('send-text: đang gửi thì việc khác bị chặn, đang có lời gọi khác thì không gửi chen', async () => {
+  const page = sendPage(); let release
+  page.hold.wait = new Promise(resolve => { release = resolve })
+  const { nonce } = await sendPrep(page)
+  const id = page.command(fireBody(nonce))
+  await pause(20)
+  refused((await page.run({ kind: 'prepare', task: 'group-names', nonce: NONCE(1), uid: 'me', ids: ['123'] })), 'dang-chay')
+  refused((await sendPrep(page)).ready, 'dang-chay')
+  assert.equal((await page.run({ kind: 'send-ready', uid: 'me' })).reason, 'san-sang', 'đang bận vẫn là máy sẵn sàng')
+  release()
+  assert.equal((await page.result(id)).reason, 'da-gui')
+  assert.equal((await sendPrep(page)).ready.reason, 'san-sang')
+})
+
+test('send-text: msgId chuỗi, số an toàn; số quá lớn, thiếu, sai dạng thì không rõ', async () => {
+  const run = async inner => { const page = sendPage(() => inner); const result = await send(page); return { result, verdict: page.core.classifySend(result) } }
+  for (const [msgId, want] of [['1', '1'], ['9'.repeat(30), '9'.repeat(30)], [7316203948576, '7316203948576']]) {
+    for (const inner of [{ error_code: 0, data: { msgId } }, { msgId }]) assert.deepEqual({ ...(await run(inner)).verdict }, { outcome: 'sent', msgId: want })
+  }
+  for (const inner of [{ error_code: 0, data: { msgId: 2 ** 60 } }, { error_code: 0, data: {} }, { error_code: 0, data: null }, { data: { msgId: '0' } }, { data: { msgId: 0 } }, { data: { msgId: '012' } }, { data: { msgId: -5 } }, { data: { msgId: 1.5 } }, { data: { msgId: '12a' } }, { data: { msgId: '1'.repeat(31) } }]) {
+    const { result, verdict } = await run(inner)
+    assert.deepEqual([result.ok, result.phase, result.reason, result.msgId], [false, 'sau-phat', 'sai-du-lieu', undefined], JSON.stringify(inner))
+    assert.deepEqual({ ...verdict }, { outcome: 'unknown' })
+  }
+})
+
+test('send-text: mã lỗi ở lớp ngoài và lớp trong', async () => {
+  const outer = sendPage(undefined, { fetchImpl: async () => new Response(JSON.stringify({ error_code: 221, error_message: 'chữ lỗi của Zalo' })) })
+  const inner = sendPage(() => ({ error_code: -201, error_message: 'chữ lỗi của Zalo', data: null }))
+  for (const [page, code] of [[outer, 221], [inner, -201]]) {
+    const result = await send(page)
+    assert.deepEqual([result.ok, result.phase, result.reason, result.errorCode], [false, 'sau-phat', 'loi-zalo', code])
+    assert.deepEqual({ ...page.core.classifySend(result) }, { outcome: 'zalo-error', errorCode: code })
+    assert.doesNotMatch(JSON.stringify(page.events), /chữ lỗi/)
+    assert.equal(page.fetches.length, 1, 'không tự gọi lại')
+  }
+})
+
+test('send-text: mất mạng, hết 15 giây, không giải mã được', async () => {
+  const cases = {
+    'loi-mang': [() => Promise.reject(new Error('x')), async () => new Response('', { status: 500 }), () => { throw new Error('x') }],
+    'loi-giai-ma': [async () => new Response('không phải JSON'), async () => new Response(JSON.stringify({ error_code: 0, data: 'AAAA' }))],
+    'sai-du-lieu': [async () => new Response('{}'), async () => new Response(JSON.stringify({ error_code: 0 }))],
+  }
+  for (const [reason, impls] of Object.entries(cases)) for (const fetchImpl of impls) {
+    const page = sendPage(undefined, { fetchImpl })
+    const result = await send(page)
+    assert.deepEqual([result.phase, result.reason], ['sau-phat', reason])
+    assert.deepEqual({ ...page.core.classifySend(result) }, { outcome: 'unknown' })
+    assert.equal(page.fetches.length, 1)
+  }
+  // Hạn 15 giây: hẹn giờ của hook chạy trên đồng hồ giả.
+  const page = sendPage(undefined, { fetchImpl: (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('abort')))) })
+  const timers = [], real = page.sandbox.setTimeout
+  page.sandbox.setTimeout = (fn, ms) => ms === 15000 ? timers.push(fn) : real(fn, ms)
+  const { nonce } = await sendPrep(page)
+  const id = page.command(fireBody(nonce))
+  await pause(20)
+  assert.equal(timers.length, 1); timers[0]()
+  assert.equal((await page.result(id)).reason, 'loi-mang')
+})
+
+test('send-ready: thiếu từng điều kiện thì chưa sẵn sàng', async () => {
+  const ask = async (page, uid = 'me') => { const r = await page.run({ kind: 'send-ready', uid }); assert.equal(page.fetches.length, 0); return r.reason }
+  const bare = data => { const page = makePage(); session(page, { uid: 'me', ...data }); page.hide([]); return page }
+  assert.equal(await ask(bare({ zpw_enk: KEY, zpw_service_map_v3: SEND_MAP })), 'san-sang')
+  assert.equal(await ask(bare({ zpw_enk: 'khoá hỏng', zpw_service_map_v3: SEND_MAP })), 'khong-co-khoa')
+  assert.equal(await ask(bare({ zpw_enk: KEY, zpw_service_map_v3: { group: SEND_MAP.group } })), 'khong-co-dia-chi', 'thiếu dịch vụ chat')
+  assert.equal(await ask(bare({ zpw_enk: KEY, zpw_service_map_v3: { chat: SEND_MAP.chat } })), 'khong-co-dia-chi', 'thiếu dịch vụ nhóm')
+  assert.equal(await ask(bare({ zpw_enk: KEY, zpw_service_map_v3: { ...SEND_MAP, chat: ['https://chat.example.com'] } })), 'khong-co-dia-chi', 'địa chỉ không phải Zalo')
+  for (const [query, reason] of [['zpw_ver=645&zpw_type=30', 'khong-co-imei'], ['imei=IMEI-1234', 'khong-ro-phien-ban']]) {
+    const page = sendPage()
+    page.sandbox.performance.getEntriesByType = () => [{ name: `https://wpa.chat.zalo.me/api/login/getServerInfo?${query}` }]
+    assert.equal(await ask(page), reason)
+  }
+  const unknownHidden = makePage(); session(unknownHidden, { uid: 'me', zpw_enk: KEY, zpw_service_map_v3: SEND_MAP })
+  assert.equal(await ask(unknownHidden), 'chua-biet-chat-an')
+  assert.equal(await ask(sendPage(), 'other'), 'khac-tai-khoan')
+  assert.equal(await ask(sendPage(), ''), 'khac-tai-khoan')
+  const two = sendPage(undefined, { browser: 'gui-hai-tab' }); makePage({ browser: 'gui-hai-tab' }); await pause(50)
+  assert.equal(await ask(two), 'nhieu-tab')
+  // Hỏi sẵn sàng không đụng bản chuẩn bị đang giữ.
+  const page = sendPage(), { nonce } = await sendPrep(page)
+  await page.run({ kind: 'send-ready', uid: 'me' })
+  assert.equal((await page.run(fireBody(nonce))).reason, 'da-gui')
+})
+
+class FakeSocket extends EventTarget {
+  readyState = 1
+  send() {}
+}
+const frame = (cmd, subCmd, body) => { const json = Buffer.from(body === undefined ? '' : JSON.stringify(body)); return new Uint8Array([1, cmd & 255, cmd >> 8, subCmd, ...json]) }
+const openSocket = async page => {
+  const socket = vm.runInContext('new WebSocket()', page.sandbox)
+  socket.dispatchEvent(new MessageEvent('message', { data: frame(1, 1, { key: KEY }) }))
+  await pause(10)
+  return socket
+}
+const closeSocket = async (socket, code) => { socket.dispatchEvent(Object.assign(new Event('close'), { code })); await pause(10) }
+const packet = async (socket, data) => { socket.dispatchEvent(new MessageEvent('message', { data })); await pause(10) }
+
+test('phiên bị ngắt: đóng 3000, 3003 hoặc gói 3000; đóng 1006 thì không; socket mới thì hết', async () => {
+  const ready = async page => (await page.run({ kind: 'send-ready', uid: 'me' })).reason
+  const cuts = { 'đóng 3000': s => closeSocket(s, 3000), 'đóng 3003': s => closeSocket(s, 3003), 'gói 3000': s => packet(s, frame(3000, 0, {})), 'gói 3000 rỗng': s => packet(s, frame(3000, 0)) }
+  for (const [name, cut] of Object.entries(cuts)) {
+    const page = sendPage(undefined, { Socket: FakeSocket })
+    const socket = await openSocket(page)
+    assert.equal(await ready(page), 'san-sang', name)
+    const { nonce } = await sendPrep(page)
+    await cut(socket)
+    assert.equal(await ready(page), 'phien-bi-ngat', name)
+    refused(await page.run(fireBody(nonce)), 'phien-bi-ngat', name)
+    refused((await sendPrep(page)).ready, 'phien-bi-ngat', name)
+    assert.equal((await page.run({ kind: 'prepare', task: 'group-names', nonce: NONCE(1), uid: 'me', ids: ['123'] })).reason, 'san-sang', 'việc khác như cũ')
+    assert.equal(page.fetches.length, 0)
+    await openSocket(page)
+    assert.equal(await ready(page), 'san-sang', `${name}: socket mới`)
+  }
+  const page = sendPage(undefined, { Socket: FakeSocket })
+  const first = await openSocket(page)
+  await closeSocket(first, 1006); await closeSocket(first, 1000)
+  assert.equal(await ready(page), 'san-sang', 'đứt mạng thường')
+  const second = await openSocket(page)
+  await closeSocket(first, 3000); await packet(first, frame(3000, 0, {}))
+  assert.equal(await ready(page), 'san-sang', 'socket cũ không còn giữ khoá')
+  // Ngắt đúng lúc đang mã hoá.
+  const { nonce } = await sendPrep(page)
+  let release; const real = page.core.aesEncode, gate = new Promise(resolve => { release = resolve })
+  page.core.aesEncode = async (...args) => { await gate; return real(...args) }
+  const id = page.command(fireBody(nonce))
+  await closeSocket(second, 3000); release()
+  refused(await page.result(id), 'phien-bi-ngat')
+  assert.equal(page.fetches.length, 0)
+})
+
+test('send-text: sự kiện và kết quả không chứa chữ, mã người nhận hay mã thiết bị', async () => {
+  for (const inner of [{ error_code: 0, data: { msgId: '42' } }, { error_code: 5 }, { data: {} }]) {
+    const page = sendPage(() => inner)
+    await send(page, { text: 'nội dung riêng tư' })
+    await send(page, { isGroup: true, threadId: GROUP, text: 'nội dung riêng tư' })
+    page.hide([PEER]); await send(page, { text: 'nội dung riêng tư' })
+    const events = JSON.stringify(page.events.filter(e => e.kind !== 'hidden'))
+    for (const secret of ['nội dung riêng tư', PEER, GROUP, 'IMEI-1234', KEY]) assert.ok(!events.includes(secret), `lộ ${secret}`)
+  }
+})
+
+test('send-text qua cầu nối thật: chỉ chuyển trường đã biết, đúng tài liệu, trả msgId', async () => {
+  const page = sendPage(), bridge = makeBridge(page); bridge.ready()
+  const { docId } = await bridge.probe()
+  const ready = await bridge.ask({ type: 'send-ready', uid: 'me', la: 'x' })
+  assert.deepEqual([ready.ok, ready.reason], [true, 'san-sang'])
+  const nonce = NONCE(30001)
+  assert.equal((await bridge.ask({ type: 'prepare', task: 'send-text', nonce, uid: 'me' })).reason, 'san-sang')
+  const fire = { type: 'fire', nonce, ttlMs: 10000, threadId: PEER, isGroup: false, text: 'x'.repeat(2000), clientId: '1800000000001', la: 'x' }
+  refused(await bridge.ask({ ...fire, expectDocId: 'doc-cu' }), 'khac-ban-chuan-bi')
+  const sent = await bridge.ask({ ...fire, expectDocId: docId })
+  assert.deepEqual({ ...sent, docId: '' }, { ok: true, phase: 'sau-phat', reason: 'da-gui', docId: '', count: 0, msgId: '123456789012345678' })
+  assert.deepEqual(bridge.toHook.map(c => c.kind), ['send-ready', 'prepare', 'fire'])
+  assert.ok(bridge.toHook.every(c => !('la' in c) && !('expectDocId' in c)))
+  assert.deepEqual(Object.keys(bridge.toHook[2]).sort(), ['clientId', 'id', 'isGroup', 'kind', 'nonce', 'text', 'threadId', 'ttlMs'])
+  // Trường quá dài hoặc sai kiểu bị bỏ ở cầu nối nên trang từ chối; không cắt chữ.
+  for (const [n, bad] of [{ text: 'x'.repeat(2001) }, { threadId: '7'.repeat(41) }, { clientId: '1'.repeat(31) }, { isGroup: 'no' }].entries()) {
+    const next = NONCE(30010 + n)
+    await bridge.ask({ type: 'prepare', task: 'send-text', nonce: next, uid: 'me' })
+    refused(await bridge.ask({ ...fire, expectDocId: docId, nonce: next, ...bad }), 'sai-lenh', JSON.stringify(bad).slice(0, 30))
+  }
+  assert.equal(page.fetches.length, 1)
+})
+
+test('bridge: msgId chỉ đi qua khi đúng dạng và lời gọi đã thành công', async () => {
+  const b = makeBridge(); b.ready()
+  const { docId } = await b.probe()
+  const reply = async data => {
+    const pending = b.ask({ type: 'fire', expectDocId: docId, nonce: NONCE(1), ttlMs: 10000, threadId: PEER, isGroup: false, text: 'a', clientId: '1' })
+    b.doc.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: JSON.stringify({ kind: 'request-result', id: b.toHook.at(-1).id, ...data }) }))
+    return pending
+  }
+  const ok = { ok: true, phase: 'sau-phat', reason: 'da-gui' }
+  assert.equal((await reply({ ...ok, msgId: '42' })).msgId, '42')
+  for (const msgId of ['0', '012', 42, '1'.repeat(31), 'x', null]) assert.ok(!('msgId' in await reply({ ...ok, msgId })), String(msgId))
+  assert.ok(!('msgId' in await reply({ ok: false, phase: 'sau-phat', reason: 'loi-zalo', errorCode: 1, msgId: '42' })))
+})
+
+test('send-text: đã gọi Zalo mà code phía sau ném lỗi thì là không rõ, không phải chưa gửi', async () => {
+  const page = sendPage(), { nonce } = await sendPrep(page)
+  vm.runInContext("Promise.prototype.finally = () => { throw new Error('trang') }", page.sandbox)
+  const result = await page.run(fireBody(nonce))
+  assert.deepEqual([result.ok, result.phase, result.reason], [false, 'sau-phat', 'khong-ro'])
+  assert.deepEqual({ ...page.core.classifySend(result) }, { outcome: 'unknown' })
+  assert.equal(page.fetches.length, 1)
+})
+
+test('phiên bị ngắt: gói 3000 chỉ tính khi lệnh con là 0', async () => {
+  for (const [subCmd, reason] of [[7, 'san-sang'], [1, 'san-sang'], [0, 'phien-bi-ngat']]) {
+    const page = sendPage(undefined, { Socket: FakeSocket })
+    await packet(await openSocket(page), frame(3000, subCmd, {}))
+    assert.equal((await page.run({ kind: 'send-ready', uid: 'me' })).reason, reason, `lệnh con ${subCmd}`)
+  }
+})
+
+test('send-text: khoá phiên đổi trong lúc mã hoá thì không phát', async () => {
+  const page = sendPage(), { nonce } = await sendPrep(page)
+  const id = page.command(fireBody(nonce))
+  session(page, { zpw_enk: Buffer.from('fedcba9876543210fedcba9876543210').toString('base64'), zpw_service_map_v3: SEND_MAP })
+  refused(await page.result(id), 'khac-ban-chuan-bi')
+  assert.equal(page.fetches.length, 0)
+})
+
+test('send-text: mã người nhận có số 0 ở đầu không lách được chat ẩn hay tài khoản của mình', async () => {
+  const page = sendPage(); page.hide([PEER, GROUP])
+  for (const extra of [{ threadId: `0${PEER}` }, { isGroup: true, threadId: `0${GROUP}` }, { isGroup: true, threadId: `g0${GROUP}` }, { threadId: '0' }]) refused(await send(page, extra), 'sai-lenh', JSON.stringify(extra))
+  const own = sendPage(); own.login('900000000009'); session(own, { zpw_enk: KEY, zpw_service_map_v3: SEND_MAP }); own.hide([])
+  const nonce = NONCE(21999)
+  await own.run({ kind: 'prepare', task: 'send-text', nonce, uid: '900000000009' })
+  refused(await own.run(fireBody(nonce, { threadId: '0900000000009' })), 'sai-lenh')
+  assert.equal(page.fetches.length + own.fetches.length, 0)
+})
+
+test('send-text: trường của phản hồi không đọc qua prototype trang đặt', async () => {
+  for (const [field, value, inner, reason] of [
+    ['msgId', "'999'", { data: {} }, 'sai-du-lieu'],
+    ['data', "{ msgId: '999' }", {}, 'sai-du-lieu'],
+    ['error', '5', { msgId: '42' }, 'da-gui'],
+    ['error_code', '5', { msgId: '42' }, 'da-gui'],
+  ]) {
+    const page = sendPage(() => inner), { nonce } = await sendPrep(page)
+    vm.runInContext(`Object.prototype.${field} = ${value}`, page.sandbox)
+    assert.equal((await page.run(fireBody(nonce))).reason, reason, field)
+  }
+  // Lớp ngoài cũng vậy: phản hồi trống không thành thành công.
+  const page = sendPage(undefined, { fetchImpl: async () => new Response('{}') }), { nonce } = await sendPrep(page)
+  vm.runInContext("Object.prototype.error_code = 0; Object.prototype.data = { msgId: '999' }", page.sandbox)
+  assert.equal((await page.run(fireBody(nonce))).reason, 'sai-du-lieu')
+})
+
+test('send-text: đồng hồ lùi thì không phát', async () => {
+  for (const clock of ['mono', 'wall']) {
+    const page = sendPage(), { nonce } = await sendPrep(page)
+    page.fake[clock] -= 1
+    refused(await page.run(fireBody(nonce)), 'het-han', clock)
+    assert.equal(page.fetches.length, 0, clock)
+  }
+})
+
+test('send-text: nửa cặp thay thế lẻ không làm hỏng và không đổi ký tự khác', async () => {
+  const text = 'trước \ud800 giữa \udc00 sau 🎉', page = sendPage()
+  assert.equal((await send(page, { text })).reason, 'da-gui')
+  assert.equal((await sentParams(page)).message, text)
+})
+
+test('send-text: cầu nối từ chối fire không kèm mã tài liệu', async () => {
+  const page = sendPage(), bridge = makeBridge(page); bridge.ready()
+  const nonce = NONCE(31001)
+  await bridge.ask({ type: 'prepare', task: 'send-text', nonce, uid: 'me' })
+  const result = await bridge.ask({ type: 'fire', nonce, ttlMs: 10000, threadId: PEER, isGroup: false, text: 'a', clientId: '1' })
+  refused(result, 'khac-ban-chuan-bi')
+  assert.deepEqual({ ...page.core.classifySend(result) }, { outcome: 'not-sent', reason: 'chua-goi' })
+  assert.deepEqual(bridge.toHook.map(c => c.kind), ['prepare'])
+  assert.equal(page.fetches.length, 0)
 })

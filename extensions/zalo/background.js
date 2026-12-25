@@ -1,5 +1,5 @@
 'use strict'
-importScripts('crm-origins.js', 'core.js')
+importScripts('crm-origins.js', 'core.js', 'send.js')
 const C = globalThis.ZaloExtensionCore
 // Danh sách CRM sinh từ crm-origins.json lúc build (mục A2): chỉ những địa chỉ này nối được cổng và được gọi API.
 const ORIGINS = Object.freeze([...(globalThis.ZaloCrmOrigins || [])])
@@ -595,9 +595,11 @@ const announce = () => {
 
 // ── Gọi CRM ─────────────────────────────────────────────────────────────────
 /** Không bao giờ ném lỗi; status 0 là không tới được CRM. Mã thiết bị chỉ nằm trong tiêu đề Authorization. */
-const callCrm = async (state, method, path, body, timeoutMs = 20000) => {
+const callCrm = async (state, method, path, body, timeoutMs = 20000, signal = null) => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  signal?.addEventListener('abort', () => controller.abort())
+  if (signal?.aborted) controller.abort()
   try {
     const headers = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -730,6 +732,9 @@ const learnNames = (state, rows) => {
   return { chatDirectory: [...directory.values()].slice(-MAX_DIRECTORY), ...(renamed ? { selectedChats: selected, selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1 } : {}) }
 }
 const onMessages = async (uid, data, tabId) => {
+  if (data.replayed !== true) chatSendEcho(data.messages)
+  // Chỉ để đếm: gỡ trước khi sự kiện thô có thể bị giữ trong storage.session (holdEvent).
+  if (Array.isArray(data.messages)) for (const m of data.messages) if (m && typeof m === 'object') delete m.cliMsgId
   const messages = (Array.isArray(data.messages) ? data.messages : []).map(C.pickMessage).filter(Boolean)
   const added = await locked(async () => {
     // Tin phát lại chỉ nhận khi đúng lần ghép hiện hành: không có mã thiết bị, khác UID đã ghép hoặc khác thế hệ thì bỏ ngay,
@@ -1594,13 +1599,14 @@ const tick = async () => {
     // Chỉ báo còn sống khi đúng tài khoản đang mở và đã gắn được vào trang, để CRM báo mất kết nối cho đúng.
     if ([...tabs.values()].includes(state.pairedUid)) {
       const named = state.pairedName && state.pairedName !== 'Tài khoản Zalo'
-      const { status } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid, ...(named ? { displayName: state.pairedName } : {}) })
+      const { status } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid, extensionVersion: chrome.runtime.getManifest().version, ...(named ? { displayName: state.pairedName } : {}) })
       if (await acceptResponse(state, status) && C.classifyHttp(status) === 'success') await drain()
       await sendProfile()
       replayMessages().catch(() => {}) // lệnh trước có thể đã rơi mất; trang đã đọc danh sách rồi thì bỏ qua
     }
     await prune()
   }
+  chatSendWake()
   announce()
 }
 // ── Lời gọi chủ động: lịch sử theo nhóm và tên nhóm ─────────────────────────────
@@ -1782,6 +1788,11 @@ const scheduleActive = at => {
 const activeSoon = () => { activeSoonTimer ??= setTimeout(() => { activeSoonTimer = null; runActive().catch(() => {}) }, 3000 * paceScale()) }
 const sendTab = async (tabId, message) => { try { return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }) } catch { return null } }
 const zaloTabs = () => chrome.tabs.query({ url: ZALO_URLS })
+/** Quá hạn thì null, như khi sendTab không tới được trang. */
+const within = (promise, ms) => {
+  let timer
+  return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms, null) })]).finally(() => clearTimeout(timer))
+}
 const pageResult = answer => answer && typeof answer === 'object' ? answer : null
 /** Chat đã có tin thật đi qua máy này (msgSeen của UID ghép). Hỏi tên chỉ xét chat này, nhóm trong danh sách 15 và nhóm vừa lấy bằng nút Tải thêm chat cũ. */
 const seenKeys = state => new Set((state.msgSeen || {})[state.pairedUid] || [])
@@ -2255,9 +2266,9 @@ const preSendPatch = (state, run, verdict, reason) => {
 const driveRun = async (run, peerUid = null, memberIds = []) => {
   const friend = C.isFriendTask(run.task), member = run.task === 'group-members', contact = run.task === 'contact-list', press = !!(run.moreId || run.oldId)
   const common = { type: 'prepare', task: run.task, nonce: run.nonce, uid: run.uid }
-  const answer = pageResult(await sendTab(run.tabId, run.task === 'group-history' ? { ...common, groupId: run.groupId, cursor: run.cursor, isOld: run.isOld }
+  const answer = pageResult(await within(sendTab(run.tabId, run.task === 'group-history' ? { ...common, groupId: run.groupId, cursor: run.cursor, isOld: run.isOld }
     : member ? { ...common, groupId: run.groupId, ids: memberIds } : contact ? common : run.oldId ? { ...common, cursor: run.cursor ?? null }
-    : friend ? { ...common, itemId: run.itemId, ...(run.task === 'friend-request' ? { peerUid, ...(run.groupId ? { groupId: run.groupId } : {}) } : {}) } : { ...common, ids: run.ids }))
+    : friend ? { ...common, itemId: run.itemId, ...(run.task === 'friend-request' ? { peerUid, ...(run.groupId ? { groupId: run.groupId } : {}) } : {}) } : { ...common, ids: run.ids }), PAGE_PREPARE_MS))
   const reason = answer && answer.phase === 'truoc-phat' ? answer.reason : 'chua-co-hook'
   let state0 = null // liên kết đã kiểm trong khoá; giữ chỗ phải dùng đúng bản này, vì có thể vừa ghép sang CRM khác
   const next = await locked(async () => {
@@ -2335,7 +2346,7 @@ const driveRun = async (run, peerUid = null, memberIds = []) => {
   announce()
   // Kết bạn chạy tiếp ngay trong vòng của runActive, vòng đó tự gửi báo cáo chờ; gửi thêm ở đây sẽ thành hai lần.
   if (!fire) { if (!friend) flushPending().catch(() => {}); return true }
-  const result = pageResult(await sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ...fire }))
+  const result = pageResult(await within(sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ...fire }), PAGE_FIRE_MS))
   await finalizeRun(run, result, before, memberIds, known)
   return true
 }
@@ -2478,7 +2489,10 @@ const activeStep = async () => {
   const plan = await locked(() => openRun(next))
   if (!plan) return false
   if (plan.at) { scheduleActive(plan.at); return false }
-  const own = await driveRun(plan.run, plan.peerUid, plan.memberIds)
+  // Giữ chỗ của trang từ trước prepare tới hết finalizeRun, để gửi tin không chen vào giữa cặp.
+  const release = await pageTurn.acquire('other')
+  let own
+  try { own = await driveRun(plan.run, plan.peerUid, plan.memberIds) } finally { release() }
   if (C.isFriendTask(plan.run.task)) return own
   const state = await load()
   if (state.nextActiveAt) scheduleActive(state.nextActiveAt)
@@ -2929,7 +2943,7 @@ const onTabUpdated = (id, change) => {
     chrome.sidePanel.setOptions(isZaloUrl(change.url) ? { tabId: id, path: 'panel.html', enabled: true } : { tabId: id, enabled: false }).catch(() => {})
   }
   if (change.status === 'complete') renewLiveDoc(id).catch(() => {})
-  if (change.status === 'complete' || change.url) advanceSoon()
+  if (change.status === 'complete' || change.url) { advanceSoon(); chatSendWake() }
 }
 chrome.tabs.onUpdated.addListener(onTabUpdated)
 
@@ -3093,7 +3107,7 @@ const receivePageEvent = (message, sender) => {
   const version = tabVersions.get(sender.tab.id)
   return onPageEvent(uid, message.data, sender.tab.id, false, version, hiddenRevision.get(uid) || 0, recvNav).then(result => {
     if (result === 'gone') { renewSoon(id); return { ok: false, gone: true } }
-    if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) advanceSoon()
+    if (['account', 'page-start', 'hook-ready', 'hidden'].includes(message.data?.kind)) { advanceSoon(); chatSendWake() }
     if (message.data?.kind === 'page-start') replayMessages().catch(() => {}) // vô hại: tab mới chưa biết danh sách ẩn thì chưa gửi (hook-ready không bao giờ tới đây: cầu nối nuốt nó)
     return { ok: true }
   })
@@ -3138,10 +3152,14 @@ chrome.tabs.onRemoved.addListener(id => {
   announce(); drain() // tab vừa đóng có thể là tab đang phải đợi
   hiddenSettled()
   advanceSoon()
+  chatSendWake() // đóng bớt còn một tab thì hỏi chờ lại
 })
+// Ngắt kết nối, ghép lại, mã thiết bị bị thu hồi hay sai tài khoản: bỏ ngay lần hỏi chờ của liên kết cũ.
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && (changes.deviceToken || changes.blocked)) chatSendReset() })
 runActive() // phần nền vừa thức dậy: di trú, rồi ô activeRun của lần chạy trước (nếu có) theo bảng C4b
 resumeLiveDocs().catch(() => {}) // tab Zalo đang chờ nhận lại lúc phần nền ngủ
 sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở
+chatSendWake() // lượt gửi dở của lần chạy trước được báo trước, rồi mới hỏi chờ
 // Worker mới không thể có pair() đang chạy dở (pair() sống trong bộ nhớ worker cũ), nên pairSettled === false lúc này là còn sót: đặt true trước khi phát lại, nếu không không bao giờ phát lại.
 load().then(async state => {
   if (!state.deviceToken) return

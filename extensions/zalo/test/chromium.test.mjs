@@ -1683,7 +1683,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.16.0')
+    assert.equal(report.phienBan, '1.17.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2624,7 +2624,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.16.0')
+    assert.equal(manifest.version, '1.17.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -6088,5 +6088,414 @@ test('Chromium 1.16.0: CRM cũ hoặc Zalo lỗi thì chỉ báo ở nút, khôn
     assert.deepEqual(await w.older(), { ok: false, reason: 'du-chat' })
     await sleep(1500)
     assert.equal(calls(), before)
+  } finally { await w.close() }
+})
+
+// ── 1.17.0: gửi tin từ CRM ──────────────────────────────────────────────────
+const PERSON = '555000111'
+/** Như setupGroups nhưng CRM giả đã bật gửi tin từ trước khi mở trình duyệt (tắt thì tiện ích nghỉ 10 phút). */
+const sendWorld = async ({ ids = ['1001'], counts = {} } = {}) => {
+  const w = await createWorld()
+  w.crm.send.on = true
+  w.zalo.groupNames = Object.fromEntries(ids.map(id => [id, `Nhóm ${id}`]))
+  for (const id of ids) w.zalo.groups[id] = makeGroupHistory(id, counts[id] ?? 30)
+  await w.launch()
+  await w.pair()
+  await w.touchGroups(ids)
+  await w.waitFor(async () => (await w.state()).chats.filter(c => c.selected).length === ids.length && w.crm.channel('my-work-uid').chats.length === ids.length, 'các nhóm chưa được CRM xác nhận')
+  await w.waitFor(() => w.crm.send.polls.length > 0, 'chưa hỏi chờ', 30000)
+  return w
+}
+const sendDone = (w, attempt, timeout = 20000) => w.waitFor(() => !['waiting', 'claimed'].includes(attempt.status), () => `lượt gửi không xong: ${attempt.status}; hỏi=${w.crm.send.polls.length} nhận=${w.crm.send.claims.map(c => c.reply)} báo=${JSON.stringify(w.crm.send.results)}`, timeout)
+/** Ghi các lệnh prepare/fire phần nền gửi tới trang; `__stall` làm trang im lặng, `__answer` trả lời thay trang. */
+const spyPage = w => w.run(w.sw, `(() => {
+  const real = chrome.tabs.sendMessage.bind(chrome.tabs), tasks = new Map()
+  globalThis.__page = []; globalThis.__stall = null; globalThis.__answer = null
+  chrome.tabs.sendMessage = (id, message, options) => {
+    if (!['prepare', 'fire'].includes(message?.type)) return real(id, message, options)
+    if (message.type === 'prepare') tasks.set(message.nonce, message.task)
+    const entry = { type: message.type, task: tasks.get(message.nonce) || '', at: Date.now() }
+    __page.push(entry)
+    if (__stall?.type === entry.type && __stall.task === entry.task) return new Promise(() => {})
+    if (__answer && entry.type === 'prepare' && entry.task === 'send-text') return Promise.resolve(__answer)
+    return real(id, message, options).finally(() => { entry.done = Date.now() })
+  }
+  return 1
+})()`)
+const pageLog = async w => JSON.parse(await w.run(w.sw, 'JSON.stringify(__page)'))
+const sendStats = async w => Object.fromEntries(Object.entries(await w.store('stats') || {}).filter(([key]) => key.startsWith('gui_')))
+const pollsAfter = (w, at) => w.crm.send.polls.filter(p => p.at > at)
+
+test('Chromium 1.17.0: gửi cho cá nhân và nhóm, mỗi lượt một lời gọi', { timeout: 240000 }, async t => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    await w.run(w.zaloTab, 'window.openSocket()')
+    // Năm tin liền nhau cho một người rồi năm tin cho một nhóm: trong cùng hội thoại mỗi tin tới trong 5 giây.
+    const spent = []
+    for (let i = 0; i < 10; i++) {
+      const isGroup = i >= 5
+      const attempt = crm.press({ threadId: isGroup ? '1001' : PERSON, isGroup, text: `tin số ${i}\ndòng hai` })
+      await sendDone(w, attempt)
+      assert.equal(attempt.status, 'sent', `lượt ${i}`)
+      spent.push(attempt.doneAt - attempt.pressedAt)
+    }
+    t.diagnostic(`ms mỗi lượt: ${spent}`)
+    assert.ok(spent.every((ms, i) => i === 5 || ms <= 5000), `có lượt cùng hội thoại quá 5 giây: ${spent}`)
+    // Sang khách khác: theo thứ tự bấm, mỗi lượt nhận cách lượt trước ít nhất 10 giây.
+    const others = [PERSON, '555000222', '555000333'].map(threadId => crm.press({ threadId, text: `cho ${threadId}` }))
+    for (const attempt of others) await sendDone(w, attempt, 40000)
+    const changed = crm.send.attempts.slice(1).map((a, i) => [a, crm.send.attempts[i]]).filter(([a, previous]) => a.threadId !== previous.threadId)
+    assert.equal(changed.length, 4)
+    for (const [a, previous] of changed) assert.ok(a.claimedAt - previous.claimedAt >= 10000, `${a.threadId}: ${a.claimedAt - previous.claimedAt} ms`)
+    assert.ok(others.every(a => a.status === 'sent' && a.doneAt - a.claimedAt <= 5000))
+    assert.equal(zalo.sends.length, 13, 'mỗi lượt đúng một lời gọi Zalo')
+    zalo.sends.forEach((call, i) => {
+      const attempt = crm.send.attempts[i]
+      assert.deepEqual([call.threadId, call.isGroup, call.text, call.clientId], [attempt.threadId, attempt.isGroup, attempt.text, attempt.clientId])
+    })
+    assert.deepEqual(crm.send.results.map(r => [r.outcome, r.msgId]), zalo.sends.map(c => ['sent', c.msgId]))
+    assert.equal(new Set(crm.send.claims.map(c => c.nonce)).size, crm.send.claims.length, 'mã dùng một lần không lặp')
+    assert.equal(crm.send.maxOpen, 1, 'mỗi lúc một lần hỏi chờ')
+    await w.waitFor(async () => (await sendStats(w))['gui_cli-khop'] === 13, 'chưa thấy lại đủ tin')
+    assert.deepEqual(await sendStats(w), { gui_ok: 13, 'gui_ma-khop': 13, 'gui_cli-khop': 13 })
+    // Zalo trả mã lỗi: báo đúng mã, không kèm chữ hay mã người nhận.
+    zalo.sendCode = 114
+    const refused = crm.press({ threadId: PERSON, text: 'bị từ chối' })
+    await sendDone(w, refused)
+    const report = crm.send.results.at(-1)
+    assert.deepEqual([report.outcome, report.errorCode], ['zalo-error', 114])
+    assert.deepEqual(Object.keys(report).sort(), ['at', 'errorCode', 'nonce', 'outcome'])
+    assert.equal((await sendStats(w)).gui_loi_114, 1)
+    assert.deepEqual(Object.keys((await w.report()).soDem).filter(key => key.startsWith('gui_')).sort(), ['gui_cli-khop', 'gui_loi_114', 'gui_ma-khop', 'gui_ok'])
+    await w.run(w.sw, 'tick().then(()=>1)')
+    const beat = crm.log.findLast(r => r.path === 'heartbeat')
+    assert.equal(beat.body.extensionVersion, await w.run(w.sw, 'chrome.runtime.getManifest().version'))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: đang lấy tin cũ thì tin gửi ngay sau cặp đang chạy, và ngược lại', { timeout: 240000 }, async () => {
+  const w = await sendWorld({ counts: { 1001: 120 } })
+  try {
+    const { crm, zalo } = w
+    await spyPage(w)
+    zalo.cloudDelay = 6000
+    const noOtherBetween = async (attempt, from) => {
+      const log = await pageLog(w)
+      // Chỗ được thả ngay khi trang trả kết quả, trước khi báo cáo tới CRM.
+      const [prepare, fire] = ['prepare', 'fire'].map(type => log.find(e => e.at >= from && e.type === type && e.task === 'send-text'))
+      assert.ok(fire.done <= attempt.doneAt)
+      assert.deepEqual(log.filter(e => e.task !== 'send-text' && e.at >= prepare.at && e.at < fire.done), [], 'việc khác chen giữa')
+    }
+    // Chiều ngược: tới giờ lấy tin cũ khi tin đang chờ phản hồi nhận lượt.
+    let release
+    crm.send.holdClaim = new Promise(resolve => { release = resolve })
+    let from = Date.now()
+    const first = crm.press({ threadId: PERSON, text: 'trước' })
+    await w.waitFor(() => first.status === 'claimed', 'chưa nhận lượt')
+    await w.startHistory()
+    await w.run(w.sw, 'runActive(); 1')
+    await sleep(2000)
+    assert.equal(zalo.cloud().length, 0)
+    crm.send.holdClaim = null; release()
+    await sendDone(w, first)
+    assert.equal(first.status, 'sent')
+    await noOtherBetween(first, from)
+    // Chiều xuôi: tin tới giữa cặp đang chạy.
+    await w.waitFor(() => zalo.cloud().length === 1, 'lấy tin cũ không chạy', 90000)
+    from = Date.now()
+    const second = crm.press({ threadId: PERSON, text: 'sau' })
+    await sendDone(w, second, 30000)
+    assert.equal(second.status, 'sent')
+    const answered = zalo.cloud()[0].at + 6000
+    assert.ok(zalo.sends[1].at >= answered - 50, 'gửi khi tin cũ còn đang gọi')
+    assert.ok(zalo.sends[1].at - answered <= 4000, `gửi chậm ${zalo.sends[1].at - answered} ms sau cặp đang chạy`)
+    await noOtherBetween(second, from)
+    assert.ok(crm.send.polls.some(p => p.busy), 'không có lần hỏi báo bận')
+    assert.equal(await w.store('activeHalt'), null)
+    await w.waitFor(() => zalo.cloud().length === 2, 'tin cũ không chạy tiếp', 90000)
+    assert.equal(await w.store('activeHalt'), null)
+    assert.equal(crm.send.maxOpen, 1)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: bận 60 giây vẫn sẵn sàng, không quá 5 lần hỏi', { timeout: 180000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    const start = Date.now()
+    await w.run(w.sw, "pageTurn.acquire('other').then(free => { globalThis.__free = free }); 1")
+    await w.waitFor(() => pollsAfter(w, start).some(p => p.busy), 'không hỏi báo bận')
+    const attempt = crm.press({ threadId: PERSON, text: 'đợi máy rảnh' })
+    await sleep(60000 - (Date.now() - start))
+    const polls = pollsAfter(w, start)
+    assert.ok(polls.length <= 5, `${polls.length} lần hỏi trong 60 giây`)
+    assert.ok(polls.every(p => p.busy))
+    const starts = [...polls.map(p => p.at), Date.now()]
+    assert.ok(starts.every((at, i) => !i || at - starts[i - 1] < 40000), 'có lúc CRM coi máy là chưa sẵn sàng')
+    assert.equal(crm.send.claims.length, 0)
+    assert.equal(zalo.sends.length, 0)
+    const freed = Date.now()
+    await w.run(w.sw, '__free(); 1')
+    await sendDone(w, attempt)
+    assert.equal(attempt.status, 'sent')
+    assert.ok(attempt.doneAt - freed <= 3000, `rảnh rồi mà ${attempt.doneAt - freed} ms mới gửi`)
+    assert.equal(crm.send.maxOpen, 1)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: phần nền bị tắt ở từng pha', { timeout: 240000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    const phase = async () => (await w.store('chatSendRun'))?.phase
+    // preparing: chưa xin nhận, bỏ luôn; lượt vẫn chờ và được gửi ở lần sau.
+    await spyPage(w)
+    await w.run(w.sw, "__stall = { type: 'prepare', task: 'send-text' }; 1")
+    const first = crm.press({ threadId: PERSON, text: 'một' })
+    await w.waitFor(async () => await phase() === 'preparing', 'không tới pha preparing')
+    await w.restartWorker()
+    await sendDone(w, first)
+    assert.equal(first.status, 'sent')
+    assert.equal(zalo.sends.length, 1)
+    assert.deepEqual(crm.send.results.map(r => r.outcome), ['sent'])
+    // claiming: CRM đã giao lượt, phản hồi chưa về.
+    let release
+    crm.send.holdClaim = new Promise(resolve => { release = resolve })
+    const second = crm.press({ threadId: PERSON, text: 'hai' })
+    await w.waitFor(async () => second.status === 'claimed' && await phase() === 'claiming', 'không tới pha claiming')
+    await w.restartWorker()
+    crm.send.holdClaim = null; release()
+    await sendDone(w, second)
+    assert.equal(second.status, 'not-sent')
+    assert.equal(crm.send.results.at(-1).reason, 'chua-goi')
+    // sending: đã chuyển lệnh sang trang, Zalo chưa trả lời.
+    let answer
+    zalo.holdSend = new Promise(resolve => { answer = resolve })
+    const third = crm.press({ threadId: PERSON, text: 'ba' })
+    await w.waitFor(async () => zalo.sends.length === 2 && await phase() === 'sending', 'không tới pha sending')
+    await w.restartWorker()
+    await sendDone(w, third)
+    assert.equal(third.status, 'unknown')
+    zalo.holdSend = null; answer()
+    await sleep(8000)
+    assert.equal(zalo.sends.length, 2, 'thức dậy không gọi Zalo cho lượt cũ')
+    assert.deepEqual(crm.send.results.map(r => r.outcome), ['sent', 'not-sent', 'unknown'])
+    assert.equal(await w.store('chatSendRun'), null)
+    assert.deepEqual(await w.store('chatSendReports'), [])
+    assert.deepEqual(await sendStats(w), { gui_ok: 1, 'gui_khong-goi': 1, 'gui_khong-ro': 1 })
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: mất phản hồi hỏi chờ và mất phản hồi nhận lượt', { timeout: 180000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    crm.send.drop.poll = 1
+    const first = crm.press({ threadId: PERSON, text: 'một' })
+    await sendDone(w, first)
+    assert.equal(crm.send.drop.poll, 0, 'chưa mất phản hồi nào')
+    assert.equal(first.status, 'sent')
+    assert.equal(zalo.sends.length, 1)
+    crm.send.drop.claim = 1
+    const second = crm.press({ threadId: PERSON, text: 'hai' })
+    await sendDone(w, second)
+    assert.equal(second.status, 'not-sent')
+    assert.equal(zalo.sends.length, 1, 'mất phản hồi nhận lượt thì không gọi Zalo')
+    assert.deepEqual([crm.send.results.at(-1).outcome, crm.send.results.at(-1).reason], ['not-sent', 'chua-goi'])
+    assert.equal(crm.send.results.at(-1).nonce, second.nonce)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: trang không trả lời ở prepare, ở fire', { timeout: 300000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    await spyPage(w)
+    await w.run(w.sw, "__stall = { type: 'prepare', task: 'send-text' }; 1")
+    const first = crm.press({ threadId: PERSON, text: 'một' })
+    // Lần chuẩn bị thứ hai chỉ có được khi lần đầu hết hạn và chỗ đã thả.
+    await w.waitFor(async () => (await pageLog(w)).filter(e => e.type === 'prepare').length >= 2, 'chỗ không được thả', 30000)
+    const [a, b] = (await pageLog(w)).filter(e => e.type === 'prepare')
+    assert.ok(b.at - a.at >= 6000, `${b.at - a.at} ms`)
+    assert.equal(crm.send.claims.length, 0)
+    await w.run(w.sw, '__stall = null; 1')
+    await sendDone(w, first, 90000)
+    assert.equal(first.status, 'sent')
+    await w.run(w.sw, "__stall = { type: 'fire', task: 'send-text' }; 1")
+    const second = crm.press({ threadId: PERSON, text: 'hai' })
+    await sendDone(w, second, 60000)
+    assert.equal(second.status, 'unknown', 'trang im lặng sau fire không bao giờ là "chưa gửi"')
+    const fired = (await pageLog(w)).filter(e => e.type === 'fire').at(-1)
+    assert.ok(second.doneAt - fired.at >= 21500, `${second.doneAt - fired.at} ms`)
+    await w.run(w.sw, '__stall = null; 1')
+    const third = crm.press({ threadId: PERSON, text: 'ba' })
+    await sendDone(w, third)
+    assert.equal(third.status, 'sent')
+    await w.startHistory()
+    await w.waitFor(() => zalo.cloud().length >= 1, 'lấy tin cũ không chạy được', 90000)
+    assert.equal(zalo.sends.length, 2)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: trang không trả lời fire của tin cũ', { timeout: 180000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm } = w
+    await spyPage(w)
+    await w.run(w.sw, "__stall = { type: 'fire', task: 'group-history' }; 1")
+    await w.startHistory()
+    await w.run(w.sw, 'runActive(); 1')
+    await w.waitFor(async () => (await pageLog(w)).some(e => e.type === 'fire'), 'tin cũ chưa tới fire', 60000)
+    const fired = (await pageLog(w)).find(e => e.type === 'fire')
+    const attempt = crm.press({ threadId: PERSON, text: 'đợi tin cũ' })
+    await sendDone(w, attempt, 45000)
+    assert.equal(attempt.status, 'sent')
+    const waited = attempt.doneAt - fired.at
+    assert.ok(waited >= 21500 && waited <= 30000, `${waited} ms`)
+    await w.waitFor(() => crm.results.some(r => r.outcome === 'unknown'), 'tin cũ treo phải báo không rõ')
+  } finally { await w.close() }
+})
+
+for (const mode of [
+  { name: 'prepare hỏng', set: w => w.run(w.sw, "__answer = { ok: false, phase: 'truoc-phat', reason: 'khong-co-khoa' }; 1"), claims: [0, 0], reports: false },
+  { name: 'claim 5xx', set: async w => { w.crm.send.claimStatus = 503 }, claims: [3, 6], reports: true },
+  { name: 'claim 409 kèm retryAfterMs', set: async w => { w.crm.send.claimStatus = 409 }, claims: [4, 7], reports: false },
+]) {
+  test(`Chromium 1.17.0: prepare hỏng hoặc claim 5xx liên tục trong 30 giây — ${mode.name}`, { timeout: 120000 }, async () => {
+    const w = await sendWorld()
+    try {
+      const { crm, zalo } = w
+      await spyPage(w)
+      await mode.set(w)
+      const start = Date.now()
+      crm.press({ threadId: PERSON, text: 'mãi không đi' })
+      await sleep(30000)
+      const polls = pollsAfter(w, start).length, prepares = (await pageLog(w)).length, [min, max] = mode.claims
+      assert.ok(polls <= (mode.name.includes('409') ? 7 : 6), `${polls} lần hỏi chờ`)
+      assert.ok(prepares >= 3 && prepares <= 7, `${prepares} lần chuẩn bị`)
+      assert.ok(crm.send.claims.length >= min && crm.send.claims.length <= max, `${crm.send.claims.length} lần xin nhận`)
+      assert.equal(crm.send.results.length > 0, mode.reports)
+      assert.ok(crm.send.results.every(r => r.outcome === 'not-sent' && r.reason === 'chua-goi'))
+      assert.equal(zalo.sends.length, 0)
+    } finally { await w.close() }
+  })
+}
+
+test('Chromium 1.17.0: đóng tab, hai tab, phiên bị ngắt thì thôi hỏi chờ', { timeout: 420000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm } = w
+    const quiet = async (from, name) => {
+      await sleep(45000)
+      assert.deepEqual(pollsAfter(w, from + 1500).map(p => p.at - from), [], name)
+    }
+    const resumes = async (from, name) => w.waitFor(() => pollsAfter(w, from).length > 0, name, 80000)
+    const zaloTarget = async () => (await w.call('Target.getTargets')).result.targetInfos.find(x => x.type === 'page' && x.url.startsWith(`http://127.0.0.1:${w.zalo.port}/`))
+    let at = Date.now()
+    await w.closeTab((await zaloTarget()).targetId)
+    await quiet(at, 'đóng tab rồi mà vẫn hỏi')
+    at = Date.now()
+    w.zaloTab = await w.attach(await w.openZaloTab())
+    await resumes(at, 'mở lại tab mà không hỏi')
+    at = Date.now()
+    const extra = await w.openZaloTab()
+    await quiet(at, 'hai tab mà vẫn hỏi')
+    at = Date.now()
+    await w.closeTab(extra)
+    await resumes(at, 'đóng bớt tab mà không hỏi')
+    await w.run(w.zaloTab, 'window.openSocket()')
+    await sleep(2000)
+    at = Date.now()
+    for (const socket of w.zalo.sockets) socket.write(Buffer.from([0x88, 2, 0x0b, 0xb8])) // đóng với mã 3000
+    await quiet(at, 'phiên bị ngắt mà vẫn hỏi')
+    at = Date.now()
+    await w.run(w.zaloTab, 'location.reload(); 1')
+    await resumes(at, 'tải lại trang mà không hỏi')
+    assert.equal(crm.send.maxOpen, 1)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: mở tab Zalo thứ hai hoặc đổi tài khoản sau khi nhận lượt', { timeout: 180000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    await spyPage(w)
+    let extra
+    for (const change of [
+      async () => { extra = await w.openZaloTab() },
+      async () => { await w.run(w.zaloTab, "window.pushProfile('other-uid', 'Tài khoản khác'); 1") },
+    ]) {
+      let release
+      crm.send.holdClaim = new Promise(resolve => { release = resolve })
+      const attempt = crm.press({ threadId: PERSON, text: 'không được đi' })
+      await w.waitFor(() => attempt.status === 'claimed', 'chưa nhận lượt', 40000)
+      await change()
+      await sleep(2000)
+      crm.send.holdClaim = null; release()
+      await sendDone(w, attempt)
+      assert.equal(attempt.status, 'not-sent')
+      assert.equal(crm.send.results.at(-1).reason, 'chua-goi')
+      if (extra) { await w.closeTab(extra); extra = null; await sleep(3000) }
+    }
+    assert.equal(zalo.sends.length, 0)
+    assert.equal((await pageLog(w)).some(e => e.type === 'fire'), false, 'phần nền không được chuyển lệnh sang trang')
+    assert.equal((await sendStats(w))['gui_khong-goi'], 2)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: dừng an toàn chung bật vẫn gửi được tin', { timeout: 120000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    crm.setHalt('my-work-uid', 'khong-ro-ket-qua')
+    await w.waitFor(async () => { await w.run(w.sw, 'runActive().then(()=>1)'); return !!await w.store('activeHalt') }, 'không học được dừng an toàn', 30000)
+    const attempt = crm.press({ threadId: PERSON, text: 'vẫn gửi' })
+    await sendDone(w, attempt)
+    assert.equal(attempt.status, 'sent')
+    assert.equal(zalo.sends.length, 1)
+    assert.ok(await w.store('activeHalt'))
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.0: kho của tiện ích không có chữ hay mã người nhận', { timeout: 120000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    const secrets = ['NOI-DUNG-GUI-BI-MAT', '55500099988877']
+    const everything = () => w.run(w.popup, `(async () => {
+      const out = [await chrome.storage.local.get(null), await chrome.storage.session.get(null)]
+      for (const { name } of await indexedDB.databases()) {
+        const db = await new Promise((res, rej) => { const q = indexedDB.open(name); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error) })
+        for (const store of db.objectStoreNames) out.push(await new Promise((res, rej) => { const q = db.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error) }))
+        db.close()
+      }
+      return JSON.stringify(out)
+    })()`)
+    const clean = async when => {
+      const text = await everything() + JSON.stringify(await w.report())
+      for (const secret of secrets) assert.equal(text.includes(secret), false, `${secret} nằm trong kho ${when}`)
+    }
+    let answer
+    zalo.holdSend = new Promise(resolve => { answer = resolve })
+    const attempt = crm.press({ threadId: secrets[1], text: secrets[0] })
+    await w.waitFor(async () => zalo.sends.length === 1 && (await w.store('chatSendRun'))?.phase === 'sending', 'chưa tới Zalo')
+    await clean('lúc đang gửi')
+    zalo.holdSend = null; answer()
+    await sendDone(w, attempt)
+    assert.equal(attempt.status, 'sent')
+    await clean('sau khi gửi')
+    // Cổng danh sách ẩn đóng đúng lúc tin được thấy lại: sự kiện thô bị giữ trong storage.session, không được mang cliMsgId.
+    await w.run(w.zaloTab, 'window.openSocket()')
+    await sleep(2000)
+    zalo.holdSend = new Promise(resolve => { answer = resolve })
+    const held = crm.press({ threadId: PERSON, text: 'bị giữ' })
+    await w.waitFor(() => zalo.sends.length === 2, 'chưa tới Zalo', 30000)
+    await w.run(w.popup, 'chrome.storage.session.set({ hiddenTabs: {}, hiddenDocs: {} }).then(() => 1)')
+    zalo.holdSend = null; answer()
+    await sendDone(w, held)
+    await w.waitFor(async () => (await w.allSession()).includes(zalo.sends[1].msgId), 'tin thấy lại không bị giữ')
+    const session = await w.allSession()
+    assert.equal(session.includes('cliMsgId') || session.includes(held.clientId), false, 'cliMsgId nằm trong storage.session')
   } finally { await w.close() }
 })

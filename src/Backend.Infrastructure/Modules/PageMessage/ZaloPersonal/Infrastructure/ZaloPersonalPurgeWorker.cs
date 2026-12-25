@@ -120,6 +120,9 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
                 // Cơ hội đã gỡ ở pha 1; gỡ lại phòng khi có dòng nào gắn vào kênh giữa chừng.
                 await db.Database.ExecuteSqlInterpolatedAsync(
                     $"UPDATE \"CrmOpportunities\" SET \"PageConversationId\" = NULL, \"SocialChannelId\" = NULL WHERE \"SocialChannelId\" = {channelId}", ct);
+                // Theo kênh, phòng lượt không còn đi theo hội thoại nào ở trên. Trạng thái gửi (số đã dùng, tạm dừng) được giữ.
+                job.OtherRowsDeleted += await db.ZaloPersonalSendAttempts.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
+                job.OtherRowsDeleted += await db.ZaloPersonalSendRefusedNonces.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
                 if (everything) await WipeChannelAsync(job, channelId, now, ct);
                 job.Status = ZaloPersonalPurgeStatus.Done;
                 job.CompletedAt = now;
@@ -249,6 +252,8 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         count += await db.MessageActionLogs.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
         count += await db.ZaloOaGroupMembers.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
         count += await db.ZaloOaOutboundAttempts.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
+        // Khoá ngoại chặn xoá hội thoại còn lượt gửi.
+        count += await db.ZaloPersonalSendAttempts.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
         return count;
     }
 

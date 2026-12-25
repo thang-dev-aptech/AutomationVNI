@@ -17,6 +17,8 @@ public class PageMessageResponse
     public string ExternalMessageId { get; set; } = string.Empty;
     public string? SenderExternalId { get; set; }
     public string? SenderName { get; set; }
+    /// <summary>Nhân viên đã gõ tin này trong CRM (tin Zalo cá nhân); null với tin khác.</summary>
+    public string? SentByStaffName { get; set; }
     public string? SenderAvatarUrl { get; set; }
     public PageMessageQuoteResponse? Quoted { get; set; }
     public string? RecipientExternalId { get; set; }

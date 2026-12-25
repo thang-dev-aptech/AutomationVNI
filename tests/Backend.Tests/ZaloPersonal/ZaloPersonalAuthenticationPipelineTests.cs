@@ -58,6 +58,7 @@ public sealed class ZaloPersonalAuthenticationPipelineTests
 
     private sealed class FakeStore : IZaloPersonalStore
     {
+        public Task HaltFromSendAsync(Guid channelId, int errorCode, DateTime now, CancellationToken ct) => throw new NotSupportedException();
         public Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct) => Task.FromResult(new PairingCodeResult("CODE", DateTime.UtcNow.AddMinutes(10)));
         public Task<IReadOnlyList<ZaloPersonalAccount>> GetAccountsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ZaloPersonalAccount>>([]);
         public Task<bool> RevokeDeviceAsync(Guid deviceId, CancellationToken ct) => Task.FromResult(true);

@@ -22,6 +22,7 @@ import { canReplyTo, conversationKey } from './inboxDetailHelpers'
 import { isZaloConversation, isZaloGroup, isZaloPersonal, zaloReplyNotice, createZaloRequestId } from './zaloReply'
 import useChatScroll from './useChatScroll'
 import ZaloMembersDialog from './ZaloMembersDialog'
+import ZaloPersonalComposer from './ZaloPersonalComposer'
 import { safeHttpUrl } from '../../../shared/utils/safeUrl'
 
 function useNarrowInbox() {
@@ -101,6 +102,7 @@ const InboxDetailBody = ({
   onBack,
   onSendReply,
   onRefreshDetail,
+  onPersonalSent,
   onAddNote,
   onChangeStatus,
   onAssign,
@@ -341,6 +343,14 @@ const InboxDetailBody = ({
   const isGroup = isZalo && isZaloGroup(conv)
   const zaloPersonal = isZalo && isZaloPersonal(item, conv)
   const zaloNotice = isZalo && !zaloPersonal && !loading ? zaloReplyNotice(conv) : null
+
+  const replyVariables = {
+    customerName: conv?.participantName || thread?.authorName || item.displayName,
+    employeeName: auth.user?.displayName || auth.user?.userName,
+    channelName: conv?.channelName || thread?.channelName || item.channelName,
+  }
+  const assignedUserId = conv?.assignedUserId || item?.assignedUserId
+  const assignedName = conv?.assignedTo || item?.assignedTo
 
   // N2: chưa có dữ liệu xác nhận (đang tải hoặc lỗi) thì khoá. Xem canReplyTo.
   const canSend = !effectiveIsReadOnly && canReplyTo(item, detail, loading)
@@ -924,6 +934,7 @@ const InboxDetailBody = ({
                   <QuotedMessage quote={m.quoted} channelName={conv.channelName} onJump={jumpToMessage} />
                   <MessageAttachments json={m.attachmentsJson} text={m.text} />
                   {m.text && <p className="crm-message-text">{m.text}</p>}
+                  {isOutgoing && m.sentByStaffName && <span className="crm-message-sent-by">{m.sentByStaffName} gửi từ CRM · Đã gửi</span>}
                   <span className="crm-message-time" style={{ textAlign: isOutgoing ? 'right' : 'left' }}>{formatVietnamDateTime(m.sentAt)}</span>
                 </div>
               )
@@ -1047,13 +1058,24 @@ const InboxDetailBody = ({
             <Icon name="lock" size={14} /> Chế độ Chỉ đọc — Thao tác trả lời và chỉnh sửa bị vô hiệu hoá
           </div>
         ) : zaloPersonal ? (
-          <div className="crm-zalo-reply-notice crm-zalo-personal-guide" data-tone="info" data-testid="zalo-personal-reply-guide">
-            <div>
-              <strong>Trả lời trong Zalo</strong>
-              <p>CRM chỉ nhận tin của tài khoản này. Hãy trả lời trên điện thoại hoặc Zalo Web, tin bạn gửi sẽ hiện lại ở đây khi Zalo Web đang mở.</p>
-            </div>
-            <a href="https://chat.zalo.me/" target="_blank" rel="noopener noreferrer">Mở Zalo Web</a>
-          </div>
+          <ZaloPersonalComposer
+            conversationId={item.id}
+            accountName={conv?.channelName || item.channelName}
+            assignedName={assignedName}
+            isMine={Boolean(auth.user?.id) && assignedUserId === auth.user.id}
+            variables={replyVariables}
+            narrow={narrow}
+            onSent={() => (onPersonalSent ?? onRefreshDetail)?.()}
+            guide={(
+              <div className="crm-zalo-reply-notice crm-zalo-personal-guide" data-tone="info" data-testid="zalo-personal-reply-guide">
+                <div>
+                  <strong>Trả lời trong Zalo</strong>
+                  <p>Tài khoản này chưa bật gửi từ CRM. Hãy trả lời trên điện thoại hoặc Zalo Web, tin bạn gửi sẽ hiện lại ở đây khi Zalo Web đang mở.</p>
+                </div>
+                <a href="https://chat.zalo.me/" target="_blank" rel="noopener noreferrer">Mở Zalo Web</a>
+              </div>
+            )}
+          />
         ) : (
           <>
             {/* TẠM THỜI (demo): Messenger giả */}
@@ -1184,11 +1206,7 @@ const InboxDetailBody = ({
                 onEscape={replyTarget ? () => changeReplyTarget(null) : undefined}
                 onChange={(value) => { replyTextRef.current = value; setReplyText(value); if (isZalo) setZaloError('') }}
                 disabled={!canSend || sending}
-                variables={{
-                  customerName: conv?.participantName || thread?.authorName || item.displayName,
-                  employeeName: auth.user?.displayName || auth.user?.userName,
-                  channelName: conv?.channelName || thread?.channelName || item.channelName,
-                }}
+                variables={replyVariables}
               />
               <div className={narrow ? 'crm-reply-toolbar' : 'crm-reply-toolbar crm-reply-toolbar--inline'}>
                 {canSuggestAi && (

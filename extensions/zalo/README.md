@@ -1,6 +1,6 @@
 # Extension Zalo cá nhân → CRM
 
-Extension Manifest V3, JavaScript thuần; đưa mọi chat có tin về CRM, trừ chat ẩn. Không tự gửi tin nhắn; chỉ gửi lời mời kết bạn khi nhân viên yêu cầu (từ bản 1.9.0, mặc định tắt ở CRM).
+Extension Manifest V3, JavaScript thuần; đưa mọi chat có tin về CRM, trừ chat ẩn. Chỉ gửi tin nhắn khi nhân viên bấm gửi trong CRM (từ bản 1.17.0, mặc định tắt ở CRM, xem mục **Gửi tin từ CRM**) và chỉ gửi lời mời kết bạn khi nhân viên yêu cầu (từ bản 1.9.0, mặc định tắt ở CRM).
 
 ## Chạy thử trên máy (backend + CRM + tiện ích)
 
@@ -60,7 +60,7 @@ dotnet user-secrets set "ZaloFriendInvites:TestPhones:0" "SO_DIEN_THOAI_THU"
 
 ```bash
 cd extensions/zalo
-node --test test/core.test.mjs test/connect.test.mjs test/quickreply-parity.test.mjs test/hook.test.mjs test/sheet.test.mjs
+node --test test/core.test.mjs test/connect.test.mjs test/quickreply-parity.test.mjs test/hook.test.mjs test/sheet.test.mjs test/send.test.mjs
 node scripts/build-extension.mjs --check
 ```
 
@@ -88,7 +88,7 @@ Bản giải nén cũ từng ghép với địa chỉ CRM không còn trong danh
 
 ## Quyền
 
-Extension có host permission cho `https://chat.zalo.me/*` và đúng các địa chỉ CRM trong `crm-origins.json`, cấp lúc cài nên không còn hộp hỏi quyền khi kết nối. `externally_connectable` chỉ liệt kê các địa chỉ CRM đó và không khai `ids`, nên tiện ích khác không nối được; phần nền chỉ nhận cổng từ khung chính của tab trên đúng địa chỉ, và luôn gọi API tới `sender.origin` của cổng đã kiểm. Cổng chỉ mang trạng thái, tên Zalo đã bỏ dãy số, `challenge` và token một lần: không UID, không số điện thoại, không mã thiết bị. `storage` giữ cấu hình và mã thiết bị trong trusted extension context; hàng đợi tin nằm trong IndexedDB service worker. `alarms` dùng cho heartbeat 1 phút, thử gửi lại và luồng Kết nối. Không có quyền `tabs`, không có mã từ xa, `eval` hay API gửi tin Zalo.
+Extension có host permission cho `https://chat.zalo.me/*` và đúng các địa chỉ CRM trong `crm-origins.json`, cấp lúc cài nên không còn hộp hỏi quyền khi kết nối. `externally_connectable` chỉ liệt kê các địa chỉ CRM đó và không khai `ids`, nên tiện ích khác không nối được; phần nền chỉ nhận cổng từ khung chính của tab trên đúng địa chỉ, và luôn gọi API tới `sender.origin` của cổng đã kiểm. Cổng chỉ mang trạng thái, tên Zalo đã bỏ dãy số, `challenge` và token một lần: không UID, không số điện thoại, không mã thiết bị. `storage` giữ cấu hình và mã thiết bị trong trusted extension context; hàng đợi tin nằm trong IndexedDB service worker. `alarms` dùng cho heartbeat 1 phút, thử gửi lại và luồng Kết nối. Không có quyền `tabs`, không có mã từ xa hay `eval`. Lời gọi gửi tin Zalo chỉ chạy cho lượt nhân viên đã bấm gửi trong CRM (mục **Gửi tin từ CRM**).
 
 Mã thiết bị chỉ được lưu trong `chrome.storage.local` với `TRUSTED_CONTEXTS`, chỉ gửi trong Bearer header tới CRM. Request bỏ credentials, timeout và chặn redirect. Tin của chat ẩn không vào hàng đợi hoặc request mạng. Mỗi lần Zalo Web mở lại, tiện ích giữ tin trên máy và chỉ gửi sau khi Zalo trả danh sách chat ẩn mới.
 
@@ -203,7 +203,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
 - Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích tự lấy thêm tối đa 100 tin cũ mỗi nhóm, và từ bản 1.15.0 nhân viên bấm lấy thêm được (xem mục trên).
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
-- Gửi tin nhắn vào Zalo, trả lời từ CRM, tự động gửi hoặc lên lịch gửi. Lời mời kết bạn: xem mục Kết bạn.
+- Tự động gửi hoặc lên lịch gửi tin Zalo; gửi ảnh, tệp từ CRM. Trả lời bằng chữ: xem mục Gửi tin từ CRM. Lời mời kết bạn: xem mục Kết bạn.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
 
 ## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
@@ -215,7 +215,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 - Mở hai tab Zalo Web cùng một tài khoản, một tab đang tải lại đúng lúc tiện ích quét tab, còn tab kia báo danh sách chat ẩn cũ hơn: chat vừa ẩn có thể bị coi là không ẩn ở tab kia. Nên chỉ mở một tab Zalo Web cho mỗi tài khoản.
 - Hai máy cùng ghép một tài khoản Zalo có thể ghi đè danh sách chat của nhau trên CRM; tin bị CRM từ chối được thử lại 5 lần rồi bỏ (có đếm). Mỗi tài khoản chỉ nên ghép trên một máy.
 - Lỗi ghi bộ nhớ của Chrome (hết hạn mức) hoặc phần nền bị dừng giữa chừng có thể để dữ liệu chat ẩn nằm tạm trên máy tới lần dọn kế tiếp (mỗi phút); không gửi lên CRM.
-- Heartbeat vẫn gửi khi CRM báo sai tài khoản, để thiết bị tự nối lại; heartbeat chỉ mang mã tài khoản Zalo.
+- Heartbeat vẫn gửi khi CRM báo sai tài khoản, để thiết bị tự nối lại; heartbeat chỉ mang mã tài khoản Zalo, tên hiển thị (khi đã biết) và số phiên bản tiện ích.
 
 
 Bản đo bảng bên ghi nhận thụ động tín hiệu mở chat và cấu trúc nhãn.
@@ -341,3 +341,103 @@ Zalo Web chỉ giữ một phần lịch sử ("Sử dụng ứng dụng Zalo PC
 - Đang vướng tab Zalo (chưa mở, mở nhiều tab, khác tài khoản) hoặc vướng CRM (mất mạng, từ chối, chờ máy khác) thì màn nói lý do, không ghi là đang hỏi.
 - Tên nhóm đang lấy chỉ gửi cho trang của tiện ích, chỉ khi đã biết danh sách chat ẩn, và không vào báo cáo kỹ thuật.
 - Chrome đặt chữ của trang tiện ích còn 75%; `panel.css` và `popup.css` lấy lại cỡ 14px. Màn Kết nối rộng theo bảng bên thay vì cố định 360px.
+
+## Gửi tin từ CRM (bản 1.17.0)
+
+Nhân viên gõ chữ trong hộp thư CRM và bấm gửi; một máy đang mở Zalo Web của tài khoản đó nhận lượt và gọi Zalo đúng một lần. Chỉ gửi chữ (tối đa 2.000 ký tự), cho cá nhân hoặc nhóm. Tiện ích không tự tạo tin, không tự gửi lại, và không gửi vào chat ẩn.
+
+**Điều kiện.**
+
+- Trên máy đó có đúng một tab Zalo Web, đúng tài khoản đã ghép, đã biết danh sách chat ẩn. Máy đóng Zalo thì không gửi được.
+- Tiện ích từ **1.17.0**. Nhịp báo sống gửi số phiên bản trong manifest; CRM coi bản thấp hơn (hoặc không gửi số) là bản cũ và yêu cầu cập nhật.
+- Công tắc tổng ở máy chủ cho phép, và Admin đã bật **Cho phép gửi từ CRM** cho tài khoản đó trong Cài đặt. Ngắt kết nối hoặc xoá dữ liệu thì công tắc của tài khoản tự tắt.
+
+**Cấu hình máy chủ** (mục `ZaloPersonalSend`, đổi xong phải chạy lại backend):
+
+| Khoá | Mặc định | Ý nghĩa |
+|------|----------|---------|
+| `Mode` | `Off` | `Off`: tắt. `TestConversations`: chỉ gửi vào hội thoại ghi trong `TestConversationIds`. `On`: bật. Giá trị lạ được coi là `Off`. |
+| `TestConversationIds` | rỗng | Mã hội thoại **của CRM** (GUID), không phải mã Zalo. |
+| `DailyLimit` | 200 | Số lượt được nhận mỗi ngày (giờ Việt Nam) của một tài khoản. |
+| `MinGapMs` | 3000 | Khoảng cách giữa hai lần nhận lượt trong cùng một hội thoại. |
+| `OtherChatGapMs` | 10000 | Khoảng cách khi đổi sang khách khác (10 giây); không ngắn hơn `MinGapMs`. |
+
+Chạy trên máy phát triển, trong `src/Backend.Api`:
+
+```bash
+dotnet user-secrets set "ZaloPersonalSend:Mode" "TestConversations"
+dotnet user-secrets set "ZaloPersonalSend:TestConversationIds:0" "MA_HOI_THOAI_CA_NHAN"
+dotnet user-secrets set "ZaloPersonalSend:TestConversationIds:1" "MA_HOI_THOAI_NHOM"
+```
+
+Mỗi hội thoại sẽ đo phải có một dòng riêng (`:0`, `:1`, `:2`…): một cá nhân, một nhóm, và hội thoại cho từng trường hợp ở mục đo 5. Lấy mã hội thoại: trên tab CRM mở DevTools → Network, bấm vào hội thoại trong hộp thư, mã GUID nằm cuối địa chỉ lời gọi `/api/CrmInbox/message/<GUID>`.
+
+**Khi có lỗi.** Zalo trả một mã lỗi chưa đo thì tin đó là "Chưa rõ", tài khoản tạm dừng gửi và dừng an toàn chung cũng bật. Admin bấm **Mở lại** trong Cài đặt là gửi được tiếp; dừng an toàn chung vẫn gỡ bằng **Gỡ dừng an toàn** trong tiện ích, trên máy ghép mới nhất. Ba lượt liên tiếp "Chưa rõ" cũng làm tài khoản tạm dừng.
+
+**Tab Zalo đứng.** Trang không trả lời trong 22 giây thì tin là "Chưa rõ". Trang tỉnh lại và cho biết chắc là chưa gọi Zalo thì CRM tự đổi thành "Chưa gửi" (lần đó vẫn được đếm vào ba lượt "Chưa rõ" liên tiếp). Vẫn ở "Chưa rõ" khi Chrome đã cho phần nền của tiện ích nghỉ trước lúc trang trả lời, hoặc trang đứng giữa lúc mã hoá rồi quá hạn 20 giây của cầu nối.
+
+**Cách gọi Zalo** tham khảo [zca-js](https://github.com/RFS-ADRENO/zca-js) 2.4.0 (giấy phép MIT), chỉ xem cách gọi, không nhúng thư viện.
+
+**Thứ tự triển khai:** cập nhật CRM trước, công tắc tổng tắt; cập nhật tiện ích trên các máy; đo; bật cho một tài khoản của trung tâm trong vài ngày; rồi mới bật cho các tài khoản khác.
+
+## Đo trên Zalo thật (gửi tin)
+
+Chưa mục nào dưới đây được thử trên Zalo thật. Chỉ dùng tài khoản và nhóm của chính trung tâm, `Mode` để `TestConversations`. Ghi kết quả đo thì không ghi nội dung tin hay mã Zalo.
+
+**Cách đọc số đếm.** Bấm **Chép báo cáo kỹ thuật** trước và sau mỗi phép thử rồi so mục `soDem` (số cộng dồn; chưa có khoá nào thì là 0):
+
+| Khoá | Ý nghĩa |
+|------|---------|
+| `gui_ok` | Zalo trả mã tin |
+| `gui_khong-goi` | tiện ích chắc chắn chưa gọi Zalo |
+| `gui_khong-ro` | đã chuyển lệnh mà không biết kết quả |
+| `gui_loi_<mã>` | Zalo trả mã lỗi `<mã>` |
+| `gui_ma-khop` | mã tin Zalo trả trùng mã trong bản tin thấy lại |
+| `gui_cli-khop` | `clientId` quay lại trong bản tin dưới tên `cliMsgId` |
+
+Hai khoá `-khop` chỉ đếm bản tin tới trực tiếp và đối chiếu trong bộ nhớ của phần nền (20 lượt gửi gần nhất), nên đợi vài giây sau khi gửi rồi chép báo cáo ngay.
+
+**1. Mở một tài khoản trên Zalo Web ở hai máy.**
+- Chuẩn bị: Admin đã bật **Cho phép gửi từ CRM** cho tài khoản; hội thoại thử đã ghi trong `TestConversationIds`; máy A có tiện ích 1.17.0 và là máy đã ghép duy nhất đang mở Zalo. Thiếu một điều kiện thì CRM vốn không báo sẵn sàng, phép đo không nói lên gì.
+- Làm: trên máy A mở DevTools → Network → WS **trước**, rồi mới tải lại tab Zalo (DevTools chỉ liệt kê kết nối mở trong lúc nó đang mở). Đợi ô soạn CRM báo sẵn sàng, sau đó mới đăng nhập cùng tài khoản trên Zalo Web ở máy B (không cần cài tiện ích). Phần xem máy A có bị đẩy ra không thì đo được ngay; phần kiểm CRM cần đủ bước chuẩn bị.
+- Đọc và ghi lại dấu hiệu thấy được: lệnh 3000 kèm `subCmd`, hoặc kết nối đóng kèm mã đóng (DevTools có thể không hiện mã; khi đó ghi là kết nối đóng, không rõ mã). Tiện ích coi phiên bị ngắt khi thấy lệnh 3000 với `subCmd` 0, hoặc kết nối đóng với mã 3000 hay 3003; báo cáo không có số đếm cho việc này, lệnh 3000 có thể hiện ở `dongBo.hinhGoi` với `nguon` là `ws3000.…`. Xem thêm máy A còn nhận tin không, ô soạn CRM còn báo sẵn sàng không.
+- Dừng khi: máy A bị đẩy ra mà sau 60 giây CRM vẫn coi máy A sẵn sàng (dấu hiệu ngắt không đúng, phải sửa trước khi bật). Máy A bị đẩy ra hay không thì thiết kế đều chạy được; kết quả quyết định hướng dẫn vận hành (mỗi tài khoản nên có một máy cố định mở Zalo).
+
+**2. Gửi chữ cho cá nhân và cho nhóm.**
+- Làm: từ CRM gửi một tin vào hội thoại thử cá nhân và một tin vào nhóm thử.
+- Đọc: đợi cả hai tin hiện "Đã gửi" (hai lượt cách nhau ít nhất 10 giây), đợi thêm vài giây, rồi chép báo cáo **trên máy đã gửi** (số đếm riêng từng máy). `gui_ok` và `gui_ma-khop` cùng tăng 2. `gui_ma-khop` còn thiếu thì chép lại một lần nữa trước khi kết luận dừng.
+- Dừng khi: không có `msgId` (`gui_khong-ro` tăng dù khách nhận được tin), hoặc mã không trùng (`gui_ok` tăng mà `gui_ma-khop` không tăng). Dừng lại và sửa cách ghi vào CRM (§7 của bản thiết kế) trước khi bật.
+
+**3. `clientId` có quay lại không.**
+- Làm: dùng chính các lượt gửi ở mục 2.
+- Đọc: `gui_cli-khop`.
+- Không phải điều kiện dừng: không tăng thì không làm thêm cách khớp tin theo `clientId`.
+
+**4. Độ dài, xuống dòng, biểu tượng cảm xúc.**
+- Làm: gửi một tin đúng 2.000 ký tự, một tin nhiều dòng và một tin có biểu tượng cảm xúc; so trên điện thoại người nhận.
+- Đọc: `gui_ok`, `gui_loi_<mã>`, `gui_khong-ro`.
+- Dừng khi: tin dài bị Zalo từ chối hoặc bị cắt, hoặc chữ nhận được khác chữ đã gõ. Phải sửa giới hạn hoặc cách gửi trước khi bật.
+
+**5. Mã lỗi.**
+- Làm, mỗi trường hợp một tin: người nhận đã chặn; người nhận không nhận tin người lạ; tài khoản đã rời nhóm; nhóm chỉ cho trưởng nhóm gửi. Sau mỗi lần, Admin bấm **Mở lại** là gửi tiếp được; **Gỡ dừng an toàn** trong tiện ích chỉ cần để các việc khác của tiện ích chạy lại.
+- Đọc: khoá `gui_loi_<mã>` nào tăng; trên điện thoại người nhận xem tin có tới không.
+- Ghi mã vào đâu (hai danh sách trong `ZaloPersonalSendRules.cs` ở mã nguồn backend, nên đổi là phải phát hành bản backend mới):
+  - mã đã kiểm là tin chắc chắn không tới: thêm vào `NotSentCodes` (§6 của bản thiết kế);
+  - mã đó đồng thời chỉ liên quan một người nhận (bị chặn, không nhận tin người lạ, đã rời nhóm, nhóm chỉ cho trưởng nhóm gửi): thêm cả vào `RecipientOnlyCodes` (§8). Chỉ danh sách này làm tài khoản không bị tạm dừng và không bật dừng an toàn chung.
+- Đo xong mục này rồi mới bật rộng: danh sách đang rỗng nên một khách đã chặn là đủ làm tài khoản tạm dừng.
+
+**6. Thời gian từ lúc bấm gửi tới lúc điện thoại nhận.**
+- Làm: bấm giờ vài tin, khi tab Zalo đang ở trước và khi ở nền.
+- Đọc: đồng hồ bấm tay; báo cáo không đo số này (`treTinMoi`, `treTuZalo` là độ trễ tin về CRM).
+- Bản thiết kế không đặt ngưỡng dừng; ghi lại số đo.
+
+**Quan sát thêm trong cùng buổi đo** (dòng nào đọc bằng DevTools → Network → WS thì mở DevTools trước, rồi mới tải lại tab Zalo):
+
+- Kiểu của `msgId`: báo cáo không ghi; phản hồi lạ sẽ hiện thành `gui_khong-ro` dù khách nhận được tin.
+- Kiểu của `clientId` và Zalo có trả lại nó thành `cliMsgId` không: đọc `gui_cli-khop`.
+- Kết nối tin nhắn nằm trong Worker hay trong trang: DevTools → Network → WS, cột Initiator. Tiện ích chỉ nhận ra phiên bị ngắt trên kết nối của trang.
+- `subCmd` của lệnh 3000: đuôi của `nguon` `ws3000.…` trong `dongBo.hinhGoi`, hoặc byte thứ tư của gói trong DevTools (Messages). Tiện ích đang chờ 0.
+- Kết nối có tự nối lại sau khi bị cắt: DevTools → Network → WS có kết nối mới, và ô soạn CRM mở lại.
+- Tab thứ hai đăng nhập tài khoản khác rồi đóng: đọc `soTabZalo`, `nhanTaiKhoan` trong báo cáo và dòng trạng thái ở CRM; tab còn lại phải tải lại hay không.
+- Phần nền sống bao lâu khi đang hỏi chờ: để yên trên 10 phút, không mở DevTools của phần nền (mở ra là giữ nó sống), xem ô soạn CRM còn báo sẵn sàng không.
+- Tab bị đóng băng: đóng băng tab Zalo ở `chrome://discards`, xem ô soạn CRM có khoá trong khoảng 60 giây không và tin gửi lúc đó thành trạng thái gì.

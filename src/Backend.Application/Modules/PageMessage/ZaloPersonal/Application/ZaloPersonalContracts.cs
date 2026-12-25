@@ -8,7 +8,9 @@ public sealed record PairingCodeResult(string Code, DateTime ExpiresAt);
 public sealed record ZaloPersonalAccount(Guid ChannelId, string ZaloUserId, string DisplayName,
     bool IsActive, IReadOnlyList<ZaloPersonalDeviceInfo> Devices, ZaloPersonalProfileInfo? Profile = null,
     ZaloPersonalStaffPairing? StaffPairing = null, ZaloPersonalPurgeInfo? Purge = null,
-    int ConversationCount = 0, int MessageCount = 0);
+    int ConversationCount = 0, int MessageCount = 0, ZaloPersonalSendAccountInfo? Send = null);
+/// <summary>Gửi tin từ CRM của một tài khoản. <c>Mode</c> là công tắc tổng của máy chủ.</summary>
+public sealed record ZaloPersonalSendAccountInfo(bool Enabled, int ClaimedToday, int DailyLimit, string? PauseReason, DateTime? PausedAt, string Mode);
 /// <summary>Hồ sơ chính chủ trả cho Admin. <c>PhoneE164</c> chỉ có khi <c>PhoneStatus</c> là <c>full</c>.</summary>
 public sealed record ZaloPersonalProfileInfo(string? AvatarUrl, DateTime? AvatarObservedAt, string? PhoneStatus,
     string? PhoneE164, DateTime? PhoneObservedAt, DateTime UpdatedAt);
@@ -111,6 +113,10 @@ public interface IZaloPersonalStore
         string deviceName, CancellationToken ct);
     Task<ZaloPersonalDeviceIdentity?> AuthenticateDeviceAsync(string token, CancellationToken ct);
     Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct);
+    /// <summary>Nhịp kèm phiên bản tiện ích; không có phiên bản thì ghi trống.</summary>
+    Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct, string? extensionVersion)
+        => extensionVersion is null ? HeartbeatAsync(deviceId, zaloUserId, displayName, ct)
+            : throw new NotSupportedException("Extension version is not configured.");
     Task<IReadOnlyList<ZaloPersonalChat>?> GetChatsAsync(Guid deviceId, string zaloUserId, CancellationToken ct);
     Task<bool> ReplaceChatsAsync(Guid deviceId, string zaloUserId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct);
     Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid deviceId, string zaloUserId,
@@ -129,6 +135,8 @@ public interface IZaloPersonalStore
         => throw new NotSupportedException("Active call ledger is not configured.");
     Task<ZaloPersonalActiveCallState?> GetActiveCallStateAsync(Guid deviceId, string zaloUserId, CancellationToken ct)
         => throw new NotSupportedException("Active call ledger is not configured.");
+    /// <summary>Gửi tin gặp lỗi Zalo: đặt dừng an toàn chung. Người gọi đã mở giao dịch và khoá kênh.</summary>
+    Task HaltFromSendAsync(Guid channelId, int errorCode, DateTime now, CancellationToken ct);
 
     // ── Ghép không cần mã và quyền "Ghép Zalo cá nhân" (kế hoạch 16/12/2026, mục A3 và H) ──
     Task<ZaloPersonalPermissions> GetPermissionsAsync(Guid userId, CancellationToken ct)
@@ -181,7 +189,8 @@ public sealed class ZaloPersonalService(IZaloPersonalStore store)
     public Task<ZaloPersonalPairResult?> PairAsync(string code, string uid, string display, string device, CancellationToken ct)
         => store.PairAsync(code, uid, display, device, ct);
     public Task<ZaloPersonalDeviceIdentity?> AuthenticateDeviceAsync(string token, CancellationToken ct) => store.AuthenticateDeviceAsync(token, ct);
-    public Task<bool> HeartbeatAsync(Guid device, string uid, string? displayName, CancellationToken ct) => store.HeartbeatAsync(device, uid, displayName, ct);
+    public Task<bool> HeartbeatAsync(Guid device, string uid, string? displayName, CancellationToken ct, string? extensionVersion = null)
+        => store.HeartbeatAsync(device, uid, displayName, ct, extensionVersion);
     public Task<IReadOnlyList<ZaloPersonalChat>?> GetChatsAsync(Guid device, string uid, CancellationToken ct) => store.GetChatsAsync(device, uid, ct);
     public Task<bool> ReplaceChatsAsync(Guid device, string uid, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct) => store.ReplaceChatsAsync(device, uid, chats, ct);
     public Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid device, string uid,

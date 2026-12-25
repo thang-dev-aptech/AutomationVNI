@@ -145,6 +145,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalActiveCallModel> ZaloPersonalActiveCalls => Set<ZaloPersonalActiveCallModel>();
     public DbSet<ZaloPersonalHandoffModel> ZaloPersonalHandoffs => Set<ZaloPersonalHandoffModel>();
     public DbSet<ZaloPersonalProfileModel> ZaloPersonalProfiles => Set<ZaloPersonalProfileModel>();
+    public DbSet<ZaloPersonalSendAttemptModel> ZaloPersonalSendAttempts => Set<ZaloPersonalSendAttemptModel>();
+    public DbSet<ZaloPersonalSendStateModel> ZaloPersonalSendStates => Set<ZaloPersonalSendStateModel>();
+    public DbSet<ZaloPersonalSendRefusedNonceModel> ZaloPersonalSendRefusedNonces => Set<ZaloPersonalSendRefusedNonceModel>();
     public DbSet<ZaloPersonalPairerModel> ZaloPersonalPairers => Set<ZaloPersonalPairerModel>();
     public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
     public DbSet<ZaloPersonalStaffChannelModel> ZaloPersonalStaffChannels => Set<ZaloPersonalStaffChannelModel>();
@@ -210,6 +213,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
             e.HasIndex(x => x.TokenHash).IsUnique();
             e.HasIndex(x => new { x.SocialChannelId, x.RevokedAt });
+            e.Property(x => x.ExtensionVersion).HasMaxLength(20);
         });
         modelBuilder.Entity<ZaloPersonalPairingCodeModel>(e =>
         {
@@ -264,6 +268,44 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => new { x.SocialChannelId, x.GrantedAt });
             e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalSendAttemptModel>(e =>
+        {
+            e.ToTable("ZaloPersonalSendAttempts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Kind).HasMaxLength(16).IsRequired();
+            e.Property(x => x.StaffName).HasMaxLength(300).IsRequired();
+            e.Property(x => x.ResolvedByName).HasMaxLength(300);
+            e.Property(x => x.Reason).HasMaxLength(40);
+            e.Property(x => x.ZaloMessageId).HasMaxLength(30);
+            e.HasIndex(x => new { x.SocialChannelId, x.RequestId }).IsUnique();
+            e.HasIndex(x => new { x.SocialChannelId, x.Nonce }).IsUnique().HasFilter("\"Nonce\" IS NOT NULL");
+            e.HasIndex(x => new { x.SocialChannelId, x.ClientMessageId }).IsUnique();
+            // Mỗi tài khoản tối đa một lượt "đã nhận", mỗi hội thoại tối đa một lượt đang mở.
+            e.HasIndex(x => x.SocialChannelId).IsUnique().HasFilter("\"Status\" = 1");
+            e.HasIndex(x => x.PageConversationId).IsUnique().HasFilter("\"IsOpen\"");
+            e.HasIndex(x => x.MessageId).IsUnique().HasFilter("\"MessageId\" IS NOT NULL");
+            e.HasIndex(x => new { x.SocialChannelId, x.Status, x.CreatedAt });
+            // Chỉ mục lọc "IsOpen" không phủ lượt đã đóng.
+            e.HasIndex(x => new { x.PageConversationId, x.CreatedAt });
+            // Việc nền tìm tài khoản có lượt tới hạn: chỉ những lượt còn mở hoặc còn nội dung.
+            e.HasIndex(x => new { x.SocialChannelId, x.CreatedAt }).HasFilter("\"IsOpen\" OR \"EncryptedText\" IS NOT NULL");
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+            // Restrict: không việc dọn nào được xoá mất lượt trong im lặng.
+            e.HasOne<PageConversationModel>().WithMany().HasForeignKey(x => x.PageConversationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ZaloPersonalSendStateModel>(e =>
+        {
+            e.ToTable("ZaloPersonalSendStates");
+            e.HasKey(x => x.SocialChannelId);
+            e.Property(x => x.PauseReason).HasMaxLength(40);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalSendRefusedNonceModel>(e =>
+        {
+            e.ToTable("ZaloPersonalSendRefusedNonces");
+            e.HasKey(x => new { x.SocialChannelId, x.Nonce });
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ZaloPersonalHandoffModel>(e =>
         {

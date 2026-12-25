@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.16.0')
+  assert.equal(manifest.version, '1.17.0')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1561,4 +1561,91 @@ test('1.16.0: trạng thái của nút Tải thêm chat cũ', () => {
   assert.deepEqual([done.status, done.added, done.ended], ['done', 4, true])
   const later = view({ status: 'done', added: 4, listed: true, ended: true }, core.MORE_WAIT_MS)
   assert.deepEqual([later.status, later.ended], ['idle', true], 'kết quả cũ không hiện mãi, nhưng vẫn nhớ là đã hết')
+})
+
+test('send-text: hằng số, địa chỉ và tham số', () => {
+  assert.deepEqual([core.SEND_TASK, core.SEND_TEXT_MAX], ['send-text', 2000])
+  const map = { chat: ['https://c.zalo.me/x/y'], group: ['https://g.zalo.me/z'] }
+  assert.equal(core.chatBase(map), 'https://c.zalo.me')
+  for (const bad of [null, {}, { chat: [] }, { chat: ['http://c.zalo.me'] }, { chat: ['https://zalo.me.evil.test'] }, { chat: ['https://u:p@c.zalo.me'] }]) assert.equal(core.chatBase(bad), '')
+  const version = { ver: '1', type: '2' }
+  assert.equal(core.sendTextUrl({ map, version, isGroup: false }), 'https://c.zalo.me/api/message/sms?nretry=0&zpw_ver=1&zpw_type=2')
+  assert.equal(core.sendTextUrl({ map, version, isGroup: true }), 'https://g.zalo.me/api/group/sendmsg?nretry=0&zpw_ver=1&zpw_type=2')
+  assert.throws(() => core.sendTextUrl({ map: {}, version, isGroup: false }))
+  const args = { text: 'a', clientId: '9', imei: 'I', threadId: '5' }
+  assert.deepEqual(core.sendTextParams({ ...args, isGroup: false }), { message: 'a', clientId: 9, imei: 'I', ttl: 0, toid: '5' })
+  assert.deepEqual(core.sendTextParams({ ...args, isGroup: true }), { message: 'a', clientId: 9, ttl: 0, visibility: 0, grid: '5' })
+})
+
+test('send-text: clientId đi dạng số khi còn an toàn, quá mức thì giữ chuỗi', () => {
+  const sent = clientId => core.sendTextParams({ text: 'a', clientId, imei: 'I', threadId: '5', isGroup: false }).clientId
+  assert.equal(sent('9007199254740991'), 9007199254740991)
+  for (const big of ['9007199254740992', '9'.repeat(30)]) assert.equal(sent(big), big)
+})
+
+test('classifySend: chat ẩn chỉ còn lý do chung', () => {
+  const verdict = answer => ({ ...core.classifySend(answer) })
+  assert.deepEqual(verdict({ phase: 'truoc-phat', reason: 'chat-an' }), { outcome: 'not-sent', reason: 'khong-gui-duoc' })
+  assert.ok(core.PRE_SEND_REASONS.includes('phien-bi-ngat'))
+  for (const reason of core.PRE_SEND_REASONS.filter(r => r !== 'chat-an')) assert.deepEqual(verdict({ phase: 'truoc-phat', reason }), { outcome: 'not-sent', reason: 'chua-goi' }, reason)
+  assert.deepEqual(verdict({ phase: 'sau-phat', reason: 'da-gui', msgId: '7' }), { outcome: 'sent', msgId: '7' })
+  assert.deepEqual(verdict({ phase: 'sau-phat', reason: 'loi-zalo', errorCode: -5 }), { outcome: 'zalo-error', errorCode: -5 })
+})
+
+test('classifySend: không chắc chưa gọi thì là không rõ', () => {
+  const unknown = [null, undefined, 'x', {}, { phase: 'truoc-phat' }, { phase: 'truoc-phat', reason: 'la-hoac' }, { phase: 'sau-phat', reason: 'chat-an' },
+    ...['khong-ro', 'loi-mang', 'loi-giai-ma', 'sai-du-lieu'].map(reason => ({ phase: 'sau-phat', reason })),
+    ...[undefined, '0', '012', 7, '1'.repeat(31)].map(msgId => ({ phase: 'sau-phat', reason: 'da-gui', msgId })),
+    ...[undefined, 0, '5', 1.5, 2 ** 31, -(2 ** 31) - 1].map(errorCode => ({ phase: 'sau-phat', reason: 'loi-zalo', errorCode }))]
+  for (const answer of unknown) assert.deepEqual({ ...core.classifySend(answer) }, { outcome: 'unknown' }, JSON.stringify(answer))
+})
+
+test('lượt dùng trang: gửi tin chen trước ba việc khác đang đợi, không bao giờ có hai người giữ', async () => {
+  const turn = core.createPageTurn(), order = []
+  let holding = 0
+  const job = async (kind, name) => {
+    const release = await turn.acquire(kind)
+    holding++; assert.equal(holding, 1, `${name} giữ cùng lúc với người khác`); assert.equal(turn.holder(), kind)
+    order.push(name)
+    await new Promise(resolve => setImmediate(resolve))
+    holding--; release(); release() // gọi hai lần vô hại
+  }
+  const first = await turn.acquire('other')
+  const jobs = [job('other', 'a'), job('other', 'b'), job('other', 'c'), job('send', 'gửi')]
+  assert.equal(turn.holder(), 'other')
+  first(); first()
+  await Promise.all(jobs)
+  assert.deepEqual(order, ['gửi', 'a', 'b', 'c'])
+  assert.equal(turn.holder(), '')
+})
+
+test('lượt dùng trang: release hai lần không thả chỗ của người sau, changed() báo mỗi lần đổi người giữ', async () => {
+  const turn = core.createPageTurn()
+  let seen = turn.changed()
+  const first = await turn.acquire('other')
+  await seen
+  const second = turn.acquire('other')
+  seen = turn.changed()
+  first()
+  await seen
+  const release = await second
+  first()
+  assert.equal(turn.holder(), 'other', 'release cũ không được thả chỗ của lượt sau')
+  release()
+  assert.equal(turn.holder(), '')
+})
+
+test('phần nền thức dậy giữa lượt gửi: theo pha, không bao giờ gọi Zalo', () => {
+  assert.equal(core.sendWakeDecision('preparing'), 'drop')
+  assert.equal(core.sendWakeDecision('claiming'), 'not-sent')
+  assert.equal(core.sendWakeDecision('sending'), 'unknown')
+  assert.equal(core.sendWakeDecision('la'), 'unknown', 'pha lạ thì không được nói là chưa gửi')
+})
+
+test('tin của mình giữ cliMsgId để đếm, pickMessage không đưa trường đó vào hàng đợi', () => {
+  const raw = { msgId: '900', cliMsgId: '1700000000123', uidFrom: '0', idTo: '42', ts: '1700000000000', msgType: 'webchat', content: 'x' }
+  const mine = core.normalizeMessage(raw, false, 'me')
+  assert.equal(mine.cliMsgId, '1700000000123')
+  assert.equal('cliMsgId' in core.pickMessage(mine), false)
+  assert.equal('cliMsgId' in core.normalizeMessage({ ...raw, uidFrom: '77' }, false, 'me'), false, 'tin của khách không cần')
 })
