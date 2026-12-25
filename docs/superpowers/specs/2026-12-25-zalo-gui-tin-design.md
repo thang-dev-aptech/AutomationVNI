@@ -138,7 +138,7 @@ Nhân viên bấm Gửi
 - Các lượt chờ của một tài khoản xếp hàng theo giờ bấm gửi. Một lượt "tới lượt" khi nó đứng đầu hàng và đã nhận được ngay.
 - Khi có ít nhất một máy sẵn sàng và mọi máy sẵn sàng đều báo bận thì thời gian đó không tính vào 30 giây dưới đây.
 - Tới lượt mà 30 giây không máy nào nhận: lượt đó **và mọi lượt đang chờ khác** của tài khoản chuyển "Chưa gửi".
-- Lượt nào chờ quá 2 phút từ lúc bấm gửi cũng chuyển "Chưa gửi".
+- Lượt nào chờ quá 5 phút từ lúc bấm gửi cũng chuyển "Chưa gửi". Với giãn cách 10 giây ở §8, 5 phút đủ cho khoảng 30 khách khác nhau trong hàng chờ.
 - Việc nhận, việc huỷ và việc hết hạn loại trừ nhau trong cơ sở dữ liệu: lượt đã hết hạn hoặc đã huỷ không bao giờ nhận được nữa.
 - Tạm dừng, tắt công tắc, ngắt kết nối hay xoá dữ liệu: mọi lượt đang chờ chuyển "Chưa gửi" ngay. Lượt "đã nhận" vẫn chờ kết quả.
 - Lúc giao lượt, CRM kiểm lại công tắc, tạm dừng, hạn mức và chat còn được nhận vào CRM. Chat không còn được nhận thì lượt chuyển "Chưa gửi" với lý do chung ở §6.
@@ -211,7 +211,7 @@ Danh sách mã "chắc chắn không gửi" ban đầu **rỗng**, chỉ thêm m
 
 ## 8. Hạn mức và dừng an toàn
 
-**Hạn mức [đề xuất]:** hai lần nhận lượt của cùng tài khoản cách nhau ít nhất 3 giây, tính ở CRM và chung cho mọi máy; tối đa 200 lượt được nhận mỗi ngày mỗi tài khoản, theo ngày Việt Nam. Khi bấm gửi, CRM cộng cả các lượt đang chờ để từ chối sớm. Cả hai chỉnh được trong cấu hình máy chủ. Đây là số tự đặt, không phải mức Zalo công bố. Hạn mức này tách khỏi mức 60/giờ và 200/ngày của các lời gọi khác, để chat không ăn hết lượt của tin cũ và ngược lại. Không giới hạn giờ trong ngày, vì mỗi tin do một người bấm gửi.
+**Hạn mức [đề xuất]:** hai lần nhận lượt liên tiếp của cùng tài khoản cách nhau ít nhất **10 giây** khi là hai hội thoại khác nhau, và 3 giây khi vẫn là một hội thoại; tính ở CRM từ lúc nhận lượt trước, chung cho mọi máy và mọi nhân viên; tối đa 200 lượt được nhận mỗi ngày mỗi tài khoản, theo ngày Việt Nam. Khi bấm gửi, CRM cộng cả các lượt đang chờ để từ chối sớm. Các số này chỉnh được trong cấu hình máy chủ. Hàng chờ vẫn theo đúng thứ tự bấm gửi: tin bấm trước đi trước, không có tin nào chen lên vì khác giãn cách. Mốc 10 giây do chủ dự án chốt, để hai nhân viên chăm hai khách bằng một tài khoản không gửi sát nhau; trong lúc chờ, người gõ thấy còn khoảng bao nhiêu giây. Các số còn lại là số tự đặt, không phải mức Zalo công bố. Hạn mức này tách khỏi mức 60/giờ và 200/ngày của các lời gọi khác, để chat không ăn hết lượt của tin cũ và ngược lại. Không giới hạn giờ trong ngày, vì mỗi tin do một người bấm gửi.
 
 **Tạm dừng gửi của một tài khoản**
 
@@ -247,11 +247,11 @@ Danh sách mã "chắc chắn không gửi" ban đầu **rỗng**, chỉ thêm m
 
 | # | Điều kiện | Kết quả phải thấy |
 |---|---|---|
-| AC1 | Người gõ ở máy B không mở Zalo; máy A đang sẵn sàng | tin tới Zalo giả lập đúng một lần, trong 5 giây ở 95% số lần, kể cả khi tin này được bấm ngay sau khi tin trước vừa gửi xong |
+| AC1 | Người gõ ở máy B không mở Zalo; máy A đang sẵn sàng | tin tới Zalo giả lập đúng một lần, trong 5 giây ở 95% số lần, kể cả khi tin này được bấm ngay sau khi tin trước của cùng hội thoại vừa gửi xong; tin cho khách khác thì theo AC48 |
 | AC2 | Không máy nào sẵn sàng | API từ chối, 0 lượt gửi được tạo, ô soạn khoá, chữ còn nguyên |
 | AC3 | Đóng tab Zalo | ô soạn khoá trong 60 giây |
 | AC4 | Máy đang rảnh tắt đúng lúc bấm gửi, chưa nhận lượt; có thêm hai tin ở hội thoại khác cùng chờ | cả ba "Chưa gửi" trong 35 giây; máy mở lại không gửi tin nào |
-| AC5 | Hai máy cùng sẵn sàng, 30 lượt bấm cùng lúc ở 30 hội thoại | mỗi lượt đúng một lời gọi Zalo; không lúc nào có hai lượt "đã nhận"; hai lần nhận cách nhau từ 3 giây |
+| AC5 | Hai máy cùng sẵn sàng, 30 lượt bấm cùng lúc ở 30 hội thoại | mỗi lượt đúng một lời gọi Zalo; không lúc nào có hai lượt "đã nhận"; hai lần nhận cách nhau từ 10 giây |
 | AC6 | Huỷ và nhận lượt xảy ra cùng lúc | hoặc huỷ và 0 lời gọi, hoặc gửi và báo không huỷ được |
 | AC7 | Zalo nhận tin nhưng phản hồi bị mất | "Chưa rõ", không tự gửi lại; thấy lại tin thì thành "Đã gửi" |
 | AC8 | Kết quả và bản tin thấy lại tới theo cả hai thứ tự | một dòng tin, có tên người gõ |
@@ -263,7 +263,7 @@ Danh sách mã "chắc chắn không gửi" ban đầu **rỗng**, chỉ thêm m
 | AC14 | Người không phải Admin bật công tắc hoặc mở lại | bị từ chối |
 | AC15 | Chat vừa chuyển sang ẩn | 0 lời gọi Zalo; báo cáo, phản hồi API và chữ trên màn giống hệt trường hợp chat không còn được nhận |
 | AC16 | Đổi tài khoản Zalo, hoặc mở tab Zalo thứ hai, sau khi nhận lượt | 0 lời gọi Zalo, "Chưa gửi" |
-| AC17 | Tin thứ 201 trong ngày; hai tin cách nhau dưới 3 giây | tin 201 bị từ chối; tin thứ hai chờ đủ 3 giây |
+| AC17 | Tin thứ 201 trong ngày; hai tin liền nhau ở cùng một hội thoại, cách nhau dưới 3 giây | tin 201 bị từ chối; tin thứ hai chờ đủ 3 giây |
 | AC18 | Zalo trả mã chưa đo | tin đó "Chưa rõ", dừng an toàn chung bật, tài khoản tạm dừng, lượt sau bị từ chối; Admin mở lại thì gửi được ngay, dù dừng an toàn chung còn bật |
 | AC19 | Đang lấy tin cũ hoặc kết bạn thì có tin cần gửi | tin gửi ngay sau khi cặp chuẩn bị và gọi đang chạy kết thúc; việc cũ chạy tiếp, không bị tính lỗi. Chiều ngược lại: tới giờ lấy tin cũ khi gửi tin đang chờ nhận lượt thì tin vẫn gửi được |
 | AC20 | Tin 2.000 và 2.001 ký tự, có dấu, biểu tượng cảm xúc, xuống dòng | 2.000 gửi nguyên văn; 2.001 bị từ chối trước khi tạo lượt |
@@ -291,9 +291,10 @@ Danh sách mã "chắc chắn không gửi" ban đầu **rỗng**, chỉ thêm m
 | AC42 | Bật gửi cho một tài khoản cá nhân | huy hiệu nguồn, bộ lọc và bảng khách vẫn là Zalo cá nhân |
 | AC43 | 50 máy cùng hỏi chờ, không có việc | không máy nào giữ giao dịch hay kết nối cơ sở dữ liệu trong lúc chờ; mọi lần hỏi có phản hồi trong 30 giây |
 | AC44 | Máy bận 60 giây với việc khác trong khi có tin chờ | máy vẫn được coi là sẵn sàng; tin không bị "Chưa gửi" mà gửi khi máy rảnh; số lần hỏi chờ không quá 5 lần trong 60 giây |
-| AC45 | Hàng chờ dài hơn 2 phút | lượt quá 2 phút thành "Chưa gửi", 0 lời gọi Zalo cho các lượt đó; các lượt trước vẫn gửi bình thường |
+| AC45 | Hàng chờ dài hơn 5 phút | lượt quá 5 phút thành "Chưa gửi", 0 lời gọi Zalo cho các lượt đó; các lượt trước vẫn gửi bình thường |
 | AC46 | Báo "chưa gọi" tới CRM trước lời gọi nhận lượt mang cùng mã | lời gọi nhận bị từ chối; lượt vẫn chờ, máy khác nhận được |
 | AC47 | Chat thôi được nhận vào CRM khi lượt đang chờ | lượt "Chưa gửi" với lý do chung, 0 lời gọi Zalo |
+| AC48 | Hai nhân viên bấm gửi cho hai khách khác nhau của cùng một tài khoản, cách nhau dưới 10 giây | tin bấm trước đi trước; tin sau được nhận sau tin trước từ 10 giây, dù ở máy nào; trong lúc chờ, trạng thái cho biết còn khoảng bao nhiêu giây; hai tài khoản khác nhau không phải chờ nhau |
 
 ## 11. Đo trên Zalo thật trước khi bật
 
