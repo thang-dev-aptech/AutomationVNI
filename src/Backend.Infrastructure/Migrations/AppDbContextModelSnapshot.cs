@@ -3580,6 +3580,10 @@ namespace Backend.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ExtensionVersion")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<DateTime?>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3589,6 +3593,12 @@ namespace Backend.Migrations
                         .HasColumnType("character varying(120)");
 
                     b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("SendPollBusy")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("SendPollStartedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid?>("SocialChannelId")
@@ -3983,6 +3993,176 @@ namespace Backend.Migrations
                         .IsUnique();
 
                     b.ToTable("ZaloPersonalSelectedChats", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendAttemptModel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ClaimedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("ClientMessageId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EncryptedText")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ErrorCode")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsOpen")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("MatchedBy")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("MessageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("Nonce")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PageConversationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Resolution")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ResolvedByName")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<Guid?>("ResolvedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RetryOfAttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("SettledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("StaffName")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<Guid>("StaffUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ZaloMessageId")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MessageId")
+                        .IsUnique()
+                        .HasFilter("\"MessageId\" IS NOT NULL");
+
+                    b.HasIndex("PageConversationId")
+                        .IsUnique()
+                        .HasFilter("\"IsOpen\"");
+
+                    b.HasIndex("SocialChannelId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 1");
+
+                    b.HasIndex("SocialChannelId", "ClientMessageId")
+                        .IsUnique();
+
+                    b.HasIndex("SocialChannelId", "Nonce")
+                        .IsUnique()
+                        .HasFilter("\"Nonce\" IS NOT NULL");
+
+                    b.HasIndex("SocialChannelId", "RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("SocialChannelId", "Status", "CreatedAt");
+
+                    b.ToTable("ZaloPersonalSendAttempts", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendRefusedNonceModel", b =>
+                {
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Nonce")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("SocialChannelId", "Nonce");
+
+                    b.ToTable("ZaloPersonalSendRefusedNonces", (string)null);
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendStateModel", b =>
+                {
+                    b.Property<Guid>("SocialChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ClaimedToday")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastClaimAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PauseReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTime?>("PausedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("TurnAttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("TurnCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("TurnIdleMs")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("UnknownStreak")
+                        .HasColumnType("integer");
+
+                    b.HasKey("SocialChannelId");
+
+                    b.ToTable("ZaloPersonalSendStates", (string)null);
                 });
 
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalStaffChannelModel", b =>
@@ -5463,6 +5643,39 @@ namespace Backend.Migrations
                 });
 
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalPurgeTraceModel", b =>
+                {
+                    b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
+                        .WithMany()
+                        .HasForeignKey("SocialChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendAttemptModel", b =>
+                {
+                    b.HasOne("Backend.Modules.PageMessage.PageConversationModel", null)
+                        .WithMany()
+                        .HasForeignKey("PageConversationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
+                        .WithMany()
+                        .HasForeignKey("SocialChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendRefusedNonceModel", b =>
+                {
+                    b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
+                        .WithMany()
+                        .HasForeignKey("SocialChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendStateModel", b =>
                 {
                     b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
                         .WithMany()

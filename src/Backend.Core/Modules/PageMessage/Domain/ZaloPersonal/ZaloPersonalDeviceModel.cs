@@ -10,4 +10,7 @@ public sealed class ZaloPersonalDeviceModel
     public DateTime CreatedAt { get; set; }
     public DateTime? LastSeenAt { get; set; }
     public DateTime? RevokedAt { get; set; }
+    public string? ExtensionVersion { get; set; }
+    public DateTime? SendPollStartedAt { get; set; }
+    public bool SendPollBusy { get; set; }
 }

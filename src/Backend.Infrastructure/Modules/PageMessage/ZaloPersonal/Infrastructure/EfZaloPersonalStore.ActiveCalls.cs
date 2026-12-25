@@ -19,7 +19,7 @@ public sealed partial class EfZaloPersonalStore
     private static readonly TimeSpan OtherDeviceGap = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan LegacyQuiet = TimeSpan.FromMinutes(65);
     private static readonly TimeSpan HandoffRetry = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
+    private static readonly TimeSpan VietnamOffset = ZaloPersonalSendRules.VietnamOffset;
     private const int HourLimit = 60;
     private const int DayLimit = 200;
     /// <summary>Xem thành viên nhóm: 500 người của một nhóm hết 11 lời gọi.</summary>
