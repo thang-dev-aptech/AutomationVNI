@@ -1562,3 +1562,34 @@ test('1.16.0: trạng thái của nút Tải thêm chat cũ', () => {
   const later = view({ status: 'done', added: 4, listed: true, ended: true }, core.MORE_WAIT_MS)
   assert.deepEqual([later.status, later.ended], ['idle', true], 'kết quả cũ không hiện mãi, nhưng vẫn nhớ là đã hết')
 })
+
+test('send-text: hằng số, địa chỉ và tham số', () => {
+  assert.deepEqual([core.SEND_TASK, core.SEND_TEXT_MAX], ['send-text', 2000])
+  const map = { chat: ['https://c.zalo.me/x/y'], group: ['https://g.zalo.me/z'] }
+  assert.equal(core.chatBase(map), 'https://c.zalo.me')
+  for (const bad of [null, {}, { chat: [] }, { chat: ['http://c.zalo.me'] }, { chat: ['https://zalo.me.evil.test'] }, { chat: ['https://u:p@c.zalo.me'] }]) assert.equal(core.chatBase(bad), '')
+  const version = { ver: '1', type: '2' }
+  assert.equal(core.sendTextUrl({ map, version, isGroup: false }), 'https://c.zalo.me/api/message/sms?nretry=0&zpw_ver=1&zpw_type=2')
+  assert.equal(core.sendTextUrl({ map, version, isGroup: true }), 'https://g.zalo.me/api/group/sendmsg?nretry=0&zpw_ver=1&zpw_type=2')
+  assert.throws(() => core.sendTextUrl({ map: {}, version, isGroup: false }))
+  const args = { text: 'a', clientId: '9', imei: 'I', threadId: '5' }
+  assert.deepEqual(core.sendTextParams({ ...args, isGroup: false }), { message: 'a', clientId: '9', imei: 'I', ttl: 0, toid: '5' })
+  assert.deepEqual(core.sendTextParams({ ...args, isGroup: true }), { message: 'a', clientId: '9', ttl: 0, visibility: 0, grid: '5' })
+})
+
+test('classifySend: chat ẩn chỉ còn lý do chung', () => {
+  const verdict = answer => ({ ...core.classifySend(answer) })
+  assert.deepEqual(verdict({ phase: 'truoc-phat', reason: 'chat-an' }), { outcome: 'not-sent', reason: 'khong-gui-duoc' })
+  assert.ok(core.PRE_SEND_REASONS.includes('phien-bi-ngat'))
+  for (const reason of core.PRE_SEND_REASONS.filter(r => r !== 'chat-an')) assert.deepEqual(verdict({ phase: 'truoc-phat', reason }), { outcome: 'not-sent', reason: 'chua-goi' }, reason)
+  assert.deepEqual(verdict({ phase: 'sau-phat', reason: 'da-gui', msgId: '7' }), { outcome: 'sent', msgId: '7' })
+  assert.deepEqual(verdict({ phase: 'sau-phat', reason: 'loi-zalo', errorCode: -5 }), { outcome: 'zalo-error', errorCode: -5 })
+})
+
+test('classifySend: không chắc chưa gọi thì là không rõ', () => {
+  const unknown = [null, undefined, 'x', {}, { phase: 'truoc-phat' }, { phase: 'truoc-phat', reason: 'la-hoac' }, { phase: 'sau-phat', reason: 'chat-an' },
+    ...['khong-ro', 'loi-mang', 'loi-giai-ma', 'sai-du-lieu'].map(reason => ({ phase: 'sau-phat', reason })),
+    ...[undefined, '0', '012', 7, '1'.repeat(31)].map(msgId => ({ phase: 'sau-phat', reason: 'da-gui', msgId })),
+    ...[undefined, 0, '5', 1.5, 2 ** 31, -(2 ** 31) - 1].map(errorCode => ({ phase: 'sau-phat', reason: 'loi-zalo', errorCode }))]
+  for (const answer of unknown) assert.deepEqual({ ...core.classifySend(answer) }, { outcome: 'unknown' }, JSON.stringify(answer))
+})

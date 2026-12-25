@@ -44,6 +44,7 @@
     if (['found', 'not_found', 'unavailable', 'friend', 'invited'].includes(data.friendResult)) out.friendResult = data.friendResult
     if (data.friendResult === 'found' && typeof data.peerUid === 'string' && /^\d{1,30}$/.test(data.peerUid)) out.peerUid = data.peerUid
     if (Number.isSafeInteger(data.errorCode) && data.errorCode !== 0) out.errorCode = data.errorCode
+    if (ok && phase === 'sau-phat' && typeof data.msgId === 'string' && /^[1-9]\d{0,29}$/.test(data.msgId)) out.msgId = data.msgId
     if (ok && phase === 'sau-phat' && Array.isArray(data.messages)) {
       out.messages = data.messages.slice(0, MAX_RESULT_MESSAGES).filter(m => m && typeof m === 'object')
       out.next = typeof data.next === 'string' && /^\d{1,30}$/.test(data.next) ? data.next : null
@@ -147,6 +148,11 @@
       command(reply, { kind: 'shape-report' }, 5000, before('chua-co-hook'))
       return true
     }
+    if (message?.type === 'send-ready') {
+      if (!hookReady) { reply(before('chua-co-hook')); return }
+      command(reply, { kind: 'send-ready', uid: text(message.uid, 200) }, 5000, before('chua-co-hook'))
+      return true
+    }
     if (message?.type === 'prepare') {
       if (!hookReady) { reply(before('chua-co-hook')); return }
       const ids = Array.isArray(message.ids) ? message.ids.slice(0, 51).map(id => text(id, 201)) : [] // hơn 50 thì trang từ chối
@@ -164,6 +170,12 @@
       const body = { kind: 'fire', nonce: text(message.nonce, 40), ttlMs: message.ttlMs }
       if (message.phone !== undefined) body.phone = typeof message.phone === 'string' && message.phone.length <= 20 ? message.phone : null
       if (message.message !== undefined) body.message = typeof message.message === 'string' && message.message.length <= 150 ? message.message : null
+      // Gửi tin (send-text). Quá dài hay sai kiểu thì thành null để trang từ chối, không cắt.
+      const short = (value, max) => typeof value === 'string' && value.length <= max ? value : null
+      if (message.threadId !== undefined) body.threadId = short(message.threadId, 40)
+      if (message.isGroup !== undefined) body.isGroup = typeof message.isGroup === 'boolean' ? message.isGroup : null
+      if (message.text !== undefined) body.text = short(message.text, 2000)
+      if (message.clientId !== undefined) body.clientId = short(message.clientId, 30)
       command(reply, body, 20000, { ok: false, phase: 'sau-phat', reason: 'khong-ro', docId, count: 0 })
       return true
     }
