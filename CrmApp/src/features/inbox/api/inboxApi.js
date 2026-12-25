@@ -28,6 +28,33 @@ export const inboxApi = {
     return res.data?.data || res.data
   },
 
+  zaloSendState: async (conversationId) => {
+    const res = await crmApi.get(`/zalo-personal/send/conversations/${conversationId}`, { timeout: 15000 })
+    const view = res.data?.data
+    if (typeof view?.mode !== 'string') throw new Error('Trạng thái gửi không hợp lệ')
+    return view
+  },
+
+  zaloSend: async (conversationId, { requestId, text }) => {
+    const res = await crmApi.post(`/zalo-personal/send/conversations/${conversationId}`, { requestId, text }, { timeout: 30000 })
+    return res.data?.data
+  },
+
+  zaloSendCancel: async (attemptId) => {
+    const res = await crmApi.post(`/zalo-personal/send/attempts/${attemptId}/cancel`, {}, { timeout: 30000 })
+    return res.data?.data
+  },
+
+  zaloSendConfirm: async (attemptId) => {
+    const res = await crmApi.post(`/zalo-personal/send/attempts/${attemptId}/confirm`, {}, { timeout: 30000 })
+    return res.data?.data
+  },
+
+  zaloSendResend: async (attemptId, { requestId }) => {
+    const res = await crmApi.post(`/zalo-personal/send/attempts/${attemptId}/resend`, { requestId }, { timeout: 30000 })
+    return res.data?.data
+  },
+
   getComment: async (id) => {
     const res = await crmApi.get(`/CrmInbox/comment/${id}`)
     return res.data?.data || res.data
