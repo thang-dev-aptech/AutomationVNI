@@ -4077,7 +4077,8 @@ namespace Backend.Migrations
                         .HasColumnType("integer");
 
                     b.Property<string>("ZaloMessageId")
-                        .HasColumnType("text");
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.HasKey("Id");
 
@@ -4092,6 +4093,8 @@ namespace Backend.Migrations
                     b.HasIndex("SocialChannelId")
                         .IsUnique()
                         .HasFilter("\"Status\" = 1");
+
+                    b.HasIndex("PageConversationId", "CreatedAt");
 
                     b.HasIndex("SocialChannelId", "ClientMessageId")
                         .IsUnique();

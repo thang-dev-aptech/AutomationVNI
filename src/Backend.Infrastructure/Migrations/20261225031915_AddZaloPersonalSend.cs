@@ -55,7 +55,7 @@ namespace Backend.Migrations
                     CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                     ClaimedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     SettledAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
-                    ZaloMessageId = table.Column<string>(type: "text", nullable: true),
+                    ZaloMessageId = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: true),
                     MessageId = table.Column<Guid>(type: "uuid", nullable: true),
                     ResolvedByUserId = table.Column<Guid>(type: "uuid", nullable: true),
                     ResolvedByName = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
@@ -137,6 +137,11 @@ namespace Backend.Migrations
                 column: "PageConversationId",
                 unique: true,
                 filter: "\"IsOpen\"");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ZaloPersonalSendAttempts_PageConversationId_CreatedAt",
+                table: "ZaloPersonalSendAttempts",
+                columns: new[] { "PageConversationId", "CreatedAt" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_ZaloPersonalSendAttempts_SocialChannelId",

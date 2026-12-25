@@ -58,11 +58,21 @@ public sealed class ZaloPersonalSendRulesTests
         Assert.False(SameText(null, null));
     }
 
+    [Fact] // chuỗi Unicode hỏng từ Zalo không được làm hỏng giao dịch nhận tin
+    public void SameTextNeverThrowsOnInvalidUnicode()
+    {
+        Assert.True(SameText("a\uFFFE", "a\uFFFE"));
+        Assert.True(SameText("a\uD800", "a\uD800"));
+        Assert.False(SameText("a\uD800", "a"));
+    }
+
     [Theory] // AC35
     [InlineData(null, false, false)]
     [InlineData("la", false, false)]
     [InlineData("TestConversations", true, false)]
     [InlineData("On", true, true)]
+    [InlineData("Off", false, false)]
+    [InlineData(" on ", true, true)]
     public void ModeDecidesWhichConversationsMaySend(string? mode, bool listed, bool other)
     {
         var id = Guid.NewGuid();

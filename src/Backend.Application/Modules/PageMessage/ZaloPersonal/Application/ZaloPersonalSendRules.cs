@@ -70,6 +70,11 @@ public static class ZaloPersonalSendRules
 
     public static DateOnly VietnamDay(DateTime utc) => DateOnly.FromDateTime(utc + VietnamOffset);
 
-    private static string Normalize(string? text) =>
-        (text ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Trim().Normalize(NormalizationForm.FormC);
+    private static string Normalize(string? text)
+    {
+        var plain = (text ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        // Chuỗi có mã không hợp lệ (U+FFFE, nửa cặp surrogate) làm Normalize ném lỗi: so nguyên văn.
+        try { return plain.Normalize(NormalizationForm.FormC); }
+        catch (ArgumentException) { return plain; }
+    }
 }

@@ -277,6 +277,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.Property(x => x.StaffName).HasMaxLength(300).IsRequired();
             e.Property(x => x.ResolvedByName).HasMaxLength(300);
             e.Property(x => x.Reason).HasMaxLength(40);
+            e.Property(x => x.ZaloMessageId).HasMaxLength(30);
             e.HasIndex(x => new { x.SocialChannelId, x.RequestId }).IsUnique();
             e.HasIndex(x => new { x.SocialChannelId, x.Nonce }).IsUnique().HasFilter("\"Nonce\" IS NOT NULL");
             e.HasIndex(x => new { x.SocialChannelId, x.ClientMessageId }).IsUnique();
@@ -285,6 +286,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.PageConversationId).IsUnique().HasFilter("\"IsOpen\"");
             e.HasIndex(x => x.MessageId).IsUnique().HasFilter("\"MessageId\" IS NOT NULL");
             e.HasIndex(x => new { x.SocialChannelId, x.Status, x.CreatedAt });
+            // Chỉ mục lọc "IsOpen" không phủ lượt đã đóng.
+            e.HasIndex(x => new { x.PageConversationId, x.CreatedAt });
             e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
             // Restrict: không việc dọn nào được xoá mất lượt trong im lặng.
             e.HasOne<PageConversationModel>().WithMany().HasForeignKey(x => x.PageConversationId).OnDelete(DeleteBehavior.Restrict);
