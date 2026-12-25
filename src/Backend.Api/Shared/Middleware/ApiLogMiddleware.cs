@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Claims;
 using Backend.Data;
 using Backend.Modules.ApiLog;
+using Backend.Modules.PageMessage.ZaloPersonal.Api;
 using Microsoft.AspNetCore.Mvc.Controllers;
 
 namespace Backend.Shared.Middleware;
@@ -128,36 +129,53 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
         finally
         {
             sw.Stop();
-            try
+            var descriptor = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
+            var status = ResolveStatus(context, capturedException);
+            if (!IsQuiet(descriptor, status, sw.ElapsedMilliseconds))
             {
-                var descriptor = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-                var template = descriptor?.AttributeRouteInfo?.Template;
-                var log = new ApiLogModel
+                try
                 {
-                    Endpoint = template is null ? UnmatchedRoute : "/" + template,
-                    Controller = descriptor?.ControllerName ?? "Unknown",
-                    Action = descriptor?.ActionName ?? context.Request.Method,
-                    HttpMethod = context.Request.Method,
-                    ResponseStatus = ResolveStatus(context, capturedException),
-                    TimelineMs = sw.ElapsedMilliseconds,
-                    CallByUserId = ResolveUserId(context),
-                    ErrorMessage = capturedException?.GetType().Name
-                };
+                    var template = descriptor?.AttributeRouteInfo?.Template;
+                    var log = new ApiLogModel
+                    {
+                        Endpoint = template is null ? UnmatchedRoute : "/" + template,
+                        Controller = descriptor?.ControllerName ?? "Unknown",
+                        Action = descriptor?.ActionName ?? context.Request.Method,
+                        HttpMethod = context.Request.Method,
+                        ResponseStatus = status,
+                        TimelineMs = sw.ElapsedMilliseconds,
+                        CallByUserId = ResolveUserId(context),
+                        ErrorMessage = capturedException?.GetType().Name
+                    };
 
-                // Ghi thẳng qua DbContext: repository sẽ điền CreatedBy bằng tên nhân viên đang gọi.
-                log.Id = Guid.NewGuid();
-                log.CreatedAt = DateTime.UtcNow;
-                using var scope = scopeFactory.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
-                db.ApiLogs.Add(log);
-                await db.SaveChangesAsync(CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Failed to write API log");
+                    // Ghi thẳng qua DbContext: repository sẽ điền CreatedBy bằng tên nhân viên đang gọi.
+                    log.Id = Guid.NewGuid();
+                    log.CreatedAt = DateTime.UtcNow;
+                    using var scope = scopeFactory.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+                    db.ApiLogs.Add(log);
+                    await db.SaveChangesAsync(CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Failed to write API log");
+                }
             }
         }
     }
+
+    /// <summary>
+    /// Yêu cầu lặp đều của gửi tin Zalo cá nhân, khi không có gì đáng xem: máy rảnh hỏi chờ (đã chờ thật hoặc bỏ giữa
+    /// chừng) và giao diện hỏi trạng thái 2–15 giây một lần. Trả ngay và mọi mã khác vẫn ghi.
+    /// </summary>
+    private static bool IsQuiet(ControllerActionDescriptor? action, int status, long elapsedMs)
+        => action?.ControllerTypeInfo.AsType() == typeof(ZaloPersonalSendController) && action.ActionName switch
+        {
+            nameof(ZaloPersonalSendController.Poll) => status == ClientClosedRequest
+                || status == StatusCodes.Status200OK && elapsedMs >= 1000,
+            nameof(ZaloPersonalSendController.View) => status == StatusCodes.Status200OK,
+            _ => false,
+        };
 
     private static int ResolveStatus(HttpContext context, Exception? exception)
     {

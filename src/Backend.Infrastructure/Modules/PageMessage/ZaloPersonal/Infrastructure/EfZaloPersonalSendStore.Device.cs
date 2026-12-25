@@ -83,7 +83,7 @@ public sealed partial class EfZaloPersonalSendStore
             await ledger.ApplyAsync(attempt, evidence,
                 evidence == ZaloPersonalSendEvidence.ZaloMessage ? report.MsgId : null, reason, ct);
             return (ZaloPersonalSendReportStatus.Ok, true);
-        }, ct);
+        }, ct, report.Nonce);
     }
 
     /// <summary>Máy báo "chưa gọi" cho một mã CRM chưa thấy (phản hồi nhận lượt bị mất): lời gọi nhận tới sau bị từ chối.</summary>

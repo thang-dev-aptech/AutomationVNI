@@ -13,6 +13,10 @@ public class GlobalExceptionFilter(
 
         var (statusCode, errorCode, message) = ex switch
         {
+            // Máy chủ web từ chối yêu cầu (body quá giới hạn, gửi dở…): giữ mã của nó, không phải lỗi hệ thống.
+            BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } =>
+                (413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên quá lớn"),
+            BadHttpRequestException bad => (bad.StatusCode, "BAD_REQUEST", "Yêu cầu không hợp lệ"),
             ArgumentException => (400, "VALIDATION_ERROR", ex.Message),
             UnauthorizedAccessException => (403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này"),
             KeyNotFoundException => (404, "NOT_FOUND", string.IsNullOrWhiteSpace(ex.Message) ? "Không tìm thấy dữ liệu" : ex.Message),

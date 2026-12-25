@@ -35,8 +35,8 @@ internal sealed class SendApp : IAsyncDisposable
     public HttpClient Client { get; private set; } = null!;
     public IServiceProvider Services => factory.Services;
     public ConcurrentQueue<string> Logs => factory.Logs;
-    /// <summary>Số lần hỏi chờ đã kết thúc ở phía máy chủ.</summary>
-    public SemaphoreSlim PollsEnded => factory.PollsEnded;
+    /// <summary>Đếm yêu cầu đã chạy xong cả chuỗi middleware ở máy chủ (kể cả ghi ApiLog).</summary>
+    public SemaphoreSlim Ended(HttpMethod method, string path) => factory.Ended(method.Method, path);
 
     public string Admin => tokens["Admin"];
     public string Minh => tokens["ContentManager"];
@@ -121,6 +121,7 @@ internal sealed class SendApp : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
+        factory.Stopping.Release.TrySetResult();
         await factory.DisposeAsync();
         await Rig.DisposeAsync();
         root.Delete(recursive: true);
@@ -129,7 +130,9 @@ internal sealed class SendApp : IAsyncDisposable
     private sealed class Factory(string root, string connection, string mode, SendRig rig, IDataProtectionProvider keys) : WebApplicationFactory<Program>
     {
         public ConcurrentQueue<string> Logs { get; } = new();
-        public SemaphoreSlim PollsEnded { get; } = new(0);
+        public HeldStop Stopping { get; } = new();
+        private readonly ConcurrentDictionary<string, SemaphoreSlim> ended = new();
+        public SemaphoreSlim Ended(string method, string path) => ended.GetOrAdd($"{method} {path}", _ => new SemaphoreSlim(0));
 
         protected override IHost CreateHost(IHostBuilder builder)
         {
@@ -160,23 +163,32 @@ internal sealed class SendApp : IAsyncDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();
+                // Giữ máy chủ ở giữa lúc dừng: StopApplication() không huỷ DI ngay dưới chân yêu cầu đang chạy.
+                services.AddSingleton<IHostedService>(Stopping);
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(rig.Clock);
                 services.AddSingleton(keys);
-                services.AddSingleton<IStartupFilter>(new PollEndFilter(PollsEnded));
+                services.AddSingleton<IStartupFilter>(new EndFilter(Ended));
                 services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(new Capture(Logs)));
             });
         }
     }
 
-    private sealed class PollEndFilter(SemaphoreSlim ended) : IStartupFilter
+    private sealed class HeldStop : IHostedService
+    {
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Release.Task;
+    }
+
+    private sealed class EndFilter(Func<string, string, SemaphoreSlim> ended) : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
             app.Use(async (HttpContext context, RequestDelegate rest) =>
             {
                 try { await rest(context); }
-                finally { if (context.Request.Path == $"{Base}/poll") ended.Release(); }
+                finally { ended(context.Request.Method, context.Request.Path.Value!).Release(); }
             });
             next(app);
         };

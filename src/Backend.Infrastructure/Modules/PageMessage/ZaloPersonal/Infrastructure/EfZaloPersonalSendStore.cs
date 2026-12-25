@@ -3,6 +3,7 @@ using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
@@ -12,7 +13,8 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 /// và chốt hạn trước khi làm việc của mình.
 /// </summary>
 public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvider clock, IOptions<ZaloPersonalSendOptions> options,
-    ZaloPersonalSendLedger ledger, IZaloPersonalSendProtector protector, ZaloPersonalSendSignal signal, IZaloPersonalStore personal)
+    ZaloPersonalSendLedger ledger, IZaloPersonalSendProtector protector, ZaloPersonalSendSignal signal, IZaloPersonalStore personal,
+    ILogger<EfZaloPersonalSendStore>? logger = null)
     : IZaloPersonalSendStore
 {
     /// <summary>Máy có nhịp báo sống trong khoảng này được coi là đang mở Zalo.</summary>
@@ -250,20 +252,29 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     /// <summary>
     /// Khung chung: mở giao dịch, khoá hàng kênh, chốt hạn (đã lưu), làm việc, commit, rồi đánh thức lần hỏi chờ nếu hàng chờ đã đổi.
     /// </summary>
-    private async Task<T> InChannelAsync<T>(Guid channelId, Func<Task<(T Result, bool Changed)>> work, CancellationToken ct)
+    /// <param name="report">Mã của lời báo kết quả: ghi nhật ký cả kết quả do việc làm chốt, không chỉ do chốt hạn.</param>
+    private async Task<T> InChannelAsync<T>(Guid channelId, Func<Task<(T Result, bool Changed)>> work, CancellationToken ct,
+        Guid? report = null)
     {
         // Đọc lại sau khi khoá, không dùng bản đã theo dõi từ trước.
         db.ChangeTracker.Clear();
         T result;
         bool changed;
+        List<Outcome> outcomes;
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
+            // Lượt còn mở (và lượt của lời báo) trước khi làm gì: thay đổi của chúng là kết quả cần ghi nhật ký.
+            var before = await db.ZaloPersonalSendAttempts.AsNoTracking()
+                .Where(x => x.SocialChannelId == channelId && (x.IsOpen || report != null && x.Nonce == report))
+                .Select(x => new Outcome(x.Id, x.Status, x.Reason)).ToListAsync(ct);
             var settled = await ledger.SettleAsync(channelId, MinGap, ct);
             db.ChangeTracker.Clear();
+            outcomes = report is null ? await OutcomesSinceAsync(before, ct) : [];
             (result, var worked) = await work();
             changed = settled || worked;
+            if (report is not null) outcomes = await OutcomesSinceAsync(before, ct);
             await tx.CommitAsync(ct);
         }
         catch
@@ -272,9 +283,34 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             db.ChangeTracker.Clear();
             throw;
         }
+        // Chỉ sau khi commit: giao dịch huỷ thì không có kết quả nào.
+        foreach (var x in outcomes)
+            logger?.LogInformation("Zalo personal send {AttemptId} {Status} {Reason}", x.Id, StatusName(x.Status), x.Reason);
         if (changed) signal.Raise(channelId);
         return result;
     }
+
+    private sealed record Outcome(Guid Id, ZaloPersonalSendStatus Status, string? Reason);
+
+    /// <summary>Những lượt trong <paramref name="before"/> nay đã có kết quả khác.</summary>
+    private async Task<List<Outcome>> OutcomesSinceAsync(List<Outcome> before, CancellationToken ct)
+    {
+        if (before.Count == 0) return [];
+        var ids = before.Select(x => x.Id).ToList();
+        var after = await db.ZaloPersonalSendAttempts.AsNoTracking().Where(x => ids.Contains(x.Id))
+            .Select(x => new Outcome(x.Id, x.Status, x.Reason)).ToListAsync(ct);
+        return after.Except(before)
+            .Where(x => x.Status is not (ZaloPersonalSendStatus.Waiting or ZaloPersonalSendStatus.Claimed)).ToList();
+    }
+
+    private static string StatusName(ZaloPersonalSendStatus status) => status switch
+    {
+        ZaloPersonalSendStatus.Waiting => "cho-may",
+        ZaloPersonalSendStatus.Claimed => "da-nhan",
+        ZaloPersonalSendStatus.Sent => "da-gui",
+        ZaloPersonalSendStatus.NotSent => "chua-gui",
+        _ => "chua-ro",
+    };
 
     private async Task<Target?> FindTargetAsync(Guid conversationId, CancellationToken ct)
     {
@@ -346,15 +382,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     private ZaloPersonalSendAttemptView ToView(ZaloPersonalSendAttemptModel attempt)
     {
         var text = protector.Unprotect(attempt.EncryptedText);
-        var status = attempt.Status switch
-        {
-            ZaloPersonalSendStatus.Waiting => "cho-may",
-            ZaloPersonalSendStatus.Claimed => "da-nhan",
-            ZaloPersonalSendStatus.Sent => "da-gui",
-            ZaloPersonalSendStatus.NotSent => "chua-gui",
-            _ => "chua-ro",
-        };
-        return new(attempt.Id, status, attempt.Reason, text, attempt.StaffName, attempt.CreatedAt,
+        return new(attempt.Id, StatusName(attempt.Status), attempt.Reason, text, attempt.StaffName, attempt.CreatedAt,
             attempt.Status == ZaloPersonalSendStatus.Waiting,
             attempt.Status == ZaloPersonalSendStatus.Unknown && attempt.IsOpen && text is not null);
     }

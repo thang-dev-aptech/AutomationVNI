@@ -16,7 +16,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Api;
 [ApiController]
 [Route("api/zalo-personal/send")]
 public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, ZaloPersonalSendSignal signal,
-    ILogger<ZaloPersonalSendController> logger) : ControllerBase
+    IHostApplicationLifetime lifetime, ILogger<ZaloPersonalSendController> logger) : ControllerBase
 {
     private const string Staff = "Admin,ContentManager,Reviewer";
     private const string DeviceScheme = "ZaloPersonalDevice";
@@ -90,15 +90,19 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
     public async Task<IActionResult> Poll([FromBody] PollRequest request, CancellationToken ct)
     {
         var started = Stopwatch.GetTimestamp();
+        // Máy chủ chờ mọi yêu cầu đang chạy xong rồi mới dừng việc nền, mà dừng máy chủ không huỷ yêu cầu:
+        // không nghe tín hiệu này thì một lần hỏi chờ giữ cả ứng dụng tới khi bị giết.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
         try
         {
             if (await store.BeginPollAsync(DeviceId(), request.Busy, ct) is not { } poll) return DeviceRevoked();
             if (!poll.Enabled) return Polled(work: false, off: true);
-            while (PollFor - Stopwatch.GetElapsedTime(started) is { } remaining && remaining > TimeSpan.Zero)
+            while (!stop.IsCancellationRequested
+                && PollFor - Stopwatch.GetElapsedTime(started) is { } remaining && remaining > TimeSpan.Zero)
             {
                 if (request.Busy)
                 {
-                    await Task.Delay(remaining, ct);
+                    await Task.Delay(remaining, stop.Token);
                     break;
                 }
                 // Lấy phiên bản trước khi hỏi: lượt tạo xen giữa hai bước vẫn đánh thức.
@@ -106,13 +110,17 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
                 var delay = await store.GetWorkDelayAsync(poll.ChannelId, ct);
                 if (delay == TimeSpan.Zero) return Polled(work: true, off: false);
                 var wait = delay is { } gap && gap < CheckEvery ? gap : CheckEvery;
-                await signal.WaitAsync(poll.ChannelId, version, wait < remaining ? wait : remaining, ct);
+                await signal.WaitAsync(poll.ChannelId, version, wait < remaining ? wait : remaining, stop.Token);
             }
             return Polled(work: false, off: false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return StatusCode(ClientClosedRequest);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return Polled(work: false, off: false);
         }
     }
 

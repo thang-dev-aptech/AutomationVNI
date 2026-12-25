@@ -6,6 +6,14 @@ using Backend.Data;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
+using Backend.Shared;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -324,12 +332,157 @@ public sealed class ZaloPersonalSendHttpTests
         var poll = app.PollAsync(busy, ct: abandon.Token);
         await app.PollStartedAsync();
         await Task.Delay(300);
-        Assert.Equal(0, app.PollsEnded.CurrentCount);
+        var ended = app.Ended(Post, $"{Base}/poll");
+        Assert.Equal(0, ended.CurrentCount);
 
         abandon.Cancel();
 
-        Assert.True(await app.PollsEnded.WaitAsync(TimeSpan.FromSeconds(1)), "Vòng chờ còn chạy.");
+        Assert.True(await ended.WaitAsync(TimeSpan.FromSeconds(1)), "Vòng chờ còn chạy.");
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => poll);
+    }
+
+    [Fact]
+    public async Task StoppingTheHostEndsOpenPolls()
+    {
+        await using var app = await SendApp.StartAsync();
+        var second = await app.Rig.PairAsync();
+        var third = await app.Rig.PairAsync();
+        var idle = app.PollAsync();
+        var busy = app.PollAsync(busy: true, token: app.Rig.DeviceTokens[second]);
+        await app.PollStartedAsync(2);
+        await Task.Delay(300);
+        Assert.False(idle.IsCompleted || busy.IsCompleted);
+
+        var watch = Stopwatch.StartNew();
+        app.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+        var replies = await Task.WhenAll(idle, busy);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{watch.Elapsed}");
+        Assert.All(replies, x => Assert.Equal((false, false), x));
+
+        // Tới sau khi đã bắt đầu dừng: trả ngay, kể cả khi đang có việc.
+        var conversation = await app.Rig.ConversationAsync();
+        await app.Rig.SendAsync(conversation);
+        watch.Restart();
+        Assert.Equal((false, false), await app.PollAsync(token: app.Rig.DeviceTokens[third]));
+        Assert.Equal((false, false), await app.PollAsync(busy: true, token: app.Rig.DeviceTokens[third]));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{watch.Elapsed}");
+    }
+
+    private static Task<int> ApiLogsAsync(SendApp app, string action)
+        => app.Rig.ReadAsync(db => db.ApiLogs.CountAsync(x => x.Action == action));
+
+    /// <summary>Chờ máy chủ chạy xong yêu cầu rồi mới đếm dòng ApiLog.</summary>
+    private static async Task ServedAsync(SendApp app, HttpMethod method, string path)
+        => Assert.True(await app.Ended(method, path).WaitAsync(TimeSpan.FromSeconds(5)), $"{method} {path} chưa xong.");
+
+    [Fact]
+    public async Task QuietRequestsOfTheSendControllerLeaveNoApiLog()
+    {
+        await using var app = await SendApp.StartAsync();
+        var conversation = await app.Rig.ConversationAsync();
+        var poll = $"{Base}/poll";
+
+        // Hỏi chờ trả 200 sau ít nhất 1 giây.
+        var waiting = app.PollAsync();
+        await app.PollStartedAsync();
+        await Task.Delay(1200);
+        Assert.Equal(200, (await app.CreateAsync(conversation)).Status);
+        Assert.True((await waiting).Work);
+        await ServedAsync(app, Post, poll);
+        Assert.Equal(0, await ApiLogsAsync(app, "Poll"));
+
+        // Trả ngay vì có việc: vẫn ghi.
+        Assert.True((await app.PollAsync()).Work);
+        await ServedAsync(app, Post, poll);
+        Assert.Equal(1, await ApiLogsAsync(app, "Poll"));
+
+        // Bị huỷ (499): không ghi, dù chưa tới 1 giây.
+        using (var abandon = new CancellationTokenSource())
+        {
+            var abandoned = app.PollAsync(busy: true, ct: abandon.Token);
+            await Task.Delay(300);
+            abandon.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        }
+        await ServedAsync(app, Post, poll);
+        Assert.Equal(1, await ApiLogsAsync(app, "Poll"));
+
+        // Trả ngay vì đã tắt, và trạng thái khác 200: vẫn ghi.
+        await app.Rig.WriteAsync(db => db.ZaloPersonalSendStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Enabled, false)));
+        Assert.True((await app.PollAsync()).Off);
+        await ServedAsync(app, Post, poll);
+        Assert.Equal(2, await ApiLogsAsync(app, "Poll"));
+        Assert.Equal(401, (await app.CallAsync(Post, poll, null, new { busy = false })).Status);
+        await ServedAsync(app, Post, poll);
+        Assert.Equal(3, await ApiLogsAsync(app, "Poll"));
+
+        var view = $"{Base}/conversations/{conversation}";
+        Assert.Equal(200, (await app.CallAsync(Get, view, app.Minh)).Status);
+        await ServedAsync(app, Get, view);
+        Assert.Equal(0, await ApiLogsAsync(app, "View"));
+        Assert.Equal(403, (await app.CallAsync(Get, view, app.Outsider)).Status);
+        await ServedAsync(app, Get, view);
+        var missing = $"{Base}/conversations/{Guid.NewGuid()}";
+        Assert.Equal(404, (await app.CallAsync(Get, missing, app.Minh)).Status);
+        await ServedAsync(app, Get, missing);
+        Assert.Equal(2, await ApiLogsAsync(app, "View"));
+
+        // Đường khác, kể cả cùng địa chỉ với GET nhưng là POST, và GET của controller khác.
+        await ServedAsync(app, Post, view);
+        Assert.Equal(1, await ApiLogsAsync(app, "Create"));
+        Assert.Equal(409, (await app.ClaimAsync(Guid.NewGuid())).Status);
+        await ServedAsync(app, Post, $"{Base}/claim");
+        Assert.Equal(1, await ApiLogsAsync(app, "Claim"));
+        Assert.Equal(200, (await app.CallAsync(Get, "/api/zalo-personal/accounts", app.Admin)).Status);
+        await ServedAsync(app, Get, "/api/zalo-personal/accounts");
+        Assert.Equal(1, await ApiLogsAsync(app, "Accounts"));
+    }
+
+    [Theory]
+    [InlineData(413, "PAYLOAD_TOO_LARGE")]
+    [InlineData(400, "BAD_REQUEST")]
+    public void RejectedRequestKeepsItsStatusAndIsNotAnError(int status, string code)
+    {
+        var logger = new LevelLogger();
+        var context = Handle(logger, new Microsoft.AspNetCore.Http.BadHttpRequestException("Request body too large.", status));
+
+        var result = Assert.IsType<ObjectResult>(context.Result);
+        Assert.Equal((status, status, code), (result.StatusCode!.Value, status, Assert.IsType<ApiResponse<object>>(result.Value).ErrorCode));
+        Assert.True(context.ExceptionHandled);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal((LogLevel.Warning, (Exception?)null), entry);
+    }
+
+    [Theory]
+    [InlineData(typeof(IOException), 500, "INTERNAL_ERROR", LogLevel.Error)]
+    [InlineData(typeof(ArgumentException), 400, "VALIDATION_ERROR", LogLevel.Warning)]
+    public void ExceptionFilterTreatsOtherExceptionsAsBefore(Type type, int status, string code, LogLevel level)
+    {
+        var logger = new LevelLogger();
+        var thrown = (Exception)Activator.CreateInstance(type)!;
+        var result = Assert.IsType<ObjectResult>(Handle(logger, thrown).Result);
+
+        Assert.Equal((status, code), (result.StatusCode!.Value, Assert.IsType<ApiResponse<object>>(result.Value).ErrorCode));
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal((level, level == LogLevel.Error ? thrown : null), entry);
+    }
+
+    private static ExceptionContext Handle(LevelLogger logger, Exception exception)
+    {
+        var context = new ExceptionContext(new ActionContext(new DefaultHttpContext(), new RouteData(), new ActionDescriptor()), [])
+        { Exception = exception };
+        new GlobalExceptionFilter(new HostingEnvironment { EnvironmentName = "Production" }, logger).OnException(context);
+        return context;
+    }
+
+    private sealed class LevelLogger : ILogger<GlobalExceptionFilter>
+    {
+        public List<(LogLevel Level, Exception? Exception)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, exception));
     }
 
     [Fact]
@@ -381,26 +534,52 @@ public sealed class ZaloPersonalSendHttpTests
     [Fact]
     public async Task LogsHoldNoTextOrPeer()                  // AC39
     {
-        const string peer = "7300000000000000019", secret = "NOIDUNG-KHONG-DUOC-GHI-9731";
+        const string peer = "7300000000000000019", other = "7300000000000000020", secret = "NOIDUNG-KHONG-DUOC-GHI-9731";
         await using var app = await SendApp.StartAsync();
+        int Lines(Guid attempt, string outcome) => app.Logs.Count(x => x.StartsWith($"Zalo personal send {attempt} {outcome} |", StringComparison.Ordinal));
+        Task WorkAsync() => new ZaloPersonalSendWorker(app.Services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<ZaloPersonalSendWorker>.Instance).RunOnceAsync(default);
+
         var (conversation, first) = await PendingAsync(app, peer, secret + " một");
         var nonce = Guid.NewGuid();
         Assert.Equal(200, (await app.ClaimAsync(nonce)).Status);
         Assert.Equal(200, (await app.ReportAsync(nonce, "sent", "9001")).Status);
+        Assert.Equal(1, Lines(first, "da-gui (null)"));
+        Assert.Equal(200, (await app.ReportAsync(nonce, "sent", "9001")).Status);
+        Assert.Equal(1, Lines(first, "da-gui (null)"));
         await ReceiveAsync(app, peer, "9001", secret + " một", self: true);
+
+        // Việc nền chốt lượt quá hạn báo cáo.
         app.Rig.Clock.Advance(TimeSpan.FromSeconds(3));
+        var (_, silent) = await PendingAsync(app, other, secret + " hai");
+        Assert.Equal(200, (await app.ClaimAsync(Guid.NewGuid())).Status);
+        app.Rig.Clock.Advance(TimeSpan.FromSeconds(46));
+        await WorkAsync();
+        await WorkAsync();
+        Assert.Equal(1, Lines(silent, "chua-ro khong-ro"));
+
+        // Lượt chờ quá lâu do lời nhận của máy chốt trước việc nền: vẫn ghi đúng một lần.
         await app.Rig.ReadyAsync();
-        Assert.Equal(200, (await app.CreateAsync(conversation, secret + " hai")).Status);
+        var created = await app.CreateAsync(conversation, secret + " ba");
+        Assert.Equal(200, created.Status);
+        var late = Data(created.Body).GetProperty("attempt").GetProperty("id").GetGuid();
+        app.Rig.Clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.Equal(409, (await app.ClaimAsync(Guid.NewGuid())).Status);
+        await WorkAsync();
+        Assert.Equal(1, Lines(late, "chua-gui qua-lau"));
+
+        var (_, refused) = await PendingAsync(app, "7300000000000000021", secret + " bốn");
         nonce = Guid.NewGuid();
         Assert.Equal(200, (await app.ClaimAsync(nonce)).Status);
         Assert.Equal(200, (await app.ReportAsync(nonce, "zalo-error", errorCode: 1234)).Status);
-        Assert.Equal(409, (await app.CreateAsync(conversation, secret + " ba")).Status);
-        await new ZaloPersonalSendWorker(app.Services.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<ZaloPersonalSendWorker>.Instance).RunOnceAsync(default);
+        Assert.Equal(1, Lines(refused, "chua-ro khong-ro"));
+        Assert.Equal(200, (await app.ReportAsync(nonce, "zalo-error", errorCode: 1234)).Status);
+        Assert.Equal(1, Lines(refused, "chua-ro khong-ro"));
+        Assert.Equal(409, (await app.CreateAsync(conversation, secret + " năm")).Status);
 
         var lines = app.Logs.ToArray();
         Assert.Contains(lines, x => x.Contains(first.ToString()) && x.Contains("da-nhan"));
-        var leaked = lines.Where(x => x.Contains(secret) || x.Contains(peer) || x.Contains(app.Machine)).Take(3).ToList();
+        var leaked = lines.Where(x => x.Contains(secret) || x.Contains("73000000000000000") || x.Contains(app.Machine)).Take(3).ToList();
         Assert.True(leaked.Count == 0, string.Join("\n", leaked));
     }
 
