@@ -6131,17 +6131,25 @@ test('Chromium 1.17.0: gửi cho cá nhân và nhóm, mỗi lượt một lời 
   try {
     const { crm, zalo } = w
     await w.run(w.zaloTab, 'window.openSocket()')
+    // Năm tin liền nhau cho một người rồi năm tin cho một nhóm: trong cùng hội thoại mỗi tin tới trong 5 giây.
     const spent = []
     for (let i = 0; i < 10; i++) {
-      const isGroup = i % 2 === 1
+      const isGroup = i >= 5
       const attempt = crm.press({ threadId: isGroup ? '1001' : PERSON, isGroup, text: `tin số ${i}\ndòng hai` })
       await sendDone(w, attempt)
       assert.equal(attempt.status, 'sent', `lượt ${i}`)
       spent.push(attempt.doneAt - attempt.pressedAt)
     }
     t.diagnostic(`ms mỗi lượt: ${spent}`)
-    assert.ok(spent.every(ms => ms <= 5000), `có lượt quá 5 giây: ${spent}`)
-    assert.equal(zalo.sends.length, 10, 'mỗi lượt đúng một lời gọi Zalo')
+    assert.ok(spent.every((ms, i) => i === 5 || ms <= 5000), `có lượt cùng hội thoại quá 5 giây: ${spent}`)
+    // Sang khách khác: theo thứ tự bấm, mỗi lượt nhận cách lượt trước ít nhất 10 giây.
+    const others = [PERSON, '555000222', '555000333'].map(threadId => crm.press({ threadId, text: `cho ${threadId}` }))
+    for (const attempt of others) await sendDone(w, attempt, 40000)
+    const changed = crm.send.attempts.slice(1).map((a, i) => [a, crm.send.attempts[i]]).filter(([a, previous]) => a.threadId !== previous.threadId)
+    assert.equal(changed.length, 4)
+    for (const [a, previous] of changed) assert.ok(a.claimedAt - previous.claimedAt >= 10000, `${a.threadId}: ${a.claimedAt - previous.claimedAt} ms`)
+    assert.ok(others.every(a => a.status === 'sent' && a.doneAt - a.claimedAt <= 5000))
+    assert.equal(zalo.sends.length, 13, 'mỗi lượt đúng một lời gọi Zalo')
     zalo.sends.forEach((call, i) => {
       const attempt = crm.send.attempts[i]
       assert.deepEqual([call.threadId, call.isGroup, call.text, call.clientId], [attempt.threadId, attempt.isGroup, attempt.text, attempt.clientId])
@@ -6149,8 +6157,8 @@ test('Chromium 1.17.0: gửi cho cá nhân và nhóm, mỗi lượt một lời 
     assert.deepEqual(crm.send.results.map(r => [r.outcome, r.msgId]), zalo.sends.map(c => ['sent', c.msgId]))
     assert.equal(new Set(crm.send.claims.map(c => c.nonce)).size, crm.send.claims.length, 'mã dùng một lần không lặp')
     assert.equal(crm.send.maxOpen, 1, 'mỗi lúc một lần hỏi chờ')
-    await w.waitFor(async () => (await sendStats(w))['gui_cli-khop'] === 10, 'chưa thấy lại đủ tin')
-    assert.deepEqual(await sendStats(w), { gui_ok: 10, 'gui_ma-khop': 10, 'gui_cli-khop': 10 })
+    await w.waitFor(async () => (await sendStats(w))['gui_cli-khop'] === 13, 'chưa thấy lại đủ tin')
+    assert.deepEqual(await sendStats(w), { gui_ok: 13, 'gui_ma-khop': 13, 'gui_cli-khop': 13 })
     // Zalo trả mã lỗi: báo đúng mã, không kèm chữ hay mã người nhận.
     zalo.sendCode = 114
     const refused = crm.press({ threadId: PERSON, text: 'bị từ chối' })
@@ -6477,5 +6485,17 @@ test('Chromium 1.17.0: kho của tiện ích không có chữ hay mã người n
     await sendDone(w, attempt)
     assert.equal(attempt.status, 'sent')
     await clean('sau khi gửi')
+    // Cổng danh sách ẩn đóng đúng lúc tin được thấy lại: sự kiện thô bị giữ trong storage.session, không được mang cliMsgId.
+    await w.run(w.zaloTab, 'window.openSocket()')
+    await sleep(2000)
+    zalo.holdSend = new Promise(resolve => { answer = resolve })
+    const held = crm.press({ threadId: PERSON, text: 'bị giữ' })
+    await w.waitFor(() => zalo.sends.length === 2, 'chưa tới Zalo', 30000)
+    await w.run(w.popup, 'chrome.storage.session.set({ hiddenTabs: {}, hiddenDocs: {} }).then(() => 1)')
+    zalo.holdSend = null; answer()
+    await sendDone(w, held)
+    await w.waitFor(async () => (await w.allSession()).includes(zalo.sends[1].msgId), 'tin thấy lại không bị giữ')
+    const session = await w.allSession()
+    assert.equal(session.includes('cliMsgId') || session.includes(held.clientId), false, 'cliMsgId nằm trong storage.session')
   } finally { await w.close() }
 })

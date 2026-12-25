@@ -732,7 +732,9 @@ const learnNames = (state, rows) => {
   return { chatDirectory: [...directory.values()].slice(-MAX_DIRECTORY), ...(renamed ? { selectedChats: selected, selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1 } : {}) }
 }
 const onMessages = async (uid, data, tabId) => {
-  if (data.replayed !== true) chatSendEcho(data.messages) // trước pickMessage: cliMsgId không vào hàng đợi
+  if (data.replayed !== true) chatSendEcho(data.messages)
+  // Chỉ để đếm: gỡ trước khi sự kiện thô có thể bị giữ trong storage.session (holdEvent).
+  if (Array.isArray(data.messages)) for (const m of data.messages) if (m && typeof m === 'object') delete m.cliMsgId
   const messages = (Array.isArray(data.messages) ? data.messages : []).map(C.pickMessage).filter(Boolean)
   const added = await locked(async () => {
     // Tin phát lại chỉ nhận khi đúng lần ghép hiện hành: không có mã thiết bị, khác UID đã ghép hoặc khác thế hệ thì bỏ ngay,

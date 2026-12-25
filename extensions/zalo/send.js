@@ -77,9 +77,9 @@ const chatSendReady = async () => {
   const found = await zaloTabs()
   if (!found.length) return { stop: true }
   if (found.length !== 1) return { ok: false }
-  await ensureTabs()
   const tabId = found[0].id, uid = state.pairedUid
-  if (tabs.get(tabId) !== uid || !await hiddenKnown(state)) return { ok: false }
+  // Dò tab không có hạn riêng: tab đông cứng sẽ giữ chỗ của trang mãi.
+  if (await within((async () => { await ensureTabs(); return tabs.get(tabId) === uid && await hiddenKnown(state) })(), PAGE_PREPARE_MS) !== true) return { ok: false }
   const docId = (await loadTabDocs())[tabId]?.docId
   if (!docId) return { ok: false }
   const answer = await within(sendTab(tabId, { type: 'send-ready', uid }), PAGE_PREPARE_MS)
@@ -103,13 +103,13 @@ const chatSendPoll = async ready => {
   if (status !== 200 || !data) { chatSendPause = Date.now() + Math.min(SEND_MAX_BACKOFF_MS, 1000 * 2 ** ++chatSendNetFailures); return }
   chatSendNetFailures = 0
   if (data.off === true) { chatSendPause = Date.now() + SEND_OFF_MS; return }
-  if (busy) return
   if (data.work !== true) {
-    chatSendBack = { page: ready.page, failures: 0, until: 0 }
-    if (Date.now() - started < 1000) chatSendPause = Date.now() + SEND_EMPTY_MS // CRM đang tắt trả ngay: đừng quay vòng
+    if (!busy) chatSendBack = { page: ready.page, failures: 0, until: 0 } // lần hỏi bận không nói gì về việc
+    // CRM đang tắt trả ngay: đừng quay vòng. Trang vừa rảnh (chỗ đã xin tới lượt) thì không nghỉ.
+    if (Date.now() - started < 1000 && !chatSendQueued?.release) await chatSendSleep(SEND_EMPTY_MS, false)
     return
   }
-  if (!pageTurn.holder()) await chatSendAttempt(await pageTurn.acquire('send'))
+  if (!busy && !pageTurn.holder()) await chatSendAttempt(await pageTurn.acquire('send'))
 }
 const chatSendFail = () => {
   const failures = chatSendBack.failures + 1
@@ -136,8 +136,8 @@ const chatSendAttempt = async release => {
     await step('claiming')
     const { status, data, raw } = await callCrm(ready.state, 'POST', 'send/claim', { nonce: run.nonce }, SEND_CLAIM_MS)
     if (status === 401) { await chatSendFinish(run); await acceptResponse(ready.state, status); return }
-    if (status === 409) { // không được giao: không báo gì
-      await chatSendFinish(run)
+    if (status === 409) { // không được giao. `da-dung`: mã mới của lần này đã bị tiêu mà Zalo chưa được gọi, nên chắc chắn chưa gửi.
+      await chatSendFinish(run, raw?.reason === 'da-dung' ? { outcome: 'not-sent', reason: 'chua-goi' } : undefined)
       chatSendBack = { ...chatSendBack, until: Date.now() + Math.max(1000, Number(raw?.retryAfterMs) || 0) }
       return
     }
@@ -190,7 +190,8 @@ const flushSendReports = async () => {
     if (link === current) {
       const { status } = await callCrm(state, 'POST', 'send/result', report, SEND_RESULT_MS)
       if (status === 401 || status === 403) { await acceptResponse(state, status); return }
-      if (![200, 404, 400].includes(status)) return // giữ lại, vòng sau thử tiếp
+      if (status === 0) return // không tới được CRM: vòng sau thử tiếp
+      if (![200, 404, 400].includes(status)) continue // giữ lại, không chặn các báo cáo sau
     }
     await chatSendForget(report.nonce)
   }

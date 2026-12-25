@@ -33,7 +33,7 @@ const createCrm = () => {
   }
   // ── Gửi tin từ CRM (1.17.0): send/poll, send/claim, send/result theo hợp đồng ZaloPersonalSendController. Mặc định tắt: 404 như CRM bản cũ.
   const sending = crm.send = {
-    on: false, off: false, pollMs: 25000, gapMs: 3000, claimStatus: 0, holdClaim: null, drop: { poll: 0, claim: 0 },
+    on: false, off: false, pollMs: 25000, gapMs: 3000, otherGapMs: 10000, lastClaim: null, claimStatus: 0, holdClaim: null, drop: { poll: 0, claim: 0 },
     attempts: [], claims: [], results: [], polls: [], refused: new Set(), lastClaimAt: 0, open: 0, maxOpen: 0, waiters: new Set(),
   }
   const wake = () => { for (const notify of [...sending.waiters]) notify() }
@@ -43,10 +43,15 @@ const createCrm = () => {
     sending.attempts.push(attempt); wake()
     return attempt
   }
-  const workDelay = () => {
-    if (!sending.attempts.some(a => a.status === 'waiting') || sending.attempts.some(a => a.status === 'claimed')) return null
-    return Math.max(0, sending.lastClaimAt + sending.gapMs - Date.now())
+  // Như CRM thật: lượt đứng đầu cùng hội thoại với lượt nhận trước thì chờ 3 giây, khác hội thoại thì 10 giây; hàng trống tính mức 3 giây.
+  const head = () => sending.attempts.find(a => a.status === 'waiting')
+  const gapLeft = () => {
+    const last = sending.lastClaim, next = head()
+    if (!last) return 0
+    const same = !next || (next.threadId === last.threadId && next.isGroup === last.isGroup)
+    return Math.max(0, sending.lastClaimAt + (same ? sending.gapMs : sending.otherGapMs) - Date.now())
   }
+  const workDelay = () => !head() || sending.attempts.some(a => a.status === 'claimed') ? null : gapLeft()
   // Phản hồi bị mất: đã có đầu trả lời rồi mới ngắt, nếu không Chrome tự phát lại ở tầng mạng.
   const loseResponse = res => { res.writeHead(200, { 'content-length': '999', ...CORS }); res.write('{'); setTimeout(() => res.socket?.destroy(), 50) }
   const sendRoute = async (req, res, path, body) => {
@@ -82,12 +87,12 @@ const createCrm = () => {
       if (sending.claimStatus === 409) return refuse('qua-som', 5000)
       if (sending.claimStatus) { claim.reply = String(sending.claimStatus); return send(res, sending.claimStatus, null, 'TEST') }
       if (sending.refused.has(body.nonce) || sending.attempts.some(a => a.nonce === body.nonce)) return refuse('da-dung')
-      const gap = sending.lastClaimAt + sending.gapMs - Date.now()
+      const gap = gapLeft()
       if (gap > 0 || sending.attempts.some(a => a.status === 'claimed')) return refuse('qua-som', gap > 0 ? gap : 1000)
-      const attempt = sending.attempts.find(a => a.status === 'waiting')
+      const attempt = head()
       if (!attempt) return refuse('khong-co-viec')
-      Object.assign(attempt, { status: 'claimed', nonce: body.nonce })
-      sending.lastClaimAt = Date.now(); claim.reply = 'ok'
+      sending.lastClaimAt = Date.now(); sending.lastClaim = attempt; claim.reply = 'ok'
+      Object.assign(attempt, { status: 'claimed', nonce: body.nonce, claimedAt: sending.lastClaimAt })
       if (sending.holdClaim) await sending.holdClaim // đã giao lượt, phản hồi còn trên đường
       if (sending.drop.claim > 0) { sending.drop.claim--; return loseResponse(res) }
       return send(res, 200, { attemptId: attempt.id, threadId: attempt.threadId, isGroup: attempt.isGroup, text: attempt.text, clientId: attempt.clientId, ttlMs: crm.ttlMs })
