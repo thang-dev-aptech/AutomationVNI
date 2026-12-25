@@ -7,6 +7,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 
+/// <summary>Giãn cách giữa hai lần nhận lượt của một tài khoản: cùng hội thoại, hoặc đổi sang khách khác.</summary>
+internal readonly record struct ZaloPersonalSendGaps(TimeSpan SameChat, TimeSpan OtherChat)
+{
+    public TimeSpan Between(Guid? previous, Guid next) => previous == next ? SameChat : OtherChat;
+}
+
 /// <summary>
 /// Chốt hạn và kết quả của lượt gửi, ghi tin vào hội thoại, khớp bản tin thấy lại. Mọi thao tác chạy trong giao dịch đã khoá hàng
 /// kênh của người gọi; trước khi ghi tin hay hội thoại thì khoá thêm hàng hội thoại, cùng thứ tự với đường nhận tin.
@@ -17,7 +23,9 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
     internal static readonly TimeSpan ReadyFor = TimeSpan.FromSeconds(40);
     internal static readonly TimeSpan ContentKeptFor = TimeSpan.FromHours(24);
     internal static readonly TimeSpan ReportWithin = TimeSpan.FromSeconds(45);
-    private static readonly TimeSpan WaitAtMost = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan WaitAtMost = TimeSpan.FromMinutes(5);
+    private static readonly ZaloPersonalSendStatus[] ClaimedOnce =
+        [ZaloPersonalSendStatus.Claimed, ZaloPersonalSendStatus.Sent, ZaloPersonalSendStatus.NotSent, ZaloPersonalSendStatus.Unknown];
     private const int TurnLimitMs = 30_000;
     private const int UnknownsBeforePause = 3;
     /// <summary>Giờ Zalo ghi trên bản tin thấy lại được lệch thế này quanh lúc nhận lượt.</summary>
@@ -27,7 +35,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
     private const string TemporaryPrefix = "crm-";
 
     /// <summary>Chốt các hạn đã qua và lưu ngay. <c>true</c>: hàng chờ đã đổi.</summary>
-    internal async Task<bool> SettleAsync(Guid channelId, TimeSpan minGap, CancellationToken ct)
+    internal async Task<bool> SettleAsync(Guid channelId, ZaloPersonalSendGaps gaps, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         var changed = false;
@@ -45,7 +53,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
             MarkNotSent(attempt, ZaloPersonalSendReasons.QuaLau, now);
             changed = true;
         }
-        var turnExpired = await CountTurnAsync(channelId, active, minGap, now, ct);
+        var turnExpired = await CountTurnAsync(channelId, active, gaps, now, ct);
         changed |= await DropContentAsync(channelId, now, ct);
         // Lưu trước khi người gọi làm việc của mình: gộp một lần lưu thì EF có thể ghi lượt mới trước lượt cũ và vỡ chỉ mục duy nhất.
         await db.SaveChangesAsync(ct);
@@ -318,15 +326,39 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         attempt.SettledAt = now;
     }
 
+    /// <summary>
+    /// Giãn cách còn lại trước khi tài khoản được giao lượt của hội thoại <paramref name="next"/>. Chỗ tính duy nhất cho việc
+    /// nhận lượt, hỏi chờ và mốc "tới lượt". <paramref name="next"/> null (hàng trống): mức ngắn nhất.
+    /// </summary>
+    internal async Task<TimeSpan> GapLeftAsync(Guid channelId, DateTime? lastClaimAt, Guid? next, ZaloPersonalSendGaps gaps, DateTime now,
+        CancellationToken ct)
+    {
+        if (lastClaimAt is not { } last || last + (next is null ? gaps.SameChat : gaps.OtherChat) <= now) return TimeSpan.Zero;
+        var gap = gaps.SameChat;
+        if (next is { } conversation)
+        {
+            // Lượt nhận lúc LastClaimAt được tạo trước đó không quá WaitAtMost: đi theo chỉ mục (kênh, trạng thái, giờ tạo).
+            var createdFrom = last - WaitAtMost - TimeSpan.FromMinutes(1);
+            var previous = await db.ZaloPersonalSendAttempts.AsNoTracking()
+                .Where(x => x.SocialChannelId == channelId && ClaimedOnce.Contains(x.Status)
+                    && x.CreatedAt >= createdFrom && x.ClaimedAt == last)
+                .Select(x => (Guid?)x.PageConversationId).FirstOrDefaultAsync(ct);
+            gap = gaps.Between(previous, conversation);
+        }
+        var left = last + gap - now;
+        return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+    }
+
     /// <summary>Đếm thời gian lượt đầu hàng đã tới lượt mà không máy nào nhận. <c>true</c>: đủ 30 giây.</summary>
-    private async Task<bool> CountTurnAsync(Guid channelId, List<ZaloPersonalSendAttemptModel> active, TimeSpan minGap, DateTime now,
+    private async Task<bool> CountTurnAsync(Guid channelId, List<ZaloPersonalSendAttemptModel> active, ZaloPersonalSendGaps gaps, DateTime now,
         CancellationToken ct)
     {
         var state = await db.ZaloPersonalSendStates.SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
         if (state is null) return false;
         var head = active.Where(x => x.Status == ZaloPersonalSendStatus.Waiting)
             .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId).FirstOrDefault();
-        if (head is null || active.Any(x => x.Status == ZaloPersonalSendStatus.Claimed) || now - state.LastClaimAt < minGap)
+        if (head is null || active.Any(x => x.Status == ZaloPersonalSendStatus.Claimed) 
+            || await GapLeftAsync(channelId, state.LastClaimAt, head.PageConversationId, gaps, now, ct) > TimeSpan.Zero)
         {
             // Lúc chưa tới lượt không được tính.
             state.TurnCheckedAt = null;

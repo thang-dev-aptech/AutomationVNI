@@ -227,7 +227,7 @@ public sealed class ZaloPersonalSendIntegrationTests
         Assert.Equal("loi-zalo-221", (await rig.StateAsync()).PauseReason);
 
         // Gỡ dừng chung trong tiện ích: tạm dừng gửi còn nguyên.
-        rig.Clock.Advance(TimeSpan.FromSeconds(5));
+        rig.Clock.Advance(TimeSpan.FromSeconds(10));
         Assert.Equal(ZaloPersonalActiveCallStatus.Ok,
             (await Personal(rig).ClearHaltAsync(rig.Device, SendRig.Uid, halt.HaltSeq, default)).Status);
         Assert.Equal("loi-zalo-221", (await rig.StateAsync()).PauseReason);

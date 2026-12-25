@@ -509,7 +509,7 @@ public sealed class ZaloPersonalSendHttpTests
         var nonce = Guid.NewGuid();
         Assert.Equal(200, (await app.ClaimAsync(nonce)).Status);
         Assert.Equal(200, (await app.ReportAsync(nonce, "not-sent", reason: "khong-gui-duoc")).Status);
-        app.Rig.Clock.Advance(TimeSpan.FromSeconds(3));
+        app.Rig.Clock.Advance(TimeSpan.FromSeconds(10));
         var (gone, _) = await PendingAsync(app, "1002");
         await app.Rig.WriteAsync(db => db.ZaloPersonalSelectedChats.Where(x => x.ThreadId == "1002").ExecuteDeleteAsync());
         var refused = await app.ClaimAsync(Guid.NewGuid());
@@ -550,7 +550,7 @@ public sealed class ZaloPersonalSendHttpTests
         await ReceiveAsync(app, peer, "9001", secret + " một", self: true);
 
         // Việc nền chốt lượt quá hạn báo cáo.
-        app.Rig.Clock.Advance(TimeSpan.FromSeconds(3));
+        app.Rig.Clock.Advance(TimeSpan.FromSeconds(10));
         var (_, silent) = await PendingAsync(app, other, secret + " hai");
         Assert.Equal(200, (await app.ClaimAsync(Guid.NewGuid())).Status);
         app.Rig.Clock.Advance(TimeSpan.FromSeconds(46));
@@ -563,7 +563,7 @@ public sealed class ZaloPersonalSendHttpTests
         var created = await app.CreateAsync(conversation, secret + " ba");
         Assert.Equal(200, created.Status);
         var late = Data(created.Body).GetProperty("attempt").GetProperty("id").GetGuid();
-        app.Rig.Clock.Advance(TimeSpan.FromMinutes(3));
+        app.Rig.Clock.Advance(TimeSpan.FromMinutes(6));
         Assert.Equal(409, (await app.ClaimAsync(Guid.NewGuid())).Status);
         await WorkAsync();
         Assert.Equal(1, Lines(late, "chua-gui qua-lau"));

@@ -99,7 +99,7 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         var id = await rig.SendAsync(c, "  Dạ còn ạ  ", rig.Ha);
         var view = (await rig.Store().GetViewAsync(c, default))!;
         Assert.Equal(("san-sang", "Tài khoản thử"), (view.Mode, view.AccountName));
-        Assert.Equal(new ZaloPersonalSendAttemptView(id, "cho-may", null, "Dạ còn ạ", "Ha", rig.Now, true, false), view.Attempt);
+        Assert.Equal(new ZaloPersonalSendAttemptView(id, "cho-may", null, "Dạ còn ạ", "Ha", rig.Now, true, false, 0), view.Attempt);
         Assert.Null(await rig.Store().GetViewAsync(Guid.NewGuid(), default));
         Assert.Null(await rig.Store().CreateAsync(Guid.NewGuid(), Guid.NewGuid(), "x", rig.Minh, default));
         Assert.DoesNotContain("Dạ", (await rig.AttemptAsync(id)).EncryptedText);
@@ -188,7 +188,7 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         var maxClaimedAtOnce = 0;
         Guid? held = null;
         var rounds = 0;
-        for (var second = 0; second < 115 && (claims.Count < 30 || held is not null); second++)
+        for (var second = 0; second < 400 && (claims.Count < 30 || held is not null); second++)
         {
             var results = await Task.WhenAll(new[] { rig.Device, other }.Select(device =>
             {
@@ -204,8 +204,8 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
             }
             maxClaimedAtOnce = Math.Max(maxClaimedAtOnce,
                 await rig.ReadAsync(db => db.ZaloPersonalSendAttempts.CountAsync(x => x.Status == ZaloPersonalSendStatus.Claimed)));
-            // Cứ 10 lượt có một lượt giữ lâu hơn khoảng cách 3 giây, để thử cả việc "đang có lượt đã nhận".
-            if (held is { } attempt && ++rounds >= (claims.Count % 10 == 0 ? 5 : 1))
+            // Cứ 10 lượt có một lượt giữ lâu hơn khoảng cách 10 giây, để thử cả việc "đang có lượt đã nhận".
+            if (held is { } attempt && ++rounds >= (claims.Count % 10 == 0 ? 12 : 1))
             {
                 await rig.FinishAsync(attempt);
                 held = null;
@@ -215,7 +215,7 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
 
         Assert.Equal(30, claims.Count);
         Assert.Equal(30, claims.Select(x => x.AttemptId).Distinct().Count());
-        Assert.All(claimTimes.Zip(claimTimes.Skip(1), (a, b) => b - a), gap => Assert.True(gap >= Seconds(3), gap.ToString()));
+        Assert.All(claimTimes.Zip(claimTimes.Skip(1), (a, b) => b - a), gap => Assert.True(gap >= Seconds(10), gap.ToString()));
         Assert.Equal(1, maxClaimedAtOnce);
     }
 
@@ -394,7 +394,7 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SecondClaimWaitsThreeSeconds() // AC17
+    public async Task SecondClaimWaitsForTheGap() // AC17, AC48
     {
         await rig.ReadyAsync();
         var first = await rig.SendAsync(await rig.ConversationAsync("1"));
@@ -407,9 +407,9 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         Assert.Equal("qua-som", await ClaimReasonAsync());
         await rig.FinishAsync(first);
         var reply = (await rig.Store().ClaimAsync(rig.Device, Guid.NewGuid(), default))!;
-        Assert.Equal(("qua-som", 2000), (reply.Reason, reply.RetryAfterMs!.Value));
-        Assert.Equal(Seconds(2), await rig.Store().GetWorkDelayAsync(rig.Channel, default));
-        rig.Clock.Advance(Seconds(2));
+        Assert.Equal(("qua-som", 9000), (reply.Reason, reply.RetryAfterMs!.Value));
+        Assert.Equal(Seconds(9), await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        rig.Clock.Advance(Seconds(9));
         Assert.Equal(TimeSpan.Zero, await rig.Store().GetWorkDelayAsync(rig.Channel, default));
         Assert.Equal(second, (await rig.ClaimAsync()).AttemptId);
         await rig.FinishAsync(second);
@@ -417,18 +417,18 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task QueueOlderThanTwoMinutesFails() // AC45
+    public async Task LongQueueExpiresAfterFiveMinutes() // AC45
     {
         await rig.ReadyAsync(busy: true);
         var first = await rig.SendAsync(await rig.ConversationAsync("1"));
         var late = await rig.SendAsync(await rig.ConversationAsync("2"));
-        await KeepBusyAsync(100);
+        await KeepBusyAsync(250);
         var fresh = await rig.SendAsync(await rig.ConversationAsync("3"));
-        await KeepBusyAsync(18);
+        await KeepBusyAsync(48);
         rig.Clock.Advance(Seconds(1));
         Assert.Equal(first, (await rig.ClaimAsync()).AttemptId);
         await rig.FinishAsync(first);
-        rig.Clock.Advance(Seconds(3));
+        rig.Clock.Advance(Seconds(10));
         Assert.Equal(fresh, (await rig.ClaimAsync()).AttemptId);
         await AssertNotSentAsync(late, "qua-lau");
     }
@@ -758,5 +758,204 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         await using var db = rig.NewDb();
         await Assert.ThrowsAsync<DbUpdateException>(() => rig.Store(db).CreateAsync(c, Guid.NewGuid(), "x", rig.Minh, default));
         Assert.Empty(db.ChangeTracker.Entries());
+    }
+
+    private async Task<(string? Reason, int? RetryAfterMs)> TryClaimAsync(Guid? device = null)
+    {
+        var reply = (await rig.Store().ClaimAsync(device ?? rig.Device, Guid.NewGuid(), default))!;
+        return (reply.Reason, reply.RetryAfterMs);
+    }
+
+    private async Task<int?> WaitSecondsAsync(Guid conversation)
+        => (await rig.Store().GetViewAsync(conversation, default))!.Attempt!.WaitSeconds;
+
+    /// <summary>Gửi một tin, máy nhận và xong ngay.</summary>
+    private async Task SentNowAsync(Guid conversation)
+    {
+        var id = await rig.SendAsync(conversation);
+        Assert.Equal(id, (await rig.ClaimAsync()).AttemptId);
+        await rig.FinishAsync(id);
+    }
+
+    [Fact]
+    public async Task OtherCustomersMessageWaitsTenSeconds() // AC48
+    {
+        var other = await rig.PairAsync();
+        await rig.ReadyAsync();
+        await rig.ReadyAsync(other);
+        var first = await rig.SendAsync(await rig.ConversationAsync("1"));
+        var second = await rig.SendAsync(await rig.ConversationAsync("2"), staff: rig.Ha);
+        Assert.Equal(first, (await rig.ClaimAsync()).AttemptId);
+        await rig.FinishAsync(first);
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(9999));
+        Assert.Equal(("qua-som", 1), await TryClaimAsync(other));
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(second, (await rig.ClaimAsync(other)).AttemptId);
+    }
+
+    [Fact]
+    public async Task SameConversationWaitsThreeSeconds() // AC17
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync("1");
+        await SentNowAsync(c);
+        var second = await rig.SendAsync(c);
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(2999));
+        Assert.Equal(("qua-som", 1), await TryClaimAsync());
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(second, (await rig.ClaimAsync()).AttemptId);
+    }
+
+    [Fact]
+    public async Task OtherChatNeverWaitsLessThanTheSameChat()
+    {
+        rig.Options.MinGapMs = 20_000;
+        await rig.ReadyAsync();
+        await SentNowAsync(await rig.ConversationAsync("1"));
+        await rig.SendAsync(await rig.ConversationAsync("2"));
+        rig.Clock.Advance(Seconds(10));
+        Assert.Equal(("qua-som", 10000), await TryClaimAsync());
+    }
+
+    [Fact]
+    public async Task QueueOrderBeatsTheShorterGap()
+    {
+        await rig.ReadyAsync();
+        var k1 = await rig.ConversationAsync("1");
+        await SentNowAsync(k1); // giây 0
+        rig.Clock.Advance(Seconds(1));
+        var k2Attempt = await rig.SendAsync(await rig.ConversationAsync("2"));
+        rig.Clock.Advance(Seconds(1));
+        var k1Attempt = await rig.SendAsync(k1);
+        rig.Clock.Advance(Seconds(1)); // giây 3: đủ cho K1 nhưng K2 đứng trước
+        Assert.Equal(("qua-som", 7000), await TryClaimAsync());
+        rig.Clock.Advance(Seconds(7));
+        Assert.Equal(k2Attempt, (await rig.ClaimAsync()).AttemptId);
+        await rig.FinishAsync(k2Attempt);
+        rig.Clock.Advance(Seconds(3));
+        Assert.Equal(("qua-som", 7000), await TryClaimAsync());
+        rig.Clock.Advance(Seconds(7));
+        Assert.Equal(k1Attempt, (await rig.ClaimAsync()).AttemptId);
+    }
+
+    [Fact]
+    public async Task SkippedHeadDoesNotLendItsShorterGap()
+    {
+        await rig.ReadyAsync();
+        var k1 = await rig.ConversationAsync("1");
+        await SentNowAsync(k1);
+        var head = await rig.SendAsync(k1);
+        var next = await rig.SendAsync(await rig.ConversationAsync("2"));
+        await rig.WriteAsync(db => db.ZaloPersonalSelectedChats.Where(x => x.ThreadId == "1").ExecuteDeleteAsync());
+        rig.Clock.Advance(Seconds(3));
+        Assert.Equal(("qua-som", 7000), await TryClaimAsync());
+        await AssertNotSentAsync(head, "khong-gui-duoc");
+        Assert.Equal(ZaloPersonalSendStatus.Waiting, await StatusAsync(next));
+        rig.Clock.Advance(Seconds(7));
+        Assert.Equal(next, (await rig.ClaimAsync()).AttemptId);
+    }
+
+    [Fact]
+    public async Task TwoAccountsDoNotWaitForEachOther()
+    {
+        var account = await rig.AddAccountAsync();
+        await rig.ReadyAsync();
+        await rig.ReadyAsync(account.Device);
+        var first = await rig.SendAsync(await rig.ConversationAsync("1"));
+        var second = await rig.SendAsync(await rig.ConversationAsync("2", account: account));
+        Assert.Equal(first, (await rig.ClaimAsync()).AttemptId);
+        Assert.Equal(second, (await rig.ClaimAsync(account.Device)).AttemptId);
+    }
+
+    [Fact]
+    public async Task GapAfterPurgeCountsAsAnotherChat()
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync("1");
+        await SentNowAsync(c);
+        await rig.WriteAsync(db => db.ZaloPersonalSendAttempts.ExecuteDeleteAsync());
+        await rig.SendAsync(c);
+        rig.Clock.Advance(Seconds(3));
+        Assert.Equal(("qua-som", 7000), await TryClaimAsync());
+    }
+
+    [Fact]
+    public async Task WaitingForTheGapIsNotAnAbandonedTurn()
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync("1");
+        await SentNowAsync(c);
+        var waiting = await rig.SendAsync(await rig.ConversationAsync("2"));
+        await RunAsync(38); // giãn cách hết ở giây 10, mới đếm được 28 giây
+        Assert.Equal(ZaloPersonalSendStatus.Waiting, await StatusAsync(waiting));
+        await RunAsync(4);
+        await AssertNotSentAsync(waiting, "khong-may-nhan");
+
+        await rig.ReadyAsync();
+        var queue = new List<Guid>();
+        for (var i = 0; i < 6; i++) queue.Add(await rig.SendAsync(await rig.ConversationAsync($"{100 + i}")));
+        var claimed = new List<Guid>();
+        for (var second = 1; second <= 70 && claimed.Count < 6; second++)
+        {
+            rig.Clock.Advance(Seconds(1));
+            if (second % 20 == 0) await rig.ReadyAsync();
+            await SettleAsync();
+            if ((await rig.Store().ClaimAsync(rig.Device, Guid.NewGuid(), default))!.Claim is not { } claim) continue;
+            claimed.Add(claim.AttemptId);
+            await rig.FinishAsync(claim.AttemptId);
+        }
+        Assert.Equal(queue, claimed);
+    }
+
+    [Fact]
+    public async Task WorkDelayMatchesTheClaimRule()
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync("1");
+        await SentNowAsync(c);
+        var same = await rig.SendAsync(c);
+        rig.Clock.Advance(Seconds(1));
+        Assert.Equal(Seconds(2), await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Equal(("qua-som", 2000), await TryClaimAsync());
+        rig.Clock.Advance(Seconds(2));
+        Assert.Equal(same, (await rig.ClaimAsync()).AttemptId);
+        await rig.FinishAsync(same);
+        await rig.SendAsync(await rig.ConversationAsync("2"));
+        rig.Clock.Advance(Seconds(1));
+        Assert.Equal(Seconds(9), await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Equal(("qua-som", 9000), await TryClaimAsync());
+    }
+
+    [Fact]
+    public async Task WaitSecondsAddsUpTheQueue()
+    {
+        await rig.ReadyAsync();
+        var (k1, k2, k3) = (await rig.ConversationAsync("1"), await rig.ConversationAsync("2"), await rig.ConversationAsync("3"));
+        var first = await rig.SendAsync(k1);
+        Assert.Equal(0, await WaitSecondsAsync(k1));
+        await rig.ClaimAsync();
+        await rig.SendAsync(k2);
+        await rig.SendAsync(k3);
+        Assert.Null(await WaitSecondsAsync(k1)); // đã nhận
+        Assert.Equal(10, await WaitSecondsAsync(k2));
+        Assert.Equal(20, await WaitSecondsAsync(k3));
+        await rig.FinishAsync(first);
+        Assert.Null(await WaitSecondsAsync(k1)); // đã đóng
+        rig.Clock.Advance(Seconds(2.5));
+        Assert.Equal(8, await WaitSecondsAsync(k2));
+        Assert.Equal(18, await WaitSecondsAsync(k3));
+        rig.Clock.Advance(Seconds(7.5));
+        Assert.Equal(0, await WaitSecondsAsync(k2));
+        Assert.Equal(10, await WaitSecondsAsync(k3));
+    }
+
+    [Fact]
+    public async Task WaitSecondsUsesTheShortGapForTheSameChat()
+    {
+        await rig.ReadyAsync();
+        var c = await rig.ConversationAsync("1");
+        await SentNowAsync(c);
+        await rig.SendAsync(c);
+        Assert.Equal(3, await WaitSecondsAsync(c));
     }
 }

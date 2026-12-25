@@ -27,7 +27,8 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     private readonly IZaloPersonalStore personalStore = personal;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
-    private TimeSpan MinGap => TimeSpan.FromMilliseconds(settings.MinGapMs);
+    private ZaloPersonalSendGaps Gaps => new(TimeSpan.FromMilliseconds(settings.MinGapMs),
+        TimeSpan.FromMilliseconds(Math.Max(settings.OtherChatGapMs, settings.MinGapMs)));
 
     private sealed record Target(Guid ConversationId, Guid ChannelId, bool IsGroup, string ThreadId, string AccountName, bool ChannelLive);
 
@@ -269,7 +270,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             var before = await db.ZaloPersonalSendAttempts.AsNoTracking()
                 .Where(x => x.SocialChannelId == channelId && (x.IsOpen || report != null && x.Nonce == report))
                 .Select(x => new Outcome(x.Id, x.Status, x.Reason)).ToListAsync(ct);
-            var settled = await ledger.SettleAsync(channelId, MinGap, ct);
+            var settled = await ledger.SettleAsync(channelId, Gaps, ct);
             db.ChangeTracker.Clear();
             outcomes = report is null ? await OutcomesSinceAsync(before, ct) : [];
             (result, var worked) = await work();
@@ -376,14 +377,31 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         var pause = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => x.SocialChannelId == target.ChannelId)
             .Select(x => x.PauseReason).SingleOrDefaultAsync(ct);
         attempt ??= await LatestAsync(target.ConversationId, ct);
-        return new(mode, target.AccountName, pause, attempt is null ? null : ToView(attempt));
+        var wait = attempt?.Status == ZaloPersonalSendStatus.Waiting ? await WaitSecondsAsync(target.ChannelId, attempt.Id, ct) : null;
+        return new(mode, target.AccountName, pause, attempt is null ? null : ToView(attempt, wait));
     }
 
-    private ZaloPersonalSendAttemptView ToView(ZaloPersonalSendAttemptModel attempt)
+    /// <summary>Ước tính số giây tới lúc lượt đang chờ được nhận: giãn cách của lượt đầu hàng rồi của từng lượt đứng sau.</summary>
+    private async Task<int?> WaitSecondsAsync(Guid channelId, Guid attemptId, CancellationToken ct)
+    {
+        var queue = await db.ZaloPersonalSendAttempts.AsNoTracking()
+            .Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting)
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId)
+            .Select(x => new { x.Id, x.PageConversationId }).ToListAsync(ct);
+        var place = queue.FindIndex(x => x.Id == attemptId);
+        if (place < 0) return null;
+        var last = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => x.SocialChannelId == channelId)
+            .Select(x => x.LastClaimAt).SingleOrDefaultAsync(ct);
+        var wait = await ledger.GapLeftAsync(channelId, last, queue[0].PageConversationId, Gaps, Now, ct);
+        for (var i = 1; i <= place; i++) wait += Gaps.Between(queue[i - 1].PageConversationId, queue[i].PageConversationId);
+        return (int)Math.Ceiling(wait.TotalSeconds);
+    }
+
+    private ZaloPersonalSendAttemptView ToView(ZaloPersonalSendAttemptModel attempt, int? waitSeconds)
     {
         var text = protector.Unprotect(attempt.EncryptedText);
         return new(attempt.Id, StatusName(attempt.Status), attempt.Reason, text, attempt.StaffName, attempt.CreatedAt,
             attempt.Status == ZaloPersonalSendStatus.Waiting,
-            attempt.Status == ZaloPersonalSendStatus.Unknown && attempt.IsOpen && text is not null);
+            attempt.Status == ZaloPersonalSendStatus.Unknown && attempt.IsOpen && text is not null, waitSeconds);
     }
 }

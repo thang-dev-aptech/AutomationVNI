@@ -99,14 +99,15 @@ public sealed partial class EfZaloPersonalSendStore
 
     public async Task<TimeSpan?> GetWorkDelayAsync(Guid channelId, CancellationToken ct)
     {
-        var statuses = await db.ZaloPersonalSendAttempts.AsNoTracking()
+        var active = await db.ZaloPersonalSendAttempts.AsNoTracking()
             .Where(x => x.SocialChannelId == channelId
                 && (x.Status == ZaloPersonalSendStatus.Waiting || x.Status == ZaloPersonalSendStatus.Claimed))
-            .Select(x => x.Status).ToListAsync(ct);
-        if (statuses.Count == 0 || statuses.Contains(ZaloPersonalSendStatus.Claimed)) return null;
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId)
+            .Select(x => new { x.Status, x.PageConversationId }).ToListAsync(ct);
+        if (active.Count == 0 || active.Any(x => x.Status == ZaloPersonalSendStatus.Claimed)) return null;
         var last = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => x.SocialChannelId == channelId)
             .Select(x => x.LastClaimAt).SingleOrDefaultAsync(ct);
-        return GapLeft(last, Now);
+        return await ledger.GapLeftAsync(channelId, last, active[0].PageConversationId, Gaps, Now, ct);
     }
 
     public async Task<ZaloPersonalSendClaimReply?> ClaimAsync(Guid deviceId, Guid nonce, CancellationToken ct)
@@ -121,7 +122,10 @@ public sealed partial class EfZaloPersonalSendStore
                 return (new(null, ZaloPersonalSendReasons.DaDung), false);
 
             var state = await db.ZaloPersonalSendStates.SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
-            var gap = GapLeft(state?.LastClaimAt, now);
+            var queue = await db.ZaloPersonalSendAttempts
+                .Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting)
+                .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId).ToListAsync(ct);
+            var gap = await ledger.GapLeftAsync(channelId, state?.LastClaimAt, queue.FirstOrDefault()?.PageConversationId, Gaps, now, ct);
             var held = await db.ZaloPersonalSendAttempts
                 .AnyAsync(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Claimed, ct);
             if (held || gap > TimeSpan.Zero)
@@ -135,11 +139,9 @@ public sealed partial class EfZaloPersonalSendStore
                 return (new(null, ZaloPersonalSendReasons.KhongCoViec), cancelled > 0);
             }
 
-            var queue = await db.ZaloPersonalSendAttempts
-                .Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting)
-                .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId).ToListAsync(ct);
             ZaloPersonalSendClaim? claim = null;
             var changed = false;
+            var tooSoon = TimeSpan.Zero;
             foreach (var attempt in queue)
             {
                 changed = true;
@@ -152,6 +154,10 @@ public sealed partial class EfZaloPersonalSendStore
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.ChuaGoi, now);
                 else
                 {
+                    // Lượt đầu hàng vừa bị bỏ: lượt sau có thể là khách khác, phải chờ lâu hơn.
+                    if (attempt != queue[0])
+                        tooSoon = await ledger.GapLeftAsync(channelId, state!.LastClaimAt, attempt.PageConversationId, Gaps, now, ct);
+                    if (tooSoon > TimeSpan.Zero) break;
                     attempt.Status = ZaloPersonalSendStatus.Claimed;
                     attempt.Nonce = nonce;
                     attempt.DeviceId = deviceId;
@@ -167,6 +173,8 @@ public sealed partial class EfZaloPersonalSendStore
                 }
             }
             await db.SaveChangesAsync(ct);
+            if (tooSoon > TimeSpan.Zero)
+                return (new(null, ZaloPersonalSendReasons.QuaSom, (int)Math.Ceiling(tooSoon.TotalMilliseconds)), changed);
             return (new(claim, claim is null ? ZaloPersonalSendReasons.KhongCoViec : null), changed);
         }, ct);
     }
@@ -181,9 +189,6 @@ public sealed partial class EfZaloPersonalSendStore
         if (state.PauseReason is not null) return ZaloPersonalSendReasons.TamDung;
         return ClaimedToday(state, now) >= settings.DailyLimit ? ZaloPersonalSendReasons.HetHanMuc : null;
     }
-
-    private TimeSpan GapLeft(DateTime? lastClaimAt, DateTime now)
-        => lastClaimAt + MinGap - now is { } left && left > TimeSpan.Zero ? left : TimeSpan.Zero;
 
     /// <summary>Kênh của máy, nếu máy chưa bị thu hồi và kênh còn hoạt động.</summary>
     private Task<Guid?> DeviceChannelAsync(Guid deviceId, CancellationToken ct)

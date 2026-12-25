@@ -33,7 +33,7 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
 
     private async Task<Guid> ClaimNextAsync()
     {
-        rig.Clock.Advance(Seconds(3));
+        rig.Clock.Advance(Seconds(10));
         var nonce = Guid.NewGuid();
         await rig.ClaimAsync(nonce: nonce);
         return nonce;
@@ -465,7 +465,7 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
         Assert.Equal(ZaloPersonalSendResolution.Resent, old.Resolution);
         Assert.Equal("Ha", old.ResolvedByName);
         Assert.False(old.IsOpen);
-        rig.Clock.Advance(Seconds(3));
+        rig.Clock.Advance(Seconds(10));
         Assert.Equal("Lịch học đây ạ", (await rig.ClaimAsync()).Text);
     }
 

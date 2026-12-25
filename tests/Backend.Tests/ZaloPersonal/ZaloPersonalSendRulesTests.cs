@@ -94,6 +94,16 @@ public sealed class ZaloPersonalSendRulesTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void NonPositiveGapFallsBackToTheDefault(int value)
+    {
+        Assert.Equal(10000, new ZaloPersonalSendOptions().OtherChatGapMs);
+        Assert.Equal(10000, new ZaloPersonalSendOptions { OtherChatGapMs = value }.OtherChatGapMs);
+        Assert.Equal(1, new ZaloPersonalSendOptions { OtherChatGapMs = 1 }.OtherChatGapMs);
+    }
+
+    [Theory]
     [InlineData(null, false)]
     [InlineData("1.16.0", false)]
     [InlineData("1.17.0", true)]

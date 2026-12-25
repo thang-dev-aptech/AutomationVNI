@@ -119,30 +119,44 @@ internal sealed class SendRig : IAsyncDisposable
     }
 
     /// <summary>Ghép thêm một máy vào đúng tài khoản.</summary>
-    public async Task<Guid> PairAsync()
+    public async Task<Guid> PairAsync(string uid = Uid)
     {
         var store = new EfZaloPersonalStore(NewDb(), Clock);
         var code = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
-        var paired = await store.PairAsync(code.Code, Uid, "Tài khoản thử", "Máy", default);
+        var paired = await store.PairAsync(code.Code, uid, "Tài khoản thử", "Máy", default);
         // Đồng hồ đứng yên: không thể tìm máy vừa ghép theo giờ tạo.
         var id = (await store.AuthenticateDeviceAsync(paired!.DeviceToken, default))!.DeviceId;
         DeviceTokens[id] = paired.DeviceToken;
         return id;
     }
 
-    /// <summary>Chat đang được nhận vào CRM.</summary>
-    public async Task<Guid> ConversationAsync(string peer = "1001", bool group = false)
+    /// <summary>Tài khoản Zalo thứ hai, đã bật gửi, với một máy đã ghép.</summary>
+    public async Task<(Guid Channel, Guid Device)> AddAccountAsync()
     {
+        var device = await PairAsync("send-uid-2");
+        var channel = await ReadAsync(async db => (await db.ZaloPersonalDevices.SingleAsync(x => x.Id == device)).SocialChannelId!.Value);
+        await WriteAsync(db =>
+        {
+            db.ZaloPersonalSendStates.Add(new ZaloPersonalSendStateModel { SocialChannelId = channel, Enabled = true });
+            return Task.CompletedTask;
+        });
+        return (channel, device);
+    }
+
+    /// <summary>Chat đang được nhận vào CRM.</summary>
+    public async Task<Guid> ConversationAsync(string peer = "1001", bool group = false, (Guid Channel, Guid Device)? account = null)
+    {
+        var (channel, device) = account ?? (Channel, Device);
         var id = Guid.NewGuid();
         await WriteAsync(db =>
         {
             db.PageConversations.Add(new PageConversationModel
             {
-                Id = id, SocialChannelId = Channel, ExternalConversationId = (group ? "zalo-group:" : "zalo-direct:") + peer,
+                Id = id, SocialChannelId = channel, ExternalConversationId = (group ? "zalo-group:" : "zalo-direct:") + peer,
                 ParticipantExternalId = peer, CreatedAt = Now,
             });
             db.ZaloPersonalSelectedChats.Add(new ZaloPersonalSelectedChatModel
-            { SocialChannelId = Channel, ThreadId = peer, IsGroup = group, Name = "Chat " + peer, SelectedAt = Now, SelectedByDeviceId = Device });
+            { SocialChannelId = channel, ThreadId = peer, IsGroup = group, Name = "Chat " + peer, SelectedAt = Now, SelectedByDeviceId = device });
             return Task.CompletedTask;
         });
         return id;
