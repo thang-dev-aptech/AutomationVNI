@@ -338,10 +338,10 @@ public sealed partial class EfZaloPersonalStore
             if (IsQuiet(call.Kind)) { /* lỗi chỉ ghi vào sổ */ }
             else if (outcome == "zalo-error")
             {
-                await HaltAsync(state, errorCode is { } code ? $"loi-zalo-{code}" : "loi-zalo", now, keepExisting: false, ct);
+                var reason = errorCode is { } code ? $"loi-zalo-{code}" : "loi-zalo";
+                await HaltAsync(state, reason, now, keepExisting: false, ct);
                 // Zalo trả lỗi cho việc khác thì gửi tin cũng tạm dừng; dừng vì lý do khác không đụng tới gửi tin.
-                if (errorCode is { } zaloCode)
-                    await ZaloPersonalSendGate.PauseAsync(db, channelId, $"loi-zalo-{zaloCode}", now, ct);
+                await ZaloPersonalSendGate.PauseAsync(db, channelId, reason, now, ct);
             }
             else if (outcome == "unknown")
                 await HaltAsync(state, "khong-ro-ket-qua", now, keepExisting: false, ct);

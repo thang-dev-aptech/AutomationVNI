@@ -72,12 +72,15 @@ internal sealed class SendRig : IAsyncDisposable
     /// <summary>
     /// Giữ khoá hàng kênh, cho <paramref name="first"/> rồi <paramref name="second"/> xếp hàng chờ khoá, sau đó thả:
     /// PostgreSQL cấp khoá theo thứ tự xếp hàng nên bên tới trước chạy trước.
+    /// <paramref name="hold"/>: giữ khoá khác thay cho khoá kênh, để dừng <paramref name="first"/> ở giữa việc của nó.
     /// </summary>
-    public async Task<(TFirst, TSecond)> RaceAsync<TFirst, TSecond>(Func<Task<TFirst>> first, Func<Task<TSecond>> second)
+    public async Task<(TFirst, TSecond)> RaceAsync<TFirst, TSecond>(Func<Task<TFirst>> first, Func<Task<TSecond>> second,
+        FormattableString? hold = null)
     {
         await using var holder = new AppDbContext(database.Options);
         await using var tx = await holder.Database.BeginTransactionAsync();
-        await holder.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {Channel} FOR UPDATE");
+        await holder.Database.ExecuteSqlInterpolatedAsync(
+            hold ?? $"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {Channel} FOR UPDATE");
         var a = Task.Run(first);
         await BlockedAsync(1);
         var b = Task.Run(second);

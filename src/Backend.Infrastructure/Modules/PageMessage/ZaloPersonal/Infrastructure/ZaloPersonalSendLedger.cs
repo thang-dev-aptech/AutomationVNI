@@ -16,7 +16,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
     /// <summary>Máy được coi là sẵn sàng trong khoảng này kể từ lúc lần hỏi gần nhất bắt đầu.</summary>
     internal static readonly TimeSpan ReadyFor = TimeSpan.FromSeconds(40);
     internal static readonly TimeSpan ContentKeptFor = TimeSpan.FromHours(24);
-    private static readonly TimeSpan ReportWithin = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan ReportWithin = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan WaitAtMost = TimeSpan.FromMinutes(2);
     private const int TurnLimitMs = 30_000;
     private const int UnknownsBeforePause = 3;

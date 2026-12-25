@@ -23,8 +23,10 @@ internal static class ZaloPersonalSendGate
     /// <summary>Việc khác của tiện ích (ở bất kỳ máy nào) còn phải chờ bao lâu vì đang hoặc vừa gửi tin. Null: được ngay.</summary>
     public static async Task<TimeSpan?> OtherCallsWaitAsync(AppDbContext db, Guid channelId, DateTime now, CancellationToken ct)
     {
-        if (await db.ZaloPersonalSendAttempts
-                .AnyAsync(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Claimed, ct))
+        // Quá hạn báo cáo thì không chặn nữa, kể cả khi chưa ai chốt lượt thành "Chưa rõ".
+        var reportDue = now - ZaloPersonalSendLedger.ReportWithin;
+        if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.SocialChannelId == channelId
+                && x.Status == ZaloPersonalSendStatus.Claimed && x.ClaimedAt > reportDue, ct))
             return HeldRetry;
         var last = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => x.SocialChannelId == channelId)
             .Select(x => x.LastClaimAt).SingleOrDefaultAsync(ct);

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Claims;
 using Backend.Data;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
@@ -111,6 +112,55 @@ public sealed class ZaloPersonalSendIntegrationTests
     }
 
     [Fact]
+    public async Task UnreportedClaimStopsBlockingOtherCallsAtTheReportLimit()
+    {
+        await using var rig = await SendRig.CreateAsync();
+        await HandoffAsync(rig, rig.Device);
+        var conversation = await rig.ConversationAsync();
+        await rig.ReadyAsync();
+        await rig.SendAsync(conversation);
+        var claim = await rig.ClaimAsync();
+        // Không báo cáo và không ai chốt hạn: lượt vẫn mang trạng thái "đã nhận".
+        rig.Clock.Advance(TimeSpan.FromSeconds(45) - TimeSpan.FromMilliseconds(1));
+        var before = await GrantAsync(rig, rig.Device);
+        Assert.Equal(("qua-som", (int?)5000), (before.Reason, before.RetryAfterMs));
+
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(1));
+
+        Assert.Equal(ZaloPersonalActiveCallStatus.Ok, (await GrantAsync(rig, rig.Device)).Status);
+        Assert.Equal(ZaloPersonalSendStatus.Claimed, (await rig.AttemptAsync(claim.AttemptId)).Status);
+    }
+
+    [Fact]
+    public async Task ZaloErrorWithoutACodeElsewhereAlsoPausesSending()
+    {
+        await using var rig = await SendRig.CreateAsync();
+        await HandoffAsync(rig, rig.Device);
+        var conversation = await rig.ConversationAsync();
+        await rig.ReadyAsync();
+        var waiting = await rig.SendAsync(conversation);
+
+        await OtherCallAsync(rig, "zalo-error");
+
+        Assert.Equal("loi-zalo", (await HaltAsync(rig)).HaltReason);
+        Assert.Equal("loi-zalo", (await rig.StateAsync()).PauseReason);
+        Assert.Equal(ZaloPersonalSendStatus.NotSent, (await rig.AttemptAsync(waiting)).Status);
+        Assert.Equal("tam-dung", (await rig.Store().CreateAsync(conversation, Guid.NewGuid(), "Dạ", rig.Minh, default))!.Error);
+    }
+
+    [Fact]
+    public async Task HeartbeatVersionIsNeverDroppedSilently()
+    {
+        // Bản giả sẵn có chỉ cài nhịp 4 tham số, nên nhịp 5 tham số của nó là bản mặc định của interface.
+        var type = typeof(ZaloPersonalAuthenticationPipelineTests).GetNestedType("FakeStore", BindingFlags.NonPublic)!;
+        var store = (IZaloPersonalStore)Activator.CreateInstance(type, nonPublic: true)!;
+
+        await store.HeartbeatAsync(Guid.NewGuid(), SendRig.Uid, null, default, null);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => store.HeartbeatAsync(Guid.NewGuid(), SendRig.Uid, null, default, "1.17.0"));
+    }
+
+    [Fact]
     public async Task ZaloErrorElsewherePausesSendingButUnknownDoesNot()
     {
         await using var rig = await SendRig.CreateAsync();
@@ -193,16 +243,18 @@ public sealed class ZaloPersonalSendIntegrationTests
         Assert.Equal("loi-zalo-221", (await HaltAsync(rig)).HaltReason);
     }
 
-    private static async Task PurgeAsync(SendRig rig, bool everything)
-    {
-        // Xoá toàn bộ tài khoản chỉ dành cho Admin còn hoạt động.
-        await rig.WriteAsync(db =>
+    /// <summary>Xoá toàn bộ tài khoản chỉ dành cho Admin còn hoạt động.</summary>
+    private static Task MakeAdminAsync(SendRig rig)
+        => rig.WriteAsync(db =>
         {
             var role = new ApplicationRole { Id = Guid.NewGuid(), Name = "Admin", NormalizedName = "ADMIN" };
             db.Roles.Add(role);
             db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = rig.Lan, RoleId = role.Id });
             return Task.CompletedTask;
         });
+
+    private static async Task PurgeAsync(SendRig rig, bool everything)
+    {
         var confirm = everything
             ? new ZaloPersonalPurgeEverything((await Personal(rig).PreviewPurgeAsync(rig.Channel, rig.Lan, default)).Preview!.Fingerprint)
             : null;
@@ -235,6 +287,7 @@ public sealed class ZaloPersonalSendIntegrationTests
         var held = await rig.SendAsync(first);
         await rig.ClaimAsync();
         var waiting = await rig.SendAsync(second);
+        await MakeAdminAsync(rig);
         rig.Clock.Advance(TimeSpan.FromSeconds(1));
 
         switch (action)
@@ -282,6 +335,125 @@ public sealed class ZaloPersonalSendIntegrationTests
         Assert.Equal("khong-co-viec", reply.Reason);
     }
 
+    /// <summary>Ghép lại, Admin bật lại, máy sẵn sàng: không còn lượt nào để nhận.</summary>
+    private static async Task AssertNothingToClaimAsync(SendRig rig)
+    {
+        var device = await rig.PairAsync();
+        await rig.WriteAsync(db => db.ZaloPersonalSendStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Enabled, true)));
+        await rig.ReadyAsync(device);
+        var reply = await TryClaimAsync(rig, device);
+        Assert.Null(reply.Claim);
+        Assert.Equal("khong-co-viec", reply.Reason);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaimRacingDisconnectLeavesNothingWaiting(bool claimFirst)
+    {
+        await using var rig = await SendRig.CreateAsync();
+        var firstConversation = await rig.ConversationAsync();
+        var secondConversation = await rig.ConversationAsync("1002");
+        await rig.ReadyAsync();
+        var head = await rig.SendAsync(firstConversation);
+        rig.Clock.Advance(TimeSpan.FromSeconds(1));
+        var next = await rig.SendAsync(secondConversation);
+        Task<ZaloPersonalSendClaimReply?> Claim() => rig.Store().ClaimAsync(rig.Device, Guid.NewGuid(), default);
+        Task<bool> Disconnect() => Personal(rig).DisconnectAsync(rig.Channel, rig.Lan, default);
+
+        ZaloPersonalSendClaimReply? claim;
+        bool disconnected;
+        if (claimFirst) (claim, disconnected) = await rig.RaceAsync(Claim, Disconnect);
+        else (disconnected, claim) = await rig.RaceAsync(Disconnect, Claim);
+
+        Assert.True(disconnected);
+        var attempt = await rig.AttemptAsync(head);
+        if (claimFirst)
+        {
+            // Nhận trước: lượt đó đã ra khỏi CRM nên giữ "đã nhận".
+            Assert.Equal(head, claim!.Claim!.AttemptId);
+            Assert.Equal(ZaloPersonalSendStatus.Claimed, attempt.Status);
+        }
+        else
+        {
+            // Ngắt trước: máy đã bị thu hồi, lời nhận không được gì.
+            Assert.Null(claim);
+            Assert.Equal((ZaloPersonalSendStatus.NotSent, "chua-bat"), (attempt.Status, attempt.Reason));
+            Assert.Null(attempt.ClaimedAt);
+        }
+        var other = await rig.AttemptAsync(next);
+        Assert.Equal((ZaloPersonalSendStatus.NotSent, "chua-bat"), (other.Status, other.Reason));
+        rig.Clock.Advance(TimeSpan.FromSeconds(46));
+        await AssertNothingToClaimAsync(rig);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task CreateRacingPurgeLeavesNothingWaiting(bool createFirst, bool everything)
+    {
+        await using var rig = await SendRig.CreateAsync();
+        var conversation = await rig.ConversationAsync();
+        await rig.ReadyAsync();
+        await MakeAdminAsync(rig);
+        Task<ZaloPersonalSendReply?> Create() => rig.Store().CreateAsync(conversation, Guid.NewGuid(), "Dạ", rig.Minh, default);
+        async Task<bool> Purge()
+        {
+            await PurgeAsync(rig, everything);
+            return true;
+        }
+
+        ZaloPersonalSendReply? created;
+        if (createFirst) (created, _) = await rig.RaceAsync(Create, Purge);
+        else (_, created) = await rig.RaceAsync(Purge, Create);
+
+        var attempts = await rig.AttemptsAsync();
+        if (createFirst)
+        {
+            // Tạo trước: lượt có thật, rồi lần xoá chốt nó ngay.
+            Assert.Null(created!.Error);
+            var attempt = Assert.Single(attempts);
+            Assert.Equal((ZaloPersonalSendStatus.NotSent, "chua-bat"), (attempt.Status, attempt.Reason));
+        }
+        else
+        {
+            // Xoá trước: hội thoại đã ẩn, không tạo được gì.
+            Assert.Null(created);
+            Assert.Empty(attempts);
+        }
+        await RunPurgeAsync(rig);
+        Assert.Equal(0, await rig.AttemptCountAsync());
+        await AssertNothingToClaimAsync(rig);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateDuringAPurgeRequestWaitsForIt(bool everything)
+    {
+        await using var rig = await SendRig.CreateAsync();
+        // Đã bàn giao thì ngắt không ghi gì trỏ vào hàng kênh, nên chỉ khoá kênh của lần xoá giữ được lượt mới lại.
+        await HandoffAsync(rig, rig.Device);
+        // Tạo trước hội thoại kia để câu ẩn hội thoại của lần xoá dừng ở nó, sau khi đã huỷ lượt chờ và trước khi chốt.
+        var other = await rig.ConversationAsync("1002");
+        var conversation = await rig.ConversationAsync();
+        await rig.ReadyAsync();
+        await MakeAdminAsync(rig);
+
+        var (_, created) = await rig.RaceAsync(async () =>
+            {
+                await PurgeAsync(rig, everything);
+                return true;
+            },
+            () => rig.Store().CreateAsync(conversation, Guid.NewGuid(), "Dạ", rig.Minh, default),
+            $"SELECT \"Id\" FROM \"PageConversations\" WHERE \"Id\" = {other} FOR UPDATE");
+
+        Assert.Null(created);
+        Assert.Equal(0, await rig.AttemptCountAsync());
+    }
+
     [Theory]
     [InlineData("purge-history")]
     [InlineData("purge-all")]
@@ -294,6 +466,7 @@ public sealed class ZaloPersonalSendIntegrationTests
         await rig.SendAsync(first);
         await rig.ClaimAsync();
         await rig.SendAsync(second);
+        await MakeAdminAsync(rig);
         var lost = Guid.NewGuid();
         await rig.ReportAsync(lost, "not-sent");
         var day = ZaloPersonalSendRules.VietnamDay(rig.Now);

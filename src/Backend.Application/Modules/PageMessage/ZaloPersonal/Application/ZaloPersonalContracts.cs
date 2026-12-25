@@ -113,7 +113,8 @@ public interface IZaloPersonalStore
     Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct);
     /// <summary>Nhịp kèm phiên bản tiện ích; không có phiên bản thì ghi trống.</summary>
     Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct, string? extensionVersion)
-        => HeartbeatAsync(deviceId, zaloUserId, displayName, ct);
+        => extensionVersion is null ? HeartbeatAsync(deviceId, zaloUserId, displayName, ct)
+            : throw new NotSupportedException("Extension version is not configured.");
     Task<IReadOnlyList<ZaloPersonalChat>?> GetChatsAsync(Guid deviceId, string zaloUserId, CancellationToken ct);
     Task<bool> ReplaceChatsAsync(Guid deviceId, string zaloUserId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct);
     Task<IReadOnlyList<ZaloPersonalMessageResult>?> ReceiveMessagesAsync(Guid deviceId, string zaloUserId,
