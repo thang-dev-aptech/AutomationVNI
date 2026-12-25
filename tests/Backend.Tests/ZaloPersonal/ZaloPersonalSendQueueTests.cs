@@ -99,7 +99,7 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         var id = await rig.SendAsync(c, "  Dạ còn ạ  ", rig.Ha);
         var view = (await rig.Store().GetViewAsync(c, default))!;
         Assert.Equal(("san-sang", "Tài khoản thử"), (view.Mode, view.AccountName));
-        Assert.Equal(new ZaloPersonalSendAttemptView(id, "cho-may", null, "Dạ còn ạ", "Ha", rig.Now, true, false, 0), view.Attempt);
+        Assert.Equal(new ZaloPersonalSendAttemptView(id, "cho-may", null, "Dạ còn ạ", "Ha", rig.Now, true, false, 0, (await rig.AttemptAsync(id)).RequestId, false), view.Attempt);
         Assert.Null(await rig.Store().GetViewAsync(Guid.NewGuid(), default));
         Assert.Null(await rig.Store().CreateAsync(Guid.NewGuid(), Guid.NewGuid(), "x", rig.Minh, default));
         Assert.DoesNotContain("Dạ", (await rig.AttemptAsync(id)).EncryptedText);

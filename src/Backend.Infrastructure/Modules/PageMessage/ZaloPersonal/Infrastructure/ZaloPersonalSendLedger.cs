@@ -357,7 +357,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         if (state is null) return false;
         var head = active.Where(x => x.Status == ZaloPersonalSendStatus.Waiting)
             .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId).FirstOrDefault();
-        if (head is null || active.Any(x => x.Status == ZaloPersonalSendStatus.Claimed) 
+        if (head is null || active.Any(x => x.Status == ZaloPersonalSendStatus.Claimed)
             || await GapLeftAsync(channelId, state.LastClaimAt, head.PageConversationId, gaps, now, ct) > TimeSpan.Zero)
         {
             // Lúc chưa tới lượt không được tính.

@@ -1,3 +1,8 @@
+using System.Reflection;
+using Backend.Shared.Middleware;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Backend.Modules.PageMessage.ZaloPersonal.Api;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -156,6 +161,8 @@ public sealed class ZaloPersonalSendHttpTests
         var confirm = await app.CallAsync(Post, $"{Base}/attempts/{third}/confirm", app.Minh, new { });
         Assert.Equal(200, confirm.Status);
         Assert.Equal("da-gui", Text(Data(confirm.Body).GetProperty("attempt"), "status"));
+        Assert.True(Data(confirm.Body).GetProperty("attempt").GetProperty("hasMessage").GetBoolean());
+        Assert.NotEqual(Guid.Empty, Data(confirm.Body).GetProperty("attempt").GetProperty("requestId").GetGuid());
 
         var view = await app.CallAsync(Get, $"{Base}/conversations/{conversation}", app.Admin);
         Assert.Equal(200, view.Status);
@@ -376,6 +383,39 @@ public sealed class ZaloPersonalSendHttpTests
     private static async Task ServedAsync(SendApp app, HttpMethod method, string path)
         => Assert.True(await app.Ended(method, path).WaitAsync(TimeSpan.FromSeconds(5)), $"{method} {path} chưa xong.");
 
+    private sealed class StartedResponse : HttpResponseFeature
+    {
+        public override bool HasStarted => true;
+    }
+
+    [Theory]
+    [InlineData(nameof(ZaloPersonalSendController.View), 0)]
+    [InlineData(nameof(ZaloPersonalSendController.Poll), 1050)]
+    public async Task QuietRouteThatThrowsAfterTheResponseStartedIsStillLogged(string action, int delayMs)
+    {
+        await using var app = await SendApp.StartAsync();
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/zalo-personal/send";
+        // Phản hồi đã bắt đầu thì mã vẫn là 200 dù phần còn lại hỏng.
+        context.Features.Set<IHttpResponseFeature>(new StartedResponse());
+        context.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(new ControllerActionDescriptor
+        {
+            ControllerTypeInfo = typeof(ZaloPersonalSendController).GetTypeInfo(),
+            ControllerName = "ZaloPersonalSend",
+            ActionName = action,
+        }), action));
+        var middleware = new ApiLogMiddleware(async _ =>
+        {
+            await Task.Delay(delayMs);
+            throw new InvalidOperationException();
+        }, NullLogger<ApiLogMiddleware>.Instance);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => middleware.InvokeAsync(context, app.Services.GetRequiredService<IServiceScopeFactory>()));
+
+        Assert.Equal(1, await ApiLogsAsync(app, action));
+    }
+
     [Fact]
     public async Task QuietRequestsOfTheSendControllerLeaveNoApiLog()
     {
@@ -523,6 +563,8 @@ public sealed class ZaloPersonalSendHttpTests
             var attempt = node["data"]!["attempt"]!.AsObject();
             Assert.True(attempt.Remove("id"));
             Assert.True(attempt.Remove("createdAt"));
+            // Mã do trình duyệt đặt, mỗi lần bấm một mã.
+            Assert.True(attempt.Remove("requestId"));
             return node.ToJsonString();
         }
 

@@ -470,6 +470,44 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ViewCarriesTheRequestIdOfItsOwnAttempt()
+    {
+        var c = await NewConversationAsync();
+        var sent = await UnknownAsync(c);
+        var original = (await rig.AttemptAsync(sent.Id)).RequestId;
+        Assert.Equal(original, (await rig.Store().GetViewAsync(c, default))!.Attempt!.RequestId);
+
+        var request = Guid.NewGuid();
+        Assert.Equal(request, (await ResendAsync(sent.Id, rig.Ha, request)).View!.Attempt!.RequestId);
+        Assert.Equal(request, (await rig.Store().GetViewAsync(c, default))!.Attempt!.RequestId);
+    }
+
+    [Theory]
+    [InlineData("nguoi-khac")]
+    [InlineData("hoi-thoai-khac")]
+    public async Task ResendWithSomeoneElsesRequestIdChangesAndShowsNothing(string whose)
+    {
+        var c = await NewConversationAsync();
+        var mine = await UnknownAsync(c);
+        // Mã yêu cầu Ha đã dùng để gửi lại: đúng lượt này (người khác bấm), hoặc một lượt ở hội thoại khác.
+        var request = Guid.NewGuid();
+        var theirs = whose == "hoi-thoai-khac" ? await UnknownAsync(await NewConversationAsync(), "Tin của khách khác") : mine;
+        Assert.Null((await ResendAsync(theirs.Id, rig.Ha, request)).Error);
+        var before = await rig.AttemptAsync(mine.Id);
+        var count = await rig.AttemptCountAsync();
+
+        var reply = await ResendAsync(mine.Id, whose == "hoi-thoai-khac" ? rig.Ha : rig.Minh, request);
+
+        Assert.Equal("da-xu-ly", reply.Error);
+        // Chỉ thấy hội thoại của lượt mình bấm: lượt mới nhất của chính nó.
+        Assert.Equal(mine.Id, reply.View!.Attempt!.Id);
+        Assert.Equal(count, await rig.AttemptCountAsync());
+        var after = await rig.AttemptAsync(mine.Id);
+        Assert.Equal((before.Status, before.Resolution, before.IsOpen, before.ResolvedByUserId),
+            (after.Status, after.Resolution, after.IsOpen, after.ResolvedByUserId));
+    }
+
+    [Fact]
     public async Task ResentMessageThatArrivesTwiceShowsTwoRows() // §7
     {
         var c = await NewConversationAsync();
@@ -727,6 +765,47 @@ public sealed class ZaloPersonalSendResultTests : IAsyncLifetime
         await db.ZaloPersonalSendStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.PauseReason, (string?)null));
         await db.ZaloPersonalActiveCallStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.HaltReason, (string?)null));
     });
+
+    [Theory]
+    [InlineData("doi-khoa")]
+    [InlineData("qua-24-gio")]
+    public async Task SentAttemptHasNoMessageUntilTheEchoBringsTheRow(string why)
+    {
+        var c = await NewConversationAsync();
+        var sent = await ClaimedAsync(c);
+        if (why == "doi-khoa") rig.Protector = SendRig.NewProtector();
+        else
+        {
+            rig.Clock.Advance(TimeSpan.FromHours(25));
+            await SettleAsync();
+        }
+        await rig.ReportAsync(sent.Nonce, "sent", "9001");
+        Assert.Equal(("da-gui", false), await StatusAndMessageAsync(c));
+
+        await rig.EchoAsync(c, "9001", "Dạ còn ạ");
+
+        Assert.Equal(("da-gui", true), await StatusAndMessageAsync(c));
+    }
+
+    [Fact]
+    public async Task SentOrConfirmedAttemptSaysItHasAMessage()
+    {
+        var c = await NewConversationAsync();
+        var sent = await ClaimedAsync(c);
+        Assert.Equal(("da-nhan", false), await StatusAndMessageAsync(c));
+        await rig.ReportAsync(sent.Nonce, "sent", "9001");
+        Assert.Equal(("da-gui", true), await StatusAndMessageAsync(c));
+
+        var other = await NewConversationAsync();
+        var unclear = await UnknownAsync(other);
+        Assert.True((await ConfirmAsync(unclear.Id)).View!.Attempt!.HasMessage);
+    }
+
+    private async Task<(string Status, bool HasMessage)> StatusAndMessageAsync(Guid conversation)
+    {
+        var attempt = (await rig.Store().GetViewAsync(conversation, default))!.Attempt!;
+        return (attempt.Status, attempt.HasMessage);
+    }
 
     [Theory]
     [InlineData("doi-khoa")]

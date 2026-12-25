@@ -402,6 +402,6 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         var text = protector.Unprotect(attempt.EncryptedText);
         return new(attempt.Id, StatusName(attempt.Status), attempt.Reason, text, attempt.StaffName, attempt.CreatedAt,
             attempt.Status == ZaloPersonalSendStatus.Waiting,
-            attempt.Status == ZaloPersonalSendStatus.Unknown && attempt.IsOpen && text is not null, waitSeconds);
+            attempt.Status == ZaloPersonalSendStatus.Unknown && attempt.IsOpen && text is not null, waitSeconds, attempt.RequestId, attempt.MessageId is not null);
     }
 }

@@ -131,7 +131,7 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
             sw.Stop();
             var descriptor = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
             var status = ResolveStatus(context, capturedException);
-            if (!IsQuiet(descriptor, status, sw.ElapsedMilliseconds))
+            if (!IsQuiet(descriptor, status, sw.ElapsedMilliseconds, capturedException))
             {
                 try
                 {
@@ -168,12 +168,12 @@ public class ApiLogMiddleware(RequestDelegate next, ILogger<ApiLogMiddleware> lo
     /// Yêu cầu lặp đều của gửi tin Zalo cá nhân, khi không có gì đáng xem: máy rảnh hỏi chờ (đã chờ thật hoặc bỏ giữa
     /// chừng) và giao diện hỏi trạng thái 2–15 giây một lần. Trả ngay và mọi mã khác vẫn ghi.
     /// </summary>
-    private static bool IsQuiet(ControllerActionDescriptor? action, int status, long elapsedMs)
+    private static bool IsQuiet(ControllerActionDescriptor? action, int status, long elapsedMs, Exception? exception)
         => action?.ControllerTypeInfo.AsType() == typeof(ZaloPersonalSendController) && action.ActionName switch
         {
             nameof(ZaloPersonalSendController.Poll) => status == ClientClosedRequest
-                || status == StatusCodes.Status200OK && elapsedMs >= 1000,
-            nameof(ZaloPersonalSendController.View) => status == StatusCodes.Status200OK,
+                || status == StatusCodes.Status200OK && exception is null && elapsedMs >= 1000,
+            nameof(ZaloPersonalSendController.View) => status == StatusCodes.Status200OK && exception is null,
             _ => false,
         };
 
