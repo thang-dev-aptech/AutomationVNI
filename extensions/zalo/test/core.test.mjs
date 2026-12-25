@@ -1573,8 +1573,14 @@ test('send-text: hằng số, địa chỉ và tham số', () => {
   assert.equal(core.sendTextUrl({ map, version, isGroup: true }), 'https://g.zalo.me/api/group/sendmsg?nretry=0&zpw_ver=1&zpw_type=2')
   assert.throws(() => core.sendTextUrl({ map: {}, version, isGroup: false }))
   const args = { text: 'a', clientId: '9', imei: 'I', threadId: '5' }
-  assert.deepEqual(core.sendTextParams({ ...args, isGroup: false }), { message: 'a', clientId: '9', imei: 'I', ttl: 0, toid: '5' })
-  assert.deepEqual(core.sendTextParams({ ...args, isGroup: true }), { message: 'a', clientId: '9', ttl: 0, visibility: 0, grid: '5' })
+  assert.deepEqual(core.sendTextParams({ ...args, isGroup: false }), { message: 'a', clientId: 9, imei: 'I', ttl: 0, toid: '5' })
+  assert.deepEqual(core.sendTextParams({ ...args, isGroup: true }), { message: 'a', clientId: 9, ttl: 0, visibility: 0, grid: '5' })
+})
+
+test('send-text: clientId đi dạng số khi còn an toàn, quá mức thì giữ chuỗi', () => {
+  const sent = clientId => core.sendTextParams({ text: 'a', clientId, imei: 'I', threadId: '5', isGroup: false }).clientId
+  assert.equal(sent('9007199254740991'), 9007199254740991)
+  for (const big of ['9007199254740992', '9'.repeat(30)]) assert.equal(sent(big), big)
 })
 
 test('classifySend: chat ẩn chỉ còn lý do chung', () => {

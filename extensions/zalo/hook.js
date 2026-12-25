@@ -513,7 +513,7 @@
       const next = (chains.get(channel) || Promise.resolve()).then(async () => {
         const raw = data instanceof Blob ? await data.arrayBuffer() : data
         const head = core.toBytes(raw)
-        if (channel === keySocket && head?.[0] === 1 && (head[1] | head[2] << 8) === 3000) cutSocket = channel // gói này có thể không có thân JSON
+        if (channel === keySocket && head?.[0] === 1 && (head[1] | head[2] << 8) === 3000 && head[3] === 0) cutSocket = channel // gói này có thể không có thân JSON
         const frame = core.readFrame(raw)
         if (!frame) return
         if (frame.cmd === 1 && frame.subCmd === 1 && typeof frame.body?.key === 'string') { keys.set(channel, frame.body.key); if (typeof NativeWebSocket === 'function' && channel instanceof NativeWebSocket) keySocket = channel; return }
@@ -784,6 +784,7 @@
       const timer = setTimeout(() => controller.abort(), 15000)
       let request
       try {
+        record.called = true // từ đây không còn được nói "chưa gọi"
         request = nativeFetch.call(globalThis, record.url, { ...record.init, credentials: 'include', redirect: 'error', cache: 'no-store', signal: controller.signal })
       } catch { request = Promise.reject(new Error('fetch')) }
       finish(record, id, request, controller).finally(() => clearTimeout(timer))
@@ -800,7 +801,11 @@
       } catch { busy = false; return refuse(id, 'sai-lenh') }
       const again = core.preSendReason({ ...contextFor('fire', record.task, { ...command, uid: record.uid }, record), busy: false })
       if (again) { busy = false; return refuse(id, again) }
-      call(record, id)
+      if (groupKey !== record.key) { busy = false; return refuse(id, 'khac-ban-chuan-bi') } // đã mã hoá bằng khoá của phiên trước
+      try { call(record, id) } catch (error) {
+        if (!record.called) { busy = false; throw error }
+        result(id, { ok: false, reason: 'khong-ro', ageMs: undefined })
+      }
     }
     // Phần nền hỏi trước khi chờ việc: đủ điều kiện gửi hay chưa. Không giữ bản chuẩn bị, không gọi mạng; đang bận vẫn là sẵn sàng.
     const sendReady = (command, id) => {

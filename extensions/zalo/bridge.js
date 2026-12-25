@@ -166,7 +166,9 @@
       return true
     }
     if (message?.type === 'fire') {
-      if (!hookReady || (message.expectDocId !== undefined && message.expectDocId !== docId)) { reply(before(hookReady ? 'khac-ban-chuan-bi' : 'chua-co-hook')); return }
+      // Gửi tin bắt buộc nêu tài liệu đã chuẩn bị; các việc khác như cũ.
+      const sending = ['threadId', 'isGroup', 'text', 'clientId'].some(key => message[key] !== undefined)
+      if (!hookReady || ((sending || message.expectDocId !== undefined) && message.expectDocId !== docId)) { reply(before(hookReady ? 'khac-ban-chuan-bi' : 'chua-co-hook')); return }
       const body = { kind: 'fire', nonce: text(message.nonce, 40), ttlMs: message.ttlMs }
       if (message.phone !== undefined) body.phone = typeof message.phone === 'string' && message.phone.length <= 20 ? message.phone : null
       if (message.message !== undefined) body.message = typeof message.message === 'string' && message.message.length <= 150 ? message.message : null
