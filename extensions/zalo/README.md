@@ -366,8 +366,11 @@ Chạy trên máy phát triển, trong `src/Backend.Api`:
 
 ```bash
 dotnet user-secrets set "ZaloPersonalSend:Mode" "TestConversations"
-dotnet user-secrets set "ZaloPersonalSend:TestConversationIds:0" "MA_HOI_THOAI_CRM"
+dotnet user-secrets set "ZaloPersonalSend:TestConversationIds:0" "MA_HOI_THOAI_CA_NHAN"
+dotnet user-secrets set "ZaloPersonalSend:TestConversationIds:1" "MA_HOI_THOAI_NHOM"
 ```
+
+Mỗi hội thoại sẽ đo phải có một dòng riêng (`:0`, `:1`, `:2`…): một cá nhân, một nhóm, và hội thoại cho từng trường hợp ở mục đo 5. Lấy mã hội thoại: trên tab CRM mở DevTools → Network, bấm vào hội thoại trong hộp thư, mã GUID nằm cuối địa chỉ lời gọi `/api/CrmInbox/message/<GUID>`.
 
 **Khi có lỗi.** Zalo trả một mã lỗi chưa đo thì tin đó là "Chưa rõ", tài khoản tạm dừng gửi và dừng an toàn chung cũng bật. Admin bấm **Mở lại** trong Cài đặt là gửi được tiếp; dừng an toàn chung vẫn gỡ bằng **Gỡ dừng an toàn** trong tiện ích, trên máy ghép mới nhất. Ba lượt liên tiếp "Chưa rõ" cũng làm tài khoản tạm dừng.
 
@@ -393,13 +396,14 @@ Chưa mục nào dưới đây được thử trên Zalo thật. Chỉ dùng tà
 Hai khoá `-khop` chỉ đếm bản tin tới trực tiếp và đối chiếu trong bộ nhớ của phần nền (20 lượt gửi gần nhất), nên đợi vài giây sau khi gửi rồi chép báo cáo ngay.
 
 **1. Mở một tài khoản trên Zalo Web ở hai máy.**
-- Làm: máy A đã ghép và đang mở Zalo; đăng nhập cùng tài khoản trên Zalo Web ở máy B (không cần cài tiện ích). Đo được ngay, không cần gửi tin.
-- Đọc: báo cáo không có số đếm cho việc phiên bị ngắt. Xem máy A còn nhận tin không, ô soạn CRM còn báo sẵn sàng không; trong DevTools của tab Zalo (Network → WS) xem kết nối có đóng không. Tiện ích coi phiên bị ngắt khi thấy lệnh 3000 hoặc kết nối đóng với mã 3000 hay 3003; trong báo cáo, lệnh 3000 có thể hiện ở `dongBo.hinhGoi` với `nguon` là `ws3000.…`.
+- Chuẩn bị: Admin đã bật **Cho phép gửi từ CRM** cho tài khoản; hội thoại thử đã ghi trong `TestConversationIds`; máy A có tiện ích 1.17.0 và là máy đã ghép duy nhất đang mở Zalo. Thiếu một điều kiện thì CRM vốn không báo sẵn sàng, phép đo không nói lên gì.
+- Làm: trên máy A mở DevTools → Network → WS **trước**, rồi mới tải lại tab Zalo (DevTools chỉ liệt kê kết nối mở trong lúc nó đang mở). Đợi ô soạn CRM báo sẵn sàng, sau đó mới đăng nhập cùng tài khoản trên Zalo Web ở máy B (không cần cài tiện ích). Phần xem máy A có bị đẩy ra không thì đo được ngay; phần kiểm CRM cần đủ bước chuẩn bị.
+- Đọc và ghi lại dấu hiệu thấy được: lệnh 3000 kèm `subCmd`, hoặc kết nối đóng kèm mã đóng (DevTools có thể không hiện mã; khi đó ghi là kết nối đóng, không rõ mã). Tiện ích coi phiên bị ngắt khi thấy lệnh 3000 với `subCmd` 0, hoặc kết nối đóng với mã 3000 hay 3003; báo cáo không có số đếm cho việc này, lệnh 3000 có thể hiện ở `dongBo.hinhGoi` với `nguon` là `ws3000.…`. Xem thêm máy A còn nhận tin không, ô soạn CRM còn báo sẵn sàng không.
 - Dừng khi: máy A bị đẩy ra mà sau 60 giây CRM vẫn coi máy A sẵn sàng (dấu hiệu ngắt không đúng, phải sửa trước khi bật). Máy A bị đẩy ra hay không thì thiết kế đều chạy được; kết quả quyết định hướng dẫn vận hành (mỗi tài khoản nên có một máy cố định mở Zalo).
 
 **2. Gửi chữ cho cá nhân và cho nhóm.**
 - Làm: từ CRM gửi một tin vào hội thoại thử cá nhân và một tin vào nhóm thử.
-- Đọc: `gui_ok` và `gui_ma-khop` cùng tăng 2.
+- Đọc: đợi cả hai tin hiện "Đã gửi" (hai lượt cách nhau ít nhất 10 giây), đợi thêm vài giây, rồi chép báo cáo **trên máy đã gửi** (số đếm riêng từng máy). `gui_ok` và `gui_ma-khop` cùng tăng 2. `gui_ma-khop` còn thiếu thì chép lại một lần nữa trước khi kết luận dừng.
 - Dừng khi: không có `msgId` (`gui_khong-ro` tăng dù khách nhận được tin), hoặc mã không trùng (`gui_ok` tăng mà `gui_ma-khop` không tăng). Dừng lại và sửa cách ghi vào CRM (§7 của bản thiết kế) trước khi bật.
 
 **3. `clientId` có quay lại không.**
@@ -413,16 +417,19 @@ Hai khoá `-khop` chỉ đếm bản tin tới trực tiếp và đối chiếu 
 - Dừng khi: tin dài bị Zalo từ chối hoặc bị cắt, hoặc chữ nhận được khác chữ đã gõ. Phải sửa giới hạn hoặc cách gửi trước khi bật.
 
 **5. Mã lỗi.**
-- Làm, mỗi trường hợp một tin: người nhận đã chặn; người nhận không nhận tin người lạ; tài khoản đã rời nhóm; nhóm chỉ cho trưởng nhóm gửi. Sau mỗi lần, Admin bấm **Mở lại** (và **Gỡ dừng an toàn** trong tiện ích).
+- Làm, mỗi trường hợp một tin: người nhận đã chặn; người nhận không nhận tin người lạ; tài khoản đã rời nhóm; nhóm chỉ cho trưởng nhóm gửi. Sau mỗi lần, Admin bấm **Mở lại** là gửi tiếp được; **Gỡ dừng an toàn** trong tiện ích chỉ cần để các việc khác của tiện ích chạy lại.
 - Đọc: khoá `gui_loi_<mã>` nào tăng; trên điện thoại người nhận xem tin có tới không.
-- Chỉ mã chắc chắn không tới mới được thêm vào danh sách ở máy chủ (§6 của bản thiết kế). Đo xong mục này rồi mới bật rộng: danh sách đang rỗng nên một khách đã chặn là đủ làm tài khoản tạm dừng.
+- Ghi mã vào đâu (hai danh sách trong `ZaloPersonalSendRules.cs` ở mã nguồn backend, nên đổi là phải phát hành bản backend mới):
+  - mã đã kiểm là tin chắc chắn không tới: thêm vào `NotSentCodes` (§6 của bản thiết kế);
+  - mã đó đồng thời chỉ liên quan một người nhận (bị chặn, không nhận tin người lạ, đã rời nhóm, nhóm chỉ cho trưởng nhóm gửi): thêm cả vào `RecipientOnlyCodes` (§8). Chỉ danh sách này làm tài khoản không bị tạm dừng và không bật dừng an toàn chung.
+- Đo xong mục này rồi mới bật rộng: danh sách đang rỗng nên một khách đã chặn là đủ làm tài khoản tạm dừng.
 
 **6. Thời gian từ lúc bấm gửi tới lúc điện thoại nhận.**
 - Làm: bấm giờ vài tin, khi tab Zalo đang ở trước và khi ở nền.
 - Đọc: đồng hồ bấm tay; báo cáo không đo số này (`treTinMoi`, `treTuZalo` là độ trễ tin về CRM).
 - Bản thiết kế không đặt ngưỡng dừng; ghi lại số đo.
 
-**Quan sát thêm trong cùng buổi đo:**
+**Quan sát thêm trong cùng buổi đo** (dòng nào đọc bằng DevTools → Network → WS thì mở DevTools trước, rồi mới tải lại tab Zalo):
 
 - Kiểu của `msgId`: báo cáo không ghi; phản hồi lạ sẽ hiện thành `gui_khong-ro` dù khách nhận được tin.
 - Kiểu của `clientId` và Zalo có trả lại nó thành `cliMsgId` không: đọc `gui_cli-khop`.
