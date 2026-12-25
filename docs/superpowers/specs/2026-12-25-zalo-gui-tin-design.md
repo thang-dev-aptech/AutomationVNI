@@ -41,7 +41,7 @@ Một tài khoản Zalo cá nhân có thể do nhiều nhân viên cùng quản 
 | Cách | Được | Mất |
 |---|---|---|
 | 1. Trang CRM báo thẳng tiện ích trong cùng Chrome | Ít việc nhất, nhanh khi cùng máy | Người gõ ở máy khác phải chờ nhịp kiểm tra một phút |
-| **2. Tiện ích hỏi chờ CRM (đã chọn)** | Một đường cho mọi trường hợp; không cần hạ tầng mới; biết Zalo tắt sau khoảng nửa phút | CRM giữ một kết nối chờ cho mỗi máy |
+| **2. Tiện ích hỏi chờ CRM (đã chọn)** | Một đường cho mọi trường hợp; không cần hạ tầng mới; biết Zalo tắt trong dưới một phút | CRM giữ một kết nối chờ cho mỗi máy |
 | 3. WebSocket | Nhanh nhất | Thêm hạ tầng CRM chưa có, cần Chrome 116 trở lên |
 
 **Đưa tin vào Zalo**
@@ -75,9 +75,10 @@ Một tài khoản Zalo cá nhân có thể do nhiều nhân viên cùng quản 
 | Admin chưa bật | Tài khoản này chưa bật gửi từ CRM; giữ hướng dẫn "Trả lời trong Zalo" và nút Mở Zalo Web hiện có | ẩn |
 | Hết hạn mức ngày | Tài khoản này đã gửi đủ số tin hôm nay | khoá |
 | Đang tạm dừng (§8) | Lý do, và "Admin mở lại trong Cài đặt" | khoá |
+| Chat không còn được nhận vào CRM, vì bất kỳ lý do gì | Không gửi được vào chat này | khoá, chữ gõ dở vẫn giữ |
 | Người khác phụ trách | thêm "Minh đang phụ trách" | mở |
 
-Trạng thái tự cập nhật khi hội thoại đang mở; máy tắt thì ô soạn khoá trong tối đa 60 giây.
+Trạng thái tự cập nhật khi hội thoại đang mở; máy tắt thì ô soạn khoá trong tối đa 60 giây (40 giây ở §5, cộng nhịp giao diện hỏi lại không quá 15 giây).
 
 **Trạng thái một tin**
 
@@ -85,17 +86,19 @@ Trạng thái tự cập nhật khi hội thoại đang mở; máy tắt thì ô
 |---|---|---|
 | Đang gửi | CRM đã nhận, đang chờ máy hoặc chờ Zalo | Huỷ, chỉ khi chưa máy nào nhận |
 | Đã gửi | Zalo trả mã tin, hoặc CRM thấy lại chính tin đó | — |
-| Chưa gửi | chắc chắn khách chưa nhận: không máy nào nhận trong 30 giây, bị huỷ, hoặc Zalo từ chối | Chữ trở lại ô soạn, sửa rồi gửi lại |
-| Chưa rõ | máy đã nhận nhưng không có kết quả chắc chắn | Kiểm tra trên Zalo rồi chọn "Khách đã nhận" hoặc "Gửi lại" |
+| Chưa gửi | chắc chắn khách chưa nhận: không máy nào nhận lượt, bị huỷ, máy chưa gọi Zalo, hoặc Zalo trả một mã đã đo là "không gửi" (§6) | Chữ trở lại ô soạn, sửa rồi gửi lại |
+| Chưa rõ | máy đã nhận nhưng không có kết quả chắc chắn, kể cả khi Zalo trả mã lỗi chưa đo | Kiểm tra trên Zalo rồi chọn "Khách đã nhận" hoặc "Gửi lại" |
 
 - Mỗi hội thoại chỉ có một tin đang gửi hoặc chưa rõ. Muốn gửi tin tiếp thì chờ tin trước có kết quả. Đây là quy tắc đang dùng cho Zalo OA.
 - **Gỡ một tin "Chưa rõ" [đề xuất]:**
   - "Khách đã nhận": tính là "Đã gửi", ghi tên người xác nhận. Người phụ trách và trạng thái hội thoại đổi như một tin gửi thành công của người đã gõ.
-  - "Gửi lại": gửi đúng nội dung cũ, sau khi nhân viên xác nhận khách có thể nhận hai lần. Tin cũ được đóng.
-  - Sau 24 giờ không ai xử lý: hội thoại tự mở khoá, tin vẫn ghi là "Chưa rõ", nội dung đã bị xoá nên không gửi lại được.
+  - "Gửi lại": gửi đúng nội dung cũ, sau khi nhân viên xác nhận khách có thể nhận hai lần. Người bấm là người gửi của lượt mới. Đóng lượt cũ và tạo lượt mới là một việc: nếu chưa tạo được lượt mới (không có máy, hết hạn mức…) thì lượt cũ vẫn "Chưa rõ".
+  - Hai người bấm cùng lúc, hoặc bấm đúng lúc tin vừa được chốt: chỉ một việc có hiệu lực, người còn lại thấy "Tin này đã được xử lý" và trạng thái mới.
+  - Sau 24 giờ không ai xử lý: hội thoại tự mở khoá, tin vẫn ghi là "Chưa rõ", nội dung tạm đã bị xoá nên không gửi lại được.
 - Ô soạn đã có chữ mới thì chữ của tin "Chưa gửi" không ghi đè; nó hiện ở tin lỗi kèm nút "Đưa vào ô soạn". **[đề xuất]**
 - Tin gửi thẳng trên điện thoại hoặc Zalo Web hiện như hiện nay, không gắn tên nhân viên.
 - Mẫu trả lời nhanh dùng được như Zalo OA. Nút hẹn giờ không hiện.
+- **Nhận ra Zalo cá nhân.** Giao diện hiện nhận ra loại tài khoản này bằng mã lý do "không trả lời được từ CRM". Khi cho gửi thì mã đó mất, và huy hiệu nguồn, bảng khách, ô soạn sẽ coi nhầm là Zalo OA. Phải chuyển các chỗ này sang trường `isZaloPersonal` có sẵn **trước khi** đổi luật trả lời.
 
 **Cài đặt.** Mỗi tài khoản Zalo cá nhân có thêm: công tắc "Cho phép gửi từ CRM" (chỉ Admin), số tin đã gửi hôm nay, và nút "Mở lại" khi đang tạm dừng (chỉ Admin). Bật công tắc phải qua một hộp xác nhận nêu rủi ro tài khoản bị Zalo hạn chế. Bật, tắt và mở lại đều ghi vào nhật ký tài khoản Zalo hiện có.
 
@@ -103,25 +106,44 @@ Trạng thái tự cập nhật khi hội thoại đang mở; máy tắt thì ô
 
 ```
 Nhân viên bấm Gửi
-  → CRM kiểm quyền, công tắc, máy sẵn sàng, hạn mức → tạo lượt gửi "chờ máy"
-  → một máy đang hỏi chờ nhận lượt (đúng một máy) → lượt "đang gửi"
-  → tiện ích kiểm lại tài khoản, chat ẩn, một tab, hạn → gọi Zalo một lần
+  → CRM kiểm quyền, công tắc, máy sẵn sàng, hạn mức → tạo lượt "chờ máy"
+  → CRM báo "có việc" cho máy đang hỏi chờ (không kèm nội dung)
+  → máy rảnh: trang Zalo kiểm điều kiện, ghi mốc giờ → máy xin nhận lượt
+  → CRM giao cho đúng một máy → lượt "đang gửi"
+  → trang Zalo kiểm lại tài khoản, chat ẩn, một tab, hạn 10 giây → gọi Zalo một lần
   → báo kết quả
   → CRM ghi tin vào hội thoại, tên người gõ, người phụ trách nếu còn trống
 ```
 
-**Máy sẵn sàng.** Tiện ích chỉ hỏi chờ CRM khi đủ mọi điều kiện: có đúng một tab Zalo Web, đúng tài khoản đã ghép, đã biết danh sách chat ẩn, và trang có đủ những gì lời gọi cần (khoá phiên, địa chỉ dịch vụ, phiên bản, mã thiết bị). Thiếu một điều thì không hỏi chờ, nên CRM coi như Zalo chưa mở. Tab còn mở nhưng phiên đã bị Zalo ngắt (có nơi khác đăng nhập) cũng là chưa sẵn sàng. CRM coi một máy là sẵn sàng khi nó đang hỏi chờ hoặc vừa hỏi trong 40 giây gần nhất. **[đề xuất: 40 giây]**
+**Máy sẵn sàng.** Tiện ích chỉ hỏi chờ CRM khi đủ mọi điều kiện: có đúng một tab Zalo Web, đúng tài khoản đã ghép, đã biết danh sách chat ẩn, và trang có đủ những gì lời gọi cần (khoá phiên, địa chỉ dịch vụ, phiên bản, mã thiết bị). Thiếu một điều thì không hỏi chờ, nên CRM coi như Zalo chưa mở. Tab còn mở nhưng phiên đã bị Zalo ngắt (có nơi khác đăng nhập) cũng là chưa sẵn sàng; tiện ích hiện chưa nhận ra việc này, dấu hiệu phải đo ở §11. CRM coi một máy là sẵn sàng trong 40 giây kể từ lúc lần hỏi gần nhất **bắt đầu**. **[đề xuất: 40 giây]**
+
+**Hỏi chờ và nhận lượt là hai lời gọi riêng**
+- Lần hỏi chờ chỉ trả lời "có việc" hoặc "không có việc", không bao giờ kèm nội dung. Trả lời bị mất hoặc tới muộn thì không mất gì.
+- CRM chỉ báo "có việc" khi lượt đầu hàng đã nhận được ngay (đủ khoảng cách ở §8, tài khoản không có lượt nào đang gửi).
+- Máy đang bận lời gọi khác vẫn hỏi chờ để giữ trạng thái sẵn sàng, và nói rõ là đang bận. Khi đó CRM không báo việc, để tránh hỏi đi hỏi lại liên tục. Rảnh thì máy thử nhận lượt ngay.
+- Lời gọi nhận lượt là một yêu cầu ngắn, mang mã dùng một lần. Mỗi tài khoản có tối đa **một** lượt đang gửi, dù có bao nhiêu máy.
+
+**Hạn 10 giây.** Trang Zalo ghi mốc giờ **trước** khi máy xin nhận lượt, bằng cả đồng hồ chạy đều và giờ hệ thống. Ngay trước lời gọi Zalo, trong cùng một bước không chờ gì ở giữa, trang kiểm lại cả hai. Quá 10 giây ở một trong hai thì không gọi và báo "chưa gọi". Vì vậy máy ngủ giữa chừng rồi thức dậy không gửi tin cũ.
+
+**Phần nền tiện ích bị tắt giữa chừng.** Mã dùng một lần và bước đang làm được lưu trước mỗi bước. Khi chạy lại, tiện ích không bao giờ gọi Zalo cho lượt cũ. Chưa chuyển lệnh sang trang thì báo "chưa gọi"; đã chuyển mà không có kết quả thì báo "không rõ". Phản hồi nhận lượt bị mất cũng xử lý như vậy: không gọi, báo "chưa gọi" theo mã dùng một lần.
 
 **Máy nào gửi.** Mọi máy đã ghép và đang sẵn sàng đều nhận được lượt. Đây là khác biệt có chủ đích với các lời gọi chủ động hiện có, vốn chỉ dành cho máy ghép mới nhất. Lý do: máy đang mở Zalo có thể không phải máy ghép sau cùng.
 
-**Hạn của lượt gửi [đề xuất]**
-- Quá 30 giây chưa máy nào nhận: chuyển "Chưa gửi". Việc nhận và việc hết hạn loại trừ nhau trong cơ sở dữ liệu: lượt đã hết hạn hoặc đã huỷ không bao giờ nhận được nữa.
-- Máy đã nhận phải gọi Zalo trong 10 giây; quá hạn thì không gọi và báo "chưa gửi".
-- Quá 45 giây từ lúc nhận mà không có báo cáo: chuyển "Chưa rõ". Báo cáo tới muộn vẫn được dùng để chốt lượt.
+**Hạn của lượt gửi ở CRM [đề xuất]**
+- Các lượt chờ của một tài khoản xếp hàng theo giờ bấm gửi. Một lượt "tới lượt" khi nó đứng đầu hàng và đã nhận được ngay.
+- Tới lượt mà 30 giây không máy nào nhận: lượt đó **và mọi lượt đang chờ khác** của tài khoản chuyển "Chưa gửi".
+- Lượt nào chờ quá 2 phút từ lúc bấm gửi cũng chuyển "Chưa gửi".
+- Việc nhận, việc huỷ và việc hết hạn loại trừ nhau trong cơ sở dữ liệu: lượt đã hết hạn hoặc đã huỷ không bao giờ nhận được nữa.
+- Tạm dừng, tắt công tắc, ngắt kết nối hay xoá dữ liệu: mọi lượt đang chờ chuyển "Chưa gửi" ngay. Lượt đang gửi vẫn chờ kết quả.
+- Quá 45 giây từ lúc nhận mà không có báo cáo: chuyển "Chưa rõ". Báo cáo tới muộn vẫn được dùng theo §7.
 
 **Hai loại thẻ.** Phiên đăng nhập CRM tạo, huỷ và xác nhận gửi lại. Thẻ thiết bị chỉ nhận lượt và báo kết quả của đúng kênh mình; không tạo được lượt.
 
-**Thứ tự với các việc khác của tiện ích [đề xuất].** Gửi tin được ưu tiên hơn tin cũ, tên nhóm và kết bạn. Nó chỉ chờ lời gọi đang chạy dở kết thúc, không chờ khoảng cách 15 giây. Các việc khác giữ nguyên khoảng cách đang có giữa chúng với nhau, và phải cách lần gửi tin gần nhất ít nhất 15 giây.
+**Thứ tự với các việc khác của tiện ích [đề xuất]**
+- Gửi tin được ưu tiên hơn tin cũ, tên nhóm và kết bạn.
+- Các việc đó chạy theo cặp "chuẩn bị" rồi "gọi", và trang chỉ có một chỗ chuẩn bị. Gửi tin chờ **cả cặp** đang chạy trên cùng máy kết thúc, không chen vào giữa. Nó không chờ khoảng cách 15 giây.
+- Các việc khác giữ nguyên khoảng cách đang có giữa chúng với nhau. CRM không cấp phép cho chúng khi tài khoản có lượt đang gửi hoặc vừa có lượt được nhận chưa đủ 15 giây, ở **bất kỳ máy nào**. CRM trả lý do "quá sớm" hiện có; tiện ích hẹn lại, không tính là lỗi.
+- Lời gọi khác đang chạy ở **máy khác** không chặn gửi tin.
 
 ## 6. Gửi tới Zalo
 
@@ -134,7 +156,7 @@ Tham khảo zca-js 2.4.0 (giấy phép MIT, chỉ xem cách gọi, không nhúng
 | Tham số | `message`, `clientId`, `imei`, `ttl: 0`, `toid` | `message`, `clientId`, `ttl: 0`, `visibility: 0`, `grid` |
 | Trả về | `msgId` | `msgId` |
 
-Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng cách với lời mời kết bạn hiện có. Mỗi lượt gửi gọi Zalo **tối đa một lần**; không tự gọi lại trong bất kỳ trường hợp nào.
+Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng cách với lời mời kết bạn hiện có. `clientId` được lưu trong lượt gửi. Mỗi lượt gửi gọi Zalo **tối đa một lần**; không tự gọi lại trong bất kỳ trường hợp nào.
 
 **Độ dài:** 1 đến 2.000 ký tự sau khi bỏ khoảng trắng hai đầu, kiểm ở cả CRM và giao diện. Không cắt, không tự chia tin. **[đề xuất, chỉnh theo số đo]**
 
@@ -143,30 +165,54 @@ Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng 
 | Tiện ích nhận được | Lượt gửi |
 |---|---|
 | Thành công kèm `msgId` | Đã gửi |
-| Không gọi Zalo (hết hạn, đổi tài khoản, nhiều tab, chat không cho gửi) | Chưa gửi |
-| Zalo trả mã lỗi | Chưa gửi; xem thêm §8 |
+| Chưa gọi Zalo (hết hạn, đổi tài khoản, nhiều tab, chat không cho gửi) | Chưa gửi |
+| Mã lỗi **đã đo** là chắc chắn không gửi | Chưa gửi; xem thêm §8 |
+| Mã lỗi chưa đo | Chưa rõ, và tạm dừng theo §8 |
 | Hết giờ, đứt mạng, không giải mã được, thiếu `msgId` | Chưa rõ |
+
+Danh sách mã "chắc chắn không gửi" ban đầu **rỗng**, chỉ thêm mã đã đo (§11).
+
+**Một lý do chung.** Chat ẩn, chat không còn được nhận vào CRM, và người nhận từ chối (mã đã đo) dùng cùng một mã lý do và cùng câu "Không gửi được vào chat này". Áp dụng cho báo cáo của tiện ích, phản hồi API, nhật ký và giao diện.
 
 ## 7. Ghi vào CRM
 
 - **Một tin, một dòng.** Kết quả gửi và bản tin tiện ích thấy lại có thể tới theo thứ tự bất kỳ. Cả hai mang cùng mã tin Zalo và phải ra đúng một tin trong hội thoại, có tên người gõ.
-- **Tin "Chưa rõ" tự được chốt** khi tiện ích thấy lại nó. Ưu tiên khớp theo mã phía máy gửi (`clientId`) nếu số đo cho thấy mã này quay lại trong bản tin (`cliMsgId`). Nếu không thì khớp theo hội thoại, nội dung và thời gian như Zalo OA. Tin đã được xác nhận bằng tay mà sau đó tiện ích mới thấy lại thì vẫn chỉ là một dòng.
+- **Bằng chứng tới sau.** Mọi thay đổi dưới đây là cập nhật có điều kiện trên trạng thái hiện tại:
+
+| Trạng thái hiện tại | Có `msgId`, hoặc thấy lại tin | Báo "chưa gọi" hoặc mã "chắc chắn không gửi" | Báo "không rõ" |
+|---|---|---|---|
+| Đang gửi | Đã gửi | Chưa gửi | Chưa rõ |
+| Chưa rõ (kể cả quá 24 giờ) | Đã gửi | Chưa gửi | giữ nguyên |
+| Chưa gửi, đã từng có máy nhận | Đã gửi | giữ nguyên | giữ nguyên |
+| Đã gửi nhờ "Khách đã nhận" | giữ, gắn mã tin vào đúng dòng đó | giữ quyết định của nhân viên, ghi nhật ký | giữ nguyên |
+| Đã đóng do "Gửi lại" | lượt cũ thành Đã gửi; khách nhận hai tin thì hội thoại hiện hai dòng | giữ nguyên | giữ nguyên |
+| Đã gửi | giữ nguyên | giữ nguyên | giữ nguyên |
+
+  Lượt chưa từng có máy nhận thì không khớp với bản tin nào.
+- **Khớp bản tin thấy lại với lượt gửi**, theo thứ tự:
+  1. Cùng mã tin Zalo.
+  2. Cùng `clientId`, nếu số đo cho thấy mã này quay lại trong bản tin (`cliMsgId`).
+  3. Cùng hội thoại, cùng nội dung, và giờ Zalo ghi trên tin nằm trong khoảng từ 5 giây trước tới 60 giây sau lúc nhận lượt. **[đề xuất]** Cách này chỉ dùng cho lượt "Chưa rõ", "Khách đã nhận" hoặc "đã đóng do Gửi lại", khi nội dung tạm còn, và khi hội thoại không có lượt nào đang gửi. Nhiều lượt cùng khớp thì lấy lượt được nhận sớm nhất.
+- Một bản tin thuộc tối đa một lượt, một lượt có tối đa một bản tin. Nếu báo cáo có `msgId` tới sau và khác với tin đã khớp theo nội dung thì `msgId` thắng, tin kia trở lại là tin thường.
+- **Khớp cả bản tin đã tới trước.** Bản tin có thể vào CRM trước khi lượt thành "Chưa rõ", và lần gửi lại bản tin đó bị bỏ như tin trùng. Vì vậy mỗi khi một lượt thành "Chưa rõ", hoặc lượt đang gửi của hội thoại được chốt, CRM phải khớp lại với các bản tin **đã lưu** chưa thuộc lượt nào.
 - **Người phụ trách:** chỉ ghi khi lượt chuyển sang "Đã gửi" và hội thoại chưa có người phụ trách, kể cả tên cũ dạng chữ. Hai người gửi gần nhau thì lượt thành công trước được ghi. Hội thoại đã được gán tay hoặc tự chia thì giữ nguyên.
 - **Trạng thái hội thoại** sau khi gửi: "Đã trả lời", số chưa đọc về 0, như các kênh khác.
-- **Nội dung chờ gửi** được mã hoá trong lượt gửi, xoá khi lượt đã chốt. Lượt "Chưa rõ" giữ tối đa 24 giờ. Nhật ký máy chủ không ghi nội dung tin hay mã Zalo của khách.
-- Xoá lịch sử và xoá toàn bộ của một tài khoản phải xoá cả lượt gửi. Tài khoản đang xoá hoặc đã ngắt thì không tạo được lượt, và lượt đang chờ bị huỷ.
+- **Nội dung tạm** được mã hoá trong lượt gửi. Xoá ngay khi "Đã gửi" bằng `msgId` hoặc bản tin thấy lại. Các trường hợp khác giữ tối đa 24 giờ từ lúc bấm gửi, để lấy lại chữ và để khớp tin. Nhật ký máy chủ không ghi nội dung tin hay mã Zalo của khách.
+- **Xoá dữ liệu.** Xoá lịch sử và xoá toàn bộ của một tài khoản phải xoá mọi lượt gửi của tài khoản, tìm theo tài khoản chứ không chỉ theo hội thoại. Giữ lại hai thứ không có nội dung: số lượt đã dùng theo ngày và trạng thái tạm dừng. Nếu không, xoá rồi ghép lại sẽ thành cách vượt hạn mức.
+- **Ngắt kết nối hoặc xoá dữ liệu** thì công tắc của tài khoản tự tắt; ghép lại phải do Admin bật lại. Tài khoản đang xoá hoặc đã ngắt thì không tạo được lượt.
+- **Hội thoại trống.** Việc dọn hội thoại trống hiện có phải bỏ qua hội thoại đã có lượt gửi, để không xoá mất lượt đang chờ hoặc chưa rõ.
 
 ## 8. Hạn mức và dừng an toàn
 
-**Hạn mức [đề xuất]:** hai tin của cùng tài khoản cách nhau ít nhất 3 giây; tối đa 200 tin mỗi ngày mỗi tài khoản, theo ngày Việt Nam. Cả hai chỉnh được trong cấu hình máy chủ. Đây là số tự đặt, không phải mức Zalo công bố. Hạn mức này tách khỏi mức 60/giờ và 200/ngày của các lời gọi khác, để chat không ăn hết lượt của tin cũ và ngược lại. Không giới hạn giờ trong ngày, vì mỗi tin do một người bấm gửi.
+**Hạn mức [đề xuất]:** hai lần nhận lượt của cùng tài khoản cách nhau ít nhất 3 giây, tính ở CRM và chung cho mọi máy; tối đa 200 lượt được nhận mỗi ngày mỗi tài khoản, theo ngày Việt Nam. Khi bấm gửi, CRM cộng cả các lượt đang chờ để từ chối sớm. Cả hai chỉnh được trong cấu hình máy chủ. Đây là số tự đặt, không phải mức Zalo công bố. Hạn mức này tách khỏi mức 60/giờ và 200/ngày của các lời gọi khác, để chat không ăn hết lượt của tin cũ và ngược lại. Không giới hạn giờ trong ngày, vì mỗi tin do một người bấm gửi.
 
 **Tạm dừng gửi của một tài khoản**
 
 | Việc xảy ra | Phản ứng |
 |---|---|
-| Mã lỗi đã biết là của riêng một người nhận (bị chặn, không còn trong nhóm…) | chỉ tin đó "Chưa gửi" |
-| Mã lỗi khác từ Zalo khi gửi tin | tạm dừng gửi của tài khoản; đặt cả dừng an toàn chung hiện có để các việc khác cũng dừng |
-| Ba lượt "Chưa rõ" liên tiếp | tạm dừng gửi của tài khoản |
+| Mã lỗi đã đo là của riêng một người nhận (bị chặn, không còn trong nhóm…) | chỉ tin đó "Chưa gửi" |
+| Mọi mã lỗi khác từ Zalo khi gửi tin | tin đó "Chưa rõ" nếu mã chưa đo; tạm dừng gửi của tài khoản; đặt cả dừng an toàn chung hiện có để các việc khác cũng dừng |
+| Ba lượt liên tiếp của tài khoản kết thúc là "Chưa rõ" | tạm dừng gửi của tài khoản |
 | Việc khác (tin cũ, kết bạn…) gặp **lỗi Zalo** làm bật dừng an toàn chung | tạm dừng gửi của tài khoản |
 | Dừng an toàn chung bật vì lý do khác (không rõ kết quả, chưa bàn giao) | không ảnh hưởng gửi tin |
 
@@ -183,10 +229,10 @@ Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng 
 2. Một lượt gửi gọi Zalo tối đa một lần, trên tối đa một máy.
 3. "Chưa gửi" chỉ dùng khi chắc chắn chưa tới khách. Có nghi ngờ thì là "Chưa rõ".
 4. Chỉ gửi vào hội thoại đã có của đúng tài khoản, và chat đó đang được nhận vào CRM. Mã người nhận do máy chủ lấy từ hội thoại, không nhận từ trình duyệt.
-5. Chat ẩn không bao giờ được gửi vào. Tiện ích kiểm ngay trước khi gọi Zalo. CRM và nhân viên chỉ thấy lý do chung "Không gửi được vào chat này", không biết là do chat ẩn.
+5. Chat ẩn không bao giờ được gửi vào. Tiện ích kiểm ngay trước khi gọi Zalo. CRM và nhân viên chỉ thấy lý do chung ở §6, không biết là do chat ẩn.
 6. Đổi tài khoản Zalo trong trang giữa chừng thì không gửi.
 7. Khoá phiên, cookie, mã thiết bị không rời trang Zalo.
-8. Zalo OA, Messenger, nhận tin, kết bạn và tin cũ giữ nguyên hành vi, trừ thứ tự ưu tiên ở §5.
+8. Zalo OA, Messenger, nhận tin, kết bạn và tin cũ giữ nguyên hành vi, trừ thứ tự ưu tiên và khoảng cách sau khi gửi tin ở §5.
 9. Lần hỏi chờ không giữ giao dịch hay kết nối cơ sở dữ liệu trong lúc chờ.
 10. Một lần `fetch` của phần nền tiện ích phải có phản hồi trong 30 giây, nếu không Chrome có thể tắt phần nền.
 
@@ -197,8 +243,8 @@ Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng 
 | AC1 | Người gõ ở máy B không mở Zalo; máy A đang sẵn sàng | tin tới Zalo giả lập đúng một lần, trong 5 giây ở 95% số lần |
 | AC2 | Không máy nào sẵn sàng | API từ chối, 0 lượt gửi được tạo, ô soạn khoá, chữ còn nguyên |
 | AC3 | Đóng tab Zalo | ô soạn khoá trong 60 giây |
-| AC4 | Máy tắt đúng lúc bấm gửi, chưa nhận lượt | "Chưa gửi" sau 30 giây; máy mở lại không gửi tin đó |
-| AC5 | Hai máy cùng sẵn sàng, 50 lượt gửi | mỗi lượt đúng một lời gọi Zalo |
+| AC4 | Máy tắt đúng lúc bấm gửi, chưa nhận lượt; có thêm hai tin ở hội thoại khác cùng chờ | cả ba "Chưa gửi" trong 35 giây; máy mở lại không gửi tin nào |
+| AC5 | Hai máy cùng sẵn sàng, 50 lượt gửi | mỗi lượt đúng một lời gọi Zalo; không lúc nào có hai lượt đang gửi; hai lần nhận cách nhau từ 3 giây |
 | AC6 | Huỷ và nhận lượt xảy ra cùng lúc | hoặc huỷ và 0 lời gọi, hoặc gửi và báo không huỷ được |
 | AC7 | Zalo nhận tin nhưng phản hồi bị mất | "Chưa rõ", không tự gửi lại; thấy lại tin thì thành "Đã gửi" |
 | AC8 | Kết quả và bản tin thấy lại tới theo cả hai thứ tự | một dòng tin, có tên người gõ |
@@ -208,27 +254,46 @@ Tham số được mã hoá bằng khoá phiên và gửi trong `params`, cùng 
 | AC12 | Hội thoại đã gán cho Lan, Minh gửi thành công | người phụ trách vẫn là Lan |
 | AC13 | Vai trò không được chăm sóc, thẻ thiết bị, hoặc công tắc đang tắt | bị từ chối ở máy chủ, 0 lời gọi Zalo |
 | AC14 | Người không phải Admin bật công tắc hoặc mở lại | bị từ chối |
-| AC15 | Chat vừa chuyển sang ẩn | 0 lời gọi Zalo; phản hồi không để lộ là chat ẩn |
+| AC15 | Chat vừa chuyển sang ẩn | 0 lời gọi Zalo; báo cáo, phản hồi API và chữ trên màn giống hệt trường hợp chat không còn được nhận |
 | AC16 | Đổi tài khoản Zalo, hoặc mở tab Zalo thứ hai, sau khi nhận lượt | 0 lời gọi Zalo, "Chưa gửi" |
 | AC17 | Tin thứ 201 trong ngày; hai tin cách nhau dưới 3 giây | tin 201 bị từ chối; tin thứ hai chờ đủ 3 giây |
-| AC18 | Zalo trả mã lạ | tin đó "Chưa gửi", tài khoản tạm dừng, lượt sau bị từ chối; Admin mở lại thì gửi được ngay, dù dừng an toàn chung còn bật |
-| AC19 | Đang lấy tin cũ hoặc kết bạn thì có tin cần gửi | tin gửi ngay sau lời gọi đang chạy; việc cũ chạy tiếp, không bị tính lỗi |
+| AC18 | Zalo trả mã chưa đo | tin đó "Chưa rõ", dừng an toàn chung bật, tài khoản tạm dừng, lượt sau bị từ chối; Admin mở lại thì gửi được ngay, dù dừng an toàn chung còn bật |
+| AC19 | Đang lấy tin cũ hoặc kết bạn thì có tin cần gửi | tin gửi ngay sau khi cặp chuẩn bị và gọi đang chạy kết thúc; việc cũ chạy tiếp, không bị tính lỗi |
 | AC20 | Tin 2.000 và 2.001 ký tự, có dấu, biểu tượng cảm xúc, xuống dòng | 2.000 gửi nguyên văn; 2.001 bị từ chối trước khi tạo lượt |
 | AC21 | Hẹn giờ tin cho hội thoại Zalo cá nhân | vẫn bị từ chối |
-| AC22 | Xoá lịch sử tài khoản có lượt gửi | không còn lượt gửi nào của tài khoản |
+| AC22 | Xoá lịch sử tài khoản có lượt gửi, đã dùng 200 lượt và đang tạm dừng, rồi ghép lại | không còn lượt gửi nào của tài khoản; số đã dùng và tạm dừng vẫn còn; công tắc đang tắt |
 | AC23 | Tin "Chưa rõ", nhân viên bấm "Khách đã nhận", sau đó tiện ích thấy lại tin | hội thoại mở khoá; một dòng tin; người phụ trách là người đã gõ |
 | AC24 | Tin "Chưa rõ" quá 24 giờ | hội thoại mở khoá, nội dung lưu tạm đã xoá, 0 lời gọi Zalo thêm |
 | AC25 | Bộ test hiện có của Zalo OA, Messenger, nhận tin, kết bạn, tin cũ | đạt như trước |
+| AC26 | Máy nhận lượt rồi ngủ hoặc bị treo quá 10 giây; thử riêng từng đồng hồ | 0 lời gọi Zalo, "Chưa gửi" |
+| AC27 | Phần nền tiện ích bị tắt: trước khi chuyển lệnh sang trang; sau khi chuyển mà chưa có kết quả | lần lượt "Chưa gửi" và "Chưa rõ"; chạy lại không gọi Zalo cho lượt cũ |
+| AC28 | Phản hồi của lần hỏi chờ, hoặc của lần nhận lượt, bị mất | mất lần hỏi: lượt vẫn chờ và nhận được ở lần sau; mất lần nhận: 0 lời gọi Zalo |
+| AC29 | Bản tin thấy lại vào CRM trước khi lượt thành "Chưa rõ" | lượt tự thành "Đã gửi", một dòng tin |
+| AC30 | Hai người cùng bấm "Gửi lại"; hoặc một người "Gửi lại", một người "Khách đã nhận" | một việc có hiệu lực, tối đa một lượt mới; người kia thấy "Tin này đã được xử lý" |
+| AC31 | Báo cáo muộn cho từng ô của bảng trạng thái ở §7 | đúng như bảng |
+| AC32 | Hai lượt cùng nội dung trong một hội thoại, một lượt "Chưa rõ" đã gửi lại, một bản tin thấy lại | bản tin gắn đúng một lượt; lượt có `msgId` luôn giữ đúng tin của nó |
+| AC33 | Ba lượt liên tiếp "Chưa rõ" | tài khoản tạm dừng, lượt sau bị từ chối |
+| AC34 | Tin cũ hoặc kết bạn gặp lỗi Zalo; rồi thử dừng an toàn chung vì "không rõ kết quả" | trường hợp đầu gửi tin tạm dừng; trường hợp sau vẫn gửi được |
+| AC35 | Công tắc tổng "tắt", "chỉ chat thử" | tắt: từ chối mọi hội thoại; chỉ chat thử: chỉ hội thoại trong cấu hình gửi được |
+| AC36 | Tạm dừng, tắt công tắc, ngắt kết nối hoặc xoá dữ liệu khi có lượt đang chờ | lượt đang chờ không bao giờ được nhận; 0 lời gọi Zalo |
+| AC37 | Vừa gửi tin ở máy B, máy A xin lấy tin cũ | bị từ chối "quá sớm" tới khi đủ 15 giây; dừng an toàn chung không bật |
+| AC38 | Phiên Zalo Web bị ngắt vì đăng nhập nơi khác, tab vẫn mở | CRM coi máy là chưa sẵn sàng trong 60 giây |
+| AC39 | Sau khi "Đã gửi"; sau 24 giờ với trạng thái khác; tìm trong nhật ký máy chủ | không còn nội dung tạm; nhật ký không có nội dung hay mã Zalo của khách |
+| AC40 | Tin "Chưa gửi" khi ô soạn đã có chữ mới | chữ mới còn nguyên; chữ cũ lấy lại được bằng nút |
+| AC41 | Hội thoại chưa có tin nào, có lượt gửi, rồi chat rời danh sách | hội thoại và lượt gửi còn nguyên |
+| AC42 | Bật gửi cho một tài khoản cá nhân | huy hiệu nguồn, bộ lọc và bảng khách vẫn là Zalo cá nhân |
+| AC43 | 50 máy cùng hỏi chờ, không có việc | không máy nào giữ giao dịch hay kết nối cơ sở dữ liệu trong lúc chờ; mọi lần hỏi có phản hồi trong 30 giây |
+| AC44 | Máy bận 60 giây với việc khác trong khi có tin chờ | máy vẫn được coi là sẵn sàng; số lần hỏi chờ không quá 5 lần trong 60 giây |
 
 ## 11. Đo trên Zalo thật trước khi bật
 
 Chỉ dùng tài khoản và nhóm của chính trung tâm, công tắc tổng ở mức **chỉ chat thử**. Kết quả đo không chứa nội dung tin hay mã Zalo.
 
-1. **Mở một tài khoản trên Zalo Web ở hai máy.** zca-js có tín hiệu riêng cho việc có kết nối khác vừa mở, nên có thể máy trước bị đẩy ra. Thiết kế chạy được cả hai trường hợp; kết quả quyết định hướng dẫn vận hành (mỗi tài khoản nên có một máy cố định mở Zalo).
+1. **Mở một tài khoản trên Zalo Web ở hai máy.** zca-js có tín hiệu riêng cho việc có kết nối khác vừa mở, nên có thể máy trước bị đẩy ra. Thiết kế chạy được cả hai trường hợp; kết quả quyết định hướng dẫn vận hành (mỗi tài khoản nên có một máy cố định mở Zalo). Ghi lại dấu hiệu khi phiên bị ngắt: theo zca-js là lệnh 3000, hoặc kết nối đóng với mã 3000 hay 3003. AC38 dựa vào dấu hiệu này.
 2. Gửi chữ cho cá nhân và nhóm: phản hồi có `msgId`, và mã đó trùng mã trong bản tin thấy lại.
 3. `clientId` có quay lại trong bản tin dưới tên `cliMsgId` không.
 4. Độ dài tối đa của tin; xuống dòng và biểu tượng cảm xúc có giữ nguyên không.
-5. Mã lỗi khi bị người nhận chặn, khi người nhận không nhận tin người lạ, khi đã rời nhóm, khi nhóm chỉ cho trưởng nhóm gửi.
+5. Mã lỗi khi bị người nhận chặn, khi người nhận không nhận tin người lạ, khi đã rời nhóm, khi nhóm chỉ cho trưởng nhóm gửi. Với mỗi mã, kiểm trên điện thoại người nhận xem tin có tới không; chỉ mã chắc chắn không tới mới vào danh sách ở §6.
 6. Thời gian từ lúc bấm gửi tới lúc điện thoại nhận.
 
 Mục 1 đo được ngay, không cần chờ code. Mục 2 không đạt (không có `msgId`, hoặc mã không trùng) thì dừng lại và sửa §7 trước khi bật.
@@ -247,12 +312,14 @@ Mục 1 đo được ngay, không cần chờ code. Mục 2 không đạt (khôn
 - **Tài khoản bị Zalo hạn chế hoặc khoá.** zca-js cảnh báo rõ việc này. Hạn mức và dừng an toàn làm giảm rủi ro, không loại bỏ được.
 - **Chiều nhận cũng cần Zalo đang mở.** Không máy nào mở thì tin khách chưa vào CRM ngay. Muốn trực cả ngày thì cần một máy luôn mở Zalo Web của tài khoản đó.
 - **Người khác nói dưới tên chủ tài khoản.** Khách không biết ai gõ. CRM luôn ghi người gõ; chủ tài khoản cần được báo trước khi Admin bật.
-- **Zalo đổi lời gọi:** mã lạ thì tạm dừng, không lặp.
+- **Zalo đổi lời gọi:** mã chưa đo thì "Chưa rõ" và tạm dừng, không lặp.
 - **Zalo Web bị mở trên nhiều máy** có thể làm trạng thái chập chờn; xem mục đo 1.
+- **Khớp theo nội dung có thể nhầm** khi cùng một câu được gửi bằng tay trên điện thoại trong vòng một phút quanh lượt "Chưa rõ". Nếu `clientId` quay lại trong bản tin thì bỏ cách khớp này.
+- **Chat nhiều làm việc khác chậm lại**, vì tin cũ và kết bạn phải chờ 15 giây sau mỗi tin gửi.
 
 ## 14. Để người làm quyết
 
-- Tên bảng, cột, API; dùng lại bảng lượt gửi của Zalo OA hay tạo bảng riêng, miễn Zalo OA không đổi hành vi.
+- Tên bảng, cột, API. Nên tạo **bảng lượt gửi riêng** thay vì dùng lại bảng của Zalo OA: việc hết hạn của bảng đó quét mọi tài khoản, và luật trạng thái ở đây khác.
 - Cách đánh thức lần hỏi chờ khi có tin mới, miễn đạt AC1 và ràng buộc 9.
 - Cách giao diện biết kết quả, miễn trạng thái đổi trên màn trong 3 giây sau khi CRM có kết quả.
 - Chữ chi tiết và vị trí trên màn. Mô tả tiện ích, README và dòng "CRM chỉ nhận tin của tài khoản này" phải sửa cho đúng.
