@@ -62,14 +62,20 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
     let alive = true
     let version = 0
     let timer
-    let delay = IDLE_MS
     let first = true
     // Khoá "lượt:hasMessage" mà hội thoại đã tải lại đủ, và đang tải.
     const reflected = new Set()
     const loading = new Set()
     const current = { conversationId, alive: () => alive, locked: false, view: null }
     const threadKey = (attempt) => (attempt?.status === 'da-gui' ? `${attempt.id}:${Boolean(attempt.hasMessage)}` : null)
-    const schedule = () => { clearTimeout(timer); timer = setTimeout(() => void current.load(), delay) }
+    // "Chưa rõ" còn xử lý được có thể thành "Đã gửi" bất cứ lúc nào: đang xem thì hỏi nhanh như khi đang gửi.
+    const watched = () => current.view?.attempt?.status === 'chua-ro' && current.view.attempt.canResolve
+    const schedule = () => {
+      const fast = isSending(current.view?.attempt) || (watched() && document.visibilityState !== 'hidden')
+      clearTimeout(timer)
+      timer = setTimeout(() => void current.load(), fast ? SENDING_MS : IDLE_MS)
+    }
+    const onVisible = () => { if (document.visibilityState !== 'hidden' && watched()) void current.load() }
     const update = (change) => setState((old) => ({
       ...(old.id === conversationId ? old : { id: conversationId, view: null, stale: false, error: '' }), ...change,
     }))
@@ -110,7 +116,6 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
         error = ''
       })
       current.view = view
-      delay = isSending(attempt) ? SENDING_MS : IDLE_MS
       const key = threadKey(attempt)
       if (first && key) reflected.add(key)
       first = false
@@ -137,8 +142,9 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
     }
     session.current = current
     sessions.add(current)
+    document.addEventListener('visibilitychange', onVisible)
     void current.load()
-    return () => { alive = false; sessions.delete(current); clearTimeout(timer) }
+    return () => { alive = false; sessions.delete(current); clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible) }
   }, [conversationId])
 
   async function run(action) {
@@ -225,6 +231,7 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
       return true
     } catch (error) {
       if (isRefusal(error)) resendIds.delete(attemptId)
+      else if (!resendIds.has(attemptId)) return true // Một lần hỏi trạng thái đã thấy lượt mới.
       throw error
     }
   })

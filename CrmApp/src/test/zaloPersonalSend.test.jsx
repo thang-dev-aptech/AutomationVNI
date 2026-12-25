@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { crmApi } from '../api/crmApi'
+import { inboxApi } from '../features/inbox/api/inboxApi'
+import InboxFeature from '../features/inbox/InboxFeature'
 import { useAuthStore } from '../auth/authStore'
 import InboxDetail from '../features/inbox/components/InboxDetail'
 import { pauseText } from '../features/inbox/components/zaloPersonalSendText'
@@ -515,6 +517,96 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     await wait(15000)
     expect(bubble()).toHaveTextContent('Đang gửi')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('gửi lại: lần hỏi thấy lượt mới trước rồi yêu cầu mới báo hỏng thì không hiện lỗi mạng', async () => {
+    states.z1 = view({ attempt: unknown() })
+    let release
+    post = () => new Promise((_, reject) => { release = () => reject(new Error('Network Error')) })
+    await open()
+    await press(button('Gửi lại'))
+    await press(button('Vẫn gửi lại'))
+    states.z1 = view({ attempt: attempt({ id: 'a2', requestId: sentId() }) })
+    await wait(15000)
+    release()
+    await flush()
+    expect(bubble()).toHaveTextContent('Đang gửi')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('gửi lại mất phản hồi, lần hỏi vẫn thấy lượt cũ: chỉ đúng id mới bỏ lỗi và requestId', async () => {
+    states.z1 = view({ attempt: unknown() })
+    post = lost
+    await open()
+    await press(button('Gửi lại'))
+    await press(button('Vẫn gửi lại'))
+    await wait(15000)
+    expect(screen.getByRole('alert')).toHaveTextContent('Không kết nối được')
+    await press(button('Gửi lại'))
+    await press(button('Vẫn gửi lại'))
+    expect(posts()[1].body.requestId).toBe(posts()[0].body.requestId)
+  })
+
+  it('chưa rõ còn xử lý được: hỏi 2 giây khi đang xem, 15 giây khi tab ẩn, mở lại thì hỏi ngay', async () => {
+    let hidden = false
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => (hidden ? 'hidden' : 'visible'))
+    states.z1 = view({ attempt: unknown() })
+    await open()
+    calls.length = 0
+    await wait(6000)
+    expect(gets()).toBe(3)
+    hidden = true
+    fireEvent(document, new Event('visibilitychange'))
+    await wait(2000) // lần hỏi đã hẹn từ trước khi ẩn
+    calls.length = 0
+    await wait(30000)
+    expect(gets()).toBe(2)
+    states.z1 = done({ hasMessage: true })
+    hidden = false
+    calls.length = 0
+    fireEvent(document, new Event('visibilitychange'))
+    await flush()
+    expect(gets()).toBe(1)
+    visibility.mockRestore()
+  })
+
+  it('chưa rõ hết cách xử lý thì hỏi 15 giây', async () => {
+    states.z1 = view({ attempt: unknown({ canResolve: false }) })
+    await open()
+    calls.length = 0
+    await wait(30000)
+    expect(gets()).toBe(2)
+  })
+
+  it('gửi xong trong chat chưa gán: hai ô ở đầu hội thoại đổi theo, không đợi đổi chat', async () => {
+    const row = { id: 'z1', kind: 1, platform: 6, source: 3, displayName: 'Khách z1', status: 1, tags: [], unreadCount: 0,
+      replyPolicy: { state: 'Blocked', reasonCode: 'ZaloPersonalReplyInZalo' } }
+    let rows = [row]
+    let server = {}
+    const spies = [
+      vi.spyOn(inboxApi, 'listChannels').mockResolvedValue([]),
+      vi.spyOn(inboxApi, 'listUsers').mockResolvedValue([{ id: 'u1', displayName: 'Nhân viên A' }]),
+      vi.spyOn(inboxApi, 'listTags').mockResolvedValue([]),
+      vi.spyOn(inboxApi, 'getSources').mockResolvedValue([]),
+      vi.spyOn(inboxApi, 'markRead').mockResolvedValue({}),
+      vi.spyOn(inboxApi, 'getCustomer').mockResolvedValue({ linked: false, participant: { displayName: 'x' } }),
+      vi.spyOn(inboxApi, 'filter').mockImplementation(async () => ({ items: rows, total: rows.length })),
+      vi.spyOn(inboxApi, 'getMessage').mockImplementation(async () => detail('z1', [], server)),
+    ]
+    render(<MemoryRouter><InboxFeature /></MemoryRouter>)
+    await wait(1000)
+    expect(screen.getByTestId('select-assign-user')).toHaveValue('')
+    server = { inboxStatus: 3, assignedUserId: 'u1', assignedTo: 'Nhân viên A' }
+    rows = [{ ...row, status: 3, assignedUserId: 'u1' }]
+    states.z1 = done({ hasMessage: true })
+    post = (config) => ok(config, states.z1)
+    type('Chào bạn')
+    await press(sendButton())
+    await wait(1000)
+    expect(screen.getByTestId('select-assign-user')).toHaveValue('u1')
+    expect(screen.getByTestId('select-change-status')).toHaveValue('3')
+    expect(spies[6].mock.calls.length).toBeGreaterThan(1) // dòng trong danh sách cũng được tải lại
+    spies.forEach((spy) => spy.mockRestore())
   })
 
   it.each([

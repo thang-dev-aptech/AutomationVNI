@@ -102,6 +102,7 @@ const InboxDetailBody = ({
   onBack,
   onSendReply,
   onRefreshDetail,
+  onPersonalSent,
   onAddNote,
   onChangeStatus,
   onAssign,
@@ -1064,7 +1065,7 @@ const InboxDetailBody = ({
             isMine={Boolean(auth.user?.id) && assignedUserId === auth.user.id}
             variables={replyVariables}
             narrow={narrow}
-            onSent={() => onRefreshDetail?.()}
+            onSent={() => (onPersonalSent ?? onRefreshDetail)?.()}
             guide={(
               <div className="crm-zalo-reply-notice crm-zalo-personal-guide" data-tone="info" data-testid="zalo-personal-reply-guide">
                 <div>

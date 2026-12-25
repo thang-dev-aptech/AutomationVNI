@@ -757,6 +757,25 @@ export const InboxFeature = () => {
     setSelectedItem((prev) => (conversationKey(prev) === key ? { ...prev, ...patch } : prev))
   }
 
+  // Gửi Zalo cá nhân làm máy chủ đổi trạng thái và người phụ trách. Hai ô đầu hội thoại và khung khách đọc
+  // selectedItem, tải danh sách nền không đổi nó. Trả false khi tải lại hội thoại hỏng để bong bóng còn giữ.
+  const handlePersonalSent = async () => {
+    const target = selectedItem
+    const refreshed = await loadDetail(target, { silent: true })
+    if (refreshed === false) return false
+    const conv = refreshed?.conversation
+    if (conv?.inboxStatus) {
+      // Nhân viên tự đổi trong lúc đang tải thì giữ lựa chọn của họ.
+      setSelectedItem((prev) => (
+        conversationKey(prev) === conversationKey(target) && prev.status === target.status && prev.assignedUserId === target.assignedUserId
+          ? { ...prev, status: conv.inboxStatus, assignedUserId: conv.assignedUserId || null, assignedTo: conv.assignedTo || null }
+          : prev
+      ))
+    }
+    refreshListInBackground() // không đợi: danh sách hỏng không được làm bong bóng kẹt
+    return true
+  }
+
   // TẠM THỜI (demo): server bật Messenger giả thì gửi không tới Facebook và khách giả tự trả lời sau vài giây.
   const [mockMessaging, setMockMessaging] = useState(false)
   useEffect(() => {
@@ -944,6 +963,7 @@ export const InboxFeature = () => {
             ? Promise.resolve(false)
             : loadDetail(selectedItem, { silent: true })
         )}
+        onPersonalSent={handlePersonalSent}
         onAddNote={handleAddNote}
         onChangeStatus={handleChangeStatus}
         onAssign={handleAssign}
