@@ -27,6 +27,74 @@ public sealed partial class EfZaloPersonalSendStore
         }, ct);
     }
 
+    public async Task<ZaloPersonalSendReportStatus> ReportAsync(Guid deviceId, ZaloPersonalSendReport report, CancellationToken ct)
+    {
+        if (report.Outcome is not ("sent" or "not-sent" or "zalo-error" or "unknown")
+            || report.Outcome == "zalo-error" && report.ErrorCode is null) return ZaloPersonalSendReportStatus.Invalid;
+        if (await DeviceChannelAsync(deviceId, ct) is not { } channelId) return ZaloPersonalSendReportStatus.NotFound;
+        return await InChannelAsync(channelId, async () =>
+        {
+            if (await DeviceChannelAsync(deviceId, ct) != channelId) return (ZaloPersonalSendReportStatus.NotFound, false);
+            var attempt = await db.ZaloPersonalSendAttempts
+                .SingleOrDefaultAsync(x => x.SocialChannelId == channelId && x.Nonce == report.Nonce, ct);
+            if (attempt is null)
+            {
+                if (report.Outcome != "not-sent") return (ZaloPersonalSendReportStatus.NotFound, false);
+                await RefuseNonceAsync(channelId, report.Nonce, ct);
+                return (ZaloPersonalSendReportStatus.Ok, false);
+            }
+            if (attempt.DeviceId != deviceId) return (ZaloPersonalSendReportStatus.NotFound, false);
+
+            var evidence = ZaloPersonalSendEvidence.Unclear;
+            string? reason = null;
+            switch (report.Outcome)
+            {
+                case "sent" when ZaloPersonalSendRules.IsZaloMessageId(report.MsgId):
+                    evidence = ZaloPersonalSendEvidence.ZaloMessage;
+                    break;
+                case "not-sent":
+                    evidence = ZaloPersonalSendEvidence.NotCalled;
+                    // Không lưu nguyên văn chữ của máy.
+                    reason = report.Reason == ZaloPersonalSendReasons.KhongGuiDuoc
+                        ? ZaloPersonalSendReasons.KhongGuiDuoc : ZaloPersonalSendReasons.ChuaGoi;
+                    break;
+                case "zalo-error":
+                    // Báo cáo lặp thoát ở đây: không tạm dừng lại sau khi Admin đã mở.
+                    if (attempt.ErrorCode is not null) return (ZaloPersonalSendReportStatus.Ok, false);
+                    var code = report.ErrorCode!.Value;
+                    attempt.ErrorCode = code;
+                    await db.SaveChangesAsync(ct);
+                    var recipientOnly = ZaloPersonalSendRules.RecipientOnlyCodes.Contains(code);
+                    if (ZaloPersonalSendRules.NotSentCodes.Contains(code))
+                    {
+                        evidence = ZaloPersonalSendEvidence.NotCalled;
+                        reason = recipientOnly ? ZaloPersonalSendReasons.KhongGuiDuoc : ZaloPersonalSendReasons.ChuaGoi;
+                    }
+                    if (!recipientOnly)
+                    {
+                        // Trước khi chốt lượt, để lý do tạm dừng là mã lỗi chứ không phải "ba lần chưa rõ".
+                        await ZaloPersonalSendGate.PauseAsync(db, channelId, $"loi-zalo-{code}", Now, ct);
+                        await personalStore.HaltFromSendAsync(channelId, code, Now, ct);
+                    }
+                    break;
+            }
+            await ledger.ApplyAsync(attempt, evidence,
+                evidence == ZaloPersonalSendEvidence.ZaloMessage ? report.MsgId : null, reason, ct);
+            return (ZaloPersonalSendReportStatus.Ok, true);
+        }, ct);
+    }
+
+    /// <summary>Máy báo "chưa gọi" cho một mã CRM chưa thấy (phản hồi nhận lượt bị mất): lời gọi nhận tới sau bị từ chối.</summary>
+    private async Task RefuseNonceAsync(Guid channelId, Guid nonce, CancellationToken ct)
+    {
+        var now = Now;
+        var stale = now - ZaloPersonalSendLedger.ContentKeptFor;
+        await db.ZaloPersonalSendRefusedNonces.Where(x => x.SocialChannelId == channelId && x.CreatedAt <= stale).ExecuteDeleteAsync(ct);
+        if (await db.ZaloPersonalSendRefusedNonces.AnyAsync(x => x.SocialChannelId == channelId && x.Nonce == nonce, ct)) return;
+        db.ZaloPersonalSendRefusedNonces.Add(new ZaloPersonalSendRefusedNonceModel { SocialChannelId = channelId, Nonce = nonce, CreatedAt = now });
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task<TimeSpan?> GetWorkDelayAsync(Guid channelId, CancellationToken ct)
     {
         var statuses = await db.ZaloPersonalSendAttempts.AsNoTracking()

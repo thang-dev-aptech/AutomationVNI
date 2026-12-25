@@ -201,6 +201,9 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         if (personalDeviceId.HasValue && isNew && countsAsNew && message.IsFromPage)
             await ZaloOaConversationReplyState.ApplyAsync(db, conversation.Id, message.Text
                 ?? (safeAttachments is null ? "Tin nhắn" : "Tệp đính kèm"), dto.SentAt, clock.GetUtcNow().UtcDateTime, ct);
+        // Có thể là bản thấy lại của một tin gửi từ CRM mà chưa có kết quả.
+        if (personalDeviceId.HasValue && isNew && message.IsFromPage && personalSend is not null)
+            await personalSend.RematchAsync(conversation.Id, ct);
         await transaction.CommitAsync(ct);
         await transaction.DisposeAsync();
         if (!personalDeviceId.HasValue && dto.IsFromOa && !string.IsNullOrWhiteSpace(dto.Text))

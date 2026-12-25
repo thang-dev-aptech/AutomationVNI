@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text;
+using System.Text.RegularExpressions;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
@@ -64,6 +65,8 @@ public static class ZaloPersonalSendRules
         var left = Normalize(a);
         return left.Length > 0 && string.Equals(left, Normalize(b), StringComparison.Ordinal);
     }
+
+    public static bool IsZaloMessageId(string? value) => value is not null && Regex.IsMatch(value, @"\A[0-9]{1,30}\z");
 
     public static bool IsCurrentVersion(string? version) =>
         Version.TryParse(version, out var parsed) && parsed >= MinExtensionVersion;

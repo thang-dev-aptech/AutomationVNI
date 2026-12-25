@@ -6,6 +6,11 @@ using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Backend.Modules.PageMessage.Application;
+using Backend.Modules.PageMessage.Infrastructure;
+using Backend.Modules.SocialChannel.Enums;
+using Backend.Shared.SocialPublish;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -112,9 +117,9 @@ internal sealed class SendRig : IAsyncDisposable
     {
         var store = new EfZaloPersonalStore(NewDb(), Clock);
         var code = await store.CreatePairingCodeAsync(Guid.NewGuid(), default);
-        Assert.NotNull(await store.PairAsync(code.Code, Uid, "Tài khoản thử", "Máy", default));
-        return await ReadAsync(db => db.ZaloPersonalDevices.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
-            .Select(x => x.Id).FirstAsync());
+        var paired = await store.PairAsync(code.Code, Uid, "Tài khoản thử", "Máy", default);
+        // Đồng hồ đứng yên: không thể tìm máy vừa ghép theo giờ tạo.
+        return (await store.AuthenticateDeviceAsync(paired!.DeviceToken, default))!.DeviceId;
     }
 
     /// <summary>Chat đang được nhận vào CRM.</summary>
@@ -160,6 +165,43 @@ internal sealed class SendRig : IAsyncDisposable
     public Task<ZaloPersonalSendStateModel> StateAsync() => ReadAsync(db => db.ZaloPersonalSendStates.SingleAsync());
     public Task<List<PageMessageModel>> MessagesAsync(Guid conversation)
         => ReadAsync(db => db.PageMessages.Where(x => x.PageConversationId == conversation).ToListAsync());
+
+    /// <summary>Báo cáo của máy chính; phải được nhận.</summary>
+    public async Task ReportAsync(Guid nonce, string outcome, string? msgId = null, int? errorCode = null)
+        => Assert.Equal(ZaloPersonalSendReportStatus.Ok,
+            await Store().ReportAsync(Device, new(nonce, outcome, msgId, errorCode, null), default));
+
+    /// <summary>Tiện ích thấy lại một tin của chat, qua đúng đường nhận tin.</summary>
+    public async Task EchoAsync(Guid conversation, string msgId, string text, DateTime? sentAt = null, bool self = true)
+    {
+        var external = await ReadAsync(db => db.PageConversations.Where(x => x.Id == conversation).Select(x => x.ExternalConversationId).SingleAsync());
+        var split = external.IndexOf(':');
+        var peer = external[(split + 1)..];
+        var db = NewDb();
+        var ingestor = new PageMessageIngestor(db, null!, new NoAssignment(), new NoCustomers(),
+            Microsoft.Extensions.Options.Options.Create(new SocialPublishOptions()), NullLogger<PageMessageService>.Instance, Clock,
+            personalSend: new ZaloPersonalSendLedger(db, Clock, Protector));
+        var results = await new EfZaloPersonalStore(db, Clock, ingestor).ReceiveMessagesAsync(Device, Uid,
+        [
+            new("message", msgId, peer, external.StartsWith("zalo-group:", StringComparison.Ordinal), self ? Uid : peer,
+                self ? "Tài khoản thử" : "Khách", self, new DateTimeOffset(sentAt ?? Now).ToUnixTimeMilliseconds(), text, "text", null, null)
+        ], default);
+        Assert.Contains(Assert.Single(results!).Status, new[] { "accepted", "duplicate" });
+    }
+
+    private sealed class NoAssignment : IConversationAssignmentPort
+    {
+        public Task<bool> TryAssignNewConversationAsync(Guid conversationId, CancellationToken ct) => Task.FromResult(false);
+    }
+
+    private sealed class NoCustomers : IConversationCustomerLinkPort
+    {
+        public Task<Guid> LinkParticipantAsync(SocialPlatform platform, Guid socialChannelId, string participantExternalId,
+            string? participantName, string? avatarUrl, CancellationToken ct) => Task.FromResult(Guid.Empty);
+
+        public Task SuggestPhonesFromMessageAsync(Guid customerId, string? messageText, Guid messageId, CancellationToken ct)
+            => Task.CompletedTask;
+    }
 
     /// <summary>Thay cho báo cáo của máy (chưa có ở bước này): chốt lượt đã nhận là "Đã gửi".</summary>
     public Task FinishAsync(Guid attempt) => WriteAsync(db => db.ZaloPersonalSendAttempts.Where(x => x.Id == attempt)

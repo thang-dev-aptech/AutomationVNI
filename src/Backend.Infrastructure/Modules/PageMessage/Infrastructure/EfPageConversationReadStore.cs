@@ -156,6 +156,13 @@ public sealed partial class EfPageConversationReadStore(AppDbContext db, IZaloRe
             && (conversation.LastReadAtUtc is null || (channel?.Platform == SocialPlatform.Zalo
                 ? m.CreatedAt > conversation.LastReadAtUtc : m.SentAt > conversation.LastReadAtUtc)));
         result.Messages = messages.Select(PageConversationQueries.ToMessageResponse).ToList();
+        if (channel?.ChannelType == SocialChannelType.ZaloPersonal)
+        {
+            var writers = await db.ZaloPersonalSendAttempts.AsNoTracking()
+                .Where(x => x.PageConversationId == id && x.MessageId != null)
+                .ToDictionaryAsync(x => x.MessageId!.Value, x => x.StaffName, ct);
+            foreach (var message in result.Messages) message.SentByStaffName = writers.GetValueOrDefault(message.Id);
+        }
         var group = channel?.Platform == SocialPlatform.Zalo && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
         var members = group
             ? await db.ZaloOaGroupMembers.AsNoTracking().Where(x => x.PageConversationId == id && !x.IsDeleted).ToListAsync(ct)

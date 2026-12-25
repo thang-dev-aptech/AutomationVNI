@@ -7,7 +7,7 @@ public static class ZaloPersonalSendReasons
         HetHanMuc = "het-han-muc", TamDung = "tam-dung", KhongGuiDuoc = "khong-gui-duoc", DangCoTin = "dang-co-tin",
         SaiNoiDung = "sai-noi-dung", DaXuLy = "da-xu-ly", DaHuy = "da-huy", KhongMayNhan = "khong-may-nhan", QuaLau = "qua-lau",
         ChuaGoi = "chua-goi", DaTat = "da-tat", KhongRo = "khong-ro", KhongCoViec = "khong-co-viec", QuaSom = "qua-som",
-        DaDung = "da-dung";
+        DaDung = "da-dung", TraiXacNhan = "trai-xac-nhan";
 }
 
 /// <summary>Status: cho-may | da-nhan | da-gui | chua-gui | chua-ro.</summary>
@@ -20,6 +20,10 @@ public sealed record ZaloPersonalSendReply(string? Error, ZaloPersonalSendView? 
 public sealed record ZaloPersonalSendClaim(Guid AttemptId, string ThreadId, bool IsGroup, string Text, string ClientId, int TtlMs);
 public sealed record ZaloPersonalSendClaimReply(ZaloPersonalSendClaim? Claim, string? Reason = null, int? RetryAfterMs = null);
 public sealed record ZaloPersonalSendPoll(Guid ChannelId, bool Enabled);
+
+/// <summary>Outcome: sent | not-sent | zalo-error | unknown.</summary>
+public sealed record ZaloPersonalSendReport(Guid Nonce, string Outcome, string? MsgId, int? ErrorCode, string? Reason);
+public enum ZaloPersonalSendReportStatus { Ok, NotFound, Invalid }
 
 public interface IZaloPersonalSendProtector
 {
@@ -40,6 +44,11 @@ public interface IZaloPersonalSendStore
     Task<TimeSpan?> GetWorkDelayAsync(Guid channelId, CancellationToken ct);
     /// <summary>Null: máy đã thu hồi.</summary>
     Task<ZaloPersonalSendClaimReply?> ClaimAsync(Guid deviceId, Guid nonce, CancellationToken ct);
+    Task<ZaloPersonalSendReportStatus> ReportAsync(Guid deviceId, ZaloPersonalSendReport report, CancellationToken ct);
+    /// <summary>"Khách đã nhận". Null: không có lượt này.</summary>
+    Task<ZaloPersonalSendReply?> ConfirmAsync(Guid attemptId, Guid staffId, CancellationToken ct);
+    /// <summary>"Gửi lại". Null: không có lượt này.</summary>
+    Task<ZaloPersonalSendReply?> ResendAsync(Guid attemptId, Guid requestId, Guid staffId, CancellationToken ct);
     Task<IReadOnlyList<Guid>> ListDueChannelsAsync(CancellationToken ct);
     Task SettleAsync(Guid channelId, CancellationToken ct);
 }

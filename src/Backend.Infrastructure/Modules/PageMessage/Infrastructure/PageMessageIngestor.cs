@@ -2,6 +2,7 @@ using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.ZaloOa.Application;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Backend.Shared.PageMessage;
@@ -19,7 +20,8 @@ internal sealed partial class PageMessageIngestor(
     IOptions<SocialPublishOptions> publishOptions,
     ILogger<PageMessageService> logger,
     TimeProvider clock,
-    IZaloReplyStateReader? replyState = null) : IPageMessageEchoRecorder, IPageMessageIngestor
+    IZaloReplyStateReader? replyState = null,
+    ZaloPersonalSendLedger? personalSend = null) : IPageMessageEchoRecorder, IPageMessageIngestor
 {
     public async Task<SyncPageMessagesResult> SyncAsync(
         SyncPageMessagesRequest request,

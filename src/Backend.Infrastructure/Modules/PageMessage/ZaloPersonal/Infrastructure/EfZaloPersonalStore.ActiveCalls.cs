@@ -109,6 +109,14 @@ public sealed partial class EfZaloPersonalStore
         await PauseFriendsAsync(state.SocialChannelId, FriendCalls.HaltPause, now, ct);
     }
 
+    /// <summary>Gửi tin gặp lỗi Zalo: đặt dừng an toàn chung. Người gọi đã mở giao dịch và khoá kênh.</summary>
+    public async Task HaltFromSendAsync(Guid channelId, int errorCode, DateTime now, CancellationToken ct)
+    {
+        var state = await GetOrCreateStateAsync(channelId, now, ct);
+        await HaltAsync(state, $"loi-zalo-{errorCode}", now, keepExisting: false, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
     private Task PauseFriendsAsync(Guid channelId, string reason, DateTime now, CancellationToken ct)
         => friendCalls?.PauseForHaltAsync(channelId, reason, now, ct) ?? Task.CompletedTask;
 

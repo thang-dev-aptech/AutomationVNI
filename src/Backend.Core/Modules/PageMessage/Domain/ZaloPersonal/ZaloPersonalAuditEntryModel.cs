@@ -32,4 +32,6 @@ public static class ZaloPersonalAuditActions
     public const string PurgeDone = "XoaLichSuXong";
     public const string RequestPurgeAll = "YeuCauXoaToanBo";
     public const string PurgeAllDone = "XoaToanBoXong";
+    /// <summary>Nhân viên đã bấm "Khách đã nhận" rồi máy lại báo chắc chắn chưa gửi.</summary>
+    public const string GuiTinTraiXacNhan = "GuiTinTraiXacNhan";
 }

@@ -129,6 +129,8 @@ public interface IZaloPersonalStore
         => throw new NotSupportedException("Active call ledger is not configured.");
     Task<ZaloPersonalActiveCallState?> GetActiveCallStateAsync(Guid deviceId, string zaloUserId, CancellationToken ct)
         => throw new NotSupportedException("Active call ledger is not configured.");
+    /// <summary>Gửi tin gặp lỗi Zalo: đặt dừng an toàn chung. Người gọi đã mở giao dịch và khoá kênh.</summary>
+    Task HaltFromSendAsync(Guid channelId, int errorCode, DateTime now, CancellationToken ct);
 
     // ── Ghép không cần mã và quyền "Ghép Zalo cá nhân" (kế hoạch 16/12/2026, mục A3 và H) ──
     Task<ZaloPersonalPermissions> GetPermissionsAsync(Guid userId, CancellationToken ct)
