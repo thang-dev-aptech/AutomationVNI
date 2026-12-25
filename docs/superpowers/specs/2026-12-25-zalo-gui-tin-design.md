@@ -138,7 +138,7 @@ Nhân viên bấm Gửi
 - Các lượt chờ của một tài khoản xếp hàng theo giờ bấm gửi. Một lượt "tới lượt" khi nó đứng đầu hàng và đã nhận được ngay.
 - Khi có ít nhất một máy sẵn sàng và mọi máy sẵn sàng đều báo bận thì thời gian đó không tính vào 30 giây dưới đây.
 - Tới lượt mà 30 giây không máy nào nhận: lượt đó **và mọi lượt đang chờ khác** của tài khoản chuyển "Chưa gửi".
-- Lượt nào chờ quá 5 phút từ lúc bấm gửi cũng chuyển "Chưa gửi". Với giãn cách 10 giây ở §8, 5 phút đủ cho khoảng 30 khách khác nhau trong hàng chờ.
+- Lượt nào chờ quá 5 phút từ lúc bấm gửi cũng chuyển "Chưa gửi". Với giãn cách 10 giây ở §8, 5 phút đủ cho khoảng 25–30 khách khác nhau trong hàng chờ.
 - Việc nhận, việc huỷ và việc hết hạn loại trừ nhau trong cơ sở dữ liệu: lượt đã hết hạn hoặc đã huỷ không bao giờ nhận được nữa.
 - Tạm dừng, tắt công tắc, ngắt kết nối hay xoá dữ liệu: mọi lượt đang chờ chuyển "Chưa gửi" ngay. Lượt "đã nhận" vẫn chờ kết quả.
 - Lúc giao lượt, CRM kiểm lại công tắc, tạm dừng, hạn mức và chat còn được nhận vào CRM. Chat không còn được nhận thì lượt chuyển "Chưa gửi" với lý do chung ở §6.
@@ -250,7 +250,7 @@ Danh sách mã "chắc chắn không gửi" ban đầu **rỗng**, chỉ thêm m
 | AC1 | Người gõ ở máy B không mở Zalo; máy A đang sẵn sàng | tin tới Zalo giả lập đúng một lần, trong 5 giây ở 95% số lần, kể cả khi tin này được bấm ngay sau khi tin trước của cùng hội thoại vừa gửi xong; tin cho khách khác thì theo AC48 |
 | AC2 | Không máy nào sẵn sàng | API từ chối, 0 lượt gửi được tạo, ô soạn khoá, chữ còn nguyên |
 | AC3 | Đóng tab Zalo | ô soạn khoá trong 60 giây |
-| AC4 | Máy đang rảnh tắt đúng lúc bấm gửi, chưa nhận lượt; có thêm hai tin ở hội thoại khác cùng chờ | cả ba "Chưa gửi" trong 35 giây; máy mở lại không gửi tin nào |
+| AC4 | Máy đang rảnh tắt đúng lúc bấm gửi, chưa nhận lượt; có thêm hai tin ở hội thoại khác cùng chờ | cả ba "Chưa gửi" trong 35 giây tính từ lúc tới lượt (thêm tối đa 10 giây nếu tài khoản vừa gửi cho khách khác); máy mở lại không gửi tin nào |
 | AC5 | Hai máy cùng sẵn sàng, 30 lượt bấm cùng lúc ở 30 hội thoại | mỗi lượt đúng một lời gọi Zalo; không lúc nào có hai lượt "đã nhận"; hai lần nhận cách nhau từ 10 giây |
 | AC6 | Huỷ và nhận lượt xảy ra cùng lúc | hoặc huỷ và 0 lời gọi, hoặc gửi và báo không huỷ được |
 | AC7 | Zalo nhận tin nhưng phản hồi bị mất | "Chưa rõ", không tự gửi lại; thấy lại tin thì thành "Đã gửi" |
