@@ -383,15 +383,68 @@ public sealed class ZaloPersonalSendHttpTests
     private static async Task ServedAsync(SendApp app, HttpMethod method, string path)
         => Assert.True(await app.Ended(method, path).WaitAsync(TimeSpan.FromSeconds(5)), $"{method} {path} chưa xong.");
 
+    [Fact]
+    public async Task APollWhileTheMasterSwitchIsOffLeavesNoStampAndNoApiLog()
+    {
+        await using var app = await SendApp.StartAsync("Off");
+
+        Assert.True((await app.PollAsync()).Off);
+
+        await ServedAsync(app, Post, $"{Base}/poll");
+        Assert.Null(await app.Rig.ReadAsync(db => db.ZaloPersonalDevices.Select(x => x.SendPollStartedAt).SingleAsync()));
+        Assert.Equal(0, await ApiLogsAsync(app, "Poll"));
+    }
+
+    [Fact]
+    public async Task SwitchingTheAccountOffAndOnAgainIsNotReadyUntilTheMachinePollsAgain()
+    {
+        await using var app = await SendApp.StartAsync();
+        var conversation = await app.Rig.ConversationAsync();
+        async Task<string?> ModeAsync()
+            => Text(Data((await app.CallAsync(Get, $"{Base}/conversations/{conversation}", app.Minh)).Body), "mode");
+        Task SwitchAsync(bool on)
+            => app.Rig.WriteAsync(db => db.ZaloPersonalSendStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Enabled, on)));
+        async Task WaitingPollAsync()
+        {
+            using var abandon = new CancellationTokenSource();
+            var poll = app.PollAsync(ct: abandon.Token);
+            await app.PollStartedAsync();
+            abandon.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => poll);
+        }
+
+        // Máy còn nhịp báo sống và đúng bản: hết "đang hỏi" thì là "chưa sẵn sàng", không phải "không có máy".
+        DateTime? seen = app.Rig.Clock.GetUtcNow().UtcDateTime;
+        await app.Rig.WriteAsync(db => db.ZaloPersonalDevices.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.LastSeenAt, seen).SetProperty(x => x.ExtensionVersion, "1.17.0")));
+        await WaitingPollAsync();
+        Assert.Equal("san-sang", await ModeAsync());
+
+        // Tắt rồi bật lại mà máy chưa hỏi lần nào: lần hỏi của nó còn hiệu lực.
+        await SwitchAsync(false);
+        await SwitchAsync(true);
+        Assert.Equal("san-sang", await ModeAsync());
+
+        // Máy đã hỏi trong lúc tắt thì đang nghỉ 30 giây.
+        await SwitchAsync(false);
+        Assert.True((await app.PollAsync()).Off);
+        await SwitchAsync(true);
+        Assert.Equal("chua-san-sang", await ModeAsync());
+
+        await WaitingPollAsync();
+        Assert.Equal("san-sang", await ModeAsync());
+    }
+
     private sealed class StartedResponse : HttpResponseFeature
     {
         public override bool HasStarted => true;
     }
 
     [Theory]
-    [InlineData(nameof(ZaloPersonalSendController.View), 0)]
-    [InlineData(nameof(ZaloPersonalSendController.Poll), 1050)]
-    public async Task QuietRouteThatThrowsAfterTheResponseStartedIsStillLogged(string action, int delayMs)
+    [InlineData(nameof(ZaloPersonalSendController.View), 0, false)]
+    [InlineData(nameof(ZaloPersonalSendController.Poll), 1050, false)]
+    [InlineData(nameof(ZaloPersonalSendController.Poll), 0, true)]
+    public async Task QuietRouteThatThrowsAfterTheResponseStartedIsStillLogged(string action, int delayMs, bool off)
     {
         await using var app = await SendApp.StartAsync();
         var context = new DefaultHttpContext();
@@ -404,6 +457,7 @@ public sealed class ZaloPersonalSendHttpTests
             ControllerName = "ZaloPersonalSend",
             ActionName = action,
         }), action));
+        if (off) context.Items[ZaloPersonalSendController.PolledWhileOff] = true;
         var middleware = new ApiLogMiddleware(async _ =>
         {
             await Task.Delay(delayMs);
@@ -448,14 +502,14 @@ public sealed class ZaloPersonalSendHttpTests
         await ServedAsync(app, Post, poll);
         Assert.Equal(1, await ApiLogsAsync(app, "Poll"));
 
-        // Trả ngay vì đã tắt, và trạng thái khác 200: vẫn ghi.
+        // Trả ngay vì đã tắt: máy cài xong mà chưa bật hỏi cả ngày, không ghi. Trạng thái khác 200: vẫn ghi.
         await app.Rig.WriteAsync(db => db.ZaloPersonalSendStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Enabled, false)));
         Assert.True((await app.PollAsync()).Off);
         await ServedAsync(app, Post, poll);
-        Assert.Equal(2, await ApiLogsAsync(app, "Poll"));
+        Assert.Equal(1, await ApiLogsAsync(app, "Poll"));
         Assert.Equal(401, (await app.CallAsync(Post, poll, null, new { busy = false })).Status);
         await ServedAsync(app, Post, poll);
-        Assert.Equal(3, await ApiLogsAsync(app, "Poll"));
+        Assert.Equal(2, await ApiLogsAsync(app, "Poll"));
 
         var view = $"{Base}/conversations/{conversation}";
         Assert.Equal(200, (await app.CallAsync(Get, view, app.Minh)).Status);

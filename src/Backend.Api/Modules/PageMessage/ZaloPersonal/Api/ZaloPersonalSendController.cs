@@ -21,6 +21,8 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
     private const string Staff = "Admin,ContentManager,Reviewer";
     private const string DeviceScheme = "ZaloPersonalDevice";
     private const int ClientClosedRequest = 499;
+    /// <summary>Đánh dấu cho ApiLogMiddleware: lần hỏi trả ngay vì gửi tin đang tắt. Nó không đọc nội dung trả lời.</summary>
+    public const string PolledWhileOff = "zalo-send:off";
     /// <summary>Phải ngắn hơn 30 giây: quá thì Chrome có thể tắt phần nền đang chờ phản hồi.</summary>
     private static readonly TimeSpan PollFor = TimeSpan.FromSeconds(25);
     /// <summary>Hỏi lại cơ sở dữ liệu dù không có tín hiệu, để đúng cả khi CRM có nhiều tiến trình.</summary>
@@ -96,7 +98,11 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
         try
         {
             if (await store.BeginPollAsync(DeviceId(), request.Busy, ct) is not { } poll) return DeviceRevoked();
-            if (!poll.Enabled) return Polled(work: false, off: true);
+            if (!poll.Enabled)
+            {
+                HttpContext.Items[PolledWhileOff] = true;
+                return Polled(work: false, off: true);
+            }
             while (!stop.IsCancellationRequested
                 && PollFor - Stopwatch.GetElapsedTime(started) is { } remaining && remaining > TimeSpan.Zero)
             {

@@ -19,10 +19,12 @@ public sealed partial class EfZaloPersonalSendStore
         {
             if (await DeviceChannelAsync(deviceId, ct) != channelId) return (null, false);
             var now = Now;
-            await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now).SetProperty(x => x.SendPollBusy, busy), ct);
             var enabled = settings.EffectiveMode != ZaloPersonalSendOptions.Off
                 && await db.ZaloPersonalSendStates.AnyAsync(x => x.SocialChannelId == channelId && x.Enabled, ct);
+            // Đang tắt thì máy nghỉ 30 giây: không đóng dấu, bỏ cả dấu cũ để vừa bật lại không báo sẵn sàng khi máy còn nghỉ.
+            DateTime? started = enabled ? now : null;
+            await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, started).SetProperty(x => x.SendPollBusy, busy), ct);
             return (new(channelId, enabled), false);
         }, ct);
     }
