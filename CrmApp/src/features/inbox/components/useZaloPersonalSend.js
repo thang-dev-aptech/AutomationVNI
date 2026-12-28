@@ -239,6 +239,14 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
         entry.resendIds.delete(oldId)
         error = ''
       })
+      // Lượt này có thể là của yêu cầu đang hoãn ở khoá người: đã có kết quả nên bỏ chờ; chưa gửi thì giữ chữ.
+      for (const [from, { to }] of waiting) {
+        const source = to === key && drafts.get(from)
+        const sent = source && source.pending
+        if (!sent || sent.requestId !== attempt?.requestId) continue
+        source.pending = null
+        if (attempt.status !== 'chua-gui' && isDraft(source, sent)) clearDraft(from)
+      }
       joinWaiting()
       current.view = view
       const thread = threadKey(attempt)
@@ -271,10 +279,11 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
         return personId ? data.view : data
       } catch (error) {
         if (!alive || mine !== version) return null
-        if (personId && error?.response?.status === 404) update({ gone: true, stale: false })
-        else update({ stale: true })
+        const gone = Boolean(personId) && error?.response?.status === 404
+        update(gone ? { gone, stale: false } : { stale: true })
         schedule()
-        return null
+        // false: người không còn trong danh sách; null: chưa biết.
+        return gone ? false : null
       }
     }
     session.current = current
@@ -307,7 +316,7 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
       current.locked = false
       if (current.alive()) setBusy(false)
       // Đã rời rồi quay lại trong lúc đang gửi: phiên đang mở hỏi lại ngay.
-      else sessions.forEach((other) => { if (other.key === current.key) void other.load() })
+      else sessions.forEach((other) => { if (keyOf(other.key) === keyOf(current.key)) void other.load() })
     }
   }
 
@@ -322,7 +331,7 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
     if (pending && (pending.text !== clean || pending.image !== image || replaced)) {
       const view = await current.load()
       if (!view) {
-        current.setError(NETWORK_ERROR)
+        if (view !== false) current.setError(NETWORK_ERROR)
         return false
       }
       if (entry.pending !== pending) {

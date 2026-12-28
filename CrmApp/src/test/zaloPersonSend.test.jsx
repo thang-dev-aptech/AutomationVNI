@@ -392,4 +392,83 @@ describe('gửi tin cho bạn Zalo chưa có hội thoại', () => {
     expect(box()).toHaveValue('Y\nX')
     expect(box()).not.toBeDisabled()
   })
+
+  /** POST(X) mất phản hồi ở khung người, gõ Y ở hội thoại rồi nối: hai mục được giữ riêng. */
+  const heldPair = async () => {
+    post = lost
+    const result = await show(personUi('a'))
+    type('X')
+    await press(sendButton())
+    await move(result, conversationUi('c1'))
+    type('Y')
+    await run(() => linkDraft('a', 'c1'))
+    expect(screen.getByText(`${UNSURE_LINE} X`)).toBeInTheDocument()
+    return result
+  }
+
+  it.each([
+    ['da-gui', 'Y'],
+    ['chua-gui', 'Y\nX'],
+  ])('CRM trả lượt %s của yêu cầu đang hoãn: ẩn dòng chưa chắc và nối nốt, không tự gửi', async (status, text) => {
+    await heldPair()
+    conversations.c1 = view({ attempt: attempt({ status, reason: status === 'chua-gui' ? 'qua-lau' : null,
+      text: 'X', requestId: posts()[0].body.requestId }) })
+    await wait(15000)
+    expect(screen.queryByText(`${UNSURE_LINE} X`)).toBeNull()
+    expect(retryButton()).toBeNull()
+    expect(box()).toHaveValue(text)
+    expect(posts()).toHaveLength(1)
+  })
+
+  const nextUser = () => run(() => useAuthStore.getState().setAuth('t2', { id: 'u2', displayName: 'Nhân viên B', roles: ['Reviewer'] }))
+
+  it('đổi người dùng khi đang hoãn nối: chữ của người sau không sang hội thoại', async () => {
+    await heldPair()
+    cleanup()
+    await nextUser()
+    await run(() => setDraft(draftKey(null, 'a'), 'của người sau'))
+    await show(conversationUi('c1'))
+    expect(box()).toHaveValue('')
+  })
+
+  it('phản hồi của người trước về sau khi đổi người dùng: không nối nháp của người sau', async () => {
+    const held = hold()
+    post = held.post
+    await show(personUi('a'))
+    type('X')
+    await press(sendButton())
+    cleanup()
+    await nextUser()
+    await run(() => held.ok())
+    await run(() => setDraft(draftKey(null, 'a'), 'của người sau'))
+    await show(conversationUi('c1'))
+    expect(box()).toHaveValue('')
+  })
+
+  it('sửa chữ rồi Gửi mà lần hỏi lại trả 404: chỉ hiện câu không còn trong danh sách', async () => {
+    post = lost
+    await show(personUi('a'))
+    type('X')
+    await press(sendButton())
+    type('X sửa')
+    people.a = 404
+    await press(sendButton())
+    expect(screen.getByTestId('zalo-send-status')).toHaveTextContent(GONE)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(`${UNSURE_LINE} X`)).toBeInTheDocument()
+    expect(box()).toHaveValue('X sửa')
+    expect(posts()).toHaveLength(1)
+  })
+
+  it('POST ở khung người về khi hội thoại đã mở: khung hội thoại hỏi lại ngay', async () => {
+    const held = hold()
+    post = held.post
+    const result = await show(personUi('a'))
+    type('X')
+    await press(sendButton())
+    await move(result, conversationUi('c1'))
+    conversations.c1 = view({ attempt: attempt({ status: 'cho-may', text: 'X', hasMessage: false }) })
+    await run(() => held.ok())
+    expect(screen.getByTestId('zalo-send-attempt')).toHaveTextContent('X')
+  })
 })
