@@ -7082,3 +7082,106 @@ test('Chromium 1.19 CRM bản cũ: không yêu cầu people/*, people = null, ti
     for (const key of ['peopleShare', 'peopleOff', 'peopleSent', 'peopleWait']) assert.equal(await w.store(key), null, key)
   } finally { await w.close() }
 })
+
+test('Chromium 1.19 CRM trả 403 lúc danh sách đang chờ gửi lại: không gửi khi bị chặn, rồi đọc lại đúng một lần sau 1 giờ', { timeout: 200000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await w.run(w.sw, 'globalThis.__testPeopleRetryScale = 100; 1') // lần gửi lại còn lâu mới tới
+    w.crm.people.failFriends = 503
+    const since = Date.now()
+    assert.deepEqual(await toggle19(w, true), { ok: true })
+    await drive19(w, () => friendPuts(w).length === 1, 'chưa gửi danh sách')
+    w.crm.failMessages = 403
+    await push19(w)
+    await w.waitFor(async () => (await w.store('blocked')) === true, 'chưa bị chặn')
+    assert.equal(friendPuts(w).length, 1)
+    w.crm.failMessages = 0; w.crm.people.failFriends = 0
+    await tick19(w)
+    assert.equal(await w.store('blocked'), false)
+    assert.equal((await w.state()).people.sending, false)
+    await readAgain19(w, since)
+  } finally { await w.close() }
+})
+
+for (const mode of [
+  { name: 'trang không nhận được lựa chọn nên chỉ trả mã', version: null },
+  { name: 'trang đọc theo phiên bản khác', version: 99 },
+]) {
+  test(`Chromium 1.19 đang đồng ý mà ${mode.name}: đọc lại sau 1 giờ; Zalo trả 0 dòng thì giữ lịch cũ`, { timeout: 200000 }, async () => {
+    const w = await peopleWorld()
+    try {
+      // Lệnh đồng ý tới trang bị bỏ (version null) hoặc bị đổi số.
+      await w.run(w.sw, `(() => { globalThis.__send = chrome.tabs.sendMessage.bind(chrome.tabs); chrome.tabs.sendMessage = (id, message, options) =>
+        message?.type !== 'people-share' || message.version === null ? __send(id, message, options)
+          : ${mode.version === null ? 'Promise.resolve({ ok: false })' : `__send(id, { ...message, version: ${mode.version} }, options)`}; return 1 })()`)
+      const count = reads(w).length, since = Date.now()
+      assert.deepEqual(await toggle19(w, true), { ok: true })
+      await drive19(w, async () => reads(w).length > count && !(await w.store('activeRun')), 'chưa đọc danh sách')
+      const contacts = await w.store('contacts')
+      assert.deepEqual([contacts.asked, await w.store('peopleWait'), friendPuts(w).length], [true, null, 0])
+      assert.ok(contacts.retryAt >= since + 3600000 && contacts.retryAt <= Date.now() + 3600000, `hẹn đọc lại sai: ${contacts.retryAt - since}`)
+      for (let i = 0; i < 3; i++) await hurry19(w)
+      assert.equal(reads(w).length, count + 1, 'không đọc lại trước 1 giờ')
+      await w.run(w.sw, 'chrome.tabs.sendMessage = __send; 1')
+      await w.setStore({ contacts: { ...contacts, retryAt: 0 } })
+      await drive19(w, () => w.crm.people.lists.length === 1, 'đọc lại mà CRM chưa nhận')
+      // Zalo trả 0 dòng: không gửi gì và không hẹn đọc lại.
+      w.zalo.contacts = []
+      assert.equal((await sendOwn(w, { type: 'contacts-refresh' })).ok, true)
+      await drive19(w, async () => reads(w).length > count + 2 && !(await w.store('activeRun')), 'chưa đọc lần 0 dòng')
+      assert.deepEqual([(await w.store('contacts')).asked, await w.store('peopleWait'), w.crm.people.lists.length], [false, null, 1])
+    } finally { await w.close() }
+  })
+}
+
+test('Chromium 1.19 người dùng tắt giữa lúc chia lô và lúc gửi tin: tin đi không kèm ảnh', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await knownPhotos19(w, ['9001'])
+    await agree19(w)
+    // Lựa chọn đổi đúng sau khi chia lô (lô còn mang ảnh), trước khi POST.
+    await w.run(w.sw, `(() => { const real = C.makeBatches; C.makeBatches = (rows, ...rest) => {
+      const batches = real(rows, ...rest)
+      if (rows.some(row => row.senderAvatar)) { offClicks += 1; shareEpoch += 1; globalThis.__cut = true }
+      return batches
+    }; return 1 })()`)
+    noPhoto19(await sentTo19(w, await push19(w)))
+    assert.equal(await w.run(w.sw, '!!globalThis.__cut'), true, 'lô chưa từng mang ảnh: bài không kiểm được gì')
+    assert.doesNotMatch(JSON.stringify(w.crm.messages), /senderAvatar/)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 xác nhận tắt tới sau khi máy khác đã bật lại: máy này vẫn đọc danh sách cho phiên bản mới', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await agree19(w)
+    let release
+    w.crm.people.holdShare = new Promise(resolve => { release = resolve })
+    const off = toggle19(w, false)
+    await w.waitFor(() => w.crm.channel(UID19).share.version === 2, 'CRM chưa nhận lệnh tắt')
+    w.crm.people.holdShare = null
+    const share = w.crm.setShare(UID19, true)
+    // Đúng việc nhịp báo sống làm khi nhận phiên bản 3 trong lúc lệnh tắt còn chờ xác nhận.
+    await w.run(w.sw, `load().then(state => noteShare(state, ${JSON.stringify(share)})).then(() => 1)`)
+    assert.equal((await w.state()).people.pendingOff, true)
+    release()
+    assert.deepEqual(await off, { ok: true })
+    await drive19(w, () => w.crm.people.lists.length === 2, 'chưa gửi danh sách của phiên bản mới')
+    assert.equal(w.crm.people.lists.at(-1).version, 3)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 phần nền khởi động lại khi đang đồng ý: không bảo trang ngừng lúc chưa biết tab thuộc tài khoản nào', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await agree19(w)
+    for (let round = 0; round < 3; round++) {
+      const before = (await pageLog19(w, '__cmd')).length
+      await w.restartWorker()
+      const shares = async () => (await pageLog19(w, '__cmd')).slice(before).filter(command => command.kind === 'people-share')
+      await w.waitFor(async () => (await shares()).length > 0, 'phần nền vừa dậy chưa báo lựa chọn')
+      await sleep(1000)
+      assert.deepEqual([...new Set((await shares()).map(command => `${command.uid} ${command.version}`))], [`${UID19} 1`])
+    }
+  } finally { await w.close() }
+})

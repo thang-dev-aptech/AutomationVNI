@@ -642,7 +642,13 @@ const applyResponseState = async (state, used, status) => {
     }
     if (kind === 'wrong-account') {
       await save({ blocked: true })
-      if (state.peopleShare) { heldList = null; shareEpoch += 1; pushShare().catch(() => {}) }
+      if (state.peopleShare) {
+        heldList = null
+        shareEpoch += 1
+        // Danh sách chưa tới được CRM thì tính như gửi hỏng. `state` là bản đọc trước khi bị chặn.
+        if (state.peopleWait) await giveUpList({ ...state, blocked: false }, state.peopleWait, Date.now() + PEOPLE_AGAIN_MS)
+        pushShare().catch(() => {})
+      }
       return { ok: false, reauth: false }
     }
     await save({ blocked: false, netError: kind === 'retry' ? (status ? String(status) : 'NETWORK') : '' })
@@ -1782,10 +1788,13 @@ const receivedPhotos = async data => {
 const pushShare = async only => {
   const ids = only === undefined ? (await zaloTabs().catch(() => [])).map(tab => tab.id) : [only]
   await Promise.all(ids.map(async id => {
+    if (!tabs.get(id)) await ensureTabs() // phần nền vừa thức dậy: hỏi các tab xong mới biết tab thuộc tài khoản nào
     const docId = docMem.get(id) ?? (await loadTabDocs())[id]?.docId
     if (!docId) return
     const { out } = await withShare((version, state) => {
       const uid = tabs.get(id) || ''
+      // Chưa biết tài khoản của tab thì không đoán là phải ngừng; trang báo tài khoản là được báo ngay. Lệnh ngừng cho mọi tab thì gửi luôn.
+      if (version !== null && !uid) return null
       return sendTab(id, { type: 'people-share', uid, version: uid && uid === state.pairedUid ? version : null, docId })
     })
     await within(out, 3000)
@@ -1847,18 +1856,23 @@ const sendOff = async timeoutMs => {
   const { status, data } = await callCrm(state, 'PUT', 'people/share', { zaloUserId: state.pairedUid, choice: 'tu-choi' }, timeoutMs)
   if (status === 401) await acceptResponse(state, status)
   if (status !== 200 || !C.validShareState(data)) return false
-  await locked(async () => {
+  const agreed = await locked(async () => {
     const now = await load()
     const link = await linkOf(now)
     const patch = {}
     if (now.peopleOff?.[key] === at) { const { [key]: _done, ...rest } = now.peopleOff; patch.peopleOff = rest }
     // Một lần ghi: không lúc nào activeShare thấy đã hết chờ tắt mà lựa chọn vẫn là bản đồng ý cũ.
     if (link && link === await linkOf(state)) Object.assign(patch, { peopleShare: C.nextShare(now.peopleShare, { uid: now.pairedUid, link, ...data }), peopleSent: null, peopleWait: null })
+    // Máy khác đã bật lại trong lúc chờ: phiên bản đó tới khi còn chờ tắt nên chưa ai xin đọc danh sách cho nó.
+    const unread = patch.peopleShare?.choice === 'dong-y' && !(patch.peopleOff ?? now.peopleOff)?.[key]
+    if (unread) Object.assign(patch, contactPart(now, { asked: true, retryAt: 0 }))
     await save(patch)
     shareEpoch += 1
+    return unread
   })
   await pushShare()
   announce()
+  if (agreed) wakeFriends()
   return true
 }
 let offFlight = null
@@ -2644,6 +2658,9 @@ const finalizeRun = async (run, answer, before = 0, memberIds = [], known = new 
         if (version !== null && phienBan === version && Array.isArray(nguoi)) {
           list = heldList = { link, uid: run.uid, version, nonce: run.nonce, people: C.cleanFriendRows(nguoi, run.uid), cut: cat === true || nguoi.length > C.PEOPLE_MAX }
           patch.peopleWait = { link, uid: run.uid, version, nonce: run.nonce, at: receivedAt }
+        } else if (version !== null && answer.banBe.ds.length && state.peopleWait?.nonce === run.nonce && !contactsOf(state).asked) {
+          // Đang đồng ý mà trang không đưa tên (chưa nhận lựa chọn, hay đọc theo phiên bản khác): đọc lại sau. Zalo trả 0 dòng thì giữ lịch cũ.
+          Object.assign(patch.contacts, { asked: true, retryAt: receivedAt + PEOPLE_AGAIN_MS })
         }
       }
     } else if (run.oldId) {
