@@ -97,15 +97,20 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             EncryptedContent = protector.Protect(upload.Content),
         };
 
-    /// <summary>Có máy đang hỏi chờ mà gửi được ảnh.</summary>
-    private async Task<bool> ImageReadyAsync(Guid channelId, CancellationToken ct)
+    /// <summary>Máy đang hỏi chờ, hoặc đang bận đưa một ảnh lên Zalo (lúc đó máy không hỏi chờ, có thể lâu hơn mốc hỏi chờ).</summary>
+    private IQueryable<ZaloPersonalDeviceModel> ReadyDevices(Guid channelId)
     {
-        var readyFrom = Now - ZaloPersonalSendLedger.ReadyFor;
-        var versions = await db.ZaloPersonalDevices.AsNoTracking()
-            .Where(x => x.SocialChannelId == channelId && x.RevokedAt == null && x.SendPollStartedAt >= readyFrom)
-            .Select(x => x.ExtensionVersion).ToListAsync(ct);
-        return versions.Any(ZaloPersonalSendRules.SendsImages);
+        var now = Now;
+        var pollFrom = now - ZaloPersonalSendLedger.ReadyFor;
+        var claimFrom = now - ZaloPersonalSendLedger.ImageReportWithin;
+        return db.ZaloPersonalDevices.AsNoTracking().Where(x => x.SocialChannelId == channelId && x.RevokedAt == null
+            && (x.SendPollStartedAt >= pollFrom || db.ZaloPersonalSendAttempts.Any(a => a.SocialChannelId == channelId && a.DeviceId == x.Id
+                && a.Status == ZaloPersonalSendStatus.Claimed && a.Kind == ZaloPersonalSendAttemptModel.ImageKind && a.ClaimedAt >= claimFrom)));
     }
+
+    /// <summary>Có máy sẵn sàng mà gửi được ảnh.</summary>
+    private async Task<bool> ImageReadyAsync(Guid channelId, CancellationToken ct)
+        => (await ReadyDevices(channelId).Select(x => x.ExtensionVersion).ToListAsync(ct)).Any(ZaloPersonalSendRules.SendsImages);
 
     private async Task<string> StaffNameAsync(Guid staffId, CancellationToken ct)
     {
@@ -398,11 +403,11 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             .CountAsync(x => x.SocialChannelId == target.ChannelId && x.Status == ZaloPersonalSendStatus.Waiting, ct);
         if (ClaimedToday(state, now) + waiting >= settings.DailyLimit) return ZaloPersonalSendReasons.HetHanMuc;
 
-        var devices = await db.ZaloPersonalDevices.AsNoTracking()
-            .Where(x => x.SocialChannelId == target.ChannelId && x.RevokedAt == null)
-            .Select(x => new { x.SendPollStartedAt, x.LastSeenAt, x.ExtensionVersion }).ToListAsync(ct);
-        if (devices.Any(x => x.SendPollStartedAt >= now - ZaloPersonalSendLedger.ReadyFor)) return Ready;
-        var alive = devices.Where(x => x.LastSeenAt >= now - AliveFor).ToList();
+        if (await ReadyDevices(target.ChannelId).AnyAsync(ct)) return Ready;
+        var aliveFrom = now - AliveFor;
+        var alive = await db.ZaloPersonalDevices.AsNoTracking()
+            .Where(x => x.SocialChannelId == target.ChannelId && x.RevokedAt == null && x.LastSeenAt >= aliveFrom)
+            .Select(x => new { x.ExtensionVersion }).ToListAsync(ct);
         if (alive.Count == 0) return ZaloPersonalSendReasons.KhongCoMay;
         return alive.Any(x => ZaloPersonalSendRules.IsCurrentVersion(x.ExtensionVersion))
             ? ZaloPersonalSendReasons.ChuaSanSang : ZaloPersonalSendReasons.BanCu;

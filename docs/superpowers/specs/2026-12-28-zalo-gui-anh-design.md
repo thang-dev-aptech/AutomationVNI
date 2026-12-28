@@ -29,6 +29,7 @@ Lỗi Zalo ở bước 4 không tạm dừng tài khoản vì chưa phải lời
 | Tải ảnh từ CRM / lên Zalo | – | 20 / 45 giây |
 
 Lượt ảnh kéo dài nên giãn cách 3/10 giây tính từ lúc lượt ảnh **có kết quả**, không phải từ lúc nhận.
+Trong lúc đưa ảnh lên, máy không hỏi chờ; CRM vẫn coi máy đó là sẵn sàng tới hết hạn báo kết quả, nên lượt của khách khác vào hàng chờ bình thường.
 
 ## 4. Máy dùng bản cũ
 

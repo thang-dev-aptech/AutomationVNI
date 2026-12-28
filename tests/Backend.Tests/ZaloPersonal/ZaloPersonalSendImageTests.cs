@@ -324,6 +324,41 @@ public sealed class ZaloPersonalSendImageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AMachineBusyWithAnImageStillCountsAsReady()       // A9, I6
+    {
+        // Máy không hỏi chờ trong lúc đưa ảnh lên; mạng chậm thì lâu hơn mốc 40 giây.
+        var (_, nonce) = await ClaimedAsync(await NewConversationAsync());
+        var other = await NewConversationAsync();
+        rig.Clock.Advance(Seconds(100));
+        var view = (await rig.Store().GetViewAsync(other, default))!;
+        Assert.Equal(("san-sang", true), (view.Mode, view.ImageReady));
+        var text = await rig.SendAsync(other);
+        await SettleAsync();
+        Assert.Equal(ZaloPersonalSendStatus.Waiting, (await rig.AttemptAsync(text)).Status);
+        // Có kết quả rồi mà máy không hỏi chờ lại thì không còn là sẵn sàng.
+        await ReportAsync(nonce, "sent", "9001", photo: Photo);
+        Assert.NotEqual("san-sang", (await rig.Store().GetViewAsync(await NewConversationAsync(), default))!.Mode);
+    }
+
+    [Fact]
+    public async Task ARevokedOrSilentMachineIsNotReadyBecauseOfItsImage()       // A9
+    {
+        await ClaimedAsync(await NewConversationAsync());
+        var other = await NewConversationAsync();
+        rig.Clock.Advance(Seconds(121));
+        Assert.NotEqual("san-sang", (await rig.Store().GetViewAsync(other, default))!.Mode);
+        // Lượt chữ đang giữ không kéo dài mốc 40 giây.
+        await SettleAsync();
+        await rig.ReadyAsync();
+        await rig.SendAsync(other);
+        rig.Clock.Advance(Seconds(10));
+        await rig.ReadyAsync();
+        await rig.ClaimAsync(nonce: Guid.NewGuid());
+        rig.Clock.Advance(Seconds(41));
+        Assert.NotEqual("san-sang", (await rig.Store().GetViewAsync(await NewConversationAsync(), default))!.Mode);
+    }
+
+    [Fact]
     public async Task TheGapStartsWhenTheImageIsDone()       // A10
     {
         var (first, second) = (await NewConversationAsync(), await NewConversationAsync());
