@@ -8,6 +8,8 @@ import InboxChannelBubbles from './components/InboxChannelBubbles'
 import { channelsOfKind, scopeZaloKind, zaloKindOf } from './components/zaloKindFilter'
 import InboxList from './components/InboxList'
 import InboxDetail from './components/InboxDetail'
+import ZaloPeopleResults from './components/ZaloPeopleResults'
+import useZaloPeopleSearch, { showsZaloPeople } from './components/useZaloPeopleSearch'
 import { canReplyTo, conversationKey } from './components/inboxDetailHelpers'
 import { isZaloConversation } from './components/zaloReply'
 import CustomerPanel from './components/CustomerPanel'
@@ -725,8 +727,17 @@ export const InboxFeature = () => {
     markItemReadRef.current = markItemRead
   })
 
+  // Bạn bè Zalo khớp từ khoá, hiện dưới danh sách hội thoại.
+  const zaloPeople = useZaloPeopleSearch({
+    q: filters.keyword,
+    channelId: filters.socialChannelId || null,
+    enabled: showsZaloPeople(filters, !isReadOnly && (isAdmin || isContentManager || isReviewer)),
+  })
+  const [selectedPerson, setSelectedPerson] = useState(null)
+
   const handleSelectItem = (item) => {
     if (!item) return
+    setSelectedPerson(null)
     const key = `${item.kind}:${item.id}`
     const nextSelected = markItemRead(item)
     setSelectedItem(nextSelected)
@@ -943,6 +954,14 @@ export const InboxFeature = () => {
           onLoadMore={loadMore}
           onRetryPage={handleRetryPage}
           listRef={listRef}
+        />
+        <ZaloPeopleResults
+          items={zaloPeople.items}
+          more={zaloPeople.more}
+          error={zaloPeople.error}
+          shownConversationIds={new Set(items.map((item) => item.id))}
+          selectedPersonId={selectedPerson?.personId}
+          onSelect={setSelectedPerson}
         />
         </div>
       </div>
