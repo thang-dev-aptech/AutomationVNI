@@ -1683,7 +1683,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.18.0')
+    assert.equal(report.phienBan, '1.19.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2624,7 +2624,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.18.0')
+    assert.equal(manifest.version, '1.19.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -7245,5 +7245,154 @@ test('Chromium 1.19 gửi lỗi rồi hết lượt trong ngày: công tắc bá
     assert.equal((await sendOwn(w, { type: 'contacts-refresh' })).ok, true)
     await drive19(w, async () => (await w.store('contacts')).error === 'het-han-ngay', 'CRM chưa từ chối vì hết lượt')
     assert.equal((await w.state()).people.error, 'het-han-ngay')
+  } finally { await w.close() }
+})
+
+// ── 1.19.0: thẻ hỏi và công tắc ở bảng bên ──────────────────────────────────
+const CARD19 = `Đưa bạn bè Zalo lên CRM?
+Để nhân viên tìm và nhắn cho người đã kết bạn, tiện ích sẽ gửi lên CRM:
+tên và ảnh của tất cả bạn bè trong tài khoản này;
+ảnh của người đã nhắn trong các nhóm.
+Mọi nhân viên vào được Inbox của CRM đều xem được. Không gửi trường số điện thoại (nhưng tên bạn tự đặt có thể chứa số), không gửi chat ẩn.
+Nếu tài khoản có bạn bè riêng tư, hãy ẩn chat với họ trong Zalo trước, hoặc bấm "Không đưa lên".
+Đồng ý đưa lên
+Không đưa lên`
+const DISCONNECT19 = 'Bạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.'
+const BOX19 = `document.querySelector('[data-part="people"]')`
+const SWITCH19 = `${BOX19}.querySelector('[role="switch"]')`
+const panel19 = async w => {
+  await setupDone(w, UID19)
+  const page = await w.target(`chrome-extension://${w.extId}/panel.html`)
+  await w.waitFor(async () => await w.run(page, `!!document.querySelector('[data-tile="disconnect"]')`), 'chưa hiện màn Chính')
+  return page
+}
+const text19 = (w, page, part) => w.run(page, `${BOX19}.querySelector('[data-part="${part}"]')?.textContent ?? ''`)
+const checked19 = (w, page) => w.run(page, `${SWITCH19}?.getAttribute('aria-checked') ?? 'không có công tắc'`)
+const press19 = (w, page, label) => w.run(page, `[...${BOX19}.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)}).click(); 1`)
+const shareCalls19 = w => w.crm.log.filter(row => row.path === 'people/share').length
+const status19 = (w, page, expected) => w.waitFor(async () => expected.test(await text19(w, page, 'status')), async () => `dòng trạng thái: ${await text19(w, page, 'status')}`)
+
+test('Chromium 1.19 bảng bên: CRM không báo lựa chọn thì không hiện gì', { timeout: 150000 }, async () => {
+  const w = await peopleWorld({ enabled: false })
+  try {
+    const page = await panel19(w)
+    assert.equal(await w.run(page, `${BOX19}.textContent`), '')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 bảng bên: thẻ hỏi, đồng ý, công tắc có số người, bàn phím giữ chỗ, tắt (AC19)', { timeout: 200000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await knownPhotos19(w, ['9001'])
+    const page = await panel19(w)
+    assert.equal((await w.run(page, `${BOX19}.innerText`)).replace(/\n+/g, '\n').trim(), CARD19)
+    // Thẻ ở trên ô tìm chức năng; hai nút ngang hàng, không nút nào được chọn sẵn.
+    assert.equal(await w.run(page, `!!(${BOX19}.compareDocumentPosition(document.querySelector('input.search')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true)
+    const looks = JSON.parse(await w.run(page, `JSON.stringify([...${BOX19}.querySelectorAll('button')].map(b => [b.className, b.autofocus, b === document.activeElement, getComputedStyle(b).color, getComputedStyle(b).backgroundColor, b.offsetWidth]))`))
+    assert.equal(looks.length, 2); assert.deepEqual(looks[0], looks[1]); assert.deepEqual(looks[0].slice(1, 3), [false, false])
+
+    const lists = w.crm.people.lists.length
+    await w.run(page, `const yes = [...${BOX19}.querySelectorAll('button')][0]; yes.focus(); yes.click(); yes.click(); 1`)
+    await w.waitFor(async () => await checked19(w, page) === 'true', 'công tắc chưa bật')
+    assert.equal(shareCalls19(w), 1, 'bấm hai lần liền chỉ gửi một lệnh')
+    assert.equal(await w.run(page, `document.activeElement === ${SWITCH19}`), true, 'bàn phím sang công tắc khi thẻ biến mất')
+    assert.deepEqual(JSON.parse(await w.run(page, `JSON.stringify((s => [s.tagName, s.type, s.textContent.trim(), s.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id)?.getAttribute('role'))])(${SWITCH19}))`)), ['BUTTON', 'button', 'Đưa bạn bè lên CRM', ['status', 'status']])
+    await status19(w, page, /^(Đang đợi đọc danh sách bạn bè|Đã gửi 2 người · .+)$/)
+    await drive19(w, () => w.crm.people.lists.length > lists, 'CRM chưa nhận danh sách')
+    await status19(w, page, /^Đã gửi 2 người · \d\d:\d\d/)
+
+    // Trạng thái tới liên tục: công tắc vẫn là phần tử cũ và còn giữ bàn phím.
+    await w.run(page, `globalThis.__switch = ${SWITCH19}; __switch.focus(); 1`)
+    await w.run(w.sw, 'announce(); 1'); await sleep(800)
+    assert.equal(await w.run(page, `${SWITCH19} === __switch && document.activeElement === __switch`), true)
+
+    assert.doesNotMatch(JSON.stringify(await sendOwn(w, { type: 'technical-report' })), LEAKS19)
+    assert.doesNotMatch(await w.run(page, 'document.documentElement.outerHTML'), LEAKS19)
+
+    for (const type of ['keyDown', 'keyUp']) await w.call('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, ...(type === 'keyDown' ? { text: ' ' } : {}) }, page)
+    await w.waitFor(async () => await checked19(w, page) === 'false', 'phím cách không tắt được công tắc')
+    await w.waitFor(async () => !(await w.state()).people.pendingOff && (await w.state()).people.choice === 'tu-choi', 'CRM chưa nhận lệnh tắt')
+    await status19(w, page, /^$/)
+    assert.equal(await w.run(page, `${SWITCH19} === __switch && document.activeElement === __switch`), true)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 bảng bên: lựa chọn đổi ở máy khác thì vẽ lại, báo và không tự thử lại; CRM lỗi thì thẻ còn đó', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const page = await panel19(w)
+    w.crm.people.failShare = 'drop'
+    await press19(w, page, 'Đồng ý đưa lên')
+    await w.waitFor(async () => await text19(w, page, 'note') === 'Chưa đổi được, hãy thử lại.', 'chưa báo lỗi CRM')
+    assert.equal(await w.run(page, `${BOX19}.querySelectorAll('button:not([aria-disabled="true"])').length`), 2, 'bấm lại được')
+    w.crm.people.failShare = 0
+    w.crm.setShare(UID19, false)
+    const before = shareCalls19(w)
+    await press19(w, page, 'Đồng ý đưa lên')
+    await w.waitFor(async () => await text19(w, page, 'note') === 'Lựa chọn vừa được đổi ở máy khác. Xem lại rồi bấm lần nữa.', 'chưa báo đổi ở máy khác')
+    assert.equal(await checked19(w, page), 'false')
+    await sleep(1500)
+    assert.equal(shareCalls19(w), before + 1, 'không tự gửi lại')
+    // Bấm lần nữa với phiên bản mới thì bật, câu báo cũ biến mất.
+    await w.run(page, `${SWITCH19}.click(); 1`)
+    await w.waitFor(async () => await checked19(w, page) === 'true', 'chưa bật được')
+    assert.equal(await text19(w, page, 'note'), '')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 bảng bên: "Không đưa lên" lúc mất mạng thì ghi đang chờ xoá, kể cả sau khi tải lại bảng', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const page = await panel19(w)
+    w.crm.people.failShare = 'drop'
+    await press19(w, page, 'Không đưa lên')
+    for (const open of [page, await panel19(w)]) {
+      await status19(w, open, /^Đang chờ xoá trên CRM$/)
+      assert.equal(await checked19(w, open), 'false')
+      assert.equal(await w.run(open, `${BOX19}.textContent.includes('Đưa bạn bè Zalo lên CRM?')`), false)
+      assert.equal(await text19(w, open, 'note'), '')
+    }
+    assert.equal((await w.state()).people.choice, 'chua-tra-loi')
+    w.crm.people.failShare = 0
+    await tick19(w)
+    await status19(w, page, /^$/)
+    assert.equal((await w.state()).people.choice, 'tu-choi')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 bảng bên: công tắc ghi lỗi gửi, hết lượt trong ngày, danh sách bị cắt', { timeout: 200000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const page = await panel19(w)
+    await w.run(w.sw, 'globalThis.__testPeopleRetryScale = 0.01; 1')
+    w.crm.people.failFriends = 503
+    await press19(w, page, 'Đồng ý đưa lên')
+    await w.waitFor(async () => await checked19(w, page) === 'true', 'công tắc chưa bật')
+    await drive19(w, async () => (await w.state()).people.error === 'chua-gui-duoc', 'chưa bỏ cuộc')
+    await status19(w, page, /^Chưa gửi được, sẽ thử lại sau$/)
+    w.crm.contactsPerDay = w.crm.grants.filter(grant => grant.kind === 'contact-list').length
+    assert.equal((await sendOwn(w, { type: 'contacts-refresh' })).ok, true)
+    await drive19(w, async () => (await w.store('contacts')).error === 'het-han-ngay', 'CRM chưa từ chối vì hết lượt')
+    await status19(w, page, /^Hôm nay đã hết lượt đọc danh sách, mai thử lại$/)
+    // Danh sách bị cắt: đặt thẳng kết quả đã lưu, không cần dựng 5.001 bạn (AC8b đã kiểm phần gửi).
+    const contacts = await w.store('contacts')
+    await w.setStore({ peopleSent: { uid: UID19, at: Date.now(), count: 5000, cut: true, error: '' }, contacts: { ...contacts, error: '' } })
+    await w.run(w.sw, 'announce(); 1')
+    await status19(w, page, /^Đã gửi 5\.000 người · Chỉ đưa 5\.000 người đầu$/)
+    await w.setStore({ contacts })
+    await w.run(w.sw, 'announce(); 1')
+    await status19(w, page, /^Hôm nay đã hết lượt đọc danh sách, mai thử lại$/)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 Ngắt ở bảng bên và ở popup đều nói bạn bè vẫn còn trên CRM; màn kết nối có dòng mới', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const page = await panel19(w)
+    await w.run(page, `globalThis.confirm = text => { globalThis.__asked = text; return false }; document.querySelector('[data-tile="disconnect"]').click(); 1`)
+    assert.ok((await w.run(page, '__asked')).endsWith(DISCONNECT19))
+    assert.ok((await w.run(w.popup, 'document.body.textContent')).includes('nếu bạn đồng ý ở bước sau, tên và ảnh bạn bè cũng được đưa vào CRM'))
+    await w.run(w.popup, "document.querySelector('#disconnect-button').click()", true)
+    assert.ok((await w.run(w.popup, 'document.body.innerText')).includes(DISCONNECT19))
   } finally { await w.close() }
 })

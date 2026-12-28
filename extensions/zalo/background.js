@@ -1694,7 +1694,7 @@ const friendWait = (state, ms) => ({ friendRetryAt: Math.max(state.friendRetryAt
 const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
 
 // ── Bạn bè của tài khoản đang ghép (1.13.0) ──
-// Chỉ giữ mã người, trong storage.local của trình duyệt này; không gửi về CRM. Ngắt kết nối thì `disconnect` xoá cả hai khoá.
+// Chỉ giữ mã người, trong storage.local của trình duyệt này (tên và ảnh đưa lên CRM sau khi đồng ý không được lưu ở đây). Ngắt kết nối thì `disconnect` xoá cả hai khoá.
 // contacts: { uid, at, count, full, error, triedAt, asked, retryAt }; contactIds: { uid, yes: 'mã,mã', no: 'mã,mã' }.
 const CONTACT_FRESH_MS = 3 * 24 * 3600000 // lấy lỗi nhiều ngày thì không còn dựa vào danh sách để nói "Chưa kết bạn"
 const CONTACT_NO_MAX = 3000 // người được báo riêng là "chưa là bạn" trong lúc chưa có đủ danh sách

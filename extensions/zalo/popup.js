@@ -350,7 +350,7 @@ $('disconnect-button').addEventListener('click', async () => {
   if (!confirming) {
     button.textContent = 'Bấm lần nữa để ngắt'
     button.classList.add('danger-confirm')
-    notice(state?.queueCount ? `Ngắt kết nối sẽ xoá ${state.queueCount} tin đang chờ gửi.` : 'Ngắt kết nối sẽ dừng đưa tin về CRM.')
+    notice(`${state?.queueCount ? `Ngắt kết nối sẽ xoá ${state.queueCount} tin đang chờ gửi.` : 'Ngắt kết nối sẽ dừng đưa tin về CRM.'} Bạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.`)
     confirming = setTimeout(reset, 6000)
     return
   }

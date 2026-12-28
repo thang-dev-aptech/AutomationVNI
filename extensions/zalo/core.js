@@ -1089,7 +1089,7 @@
     try { const url = new URL(String(map?.profile?.[0])); return groupHostOk(url) && !url.username && !url.password ? url.origin : '' } catch { return '' }
   }
   // ── Bạn bè của tài khoản (1.13.0) ───────────────────────────────────────────
-  // Chỉ lấy mã người và cờ "là bạn"; không chép tên, số điện thoại hay ảnh. Kết quả chỉ nằm trong trình duyệt này, không gửi về CRM.
+  // Chỉ lấy mã người và cờ "là bạn"; không chép tên, số điện thoại hay ảnh. Danh sách mã này chỉ nằm trong trình duyệt; tên và ảnh bạn bè (1.19.0, sau khi đồng ý) đi đường riêng.
   const FRIEND_MAX = 20000
   const CONTACT_EVERY_MS = 24 * HOUR_MS
   const contactParams = imei => ({ incInvalid: 1, page: 1, count: FRIEND_MAX, avatar_size: 120, actiontime: 0, imei })

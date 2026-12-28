@@ -15,7 +15,7 @@
   const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
   const invalidate = () => { ++viewToken; lastView = null; openGroup = undefined; moreError = chatsError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
-  const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.')) send({ type: 'disconnect' }) }
+  const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.\n\nBạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
   function iframe() { clear(); header(root, 'Chưa kết nối'); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
   function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill'); motionButton(h) }
@@ -263,10 +263,69 @@
   // Đã hỏi hết chưa chắc đã đủ tên: Zalo có thể không trả tên cho vài nhóm.
   const namesAsked = () => { const n = state.setup?.steps?.names; return n ? n.state === 'done' : state.groupNames?.status === 'done' }
   const namesSub = () => { const n = state.setup?.steps?.names; return n?.missing ? `còn ${n.missing}` : namesAsked() ? 'xong' : n ? 'còn 0' : '' }
+  /* Đưa bạn bè lên CRM (1.19.0): thẻ hỏi khi chưa trả lời; công tắc khi đã trả lời hoặc đang chờ xoá. */
+  let peopleBusy = false, peopleNote = null // câu báo sau một lần bấm, chỉ còn đúng khi lựa chọn chưa đổi tiếp
+  const peopleKey = p => JSON.stringify([state.pairedUid, p?.choice, p?.version, p?.pendingOff])
+  const sentWhen = at => {
+    const date = new Date(at), time = date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+    return date.toDateString() === new Date().toDateString() ? time : `${time} ${date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}`
+  }
+  const shareLine = p => p.pendingOff ? 'Đang chờ xoá trên CRM' : p.choice !== 'dong-y' ? ''
+    : p.error === 'het-han-ngay' ? 'Hôm nay đã hết lượt đọc danh sách, mai thử lại' : p.error ? 'Chưa gửi được, sẽ thử lại sau'
+    : p.cut ? `Đã gửi ${p.count.toLocaleString('vi-VN')} người · Chỉ đưa 5.000 người đầu` : p.at ? `Đã gửi ${p.count.toLocaleString('vi-VN')} người · ${sentWhen(p.at)}` : 'Đang đợi đọc danh sách bạn bè'
+  async function answerPeople(on) {
+    if (peopleBusy) return
+    peopleBusy = true; peopleNote = null; drawPeople()
+    const reply = await send({ type: 'people-share', uid: state.pairedUid, on, version: state.people.version })
+    await refreshState() // vẽ theo lựa chọn và phiên bản mới; không tự gửi lại
+    peopleBusy = false
+    const p = state.people
+    // Tắt mà CRM chưa xác nhận thì ý định đã được giữ: dòng "Đang chờ xoá" đã nói đủ.
+    const text = reply?.ok || reply?.reason === 'chua-ghep' || (!on && p?.pendingOff) ? '' : reply?.reason === 'da-doi' ? 'Lựa chọn vừa được đổi ở máy khác. Xem lại rồi bấm lần nữa.' : 'Chưa đổi được, hãy thử lại.'
+    peopleNote = text ? { text, key: peopleKey(p) } : null
+    drawPeople()
+  }
+  function buildCard(box) {
+    const card = node('section', null, box); node('h2', 'Đưa bạn bè Zalo lên CRM?', card)
+    node('p', 'Để nhân viên tìm và nhắn cho người đã kết bạn, tiện ích sẽ gửi lên CRM:', card)
+    const list = node('ul', null, card); for (const item of ['tên và ảnh của tất cả bạn bè trong tài khoản này;', 'ảnh của người đã nhắn trong các nhóm.']) node('li', item, list)
+    node('p', 'Mọi nhân viên vào được Inbox của CRM đều xem được. Không gửi trường số điện thoại (nhưng tên bạn tự đặt có thể chứa số), không gửi chat ẩn.', card)
+    node('p', 'Nếu tài khoản có bạn bè riêng tư, hãy ẩn chat với họ trong Zalo trước, hoặc bấm "Không đưa lên".', card)
+    // Hai nút giống hệt nhau, không chọn sẵn: người giữ tài khoản phải tự quyết.
+    const acts = node('div', null, card, 'acts-row'); button(acts, 'Đồng ý đưa lên', () => answerPeople(true)); button(acts, 'Không đưa lên', () => answerPeople(false))
+  }
+  function buildSwitch(box) {
+    const section = node('section', null, box), toggle = button(section, '', () => answerPeople(toggle.getAttribute('aria-checked') !== 'true'), 'switch')
+    toggle.classList.remove('btn-outline-primary'); toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-describedby', 'people-status people-note')
+    node('span', 'Đưa bạn bè lên CRM', toggle); node('span', null, toggle, 'track').setAttribute('aria-hidden', 'true')
+    const status = node('p', '', section, 'muted'); status.id = 'people-status'; status.dataset.part = 'status'; status.setAttribute('role', 'status')
+  }
+  /** Cập nhật tại chỗ; chỉ dựng lại khi đổi giữa thẻ và công tắc. */
+  function drawPeople() {
+    const box = root.querySelector('[data-part="people"]'); if (!box) return
+    const p = state.people, kind = !p ? '' : !p.pendingOff && p.choice === 'chua-tra-loi' ? 'card' : 'switch'
+    if (box.dataset.kind !== kind) {
+      const held = box.contains(document.activeElement)
+      box.dataset.kind = kind; box.replaceChildren()
+      if (kind) {
+        kind === 'card' ? buildCard(box) : buildSwitch(box)
+        const note = node('p', '', box.firstElementChild, 'muted'); note.id = 'people-note'; note.dataset.part = 'note'; note.setAttribute('role', 'status')
+        if (held) box.querySelector('[role="switch"]')?.focus() // nút vừa bấm trên thẻ không còn nữa
+      }
+    }
+    if (!kind) return
+    // aria-disabled chứ không disabled: nút đang chọn vẫn giữ bàn phím trong lúc chờ CRM.
+    for (const b of box.querySelectorAll('button')) b.setAttribute('aria-disabled', String(peopleBusy))
+    if (kind === 'switch') {
+      box.querySelector('[role="switch"]').setAttribute('aria-checked', String(!p.pendingOff && p.choice === 'dong-y'))
+      setText(box.querySelector('[data-part="status"]'), shareLine(p))
+    }
+    setText(box.querySelector('[data-part="note"]'), peopleNote?.key === peopleKey(p) ? peopleNote.text : '')
+  }
   function updateHome() {
     const subs = { friends: friends.sub(), chat: `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, old: oldSub(), names: namesSub(), connect: state.crmName || '' }
     for (const [id, text] of Object.entries(subs)) { const el = root.querySelector(`[data-tile="${id}"] .sub`); if (el) el.textContent = text }
-    drawWork()
+    drawWork(); drawPeople()
     root.querySelector('[data-tile="old"]')?.classList.toggle('warning', !!state.halt)
     const existing = root.querySelector('[data-tile="halt"]')
     if (!state.halt) existing?.remove()
@@ -277,7 +336,7 @@
   /** Vì sao ô khách đang khoá: chờ trang Zalo, chưa bấm chat nào, hay chat không được hiện. */
   const lockedText = () => !lastView || lastView.waiting ? 'Đang chờ tab Zalo' : lastView.show === 'no-chat' ? 'Bấm một chat trong Zalo' : lastView.show === 'not-paired' ? 'Chưa kết nối CRM' : 'Không hiện cho chat này'
   function home() {
-    clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
+    clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); node('div', null, body).dataset.part = 'people'; drawPeople(); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
     const work = node('div', null, body, 'work'); work.dataset.part = 'work'; node('div', null, work, 'rows'); node('p', '', work, 'muted').setAttribute('role', 'status'); drawWork()
     const blocked = !lastView || ['blocked', 'no-chat', 'not-paired'].includes(lastView.show), data = lastView?.data || {}, c = data.customer
     const groups = [
