@@ -934,6 +934,8 @@ public sealed class ZaloPersonalSendHttpTests
         }
 
         public Task<ZaloPersonalSendView?> GetViewAsync(Guid conversationId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ZaloPersonalPersonView?> GetPersonViewAsync(Guid personId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ZaloPersonalPersonReply?> CreateForPersonAsync(Guid personId, Guid requestId, string? text, Guid staffId, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendReply?> CreateAsync(Guid conversationId, Guid requestId, string? text, Guid staffId, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendReply?> CreateImageAsync(Guid conversationId, Guid requestId, string? text, ZaloPersonalSendUpload image,
             Guid staffId, CancellationToken ct) => throw new NotSupportedException();

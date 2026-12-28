@@ -76,6 +76,23 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
         return Reply(await store.CreateImageAsync(id, requestId, request.Text, new(content, request.Width, request.Height), UserId(), ct));
     }
 
+    [HttpGet("people/{personId:guid}")]
+    [Authorize(Roles = Staff)]
+    public async Task<IActionResult> PersonView(Guid personId, CancellationToken ct)
+        => await store.GetPersonViewAsync(personId, ct) is { } view ? Ok(ApiResponse.Ok(view)) : Missing();
+
+    [HttpPost("people/{personId:guid}")]
+    [Authorize(Roles = Staff)]
+    [RequestSizeLimit(16 * 1024)]
+    public async Task<IActionResult> CreateForPerson(Guid personId, [FromBody] SendRequest request, CancellationToken ct)
+    {
+        if (request.RequestId is not { } requestId || requestId == Guid.Empty) return Invalid();
+        if (await store.CreateForPersonAsync(personId, requestId, request.Text, UserId(), ct) is not { } reply) return Missing();
+        if (reply.Error is { } reason) return Refused(reason, null);
+        if (reply.View!.Attempt is { } attempt) Log(attempt.Id, attempt.Status, attempt.Reason);
+        return Ok(ApiResponse.Ok(new { reply.ConversationId, reply.View }));
+    }
+
     [HttpPost("attempts/{id:guid}/cancel")]
     [Authorize(Roles = Staff)]
     [RequestSizeLimit(4 * 1024)]
