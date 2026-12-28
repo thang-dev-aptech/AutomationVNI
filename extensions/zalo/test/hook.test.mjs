@@ -985,6 +985,36 @@ test('open-chat: Enter trong input tìm kiếm phát chat null; tab hiện lại
   assert.equal(openEvents(p).length, 2); assert.ok(openEvents(p).every(e => e.chat === null))
 })
 
+// Trang giả có danh sách rộng 300 và thanh tên chat bên phải; `title.textContent` là tên đang hiện.
+const heldPage = async () => {
+  const ids = ['111111111', '222222222', '333333333', '444444444']; const p = await panelSetup(ids.map(userId => ({ userId, isGroup: false })))
+  const box = (left, top, width, height) => () => ({ left, top, width, height, right: left + width, bottom: top + height })
+  const rows = openRows(ids); Object.assign(rows[0].parentElement, { isConnected: true, getBoundingClientRect: box(0, 100, 300, 600) })
+  for (const row of rows) row.querySelector = selector => selector === '.conv-item-title__name' ? { textContent: ' Khách  An ' } : null
+  const title = { isConnected: true, parentElement: null, textContent: 'Khách An', getBoundingClientRect: box(320, 20, 100, 20) }
+  p.doc.createTreeWalker = () => { let done = false; return { nextNode: () => done ? null : (done = true, { data: title.textContent, parentElement: title }) } }
+  p.sandbox.getComputedStyle = () => ({ overflowY: 'visible' })
+  const at = x => { for (const l of p.listeners) l.fn({ target: panelEl({}), isTrusted: true, clientX: x }) }
+  const back = () => { Object.defineProperty(p.doc, 'visibilityState', { value: 'visible', configurable: true }); p.doc.dispatchEvent(new Event('visibilitychange')) }
+  p.click(rows[0]); assert.equal(openEvents(p).at(-1).chat.threadId, ids[0])
+  return { p, ids, title, at, back, count: () => openEvents(p).length }
+}
+test('open-chat 1.17.1: tên chat còn hiện thì bấm khung hội thoại, gõ phím, quay lại tab không phát gì', async () => {
+  const w = await heldPage(); w.at(500); w.p.keydown({ closest: () => null }); w.back()
+  assert.equal(w.count(), 1); assert.equal((await panelReport(w.p)).moChat.giu, 3)
+  assert.doesNotMatch(JSON.stringify(w.p.events), /Khách/)
+})
+test('open-chat 1.17.1: tên khác, bấm trong cột danh sách, không rõ toạ độ hoặc gõ ô tìm kiếm thì bỏ', async () => {
+  for (const act of [w => { w.title.textContent = 'Khách Bình'; w.p.fake.mono += 2000; w.at(500) }, w => w.at(100), w => w.at(undefined), w => w.p.keydown({ closest: s => s === 'input' ? {} : null })]) {
+    const w = await heldPage(); act(w)
+    assert.equal(w.count(), 2); assert.equal(openEvents(w.p).at(-1).chat, null); assert.ok(!openEvents(w.p).at(-1).blocked)
+  }
+})
+test('open-chat 1.17.1: chat đang giữ bị ẩn thì báo chặn dù tên còn hiện', async () => {
+  const w = await heldPage(); w.p.hide([w.ids[0]]); w.at(500)
+  assert.deepEqual(openEvents(w.p).at(-1), { kind: 'open-chat', ownerUid: 'me', chat: null, blocked: true })
+})
+
 test('friend: không có prepare hợp lệ thì fire không phát', async () => {
   const p = makePage(); p.login('me'); p.hide([])
   for (const extra of [{ phone: '+84901234567' }, { message: 'xin chào' }]) {
