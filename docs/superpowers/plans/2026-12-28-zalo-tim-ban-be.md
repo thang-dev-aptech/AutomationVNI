@@ -321,20 +321,20 @@ Quy tắc:
 ### Task 9: Thẻ hỏi, công tắc, README, bản 1.19.0
 
 **Files:**
-- Modify: `extensions/zalo/panel-home.js`, tệp CSS của bảng bên, `popup.html`, `manifest.json` (1.19.0), `README.md`, câu "không gửi về CRM" trong chú thích `core.js` và `background.js` đã cũ
+- Modify: `extensions/zalo/panel-home.js`, tệp CSS của bảng bên, `popup.html`, `popup.js`, `manifest.json` (1.19.0), `README.md`, câu "không gửi về CRM" trong chú thích `core.js` và `background.js` đã cũ
 - Test: `chromium.test.mjs`, bài kiểm số bản trong `core.test.mjs` nếu có
 
 Nội dung:
 - `pendingOff` được xét trước tiên: luôn vẽ công tắc ở trạng thái tắt với "Đang chờ xoá trên CRM", kể cả khi `choice` còn là `chua-tra-loi`.
 - Thẻ ở đầu màn Chính (trên ô tìm chức năng) khi `people.choice === 'chua-tra-loi'` và không `pendingOff`: chữ đúng nguyên văn spec 4.1, hai nút. Không nhấp nháy, không mở cửa sổ.
-- Công tắc **"Đưa bạn bè lên CRM"** (nút `role="switch"`, `aria-checked`) khi đã trả lời. Dòng trạng thái, theo thứ tự ưu tiên: `pendingOff` → "Đang chờ xoá trên CRM"; `cut` → "Đã gửi 5.000 người · Chỉ đưa 5.000 người đầu"; lỗi → "Chưa gửi được, sẽ thử lại sau"; hết lượt trong ngày → "Hôm nay đã hết lượt đọc danh sách, mai thử lại"; đã gửi → "Đã gửi {n} người · {giờ}"; còn lại → "Đang đợi đọc danh sách bạn bè".
+- Công tắc **"Đưa bạn bè lên CRM"** (nút `role="switch"`, `aria-checked`) khi đã trả lời. Dòng trạng thái, theo thứ tự ưu tiên: `pendingOff` → "Đang chờ xoá trên CRM"; hết lượt trong ngày (`error: 'het-han-ngay'`) → "Hôm nay đã hết lượt đọc danh sách, mai thử lại"; lỗi gửi → "Chưa gửi được, sẽ thử lại sau"; `cut` → "Đã gửi 5.000 người · Chỉ đưa 5.000 người đầu"; đã gửi → "Đã gửi {n} người · {giờ}"; còn lại → "Đang đợi đọc danh sách bạn bè".
 - `da-doi` → "Lựa chọn vừa được đổi ở máy khác. Xem lại rồi bấm lần nữa."; `loi-crm` → "Chưa đổi được, hãy thử lại."
 - `people === null` → không hiện gì.
 - Cập nhật tại chỗ trong `updateHome()`; nút đang chọn không mất chỗ đứng của bàn phím.
-- Màn xác nhận kết nối (`popup.html`, danh sách "Khi kết nối") và hộp xác nhận "Ngắt": thêm đúng câu ở spec 4.2 và 4.5.
+- Màn xác nhận kết nối (`popup.html`, danh sách "Khi kết nối") và **cả hai** đường xác nhận Ngắt (`confirm` ở `panel-home.js`, thông báo lần bấm đầu ở `popup.js`, giữ cảnh báo số tin đang chờ): thêm đúng câu ở spec 4.2 và 4.5.
 - README: sửa hai câu quy định cũ nêu ở spec mục 2, thêm mục 1.19.0 (dữ liệu nào lên, khi nào, tắt thế nào, giới hạn ở spec mục 10, phép đo mục 9).
 
-- [ ] **Step 1: Bài Chromium đỏ:** thẻ hiện khi chưa trả lời, bấm "Không đưa lên" → công tắc tắt; bấm "Đồng ý đưa lên" → công tắc bật, có số người; `da-doi` vẽ lại đúng lựa chọn mới; chờ xoá hiện đúng chữ sau khi tải lại bảng, kể cả khi bấm "Không đưa lên" lúc mất mạng từ trạng thái chưa trả lời; báo cáo kỹ thuật không có tên, mã, ảnh mẫu (AC 19).
+- [ ] **Step 1: Bài Chromium đỏ:** thẻ hiện khi chưa trả lời, bấm "Không đưa lên" → công tắc tắt; bấm "Đồng ý đưa lên" → công tắc bật, có số người; `da-doi` vẽ lại đúng lựa chọn mới; chờ xoá hiện đúng chữ sau khi tải lại bảng, kể cả khi bấm "Không đưa lên" lúc mất mạng từ trạng thái chưa trả lời; báo cáo kỹ thuật không có tên, mã, ảnh mẫu (AC 19); gửi hỏng rồi hết lượt trong ngày, và `cut` rồi hết lượt → công tắc ghi hết lượt; Ngắt từ bảng bên và từ popup đều hiện câu ở spec 4.5.
 - [ ] **Step 2–4: đỏ, viết mã, xanh**; chạy lại toàn bộ test Node của tiện ích. **Step 5: Commit** `feat(zalo-ext): hỏi trước khi đưa bạn bè lên CRM (1.19.0)`
 
 ### Task 10: Khung gửi dùng được cho người chưa có hội thoại
@@ -361,12 +361,12 @@ Nội dung:
 
 **Interfaces:**
 - `showsZaloPeople(filters, canSend)` → boolean: có quyền gửi (Admin, ContentManager, Reviewer, không chỉ đọc), từ khoá sau cắt ≥ 2 ký tự, `kind` không phải bình luận, `source` trống hoặc `zalo`, `zaloKind` không phải `oa`.
-- `useZaloPeopleSearch({ q, channelId, enabled })` → `{ items, more, error }`; đợi 300 ms, huỷ yêu cầu cũ, chỉ nhận kết quả của từ khoá hiện tại; tắt thì trả rỗng ngay.
+- `useZaloPeopleSearch({ q, channelId, enabled })` → `{ items, more, error }`; đợi 300 ms, huỷ yêu cầu cũ, kết quả được lưu kèm cặp `(q, channelId)` của nó và chỉ trả ra khi cả hai khớp ngay trong lần vẽ hiện tại (không đợi effect), nên đổi từ khoá hay đổi tài khoản thì dòng cũ biến mất ngay; tắt thì trả rỗng ngay.
 - `<ZaloPeopleResults items more error shownConversationIds selectedPersonId onSelect />`.
 
 Vị trí: dưới danh sách hội thoại, vùng cuộn riêng cao tối đa 40% cột, để luôn thấy khi có nhiều hội thoại khớp. Mỗi dòng là nút: ảnh (hỏng thì chữ cái đầu, dùng thành phần ảnh đang có), tên, tên tài khoản, "Đã có hội thoại" nếu có. Bỏ dòng có hội thoại đang nằm trong danh sách phía trên. `more` → "Gõ thêm để thu hẹp". Không có ai → không hiện mục. Lỗi → "Chưa tìm được bạn bè Zalo".
 
-- [ ] **Step 1: Viết test đỏ** (AC 9): 1 ký tự → không gọi; 2 ký tự → gọi với đúng `channelId`; vai trò khác, nguồn Facebook, loại OA, chỉ bình luận → không gọi; `more` hiện câu; hội thoại đã có ở trên không lặp; kết quả cũ về muộn bị bỏ; từ khoá không nằm trong URL yêu cầu.
+- [ ] **Step 1: Viết test đỏ** (AC 9): 1 ký tự → không gọi; 2 ký tự → gọi với đúng `channelId`; vai trò khác, nguồn Facebook, loại OA, chỉ bình luận → không gọi; `more` hiện câu; hội thoại đã có ở trên không lặp; kết quả cũ về muộn bị bỏ; A đã hiện kết quả → đổi bộ lọc sang tài khoản B, cùng từ khoá, phản hồi của B bị giữ → dòng của A không còn ngay ở lần vẽ đó, cả trong 300 ms chờ; từ khoá không nằm trong URL yêu cầu.
 - [ ] **Step 2–4: đỏ, viết mã, xanh; lint. Step 5: Commit** `feat(crm): tìm bạn bè Zalo trong Inbox`
 
 ### Task 12: Khung chat trống và chuyển sang hội thoại thật
@@ -386,9 +386,11 @@ Quy tắc:
 - Đang có `selectedPerson` thì `loadList` không tự chọn hội thoại nào. Kiểm bằng ref cập nhật ngay trong hàm chọn người, đọc **sau** `await`, ngay trước `autoSelect`; chọn người cũng bỏ `id` khỏi URL và đặt `invalidatedDeepLinkIdRef` như khi đổi nguồn.
 - Chọn một hội thoại, đổi nguồn, đổi tài khoản, hoặc đổi bộ lọc sang OA hay chỉ bình luận (bộ lọc mới không còn gồm chat 1-1 Zalo cá nhân) → bỏ `selectedPerson`. Đổi từ khoá thì giữ.
 - `onConversation(id)` → mở hội thoại thật nếu người đó vẫn đang được chọn, rồi tải lại danh sách nền.
+- `loadList` tiền cảnh chụp `selectSeqRef` ngay khi bắt đầu. Khi danh sách trả về mà số đã đổi: vẫn cập nhật danh sách, nhưng bỏ toàn bộ phần đổi lựa chọn, kể cả nhánh chọn `null` khi danh sách rỗng, và không đánh dấu đã đọc. Quy tắc này áp cho cả hội thoại thật lẫn `selectedPerson`.
+- Admin chưa bật gửi (`chua-bat`): khung người hiện lý do cùng ô soạn khoá, đúng spec 5.4. `modeText('chua-bat')` đang là `hidden`, và `guide` do `InboxDetail` truyền riêng, nên `ZaloPersonDraft` phải tự truyền `guide`.
 - Một số thứ tự `selectSeqRef` tăng ở mọi thao tác chọn người, chọn hội thoại, quay lại, đổi phạm vi. `openConversation` nhớ số này trước `getMessage` và kiểm lại sau đó, trước khi đổi khung hay đánh dấu đã đọc; lệch thì bỏ. Tải hội thoại lỗi thì giữ khung hiện tại và cho thử lại; không gửi lại tin.
 
-- [ ] **Step 1: Viết test đỏ:** bấm người chưa có hội thoại rồi thoát → không có yêu cầu ghi nào (AC 10); gửi xong → khung chuyển sang hội thoại, nút ảnh mở (AC 10b); người đã có hội thoại → mở đúng hội thoại (AC 9); đổi sang hội thoại khác khi đang gửi → không bị kéo về; danh sách tải lại khi đang xem người → vẫn ở khung đó; bắt đầu tải → chọn người → danh sách mới trả về → vẫn đúng khung, không có yêu cầu đánh dấu đã đọc; đổi loại sang OA → khung đóng; bấm A (đã có hội thoại, chi tiết đang tải) rồi bấm B → B vẫn mở, không có yêu cầu đánh dấu đã đọc cho A; công tắc tắt giữa chừng → báo và giữ chữ.
+- [ ] **Step 1: Viết test đỏ:** bấm người chưa có hội thoại rồi thoát → không có yêu cầu ghi nào (AC 10); gửi xong → khung chuyển sang hội thoại, nút ảnh mở (AC 10b); người đã có hội thoại → mở đúng hội thoại (AC 9); đổi sang hội thoại khác khi đang gửi → không bị kéo về; danh sách tải lại khi đang xem người → vẫn ở khung đó; bắt đầu tải → chọn người → danh sách mới trả về → vẫn đúng khung, không có yêu cầu đánh dấu đã đọc; đổi loại sang OA → khung đóng; bấm A (đã có hội thoại, chi tiết đang tải) rồi bấm B → B vẫn mở, không có yêu cầu đánh dấu đã đọc cho A; danh sách của từ khoá đang tải → mở A từ mục bạn bè → danh sách trả về chỉ có B chưa đọc, hoặc rỗng → A vẫn mở, không đánh dấu đã đọc B; `chua-bat` → thấy lý do, ô soạn khoá; công tắc tắt giữa chừng → báo và giữ chữ.
 - [ ] **Step 2–4: đỏ, viết mã, xanh**; chạy cả bộ vitest, lint, build. **Step 5: Commit** `feat(crm): nhắn tin đầu tiên cho bạn bè Zalo ngay trong Inbox`
 
 ## Kiểm chứng cuối
