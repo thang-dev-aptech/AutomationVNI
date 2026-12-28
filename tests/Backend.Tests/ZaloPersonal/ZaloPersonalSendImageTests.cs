@@ -48,6 +48,9 @@ public sealed class ZaloPersonalSendImageTests : IAsyncLifetime
         => Assert.Equal(ZaloPersonalSendReportStatus.Ok,
             await rig.Store().ReportAsync(rig.Device, new(nonce, outcome, msgId, null, reason, photo, thumb), default));
 
+    private Task<int> RevokeAsync(DateTime? at)
+        => rig.ReadAsync(db => db.ZaloPersonalDevices.Where(x => x.Id == rig.Device).ExecuteUpdateAsync(x => x.SetProperty(d => d.RevokedAt, at)));
+
     private static byte[] Png() => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. new byte[20]];
     private static byte[] Webp() => [.. "RIFF"u8, 1, 2, 3, 4, .. "WEBP"u8, .. new byte[20]];
 
@@ -345,7 +348,12 @@ public sealed class ZaloPersonalSendImageTests : IAsyncLifetime
     {
         await ClaimedAsync(await NewConversationAsync());
         var other = await NewConversationAsync();
-        rig.Clock.Advance(Seconds(121));
+        rig.Clock.Advance(Seconds(60));
+        await RevokeAsync(rig.Now);
+        Assert.NotEqual("san-sang", (await rig.Store().GetViewAsync(other, default))!.Mode);
+        await RevokeAsync(null);
+        Assert.Equal("san-sang", (await rig.Store().GetViewAsync(other, default))!.Mode);
+        rig.Clock.Advance(Seconds(61));
         Assert.NotEqual("san-sang", (await rig.Store().GetViewAsync(other, default))!.Mode);
         // Lượt chữ đang giữ không kéo dài mốc 40 giây.
         await SettleAsync();
