@@ -174,7 +174,7 @@ Người nhận do CRM quyết định, nên tiện ích 1.17.0 vẫn phát đư
 
 ### 6.6. Giữ chat mới khi máy khác đồng bộ
 
-`PUT chats` thay toàn bộ danh sách chat của tài khoản, nên máy khác chưa biết chat mới có thể xoá nó ngay sau khi gửi. Vì vậy `ReplaceChatsAsync` giữ lại dòng chat 1-1 mà hội thoại có lượt `FromPersonId` **đang mở hoặc được tạo trong 24 giờ qua**. Sau đó các máy đã tự thấy tin và tự thêm chat; dòng chat theo quy tắc cũ. Lượt gửi vào hội thoại thường không được giữ kiểu này.
+`PUT chats` thay toàn bộ danh sách chat của tài khoản, nên máy khác chưa biết chat mới có thể xoá nó ngay sau khi gửi. Vì vậy `ReplaceChatsAsync` giữ lại dòng chat 1-1 mà hội thoại có lượt `FromPersonId` **đang mở hoặc được tạo trong 24 giờ qua**. Sau đó các máy đã tự thấy tin và tự thêm chat; dòng chat theo quy tắc cũ. Lượt gửi vào hội thoại thường không được giữ kiểu này. Gửi lại một lượt có `FromPersonId` thì lượt mới mang theo giá trị đó, nên chat vẫn được giữ.
 
 Người phụ trách theo đúng quy tắc 1.17.0: người gửi **thành công** đầu tiên, nếu hội thoại chưa có ai. Không thêm quy tắc mới.
 
