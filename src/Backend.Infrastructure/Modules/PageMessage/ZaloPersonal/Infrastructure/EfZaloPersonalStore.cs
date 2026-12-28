@@ -236,6 +236,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
 
     /// <summary>Tên tạm tiện ích dùng khi chưa đọc được tên tài khoản. Phải trùng với chữ trong tiện ích.</summary>
     private const string UnknownAccountName = "Tài khoản Zalo";
+    private static readonly TimeSpan NewChatKeptFor = TimeSpan.FromHours(24);
 
     public Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct)
         => HeartbeatAsync(deviceId, zaloUserId, displayName, ct, null);
@@ -282,7 +283,9 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var now = clock.GetUtcNow().UtcDateTime;
         var existing = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == identity.ChannelId).ToListAsync(ct);
         var desired = chats.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
-        db.ZaloPersonalSelectedChats.RemoveRange(existing.Where(x => !desired.Contains((x.IsGroup, x.ThreadId))));
+        var kept = await NewChatKeysAsync(identity.ChannelId, now, ct);
+        db.ZaloPersonalSelectedChats.RemoveRange(existing.Where(x => !desired.Contains((x.IsGroup, x.ThreadId))
+            && (x.IsGroup || !kept.Contains("zalo-direct:" + x.ThreadId))));
         var oldKeys = existing.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
         db.ZaloPersonalSelectedChats.AddRange(chats.Where(x => !oldKeys.Contains((x.IsGroup, x.ThreadId)))
             .Select(x => new ZaloPersonalSelectedChatModel { SocialChannelId = identity.ChannelId,
@@ -302,6 +305,20 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await UpdateAvatarsAsync(identity.ChannelId, chats, ct);
         await tx.CommitAsync(ct);
         return true;
+    }
+
+    /// <summary>
+    /// Hội thoại 1-1 CRM vừa mở cho một người bạn: còn lượt đang mở, hoặc có lượt tạo trong 24 giờ qua. Dòng chat của chúng không bị
+    /// máy khác (chưa biết chat mới) xoá mất; sau đó các máy đã tự thấy tin và tự thêm chat.
+    /// </summary>
+    private async Task<HashSet<string>> NewChatKeysAsync(Guid channelId, DateTime now, CancellationToken ct)
+    {
+        var since = now - NewChatKeptFor;
+        return [.. await (from a in db.ZaloPersonalSendAttempts.AsNoTracking()
+                          join p in db.PageConversations.AsNoTracking() on a.PageConversationId equals p.Id
+                          where a.SocialChannelId == channelId && a.FromPersonId != null && (a.IsOpen || a.CreatedAt >= since)
+                              && !p.IsDeleted && p.ExternalConversationId.StartsWith("zalo-direct:")
+                          select p.ExternalConversationId).ToListAsync(ct)];
     }
 
     /// <summary>

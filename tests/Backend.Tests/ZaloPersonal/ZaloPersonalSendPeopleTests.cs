@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -14,14 +15,15 @@ public sealed class ZaloPersonalSendPeopleTests
     private const string Photo = "https://s120-ava-talk.zadn.vn/a/b.jpg";
     private const string Hello = "Dạ chào bạn";
 
-    private static async Task<Guid> AddFriendAsync(SendRig rig, string zaloUserId = Friend, string name = FriendName)
+    private static async Task<Guid> AddFriendAsync(SendRig rig, string zaloUserId = Friend, string name = FriendName,
+        Guid? channel = null)
     {
         var id = Guid.NewGuid();
         await rig.WriteAsync(db =>
         {
             db.ZaloPersonalPeople.Add(new ZaloPersonalPersonModel
             {
-                Id = id, SocialChannelId = rig.Channel, ZaloUserId = zaloUserId, Name = name, SearchName = "x",
+                Id = id, SocialChannelId = channel ?? rig.Channel, ZaloUserId = zaloUserId, Name = name, SearchName = "x",
                 AvatarUrl = Photo, IsFriend = true, UpdatedAt = rig.Now
             });
             return Task.CompletedTask;
@@ -318,6 +320,234 @@ public sealed class ZaloPersonalSendPeopleTests
         Assert.Equal("chua-bat", (await rig.Store().GetPersonViewAsync(person, default))!.View.Mode);
         Assert.Equal("chua-bat", (await CreateAsync(rig, person))!.Error);
         Assert.Equal((0, 0, 0), await CountsAsync(rig));
+    }
+
+    private static Task<List<string>> ChatRowsAsync(SendRig rig)
+        => rig.ReadAsync(db => db.ZaloPersonalSelectedChats.Select(x => x.ThreadId).OrderBy(x => x).ToListAsync());
+
+    private static Task RemoveChatRowsAsync(SendRig rig) => rig.WriteAsync(db => db.ZaloPersonalSelectedChats.ExecuteDeleteAsync());
+
+    /// <summary>Máy thứ hai của cùng tài khoản, chưa biết chat mới, ghi đè danh sách chat bằng danh sách trống.</summary>
+    private static async Task SyncEmptyListAsync(SendRig rig, Guid device)
+        => Assert.True(await new EfZaloPersonalStore(rig.NewDb(), rig.Clock).ReplaceChatsAsync(device, SendRig.Uid, [], default));
+
+    /// <summary>Một lượt "Chưa rõ" còn mở trong hội thoại đã có.</summary>
+    private static async Task<Guid> UnknownAsync(SendRig rig, Guid conversation, bool image = false)
+    {
+        var attempt = image ? await rig.SendImageAsync(conversation) : await rig.SendAsync(conversation);
+        var nonce = Guid.NewGuid();
+        await rig.ClaimAsync(nonce: nonce);
+        await rig.ReportAsync(nonce, "unknown");
+        await rig.ReadyAsync();
+        return attempt;
+    }
+
+    [Theory]                                                  // AC14
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Other_device_sync_keeps_new_chat(bool reportFirst)
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        var other = await rig.PairAsync();
+        var reply = await CreateAsync(rig, person);
+        var conversation = reply!.ConversationId!.Value;
+
+        await SyncEmptyListAsync(rig, other);
+        var nonce = Guid.NewGuid();
+        await rig.ClaimAsync(nonce: nonce);
+        await SyncEmptyListAsync(rig, other);
+        if (reportFirst) await rig.ReportAsync(nonce, "sent", "9001");
+        await rig.EchoAsync(conversation, "9001", Hello);
+        if (!reportFirst) await rig.ReportAsync(nonce, "sent", "9001");
+
+        Assert.Equal([Friend], await ChatRowsAsync(rig));
+        var results = await rig.ReceiveAsync(rig.Device, SendRig.Uid, [Incoming(rig, "9002")]);
+        Assert.Equal("accepted", Assert.Single(results).Status);
+        Assert.Equal(2, (await rig.MessagesAsync(conversation)).Count);
+    }
+
+    [Fact]                                                    // AC15
+    public async Task Kept_only_24_hours_and_only_for_people_attempts()
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        const string open = "2002", ordinary = "1001";
+        var other = await rig.PairAsync();
+        var openPerson = await AddFriendAsync(rig, open);
+
+        Assert.Null((await CreateAsync(rig, openPerson))!.Error);
+        var nonce = Guid.NewGuid();
+        await rig.ClaimAsync(nonce: nonce);
+        await rig.ReportAsync(nonce, "unknown");
+        await rig.ReadyAsync();
+        var closed = (await CreateAsync(rig, person))!.View!.Attempt!.Id;
+        Assert.Null((await rig.Store().CancelAsync(closed, rig.Minh, default))!.Error);
+        var plain = await rig.SendAsync(await rig.ConversationAsync(ordinary));
+        Assert.Null((await rig.Store().CancelAsync(plain, rig.Minh, default))!.Error);
+
+        rig.Clock.Advance(TimeSpan.FromHours(24));
+        await SyncEmptyListAsync(rig, other);
+        Assert.Equal([Friend, open], await ChatRowsAsync(rig));
+
+        rig.Clock.Advance(TimeSpan.FromSeconds(1));
+        await SyncEmptyListAsync(rig, other);
+        Assert.Equal([open], await ChatRowsAsync(rig));
+    }
+
+    [Fact]                                                    // AC15b
+    public async Task Friend_conversation_without_chat_row_sends_again()
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        var conversation = await rig.ConversationAsync(Friend);
+        await RemoveChatRowsAsync(rig);
+
+        Assert.Equal("san-sang", (await rig.Store().GetViewAsync(conversation, default))!.Mode);
+        Assert.Equal("san-sang", (await rig.Store().GetPersonViewAsync(person, default))!.View.Mode);
+        Assert.Empty(await ChatRowsAsync(rig));
+
+        var attempt = await rig.SendAsync(conversation, Hello);
+
+        Assert.Equal([Friend], await ChatRowsAsync(rig));
+        Assert.Equal(person, (await rig.AttemptAsync(attempt)).FromPersonId);
+        Assert.Equal(Hello, (await rig.ClaimAsync()).Text);
+    }
+
+    [Fact]                                                    // AC15b
+    public async Task Conversation_with_chat_row_gets_no_person_mark()
+    {
+        var (people, rig, _) = await StartAsync();
+        await using var _1 = people;
+
+        var attempt = await rig.SendAsync(await rig.ConversationAsync(Friend));
+
+        Assert.Null((await rig.AttemptAsync(attempt)).FromPersonId);
+    }
+
+    [Theory]                                                  // AC15b
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Not_a_friend_without_chat_row_still_refused(bool image)
+    {
+        var (people, rig, _) = await StartAsync();
+        await using var _1 = people;
+        await rig.VersionAsync("1.18.0");
+        var conversation = await rig.ConversationAsync(Friend);
+        await RemoveChatRowsAsync(rig);
+        await rig.WriteAsync(db => db.ZaloPersonalPeople.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsFriend, false)));
+
+        var reply = image
+            ? await rig.Store().CreateImageAsync(conversation, Guid.NewGuid(), null, new(SendRig.Jpeg(), 640, 480), rig.Minh, default)
+            : await rig.Store().CreateAsync(conversation, Guid.NewGuid(), Hello, rig.Minh, default);
+
+        Assert.Equal("khong-gui-duoc", reply!.Error);
+        Assert.Empty(await ChatRowsAsync(rig));
+        Assert.Equal(0, await rig.AttemptCountAsync());
+    }
+
+    [Theory]                                                  // AC15b
+    [InlineData("   ", "sai-noi-dung")]
+    [InlineData(Hello, "dang-co-tin")]
+    public async Task Refused_friend_conversation_writes_no_chat_row(string text, string reason)
+    {
+        var (people, rig, _) = await StartAsync();
+        await using var _1 = people;
+        var conversation = await rig.ConversationAsync(Friend);
+        if (reason == "dang-co-tin") await rig.SendAsync(conversation);
+        await RemoveChatRowsAsync(rig);
+
+        var reply = await rig.Store().CreateAsync(conversation, Guid.NewGuid(), text, rig.Minh, default);
+
+        Assert.Equal(reason, reply!.Error);
+        Assert.Empty(await ChatRowsAsync(rig));
+    }
+
+    [Theory]                                                  // AC15c
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resend_readmits_text_and_image(bool image)
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        await rig.VersionAsync("1.18.0");
+        var old = await UnknownAsync(rig, await rig.ConversationAsync(Friend), image);
+        await RemoveChatRowsAsync(rig);
+
+        if (image)
+        {
+            await rig.VersionAsync("1.17.0");
+            var refused = await rig.Store().ResendAsync(old, Guid.NewGuid(), rig.Minh, default);
+            Assert.Equal("ban-cu-anh", refused!.Error);
+            Assert.Empty(await ChatRowsAsync(rig));
+            Assert.True((await rig.AttemptAsync(old)).IsOpen);
+            Assert.Equal(1, await rig.AttemptCountAsync());
+            await rig.VersionAsync("1.18.0");
+        }
+
+        var reply = await rig.Store().ResendAsync(old, Guid.NewGuid(), rig.Minh, default);
+
+        Assert.Null(reply!.Error);
+        Assert.Equal([Friend], await ChatRowsAsync(rig));
+        var attempt = await rig.AttemptAsync(reply.View!.Attempt!.Id);
+        Assert.Equal((old, person), (attempt.RetryOfAttemptId, attempt.FromPersonId));
+        // Qua giãn cách giữa hai lượt, máy nhận được lượt gửi lại.
+        rig.Clock.Advance(TimeSpan.FromMinutes(1));
+        await rig.ReadyAsync();
+        await rig.ClaimAsync();
+    }
+
+    [Fact]                                                    // AC15b
+    public async Task Group_without_chat_row_still_refused()
+    {
+        var (people, rig, _) = await StartAsync();
+        await using var _1 = people;
+        // Mã nhóm trùng mã người bạn: luật bạn bè chỉ dành cho chat 1-1.
+        var conversation = await rig.ConversationAsync(Friend, group: true);
+        await RemoveChatRowsAsync(rig);
+
+        var reply = await rig.Store().CreateAsync(conversation, Guid.NewGuid(), Hello, rig.Minh, default);
+
+        Assert.Equal("khong-gui-duoc", reply!.Error);
+        Assert.Empty(await ChatRowsAsync(rig));
+        Assert.Equal(0, await rig.AttemptCountAsync());
+    }
+
+    [Fact]
+    public async Task Deleted_conversation_is_replaced_by_a_fresh_one()
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        var deleted = await rig.ConversationAsync(Friend);
+        await rig.WriteAsync(db => db.PageConversations.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true)));
+
+        var reply = await CreateAsync(rig, person);
+
+        Assert.Null(reply!.Error);
+        Assert.NotEqual(deleted, reply.ConversationId);
+        var old = await rig.ReadAsync(db => db.PageConversations.SingleAsync(x => x.Id == deleted));
+        Assert.Equal((true, null, 0), (old.IsDeleted, old.ParticipantName, old.MessageCount));
+        Assert.Equal(reply.ConversationId, (await rig.ReadAsync(db => db.ZaloPersonalSendAttempts.SingleAsync())).PageConversationId);
+    }
+
+    [Fact]
+    public async Task Same_request_id_in_two_channels_makes_two_attempts()
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        var (channel, device) = await rig.AddAccountAsync();
+        await rig.ReadyAsync(device);
+        var second = await AddFriendAsync(rig, channel: channel);
+        var request = Guid.NewGuid();
+
+        var first = await CreateAsync(rig, person, request);
+        var other = await CreateAsync(rig, second, request);
+
+        Assert.Equal((null, null), (first!.Error, other!.Error));
+        Assert.NotEqual(first.ConversationId, other.ConversationId);
+        var attempts = await rig.AttemptsAsync();
+        Assert.Equal(new[] { rig.Channel, channel }.Order(), attempts.Select(x => x.SocialChannelId).Order());
+        Assert.All(attempts, x => Assert.Equal(request, x.RequestId));
     }
 
     [Fact]                                                    // AC18, AC19

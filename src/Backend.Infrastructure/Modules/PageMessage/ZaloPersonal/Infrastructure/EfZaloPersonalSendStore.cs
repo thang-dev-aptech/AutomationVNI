@@ -32,9 +32,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         TimeSpan.FromMilliseconds(Math.Max(settings.OtherChatGapMs, settings.MinGapMs)));
 
     /// <param name="ConversationId">Rỗng: người bạn chưa có hội thoại.</param>
-    /// <param name="Friend">Đang xét như bạn bè: không đòi chat đã đồng bộ, CRM sẽ tự ghi dòng chat lúc tạo lượt.</param>
-    private sealed record Target(Guid ConversationId, Guid ChannelId, bool IsGroup, string ThreadId, string AccountName, bool ChannelLive,
-        bool Friend = false);
+    private sealed record Target(Guid ConversationId, Guid ChannelId, bool IsGroup, string ThreadId, string AccountName, bool ChannelLive);
 
     private sealed record Friend(ZaloPersonalPersonModel Person, string AccountName);
 
@@ -80,7 +78,9 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.PageConversationId == conversationId && x.IsOpen, ct))
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.DangCoTin, ct), false);
 
-            var attempt = await InsertAsync(target, requestId, cleaned, KindOf(image), staffId, await StaffNameAsync(staffId, ct), null, null, ct);
+            var fromPersonId = await ReadmitAsync(target, ct);
+            var attempt = await InsertAsync(target, requestId, cleaned, KindOf(image), staffId, await StaffNameAsync(staffId, ct), null,
+                fromPersonId, ct);
             if (image is not null)
             {
                 image.AttemptId = attempt.Id;
@@ -119,7 +119,6 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
                 if (existing.StaffUserId != staffId || existing.FromPersonId != personId)
                     return (new(ZaloPersonalSendReasons.DaXuLy, null, null), false);
                 if (await FindTargetAsync(existing.PageConversationId, ct) is not { } sent) return (null, false);
-                sent = sent with { Friend = await FindFriendAsync(personId, ct) is not null };
                 return (new(null, existing.PageConversationId, await ViewAsync(sent, existing, ct)), false);
             }
 
@@ -165,7 +164,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         var conversationId = await db.PageConversations.AsNoTracking()
             .Where(x => x.SocialChannelId == channelId && x.ExternalConversationId == key && !x.IsDeleted)
             .Select(x => x.Id).SingleOrDefaultAsync(ct);
-        return new(conversationId, channelId, false, friend.Person.ZaloUserId, friend.AccountName, true, true);
+        return new(conversationId, channelId, false, friend.Person.ZaloUserId, friend.AccountName, true);
     }
 
     private Task LockConversationAsync(Guid conversationId, CancellationToken ct)
@@ -187,6 +186,28 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             .Select(x => x.Id).SingleAsync(ct);
         await LockConversationAsync(id, ct);
         return id;
+    }
+
+    /// <summary>
+    /// Chat 1-1 không còn (hoặc chưa có) dòng đồng bộ mà người đó đang là bạn thì vẫn gửi được: mã người đó; còn lại null.
+    /// </summary>
+    private async Task<Guid?> FriendToAdmitAsync(Target target, CancellationToken ct)
+    {
+        if (target.IsGroup || await ZaloPersonalSendGate.IsReceivedAsync(db, target.ChannelId, false, target.ThreadId, ct)) return null;
+        return await db.ZaloPersonalPeople.AsNoTracking()
+            .Where(x => x.SocialChannelId == target.ChannelId && x.ZaloUserId == target.ThreadId && x.IsFriend)
+            .Select(x => (Guid?)x.Id).SingleOrDefaultAsync(ct);
+    }
+
+    /// <summary>
+    /// Cho lượt sắp tạo trong một hội thoại đã có: được gửi nhờ là bạn bè thì ghi lại dòng chat, và trả mã người để đánh dấu lượt.
+    /// Gọi sau mọi kiểm tra.
+    /// </summary>
+    private async Task<Guid?> ReadmitAsync(Target target, CancellationToken ct)
+    {
+        if (await FriendToAdmitAsync(target, ct) is not { } personId) return null;
+        await AdmitAsync(target, personId, ct);
+        return personId;
     }
 
     /// <summary>
@@ -327,13 +348,14 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.DangCoTin, ct), false);
 
             var staffName = await StaffNameAsync(staffId, ct);
+            var fromPersonId = await ReadmitAsync(target, ct);
             old.Resolution = ZaloPersonalSendResolution.Resent;
             old.IsOpen = false;
             old.ResolvedByUserId = staffId;
             old.ResolvedByName = staffName;
             // Đóng lượt cũ trước: mỗi hội thoại chỉ một lượt đang mở.
             await db.SaveChangesAsync(ct);
-            var attempt = await InsertAsync(target, requestId, text, old.Kind, staffId, staffName, old.Id, null, ct);
+            var attempt = await InsertAsync(target, requestId, text, old.Kind, staffId, staffName, old.Id, fromPersonId, ct);
             // Ảnh đi theo lượt mới; lượt cũ không giữ bản nào.
             await db.ZaloPersonalSendImages.Where(x => x.AttemptId == old.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttemptId, attempt.Id), ct);
@@ -520,7 +542,8 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         var latest = await LatestAsync(target.ConversationId, ct);
         if (latest is { Status: ZaloPersonalSendStatus.NotSent, Reason: ZaloPersonalSendReasons.KhongGuiDuoc }
                 && now - latest.SettledAt < RefusalLock
-            || !target.Friend && !await ZaloPersonalSendGate.IsReceivedAsync(db, target.ChannelId, target.IsGroup, target.ThreadId, ct))
+            || !await ZaloPersonalSendGate.IsReceivedAsync(db, target.ChannelId, target.IsGroup, target.ThreadId, ct)
+                && await FriendToAdmitAsync(target, ct) is null)
             return ZaloPersonalSendReasons.KhongGuiDuoc;
 
         var waiting = await db.ZaloPersonalSendAttempts
