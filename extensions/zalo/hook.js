@@ -511,6 +511,7 @@
     // Khoá và địa chỉ dịch vụ lấy từ thông tin đăng nhập; chỉ nằm trong bộ nhớ trang, không bao giờ được phát ra.
     let groupKey = ''
     let groupMap = null
+    let chunkSize = core.photoChunkSize(null) // cỡ mỗi phần khi tải ảnh lên
     let prepared = null // bản chuẩn bị duy nhất của tài liệu này
     // Cờ "là bạn" trang tự tải: chưa biết danh sách ẩn thì giữ lại trong trang, chat ẩn thì không bao giờ phát.
     let flags = new Map(), flagsOwner = ''
@@ -527,7 +528,7 @@
     }
     const readObject = value => {
       for (const layer of [value, value?.data, value?.data?.data]) {
-        if (layer && typeof layer === 'object' && typeof layer.zpw_enk === 'string') { groupKey = layer.zpw_enk; groupMap = layer.zpw_service_map_v3 || layer.zpw_service_map || null }
+        if (layer && typeof layer === 'object' && typeof layer.zpw_enk === 'string') { groupKey = layer.zpw_enk; chunkSize = core.photoChunkSize(layer.settings ?? layer.setttings); groupMap = layer.zpw_service_map_v3 || layer.zpw_service_map || null }
       }
       if (!sessionKeySeen && [value, value?.data, value?.data?.data].some(v => v && typeof v === 'object' && typeof v.zpw_enk === 'string')) { sessionKeySeen = true; emit({ kind: 'session-key-seen', value: true }) }
       const before = stringify(account())
@@ -657,7 +658,7 @@
       mode, task, nonce: command.nonce, uid: record?.uid ?? command.uid, ownUid: ownUid(), hidden: hs.hidden ? new Set(hs.hidden) : null, hiddenOwner: hs.hiddenOwner,
       itemId: command.itemId, peerUid: command.peerUid, groupId: command.groupId, ids: task === 'group-history' ? [command.groupId] : command.ids, cursor: command.cursor === undefined ? null : command.cursor, isOld: command.isOld,
       usedNonces: used, preparedNonce: record?.nonce, ttlMs: command.ttlMs,
-      cut: sessionCut(), send: { threadId: command.threadId, isGroup: command.isGroup, text: command.text, clientId: command.clientId },
+      photo: !!command.photo, cut: sessionCut(), send: { threadId: command.threadId, isGroup: command.isGroup, text: command.text, clientId: command.clientId },
       monoAge: record ? performance.now() - record.prepMono : NaN, wallAge: record ? Date.now() - record.prepWall : NaN,
       otherDocAge: otherDocAt === null ? null : performance.now() - otherDocAt,
       sinceLastActive: performance.now() - lastActiveAt, lastWasFriend: lastActiveTask.startsWith('friend-'), sinceSameKind: performance.now() - (friendAt[task] ?? -Infinity), busy, ...readiness(task),
@@ -672,7 +673,7 @@
       const reason = core.preSendReason(contextFor('prepare', task, stub, null))
       if (reason) return refuse(id, reason)
       if (task.startsWith('friend-') || task === 'old-messages' || task === core.SEND_TASK) {
-        prepared = { ...stub, task, prepMono, prepWall }
+        prepared = { ...stub, task, prepMono, prepWall, photo: null, uploaded: null }
         return emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
       }
       let url, init
@@ -712,7 +713,8 @@
         } catch { return result(id, { ok: false, reason: 'loi-mang' }) }
         if (record.task === core.SEND_TASK) {
           const decoded = await core.readSendReply(record.key, text)
-          return result(id, { ok: decoded.reason === 'da-gui', ...decoded, ageMs: undefined }) // gửi tin không tính vào nhịp của việc khác
+          const sent = decoded.reason === 'da-gui' && record.uploaded ? { photoUrl: record.uploaded.normalUrl, thumbUrl: record.uploaded.thumbUrl } : {}
+          return result(id, { ok: decoded.reason === 'da-gui', ...decoded, ...sent, ageMs: undefined }) // gửi tin không tính vào nhịp của việc khác
         }
         if (record.task.startsWith('friend-')) {
           const decoded = await core.readFriendReply(groupKey, text, record.task === 'friend-lookup' ? 'lookup' : 'request')
@@ -812,6 +814,9 @@
       const record = prepared
       if (!record || command.nonce !== record.nonce) return refuse(id, core.validNonce(command.nonce) ? 'khac-ban-chuan-bi' : 'sai-lenh')
       prepared = null // dùng một lần
+      // Lượt ảnh chỉ gửi ảnh đã tải lên xong, tới đúng chat đã tải; lượt chữ không bao giờ mang ảnh.
+      const photo = record.photo
+      if (!!command.photo !== !!photo || (photo && (!record.uploaded || command.threadId !== photo.threadId || command.isGroup !== photo.isGroup))) return refuse(id, 'sai-lenh')
       const reason = core.preSendReason(contextFor('fire', record.task, { ...command, groupId: record.groupId, ids: record.ids, cursor: record.cursor, isOld: record.isOld, uid: record.uid, itemId: record.itemId, peerUid: record.peerUid }, record))
       if (reason) return refuse(id, reason)
       const friend = record.task.startsWith('friend-')
@@ -851,14 +856,56 @@
       } catch { request = Promise.reject(new Error('fetch')) }
       finish(record, id, request, controller).finally(() => clearTimeout(timer))
     }
+    /**
+     * Lượt ảnh: tải ảnh lên dịch vụ tệp của Zalo. Khách chưa thấy gì, nên mọi kết quả ở đây đều là "trước phát".
+     * Không tiêu bản chuẩn bị: `fire` sau đó mới tiêu, và chỉ gửi được tới đúng chat đã tải ảnh lên.
+     */
+    const upload = async (command, id) => {
+      const record = prepared
+      if (!record || record.task !== core.SEND_TASK || command.nonce !== record.nonce || record.photo) return refuse(id, 'khac-ban-chuan-bi')
+      const { photo, threadId, isGroup, clientId } = command
+      if (busy) return refuse(id, 'dang-chay')
+      if (!core.validPhoto(photo) || typeof command.data !== 'string') return refuse(id, 'sai-lenh')
+      record.photo = { ...photo, threadId, isGroup } // dùng một lần, kể cả khi hỏng
+      busy = true
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 40000)
+      const failed = errorCode => emit({ kind: 'request-result', id, ok: false, phase: 'truoc-phat', reason: 'loi-tai-anh', errorCode })
+      const stop = () => prepared !== record ? 'khac-ban-chuan-bi' : core.preSendReason({ ...contextFor('upload', record.task, { ...command, uid: record.uid }, record), busy: false })
+      try {
+        const first = stop()
+        if (first) return refuse(id, first)
+        const bytes = Uint8Array.from(atob(command.data), char => char.charCodeAt(0))
+        if (bytes.length !== photo.size) return refuse(id, 'sai-lenh')
+        const key = groupKey, target = isGroup ? core.canonicalGroupId(threadId) : threadId, totalChunk = Math.ceil(bytes.length / chunkSize), size = chunkSize
+        let uploaded = null
+        for (let chunkId = 1; chunkId <= totalChunk; chunkId++) {
+          const url = core.photoUrl({ map: groupMap, version: versionOf(), isGroup, step: 'upload' })
+          url.searchParams.set('params', await core.aesEncode(key, stringify(core.uploadPhotoParams({ photo, clientId, imei: imeiOf(), threadId: target, isGroup, totalChunk, chunkId }))))
+          const body = new FormData()
+          body.append('chunkContent', new Blob([bytes.subarray((chunkId - 1) * size, chunkId * size)], { type: 'application/octet-stream' }), `image.${photo.extension}`)
+          const again = groupKey !== key ? 'khac-ban-chuan-bi' : stop()
+          if (again) return refuse(id, again)
+          const reply = await nativeFetch.call(globalThis, url.href, { method: 'POST', body, credentials: 'include', redirect: 'error', cache: 'no-store', signal: controller.signal })
+          if (!reply.ok) return failed()
+          const read = await core.readUploadReply(key, await reply.text())
+          if (read.reason !== 'da-gui') return failed(read.errorCode)
+          uploaded = read.uploaded
+        }
+        if (!uploaded) return failed()
+        record.uploaded = uploaded
+        emit({ kind: 'request-result', id, ok: true, phase: 'truoc-phat', reason: 'san-sang' })
+      } catch { failed() } finally { clearTimeout(timer); busy = false }
+    }
     // Gửi tin: mã hoá xong mới kiểm lại, rồi gọi ngay. Không đụng lastActiveAt/lastActiveTask và không có giới hạn giờ.
     const fireSend = async (command, id, record) => {
       try {
         const { threadId, isGroup, text, clientId } = command
         record.key = groupKey
-        const params = core.sendTextParams({ text, clientId, imei: imeiOf(), threadId: isGroup ? core.canonicalGroupId(threadId) : threadId, isGroup })
+        const target = isGroup ? core.canonicalGroupId(threadId) : threadId
+        const params = record.uploaded ? core.sendPhotoParams({ photo: record.photo, uploaded: record.uploaded, text, clientId, threadId: target, isGroup })
+          : core.sendTextParams({ text, clientId, imei: imeiOf(), threadId: target, isGroup })
         const encrypted = await core.aesEncode(record.key, stringify(params))
-        record.url = core.sendTextUrl({ map: groupMap, version: versionOf(), isGroup })
+        record.url = record.uploaded ? core.photoUrl({ map: groupMap, version: versionOf(), isGroup, step: 'send' }).href : core.sendTextUrl({ map: groupMap, version: versionOf(), isGroup })
         record.init = { method: 'POST', body: new URLSearchParams({ params: encrypted }) }
       } catch { busy = false; return refuse(id, 'sai-lenh') }
       const again = core.preSendReason({ ...contextFor('fire', record.task, { ...command, uid: record.uid }, record), busy: false })
@@ -889,6 +936,7 @@
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'fire': fire(command, id).catch(() => refuse(id, 'sai-lenh')); return
+        case 'upload': upload(command, id).catch(() => refuse(id, 'loi-tai-anh')); return
         case 'send-ready': sendReady(command, id); return
         case 'replay': if (command.messages === true) { if (replayRecent(command.gen, command.uid)) emitConversations(command.gen, command.uid).catch(() => {}) } else if (command.list === true) learnList(command.uid).catch(() => {}); else announce(); return
         case 'shape-report': shapeReport(id).catch(() => {}); return
