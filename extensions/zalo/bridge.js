@@ -66,8 +66,18 @@
       out.nguoiNhom = khoa === true ? { khoa: true } : khongCo === true || !Array.isArray(ds) ? { khongCo: true }
         : { ds: ds.slice(0, 500).filter(row => /^\d{1,30}$/.test(typeof row?.id === 'string' ? row.id : '')).map(row => ({ id: row.id, ten: text(row.ten, 100), ...(row.anh ? { anh: text(row.anh, 500) } : {}) })), thieu: thieu === true }
     }
-    // Danh sách bạn bè: chỉ chuyển mã người và cờ "đã đủ".
-    if (ok && phase === 'sau-phat' && Array.isArray(data.banBe?.ds)) out.banBe = { ds: data.banBe.ds.slice(0, 20000).filter(id => typeof id === 'string' && /^\d{1,30}$/.test(id)), du: data.banBe.du === true }
+    // Danh sách bạn bè: mã người và cờ "đã đủ". Đã đồng ý thì thêm tên, ảnh: dựng lại từng dòng đúng ba trường, phải kèm số phiên bản.
+    if (ok && phase === 'sau-phat' && Array.isArray(data.banBe?.ds)) {
+      const { ds, du, nguoi, phienBan, cat } = data.banBe, isId = id => typeof id === 'string' && /^\d{1,30}$/.test(id)
+      out.banBe = { ds: ds.slice(0, 20000).filter(isId), du: du === true }
+      if (Array.isArray(nguoi) && Number.isSafeInteger(phienBan) && phienBan >= 0) Object.assign(out.banBe, {
+        nguoi: nguoi.slice(0, 5000).filter(row => isId(row?.id)).map(row => ({
+          id: row.id, name: text(row.name, 200).toWellFormed(),
+          avatar: typeof row.avatar === 'string' && row.avatar.length <= 500 && /^https:\/\/[^\s]+$/.test(row.avatar) ? row.avatar : '',
+        })),
+        phienBan, cat: cat === true,
+      })
+    }
     // Tải thêm chat cũ: chỉ mã chat, số tin và mã tin cũ nhất.
     const idsOf = (value, max) => value.slice(0, max).filter(id => typeof id === 'string' && /^\d{1,30}$/.test(id))
     if (ok && phase === 'sau-phat' && Array.isArray(data.nhomCu?.ds)) out.nhomCu = { ds: idsOf(data.nhomCu.ds, 2000) }
@@ -129,6 +139,15 @@
       forward({ kind: 'page-start' })
       document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `renew_${++commandCount}` }) }))
       reply({ ok: true })
+      return
+    }
+    if (message?.type === 'people-share') { // lựa chọn đưa bạn bè; `version: null` là ngừng
+      if (message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu', docId }); return }
+      if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook', docId }); return }
+      const version = Number.isSafeInteger(message.version) && message.version >= 0 ? message.version : null
+      const uid = typeof message.uid === 'string' && message.uid.length <= 200 ? message.uid : ''
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'people-share', id: `share_${++commandCount}`, uid, version }) }))
+      reply({ ok: true, docId })
       return
     }
     if (message?.type === 'replay') {
