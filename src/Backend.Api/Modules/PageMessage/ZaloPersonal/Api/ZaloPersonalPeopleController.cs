@@ -23,6 +23,47 @@ public sealed class ZaloPersonalPeopleController(IZaloPersonalPeopleStore store)
         public long? Version { get; init; }
     }
 
+    public sealed class FriendsRequest
+    {
+        public string? ZaloUserId { get; init; }
+        public long? Version { get; init; }
+        /// <summary>Mã giấy phép "contact-list" đã đọc ra danh sách này.</summary>
+        public Guid? Nonce { get; init; }
+        public List<ZaloPersonalFriendRow?>? People { get; init; }
+    }
+
+    [HttpPut("friends")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    [RequestSizeLimit(8 * 1024 * 1024)]
+    public async Task<IActionResult> Friends([FromBody] FriendsRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.ZaloUserId) || request.ZaloUserId.Length > 200
+            || request.Version is not { } version || request.Nonce is not { } nonce || !ValidPeople(request.People))
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Danh sách bạn bè không hợp lệ."));
+        var reply = await store.ReplaceFriendsAsync(Guid.Parse(User.FindFirstValue("device_id")!), request.ZaloUserId, version,
+            nonce, request.People!.Select(x => x!).ToList(), ct);
+        return reply.Status switch
+        {
+            ZaloPersonalPeopleStatus.Ok => Ok(ApiResponse.Ok(new { count = reply.Count })),
+            ZaloPersonalPeopleStatus.Conflict => Conflict(new ApiResponse<ZaloPersonalShareState>
+            {
+                Success = false, ErrorCode = "CHUA_DONG_Y", Message = "Tài khoản chưa đồng ý đưa bạn bè lên CRM.", Data = reply.State
+            }),
+            ZaloPersonalPeopleStatus.LicenceGone => StatusCode(StatusCodes.Status410Gone,
+                ApiResponse.Fail("GIAY_PHEP_HET", "Giấy phép đọc danh sách không còn.")),
+            _ => Forbid()
+        };
+    }
+
+    /// <summary>Mã 1–30 chữ số, không trùng; tên không quá dài và không có ký tự NUL (PostgreSQL không lưu được).</summary>
+    private static bool ValidPeople(List<ZaloPersonalFriendRow?>? people)
+    {
+        if (people is null || people.Count > ZaloPersonalPeopleRules.MaxPeople) return false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return people.All(x => x?.Id is { Length: >= 1 and <= 30 } id && id.All(char.IsAsciiDigit) && seen.Add(id)
+            && (x.Name is null || x.Name.Length <= ZaloPersonalPeopleRules.MaxNameLength && !x.Name.Contains('\0')));
+    }
+
     [HttpPut("share")]
     [Authorize(AuthenticationSchemes = DeviceScheme)]
     [RequestSizeLimit(4 * 1024)]

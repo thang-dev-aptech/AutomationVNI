@@ -25,8 +25,9 @@ public sealed partial class EfZaloPersonalStore
     /// <summary>Xem thành viên nhóm: 500 người của một nhóm hết 11 lời gọi.</summary>
     private const string GroupMembers = "group-members";
     /// <summary>Danh sách bạn bè của chính tài khoản: mỗi ngày một lần, thêm vài lần nhân viên tự bấm. Chỉ để hiện nhãn trên máy đó, nên gọi lỗi
-    /// không đặt dừng an toàn cho cả kênh; máy tự chờ tới hôm sau. Kết quả không gửi về CRM.</summary>
-    private const string ContactList = "contact-list";
+    /// không đặt dừng an toàn cho cả kênh; máy tự chờ tới hôm sau. Sổ kết quả lời gọi không kèm danh sách; danh sách đi đường
+    /// riêng (<see cref="EfZaloPersonalPeopleStore.ReplaceFriendsAsync"/>) khi tài khoản đã đồng ý.</summary>
+    internal const string ContactList = "contact-list";
     private const int ContactListPerDay = 5;
     /// <summary>Nút "Tải thêm chat cũ": danh sách nhóm của chính tài khoản, và từng lô tin cũ của chat cá nhân. Mỗi lần nhân viên bấm là một lời gọi;
     /// gọi lỗi chỉ báo ở nút, không đặt dừng an toàn.</summary>
