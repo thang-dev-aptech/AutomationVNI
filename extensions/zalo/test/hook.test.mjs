@@ -2011,6 +2011,57 @@ test('people-share: trang tin cũ của nhóm cũng kèm ảnh khi đã đồng 
   assert.deepEqual([fired.messages[0].senderAvatar, fired.messages[0].peopleVersion], [ANH, 5])
 })
 
+/** Trang tin cũ bị giữ giữa chừng: trả về { p, fired, release }. */
+const heldHistory = async () => {
+  let core, release
+  const wait = new Promise(resolve => { release = resolve })
+  const p = makePage({ fetchImpl: async () => { await wait; return cloud(core, [rec(1, 1_800_000_000_000)]) } }); core = p.core
+  p.login('me'); p.hide([]); friendPhotos(p); share(p, 5)
+  await p.run(prep(NONCE(1)))
+  const fired = p.run({ kind: 'fire', nonce: NONCE(1), ttlMs: 10000 })
+  for (let i = 0; i < 200 && !p.fetches.length; i++) await pause(2)
+  return { p, fired, release }
+}
+const noPhoto = value => assert.doesNotMatch(JSON.stringify(plain(value)), /senderAvatar|peopleVersion/)
+
+test('people-share: lệnh ngừng tới giữa lúc đang hỏi tin cũ thì trang tin không kèm ảnh', async () => {
+  const { p, fired, release } = await heldHistory()
+  share(p, null); release()
+  const answer = await fired
+  assert.equal(answer.messages.length, 1)
+  noPhoto([answer, p.events])
+})
+
+test('people-share: đổi tài khoản giữa lúc đang hỏi tin cũ thì không kèm ảnh của tài khoản nào', async () => {
+  const { p, fired, release } = await heldHistory()
+  p.login('other'); p.hide([]); friendPhotos(p); share(p, 5, 'other'); release()
+  noPhoto([await fired, p.events])
+})
+
+test('people-share: đổi tài khoản giữa lúc đang hỏi danh sách bạn bè thì không có tên, ảnh', async () => {
+  const w = contactWorld(PEOPLE); share(w.p)
+  let release; w.hold.wait = new Promise(resolve => { release = resolve })
+  const pending = w.contacts()
+  for (let i = 0; i < 200 && !w.p.fetches.length; i++) await pause(2)
+  w.p.login('other'); w.p.hide([]); share(w.p, 1, 'other'); release()
+  const answer = await pending
+  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind === 'request-result')]), /nguoi|zadn|"Lan"/)
+})
+
+test('people-share: tin của tài khoản trước phát muộn không được kèm ảnh của tài khoản đang đăng nhập', async () => {
+  const p = sendPage(undefined, { Socket: FakeSocket })
+  p.login('me'); p.hide([])
+  const socket = await openSocket(p)
+  const data = JSON.stringify({ data: { groupMsgs: [rec(1, p.fake.wall)] } })
+  // Khung vào trang lúc còn là "me"; giải mã xong thì đã là "other", đã đồng ý và có ảnh của "other".
+  socket.dispatchEvent(new MessageEvent('message', { data: frame(521, 0, { encrypt: 0, data }) }))
+  p.login('other'); p.hide([]); friendPhotos(p); share(p, 1, 'other')
+  await pause(20)
+  const events = p.events.filter(e => e.kind === 'messages')
+  assert.deepEqual([events.length, events[0]?.ownerUid], [1, 'me'])
+  noPhoto(events)
+})
+
 test('bridge: people-share chỉ tới hook khi đúng docId; dòng người được dựng lại đúng ba trường', async () => {
   const b = makeBridge()
   const { docId } = await b.probe()
