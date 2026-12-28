@@ -243,7 +243,7 @@ Tin đầu tiên cần `ZaloPersonalSend__Mode=On`, vì chế độ thử chỉ 
 - Người vừa bị ẩn chat hoặc vừa huỷ kết bạn còn tìm được trong CRM tới lần đọc danh sách sau (tối đa khoảng một ngày, hoặc bấm "Cập nhật bạn bè"). Tin gửi vào chat ẩn vẫn bị trang Zalo chặn.
 - Tên bạn bè do người giữ tài khoản đặt có thể chứa số điện thoại bên cạnh chữ (ví dụ "Lan 09..."). Tên đó được gửi nguyên văn; chỉ tên toàn số mới bị bỏ.
 - Người chưa từng có trong danh sách CRM đã nhận (chưa kết bạn, hoặc bị ẩn trước danh sách đầu tiên) mà ảnh đã được đọc từ tin nhóm trước lúc bị ẩn thì ảnh đó còn trên CRM tới khi tắt công tắc hoặc ngắt kênh.
-- Người đã huỷ kết bạn thì ảnh trong nhóm hiện chữ cái đầu, tới khi kết bạn lại.
+- Người đã huỷ kết bạn thì ảnh trong nhóm hiện chữ cái đầu, tới khi kết bạn lại. Tắt rồi bật lại công tắc là bắt đầu lại từ đầu: `PhotoBlocked` bị xoá cùng dữ liệu, nên tin nhóm **mới** của người đó (nếu không ẩn) lại có ảnh, như mọi người chưa kết bạn.
 - Khách trả lời trong vài giây giữa lúc Zalo nhận tin và lúc máy báo kết quả thì hội thoại có thể được tự chia cho người khác, như 1.17.0.
 - Zalo trả về đúng 0 bạn thì CRM giữ danh sách cũ, vì không phân biệt được với lỗi. Tắt công tắc để xoá.
 - Ô tìm hội thoại vẫn phân biệt dấu và hoa thường như hiện nay; chỉ mục "Bạn bè Zalo" thì không.
