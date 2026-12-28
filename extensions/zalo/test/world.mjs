@@ -23,13 +23,18 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 const createCrm = () => {
   const crm = {
     channels: new Map(), tokens: new Map(), log: [], grants: [], results: [], messages: [], accepted: [], handoffBodies: [], clears: [], reserveResponses: [], profiles: [], profileStatus: 200,
-    down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, ttlMs: 10000, requireHandoffs: true,
+    down: false, holdChats: null, failMessages: 0, holdReserve: null, forceReserve: null, forceResult: null, dropResultResponse: false, failHandoff: false, holdHandoff: null, ttlMs: 10000, requireHandoffs: true,
     server: null, port: 0, pairTokens: createPairTokens(), panelGrants: createPairTokens(), panelTokens: new Set(), extId: '',
     panelStatus: 200, panelHold: null, panelHoldFor: null, panelChats: new Map(), panelTags: [], panelReplies: [], panelRepliesStatus: 200, panelTagStatus: 200,
     // Lượt kết bạn: batch { id, uid, status, items: [{ id, phone, status, peer, tries }] }; marks: người đã nhận hoặc có thể đã nhận lời mời.
     batch: null, marks: [], friendPanel: [], friendPanelReply: null, friendPanelAfter: null, staffId: randomUUID(), requestsPerDay: 30, holdResult: null, holdGrant: null, nextPhones: [], friendPeople: [], friendMode: 'On', memberStates: {}, noMembers: false, canImport: true, friendRequests: new Map(),
     // contactList: CRM đã có loại giấy phép 'contact-list' chưa (false: bản cũ, trả 400). zaloIds: mã khách -> mã Zalo mà CRM biết.
     contactList: false, zaloIds: {}, refuseKind: {}, // refuseKind: loại lời gọi -> lý do 409
+    contactsPerDay: Infinity,
+    // Đưa bạn bè lên CRM, theo ZaloPersonalPeopleController và EfZaloPersonalPeopleStore. Mặc định tắt: nhịp báo sống không có `people`
+    // và `people/*` trả 404 như CRM bản cũ. fail / failShare / failFriends: mã lỗi trả thay (hoặc 'drop' = đứt kết nối), chưa xử lý gì.
+    // holdShare, holdFriends: xử lý xong rồi mới giữ phản hồi.
+    people: { enabled: false, delay: 0, fail: 0, failShare: 0, failFriends: 0, holdShare: null, holdFriends: null, lists: [], audit: [] },
   }
   // ── Gửi tin từ CRM (1.17.0): send/poll, send/claim, send/result theo hợp đồng ZaloPersonalSendController. Mặc định tắt: 404 như CRM bản cũ.
   const sending = crm.send = {
@@ -117,7 +122,47 @@ const createCrm = () => {
     }
     return send(res, 404, null, 'NOT_FOUND')
   }
-  const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0 }); return crm.channels.get(uid) }
+  const channelOf = uid => { if (!crm.channels.has(uid)) crm.channels.set(uid, { uid, haltReason: null, haltSeq: 0, devices: new Map(), chats: [], calls: [], quietUntil: 0, share: { choice: 'chua-tra-loi', version: 0 }, friends: [], lastListAt: 0 }); return crm.channels.get(uid) }
+  /** Đổi lựa chọn như CRM thật: tắt thì luôn được, luôn tăng phiên bản và xoá danh sách; bật thì phải đúng phiên bản. */
+  const applyShare = (ch, agree, version) => {
+    if (agree) {
+      if (version !== ch.share.version) return false
+      if (ch.share.choice === 'dong-y') return true
+    }
+    const before = ch.share.choice
+    ch.share = { choice: agree ? 'dong-y' : 'tu-choi', version: ch.share.version + 1 }
+    if (!agree) ch.friends = []
+    if (agree || before !== 'tu-choi') crm.people.audit.push({ uid: ch.uid, action: agree ? 'on' : 'off' })
+    return true
+  }
+  /** Máy khác cùng tài khoản bấm công tắc. */
+  crm.setShare = (uid, agree) => { const ch = channelOf(uid); applyShare(ch, agree, ch.share.version); return { ...ch.share } }
+  const peopleRoute = async (req, res, path, body, ch, token) => {
+    const options = crm.people
+    if (!options.enabled) return send(res, 404, null, 'NOT_FOUND')
+    if (options.delay) await delay(options.delay)
+    const fail = options.fail || (path === 'people/share' ? options.failShare : options.failFriends)
+    if (fail === 'drop') return req.socket.destroy()
+    if (fail) return send(res, fail, null, `TEST_${fail}`)
+    if (body?.zaloUserId !== ch.uid) return send(res, 403, null, 'FORBIDDEN')
+    if (path === 'people/share') {
+      const agree = body.choice === 'dong-y'
+      if (!agree && body.choice !== 'tu-choi' || agree && !Number.isSafeInteger(body.version)) return send(res, 400, null, 'VALIDATION_ERROR')
+      const done = applyShare(ch, agree, body.version), share = { ...ch.share }
+      if (options.holdShare) await options.holdShare
+      return done ? send(res, 200, share) : send(res, 409, share, 'LECH_PHIEN_BAN')
+    }
+    const rows = body.people, ids = new Set()
+    if (!Number.isSafeInteger(body.version) || typeof body.nonce !== 'string' || !Array.isArray(rows) || rows.length > 5000
+      || !rows.every(row => /^\d{1,30}$/.test(row?.id) && !ids.has(row.id) && ids.add(row.id) && (row.name == null || row.name.length <= 200 && !row.name.includes('\0')))) return send(res, 400, null, 'VALIDATION_ERROR')
+    if (ch.share.choice !== 'dong-y' || ch.share.version !== body.version) return send(res, 409, { ...ch.share }, 'CHUA_DONG_Y')
+    const call = ch.calls.find(c => c.nonce === body.nonce && c.token === token && c.kind === 'contact-list')
+    if (!call) return send(res, 410, null, 'GIAY_PHEP_HET')
+    if (call.grantedAt > ch.lastListAt) { ch.friends = rows; ch.lastListAt = call.grantedAt; options.lists.push({ uid: ch.uid, version: body.version, nonce: body.nonce, people: rows }) }
+    const reply = { count: ch.friends.length }
+    if (options.holdFriends) await options.holdFriends
+    return send(res, 200, reply)
+  }
   crm.channel = channelOf
   const send = (res, status, data, errorCode = null) => { res.writeHead(status, { 'content-type': 'application/json', ...CORS }); res.end(JSON.stringify({ success: status >= 200 && status < 300, data, message: '', errorCode })) }
   const reserveReply = (res, status, data, errorCode = null) => { crm.reserveResponses.push({ status, data }); return send(res, status, data, errorCode) }
@@ -284,7 +329,8 @@ const createCrm = () => {
         if (/^panel\/customers\/[^/]+\/tags\/[^/]+$/.test(path) && ['POST', 'DELETE'].includes(req.method)) return crm.panelTagStatus !== 200 ? send(res, crm.panelTagStatus, null, 'PANEL_ERROR') : send(res, 200, {})
         return send(res, 404, null, 'NOT_FOUND')
       }
-      if (path === 'heartbeat') return send(res, 200, { active: true })
+      if (path === 'heartbeat') return send(res, 200, { active: true, ...(crm.people.enabled ? { people: { ...ch.share } } : {}) })
+      if (path === 'people/share' || path === 'people/friends') return peopleRoute(req, res, path, body, ch, token)
       if (path.startsWith('send/') && req.method === 'POST') return sendRoute(req, res, path, body)
       if (path === 'chats' && req.method === 'GET') { if (crm.holdChats) await crm.holdChats; if (crm.failChats) { res.writeHead(500, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); return res.end(JSON.stringify({ success: true, data: [] })) } return send(res, 200, ch.chats) } // holdChats: promise để trả danh sách chat chậm
       if (path === 'profile' && req.method === 'PUT') {
@@ -309,6 +355,7 @@ const createCrm = () => {
       }
       if (path === 'active-calls/state') return send(res, 200, { channelId: `channel-${info.uid}`, deviceId: token, haltReason: ch.haltReason, haltSeq: ch.haltSeq, haltEffectiveAt: null, handoffDone: !!dev.handoff, quietUntil: ch.quietUntil || null, friend: (expireOpen(ch), friendStep(ch)) })
       if (path === 'active-calls/handoff' && req.method === 'POST') {
+        if (crm.holdHandoff) await crm.holdHandoff
         if (crm.failHandoff) return send(res, 503, null, 'TEST_503')
         crm.handoffBodies.push({ uid: info.uid, token, body })
         if (!dev.handoff) {
@@ -321,6 +368,7 @@ const createCrm = () => {
       if (path === 'active-calls' && req.method === 'POST') {
         const sendLeft = sending.lastClaimAt + 15000 - Date.now()
         if (sending.attempts.some(a => a.status === 'claimed') || sendLeft > 0) return reserveReply(res, 409, { reason: 'qua-som', retryAfterMs: Math.max(1000, sendLeft) }, 'ACTIVE_CALL_REFUSED')
+        if (body.kind === 'contact-list' && ch.calls.filter(c => c.kind === body.kind && c.outcome !== 'not-sent').length >= crm.contactsPerDay) return reserveReply(res, 409, { reason: 'het-han-ngay', retryAfterMs: 3600000 }, 'ACTIVE_CALL_REFUSED')
         if (crm.refuseKind[body.kind]) return reserveReply(res, 409, { reason: crm.refuseKind[body.kind], retryAfterMs: crm.refuseAfterMs || 5000 }, 'ACTIVE_CALL_REFUSED')
         if (body.kind === 'contact-list' && !crm.contactList) return send(res, 400, null, 'VALIDATION')
         if (['group-list', 'old-messages'].includes(body.kind) && crm.noOldChats) return send(res, 400, null, 'VALIDATION') // CRM bản trước 1.16.0
@@ -411,7 +459,7 @@ const createZalo = () => {
   const zalo = {
     uid: 'my-work-uid', name: 'Tài khoản công việc', hiddenIds: ['1003'], groupNames: { 1001: 'Nhóm A' }, // id nhóm -> tên đã có sẵn trong /groups
     groups: {}, // id -> mảng tin, mới tới cũ
-    requests: [], groupInfo: {}, names: {}, contacts: [], photos: {}, contactCode: 0, // names: id -> tên thật của getmg-v2
+    requests: [], groupInfo: {}, names: {}, contacts: [], photos: {}, friendNames: {}, onContacts: null, contactCode: 0, // names: id -> tên thật của getmg-v2
     cloudRefuse: null, cloudMode: 'ok', namesMode: 'ok', cloudDelay: 0, holdCloud: null, l3String: false, hasMoreFlags: null, pageOverride: null,
     secondPath: [], server: null, port: 0, profileExtra: {}, // profileExtra: trường thêm của hồ sơ chính chủ (ảnh, số giả)
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
@@ -478,8 +526,9 @@ const createZalo = () => {
     }
     if (url.pathname === '/api/social/friend/getfriends') {
       zalo.requests.push({ kind: 'contacts', at: Date.now(), params: JSON.parse(open(SECRETS.sessionKey, url.searchParams.get('params'))) })
+      await zalo.onContacts?.()
       if (zalo.contactCode) return json(res, { error_code: zalo.contactCode, error_message: 'x', data: null })
-      return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: zalo.contacts.map(userId => ({ userId, isFr: 1, displayName: 'TEN-BAN-KHONG-GUI', phoneNumber: '84900000099', ...(zalo.photos[userId] ? { avatar: zalo.photos[userId] } : {}) })) }) })
+      return json(res, { error_code: 0, data: seal(SECRETS.sessionKey, { error_code: 0, data: zalo.contacts.map(userId => ({ userId, isFr: 1, displayName: zalo.friendNames[userId] ?? 'TEN-BAN-KHONG-GUI', phoneNumber: '84900000099', ...(zalo.photos[userId] ? { avatar: zalo.photos[userId] } : {}) })) }) })
     }
     if (url.pathname === '/api/social/group/members' && req.method === 'POST') {
       let raw = ''; for await (const chunk of req) raw += chunk

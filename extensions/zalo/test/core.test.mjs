@@ -1744,3 +1744,57 @@ test('pickMessage: ảnh người gửi và phiên bản đi cùng nhau, đúng 
     assert.ok(!('senderAvatar' in out) && !('peopleVersion' in out), JSON.stringify(extra))
   }
 })
+
+test('chia sẻ bạn bè: fitPhoto bỏ ảnh khi lệch phiên bản hoặc không còn lựa chọn, và không để ảnh làm tin thành quá lớn', () => {
+  const bare = { messageId: '1', isGroup: true, content: 'x'.repeat(100) }
+  const limit = core.utf8Size([bare]) + 20
+  const photo = { ...bare, senderAvatar: 'https://s120-ava-talk.zadn.vn/a/b/c/1/120/p.jpg', peopleVersion: 3 }
+  for (const version of [3, 2, null]) {
+    const row = core.fitPhoto(photo, version, limit)
+    assert.ok(!('senderAvatar' in row) && !('peopleVersion' in row), `phiên bản ${version}`)
+    assert.equal(core.makeBatches([row], 50, limit).length, 1)
+  }
+  assert.equal(core.fitPhoto(photo, 3, 1e6), photo, 'đúng phiên bản và còn chỗ thì giữ nguyên')
+  assert.equal(core.fitPhoto(bare, null, 10), bare, 'không có ảnh thì trả nguyên dòng')
+  const forged = core.fitPhoto({ ...bare, senderAvatar: photo.senderAvatar, peopleVersion: null }, null, 1e6)
+  assert.ok(!('senderAvatar' in forged), 'không có lựa chọn thì bỏ, kể cả khi phiên bản bị giả là null')
+  assert.ok('senderAvatar' in photo, 'dòng gốc không bị sửa')
+})
+
+test('chia sẻ bạn bè: activeShare chỉ có giá trị khi đúng tài khoản, liên kết, đã đồng ý và không chờ tắt', () => {
+  const peopleShare = { uid: 'me', link: 'L', choice: 'dong-y', version: 4 }
+  const base = { peopleShare, peopleOff: undefined, uid: 'me', link: 'L', crmOrigin: 'https://crm' }
+  assert.equal(core.activeShare(base), 4)
+  assert.equal(core.activeShare({ ...base, peopleShare: { ...peopleShare, version: 0 } }), 0)
+  for (const change of [{ peopleShare: undefined }, { uid: 'khac' }, { uid: undefined }, { link: 'M' }, { link: null },
+    { peopleShare: { ...peopleShare, choice: 'tu-choi' } }, { peopleShare: { ...peopleShare, choice: 'chua-tra-loi' } },
+    { peopleShare: { ...peopleShare, version: '4' } }, { peopleOff: { 'https://crm me': 1 } }]) {
+    assert.equal(core.activeShare({ ...base, ...change }), null, JSON.stringify(change))
+  }
+  assert.equal(core.activeShare({ ...base, peopleOff: { 'https://crm khac': 1, 'https://khac me': 1 } }), 4, 'lần tắt của cặp khác không tính')
+})
+
+test('chia sẻ bạn bè: nextShare giữ bản mới hơn của cùng liên kết và bỏ giá trị sai dạng', () => {
+  const current = { uid: 'me', link: 'L', choice: 'tu-choi', version: 4 }
+  const next = value => core.nextShare(current, { uid: 'me', link: 'L', ...value })
+  assert.equal(next({ choice: 'dong-y', version: 3 }), current, 'trả lời cũ tới muộn')
+  assert.equal(next({ choice: 'tu-choi', version: 4 }), current, 'không đổi thì trả đúng bản đang có')
+  assert.deepEqual(next({ choice: 'dong-y', version: 5 }), { uid: 'me', link: 'L', choice: 'dong-y', version: 5 })
+  assert.deepEqual(next({ link: 'M', choice: 'dong-y', version: 1 }), { uid: 'me', link: 'M', choice: 'dong-y', version: 1 })
+  for (const value of [{ choice: 'co', version: 9 }, { choice: 'dong-y' }, { choice: 'dong-y', version: -1 }, { choice: 'dong-y', version: 1.5 }]) assert.equal(next(value), current, JSON.stringify(value))
+  assert.equal(core.nextShare(undefined, { uid: 'me', link: 'L', choice: 'x', version: 1 }), null)
+})
+
+test('chia sẻ bạn bè: cleanFriendRows lọc lại từng dòng trang đưa ra, không bao giờ chép số điện thoại', () => {
+  const photo = 'https://s120-ava-talk.zadn.vn/a/b/c/1/120/p.jpg'
+  const rows = [
+    { id: '1', name: 'Lan', avatar: photo, phoneNumber: '84900000000' },
+    { id: '1', name: 'Trùng' },
+    { id: 'me', name: 'Chính tôi' }, { id: '2', name: '0900 000 000', avatar: 'https://evil.example/a.jpg' },
+    { id: 'abc', name: 'Mã sai' }, { id: '3'.repeat(31) }, null, 'x', { id: '4' },
+  ]
+  assert.deepEqual(core.cleanFriendRows(rows, '77'), [{ id: '1', name: 'Lan', avatar: photo }, { id: '2', name: '', avatar: '' }, { id: '4', name: '', avatar: '' }])
+  assert.deepEqual(core.cleanFriendRows(rows, '1').map(row => row.id), ['2', '4'])
+  assert.equal(core.cleanFriendRows(Array.from({ length: 5001 }, (_, i) => ({ id: String(i + 1) })), 'me').length, 5000)
+  assert.deepEqual(core.cleanFriendRows('x', 'me'), [])
+})
