@@ -1,6 +1,6 @@
 # Tìm bạn bè Zalo để nhắn từ CRM, và ảnh người gửi trong hội thoại
 
-Ngày: 2026-12-28. Nền: `031b6ee` (tiện ích 1.17.0). Bản tiện ích dự kiến: 1.18.0.
+Ngày: 2026-12-28. Nền: bản gửi ảnh (tiện ích 1.18.0). Bản tiện ích dự kiến: 1.19.0.
 
 ## 1. Mục đích
 
@@ -8,7 +8,7 @@ Ngày: 2026-12-28. Nền: `031b6ee` (tiện ích 1.17.0). Bản tiện ích dự
 2. Hội thoại Zalo cá nhân trong CRM hiện ảnh người gửi, cả trong nhóm lẫn chat 1-1.
 3. Người giữ tài khoản Zalo được báo rõ trước, và không có tên hay ảnh bạn bè nào rời trình duyệt trước khi người đó đồng ý.
 
-**Không làm trong đợt này:** gửi ảnh; gửi hàng loạt; nhắn cho người chưa kết bạn; đưa số điện thoại lên CRM; đưa cả danh sách thành viên nhóm lên CRM; giới hạn Inbox theo từng tài khoản.
+**Không làm trong đợt này:** thay đổi cách gửi ảnh (đã có ở 1.18.0; hội thoại mở từ danh sách bạn bè theo đúng các quy tắc gửi ảnh đó); gửi hàng loạt; nhắn cho người chưa kết bạn; đưa số điện thoại lên CRM; đưa cả danh sách thành viên nhóm lên CRM; giới hạn Inbox theo từng tài khoản.
 
 ## 2. Hiện trạng và nguyên nhân
 
@@ -227,7 +227,7 @@ Người phụ trách theo đúng quy tắc 1.17.0: người gửi **thành côn
 
 Đo bằng một tài khoản, theo thứ tự:
 
-0. Cập nhật CRM trước, **vẫn dùng tiện ích 1.17.0**: nhận và gửi một tin. Đạt mới cài 1.18.0.
+0. Cập nhật CRM trước, **vẫn dùng tiện ích đang cài**: nhận và gửi một tin. Đạt mới cài 1.19.0.
 1. Danh sách bạn bè có tên và ảnh ở các trường đang dùng hay không. Báo cáo chỉ ghi số người có tên và số người có ảnh. **Đây là giả định lớn nhất:** trên Zalo thật mới xác nhận được mã người.
 2. Sau khi đồng ý, số ảnh trong hội thoại 1-1 so với trước (lần đo cũ: 11 ảnh trên khoảng 70 chat).
 3. Mã người gửi trong nhóm khớp với mã trong danh sách bạn bè.
