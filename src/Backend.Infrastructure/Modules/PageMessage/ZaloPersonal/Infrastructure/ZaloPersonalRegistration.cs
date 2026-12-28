@@ -11,6 +11,7 @@ public static class ZaloPersonalRegistration
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IZaloPersonalStore, EfZaloPersonalStore>();
         services.AddScoped<ZaloPersonalService>();
+        services.AddScoped<IZaloPersonalPeopleStore, EfZaloPersonalPeopleStore>();
         // Gửi tin: sổ, hai kho và đường nhận tin dùng chung một DbContext của scope; thiếu sổ thì tin thấy lại không được khớp.
         // Nơi lưu khoá mã hoá theo cấu hình chung của ứng dụng; mất khoá thì nội dung tạm coi như đã xoá.
         services.AddDataProtection();

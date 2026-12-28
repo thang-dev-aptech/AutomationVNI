@@ -35,6 +35,8 @@ public sealed class ZaloPersonalSendAttemptModel
     public string? ZaloMessageId { get; set; }
     /// <summary>Dòng PageMessages của lượt.</summary>
     public Guid? MessageId { get; set; }
+    /// <summary>Lượt tạo từ danh sách bạn bè. Không có khoá ngoại: dòng người bị xoá thì lượt vẫn giữ mã.</summary>
+    public Guid? FromPersonId { get; set; }
     public Guid? ResolvedByUserId { get; set; }
     public string? ResolvedByName { get; set; }
     public Guid? RetryOfAttemptId { get; set; }

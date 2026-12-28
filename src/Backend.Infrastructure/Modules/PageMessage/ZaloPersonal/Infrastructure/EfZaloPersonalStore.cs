@@ -138,6 +138,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         // Ngắt kênh xoá hồ sơ chính chủ (ảnh, số): ghép lại phải nhận hồ sơ mới từ tiện ích.
         await db.ZaloPersonalProfiles.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
+        // Bạn bè đã đưa lên CRM xoá theo kênh; kết nối lại phải được hỏi lại.
+        await ZaloPersonalPeopleGate.ResetAsync(db, channelId, ct);
         channel.IsActive = false;
         if (actorUserId != Guid.Empty) Audit(now, actorUserId, ZaloPersonalAuditActions.Disconnect, channelId: channelId);
     }

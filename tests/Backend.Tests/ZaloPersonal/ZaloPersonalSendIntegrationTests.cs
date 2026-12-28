@@ -534,9 +534,10 @@ public sealed class ZaloPersonalSendIntegrationTests
             ControllerContext = new() { HttpContext = new DefaultHttpContext
             { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("device_id", rig.Device.ToString())])) } }
         };
-        Assert.IsType<OkObjectResult>(await controller.Heartbeat(new(SendRig.Uid, null, "1.17.0"), default));
+        var people = new EfZaloPersonalPeopleStore(rig.NewDb(), rig.Clock);
+        Assert.IsType<OkObjectResult>(await controller.Heartbeat(new(SendRig.Uid, null, "1.17.0"), people, default));
         Assert.Equal("1.17.0", await VersionAsync());
-        Assert.IsType<OkObjectResult>(await controller.Heartbeat(new(SendRig.Uid), default));
+        Assert.IsType<OkObjectResult>(await controller.Heartbeat(new(SendRig.Uid), people, default));
         Assert.Null(await VersionAsync());
     }
 }
