@@ -131,19 +131,19 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
             <span>{stale ? 'Mất kết nối với CRM, chưa gửi được' : mode.text}</span>
             {assignedName && !isMine && <span className="crm-zalo-send-status__owner">{assignedName} đang phụ trách</span>}
           </div>
+          {image && (
+            <div className="crm-zalo-send-image" data-testid="zalo-send-image">
+              <img src={image.url} alt="Ảnh sắp gửi" />
+              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setDraftImage(conversationId, null)}>Bỏ ảnh</Button>
+            </div>
+          )}
+          {imageError && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{imageError}</div>}
+          {image && !locked && !view.imageReady && <div className="crm-zalo-reply-notice" data-tone="warning">{reasonText('ban-cu-anh')}</div>}
           <form
             className={`crm-chat-input-box${narrow ? ' crm-chat-input-box--compact' : ''}`}
             data-testid="zalo-send-form"
             onSubmit={(event) => { event.preventDefault(); if (canSend) void send(draft, image) }}
           >
-            {image && (
-              <div className="crm-zalo-send-image" data-testid="zalo-send-image">
-                <img src={image.url} alt="Ảnh sắp gửi" />
-                <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setDraftImage(conversationId, null)}>Bỏ ảnh</Button>
-              </div>
-            )}
-            {imageError && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{imageError}</div>}
-            {image && !locked && !view.imageReady && <div className="crm-zalo-reply-notice" data-tone="warning">{reasonText('ban-cu-anh')}</div>}
             <QuickReplyInput
               placeholder={image ? 'Chữ gửi kèm ảnh (không bắt buộc)…' : 'Nhập tin nhắn…'}
               value={draft}
