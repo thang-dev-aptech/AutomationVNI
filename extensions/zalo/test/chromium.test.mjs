@@ -1683,7 +1683,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.17.0')
+    assert.equal(report.phienBan, '1.17.1')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2624,7 +2624,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.17.0')
+    assert.equal(manifest.version, '1.17.1')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -6497,5 +6497,87 @@ test('Chromium 1.17.0: kho của tiện ích không có chữ hay mã người n
     await w.waitFor(async () => (await w.allSession()).includes(zalo.sends[1].msgId), 'tin thấy lại không bị giữ')
     const session = await w.allSession()
     assert.equal(session.includes('cliMsgId') || session.includes(held.clientId), false, 'cliMsgId nằm trong storage.session')
+  } finally { await w.close() }
+})
+
+// ── 1.17.1: bấm vào khung hội thoại, gõ phím hay quay lại tab không được bỏ khách đang chọn; đổi chat thật thì phải bỏ ──
+const NAMED = [['100001', 'Khách An'], ['100002', 'Khách Bình'], ['100003', 'Khách Chi'], ['100004', 'Khách Ẩn']]
+/** Khung bên phải danh sách: thanh tên chat ở trên, vùng tin có cuộn (tên người gửi nằm trong đó), ô soạn ở dưới. */
+const chatPane = (w, session) => w.run(session, `(() => {
+  const pane = document.createElement('div'); pane.id = 'pane-test'; pane.style.cssText = 'position:fixed;left:300px;top:0;width:480px;height:500px;z-index:9;background:#fff'
+  pane.innerHTML = '<div style="height:60px"><div id="pane-title" style="height:24px"></div></div>' +
+    '<div id="pane-messages" style="height:300px;overflow-y:scroll"><div id="pane-sender" style="height:20px"></div><div style="height:900px">nội dung tin</div></div>' +
+    '<div id="pane-composer" contenteditable="true" style="height:60px"></div>'
+  document.body.append(pane); return 1
+})()`)
+const paneText = (w, session, title, sender = '') => w.run(session, `document.querySelector('#pane-title').textContent = ${JSON.stringify(title)}; document.querySelector('#pane-sender').textContent = ${JSON.stringify(sender)}; 1`)
+const clickAt = async (w, session, x, y) => {
+  for (const type of ['mousePressed', 'mouseReleased']) await w.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, session)
+}
+const pressC = async (w, session) => {
+  for (const type of ['rawKeyDown', 'keyUp']) await w.call('Input.dispatchKeyEvent', { type, key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67 }, session)
+}
+const openWorld = async w => {
+  const { session, id, page } = await reopened(w)
+  await w.run(w.sw, `chrome.tabs.update(${id}, { active: true }).then(() => 1)`) // tab nền bị Chrome giãn nhịp kiểm tên
+  await chatRows(w, session, NAMED); await chatPane(w, session); await paneText(w, session, '')
+  await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${JSON.stringify(w.zalo.uid)})`), 'tab mới chưa báo danh sách ẩn', 20000)
+  await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), async () => `ô khách phải chỉ cách mở: ${await tileText(w, page)}`)
+  const current = () => w.run(w.sw, `chrome.storage.session.get('openChats').then(x => x.openChats?.[${id}]?.threadId || null)`)
+  const open = async (chat, title) => {
+    await clickRow(w, session, chat); await paneText(w, session, title)
+    await w.waitFor(async () => (await current()) === chat, `bấm hàng ${chat} mà không mở`)
+  }
+  const cleared = why => w.waitFor(async () => (await current()) === null, why, 6000)
+  return { session, id, page, current, open, cleared }
+}
+
+test('Chromium 1.17.1: bấm khung hội thoại, gõ phím ngoài ô soạn, quay lại tab vẫn giữ khách đang chọn', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { session, id, page, current, open } = await openWorld(w)
+    await open('100001', 'Khách An')
+    const kept = async what => {
+      await sleep(2500)
+      assert.equal(await current(), '100001', `${what} làm mất khách đang chọn`)
+      assert.ok(!(await tileText(w, page)).includes('Bấm một chat trong Zalo'), `${what} làm khoá ô khách`)
+    }
+    await clickAt(w, session, 500, 200); await kept('bấm vùng tin')
+    await clickAt(w, session, 500, 30); await kept('bấm thanh tên')
+    await clickAt(w, session, 500, 390); await kept('bấm ô soạn')
+    await w.run(session, `document.activeElement?.blur?.(); 1`)
+    await pressC(w, session); await kept('gõ phím ngoài ô soạn')
+    const other = await w.run(w.sw, `chrome.tabs.create({ url: 'about:blank' }).then(t => t.id)`)
+    await sleep(500)
+    await w.run(w.sw, `chrome.tabs.update(${id}, { active: true }).then(() => chrome.tabs.remove(${other})).then(() => 1)`)
+    await kept('quay lại tab')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.17.1: chat trên màn hình đổi hoặc không chắc thì bỏ khách đang chọn', { timeout: 180000 }, async () => {
+  const w = await createWorld()
+  try {
+    const { session, open, cleared } = await openWorld(w)
+    assert.equal(await w.run(session, 'document.visibilityState'), 'visible')
+    await open('100001', 'Khách An'); await sleep(700)
+    await paneText(w, session, 'Khách Bình')
+    await cleared('chat đổi mà không qua danh sách, bảng vẫn giữ khách cũ')
+    // Tên khách cũ còn trong vùng tin (vd người gửi trong nhóm) không được tính là chat đang mở.
+    await open('100001', 'Khách An'); await sleep(1500)
+    await paneText(w, session, 'Nhóm khác', 'Khách An'); await clickAt(w, session, 500, 200)
+    await cleared('tên nằm trong vùng tin bị nhầm là tên chat đang mở')
+    // Chat ngắn: vùng tin chưa có gì để cuộn vẫn là vùng tin.
+    await open('100001', 'Khách An'); await sleep(1500)
+    await w.run(session, `document.querySelector('#pane-messages').lastElementChild.style.height = '20px'; 1`)
+    assert.equal(await w.run(session, `(e => e.scrollHeight <= e.clientHeight)(document.querySelector('#pane-messages'))`), true)
+    await paneText(w, session, 'Nhóm khác', 'Khách An')
+    await cleared('chat ngắn: tên người gửi bị nhầm là tên chat đang mở')
+    // Bấm trong cột danh sách mà không trúng chat đã biết: có thể vừa mở chat khác trùng tên.
+    await open('100001', 'Khách An'); await sleep(1500)
+    await clickAt(w, session, 100, 300)
+    await cleared('bấm cột danh sách ngoài hàng chat mà vẫn giữ khách')
+    // Không thấy tên chat ở đâu: không đủ chắc để giữ.
+    await open('100001', ''); await sleep(1800); await clickAt(w, session, 500, 200)
+    await cleared('không thấy tên chat mà vẫn giữ khách')
   } finally { await w.close() }
 })
