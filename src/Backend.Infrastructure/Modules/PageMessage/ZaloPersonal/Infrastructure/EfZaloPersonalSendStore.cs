@@ -348,7 +348,8 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.DangCoTin, ct), false);
 
             var staffName = await StaffNameAsync(staffId, ct);
-            var fromPersonId = await ReadmitAsync(target, ct);
+            // Lượt của người bạn thì lượt gửi lại vẫn là của người bạn, kể cả khi dòng chat còn.
+            var fromPersonId = await ReadmitAsync(target, ct) ?? old.FromPersonId;
             old.Resolution = ZaloPersonalSendResolution.Resent;
             old.IsOpen = false;
             old.ResolvedByUserId = staffId;

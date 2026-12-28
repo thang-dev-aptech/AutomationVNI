@@ -362,8 +362,13 @@ public sealed class ZaloPersonalSendPeopleTests
         if (!reportFirst) await rig.ReportAsync(nonce, "sent", "9001");
 
         Assert.Equal([Friend], await ChatRowsAsync(rig));
+        var unread = (await rig.ReadAsync(db => db.PageConversations.SingleAsync())).UnreadCount;
+        // Khách trả lời sau lúc chat được ghi nhận.
+        rig.Clock.Advance(TimeSpan.FromSeconds(1));
         var results = await rig.ReceiveAsync(rig.Device, SendRig.Uid, [Incoming(rig, "9002")]);
         Assert.Equal("accepted", Assert.Single(results).Status);
+        var row = await rig.ReadAsync(db => db.PageConversations.SingleAsync());
+        Assert.Equal((unread + 1, rig.Minh), (row.UnreadCount, row.AssignedUserId));
         Assert.Equal(2, (await rig.MessagesAsync(conversation)).Count);
     }
 
@@ -376,6 +381,7 @@ public sealed class ZaloPersonalSendPeopleTests
         var other = await rig.PairAsync();
         var openPerson = await AddFriendAsync(rig, open);
 
+        // Lượt "Chưa rõ" còn mở quá 24 giờ: chỉ có khi chưa chốt hạn; ở sản phẩm thật, việc chốt hạn đóng nó sau khoảng 24 giờ.
         Assert.Null((await CreateAsync(rig, openPerson))!.Error);
         var nonce = Guid.NewGuid();
         await rig.ClaimAsync(nonce: nonce);
@@ -495,6 +501,78 @@ public sealed class ZaloPersonalSendPeopleTests
         rig.Clock.Advance(TimeSpan.FromMinutes(1));
         await rig.ReadyAsync();
         await rig.ClaimAsync();
+    }
+
+    [Theory]                                                  // AC15, AC15c
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resend_of_person_attempt_stays_one_while_row_exists(bool image)
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        await rig.VersionAsync("1.18.0");
+        var other = await rig.PairAsync();
+        var conversation = await rig.ConversationAsync(Friend);
+        await RemoveChatRowsAsync(rig);
+        var old = await UnknownAsync(rig, conversation, image);
+        Assert.Equal(person, (await rig.AttemptAsync(old)).FromPersonId);
+
+        // Gửi lại lúc 23 giờ 58, đồng bộ lúc 24 giờ 02: lượt chờ quá 5 phút thì không máy nào nhận được nữa.
+        rig.Clock.Advance(new TimeSpan(23, 58, 0));
+        await rig.ReadyAsync();
+        var reply = await rig.Store().ResendAsync(old, Guid.NewGuid(), rig.Minh, default);
+        Assert.Null(reply!.Error);
+        var attempt = reply.View!.Attempt!.Id;
+        Assert.Equal(person, (await rig.AttemptAsync(attempt)).FromPersonId);
+
+        rig.Clock.Advance(TimeSpan.FromMinutes(4));
+        await SyncEmptyListAsync(rig, other);
+
+        Assert.Equal([Friend], await ChatRowsAsync(rig));
+        await rig.ReadyAsync();
+        await rig.ClaimAsync();
+        Assert.Equal(ZaloPersonalSendStatus.Claimed, (await rig.AttemptAsync(attempt)).Status);
+    }
+
+    [Theory]                                                  // AC15
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resend_of_ordinary_attempt_is_not_kept(bool image)
+    {
+        var (people, rig, _) = await StartAsync();
+        await using var _1 = people;
+        await rig.VersionAsync("1.18.0");
+        var other = await rig.PairAsync();
+        var old = await UnknownAsync(rig, await rig.ConversationAsync(Friend), image);
+
+        var reply = await rig.Store().ResendAsync(old, Guid.NewGuid(), rig.Minh, default);
+        Assert.Null(reply!.Error);
+        Assert.Null((await rig.AttemptAsync(reply.View!.Attempt!.Id)).FromPersonId);
+        await SyncEmptyListAsync(rig, other);
+
+        Assert.Empty(await ChatRowsAsync(rig));
+    }
+
+    [Fact]                                                    // AC15b
+    public async Task Recent_zalo_refusal_still_blocks_friend_without_chat_row()
+    {
+        var (people, rig, _) = await StartAsync();
+        await using var _1 = people;
+        var conversation = await rig.ConversationAsync(Friend);
+        await rig.SendAsync(conversation);
+        var nonce = Guid.NewGuid();
+        await rig.ClaimAsync(nonce: nonce);
+        Assert.Equal(ZaloPersonalSendReportStatus.Ok,
+            await rig.Store().ReportAsync(rig.Device, new(nonce, "not-sent", null, null, "khong-gui-duoc"), default));
+        await RemoveChatRowsAsync(rig);
+        rig.Clock.Advance(TimeSpan.FromMinutes(9));
+        await rig.ReadyAsync();
+
+        var reply = await rig.Store().CreateAsync(conversation, Guid.NewGuid(), Hello, rig.Minh, default);
+
+        Assert.Equal("khong-gui-duoc", reply!.Error);
+        Assert.Empty(await ChatRowsAsync(rig));
+        Assert.Equal(1, await rig.AttemptCountAsync());
     }
 
     [Fact]                                                    // AC15b
