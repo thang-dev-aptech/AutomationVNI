@@ -182,7 +182,7 @@ Người phụ trách theo đúng quy tắc 1.17.0: người gửi **thành côn
 
 1. Danh sách bạn bè và ảnh người gửi trong nhóm (phần mới ở mục 2) không rời trang Zalo khi lựa chọn **mà máy đó biết** chưa là `đồng ý`; máy chưa hỏi được CRM lần nào thì coi là chưa đồng ý. CRM không bao giờ ghi chúng nếu chưa đồng ý hoặc lệch phiên bản, kể cả trong khoảng máy khác chưa biết lựa chọn đã đổi.
 2. Trường số điện thoại của bạn bè không rời trang Zalo.
-3. Tại lúc đọc, người thuộc chat ẩn không có trong danh sách bạn bè, và ảnh của họ không đi kèm tin nhóm. Trang Zalo không phát tin vào chat ẩn.
+3. Tại lúc đọc, người thuộc chat ẩn không có trong danh sách bạn bè, và ảnh của họ không đi kèm tin nhóm. Trang Zalo không gửi tin đi vào chat ẩn (chốt chặn `chat-an` đang có). Việc lọc tin nhận được của chat ẩn giữ nguyên như 1.17.0, ở phần nền.
 4. Mọi lời gọi Zalo vẫn qua giấy phép và hạn mức đang có. Tính năng này chỉ thêm lần đọc danh sách sau khi đồng ý và lần đọc lại khi chưa gửi được lên CRM (cách nhau ít nhất 1 giờ), cả hai nằm trong hạn mức 5 lần mỗi ngày.
 5. Đường mới không xếp hàng được tin cho người ngoài danh sách bạn bè gần nhất của đúng tài khoản đó.
 6. Một người với một tài khoản chỉ có một hội thoại, kể cả khi hai nhân viên cùng gửi tin đầu tiên.

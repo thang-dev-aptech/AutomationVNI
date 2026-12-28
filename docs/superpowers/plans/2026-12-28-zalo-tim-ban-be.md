@@ -117,17 +117,17 @@ Task<ZaloPersonalFriendsReply> ReplaceFriendsAsync(Guid deviceId, string zaloUse
 
 Trình tự trong một giao dịch: khoá kênh → xác thực lại máy → `AcceptsAsync` → tra nonce → so `GrantedAt` với `LastListGrantedAt`: cũ hơn hoặc bằng thì trả 200 với số bạn hiện có, không ghi. Mới hơn thì:
 1. Người trong danh sách: thêm hoặc cập nhật tên, `SearchName`, ảnh (ảnh không hợp lệ → trống, kể cả khi trước đó có), `IsFriend = true`, `PhotoBlocked = false`.
-2. Ai đang `IsFriend` mà vắng: `IsFriend = false`, tên và ảnh trống, `PhotoBlocked = true`. Người chưa từng là bạn (chỉ có ảnh từ tin nhóm) thì giữ nguyên.
+2. Ai đang `IsFriend` mà vắng: `IsFriend = false`, `Name`, `SearchName` và `AvatarUrl` trống, `PhotoBlocked = true`. Người chưa từng là bạn (chỉ có ảnh từ tin nhóm) thì giữ nguyên.
 3. Hội thoại `zalo-direct:<mã>` của kênh đang chưa có `ParticipantAvatarUrl`: điền ảnh. Không đụng bảng khách và định danh khách.
 4. `LastListGrantedAt = GrantedAt`.
 
-`SearchName` = `VietnameseTextHelper.StripDiacritics(name)` rồi gộp khoảng trắng. Đặt trong một hàm `ZaloPersonalPeopleRules.SearchText(string?)` để Task 4 dùng cùng hàm. Tên được cắt khoảng trắng; tên đúng một số điện thoại theo `ClassifyPhone(...).Status != Missing/Unverified`, hoặc chỉ gồm chữ số và dấu `+ . - ( )` với ít nhất 7 chữ số, thì lưu trống (lớp chặn thứ hai sau tiện ích).
+`SearchName` = `VietnameseTextHelper.StripDiacritics(name)` rồi gộp khoảng trắng. Đặt trong một hàm `ZaloPersonalPeopleRules.SearchText(string?)` để Task 4 dùng cùng hàm. Tên được cắt khoảng trắng; tên mà **toàn chuỗi** chỉ gồm chữ số, khoảng trắng và dấu `+ . - ( )`, có ít nhất 7 chữ số, thì lưu trống (lớp chặn thứ hai sau tiện ích, cùng quy tắc với `personName` ở Task 7). Không dùng `ClassifyPhone`: hàm đó coi mọi chữ `x` là dấu che nên sẽ xoá tên "Xuân".
 
 - [ ] **Step 1: Viết test đỏ:**
   - `Not_agreed_is_409_and_writes_nothing` (AC 2): chưa trả lời, từ chối, và sai phiên bản sau tắt-bật (AC 4: đọc ở phiên bản 1, hiện là 3) → Conflict, 0 dòng.
-  - `Agreed_list_is_stored` (AC 3): 2 bạn → đủ tên, ảnh, `SearchName`; tên "0912 345 678" lưu trống; thân có trường `phoneNumber` thừa → giá trị đó không có ở cột nào.
+  - `Agreed_list_is_stored` (AC 3): 2 bạn → đủ tên, ảnh, `SearchName`; tên "0912 345 678" lưu trống; "Xuân", "Alex", "Lan 0912345678" giữ nguyên; thân có trường `phoneNumber` thừa → giá trị đó không có ở cột nào.
   - `Older_licence_never_wins` (AC 7): danh sách cấp phép sau tới trước; danh sách cũ tới sau → 200, không đổi; gửi lại đúng danh sách mới → 200 cùng `count`, `UpdatedAt` không đổi.
-  - `Every_list_replaces_all` (AC 8): lần 1 P, Q; lần 2 chỉ Q → P mất tên, ảnh, `PhotoBlocked`; lần 3 rỗng → không còn bạn; lần sau có lại P → hết `PhotoBlocked`, ảnh theo danh sách.
+  - `Every_list_replaces_all` (AC 8): lần 1 P, Q; lần 2 chỉ Q → P trống cả `Name`, `SearchName`, `AvatarUrl` và có `PhotoBlocked`; lần 3 rỗng → không còn bạn; lần sau có lại P → hết `PhotoBlocked`, ảnh theo danh sách.
   - `Licence_must_match_device_channel_kind`: nonce của máy khác, kênh khác, loại `group-list`, nonce lạ → LicenceGone, không ghi.
   - `Fills_only_missing_direct_avatars`: hội thoại chưa ảnh → có; đã có ảnh → giữ; nhóm và khách hàng không đổi.
   - `Five_thousand_ok_five_thousand_one_rejected` (AC 8b, HTTP): 5.000 người tên 200 chữ có dấu, ảnh 500 ký tự → 200; 5.001 → 400.
@@ -146,7 +146,7 @@ Trình tự trong một giao dịch: khoá kênh → xác thực lại máy → 
 - Consumes: Task 1, 2.
 - Produces: hai trường trống được ở cuối tin nhận vào: `string? SenderAvatar`, `long? PeopleVersion` (JSON `senderAvatar`, `peopleVersion`). `ZaloPersonalPeopleGate.StorePhotosAsync(AppDbContext db, Guid deviceId, string zaloUserId, Guid channelId, IReadOnlyList<(string SenderId, string Url, long Version, long SentAt)> photos, DateTime now, CancellationToken ct)`.
 
-Cách làm: sau vòng nhận tin, gom ảnh của các tin nhóm hợp lệ, thuộc chat đang nhận, không phải của mình, kết quả `accepted` hoặc `duplicate` (không tính tin bị mốc xoá chặn); mỗi người lấy ảnh của tin mới nhất. Mở giao dịch riêng: khoá kênh, xác thực lại máy, kiểm `AcceptsAsync`, bỏ người `PhotoBlocked`, thêm hoặc cập nhật `AvatarUrl` (người mới: `IsFriend = false`, tên trống). Tin đã lưu trước đó nên ảnh sai không bao giờ làm mất tin. Không có ảnh nào thì không mở giao dịch.
+Cách làm: sau vòng nhận tin, gom ảnh của các tin nhóm hợp lệ, thuộc chat đang nhận, không phải của mình, mã người gửi là 1–30 chữ số, ảnh qua `ChatAvatar`, kết quả `accepted` hoặc `duplicate` (không tính tin bị mốc xoá chặn); mỗi người lấy ảnh của tin mới nhất. Mở giao dịch riêng: khoá kênh, xác thực lại máy, kiểm `AcceptsAsync`, bỏ người `PhotoBlocked`, thêm hoặc cập nhật `AvatarUrl` (người mới: `IsFriend = false`, tên trống). Ảnh không đạt thì chỉ bỏ ảnh đó, kết quả từng tin không đổi. Tin đã lưu trước đó nên ảnh sai không bao giờ làm mất tin hay làm cả lô bị gửi lại. Không có ảnh nào thì không mở giao dịch.
 
 `GetAsync`: với nhóm của kênh `ZaloPersonal`, ảnh lấy từ `ZaloPersonalPeople` theo mã người gửi của chính kênh đó. Zalo OA giữ nguyên bảng cũ.
 
@@ -154,7 +154,7 @@ Cách làm: sau vòng nhận tin, gom ảnh của các tin nhóm hợp lệ, thu
   - `Photo_shows_on_old_and_new_bubbles` (AC 16): tin cũ không ảnh, tin mới có ảnh → cả hai `SenderAvatarUrl` có ảnh; nhóm Zalo OA trả như trước.
   - `Message_kept_photo_dropped` (AC 2, 4, 6d): chưa đồng ý, sai phiên bản, đã tắt → tin `accepted`, 0 dòng người.
   - `Hidden_person_photo_never_returns` (AC 8a): B được cấp phép; A nhận tin nhóm có ảnh P; danh sách của B không có P; A gửi tin → tin lưu, không ảnh ở bong bóng nào; danh sách mới hơn có P → ảnh theo danh sách, tin nhóm sau đó cập nhật được ảnh.
-  - `Bad_photo_is_ignored`: miền lạ, ảnh nhóm, quá 500 ký tự, tin 1-1, tin của mình, `type = recall` → không ghi.
+  - `Bad_photo_is_ignored`: miền lạ, ảnh nhóm, quá 500 ký tự, tin 1-1, tin của mình, `type = recall`, mã người gửi 31 ký tự hoặc có chữ → không ghi, vẫn trả `accepted`; gửi lại đúng lô đó → `duplicate`, không lỗi.
   - `Same_person_other_account_not_mixed`: cùng mã người ở hai kênh → mỗi kênh ảnh riêng.
 - [ ] **Step 2–4: đỏ, viết mã, xanh**; chạy thêm `~ZaloPersonal` và các test của `EfPageConversationReadStore`.
 - [ ] **Step 5: Commit** `feat(zalo): hiện ảnh người gửi trong nhóm Zalo cá nhân`
@@ -211,8 +211,8 @@ Thứ tự trong `CreateForPersonAsync` đúng spec 6.5:
 1. Trong `InChannelAsync`: có lượt cùng `requestId` trong kênh → đúng `staffId` và `FromPersonId == personId` thì trả lượt cũ và hội thoại của nó, không thì `da-xu-ly`.
 2. Đọc lại người dưới khoá: `IsFriend`, kênh còn hoạt động, không có việc xoá đang chạy; không thì null.
 3. Hội thoại đã có thì khoá hàng đó. `ModeAsync` (bỏ điều kiện chat đã đồng bộ, vì là bạn) → nội dung (`Clean`) → không có lượt mở. Chưa có hội thoại thì `Target.ConversationId = Guid.Empty`: không có lượt nào, và chế độ `TestConversations` từ chối `chua-bat`.
-4. Ghi: hội thoại nếu chưa có (`INSERT … ON CONFLICT … DO NOTHING` rồi đọc lại và khoá, vì đường nhận tin không giữ khoá kênh; tên là tên người, trống thì mã, như đường nhận tin; ảnh từ dòng người), dòng chat đồng bộ nếu chưa có (`SelectedAt = Now`, tên, ảnh), rồi `InsertAsync(..., fromPersonId: personId)`. Không tạo khách, không chia người.
-   Đọc lại thấy đường nhận tin vừa tạo hội thoại: vẫn dùng hội thoại đó.
+4. Ghi: hội thoại nếu chưa có (`INSERT … ON CONFLICT … DO NOTHING` như câu ở `SyncEmptyConversationsAsync`, giữ nguyên điều kiện của chỉ mục duy nhất, chạy trong giao dịch đang mở; rồi đọc lại và khoá; tên là tên người, trống thì mã, như đường nhận tin; ảnh từ dòng người), dòng chat đồng bộ nếu chưa có (`SelectedAt = Now`, tên, ảnh), rồi `InsertAsync(..., fromPersonId: personId)`. Không tạo khách, không chia người.
+   Đường nhận tin cũng khoá hàng kênh trước, rồi kiểm dòng chat, rồi mới khoá hội thoại (`PageMessageIngestor.IngestCoreAsync`), nên hai bên xếp hàng và cùng thứ tự khoá: kênh trước, hội thoại sau.
 
 - [ ] **Step 1: Viết test đỏ:**
   - `Viewing_writes_nothing` (AC 10); `Refusals_write_nothing` (AC 10): tạm dừng, chưa bật, không có máy, hết hạn mức, nội dung trống hoặc quá 2.000 → đúng lý do, 0 hội thoại, 0 dòng chat, 0 lượt.
@@ -220,7 +220,7 @@ Thứ tự trong `CreateForPersonAsync` đúng spec 6.5:
   - `Same_request_returns_same_attempt` (AC 11, 13): gửi lại `requestId` → cùng lượt, cùng hội thoại; vẫn vậy sau khi người đó hết là bạn và sau khi công tắc tắt; nhân viên khác hoặc người khác cùng `requestId` → `da-xu-ly`.
   - `Not_a_friend_is_404` (AC 13): hết là bạn, kênh ngắt, đang xoá, mã lạ → null, không ghi.
   - `Two_staff_race_makes_one` (AC 12) bằng `RaceAsync`: 1 hội thoại, 1 lượt; người thứ hai `dang-co-tin`.
-  - `Race_with_incoming_message_makes_one_conversation` (BB 6).
+  - `Incoming_message_race_makes_one_conversation` (BB 6), hai thứ tự: tin của khách tới trước khi có dòng chat → `not-selected`, rồi gửi tạo 1 hội thoại; gửi trước → tin của khách được nhận vào đúng hội thoại đó. Chạy đua bằng `RaceAsync` → luôn 1 hội thoại, không khoá chéo.
   - `Result_and_echo_any_order` (AC 14): kết quả trước rồi tin quay về, và ngược lại → 1 hội thoại, 1 dòng tin đúng mã; khách trả lời → được nhận, chưa đọc tăng, người gửi phụ trách. (Phần máy B ghi đè danh sách ở Task 6.)
   - `Test_mode_refuses_new_people`: `TestConversations` → `chua-bat`.
   - `People_send_endpoints_reject_wrong_caller` (AC 18) và nhật ký không có tên, chữ mẫu (AC 19).
@@ -257,14 +257,14 @@ Quy tắc: `ModeAsync` chỉ trả `khong-gui-duoc` khi chat chưa đồng bộ 
 - Produces trong `core.js`:
   - `PEOPLE_MAX = 5000`
   - `personName(value)`: gộp khoảng trắng, cắt 200, `toWellFormed`; toàn `+ . - ( )`, khoảng trắng và ≥ 7 chữ số → `''`.
-  - `readFriendPeople(payload)` → `null` khi 0 dòng hoặc không dòng nào đọc được; còn lại `[{ id, ten, anh }]` (`anh` là địa chỉ hợp lệ hoặc `''`), không trùng mã, bỏ `isFr === 0`. Tên: `displayName`, trống thì `zaloName`.
+  - `readFriendPeople(payload)` → `null` khi 0 dòng hoặc không dòng nào đọc được; còn lại `[{ id, name, avatar }]`, đúng tên trường của `PUT people/friends` nên không phải đổi tên ở bước nào (`avatar` là địa chỉ hợp lệ hoặc `''`), không trùng mã, bỏ `isFr === 0`. Tên: `displayName`, trống thì `zaloName`.
   - `validShare(value)` → `{ uid, version }` hoặc null.
   - `withSenderPhotos(messages, { share, uid, hidden, photoOf })` → bản sao; thêm `senderAvatar`, `peopleVersion` cho tin nhóm không phải của mình, khi `share.uid === uid`, `hidden` đã biết, nhóm không ẩn, người gửi không ẩn, và có ảnh.
   - `pickMessage` chép thêm `senderAvatar` (qua `chatAvatar(…, false)`) và `peopleVersion` (số nguyên ≥ 0), chỉ khi có đủ cả hai và là tin nhóm.
 - Lệnh vào trang: `{ kind: 'people-share', uid, version }`, `version: null` là ngừng. Bridge chuyển từ tin `{ type: 'people-share', uid, version, docId }` của phần nền, trả `{ ok, docId }`; sai `docId` thì từ chối.
 - Kết quả `contact-list` thêm `banBe.nguoi` (tối đa 5.000 dòng), `banBe.phienBan`, `banBe.cat` (Zalo trả nhiều hơn 5.000), chỉ khi `share` đang có hiệu lực lúc **đọc** kết quả. Trang và bridge đều dựng lại từng dòng đúng ba trường.
 
-`share` ở trang mặc định null và về null khi đổi tài khoản, nên trang vừa tải không kèm gì tới khi phần nền báo. `recent` giữ tin không có ảnh; ảnh được gắn lúc phát và lúc phát lại (`replayRecent`), và cho cả kết quả `group-history`. Ảnh lấy từ `photoBook` khi `photoOwner` là tài khoản hiện tại. Lọc chat ẩn dùng đúng tập `hidden` mà `banBe.ds` đang dùng.
+`share` ở trang mặc định null và về null khi đổi tài khoản, nên trang vừa tải không kèm gì tới khi phần nền báo. `recent` giữ tin không có ảnh; ảnh được gắn lúc phát và lúc phát lại (`replayRecent`), và cho cả kết quả `group-history`. Ảnh lấy từ `photoBook` khi `photoOwner` là tài khoản hiện tại. Lọc chat ẩn dùng đúng tập `hidden` mà `banBe.ds` đang dùng. Tin của chat ẩn vẫn đi từ trang sang phần nền và bị lọc ở đó như 1.17.0, chỉ là không bao giờ kèm ảnh; việc này không đổi luồng tin đang có.
 
 - [ ] **Step 1: Viết test đỏ:**
   - core: `personName` với "0912 345 678", "+84 912-345-678", "Lan 0912345678" (giữ), tên 300 chữ; `readFriendPeople` với 0 dòng, mọi dòng hỏng, một dòng hỏng, trùng mã, ảnh miền lạ, dòng có `phoneNumber` (kết quả không chứa số đó); `withSenderPhotos` với từng điều kiện tắt; `pickMessage` với tin 1-1, thiếu phiên bản, ảnh miền lạ.
@@ -280,32 +280,37 @@ Quy tắc: `ModeAsync` chỉ trả `khong-gui-duoc` khi chat chưa đồng bộ 
 **Interfaces:**
 - `chrome.storage.local`:
   - `peopleShare: { uid, link, choice, version }` – giá trị CRM báo gần nhất.
-  - `peopleOff: { uid, crmOrigin, at }` – đang chờ CRM xác nhận tắt; nằm trong `keep` của `disconnect`.
-  - `peopleSent: { uid, at, count, cut, error }` và `peopleWait: { uid, at }` – chỉ số đếm, giờ, mã lỗi.
-- Trong `core.js`: `activeShare({ peopleShare, peopleOff, uid, link })` → `version` khi đúng tài khoản, đúng liên kết, `dong-y` và không có `peopleOff` cùng tài khoản, còn lại `null`; `dropStalePhoto(message, version)` → bỏ `senderAvatar`, `peopleVersion` khi khác phiên bản.
+  - `peopleOff: { [crmOrigin + ' ' + uid]: at }` – các lần tắt đang chờ CRM xác nhận, mỗi cặp CRM và tài khoản một mục; nằm trong `keep` của `disconnect`. Chỉ xoá đúng mục vừa được xác nhận.
+  - `peopleSent: { uid, at, count, cut, error }` – chỉ số đếm, giờ, mã lỗi.
+  - `peopleWait: { link, uid, version, nonce, at }` – đang có một lần đọc danh sách chưa tới CRM.
+- Trong `core.js`: `activeShare({ peopleShare, peopleOff, uid, link, crmOrigin })` → `version` khi đúng tài khoản, đúng liên kết, `dong-y` và không có mục `peopleOff` của cặp đó, còn lại `null`; `nextShare(current, { uid, link, choice, version })` → trạng thái mới, hoặc `current` khi cùng liên kết mà phiên bản nhỏ hơn; `dropStalePhoto(message, version)` → bỏ `senderAvatar`, `peopleVersion` khi khác phiên bản.
 - Tin nội bộ từ bảng bên: `{ type: 'people-share', uid, on, version }` → `{ ok, reason? }`, `reason`: `da-doi` | `loi-crm` | `chua-ghep`.
 - `publicState().people`: `null` khi CRM chưa báo (bản cũ), còn lại `{ choice, version, pendingOff, count, at, cut, error, sending }`.
 
 Quy tắc:
-- Nhịp báo sống trả `people` → lưu; đổi so với trước thì báo trang ngay. Phiên bản nhỏ hơn bản đang giữ của cùng liên kết thì bỏ qua (phản hồi cũ về muộn).
+- Nhịp báo sống trả `people` → lưu; đổi so với trước thì báo trang ngay. **Mọi** phản hồi có lựa chọn (nhịp báo sống, 200 và 409 của `people/share`, 409 của `people/friends`) đều đi qua một hàm `noteShare(state0, value)`: trong `locked()`, bỏ khi liên kết đã đổi, rồi áp `nextShare`. Nội dung 409 lấy từ `callCrm(...).raw`.
 - `pushShare(tabId)` gửi `activeShare` cho trang: khi trang báo tài khoản, khi lựa chọn đổi, và ngay trước `prepare` của `contact-list`.
-- **Bật:** `PUT people/share` với phiên bản đang hiện. 200 → lưu, báo trang, `contactPart({ asked: true, retryAt: 0 })`. 409 → lưu giá trị mới, trả `da-doi`, không tự thử lại.
-- **Tắt:** ghi `peopleOff` và bỏ danh sách đang giữ **trước**, báo trang `version: null`, rồi mới gọi CRM. Lỗi mạng thì giữ `peopleOff`, thử lại ở mỗi `tick`, trước khi làm việc khác với CRM. 200 → xoá `peopleOff`, `peopleSent`, `peopleWait`. Bấm bật khi `peopleOff` còn → từ chối `loi-crm`.
-- `disconnect`: có `peopleOff` thì gửi một lần (5 giây) trước khi xoá mã máy; hỏng thì giữ để gửi khi ghép lại đúng tài khoản và CRM đó.
-- **Gửi danh sách:** kết quả `contact-list` có `nguoi` và `phienBan === activeShare` → giữ `held` trong biến bộ nhớ `{ link, uid, version, nonce, people, cut }`, ghi `peopleWait` cùng lúc với kết quả, gửi ngay. Lọc thêm người thuộc danh sách ẩn mới nhất mà phần nền biết. Lỗi tạm: thử lại 3 lần, cách 5, 15, 45 giây. Trước mỗi lần, liên kết, tài khoản và phiên bản phải còn đúng như lúc giữ; khác thì bỏ. 200 → `peopleSent`, xoá `peopleWait`. 409 → lưu lựa chọn, bỏ. 400, 410, hết 3 lần → `error: 'chua-gui-duoc'`, bỏ, `contactPart({ asked: true, retryAt: now + 1 giờ })`.
-- Phần nền khởi động mà có `peopleWait` nhưng không có `held` → cùng xử lý như hết 3 lần, mốc là `peopleWait.at + 1 giờ`. CRM từ chối vì hết lượt trong ngày thì đi theo đường `het-han-ngay` đang có.
+- **Bật:** `PUT people/share` với phiên bản đang hiện. 200 → lưu, báo trang, và trong cùng `locked()` ấy `save(contactPart(state, { asked: true, retryAt: 0 }))` với `state` vừa đọc lại. 409 → lưu giá trị mới, trả `da-doi`, không tự thử lại.
+- **Tắt:** ghi `peopleOff` và bỏ danh sách đang giữ **trước**, báo trang `version: null`, rồi mới gọi CRM. Lỗi mạng thì giữ `peopleOff`, thử lại ở mỗi `tick`, trước khi làm việc khác với CRM. 200 → trong **một lần ghi**: lưu lựa chọn `tu-choi` và phiên bản CRM trả về, xoá mục `peopleOff` đó, `peopleSent`, `peopleWait`; nhờ vậy không có lúc nào `activeShare` quay lại phiên bản đồng ý cũ. Bấm bật khi `peopleOff` còn → từ chối `loi-crm`.
+- `disconnect`: việc đầu tiên là bỏ `held` và báo `version: null` cho mọi trang Zalo đang mở, vì trang giữ nguyên lựa chọn khi mã Zalo không đổi. Có mục `peopleOff` của liên kết này thì gửi một lần (5 giây) trước khi xoá mã máy; hỏng thì giữ để gửi khi ghép lại đúng tài khoản và CRM đó.
+- **Dấu phục hồi:** lúc lượt `contact-list` chuyển sang `sending` mà `activeShare` khác null thì ghi `peopleWait` trong đúng lần ghi đó. `finalizeRun` xoá dấu này khi lượt không mang về danh sách (Zalo lỗi, 0 dòng, không phát); các lỗi ấy theo lịch đang có.
+- **Gửi danh sách:** kết quả `contact-list` có `nguoi` và `phienBan === activeShare` → giữ `held` trong biến bộ nhớ `{ link, uid, version, nonce, people, cut }` (`people` là `banBe.nguoi`, `cut` là `banBe.cat`), gửi ngay. Lọc thêm người thuộc danh sách ẩn mới nhất mà phần nền biết. Lỗi tạm: thử lại 3 lần, cách 5, 15, 45 giây. Trước mỗi lần, liên kết, tài khoản và phiên bản phải còn đúng như lúc giữ; khác thì bỏ. 200 → `peopleSent`, xoá `peopleWait`. 409 → lưu lựa chọn, bỏ. 400, 410, hết 3 lần → `error: 'chua-gui-duoc'`, bỏ, và `save(contactPart(state, { asked: true, retryAt: now + 1 giờ }))` trong `locked()`.
+- Phần nền khởi động mà có `peopleWait` nhưng không có `held` → cùng xử lý như hết 3 lần, mốc là `peopleWait.at + 1 giờ`; `wakeRun()` vẫn kết thúc nonce cũ là `unknown`, lần đọc lại xin giấy phép mới. `peopleWait` khác liên kết, tài khoản hoặc phiên bản hiện tại thì chỉ xoá. CRM từ chối vì hết lượt trong ngày thì đi theo đường `het-han-ngay` đang có.
 - `sendQueue`: áp `dropStalePhoto` cho từng tin ngay trước `callCrm`. `recordHistoryPage` và `onMessages` không đổi.
 - Nhật ký `console` và báo cáo kỹ thuật chỉ thêm số đếm: số người có tên, số có ảnh, lựa chọn, đang chờ tắt, mã lỗi.
 
 - [ ] **Step 1: Viết test đỏ** (Node cho hàm thuần; Chromium cho luồng). Bài Chromium:
   - AC 1: chưa trả lời, có tin nhóm và danh sách → soi mọi sự kiện trang và mọi yêu cầu tới CRM: không có tên, ảnh mẫu; tin vẫn tới CRM.
-  - AC 3: đồng ý → CRM có đủ người; số điện thoại mẫu không có ở cả hai biên.
+  - AC 3: đồng ý → thân `PUT people/friends` thật có `id`, `name`, `avatar` đủ cho từng người; số điện thoại mẫu không có ở cả hai biên.
   - AC 4, 6d: phiên bản đổi ở máy khác khi tin có ảnh đang trong hàng đợi → tin tới CRM không có ảnh cũ; sau nhịp kế tiếp trang ngừng kèm ảnh.
   - AC 5: người ẩn nhắn trong nhóm thường.
   - AC 6: tắt khi CRM không trả lời, dừng service worker, chạy lại, CRM trả lời → không có dữ liệu mới nào trong lúc chờ, rồi đúng một trạng thái `tu-choi`.
   - AC 8b: 5.001 bạn cùng lúc có tin đang chờ → CRM nhận 5.000, tin không mất, `cut = true`.
-  - AC 8c: dừng service worker trước khi CRM nhận → không hỏi lại trước 1 giờ (chỉnh đồng hồ bằng cách ghi `retryAt` như các bài đang có), `chrome.storage` không chứa tên, ảnh mẫu.
-  - AC 20: đồng ý, tắt bật nhiều lần, dừng service worker → số lời gọi `getfriends` ≤ số giấy phép, ≤ 5.
+  - Phản hồi bật bị giữ lại, tắt xong rồi mới trả; có tin nhóm ngay sau đó, trước nhịp kế tiếp → không ảnh, lựa chọn vẫn `tu-choi`.
+  - A tắt khi mất mạng rồi ngắt; ghép B, tắt B; dừng service worker; ghép lại A → CRM nhận lệnh tắt của A, danh sách của A bị xoá.
+  - Giữ nguyên tab Zalo, bấm Ngắt, có tin nhóm → sự kiện trang không có ảnh.
+  - AC 8c, hai mốc: dừng service worker **sau `fire`, trước `finalizeRun`**, và sau `finalizeRun` trước khi CRM nhận → có đúng một lần đọc lại, không hỏi lại trước 1 giờ (chỉnh đồng hồ bằng cách ghi `retryAt` như các bài đang có), `chrome.storage` không chứa tên, ảnh mẫu.
+  - AC 20: đồng ý, tắt bật nhiều lần, dừng service worker → mỗi nonce đã cấp có nhiều nhất một lần `getfriends` (CRM giả ghi nonce, trang giả ghi nonce của từng `fire`), và tổng trong ngày ≤ 5.
   - Đổi liên kết khi danh sách đang chờ gửi lại → CRM mới không nhận gì.
   - CRM bản cũ (nhịp báo sống không có `people`) → không có yêu cầu `people/*`, `publicState().people === null`.
 - [ ] **Step 2–4: đỏ, viết mã, xanh.** Chạy từng bài Chromium theo tên bằng trình chạy có giới hạn RAM. **Step 5: Commit** `feat(zalo-ext): giữ lựa chọn chia sẻ và gửi danh sách bạn bè`
@@ -317,6 +322,7 @@ Quy tắc:
 - Test: `chromium.test.mjs`, bài kiểm số bản trong `core.test.mjs` nếu có
 
 Nội dung:
+- `pendingOff` được xét trước tiên: luôn vẽ công tắc ở trạng thái tắt với "Đang chờ xoá trên CRM", kể cả khi `choice` còn là `chua-tra-loi`.
 - Thẻ ở đầu màn Chính (trên ô tìm chức năng) khi `people.choice === 'chua-tra-loi'` và không `pendingOff`: chữ đúng nguyên văn spec 4.1, hai nút. Không nhấp nháy, không mở cửa sổ.
 - Công tắc **"Đưa bạn bè lên CRM"** (nút `role="switch"`, `aria-checked`) khi đã trả lời. Dòng trạng thái, theo thứ tự ưu tiên: `pendingOff` → "Đang chờ xoá trên CRM"; `cut` → "Đã gửi 5.000 người · Chỉ đưa 5.000 người đầu"; lỗi → "Chưa gửi được, sẽ thử lại sau"; hết lượt trong ngày → "Hôm nay đã hết lượt đọc danh sách, mai thử lại"; đã gửi → "Đã gửi {n} người · {giờ}"; còn lại → "Đang đợi đọc danh sách bạn bè".
 - `da-doi` → "Lựa chọn vừa được đổi ở máy khác. Xem lại rồi bấm lần nữa."; `loi-crm` → "Chưa đổi được, hãy thử lại."
@@ -325,7 +331,7 @@ Nội dung:
 - Màn xác nhận kết nối (`popup.html`, danh sách "Khi kết nối") và hộp xác nhận "Ngắt": thêm đúng câu ở spec 4.2 và 4.5.
 - README: sửa hai câu quy định cũ nêu ở spec mục 2, thêm mục 1.19.0 (dữ liệu nào lên, khi nào, tắt thế nào, giới hạn ở spec mục 10, phép đo mục 9).
 
-- [ ] **Step 1: Bài Chromium đỏ:** thẻ hiện khi chưa trả lời, bấm "Không đưa lên" → công tắc tắt; bấm "Đồng ý đưa lên" → công tắc bật, có số người; `da-doi` vẽ lại đúng lựa chọn mới; chờ xoá hiện đúng chữ sau khi tải lại bảng; báo cáo kỹ thuật không có tên, mã, ảnh mẫu (AC 19).
+- [ ] **Step 1: Bài Chromium đỏ:** thẻ hiện khi chưa trả lời, bấm "Không đưa lên" → công tắc tắt; bấm "Đồng ý đưa lên" → công tắc bật, có số người; `da-doi` vẽ lại đúng lựa chọn mới; chờ xoá hiện đúng chữ sau khi tải lại bảng, kể cả khi bấm "Không đưa lên" lúc mất mạng từ trạng thái chưa trả lời; báo cáo kỹ thuật không có tên, mã, ảnh mẫu (AC 19).
 - [ ] **Step 2–4: đỏ, viết mã, xanh**; chạy lại toàn bộ test Node của tiện ích. **Step 5: Commit** `feat(zalo-ext): hỏi trước khi đưa bạn bè lên CRM (1.19.0)`
 
 ### Task 10: Khung gửi dùng được cho người chưa có hội thoại
@@ -336,11 +342,11 @@ Nội dung:
 
 **Interfaces:**
 - `inboxApi.searchZaloPeople(q, channelId, signal)`, `getZaloPersonSend(personId)`, `sendToZaloPerson(personId, requestId, text)`.
-- `useZaloPersonalSend(conversationId, { onSent, personId, onConversation })`: có `personId` thì khoá nháp là `person:<personId>`, đọc và gửi qua hai đường `people`; khi phản hồi có `conversationId` thì `moveDraft(from, to)` rồi gọi `onConversation(conversationId)` đúng một lần. `moveDraft` chuyển cả chữ, `ours`, `pending`, `sent`; nơi đến đã có chữ thì giữ chữ của nơi đến.
-- `ZaloPersonalComposer` nhận `personId`, `onConversation`; có `personId` thì nút ảnh khoá, kèm câu "Gửi một tin chữ trước, sau đó mới gửi ảnh được".
+- `useZaloPersonalSend(conversationId, { onSent, personId, onConversation })`: khoá là `draftKey(conversationId, personId)` = `conversationId ?? 'person:' + personId`, dùng cho **mọi** chỗ đang nhận `conversationId` làm khoá: nháp, ảnh nháp, ảnh đã gửi, effect tạo phiên, `ours`, `pending`, `restoreDraft`. Có `personId` thì đọc và gửi qua hai đường `people`; khi phản hồi có `conversationId` thì `moveDraft(from, to)` rồi gọi `onConversation(conversationId)` đúng một lần. `moveDraft` chuyển cả chữ, `ours`, `pending`, `sent`; nơi đến đã có chữ thì giữ chữ của nơi đến.
+- `ZaloPersonalComposer` nhận `personId`, `onConversation`; nơi dùng đặt `key` là khoá trên để đổi người thì dựng lại cả khung; có `personId` thì nút ảnh khoá, kèm câu "Gửi một tin chữ trước, sau đó mới gửi ảnh được".
 - 404 ở đường `people`: "Người này không còn trong danh sách bạn bè Zalo đã đưa lên CRM." Chữ giữ nguyên, ô gửi khoá.
 
-- [ ] **Step 1: Viết test đỏ:** gửi thành công → `onConversation` một lần, nháp trống ở cả hai khoá (AC 10b); mất phản hồi rồi bấm lại → cùng `requestId` (AC 11); 409 `tam-dung` → chữ còn; 404 → câu trên, chữ còn; nút ảnh khoá có câu giải thích kể cả khi `imageReady`; tin không gửi được sau khi đã chuyển hội thoại → chữ về ô soạn của hội thoại thật.
+- [ ] **Step 1: Viết test đỏ:** gõ ở A, chuyển thẳng sang B khi `GET` của A còn treo → ô của B trống, `POST` mang mã của B, quay lại A còn chữ; gửi thành công → `onConversation` một lần, nháp trống ở cả hai khoá (AC 10b); mất phản hồi rồi bấm lại → cùng `requestId` (AC 11); 409 `tam-dung` → chữ còn; 404 → câu trên, chữ còn; nút ảnh khoá có câu giải thích kể cả khi `imageReady`; tin không gửi được sau khi đã chuyển hội thoại → chữ về ô soạn của hội thoại thật.
 - [ ] **Step 2–4: đỏ, viết mã, xanh; lint. Step 5: Commit** `feat(crm): khung gửi Zalo dùng được cho bạn chưa có hội thoại`
 
 ### Task 11: Mục "Bạn bè Zalo" trong Inbox
@@ -374,11 +380,11 @@ Vị trí: dưới danh sách hội thoại, vùng cuộn riêng cao tối đa 4
 
 Quy tắc:
 - Bấm dòng có `conversationId` → `openConversation`. Dòng chưa có → `selectedPerson`, bỏ `selectedItem`, màn hẹp sang khung chat, cột khách hàng trống.
-- Đang có `selectedPerson` thì `loadList` không tự chọn hội thoại nào.
-- Chọn một hội thoại, đổi nguồn hoặc đổi tài khoản → bỏ `selectedPerson`.
+- Đang có `selectedPerson` thì `loadList` không tự chọn hội thoại nào. Kiểm bằng ref cập nhật ngay trong hàm chọn người, đọc **sau** `await`, ngay trước `autoSelect`; chọn người cũng bỏ `id` khỏi URL và đặt `invalidatedDeepLinkIdRef` như khi đổi nguồn.
+- Chọn một hội thoại, đổi nguồn, đổi tài khoản, hoặc đổi bộ lọc sang OA hay chỉ bình luận (bộ lọc mới không còn gồm chat 1-1 Zalo cá nhân) → bỏ `selectedPerson`. Đổi từ khoá thì giữ.
 - `onConversation(id)` → mở hội thoại thật nếu người đó vẫn đang được chọn, rồi tải lại danh sách nền. Tải hội thoại lỗi thì giữ khung hiện tại và cho thử lại; không gửi lại tin.
 
-- [ ] **Step 1: Viết test đỏ:** bấm người chưa có hội thoại rồi thoát → không có yêu cầu ghi nào (AC 10); gửi xong → khung chuyển sang hội thoại, nút ảnh mở (AC 10b); người đã có hội thoại → mở đúng hội thoại (AC 9); đổi sang hội thoại khác khi đang gửi → không bị kéo về; danh sách tải lại khi đang xem người → vẫn ở khung đó; công tắc tắt giữa chừng → báo và giữ chữ.
+- [ ] **Step 1: Viết test đỏ:** bấm người chưa có hội thoại rồi thoát → không có yêu cầu ghi nào (AC 10); gửi xong → khung chuyển sang hội thoại, nút ảnh mở (AC 10b); người đã có hội thoại → mở đúng hội thoại (AC 9); đổi sang hội thoại khác khi đang gửi → không bị kéo về; danh sách tải lại khi đang xem người → vẫn ở khung đó; bắt đầu tải → chọn người → danh sách mới trả về → vẫn đúng khung, không có yêu cầu đánh dấu đã đọc; đổi loại sang OA → khung đóng; công tắc tắt giữa chừng → báo và giữ chữ.
 - [ ] **Step 2–4: đỏ, viết mã, xanh**; chạy cả bộ vitest, lint, build. **Step 5: Commit** `feat(crm): nhắn tin đầu tiên cho bạn bè Zalo ngay trong Inbox`
 
 ## Kiểm chứng cuối
