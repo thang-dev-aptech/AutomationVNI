@@ -728,10 +728,13 @@ export const InboxFeature = () => {
   })
 
   // Bạn bè Zalo khớp từ khoá, hiện dưới danh sách hội thoại.
+  // Tài khoản đang chọn đã biết là OA thì không có bạn bè Zalo để tìm.
+  const selectedChannel = channelActivity?.rows.find((row) => row.socialChannelId === filters.socialChannelId)
   const zaloPeople = useZaloPeopleSearch({
     q: filters.keyword,
     channelId: filters.socialChannelId || null,
-    enabled: showsZaloPeople(filters, !isReadOnly && (isAdmin || isContentManager || isReviewer)),
+    enabled: showsZaloPeople(filters, !isReadOnly && (isAdmin || isContentManager || isReviewer))
+      && selectedChannel?.isZaloPersonal !== false,
   })
   const [selectedPerson, setSelectedPerson] = useState(null)
 

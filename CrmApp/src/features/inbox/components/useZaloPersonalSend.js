@@ -199,9 +199,11 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
       timer = setTimeout(() => void current.load(), fast ? SENDING_MS : IDLE_MS)
     }
     const onVisible = () => { if (document.visibilityState !== 'hidden' && watched()) void current.load() }
-    const update = (change) => setState((old) => ({
-      ...(old.id === key ? old : { id: key, view: null, stale: false, error: '' }), ...change,
-    }))
+    // `drop`: chỉ xoá câu lỗi đang hiện nếu nó đúng là câu này.
+    const update = (change, drop) => setState((old) => {
+      const base = old.id === key ? old : { id: key, view: null, stale: false, error: '' }
+      return { ...base, ...(drop && base.error === drop && { error: '' }), ...change }
+    })
 
     // Tải lại hỏng (false) thì lần hỏi sau thử lại.
     const reload = (key) => {
@@ -224,6 +226,7 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
       const entry = draftOf(key)
       const pending = entry?.pending
       let error
+      let retried = false
       // Lượt của lần gửi mất phản hồi đã có ở CRM: bỏ requestId đang chờ, lần bấm sau là tin mới.
       if (pending && attempt?.requestId === pending.requestId) {
         entry.pending = null
@@ -245,7 +248,7 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
         const sent = source && source.pending
         if (!sent || sent.requestId !== attempt?.requestId) continue
         source.pending = null
-        error = '' // câu lỗi của lần "Thử lại" trước cũng hết đúng.
+        retried = true // câu lỗi của lần "Thử lại" trước cũng hết đúng; câu lỗi khác thì giữ.
         if (attempt.status !== 'chua-gui' && isDraft(source, sent)) clearDraft(from)
       }
       joinWaiting()
@@ -255,7 +258,7 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
       first = false
       const reloading = Boolean(thread) && !reflected.has(thread)
       if (reloading) reload(thread)
-      update({ view, stale: false, gone: false, reloading, ...(error !== undefined && { error }) })
+      update({ view, stale: false, gone: false, reloading, ...(error !== undefined && { error }) }, retried && RETRY_ERROR)
       schedule()
     }
     // Phản hồi ở đường people: xử lý trạng thái trước (dọn chữ đã gửi), rồi mới nối nháp và chuyển khung.

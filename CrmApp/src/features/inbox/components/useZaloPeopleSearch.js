@@ -24,6 +24,13 @@ export default function useZaloPeopleSearch({ q, channelId, enabled }) {
   const [result, setResult] = useState({ q: null, channelId: null, ...EMPTY })
   // Mã hội thoại có được trong lúc đang chờ kết quả: máy chủ có thể đã đọc trước khi hội thoại được tạo.
   const inFlight = useRef(null)
+  // Đổi cặp đang hỏi thì bỏ kết quả lỗi: quay lại cặp cũ không được hiện lại câu lỗi của lần trước.
+  const asked = `${enabled}\0${channelId}\0${keyword}`
+  const [seenAsked, setSeenAsked] = useState(asked)
+  if (seenAsked !== asked) {
+    setSeenAsked(asked)
+    if (result.error) setResult({ q: null, channelId: null, ...EMPTY })
+  }
 
   useEffect(() => {
     if (!enabled) return undefined

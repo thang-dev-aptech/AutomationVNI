@@ -417,6 +417,19 @@ describe('gửi tin cho bạn Zalo chưa có hội thoại', () => {
     expect(box()).toHaveValue('Y')
   })
 
+  it('CRM trả lượt đang hoãn không xoá câu lỗi mới hơn của tin khác', async () => {
+    await heldPair()
+    post = lost
+    await press(sendButton())
+    expect(posts()).toHaveLength(2)
+    expect(screen.getByRole('alert')).toHaveTextContent('Tin vẫn giữ trong ô soạn')
+    conversations.c1 = view({ attempt: attempt({ text: 'X', requestId: posts()[0].body.requestId }) })
+    await wait(15000)
+    expect(retryButton()).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent('Tin vẫn giữ trong ô soạn')
+    expect(box()).toHaveValue('Y')
+  })
+
   it('POST cho người về tới khi đang xem hội thoại khác: không hỏi lại hội thoại đó', async () => {
     const held = hold()
     post = held.post

@@ -142,6 +142,38 @@ describe('useZaloPeopleSearch', () => {
     expect(result.current.error).toBe(false)
   })
 
+  it('quay lại từ khoá đã lỗi trước khi có kết quả mới: câu lỗi cũ không hiện lại', async () => {
+    const { rerender } = mount()
+    await wait()
+    await act(async () => replies[0].reject(new Error('mất mạng')))
+    rerender({ q: 'ngu', channelId: 'zp-1', enabled: true })
+    renders.length = 0
+    rerender({ q: 'ng', channelId: 'zp-1', enabled: true })
+    expect(renders.filter((x) => x.error)).toEqual([])
+  })
+
+  it('câu lỗi mất sau lần tìm thành công kế tiếp', async () => {
+    const { result, rerender } = mount()
+    await wait()
+    await act(async () => replies[0].reject(new Error('mất mạng')))
+    expect(result.current.error).toBe(true)
+    rerender({ q: 'ngu', channelId: 'zp-1', enabled: true })
+    await wait()
+    await answer(1, page([person('a')]))
+    expect(result.current.error).toBe(false)
+    expect(result.current.items).toHaveLength(1)
+  })
+
+  it('phản hồi về muộn của lần tìm đã bỏ không nối nháp', async () => {
+    setDraft(draftKey(null, 'muon'), 'chữ của người này')
+    const { rerender } = mount()
+    await wait()
+    rerender({ q: 'ngu', channelId: 'zp-1', enabled: true })
+    await answer(0, page([person('muon', { conversationId: 'hoi-muon' })]))
+    expect(draftText('hoi-muon')).toBe('')
+    expect(draftText(draftKey(null, 'muon'))).toBe('chữ của người này')
+  })
+
   it('nối nháp của mọi người đã có hội thoại ngay khi nhận', async () => {
     setDraft(draftKey(null, 'n1'), 'chữ một')
     setDraft(draftKey(null, 'n2'), 'chữ hai')
@@ -298,6 +330,25 @@ describe('Inbox: mục "Bạn bè Zalo"', () => {
   ])('%s thì không hỏi', async (_, roles, url) => {
     signIn(roles)
     open(url)
+    type('nguyen')
+    await settle()
+    expect(search).not.toHaveBeenCalled()
+    expect(section()).toBeNull()
+  })
+
+  it.each(['Admin', 'ContentManager'])('%s cũng tìm được bạn bè', async (role) => {
+    signIn([role])
+    open()
+    type('ng')
+    await waitFor(() => expect(section()).not.toBeNull())
+    expect(search).toHaveBeenCalledTimes(1)
+  })
+
+  it('đang chọn tài khoản OA thì không tìm bạn bè Zalo', async () => {
+    inboxApi.getChannelActivity.mockResolvedValue([bubble('zp-1', 'Lan Zalo'), { ...bubble('oa-1', 'Cửa hàng OA'), isZaloPersonal: false }])
+    open('/inbox?source=zalo')
+    const bubbles = await screen.findByTestId('inbox-channel-bubbles')
+    fireEvent.click(await within(bubbles).findByRole('button', { name: /^Cửa hàng OA,/ }))
     type('nguyen')
     await settle()
     expect(search).not.toHaveBeenCalled()
