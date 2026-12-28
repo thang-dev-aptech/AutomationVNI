@@ -215,17 +215,26 @@ internal sealed class SendRig : IAsyncDisposable
         var external = await ReadAsync(db => db.PageConversations.Where(x => x.Id == conversation).Select(x => x.ExternalConversationId).SingleAsync());
         var split = external.IndexOf(':');
         var peer = external[(split + 1)..];
-        var db = NewDb();
-        var ingestor = new PageMessageIngestor(db, null!, new NoAssignment(), new NoCustomers(),
-            Microsoft.Extensions.Options.Options.Create(new SocialPublishOptions()), NullLogger<PageMessageService>.Instance, Clock,
-            personalSend: new ZaloPersonalSendLedger(db, Clock, Protector));
-        var results = await new EfZaloPersonalStore(db, Clock, ingestor).ReceiveMessagesAsync(Device, Uid,
+        var results = await ReceiveAsync(Device, Uid,
         [
             new("message", msgId, peer, external.StartsWith("zalo-group:", StringComparison.Ordinal), self ? Uid : peer,
                 self ? "Tài khoản thử" : "Khách", self, new DateTimeOffset(sentAt ?? Now).ToUnixTimeMilliseconds(), text, photo is null ? "text" : "chat.photo",
                 photo is null ? null : [new("image", photo, null, null)], null)
-        ], default);
-        Assert.Contains(Assert.Single(results!).Status, new[] { "accepted", "duplicate" });
+        ]);
+        Assert.Contains(Assert.Single(results).Status, new[] { "accepted", "duplicate" });
+    }
+
+    /// <summary>Một lô tin của một máy, qua đúng đường nhận tin.</summary>
+    public async Task<IReadOnlyList<ZaloPersonalMessageResult>> ReceiveAsync(Guid device, string uid,
+        IReadOnlyList<ZaloPersonalIncomingMessage?> messages)
+    {
+        var db = NewDb();
+        var ingestor = new PageMessageIngestor(db, null!, new NoAssignment(), new NoCustomers(),
+            Microsoft.Extensions.Options.Options.Create(new SocialPublishOptions()), NullLogger<PageMessageService>.Instance, Clock,
+            personalSend: new ZaloPersonalSendLedger(db, Clock, Protector));
+        var results = await new EfZaloPersonalStore(db, Clock, ingestor).ReceiveMessagesAsync(device, uid, messages, default);
+        Assert.NotNull(results);
+        return results;
     }
 
     private sealed class NoAssignment : IConversationAssignmentPort

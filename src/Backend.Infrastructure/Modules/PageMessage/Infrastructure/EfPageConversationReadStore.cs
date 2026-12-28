@@ -169,6 +169,15 @@ public sealed partial class EfPageConversationReadStore(AppDbContext db, IZaloRe
             : [];
         var memberNames = members.ToDictionary(x => x.UserExternalId, x => x.DisplayName);
         var avatars = members.ToDictionary(x => x.UserExternalId, x => x.AvatarUrl);
+        if (group && channel?.ChannelType == SocialChannelType.ZaloPersonal)
+        {
+            // Zalo cá nhân: ảnh lưu theo người của chính tài khoản này, nên tin cũ cũng hiện ảnh mới nhận.
+            var senders = messages.Where(x => !x.IsFromPage && x.SenderExternalId != null).Select(x => x.SenderExternalId!)
+                .Distinct().ToArray();
+            avatars = await db.ZaloPersonalPeople.AsNoTracking()
+                .Where(x => x.SocialChannelId == conversation.SocialChannelId && senders.Contains(x.ZaloUserId))
+                .ToDictionaryAsync(x => x.ZaloUserId, x => x.AvatarUrl, ct);
+        }
         string? Display(string? text) => group ? ZaloOaMentionFormatter.Format(text, conversation.ParticipantExternalId, channel?.ExternalPageId, channel?.PageName, memberNames) : text;
         result.Snippet = Display(result.Snippet);
         var byExternalId = messages.GroupBy(x => x.ExternalMessageId).ToDictionary(x => x.Key, x => x.First());
