@@ -8,7 +8,7 @@ Ngày: 2026-12-28. Nền: bản gửi ảnh (tiện ích 1.18.0). Bản tiện �
 2. Hội thoại Zalo cá nhân trong CRM hiện ảnh người gửi, cả trong nhóm lẫn chat 1-1.
 3. Người giữ tài khoản Zalo được báo rõ trước, và không có tên hay ảnh bạn bè nào rời trình duyệt trước khi người đó đồng ý.
 
-**Không làm trong đợt này:** thay đổi cách gửi ảnh (đã có ở 1.18.0; hội thoại mở từ danh sách bạn bè theo đúng các quy tắc gửi ảnh đó); gửi hàng loạt; nhắn cho người chưa kết bạn; đưa số điện thoại lên CRM; đưa cả danh sách thành viên nhóm lên CRM; giới hạn Inbox theo từng tài khoản.
+**Không làm trong đợt này:** thay đổi cách gửi ảnh (đã có ở 1.18.0; tin **đầu tiên** cho một người bạn chỉ là chữ, có hội thoại rồi thì gửi ảnh theo đúng các quy tắc đó); gửi hàng loạt; nhắn cho người chưa kết bạn; đưa số điện thoại lên CRM; đưa cả danh sách thành viên nhóm lên CRM; giới hạn Inbox theo từng tài khoản.
 
 ## 2. Hiện trạng và nguyên nhân
 
@@ -85,7 +85,7 @@ Màn Chính luôn có công tắc **"Đưa bạn bè lên CRM"** kèm số ngư�
 1. Gõ ít nhất 2 ký tự vào ô tìm của Inbox. Dưới danh sách hội thoại có mục **"Bạn bè Zalo"**: ảnh, tên, và tên tài khoản Zalo đang kết bạn với người đó.
 2. Mục này tìm không phân biệt hoa thường và dấu: "nguyen" ra "Nguyễn". Tối đa 20 người; nhiều hơn thì có dòng "Gõ thêm để thu hẹp".
 3. Bạn **đã có hội thoại** vẫn hiện, kèm chữ "Đã có hội thoại"; bấm vào thì mở hội thoại đó. Nhờ vậy tìm "nguyen" vẫn ra người này sau tin đầu tiên, dù ô tìm hội thoại còn phân biệt dấu. Hội thoại đã nằm trong danh sách phía trên thì không lặp lại ở mục này.
-4. Bạn chưa có hội thoại: bấm vào thì khung chat trống mở ra với ô soạn và dòng trạng thái như thường (Zalo đang mở, chưa mở, chưa bật gửi...). Chỉ bấm xem thì **không** ghi gì vào CRM.
+4. Bạn chưa có hội thoại: bấm vào thì khung chat trống mở ra với ô soạn và dòng trạng thái như thường (Zalo đang mở, chưa mở, chưa bật gửi...). Chỉ bấm xem thì **không** ghi gì vào CRM. Nút ảnh bị khoá, kèm câu "Gửi một tin chữ trước, sau đó mới gửi ảnh được".
 5. Bấm gửi: hội thoại được tạo và tin vào hàng chờ trong cùng một bước, rồi khung chat chuyển sang hội thoại thật. CRM từ chối tin thì không tạo hội thoại và giữ nguyên chữ đã gõ.
 
 Mục này theo bộ lọc tài khoản đang chọn trong Inbox. Bộ lọc không gồm chat 1-1 của Zalo cá nhân thì mục này ẩn. Chỉ vai trò được gửi tin (Admin, ContentManager, Reviewer) mới thấy.
@@ -106,7 +106,7 @@ Các quy định gửi tin giữ nguyên: Admin bật từng tài khoản, chỉ
 | `SearchName` | Tên viết thường, bỏ dấu (dùng `VietnameseTextHelper`) |
 | `AvatarUrl` | Chỉ nhận địa chỉ qua `ZaloPersonalProfileRules.ChatAvatar`; địa chỉ khác thì lưu trống |
 | `IsFriend` | Là bạn **theo danh sách đọc được gần nhất** |
-| `ClearedAt` | Giờ cấp phép của danh sách đã làm người này bị bỏ khỏi bạn bè; trống nếu chưa từng |
+| `PhotoBlocked` | Đã bị bỏ khỏi danh sách bạn bè và chưa có lại: CRM không nhận ảnh của người này từ tin nhóm |
 | `UpdatedAt` | Giờ cập nhật |
 
 `ZaloPersonalPeopleShares`, một dòng mỗi tài khoản: lựa chọn, số phiên bản, giờ và máy đổi gần nhất, giờ cấp phép của danh sách gần nhất đã nhận. Dòng này được giữ khi ngắt kênh hoặc xoá toàn bộ để số phiên bản không quay lại.
@@ -129,7 +129,7 @@ Yêu cầu mang số phiên bản lựa chọn và `nonce` của giấy phép `c
 
 **Nhận.** CRM tra `nonce` trong sổ `ZaloPersonalActiveCalls`: phải đúng kênh, đúng máy, đúng loại `contact-list`. Không cần đợi báo cáo kết quả của lời gọi. Không thấy dòng (đã dọn sau 48 giờ) thì từ chối và tiện ích bỏ danh sách. Thứ tự lấy theo `GrantedAt` trong sổ: cũ hơn danh sách gần nhất đã nhận thì bỏ, đúng danh sách đó gửi lại thì trả như lần đầu. Vì vậy hai máy gửi ngược thứ tự không làm danh sách cũ quay lại.
 
-**Mỗi danh sách được nhận thay toàn bộ danh sách cũ.** Ai đang là `IsFriend` mà vắng mặt thì bỏ `IsFriend`, tên **và ảnh**, kể cả khi Zalo trả thiếu. Ảnh người gửi trong nhóm sẽ có lại khi có tin nhóm mới kèm ảnh, theo điều kiện ở 6.3. CRM ghi `ClearedAt` cho người bị bỏ; có lại trong danh sách mới thì xoá mốc này. Người bị bỏ nhầm sẽ có lại ở lần đọc sau, còn người vừa ẩn thì không bao giờ kẹt lại quá một lần đọc. Riêng khi Zalo trả 0 dòng hoặc không đọc được dòng nào thì tiện ích không gửi. Có dòng mà lọc chat ẩn xong thành rỗng thì vẫn gửi danh sách rỗng.
+**Mỗi danh sách được nhận thay toàn bộ danh sách cũ.** Ai đang là `IsFriend` mà vắng mặt thì bỏ `IsFriend`, tên **và ảnh**, kể cả khi Zalo trả thiếu. CRM bật `PhotoBlocked` cho người bị bỏ; chỉ một danh sách mới hơn có lại người đó mới gỡ, và ảnh lấy theo danh sách đó. Người bị bỏ nhầm sẽ có lại ở lần đọc sau, còn người vừa ẩn thì không bao giờ kẹt lại quá một lần đọc. Riêng khi Zalo trả 0 dòng hoặc không đọc được dòng nào thì tiện ích không gửi. Có dòng mà lọc chat ẩn xong thành rỗng thì vẫn gửi danh sách rỗng.
 
 **Điền ảnh.** CRM điền ảnh cho hội thoại 1-1 **đang chưa có ảnh** của người đó. Không ghi đè ảnh đã có, và không sửa khách hàng hay định danh khách.
 
@@ -138,7 +138,7 @@ Yêu cầu mang số phiên bản lựa chọn và `nonce` của giấy phép `c
 - Khi đọc một tin nhóm, trang Zalo kèm ảnh người gửi nếu đã có sẵn. Không gọi Zalo để tìm ảnh.
 - Trang chỉ kèm ảnh khi đã đồng ý, **nhóm không ẩn, và chính người gửi không thuộc chat ẩn**. Chưa biết danh sách chat ẩn thì không kèm.
 - Ảnh đi cùng số phiên bản. Trước khi gửi, phần nền bỏ ảnh nếu công tắc đã tắt hoặc phiên bản đã đổi. CRM gặp ảnh sai phiên bản thì bỏ ảnh và vẫn lưu tin.
-- Người có `ClearedAt`: CRM chỉ nhận ảnh từ tin có giờ gửi **sau** mốc đó. Tin cũ còn nằm trong hàng đợi của một máy không làm ảnh đã xoá hiện lại.
+- Người đang `PhotoBlocked`: CRM bỏ ảnh và vẫn lưu tin, bất kể tin gửi lúc nào. Không so giờ, vì một máy có thể đọc ảnh sau lúc cấp phép danh sách nhưng trước lúc người đó bị ẩn. Khoá kênh bảo đảm việc kiểm này và việc nhận danh sách không chen nhau.
 - CRM lưu ảnh theo người, không theo tin: một tin sau này có ảnh thì mọi bong bóng cũ của người đó cũng hiện ảnh. Khi đọc hội thoại, CRM lấy ảnh theo mã người gửi trong cùng tài khoản. Zalo OA giữ cách cũ.
 
 ### 6.4. API
@@ -166,11 +166,11 @@ Không dùng mã 403 cho "chưa đồng ý", vì tiện ích đang hiểu 403 l�
 
 Nhờ bước 4 ghi sẵn dòng chat, cổng **máy nhận lượt** và cổng **nhận tin** hiện có giữ nguyên, kể cả mốc tính tin chưa đọc.
 
-**Hội thoại thường cũng theo quy tắc này.** Chat 1-1 đã có hội thoại nhưng không còn dòng chat đồng bộ (ví dụ tin đầu tiên bị huỷ, rồi quá 24 giờ) mà người đó đang là `IsFriend`: khi xem trạng thái và khi tạo lượt qua `send/conversations/{id}` (kể cả gửi lại), chat được coi là gửi được; lúc tạo lượt, CRM ghi lại dòng chat và đặt `FromPersonId` như bước 4. Không phải bạn thì vẫn từ chối như 1.17.0. `GET send/people/{personId}` dùng cùng quy tắc, nên ô soạn mở được khi chưa có dòng chat.
+**Hội thoại thường cũng theo quy tắc này.** Chat 1-1 đã có hội thoại nhưng không còn dòng chat đồng bộ (ví dụ tin đầu tiên bị huỷ, rồi quá 24 giờ) mà người đó đang là `IsFriend`: khi xem trạng thái và khi tạo lượt chữ hoặc ảnh qua `send/conversations/{id}` (kể cả gửi lại), chat được coi là gửi được; lúc tạo lượt, CRM ghi lại dòng chat và đặt `FromPersonId` như bước 4. Không phải bạn thì vẫn từ chối như 1.17.0. `GET send/people/{personId}` dùng cùng quy tắc, nên ô soạn mở được khi chưa có dòng chat.
 
 `IsFriend` chỉ được kiểm lúc bấm gửi và có thể cũ tới một ngày. Người vừa huỷ kết bạn thì Zalo tự quyết định, và lỗi trả về đi theo đường xử lý lỗi gửi đang có.
 
-Người nhận do CRM quyết định, nên tiện ích 1.17.0 vẫn phát được lượt này nếu CRM đã có danh sách từ một máy mới hơn cùng tài khoản.
+Người nhận do CRM quyết định, nên tiện ích 1.17.0 vẫn phát được lượt **chữ** này nếu CRM đã có danh sách từ một máy mới hơn cùng tài khoản. Lượt ảnh, kể cả gửi lại, vẫn cần máy từ 1.18.0 như hiện nay (`ban-cu-anh`).
 
 ### 6.6. Giữ chat mới khi máy khác đồng bộ
 
@@ -204,18 +204,19 @@ Người phụ trách theo đúng quy tắc 1.17.0: người gửi **thành côn
 | 6d | Máy A tắt, CRM xác nhận; máy B chưa tới nhịp báo sống, đọc một tin nhóm có ảnh | Tin được lưu, CRM không ghi ảnh; sau nhịp kế tiếp trang ở máy B không kèm ảnh nữa | Backend, Chromium |
 | 7 | Hai danh sách tới ngược thứ tự cấp phép; cùng một danh sách gửi hai lần | Danh sách mới hơn thắng; lần gửi lại không đổi gì | Backend |
 | 8 | Lần 1 có P và Q; lần 2 P đã ẩn và một dòng khác bị hỏng; lần 3 mọi người đều ẩn; lần 4 Zalo trả 0 dòng | Lần 2: hết P, còn Q; P nhắn trong nhóm sau đó thì không hiện ảnh. Lần 3: không còn ai. Lần 4: không có yêu cầu nào | Node, backend |
-| 8a | Máy A giữ tin nhóm có ảnh của P trong hàng đợi; P bị ẩn; máy B gửi danh sách mới; A mới gửi tin | Tin được lưu; bong bóng cũ và mới của P đều không có ảnh | Backend |
+| 8a | Máy B được cấp phép đọc danh sách; **sau đó** máy A nhận tin nhóm có ảnh của P và giữ trong hàng đợi; P bị ẩn; B gửi danh sách không có P; A mới gửi tin | Tin được lưu; bong bóng cũ và mới của P đều không có ảnh. Danh sách mới hơn có lại P: có ảnh theo danh sách đó, và ảnh từ tin nhóm được nhận lại | Backend |
 | 8b | 5.001 bạn, tên và ảnh dài tối đa, bộ đệm tin đang có tin chờ | CRM nhận 5.000 người, công tắc báo giới hạn, không mất tin nào trong bộ đệm | Chromium, backend |
 | 8c | Phần nền bị tắt trước khi CRM nhận danh sách | Đọc lại sau ít nhất 1 giờ, không vượt hạn mức; tên và ảnh không có trong `chrome.storage` | Chromium |
 | 9 | Tìm "nguyen" với bạn tên "Nguyễn A", trước và sau tin đầu tiên | Cả hai lần đều có đúng một dòng; lần sau bấm vào mở hội thoại. Đổi bộ lọc sang tài khoản khác: 0 dòng. 21 người khớp: 20 dòng và "Gõ thêm" | Backend, vitest |
 | 10 | Bấm vào một người rồi thoát; gửi khi tài khoản tạm dừng | Số hội thoại không đổi | Backend, vitest |
+| 10b | Bấm vào một bạn chưa có hội thoại, máy 1.18.0 sẵn sàng; rồi gửi một tin chữ | Trước khi gửi: nút ảnh khoá, có câu giải thích. Khung chat chuyển sang hội thoại thật: nút ảnh mở | Vitest |
 | 11 | Gửi tin đầu tiên, mất phản hồi, gửi lại cùng `requestId` | 1 hội thoại, 1 lượt gửi, cùng `conversationId` | Backend, vitest |
 | 12 | Hai nhân viên cùng gửi tin đầu tiên | 1 hội thoại, 1 lượt; người thứ hai nhận `dang-co-tin` | Backend, chạy đồng thời |
 | 13 | Người không còn là bạn: bấm gửi mới; gửi lại `requestId` của tin đã nhận trước đó | 404, không ghi gì; trả đúng lượt cũ | Backend |
 | 14 | Kết quả gửi tới trước, và bản tin quay về tới trước; mỗi trường hợp có máy B ghi đè danh sách chat xen giữa | 1 hội thoại, 1 dòng tin đúng mã Zalo; khách trả lời sau kết quả thành công: được nhận, tính chưa đọc, người gửi phụ trách | Backend |
 | 15 | Máy B ghi đè danh sách chat: sau 24 giờ; hoặc với chat thường có lượt gửi vừa huỷ | Dòng chat bị bỏ như 1.17.0 | Backend |
 | 15b | Tin đầu tiên bị huỷ, quá 24 giờ, máy đồng bộ lại danh sách chat, rồi nhân viên gửi lại trong hội thoại đó | Còn là bạn: ô soạn mở, tạo được lượt và máy nhận được. Không còn là bạn: `khong-gui-duoc` | Backend |
-| 15c | Hội thoại thiếu dòng chat, còn là bạn, có lượt `Chưa rõ` đang mở; gọi `send/attempts/{id}/resend` | Có lại dòng chat, lượt mới có `FromPersonId`, máy nhận được lượt | Backend |
+| 15c | Hội thoại thiếu dòng chat, còn là bạn, có lượt `Chưa rõ` đang mở; gọi `send/attempts/{id}/resend` | Lượt chữ: có lại dòng chat, lượt mới có `FromPersonId`, máy nhận được lượt. Lượt ảnh: như vậy khi có máy từ 1.18.0 sẵn sàng; chỉ có máy cũ hơn thì `ban-cu-anh`, không ghi gì | Backend |
 | 16 | Tin nhóm từ người có ảnh, sau một tin cũ không ảnh | Cả hai bong bóng có ảnh; nhóm Zalo OA không đổi | Backend |
 | 17 | Từng dòng trong bảng ở mục 4.5 | Đúng như bảng | Backend |
 | 18 | Gọi mọi API mới bằng: không đăng nhập, sai vai trò, mã máy vào đường nhân viên và ngược lại, máy đã thu hồi | 401 hoặc 403, không ghi gì | Backend |
@@ -241,7 +242,8 @@ Tin đầu tiên cần `ZaloPersonalSend__Mode=On`, vì chế độ thử chỉ 
 - Người trong nhóm chưa kết bạn mà trang Zalo chưa từng có ảnh thì vẫn hiện chữ cái đầu.
 - Người vừa bị ẩn chat hoặc vừa huỷ kết bạn còn tìm được trong CRM tới lần đọc danh sách sau (tối đa khoảng một ngày, hoặc bấm "Cập nhật bạn bè"). Tin gửi vào chat ẩn vẫn bị trang Zalo chặn.
 - Tên bạn bè do người giữ tài khoản đặt có thể chứa số điện thoại bên cạnh chữ (ví dụ "Lan 09..."). Tên đó được gửi nguyên văn; chỉ tên toàn số mới bị bỏ.
-- Người chưa kết bạn đã có ảnh từ tin nhóm, sau đó mới bị ẩn chat, thì ảnh cũ còn trên CRM tới khi tắt công tắc hoặc ngắt kênh.
+- Người chưa từng có trong danh sách CRM đã nhận (chưa kết bạn, hoặc bị ẩn trước danh sách đầu tiên) mà ảnh đã được đọc từ tin nhóm trước lúc bị ẩn thì ảnh đó còn trên CRM tới khi tắt công tắc hoặc ngắt kênh.
+- Người đã huỷ kết bạn thì ảnh trong nhóm hiện chữ cái đầu, tới khi kết bạn lại.
 - Khách trả lời trong vài giây giữa lúc Zalo nhận tin và lúc máy báo kết quả thì hội thoại có thể được tự chia cho người khác, như 1.17.0.
 - Zalo trả về đúng 0 bạn thì CRM giữ danh sách cũ, vì không phân biệt được với lỗi. Tắt công tắc để xoá.
 - Ô tìm hội thoại vẫn phân biệt dấu và hoa thường như hiện nay; chỉ mục "Bạn bè Zalo" thì không.
