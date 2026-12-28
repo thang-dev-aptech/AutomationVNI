@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.SocialChannel.Enums;
@@ -10,6 +11,8 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 public sealed partial class EfZaloPersonalSendStore
 {
     private const int TtlMs = 10_000;
+    /// <summary>Lượt ảnh: đủ để tải ảnh về rồi tải lên Zalo trước khi gọi gửi.</summary>
+    private const int ImageTtlMs = 80_000;
     private const int BusyRetryMs = 1000;
 
     public async Task<ZaloPersonalSendPoll?> BeginPollAsync(Guid deviceId, bool busy, CancellationToken ct)
@@ -25,7 +28,7 @@ public sealed partial class EfZaloPersonalSendStore
             DateTime? started = enabled ? now : null;
             await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, started).SetProperty(x => x.SendPollBusy, busy), ct);
-            return (new(channelId, enabled), false);
+            return (new(channelId, enabled, await SendsImagesAsync(deviceId, ct)), false);
         }, ct);
     }
 
@@ -59,8 +62,8 @@ public sealed partial class EfZaloPersonalSendStore
                     if (attempt.ErrorCode is not null) return (ZaloPersonalSendReportStatus.Ok, false);
                     evidence = ZaloPersonalSendEvidence.NotCalled;
                     // Không lưu nguyên văn chữ của máy.
-                    reason = report.Reason == ZaloPersonalSendReasons.KhongGuiDuoc
-                        ? ZaloPersonalSendReasons.KhongGuiDuoc : ZaloPersonalSendReasons.ChuaGoi;
+                    reason = report.Reason is ZaloPersonalSendReasons.KhongGuiDuoc or ZaloPersonalSendReasons.LoiTaiAnh
+                        ? report.Reason : ZaloPersonalSendReasons.ChuaGoi;
                     break;
                 case "zalo-error":
                     // Báo cáo lặp thoát ở đây: không tạm dừng lại sau khi Admin đã mở.
@@ -83,9 +86,36 @@ public sealed partial class EfZaloPersonalSendStore
                     break;
             }
             await ledger.ApplyAsync(attempt, evidence,
-                evidence == ZaloPersonalSendEvidence.ZaloMessage ? report.MsgId : null, reason, ct);
+                evidence == ZaloPersonalSendEvidence.ZaloMessage ? report.MsgId : null, reason, ct,
+                attempt.Kind == ZaloPersonalSendAttemptModel.ImageKind ? PhotoJson(report) : null);
             return (ZaloPersonalSendReportStatus.Ok, true);
         }, ct, report.Nonce);
+    }
+
+    /// <summary>Ảnh đã gửi, cùng dạng với ảnh của bản tin thấy lại. Null: máy không báo địa chỉ dùng được.</summary>
+    private static string? PhotoJson(ZaloPersonalSendReport report)
+        => !EfZaloPersonalStore.ValidHttpUrl(report.PhotoUrl) ? null : JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                type = "image",
+                payload = new
+                {
+                    url = report.PhotoUrl, thumbnail_url = EfZaloPersonalStore.ValidHttpUrl(report.ThumbUrl) ? report.ThumbUrl : null,
+                    title = (string?)null,
+                },
+            },
+        });
+
+    public async Task<byte[]?> GetImageAsync(Guid deviceId, Guid nonce, CancellationToken ct)
+    {
+        if (await DeviceChannelAsync(deviceId, ct) is not { } channelId) return null;
+        var content = await (from a in db.ZaloPersonalSendAttempts.AsNoTracking()
+                             join i in db.ZaloPersonalSendImages.AsNoTracking() on a.Id equals i.AttemptId
+                             where a.SocialChannelId == channelId && a.Nonce == nonce && a.DeviceId == deviceId
+                                 && a.Status == ZaloPersonalSendStatus.Claimed
+                             select i.EncryptedContent).SingleOrDefaultAsync(ct);
+        return content is null ? null : protector.Unprotect(content);
     }
 
     /// <summary>Máy báo "chưa gọi" cho một mã CRM chưa thấy (phản hồi nhận lượt bị mất): lời gọi nhận tới sau bị từ chối.</summary>
@@ -99,17 +129,18 @@ public sealed partial class EfZaloPersonalSendStore
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<TimeSpan?> GetWorkDelayAsync(Guid channelId, CancellationToken ct)
+    public async Task<TimeSpan?> GetWorkDelayAsync(Guid channelId, bool images, CancellationToken ct)
     {
         var active = await db.ZaloPersonalSendAttempts.AsNoTracking()
             .Where(x => x.SocialChannelId == channelId
                 && (x.Status == ZaloPersonalSendStatus.Waiting || x.Status == ZaloPersonalSendStatus.Claimed))
             .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId)
-            .Select(x => new { x.Status, x.PageConversationId }).ToListAsync(ct);
-        if (active.Count == 0 || active.Any(x => x.Status == ZaloPersonalSendStatus.Claimed)) return null;
+            .Select(x => new { x.Status, x.PageConversationId, x.Kind }).ToListAsync(ct);
+        if (active.Any(x => x.Status == ZaloPersonalSendStatus.Claimed)
+            || active.Find(x => images || x.Kind != ZaloPersonalSendAttemptModel.ImageKind) is not { } next) return null;
         var last = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => x.SocialChannelId == channelId)
             .Select(x => x.LastClaimAt).SingleOrDefaultAsync(ct);
-        return await ledger.GapLeftAsync(channelId, last, active[0].PageConversationId, Gaps, Now, ct);
+        return await ledger.GapLeftAsync(channelId, last, next.PageConversationId, Gaps, Now, ct);
     }
 
     public async Task<ZaloPersonalSendClaimReply?> ClaimAsync(Guid deviceId, Guid nonce, CancellationToken ct)
@@ -124,8 +155,11 @@ public sealed partial class EfZaloPersonalSendStore
                 return (new(null, ZaloPersonalSendReasons.DaDung), false);
 
             var state = await db.ZaloPersonalSendStates.SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
+            // Máy bản cũ chỉ thấy lượt chữ.
+            var sendsImages = await SendsImagesAsync(deviceId, ct);
             var queue = await db.ZaloPersonalSendAttempts
-                .Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting)
+                .Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting
+                    && (sendsImages || x.Kind != ZaloPersonalSendAttemptModel.ImageKind))
                 .OrderBy(x => x.CreatedAt).ThenBy(x => x.ClientMessageId).ToListAsync(ct);
             var gap = await ledger.GapLeftAsync(channelId, state?.LastClaimAt, queue.FirstOrDefault()?.PageConversationId, Gaps, now, ct);
             var held = await db.ZaloPersonalSendAttempts
@@ -148,11 +182,14 @@ public sealed partial class EfZaloPersonalSendStore
             {
                 changed = true;
                 var target = await FindTargetAsync(attempt.PageConversationId, ct);
+                var withImage = attempt.Kind == ZaloPersonalSendAttemptModel.ImageKind;
+                var image = !withImage ? null : await db.ZaloPersonalSendImages.AsNoTracking().Where(x => x.AttemptId == attempt.Id)
+                    .Select(x => new ZaloPersonalSendClaimImage(x.Extension, x.Width, x.Height, x.Size)).SingleOrDefaultAsync(ct);
                 if (!settings.Allows(attempt.PageConversationId))
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.ChuaBat, now);
                 else if (target is null || !await ZaloPersonalSendGate.IsReceivedAsync(db, channelId, target.IsGroup, target.ThreadId, ct))
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.KhongGuiDuoc, now);
-                else if (protector.Unprotect(attempt.EncryptedText) is not { } text)
+                else if (protector.Unprotect(attempt.EncryptedText) is not { } text || withImage && image is null)
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.ChuaGoi, now);
                 else
                 {
@@ -170,7 +207,8 @@ public sealed partial class EfZaloPersonalSendStore
                     // Đang gửi thì máy không hỏi chờ: ghi lại để không bị coi là đã tắt.
                     await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now), ct);
-                    claim = new(attempt.Id, target.ThreadId, target.IsGroup, text, attempt.ClientMessageId.ToString(CultureInfo.InvariantCulture), TtlMs);
+                    claim = new(attempt.Id, target.ThreadId, target.IsGroup, text, attempt.ClientMessageId.ToString(CultureInfo.InvariantCulture),
+                        withImage ? ImageTtlMs : TtlMs, image);
                     break;
                 }
             }
@@ -191,6 +229,10 @@ public sealed partial class EfZaloPersonalSendStore
         if (state.PauseReason is not null) return ZaloPersonalSendReasons.TamDung;
         return ClaimedToday(state, now) >= settings.DailyLimit ? ZaloPersonalSendReasons.HetHanMuc : null;
     }
+
+    private async Task<bool> SendsImagesAsync(Guid deviceId, CancellationToken ct)
+        => ZaloPersonalSendRules.SendsImages(await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.Id == deviceId)
+            .Select(x => x.ExtensionVersion).SingleOrDefaultAsync(ct));
 
     /// <summary>Kênh của máy, nếu máy chưa bị thu hồi và kênh còn hoạt động.</summary>
     private Task<Guid?> DeviceChannelAsync(Guid deviceId, CancellationToken ct)

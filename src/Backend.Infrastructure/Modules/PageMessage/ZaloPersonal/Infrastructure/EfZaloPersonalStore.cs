@@ -504,7 +504,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
 
     private static bool HasNoNul(string? value) => value?.Contains('\0') != true;
 
-    private static bool ValidHttpUrl(string? value)
+    internal static bool ValidHttpUrl(string? value)
         => !string.IsNullOrEmpty(value) && value.Length <= 1000 && Uri.TryCreate(value, UriKind.Absolute, out var uri)
             && uri.Scheme is "http" or "https";
 
