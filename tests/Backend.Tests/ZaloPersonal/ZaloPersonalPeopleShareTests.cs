@@ -121,8 +121,13 @@ public sealed class ZaloPersonalPeopleShareTests
         await rig.Send.WriteAsync(db => db.ZaloPersonalPeopleShares.ExecuteUpdateAsync(
             s => s.SetProperty(x => x.LastListGrantedAt, rig.Send.Now)));
 
+        // Phiên bản ngay trước việc đặt lại cuối cùng: việc đó phải tự tăng nó.
+        long before = 0;
+        async Task MarkAsync() => before = (await rig.RowAsync(channel))!.Version;
+
         async Task PurgeAsync(bool everything)
         {
+            await MarkAsync();
             ZaloPersonalPurgeEverything? all = null;
             if (everything) all = new((await rig.Personal().PreviewPurgeAsync(channel, admin, default)).Preview!.Fingerprint);
             var result = await rig.Personal().RequestPurgeAsync(channel, admin, null, name, default, all);
@@ -143,7 +148,10 @@ public sealed class ZaloPersonalPeopleShareTests
                 Assert.Equal(1, await rig.PeopleCountAsync(channel));
                 Assert.Equal((ZaloPersonalShareChoice.Agreed, 1L), Choice(await rig.RowAsync(channel)));
                 return;
-            case "disconnect": Assert.True(await rig.Personal().DisconnectAsync(channel, admin, default)); break;
+            case "disconnect":
+                await MarkAsync();
+                Assert.True(await rig.Personal().DisconnectAsync(channel, admin, default));
+                break;
             case "purge-history": await PurgeAsync(false); break;
             case "purge-everything": await PurgeAsync(true); break;
             case "purge-history-disconnected": await LeftoverAsync(); await PurgeAsync(false); break;
@@ -158,12 +166,33 @@ public sealed class ZaloPersonalPeopleShareTests
         Assert.Equal(0, await rig.PeopleCountAsync(channel));
         var row = (await rig.RowAsync(channel))!;
         Assert.Equal(ZaloPersonalShareChoice.Unanswered, row.Choice);
-        Assert.True(row.Version > 1);
+        Assert.True(row.Version > before);
         Assert.Null(row.ChangedAt);
         Assert.Null(row.ChangedByDeviceId);
         Assert.Null(row.LastListGrantedAt);
 
         static (ZaloPersonalShareChoice, long) Choice(ZaloPersonalPeopleShareModel? x) => (x!.Choice, x.Version);
+    }
+
+    [Theory]
+    [InlineData("revoke")]
+    [InlineData("disconnect")]
+    public async Task Choice_change_queued_behind_revoke_or_disconnect_writes_nothing(string action)
+    {
+        await using var rig = await PeopleRig.CreateAsync();
+        var admin = Guid.NewGuid();
+
+        // Máy còn hiệu lực lúc kiểm lần đầu; thu hồi hay ngắt kênh giữ khoá trước.
+        var (stopped, reply) = await rig.Send.RaceAsync(
+            () => action == "revoke"
+                ? rig.Personal().RevokeDeviceAsync(rig.Send.Device, default)
+                : rig.Personal().DisconnectAsync(rig.Send.Channel, admin, default),
+            () => rig.ShareAsync(true, 0));
+
+        Assert.True(stopped);
+        Assert.Equal(new(ZaloPersonalPeopleStatus.NotDevice, null), reply);
+        Assert.Null(await rig.RowAsync(rig.Send.Channel));
+        Assert.Equal(0, await rig.AuditCountAsync(ZaloPersonalAuditActions.PeopleShareOn));
     }
 
     [Fact]
