@@ -121,6 +121,27 @@ public sealed class ZaloPersonalPeopleSearchTests
         Assert.False((await SearchAsync(rig, "khach", rig.Send.Channel)).More);
     }
 
+    [Fact]                                                    // AC9
+    public async Task Same_name_is_ordered_by_id()
+    {
+        await using var rig = await PeopleRig.CreateAsync();
+        await AgreeAsync(rig);
+        var ids = Enumerable.Range(1, 5).Select(i => new Guid($"{i:D8}-0000-0000-0000-000000000000")).ToArray();
+        // Ghi ngược thứ tự Id, mỗi người một lần lưu: thiếu khoá phụ thì kết quả theo thứ tự ghi.
+        foreach (var (id, i) in ids.Reverse().Select((id, i) => (id, i)))
+            await rig.Send.WriteAsync(db =>
+            {
+                db.ZaloPersonalPeople.Add(new ZaloPersonalPersonModel
+                {
+                    Id = id, SocialChannelId = rig.Send.Channel, ZaloUserId = $"{3000 + i}", Name = "Trùng Tên",
+                    SearchName = "trung ten", IsFriend = true, UpdatedAt = rig.Send.Now
+                });
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(ids, (await SearchAsync(rig, "trung ten")).Items.Select(x => x.PersonId));
+    }
+
     [Theory]
     [InlineData("%%", null)]
     [InlineData("__", null)]
@@ -226,6 +247,26 @@ public sealed class ZaloPersonalPeopleSearchTests
         var apiLogs = await app.Rig.ReadAsync(db => db.ApiLogs.AsNoTracking().ToListAsync());
         var lines = app.Logs.Append(JsonSerializer.Serialize(apiLogs)).ToArray();
         foreach (var secret in new[] { name, ZaloPersonalPeopleRules.SearchText(name), query, id, photo, "anhbimat" })
+            Assert.DoesNotContain(lines, x => x.Contains(secret, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]                                                    // AC19
+    public async Task Binding_errors_log_nothing_sensitive()
+    {
+        const string name = "Zyxwv Bimat", query = "zyxwv bim";
+        await using var app = await SendApp.StartAsync();
+        using (var request = new HttpRequestMessage(HttpMethod.Post, Search))
+        {
+            request.Headers.Authorization = new("Bearer", app.Minh);
+            request.Content = new StringContent($"{{\"q\":\"{query}\" \"{name}\"", Encoding.UTF8, "application/json");
+            using var response = await app.Client.SendAsync(request);
+            Assert.Equal(400, (int)response.StatusCode);
+        }
+        Assert.Equal(400, (await app.CallAsync(HttpMethod.Post, Search, app.Minh, new { q = query, channelId = name })).Status);
+
+        var apiLogs = await app.Rig.ReadAsync(db => db.ApiLogs.AsNoTracking().ToListAsync());
+        var lines = app.Logs.Append(JsonSerializer.Serialize(apiLogs)).ToArray();
+        foreach (var secret in new[] { name, ZaloPersonalPeopleRules.SearchText(name), query })
             Assert.DoesNotContain(lines, x => x.Contains(secret, StringComparison.OrdinalIgnoreCase));
     }
 }
