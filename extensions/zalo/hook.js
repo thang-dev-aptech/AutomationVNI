@@ -259,9 +259,13 @@
     let openNow = null // { chat, ownerUid, name, list, edge, at, seen, asked, el }
     const TITLE_WAIT_MS = 1500 // Zalo cần một lúc mới vẽ xong thanh tên sau khi bấm hàng
     const plain = value => String(value || '').replace(/\s+/g, ' ').trim()
-    // Vùng tin: khung cuộn được (kể cả khi chat còn ngắn, chưa có gì để cuộn) hoặc khung lớn có nội dung tràn. Khung chứa cả ô soạn là vỏ ngoài, không phải vùng tin.
-    const inMessages = el => (/auto|scroll|overlay/.test(getComputedStyle(el).overflowY) || (el.clientHeight > 150 && el.scrollHeight > el.clientHeight + 1)) &&
-      !el.querySelector('[contenteditable=""],[contenteditable="true"],textarea')
+    // Vùng tin: khung đang cuộn được, kể cả khi có ô nhập bên trong. Chat ngắn chưa có gì để cuộn, hoặc khung lớn giấu phần tràn, cũng là vùng tin,
+    // trừ khi nó chứa cả ô soạn: đó là vỏ ngoài của khung hội thoại.
+    const inMessages = el => {
+      const scrolls = /auto|scroll|overlay/.test(getComputedStyle(el).overflowY), over = el.scrollHeight > el.clientHeight + 1
+      if (scrolls && over) return true
+      return (scrolls || (over && el.clientHeight > 150)) && !el.querySelector('[contenteditable=""],[contenteditable="true"],textarea')
+    }
     const isTitle = (el, name, edge) => {
       if (!el?.isConnected || plain(el.textContent) !== name) return false
       const box = el.getBoundingClientRect()

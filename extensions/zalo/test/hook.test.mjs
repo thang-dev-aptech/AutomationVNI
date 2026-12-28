@@ -1017,11 +1017,11 @@ test('open-chat 1.17.1: Zalo gỡ hoặc giấu danh sách ngay sau cú bấm th
   }
 })
 test('open-chat 1.17.1: tên nằm trong vùng cuộn không phải tên chat, kể cả khi chưa đủ dài để cuộn; khung chứa cả ô soạn thì được', async () => {
-  for (const composer of [null, {}]) {
+  for (const [composer, scrollHeight, kept] of [[null, 300, false], [{}, 300, true], [{}, 900, false]]) {
     const w = await heldPage(); w.p.fake.mono += 2000
     w.p.sandbox.getComputedStyle = () => ({ overflowY: 'auto' })
-    w.title.parentElement = { parentElement: null, scrollHeight: 300, clientHeight: 300, querySelector: () => composer }
-    w.at(500); assert.equal(w.count(), composer ? 1 : 2)
+    w.title.parentElement = { parentElement: null, scrollHeight, clientHeight: 300, querySelector: () => composer }
+    w.at(500); assert.equal(w.count(), kept ? 1 : 2)
   }
 })
 test('open-chat 1.17.1: chat đang giữ bị ẩn thì báo chặn dù tên còn hiện', async () => {
