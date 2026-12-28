@@ -209,6 +209,21 @@ public sealed class ZaloPersonalSendImageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnUnclearImageIsForgottenAfterADay()       // A6
+    {
+        var c = await NewConversationAsync();
+        var (id, nonce) = await ClaimedAsync(c, "Mẫu mới");
+        await ReportAsync(nonce, "unknown");
+        rig.Clock.Advance(TimeSpan.FromHours(23));
+        await SettleAsync();
+        Assert.Equal(1, await ImagesAsync(id));
+        rig.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.Contains(rig.Channel, await rig.Store().ListDueChannelsAsync(default));
+        await SettleAsync();
+        Assert.Equal((0, false), (await ImagesAsync(id), (await rig.AttemptAsync(id)).IsOpen));
+    }
+
+    [Fact]
     public async Task UploadFailureIsNotSentAndDoesNotPauseTheAccount()       // A13, phần CRM
     {
         for (var i = 0; i < 4; i++)

@@ -47,7 +47,8 @@ Lượt ảnh kéo dài nên giãn cách 3/10 giây tính từ lúc lượt ản
 - I1. Ảnh chỉ nằm trong CRM khi lượt còn mở; lượt có kết quả, bị huỷ, bị đóng hoặc quá 24 giờ thì ảnh bị xoá. Không ghi ra thư mục tệp công khai.
 - I2. Chỉ máy đang giữ lượt, trong lúc lượt "đã nhận", tải được ảnh.
 - I3. Không bao giờ báo "Chưa gửi" khi đã gọi bước 5, và không bao giờ tự gửi lại.
-- I4. Ảnh, chữ kèm và người nhận không vào nhật ký, kho của tiện ích hay báo cáo kỹ thuật.
+- I4. Ảnh, chữ kèm và người nhận không vào nhật ký, kho của tiện ích hay báo cáo kỹ thuật. Riêng địa chỉ ảnh trên Zalo của lượt đã gửi
+  nằm trong báo cáo kết quả chờ CRM nhận (tối đa 20 báo cáo, nhận xong thì xoá), như địa chỉ ảnh của tin thấy lại.
 - I5. Chỉ nhân viên bấm mới tạo được lượt ảnh; không đường tự động hay AI nào gọi tới.
 - I6. Gửi chữ không đổi hành vi, kể cả với máy bản cũ.
 - I7. Chat ẩn bị từ chối trước khi tải ảnh lên Zalo.

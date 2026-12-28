@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import Button from '../../../shared/components/Button'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import Icon from '../../../shared/components/Icon'
 import QuickReplyInput from './QuickReplyInput'
-import useZaloPersonalSend, { isSending, restoreDraft, setDraft, useZaloDraft } from './useZaloPersonalSend'
-import { MAX_TEXT, cleanText, modeText, reasonText } from './zaloPersonalSendText'
+import useZaloPersonalSend, {
+  isSending, readImage, restoreDraft, setDraft, setDraftImage, useZaloDraft, useZaloDraftImage, useZaloSentImage,
+} from './useZaloPersonalSend'
+import { IMAGE_TYPES, MAX_TEXT, cleanText, modeText, reasonText } from './zaloPersonalSendText'
 
 const COUNT_FROM = 1800
 
@@ -38,23 +40,29 @@ function describe({ status, reason, text, hasMessage }) {
 
 const appended = (draft, text) => draft === text || draft.endsWith(`\n${text}`)
 
-function Attempt({ attempt, draft, busy, reloading, onCancel, onConfirm, onResend, onRestore }) {
+function Attempt({ attempt, draft, draftImage, image, busy, reloading, onCancel, onConfirm, onResend, onRestore }) {
   const { status, text } = attempt
   // Đã có dòng tin và hội thoại đã tải lại thì dòng tin thay cho bong bóng.
   if (status === 'da-gui' && attempt.reason !== 'trai-xac-nhan' && attempt.hasMessage && !reloading) return null
   const [title, note] = describe(attempt)
+  const isImage = attempt.kind === 'image'
+  // Ảnh chỉ còn trong bộ nhớ của trang đã gửi: tải lại trang thì phải chọn lại.
+  const lost = isImage && !image && status === 'chua-gui'
+  const canRestore = status === 'chua-gui' && text != null && (image ? image !== draftImage : text !== '' && !appended(draft, text))
   return (
     <div className="crm-zalo-send-attempt" data-status={status} data-testid="zalo-send-attempt">
-      {text != null && <p className="crm-message-text">{text}</p>}
+      {isImage && (image ? <img src={image.url} alt="Ảnh gửi khách" /> : <em>[Hình ảnh]</em>)}
+      {text && <p className="crm-message-text">{text}</p>}
       {title && <strong>{isSending(attempt) ? <WaitingText attempt={attempt} /> : title}</strong>}
       {note && <span>{note}</span>}
+      {lost && <span>Muốn gửi lại thì chọn lại ảnh.</span>}
       <div className="crm-zalo-send-attempt__actions">
         {isSending(attempt) && attempt.canCancel && <Button variant="secondary" size="sm" disabled={busy} onClick={onCancel}>Huỷ</Button>}
         {status === 'chua-ro' && attempt.canResolve && <>
           <Button variant="secondary" size="sm" disabled={busy} onClick={onConfirm}>Khách đã nhận</Button>
           <Button variant="secondary" size="sm" disabled={busy} onClick={onResend}>Gửi lại</Button>
         </>}
-        {status === 'chua-gui' && text != null && !appended(draft, text) && <Button variant="secondary" size="sm" disabled={busy} onClick={onRestore}>Đưa vào ô soạn</Button>}
+        {canRestore && <Button variant="secondary" size="sm" disabled={busy} onClick={onRestore}>Đưa vào ô soạn</Button>}
       </div>
     </div>
   )
@@ -63,6 +71,10 @@ function Attempt({ attempt, draft, busy, reloading, onCancel, onConfirm, onResen
 export default function ZaloPersonalComposer({ conversationId, accountName, assignedName, isMine, variables, guide, onSent, narrow }) {
   const { view, stale, busy, reloading, error, send, cancel, confirm, resend, clearError } = useZaloPersonalSend(conversationId, { onSent })
   const draft = useZaloDraft(conversationId)
+  const image = useZaloDraftImage(conversationId)
+  const sentImage = useZaloSentImage(conversationId, view?.attempt?.requestId)
+  const [imageError, setImageError] = useState('')
+  const picker = useRef(null)
   const [resendFor, setResendFor] = useState(null)
   const attempt = view?.attempt
 
@@ -78,7 +90,19 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
   const length = cleanText(draft).length
   // Máy chủ chỉ cho một tin đang mở mỗi hội thoại.
   const open = isSending(attempt) || (attempt?.status === 'chua-ro' && attempt.canResolve)
-  const canSend = !locked && !busy && !open && length > 0 && length <= MAX_TEXT
+  const canSend = !locked && !busy && !open && length <= MAX_TEXT && (image ? view.imageReady === true : length > 0)
+  const pick = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = '' // chọn lại đúng tệp vừa bỏ vẫn có sự kiện
+    if (!file) return
+    const picked = await readImage(file)
+    setImageError(picked.error ?? '')
+    if (picked.image) setDraftImage(conversationId, picked.image)
+  }
+  const restore = () => {
+    if (sentImage) setDraftImage(conversationId, sentImage)
+    if (attempt.text && !appended(draft, attempt.text)) setDraft(conversationId, draft.trim() ? `${draft}\n${attempt.text}` : attempt.text)
+  }
 
   return (
     <>
@@ -90,12 +114,14 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
         <Attempt
           attempt={attempt}
           draft={draft}
+          draftImage={image}
+          image={sentImage}
           busy={busy}
           reloading={reloading}
           onCancel={() => void cancel(attempt.id)}
           onConfirm={() => void confirm(attempt.id)}
           onResend={() => setResendFor(attempt.id)}
-          onRestore={() => setDraft(conversationId, draft.trim() ? `${draft}\n${attempt.text}` : attempt.text)}
+          onRestore={restore}
         />
       )}
       {error && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{error}</div>}
@@ -108,10 +134,18 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
           <form
             className={`crm-chat-input-box${narrow ? ' crm-chat-input-box--compact' : ''}`}
             data-testid="zalo-send-form"
-            onSubmit={(event) => { event.preventDefault(); if (canSend) void send(draft) }}
+            onSubmit={(event) => { event.preventDefault(); if (canSend) void send(draft, image) }}
           >
+            {image && (
+              <div className="crm-zalo-send-image" data-testid="zalo-send-image">
+                <img src={image.url} alt="Ảnh sắp gửi" />
+                <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setDraftImage(conversationId, null)}>Bỏ ảnh</Button>
+              </div>
+            )}
+            {imageError && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{imageError}</div>}
+            {image && !locked && !view.imageReady && <div className="crm-zalo-reply-notice" data-tone="warning">{reasonText('ban-cu-anh')}</div>}
             <QuickReplyInput
-              placeholder="Nhập tin nhắn…"
+              placeholder={image ? 'Chữ gửi kèm ảnh (không bắt buộc)…' : 'Nhập tin nhắn…'}
               value={draft}
               onChange={(value) => { setDraft(conversationId, value); if (error) clearError() }}
               disabled={locked || busy}
@@ -123,6 +157,19 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
                   {length}/{MAX_TEXT}{length > MAX_TEXT && ' · Quá dài, chưa gửi được'}
                 </span>
               )}
+              <input ref={picker} type="file" accept={IMAGE_TYPES.join(',')} hidden onChange={(event) => void pick(event)} data-testid="zalo-send-file" />
+              <Button
+                type="button"
+                variant="secondary"
+                size={narrow ? 'lg' : 'md'}
+                disabled={locked || busy || !view.imageReady}
+                title={!locked && !view.imageReady ? reasonText('ban-cu-anh') : 'Chọn một ảnh từ máy, tối đa 8 MB'}
+                icon={<Icon name="image" size={16} />}
+                onClick={() => picker.current?.click()}
+                data-testid="btn-zalo-image"
+              >
+                {image ? 'Đổi ảnh' : 'Ảnh'}
+              </Button>
               <Button type="submit" variant={narrow ? 'accent' : 'primary'} size={narrow ? 'lg' : 'md'} isLoading={busy} disabled={!canSend} icon={<Icon name="send" size={16} />} data-testid="btn-zalo-send">
                 Gửi
               </Button>
