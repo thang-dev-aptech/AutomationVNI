@@ -296,7 +296,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 - **Danh sách bạn bè:** mỗi ngày tiện ích hỏi Zalo một lần (`social/friend/getfriends`), đi trước tên nhóm và tin cũ. Lời gọi cần giấy phép CRM loại `contact-list` (tối đa 5 mỗi ngày) và cách lời gọi khác ít nhất 15 giây. Nút **Cập nhật bạn bè** ở màn Kết bạn và Thành viên nhóm hỏi lại ngay khi tới lượt.
 - **Đọc thêm từ trang:** khi nhân viên mở một chat, Zalo Web tự tải hồ sơ của người đó, trong đó có cờ "là bạn". Tiện ích chỉ đọc cờ này, không gọi thêm.
 - **Dùng ở đâu:** màn Khách đang chat hiện "Đã là bạn", "Chưa kết bạn" hoặc "Chưa rõ đã kết bạn chưa". Ở màn Thành viên nhóm và Kết bạn, người đã là bạn không chọn được. Khách mà CRM chỉ có số điện thoại, chưa có mã Zalo ở tài khoản này, thì vẫn phải tìm rồi mới biết.
-- **Dữ liệu:** phần này chỉ giữ mã người, trong trình duyệt. Từ bản 1.19.0, tên và ảnh bạn bè được đưa lên CRM **sau khi người giữ tài khoản đồng ý** (mục "Đưa bạn bè lên CRM"); chưa đồng ý thì không lên CRM. Trường số điện thoại không bao giờ được gửi. Người thuộc chat ẩn bị bỏ ngay trong trang. Ngắt kết nối là xoá.
+- **Dữ liệu:** phần này chỉ giữ mã người, trong trình duyệt. Từ bản 1.19.0, tên và ảnh bạn bè được đưa lên CRM **sau khi người giữ tài khoản đồng ý** (mục "Đưa bạn bè lên CRM"); chưa đồng ý thì không lên CRM. Trường số điện thoại không bao giờ được gửi. Người thuộc chat ẩn bị bỏ ngay trong trang. Ngắt kết nối thì xoá các mã người đang giữ trong trình duyệt; tên và ảnh đã đưa lên CRM vẫn còn.
 - **Khi hỏng:** Zalo báo lỗi hoặc không rõ kết quả thì chỉ ghi lại và đợi hôm sau, không dừng an toàn. Báo cáo kỹ thuật có `banBe`: số người, đã có danh sách chưa, mã lỗi.
 - **Bấm Kết nối:** tab Zalo và tab CRM chưa mở thì được mở; tab CRM đang mở được tải lại một lần. Tab Zalo chỉ được tải lại khi tiện ích chưa chạy trong đó, khi chưa thấy tài khoản nào, hoặc khi tài khoản đã ghép từ trước. Riêng tab Zalo có thể tải lại thêm một lần nếu sau 60 giây vẫn chưa thấy danh sách chat ẩn.
 - **Cập nhật cả hai, CRM trước rồi tới tiện ích.** CRM cũ thì màn hiện "CRM chưa cập nhật bản có phần này", mọi phần khác vẫn chạy. Không có migration.
@@ -468,9 +468,11 @@ Hai khoá `-khop` chỉ đếm bản tin tới trực tiếp và đối chiếu 
 - tên và ảnh của bạn bè trong tài khoản, gồm cả người chưa có chat. Đọc bằng lời gọi danh sách bạn bè đang có (mỗi ngày một lần hoặc khi bấm **Cập nhật bạn bè**, tối đa 5 lần mỗi ngày, không thêm hạn mức); vừa đồng ý thì tiện ích xin đọc lại một lần;
 - ảnh của người đã nhắn trong các nhóm, đi kèm tin, khi trang đã có sẵn ảnh.
 
+Gửi danh sách lên CRM mà lỗi thì tiện ích thử lại vài lần; vẫn lỗi thì công tắc ghi "Chưa gửi được, sẽ thử lại sau" và tiện ích tự đọc lại danh sách sau ít nhất 1 giờ, vẫn trong mức 5 lần mỗi ngày.
+
 Trường số điện thoại không được gửi; tên chỉ là một số điện thoại thì để trống. Chat ẩn bị bỏ ngay trong trang. Mọi nhân viên vào được Inbox của CRM đều xem được. Tên và ảnh bạn bè không lưu trong bộ nhớ của tiện ích. Phần giữ như trước, không cần đồng ý thêm: tên và ảnh của chat đã đồng bộ, tên người gửi trong nhóm.
 
-**Tắt.** Công tắc **Đưa bạn bè lên CRM** ở màn Chính, kèm số người đã gửi và lần gửi cuối. Tắt là máy này ngừng gửi ngay, kể cả khi mất mạng; chưa được CRM xác nhận thì công tắc ghi "Đang chờ xoá trên CRM" và tiện ích tự thử lại. CRM xác nhận thì xoá danh sách bạn bè đã đưa lên; hội thoại, tin, và tên hay ảnh đã nằm trên hội thoại thì giữ. Nút **Ngắt kết nối** trong tiện ích **không** xoá: muốn xoá thì tắt công tắc trước, hoặc để Admin ngắt kênh trong CRM.
+**Tắt.** Công tắc **Đưa bạn bè lên CRM** ở màn Chính, kèm số người đã gửi và lần gửi cuối. Tắt là máy này ngừng gửi ngay, kể cả khi mất mạng; chưa được CRM xác nhận thì công tắc ghi "Đang chờ xoá trên CRM" và tiện ích tự thử lại. CRM xác nhận thì xoá danh sách bạn bè đã đưa lên và ảnh người gửi trong nhóm đã lưu của tài khoản đó; hội thoại, tin, và tên hay ảnh đã nằm trên hội thoại thì giữ. Nút **Ngắt kết nối** trong tiện ích **không** xoá: muốn xoá thì tắt công tắc trước, hoặc để Admin ngắt kênh trong CRM.
 
 **Trong CRM.** Gõ ít nhất 2 ký tự ở ô tìm của Inbox thì có mục "Bạn bè Zalo" (không phân biệt hoa thường và dấu). Bấm một người chưa có hội thoại rồi gửi một tin chữ; ảnh chỉ gửi được sau tin đó. Mọi điều kiện và hạn mức gửi tin giữ nguyên.
 
@@ -487,6 +489,8 @@ Trường số điện thoại không được gửi; tên chỉ là một số 
 - Zalo trả về đúng 0 bạn thì CRM giữ danh sách cũ, vì không phân biệt được với lỗi. Tắt công tắc để xoá.
 - Ô tìm hội thoại vẫn phân biệt dấu và hoa thường; chỉ mục "Bạn bè Zalo" thì không.
 - Bạn mới kết trong ngày có thể tới hôm sau mới tìm được, trừ khi bấm **Cập nhật bạn bè**.
+- Địa chỉ ảnh của Zalo có thể hết hạn. Khi đó CRM hiện chữ cái đầu tới lần cập nhật sau.
+- Nhắn cho nhiều bạn chưa từng trò chuyện có thể bị Zalo hoặc khách coi là làm phiền. Bản này không có gửi hàng loạt.
 
 **Đo trên Zalo thật (chưa làm), bằng một tài khoản, theo thứ tự.**
 

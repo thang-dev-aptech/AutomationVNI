@@ -7295,7 +7295,7 @@ test('Chromium 1.19 bảng bên: thẻ hỏi, đồng ý, công tắc có số n
     await w.run(page, `const yes = [...${BOX19}.querySelectorAll('button')][0]; yes.focus(); yes.click(); yes.click(); 1`)
     await w.waitFor(async () => await checked19(w, page) === 'true', 'công tắc chưa bật')
     assert.equal(shareCalls19(w), 1, 'bấm hai lần liền chỉ gửi một lệnh')
-    assert.equal(await w.run(page, `document.activeElement === ${SWITCH19}`), true, 'bàn phím sang công tắc khi thẻ biến mất')
+    assert.equal(await w.run(page, `document.activeElement === ${BOX19}.firstElementChild && document.activeElement.tabIndex === -1`), true, 'thẻ biến mất thì bàn phím đứng ở khung, không ở công tắc')
     assert.deepEqual(JSON.parse(await w.run(page, `JSON.stringify((s => [s.tagName, s.type, s.textContent.trim(), s.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id)?.getAttribute('role'))])(${SWITCH19}))`)), ['BUTTON', 'button', 'Đưa bạn bè lên CRM', ['status', 'status']])
     await status19(w, page, /^(Đang đợi đọc danh sách bạn bè|Đã gửi 2 người · .+)$/)
     await drive19(w, () => w.crm.people.lists.length > lists, 'CRM chưa nhận danh sách')
@@ -7334,6 +7334,7 @@ test('Chromium 1.19 bảng bên: lựa chọn đổi ở máy khác thì vẽ l�
     await sleep(1500)
     assert.equal(shareCalls19(w), before + 1, 'không tự gửi lại')
     // Bấm lần nữa với phiên bản mới thì bật, câu báo cũ biến mất.
+    await sleep(800) // công tắc vừa thay thẻ thì chưa nhận bấm
     await w.run(page, `${SWITCH19}.click(); 1`)
     await w.waitFor(async () => await checked19(w, page) === 'true', 'chưa bật được')
     assert.equal(await text19(w, page, 'note'), '')
@@ -7395,4 +7396,49 @@ test('Chromium 1.19 Ngắt ở bảng bên và ở popup đều nói bạn bè v
     await w.run(w.popup, "document.querySelector('#disconnect-button').click()", true)
     assert.ok((await w.run(w.popup, 'document.body.innerText')).includes(DISCONNECT19))
   } finally { await w.close() }
+})
+
+// Trả lời thẻ xong, phím hay cú bấm còn dở không được đảo lựa chọn (review T9).
+const key19 = (w, page, type, extra = {}) => w.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}), ...extra }, page)
+const enter19 = async (w, page) => { await key19(w, page, 'keyDown'); await key19(w, page, 'keyUp') }
+const click19 = async (w, page, selector, clickCount = 1) => {
+  const { x, y } = JSON.parse(await w.run(page, `(e => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }) })(${selector})`))
+  for (const type of ['mousePressed', 'mouseReleased']) await w.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount }, page)
+}
+const NO19 = `[...${BOX19}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Không đưa lên')`
+const refused19 = async w => {
+  await sleep(2000)
+  assert.deepEqual(w.crm.log.filter(row => row.path === 'people/share').map(row => row.body.choice), ['tu-choi'])
+  assert.equal((await w.state()).people.choice, 'tu-choi')
+}
+const refusal19 = (name, act) => test(`Chromium 1.19 bảng bên: ${name} trên "Không đưa lên" vẫn là từ chối`, { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const page = await panel19(w)
+    await w.call('Page.bringToFront', {}, page)
+    await act(w, page)
+    await refused19(w)
+  } finally { await w.close() }
+})
+refusal19('Enter hai lần cách 250 ms', async (w, page) => {
+  await w.run(page, `${NO19}.focus(); 1`)
+  await enter19(w, page); await sleep(250); await enter19(w, page)
+  await sleep(500)
+  // Bàn phím không rơi ra body, và Tab từ đó tới đúng công tắc.
+  await refused19(w)
+  assert.equal(await w.run(page, `${BOX19}.contains(document.activeElement)`), true)
+  for (const type of ['keyDown', 'keyUp']) await w.call('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, page)
+  assert.equal(await w.run(page, `document.activeElement === ${SWITCH19}`), true)
+})
+refusal19('giữ Enter', async (w, page) => {
+  await w.run(page, `${NO19}.focus(); 1`)
+  await key19(w, page, 'keyDown')
+  for (let i = 0; i < 20; i++) { await sleep(30); await key19(w, page, 'keyDown', { autoRepeat: true }) }
+  await key19(w, page, 'keyUp')
+})
+refusal19('bấm đúp chuột', async (w, page) => {
+  await click19(w, page, NO19)
+  await w.waitFor(async () => await checked19(w, page) === 'false' && await w.run(page, `${SWITCH19}.getAttribute('aria-disabled') !== 'true'`), 'công tắc chưa hiện')
+  // Cú thứ hai của bấm đúp, coi như công tắc nằm đúng dưới con trỏ.
+  await click19(w, page, SWITCH19, 2)
 })

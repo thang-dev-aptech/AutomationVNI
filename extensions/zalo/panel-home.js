@@ -273,17 +273,29 @@
   const shareLine = p => p.pendingOff ? 'Đang chờ xoá trên CRM' : p.choice !== 'dong-y' ? ''
     : p.error === 'het-han-ngay' ? 'Hôm nay đã hết lượt đọc danh sách, mai thử lại' : p.error ? 'Chưa gửi được, sẽ thử lại sau'
     : p.cut ? `Đã gửi ${p.count.toLocaleString('vi-VN')} người · Chỉ đưa 5.000 người đầu` : p.at ? `Đã gửi ${p.count.toLocaleString('vi-VN')} người · ${sentWhen(p.at)}` : 'Đang đợi đọc danh sách bạn bè'
+  /* Một lần bấm chỉ được là một câu trả lời: không để Enter lặp hay cú bấm thứ hai thành lựa chọn ngược lại. */
+  const SETTLE_MS = 700
+  let settledAt = 0 // công tắc vừa thay thẻ: chưa nhận bấm, kẻo cú bấm đang dở rơi trúng nó
+  const choiceButton = (parent, text, fn, cls) => {
+    const b = button(parent, text, event => { if (event.detail <= 1) fn() }, cls) // detail > 1: cú thứ hai của bấm đúp
+    b.onkeydown = event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }
+    return b
+  }
   async function answerPeople(on) {
     if (peopleBusy) return
-    peopleBusy = true; peopleNote = null; drawPeople()
+    peopleBusy = true
+    try {
+      peopleNote = null; drawPeople()
+      await sendPeopleChoice(on)
+    } finally { peopleBusy = false; drawPeople() }
+  }
+  async function sendPeopleChoice(on) {
     const reply = await send({ type: 'people-share', uid: state.pairedUid, on, version: state.people.version })
     await refreshState() // vẽ theo lựa chọn và phiên bản mới; không tự gửi lại
-    peopleBusy = false
     const p = state.people
     // Tắt mà CRM chưa xác nhận thì ý định đã được giữ: dòng "Đang chờ xoá" đã nói đủ.
     const text = reply?.ok || reply?.reason === 'chua-ghep' || (!on && p?.pendingOff) ? '' : reply?.reason === 'da-doi' ? 'Lựa chọn vừa được đổi ở máy khác. Xem lại rồi bấm lần nữa.' : 'Chưa đổi được, hãy thử lại.'
     peopleNote = text ? { text, key: peopleKey(p) } : null
-    drawPeople()
   }
   function buildCard(box) {
     const card = node('section', null, box); node('h2', 'Đưa bạn bè Zalo lên CRM?', card)
@@ -292,10 +304,11 @@
     node('p', 'Mọi nhân viên vào được Inbox của CRM đều xem được. Không gửi trường số điện thoại (nhưng tên bạn tự đặt có thể chứa số), không gửi chat ẩn.', card)
     node('p', 'Nếu tài khoản có bạn bè riêng tư, hãy ẩn chat với họ trong Zalo trước, hoặc bấm "Không đưa lên".', card)
     // Hai nút giống hệt nhau, không chọn sẵn: người giữ tài khoản phải tự quyết.
-    const acts = node('div', null, card, 'acts-row'); button(acts, 'Đồng ý đưa lên', () => answerPeople(true)); button(acts, 'Không đưa lên', () => answerPeople(false))
+    const acts = node('div', null, card, 'acts-row'); choiceButton(acts, 'Đồng ý đưa lên', () => answerPeople(true)); choiceButton(acts, 'Không đưa lên', () => answerPeople(false))
   }
   function buildSwitch(box) {
-    const section = node('section', null, box), toggle = button(section, '', () => answerPeople(toggle.getAttribute('aria-checked') !== 'true'), 'switch')
+    const section = node('section', null, box), toggle = choiceButton(section, '', () => { if (Date.now() >= settledAt) answerPeople(toggle.getAttribute('aria-checked') !== 'true') }, 'switch')
+    section.tabIndex = -1; section.setAttribute('aria-label', 'Đưa bạn bè lên CRM') // chỗ đứng của bàn phím sau khi trả lời thẻ: Enter ở đây không làm gì
     toggle.classList.remove('btn-outline-primary'); toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-describedby', 'people-status people-note')
     node('span', 'Đưa bạn bè lên CRM', toggle); node('span', null, toggle, 'track').setAttribute('aria-hidden', 'true')
     const status = node('p', '', section, 'muted'); status.id = 'people-status'; status.dataset.part = 'status'; status.setAttribute('role', 'status')
@@ -306,11 +319,13 @@
     const p = state.people, kind = !p ? '' : !p.pendingOff && p.choice === 'chua-tra-loi' ? 'card' : 'switch'
     if (box.dataset.kind !== kind) {
       const held = box.contains(document.activeElement)
+      if (box.dataset.kind === 'card' && kind === 'switch') settledAt = Date.now() + SETTLE_MS
       box.dataset.kind = kind; box.replaceChildren()
       if (kind) {
         kind === 'card' ? buildCard(box) : buildSwitch(box)
         const note = node('p', '', box.firstElementChild, 'muted'); note.id = 'people-note'; note.dataset.part = 'note'; note.setAttribute('role', 'status')
-        if (held) box.querySelector('[role="switch"]')?.focus() // nút vừa bấm trên thẻ không còn nữa
+        // Nút vừa bấm không còn nữa: giữ bàn phím ở khung, không phải ở công tắc.
+        if (held) { const section = box.firstElementChild; section.tabIndex = -1; section.focus() }
       }
     }
     if (!kind) return
