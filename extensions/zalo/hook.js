@@ -259,16 +259,19 @@
     let openNow = null // { chat, ownerUid, name, list, edge, at, seen, asked, el }
     const TITLE_WAIT_MS = 1500 // Zalo cần một lúc mới vẽ xong thanh tên sau khi bấm hàng
     const plain = value => String(value || '').replace(/\s+/g, ' ').trim()
+    // Vùng tin: khung cuộn được (kể cả khi chat còn ngắn, chưa có gì để cuộn) hoặc khung lớn có nội dung tràn. Khung chứa cả ô soạn là vỏ ngoài, không phải vùng tin.
+    const inMessages = el => (/auto|scroll|overlay/.test(getComputedStyle(el).overflowY) || (el.clientHeight > 150 && el.scrollHeight > el.clientHeight + 1)) &&
+      !el.querySelector('[contenteditable=""],[contenteditable="true"],textarea')
     const isTitle = (el, name, edge) => {
       if (!el?.isConnected || plain(el.textContent) !== name) return false
       const box = el.getBoundingClientRect()
       if (!(box.width > 0 && box.height > 0 && box.left >= edge - 1 && box.top >= 0 && box.top < 120)) return false
-      for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) if (up.scrollHeight > up.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(up).overflowY)) return false
+      for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) if (inMessages(up)) return false
       return true
     }
-    // Mép phải cột danh sách. Zalo gỡ danh sách khỏi trang lúc tìm kiếm thì dùng mép đo lần gần nhất.
+    // Mép phải cột danh sách. Zalo gỡ hoặc giấu danh sách lúc tìm kiếm thì dùng mép đo lần gần nhất.
     const listEdge = () => {
-      if (openNow.list.isConnected) openNow.edge = openNow.list.getBoundingClientRect().right
+      if (openNow.list.isConnected) openNow.edge = openNow.list.getBoundingClientRect().right || openNow.edge
       return openNow.edge
     }
     const titleShown = () => {
@@ -278,7 +281,7 @@
       const walker = document.createTreeWalker(document.body, 4) // 4 = chỉ nút chữ
       for (let node = walker.nextNode(), n = 0; node && n < 20000; node = walker.nextNode(), n++) {
         const text = plain(node.data)
-        if (!text || !name.startsWith(text)) continue
+        if (!text || !name.startsWith(text) || /^(SCRIPT|STYLE)$/.test(node.parentElement?.tagName)) continue
         for (let up = node.parentElement, i = 0; up && i < 3; up = up.parentElement, i++) if (isTitle(up, name, edge)) { openNow.el = up; return true }
       }
       return false
@@ -298,6 +301,7 @@
     const watchOpenChat = () => quiet(() => {
       if (!openNow) return
       if (!openAllowed()) return clearOpenChat(true)
+      if (!openNow.seen && !openNow.asked && performance.now() - openNow.at > 10000) return // không tìm ra tên: thôi quét, đợi thao tác kế tiếp
       if (titleShown()) { openNow.seen = true; return }
       if (performance.now() - openNow.at < TITLE_WAIT_MS || !(openNow.seen || openNow.asked)) return
       panel.moChat[openNow.seen ? 'doiTen' : 'khongThayTen']++; clearOpenChat()
@@ -341,7 +345,8 @@
       if (!hs.hidden || hs.hiddenOwner !== ownerUid) { panel.moChat.chuaBietAn++; clearOpenChat(true); return }
       if (core.isHiddenChat(new Set(hs.hidden), chat)) { panel.moChat.an++; clearOpenChat(true); return }
       panel.moChat.mo++
-      openNow = { chat, ownerUid, name: plain(rowTitle(row)?.textContent), list: parent, edge: 0, at: performance.now(), seen: false, asked: false, el: null }
+      openNow = { chat, ownerUid, name: plain(rowTitle(row)?.textContent), list: parent, edge: parent.getBoundingClientRect?.().right || 0, at: performance.now(), seen: false, asked: false, el: null }
+      for (const wait of [100, 400, 1000]) setTimeout(watchOpenChat, wait) // thấy tên càng sớm thì càng sớm nhận ra lúc nó đổi
       emit({ kind: 'open-chat', ownerUid, chat: { threadId: chat.isGroup ? core.canonicalGroupId(chat.threadId) : chat.threadId, isGroup: chat.isGroup } })
     }
     quiet(() => document.addEventListener('click', event => quiet(() => {

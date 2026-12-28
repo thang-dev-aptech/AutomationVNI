@@ -6519,6 +6519,7 @@ const pressC = async (w, session) => {
 }
 const openWorld = async w => {
   const { session, id, page } = await reopened(w)
+  await w.run(w.sw, `chrome.tabs.update(${id}, { active: true }).then(() => 1)`) // tab nền bị Chrome giãn nhịp kiểm tên
   await chatRows(w, session, NAMED); await chatPane(w, session); await paneText(w, session, '')
   await w.waitFor(async () => await w.run(w.sw, `hiddenReady(${id}, ${JSON.stringify(w.zalo.uid)})`), 'tab mới chưa báo danh sách ẩn', 20000)
   await w.waitFor(async () => (await tileText(w, page)).includes('Bấm một chat trong Zalo'), async () => `ô khách phải chỉ cách mở: ${await tileText(w, page)}`)
@@ -6557,13 +6558,20 @@ test('Chromium 1.17.1: chat trên màn hình đổi hoặc không chắc thì b�
   const w = await createWorld()
   try {
     const { session, open, cleared } = await openWorld(w)
-    await open('100001', 'Khách An'); await clickAt(w, session, 500, 200); await sleep(1500)
+    assert.equal(await w.run(session, 'document.visibilityState'), 'visible')
+    await open('100001', 'Khách An'); await sleep(700)
     await paneText(w, session, 'Khách Bình')
     await cleared('chat đổi mà không qua danh sách, bảng vẫn giữ khách cũ')
     // Tên khách cũ còn trong vùng tin (vd người gửi trong nhóm) không được tính là chat đang mở.
     await open('100001', 'Khách An'); await sleep(1500)
     await paneText(w, session, 'Nhóm khác', 'Khách An'); await clickAt(w, session, 500, 200)
     await cleared('tên nằm trong vùng tin bị nhầm là tên chat đang mở')
+    // Chat ngắn: vùng tin chưa có gì để cuộn vẫn là vùng tin.
+    await open('100001', 'Khách An'); await sleep(1500)
+    await w.run(session, `document.querySelector('#pane-messages').lastElementChild.style.height = '20px'; 1`)
+    assert.equal(await w.run(session, `(e => e.scrollHeight <= e.clientHeight)(document.querySelector('#pane-messages'))`), true)
+    await paneText(w, session, 'Nhóm khác', 'Khách An')
+    await cleared('chat ngắn: tên người gửi bị nhầm là tên chat đang mở')
     // Bấm trong cột danh sách mà không trúng chat đã biết: có thể vừa mở chat khác trùng tên.
     await open('100001', 'Khách An'); await sleep(1500)
     await clickAt(w, session, 100, 300)

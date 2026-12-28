@@ -997,7 +997,7 @@ const heldPage = async () => {
   const at = x => { for (const l of p.listeners) l.fn({ target: panelEl({}), isTrusted: true, clientX: x }) }
   const back = () => { Object.defineProperty(p.doc, 'visibilityState', { value: 'visible', configurable: true }); p.doc.dispatchEvent(new Event('visibilitychange')) }
   p.click(rows[0]); assert.equal(openEvents(p).at(-1).chat.threadId, ids[0])
-  return { p, ids, title, at, back, count: () => openEvents(p).length }
+  return { p, ids, title, list: rows[0].parentElement, at, back, count: () => openEvents(p).length }
 }
 test('open-chat 1.17.1: tên chat còn hiện thì bấm khung hội thoại, gõ phím, quay lại tab không phát gì', async () => {
   const w = await heldPage(); w.at(500); w.p.keydown({ closest: () => null }); w.back()
@@ -1008,6 +1008,20 @@ test('open-chat 1.17.1: tên khác, bấm trong cột danh sách, không rõ to�
   for (const act of [w => { w.title.textContent = 'Khách Bình'; w.p.fake.mono += 2000; w.at(500) }, w => w.at(100), w => w.at(undefined), w => w.p.keydown({ closest: s => s === 'input' ? {} : null })]) {
     const w = await heldPage(); act(w)
     assert.equal(w.count(), 2); assert.equal(openEvents(w.p).at(-1).chat, null); assert.ok(!openEvents(w.p).at(-1).blocked)
+  }
+})
+test('open-chat 1.17.1: Zalo gỡ hoặc giấu danh sách ngay sau cú bấm thì vẫn giữ', async () => {
+  for (const act of [w => { w.list.isConnected = false }, w => { w.list.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }) }]) {
+    const w = await heldPage(); act(w); w.p.fake.mono += 2000; w.at(500)
+    assert.equal(w.count(), 1)
+  }
+})
+test('open-chat 1.17.1: tên nằm trong vùng cuộn không phải tên chat, kể cả khi chưa đủ dài để cuộn; khung chứa cả ô soạn thì được', async () => {
+  for (const composer of [null, {}]) {
+    const w = await heldPage(); w.p.fake.mono += 2000
+    w.p.sandbox.getComputedStyle = () => ({ overflowY: 'auto' })
+    w.title.parentElement = { parentElement: null, scrollHeight: 300, clientHeight: 300, querySelector: () => composer }
+    w.at(500); assert.equal(w.count(), composer ? 1 : 2)
   }
 })
 test('open-chat 1.17.1: chat đang giữ bị ẩn thì báo chặn dù tên còn hiện', async () => {
