@@ -6,7 +6,7 @@
 // Trang chỉ có một chỗ chuẩn bị: việc khác (driveRun) xin 'other', gửi tin xin 'send'.
 const pageTurn = globalThis.ZaloExtensionCore.createPageTurn()
 // Thời hạn đặt ở phần nền: tab bị Chrome đóng băng thì thời hạn trong bridge.js cũng không chạy.
-const PAGE_PREPARE_MS = 6000, PAGE_FIRE_MS = 22000
+const PAGE_PREPARE_MS = 6000, PAGE_FIRE_MS = 22000, PAGE_UPLOAD_MS = 45000, SEND_IMAGE_MS = 20000
 const SEND_POLL_MS = 28000, SEND_CLAIM_MS = 8000, SEND_RESULT_MS = 10000
 const SEND_NOT_READY_MS = 10000, SEND_OFF_MS = 30000, SEND_OLD_CRM_MS = 600000, SEND_EMPTY_MS = 2000, SEND_MAX_BACKOFF_MS = 60000
 
@@ -122,6 +122,28 @@ const chatSendStillThere = async run => {
   const state = await load()
   return !state.blocked && await linkOf(state) === run.link
 }
+/**
+ * Lượt ảnh: tải ảnh từ CRM rồi đưa lên Zalo; khách chưa nhận gì. Trả về null khi xong, hoặc báo cáo "chưa gửi".
+ * Ảnh chỉ nằm trong bộ nhớ, như chữ.
+ */
+const chatSendUpload = async (ready, run, claim) => {
+  // Chrome tắt phần nền sau 30 giây không có sự kiện nào; tải lên có thể lâu hơn.
+  const awake = setInterval(() => { chrome.runtime.getPlatformInfo().catch(() => {}) }, 20000)
+  try {
+    if (!await chatSendStillThere({ ...run, uid: ready.uid })) return { outcome: 'not-sent', reason: 'chua-goi' }
+    const bytes = await callCrmBytes(ready.state, 'send/image', { nonce: run.nonce }, SEND_IMAGE_MS)
+    if (bytes?.length !== claim.image.size) return { outcome: 'not-sent', reason: 'loi-tai-anh' }
+    const { threadId, isGroup, text, clientId, ttlMs, image: { extension, width, height, size } } = claim
+    const answer = await within(sendTab(run.tabId, {
+      type: 'upload', nonce: run.nonce, expectDocId: run.docId, ttlMs, threadId, isGroup, text, clientId, photo: { extension, width, height, size }, data: C.toBase64(bytes),
+    }), PAGE_UPLOAD_MS)
+    if (answer?.ok === true && answer.phase === 'truoc-phat' && answer.reason === 'san-sang') return null
+    // Số đo cho báo cáo kỹ thuật: mã lỗi Zalo trả lúc tải lên.
+    await locked(async () => save({ stats: bump((await load()).stats, { [Number.isSafeInteger(answer?.errorCode) ? `gui_anh-loi_${answer.errorCode}` : 'gui_anh-loi']: 1 }) }))
+    const verdict = C.classifySend(answer)
+    return verdict.outcome === 'not-sent' ? verdict : { outcome: 'not-sent', reason: 'loi-tai-anh' }
+  } finally { clearInterval(awake) }
+}
 /** Giữ chỗ của trang từ trước prepare tới khi có kết quả hoặc không nhận được lượt. */
 const chatSendAttempt = async release => {
   try {
@@ -142,7 +164,14 @@ const chatSendAttempt = async release => {
       return
     }
     const claim = status === 200 ? data : null
-    const granted = claim && typeof claim.threadId === 'string' && typeof claim.isGroup === 'boolean' && typeof claim.text === 'string' && typeof claim.clientId === 'string' && C.validTtl(claim.ttlMs)
+    const photo = claim?.image ?? null
+    const granted = claim && typeof claim.threadId === 'string' && typeof claim.isGroup === 'boolean' && typeof claim.text === 'string' && typeof claim.clientId === 'string'
+      && (photo ? C.validPhoto(photo) && C.validPhotoTtl(claim.ttlMs) : C.validTtl(claim.ttlMs))
+    if (granted && photo) {
+      await step('uploading')
+      const failed = await chatSendUpload(ready, run, claim)
+      if (failed) { await chatSendFinish(run, failed); chatSendFail(); return }
+    }
     if (granted) await step('sending')
     if (!granted || !await chatSendStillThere({ ...run, uid: ready.uid })) {
       await chatSendFinish(run, { outcome: 'not-sent', reason: 'chua-goi' })
@@ -153,7 +182,7 @@ const chatSendAttempt = async release => {
     const call = chatSendExpect(claim.clientId)
     const { threadId, isGroup, text, clientId, ttlMs } = claim
     // Đã chuyển lệnh: im lặng, quá hạn hay sai dạng đều là "không rõ". Chỉ gửi CRM những gì classifySend trả.
-    const answering = sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ttlMs, threadId, isGroup, text, clientId })
+    const answering = sendTab(run.tabId, { type: 'fire', nonce: run.nonce, expectDocId: run.docId, ttlMs, threadId, isGroup, text, clientId, ...(photo ? { photo: true } : {}) })
     const answer = await within(answering, PAGE_FIRE_MS)
     const verdict = C.classifySend(answer)
     await chatSendFinish(run, verdict)

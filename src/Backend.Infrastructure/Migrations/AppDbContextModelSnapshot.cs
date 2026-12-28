@@ -4114,6 +4114,41 @@ namespace Backend.Migrations
                     b.ToTable("ZaloPersonalSendAttempts", (string)null);
                 });
 
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendImageModel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("EncryptedContent")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Extension")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Size")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId")
+                        .IsUnique();
+
+                    b.ToTable("ZaloPersonalSendImages", (string)null);
+                });
+
             modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendRefusedNonceModel", b =>
                 {
                     b.Property<Guid>("SocialChannelId")
@@ -5668,6 +5703,15 @@ namespace Backend.Migrations
                     b.HasOne("Backend.Modules.SocialChannel.SocialChannelModel", null)
                         .WithMany()
                         .HasForeignKey("SocialChannelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendImageModel", b =>
+                {
+                    b.HasOne("Backend.Modules.PageMessage.Domain.ZaloPersonal.ZaloPersonalSendAttemptModel", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

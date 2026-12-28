@@ -25,6 +25,9 @@ const reasons = {
   'dang-co-tin': 'Hội thoại này còn một tin chưa có kết quả',
   'sai-noi-dung': 'Tin phải có từ 1 đến 2.000 ký tự',
   'da-xu-ly': 'Tin này đã được xử lý',
+  'ban-cu-anh': 'Muốn gửi ảnh, hãy cập nhật tiện ích trên máy đang mở Zalo',
+  'sai-anh': 'Chỉ gửi được ảnh JPG, PNG hoặc WebP, tối đa 8 MB',
+  'loi-tai-anh': 'Chưa tải được ảnh lên Zalo, khách chưa nhận gì',
 }
 
 export const reasonText = (reason) => reasons[reason] ?? 'Tin chưa được gửi'
@@ -47,6 +50,9 @@ export function modeText(view) {
 }
 
 export const MAX_TEXT = 2000
+
+export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+export const MAX_IMAGE = 8 * 1024 * 1024
 
 // Đúng cách máy chủ đếm: bỏ NUL rồi cắt khoảng trắng như .NET (khác trim() ở U+0085, U+FEFF); độ dài là đơn vị UTF-16.
 const EDGE_SPACE = /^[\t-\r\x85\p{Zs}\u2028\u2029]+|[\t-\r\x85\p{Zs}\u2028\u2029]+$/gu

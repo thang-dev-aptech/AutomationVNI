@@ -146,6 +146,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalHandoffModel> ZaloPersonalHandoffs => Set<ZaloPersonalHandoffModel>();
     public DbSet<ZaloPersonalProfileModel> ZaloPersonalProfiles => Set<ZaloPersonalProfileModel>();
     public DbSet<ZaloPersonalSendAttemptModel> ZaloPersonalSendAttempts => Set<ZaloPersonalSendAttemptModel>();
+    public DbSet<ZaloPersonalSendImageModel> ZaloPersonalSendImages => Set<ZaloPersonalSendImageModel>();
     public DbSet<ZaloPersonalSendStateModel> ZaloPersonalSendStates => Set<ZaloPersonalSendStateModel>();
     public DbSet<ZaloPersonalSendRefusedNonceModel> ZaloPersonalSendRefusedNonces => Set<ZaloPersonalSendRefusedNonceModel>();
     public DbSet<ZaloPersonalPairerModel> ZaloPersonalPairers => Set<ZaloPersonalPairerModel>();
@@ -293,6 +294,14 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
             // Restrict: không việc dọn nào được xoá mất lượt trong im lặng.
             e.HasOne<PageConversationModel>().WithMany().HasForeignKey(x => x.PageConversationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ZaloPersonalSendImageModel>(e =>
+        {
+            e.ToTable("ZaloPersonalSendImages");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Extension).HasMaxLength(8).IsRequired();
+            e.HasIndex(x => x.AttemptId).IsUnique();
+            e.HasOne<ZaloPersonalSendAttemptModel>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ZaloPersonalSendStateModel>(e =>
         {

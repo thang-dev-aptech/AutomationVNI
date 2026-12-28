@@ -14,6 +14,8 @@ const ON_CHANGED = background.split('\n').find(line => line.startsWith('chrome.s
 
 const LINK = 'https://crm.test|me|token'
 const CLAIM = { attemptId: 'a1', threadId: '42', isGroup: false, text: 'chào', clientId: '1700000000000', ttlMs: 10000 }
+const IMAGE = { extension: 'jpg', width: 640, height: 480, size: 4000 }
+const PHOTO_CLAIM = { ...CLAIM, text: '', ttlMs: 80000, image: IMAGE }
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate) }
 
 /** `crm[path]` trả { status, data, raw } hay một promise; không trả lời thì treo tới khi bị huỷ. */
@@ -21,7 +23,7 @@ const world = ({ store = {}, crm = {} } = {}) => {
   let now = 1000000, timerId = 0, uuid = 0
   const timers = new Map(), calls = [], page = [], session = {}, listeners = []
   const data = { deviceToken: 'token', crmOrigin: 'https://crm.test', pairedUid: 'me', ...store }
-  const w = { data, session, calls, page, crm, tabHang: false, auth: [] }
+  const w = { data, session, calls, page, crm, tabHang: false, auth: [], awake: 0 }
   const load = async () => structuredClone(data)
   const context = {
     ZaloExtensionCore: core, C: core, AbortController, structuredClone,
@@ -29,7 +31,10 @@ const world = ({ store = {}, crm = {} } = {}) => {
     Date: { now: () => now },
     setTimeout: (fn, ms, ...args) => { timers.set(++timerId, { at: now + ms, fn: () => fn(...args) }); return timerId },
     clearTimeout: id => timers.delete(id),
-    chrome: { storage: { session: { get: async key => ({ [key]: session[key] }), set: async values => Object.assign(session, values) }, onChanged: { addListener: fn => listeners.push(fn) } } },
+    setInterval: (fn, ms) => { const id = ++timerId, again = () => { timers.set(id, { at: now + ms, fn: () => { again(); fn() } }) }; again(); return id },
+    clearInterval: id => timers.delete(id),
+    callCrmBytes: async (state, path, body, timeoutMs) => { calls.push({ path, body, at: now, timeoutMs }); return w.bytes === undefined ? new Uint8Array(IMAGE.size).fill(7) : w.bytes },
+    chrome: { runtime: { getPlatformInfo: async () => { w.awake++ } }, storage: { session: { get: async key => ({ [key]: session[key] }), set: async values => Object.assign(session, values) }, onChanged: { addListener: fn => listeners.push(fn) } } },
     load, save: async values => { Object.assign(data, structuredClone(values)) },
     locked: (() => { let chain = Promise.resolve(); return fn => { const run = chain.then(fn); chain = run.catch(() => {}); return run } })(),
     linkOf: async state => state.deviceToken ? `${state.crmOrigin}|${state.pairedUid}|${state.deviceToken}` : null,
@@ -45,6 +50,7 @@ const world = ({ store = {}, crm = {} } = {}) => {
     sendTab: async (tabId, message) => {
       page.push(message)
       if (message.type === 'fire' && w.onFire) return w.onFire(message)
+      if (message.type === 'upload') return w.onUpload ? w.onUpload(message) : { ok: true, phase: 'truoc-phat', reason: 'san-sang' }
       if (message.type === 'send-ready' || message.type === 'prepare') return { ok: true, phase: 'truoc-phat', reason: 'san-sang' }
       return { ok: true, phase: 'sau-phat', reason: 'da-gui', msgId: '7001' }
     },
@@ -302,4 +308,89 @@ test('phần nền bị tắt giữa chừng: chỉ "không rõ", không bao gi�
     assert.ok(reported(first.w).length + reported(second).length >= 1)
     assert.equal(second.fires().length, 0)
   }
+})
+
+// ── Gửi ảnh (1.18.0) ──
+const photoWorld = (claim = PHOTO_CLAIM, options = {}) => world({ ...options, crm: { 'send/poll': workOnce(), 'send/claim': () => ok(claim), 'send/result': () => ({ status: 200 }), ...options.crm } })
+const steps = w => w.page.map(message => message.type).filter(type => type !== 'send-ready')
+
+test('ảnh: tải từ CRM, tải lên Zalo, rồi gọi gửi đúng một lần; không lưu ảnh hay người nhận', async () => {
+  const w = photoWorld({ ...PHOTO_CLAIM, text: 'Mẫu mới' })
+  w.onFire = () => { w.saved = JSON.stringify(w.data); return { ok: true, phase: 'sau-phat', reason: 'da-gui', msgId: '7001', photoUrl: 'https://p.zdn.vn/n.jpg', thumbUrl: 'https://p.zdn.vn/t.jpg' } }
+  w.chatSendWake()
+  await w.run(2000)
+  assert.deepEqual(steps(w), ['prepare', 'upload', 'fire'])
+  const [, upload, fire] = w.page.filter(message => message.type !== 'send-ready'), nonce = 'nonce-1'
+  assert.deepEqual({ ...w.of('send/image')[0].body }, { nonce })
+  assert.deepEqual(structuredClone(upload), { type: 'upload', nonce, expectDocId: 'doc', ttlMs: 80000, threadId: '42', isGroup: false, text: 'Mẫu mới', clientId: CLAIM.clientId, photo: IMAGE, data: Buffer.alloc(4000, 7).toString('base64') })
+  assert.deepEqual([fire.photo, fire.nonce, fire.expectDocId, fire.threadId, 'data' in fire], [true, nonce, 'doc', '42', false])
+  assert.deepEqual({ ...w.of('send/result')[0].body }, { nonce, outcome: 'sent', msgId: '7001', photoUrl: 'https://p.zdn.vn/n.jpg', thumbUrl: 'https://p.zdn.vn/t.jpg' })
+  assert.ok(!/Mẫu mới|"42"|BwcHBwcH/.test(w.saved + JSON.stringify(w.data)))
+})
+
+test('ảnh: lượt chữ không đi qua bước tải ảnh', async () => {
+  const w = photoWorld(CLAIM)
+  w.chatSendWake()
+  await w.run(2000)
+  assert.deepEqual(steps(w), ['prepare', 'fire'])
+  assert.equal('photo' in w.fires()[0], false)
+  assert.equal(w.of('send/image').length, 0)
+})
+
+test('ảnh: không tải được hoặc trang tải lên hỏng thì "chưa gửi", 0 lần gọi gửi (A13)', async () => {
+  const fail = (reason, errorCode) => ({ ok: false, phase: 'truoc-phat', reason, errorCode })
+  for (const [setup, reason, stat] of [
+    [w => { w.bytes = null }, 'loi-tai-anh'], [w => { w.bytes = new Uint8Array(3) }, 'loi-tai-anh'],
+    [w => { w.onUpload = () => fail('loi-tai-anh', 114) }, 'loi-tai-anh', 'gui_anh-loi_114'], [w => { w.onUpload = () => null }, 'loi-tai-anh', 'gui_anh-loi'],
+    [w => { w.onUpload = () => fail('chat-an') }, 'khong-gui-duoc', 'gui_anh-loi'], [w => { w.onUpload = () => fail('het-han') }, 'chua-goi', 'gui_anh-loi'],
+    [w => { w.onUpload = () => ({ ok: true, phase: 'sau-phat', reason: 'da-gui' }) }, 'loi-tai-anh', 'gui_anh-loi'],
+  ]) {
+    const w = photoWorld(); setup(w)
+    w.chatSendWake()
+    await w.run(1500)
+    assert.deepEqual(reported(w), [`nonce-1 not-sent ${reason}`], reason)
+    assert.equal(w.fires().length, 0)
+    if (stat) assert.equal(w.data.stats[stat], 1, stat)
+  }
+})
+
+test('ảnh: trang im lặng quá 45 giây thì "chưa gửi"; phần nền được giữ thức; câu trả lời muộn không làm gì', async () => {
+  let answer
+  const w = photoWorld(); w.onUpload = () => new Promise(resolve => { answer = resolve })
+  w.chatSendWake()
+  await w.run(44000)
+  assert.deepEqual([reported(w), w.awake], [[], 2])
+  await w.run(4000)
+  assert.deepEqual(reported(w), ['nonce-1 not-sent loi-tai-anh'])
+  answer({ ok: true, phase: 'truoc-phat', reason: 'san-sang' })
+  await w.run(30000)
+  assert.deepEqual([w.fires().length, w.awake], [0, 2])
+})
+
+test('ảnh: thông tin ảnh sai dạng hoặc quá hạn dài thì không tải, không gửi', async () => {
+  for (const claim of [{ ...PHOTO_CLAIM, image: { ...IMAGE, extension: 'gif' } }, { ...PHOTO_CLAIM, ttlMs: 90001 }, { ...PHOTO_CLAIM, image: null }]) {
+    const w = photoWorld(claim)
+    w.chatSendWake()
+    await w.run(1500)
+    assert.deepEqual([reported(w), steps(w), w.of('send/image').length], [['nonce-1 not-sent chua-goi'], ['prepare'], 0])
+  }
+})
+
+test('ảnh: phần nền bị tắt lúc đang tải lên là "chưa gửi", lúc đã gọi gửi là "không rõ" (A15)', async () => {
+  for (const [hang, expected] of [['onUpload', 'nonce-1 not-sent chua-goi'], ['onFire', 'nonce-1 unknown']]) {
+    const first = photoWorld(); first[hang] = () => new Promise(() => {})
+    first.chatSendWake()
+    await first.run(3000)
+    const second = world({ store: first.data, crm: { 'send/result': () => ({ status: 200 }) } })
+    second.chatSendWake()
+    await second.run(1000)
+    assert.deepEqual([reported(second), second.fires().length], [[expected], 0], hang)
+  }
+})
+
+test('ảnh: ghép lại trong lúc tải lên thì không gọi gửi', async () => {
+  const w = photoWorld(); w.onUpload = () => { w.data.deviceToken = 'token-moi'; return { ok: true, phase: 'truoc-phat', reason: 'san-sang' } }
+  w.chatSendWake()
+  await w.run(3000)
+  assert.equal(w.fires().length, 0)
 })

@@ -5,6 +5,7 @@
   // nên cầu nối chỉ kiểm dạng của lý do; danh sách đóng do phần nền kiểm bằng core (C.preReason/C.afterReason/C.classifyFire).
   const MAX_WAITING = 2000
   const MAX_RESULT_MESSAGES = 50 // chỉ áp cho kết quả lịch sử; sự kiện thụ động giữ giới hạn của 1.3.0
+  const MAX_PHOTO_BASE64 = Math.ceil(8 * 1024 * 1024 / 3) * 4
   let hookReady = false
   let docId = crypto.randomUUID() // mỗi lần trang tải có một mã riêng; lệnh `renew-doc` đổi mã khi trang còn sống mà phần nền tưởng đã rời
   let docOrigin = performance.timeOrigin // tài liệu tải sau có timeOrigin lớn hơn: phần nền chỉ cho tài liệu hiện hành đi tiếp
@@ -45,6 +46,7 @@
     if (data.friendResult === 'found' && typeof data.peerUid === 'string' && /^\d{1,30}$/.test(data.peerUid)) out.peerUid = data.peerUid
     if (Number.isSafeInteger(data.errorCode) && data.errorCode !== 0) out.errorCode = data.errorCode
     if (ok && phase === 'sau-phat' && typeof data.msgId === 'string' && /^[1-9]\d{0,29}$/.test(data.msgId)) out.msgId = data.msgId
+    if (out.msgId) for (const key of ['photoUrl', 'thumbUrl']) if (typeof data[key] === 'string' && data[key].length <= 1000 && /^https?:\/\//.test(data[key])) out[key] = data[key]
     if (ok && phase === 'sau-phat' && Array.isArray(data.messages)) {
       out.messages = data.messages.slice(0, MAX_RESULT_MESSAGES).filter(m => m && typeof m === 'object')
       out.next = typeof data.next === 'string' && /^\d{1,30}$/.test(data.next) ? data.next : null
@@ -165,9 +167,19 @@
       command(reply, body, 5000, before('chua-co-hook')) // prepare không bao giờ phát ra mạng
       return true
     }
+    if (message?.type === 'upload') { // tải ảnh lên Zalo, chưa gửi cho khách: im lặng hay quá hạn vẫn là "trước phát"
+      if (!hookReady || message.expectDocId !== docId) { reply(before(hookReady ? 'khac-ban-chuan-bi' : 'chua-co-hook')); return }
+      const { width, height, size, extension } = message.photo && typeof message.photo === 'object' ? message.photo : {}
+      command(reply, {
+        kind: 'upload', nonce: text(message.nonce, 40), ttlMs: message.ttlMs, threadId: text(message.threadId, 41), isGroup: message.isGroup === true,
+        text: typeof message.text === 'string' && message.text.length <= 2000 ? message.text : null, clientId: text(message.clientId, 31),
+        photo: { width, height, size, extension: text(extension, 10) }, data: typeof message.data === 'string' && message.data.length <= MAX_PHOTO_BASE64 ? message.data : null,
+      }, 43000, before('loi-tai-anh'))
+      return true
+    }
     if (message?.type === 'fire') {
       // Gửi tin bắt buộc nêu tài liệu đã chuẩn bị; các việc khác như cũ.
-      const sending = ['threadId', 'isGroup', 'text', 'clientId'].some(key => message[key] !== undefined)
+      const sending = ['threadId', 'isGroup', 'text', 'clientId', 'photo'].some(key => message[key] !== undefined)
       if (!hookReady || ((sending || message.expectDocId !== undefined) && message.expectDocId !== docId)) { reply(before(hookReady ? 'khac-ban-chuan-bi' : 'chua-co-hook')); return }
       const body = { kind: 'fire', nonce: text(message.nonce, 40), ttlMs: message.ttlMs }
       if (message.phone !== undefined) body.phone = typeof message.phone === 'string' && message.phone.length <= 20 ? message.phone : null
@@ -178,6 +190,7 @@
       if (message.isGroup !== undefined) body.isGroup = typeof message.isGroup === 'boolean' ? message.isGroup : null
       if (message.text !== undefined) body.text = short(message.text, 2000)
       if (message.clientId !== undefined) body.clientId = short(message.clientId, 30)
+      if (message.photo !== undefined) body.photo = message.photo === true
       command(reply, body, 20000, { ok: false, phase: 'sau-phat', reason: 'khong-ro', docId, count: 0 })
       return true
     }

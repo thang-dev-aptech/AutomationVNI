@@ -1683,7 +1683,7 @@ test('Chromium 1.6.1: báo cáo kỹ thuật có bangBen, không có id hay tên
     const report = await w.report()
     assert.ok(report.dongBo.bangBen.soLanBamKhopChat >= 1, `bangBen: ${JSON.stringify(report.dongBo.bangBen)} khac=${report.dongBo.bangBenKhac}`)
     assert.ok(report.dongBo.bangBen.treTieuDe.truoc300 + report.dongBo.bangBen.treTieuDe.truoc1500 >= 1)
-    assert.equal(report.phienBan, '1.17.1')
+    assert.equal(report.phienBan, '1.18.0')
     for (const secret of [chatId, chatName, title]) assert.ok(!JSON.stringify(report).includes(secret), `lọt ${secret}`)
   } finally { await w.close() }
 })
@@ -2624,7 +2624,7 @@ test('Chromium 1.7.0: manifest và cấu hình bảng bên mặc định', { tim
   try {
     await w.launch()
     const manifest = await w.run(w.popup, 'chrome.runtime.getManifest()')
-    assert.equal(manifest.version, '1.17.1')
+    assert.equal(manifest.version, '1.18.0')
     assert.equal(manifest.action.default_popup, undefined)
     assert.equal((await w.run(w.sw, 'chrome.sidePanel.getPanelBehavior()')).openPanelOnActionClick, false)
     assert.ok(manifest.permissions.includes('sidePanel')); assert.ok(manifest.permissions.includes('clipboardWrite'))
@@ -6579,5 +6579,89 @@ test('Chromium 1.17.1: chat trên màn hình đổi hoặc không chắc thì b�
     // Không thấy tên chat ở đâu: không đủ chắc để giữ.
     await open('100001', ''); await sleep(1800); await clickAt(w, session, 500, 200)
     await cleared('không thấy tên chat mà vẫn giữ khách')
+  } finally { await w.close() }
+})
+
+// ── 1.18.0: gửi ảnh từ CRM ──────────────────────────────────────────────────
+test('Chromium 1.18.0: gửi ảnh, ảnh tới Zalo nguyên từng byte và mỗi lượt một lời gọi gửi', { timeout: 240000 }, async t => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+    const big = { bytes: randomBytes(7 * 1024 * 1024 + 13), extension: 'jpg', width: 4000, height: 3000 }
+    const small = { bytes: randomBytes(900), extension: 'png', width: 20, height: 10 }
+    const caption = 'CHU-KEM-ANH\ndòng hai 😊'
+    // Trong lúc đang tải lên: chưa gọi gửi, kho của tiện ích không có ảnh hay chữ kèm.
+    let go
+    zalo.holdUpload = new Promise(resolve => { go = resolve })
+    const first = crm.press({ threadId: PERSON, text: caption, photo: big })
+    await w.waitFor(() => zalo.uploads.length === 1, 'chưa tải ảnh lên', 30000)
+    const stored = await w.run(w.sw, 'chrome.storage.local.get(null).then(all => JSON.stringify(all))')
+    assert.ok(!stored.includes('CHU-KEM-ANH') && !stored.includes(big.bytes.subarray(0, 60).toString('base64')) && !stored.includes(PERSON))
+    assert.equal(zalo.sends.length, 0)
+    zalo.holdUpload = null; go()
+    await sendDone(w, first, 60000)
+    const group = crm.press({ threadId: '1001', isGroup: true, text: '', photo: small })
+    const after = crm.press({ threadId: '1001', isGroup: true, text: 'chữ sau ảnh' })
+    await sendDone(w, group, 60000); await sendDone(w, after, 60000)
+    t.diagnostic(`ms từ lúc nhận lượt: ảnh 7 MB ${first.doneAt - first.claimedAt}, ảnh nhỏ ${group.doneAt - group.claimedAt}`)
+    assert.deepEqual([first.status, group.status, after.status], ['sent', 'sent', 'sent'])
+
+    const personal = zalo.uploads.filter(u => !u.isGroup), grouped = zalo.uploads.filter(u => u.isGroup)
+    assert.deepEqual(personal.map(u => [u.type, u.threadId, u.params.chunkId, u.params.totalChunk, u.params.totalSize]), [1, 2, 3].map(n => ['2', PERSON, n, 3, big.bytes.length]))
+    assert.equal(digest(Buffer.concat(personal.map(u => u.bytes))), digest(big.bytes), 'ảnh lớn phải nguyên vẹn')
+    assert.deepEqual(grouped.map(u => [u.type, u.threadId, u.params.fileName, digest(u.bytes)]), [['11', '1001', 'image.png', digest(small.bytes)]])
+    for (const call of zalo.uploads) assert.match(call.head, /name="chunkContent"; filename="image\.(jpg|png)"/)
+
+    assert.deepEqual(zalo.sends.map(c => [!!c.photo, c.threadId, c.isGroup, c.text]), [[true, PERSON, false, caption], [true, '1001', true, ''], [false, '1001', true, 'chữ sau ảnh']])
+    assert.deepEqual(zalo.sends.map(c => c.clientId), crm.send.attempts.map(a => a.clientId))
+    assert.ok(personal.every(u => u.at < zalo.sends[0].at))
+    assert.equal(crm.send.images.length, 2, 'mỗi lượt ảnh tải từ CRM một lần, lượt chữ không tải')
+    const [photoReport, , textReport] = crm.send.results
+    assert.match(photoReport.photoUrl, /^https:\/\/photo\.zadn\.vn\/n\//); assert.match(photoReport.thumbUrl, /^https:\/\/photo\.zadn\.vn\/t\//)
+    assert.ok(!('photoUrl' in textReport))
+    assert.equal((await sendStats(w)).gui_ok, 3)
+    const technical = JSON.stringify(await w.report())
+    for (const secret of ['CHU-KEM-ANH', 'photo.zadn.vn', PERSON]) assert.ok(!technical.includes(secret), `báo cáo kỹ thuật có ${secret}`)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.18.0: tải ảnh hỏng hoặc phần nền bị tắt giữa lúc tải thì chưa gửi gì cho khách', { timeout: 240000 }, async () => {
+  const w = await sendWorld()
+  try {
+    const { crm, zalo } = w
+    const photo = { bytes: randomBytes(5000), extension: 'webp', width: 30, height: 30 }
+    zalo.uploadCode = 114
+    const refused = crm.press({ threadId: PERSON, text: 'một', photo })
+    await sendDone(w, refused, 60000)
+    assert.deepEqual([refused.status, crm.send.results.at(-1).reason], ['not-sent', 'loi-tai-anh'])
+    assert.equal((await sendStats(w))['gui_anh-loi_114'], 1)
+    assert.equal(zalo.sends.length, 0)
+    zalo.uploadCode = 0
+    // Phần nền bị tắt khi trang còn đang tải ảnh lên: thức dậy báo "chưa gửi"; trang tải xong cũng không tự gửi.
+    let go
+    zalo.holdUpload = new Promise(resolve => { go = resolve })
+    const cut = crm.press({ threadId: PERSON, text: 'hai', photo })
+    await w.waitFor(() => zalo.uploads.length === 2, 'chưa tải ảnh lên', 30000)
+    await w.restartWorker()
+    await sendDone(w, cut, 60000)
+    assert.deepEqual([cut.status, crm.send.results.at(-1).reason], ['not-sent', 'chua-goi'])
+    zalo.holdUpload = null; go()
+    await sleep(6000)
+    assert.equal(zalo.sends.length, 0)
+    // Lời gọi gửi đã đi mà phần nền bị tắt: "không rõ", không gửi lại.
+    let answer
+    zalo.holdSend = new Promise(resolve => { answer = resolve })
+    const unclear = crm.press({ threadId: PERSON, text: 'ba', photo })
+    await w.waitFor(() => zalo.sends.length === 1, 'chưa gọi gửi', 60000)
+    await w.restartWorker()
+    await sendDone(w, unclear, 60000)
+    assert.equal(unclear.status, 'unknown')
+    zalo.holdSend = null; answer()
+    // Lượt sau vẫn gửi được bình thường.
+    const text = crm.press({ threadId: PERSON, text: 'bốn' })
+    await sendDone(w, text, 60000)
+    assert.equal(text.status, 'sent')
+    assert.deepEqual(zalo.sends.map(c => [!!c.photo, c.text]), [[true, 'ba'], [false, 'bốn']])
   } finally { await w.close() }
 })

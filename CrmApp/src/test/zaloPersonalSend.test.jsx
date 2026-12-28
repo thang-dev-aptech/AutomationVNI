@@ -41,7 +41,7 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     post = (config) => ok(config, view({ attempt: attempt(JSON.parse(config.data)) }))
     crmApi.defaults.adapter = (config) => {
       if (!config.url.startsWith('/zalo-personal/send')) return ok(config, [])
-      const body = config.data ? JSON.parse(config.data) : undefined
+      const body = config.data instanceof FormData ? Object.fromEntries(config.data) : config.data ? JSON.parse(config.data) : undefined
       calls.push({ method: config.method, url: config.url, body })
       if (config.method !== 'get') return post(config)
       const state = states[config.url.split('/').pop()]
@@ -809,5 +809,164 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     useAuthStore.getState().setAuth('t2', { id: 'u9', roles: ['Reviewer'] })
     await open()
     expect(box()).toHaveValue('')
+  })
+
+  describe('gửi ảnh', () => {
+    const { createObjectURL, revokeObjectURL } = URL
+    let urls
+    const ready = (extra) => view({ imageReady: true, ...extra })
+    const file = (name = 'mau.png', type = 'image/png', size = 100) => {
+      const made = new File(['x'], name, { type })
+      Object.defineProperty(made, 'size', { value: size })
+      return made
+    }
+    const choose = async (chosen) => { fireEvent.change(screen.getByTestId('zalo-send-file'), { target: { files: [chosen] } }); await flush() }
+    const preview = () => screen.queryByTestId('zalo-send-image')
+    const imageAttempt = (extra) => attempt({ kind: 'image', text: '', ...extra })
+    const reply = (extra) => (config) => ok(config, ready({ attempt: imageAttempt({ requestId: config.data.get('requestId'), text: config.data.get('text'), ...extra }) }))
+
+    beforeEach(() => {
+      urls = []
+      URL.createObjectURL = () => { urls.push(`blob:${urls.length + 1}`); return urls.at(-1) }
+      URL.revokeObjectURL = (url) => { urls = urls.map((old) => (old === url ? null : old)) }
+      vi.stubGlobal('createImageBitmap', async (source) => { if (source.name === 'hong.png') throw new Error('x'); return { width: 640, height: 480 } })
+      states.z1 = ready()
+      post = reply()
+    })
+    afterEach(() => { Object.assign(URL, { createObjectURL, revokeObjectURL }); vi.unstubAllGlobals() })
+
+    it('chọn, xem trước, bỏ ảnh, rồi gửi ảnh không kèm chữ', async () => {
+      await open()
+      expect(sendButton()).toBeDisabled()
+      await choose(file('a.png'))
+      expect(preview().querySelector('img')).toHaveAttribute('src', 'blob:1')
+      await press(button('Bỏ ảnh'))
+      expect(preview()).toBeNull()
+      expect(sendButton()).toBeDisabled()
+      expect(urls).toEqual([null])
+      expect(posts()).toHaveLength(0)
+
+      const chosen = file('b.jpg', 'image/jpeg')
+      await choose(chosen)
+      await press(sendButton())
+      expect(posts()).toHaveLength(1)
+      expect(posts()[0]).toMatchObject({ url: '/zalo-personal/send/conversations/z1/image', body: { text: '', width: '640', height: '480' } })
+      expect(posts()[0].body.image.name).toBe('b.jpg')
+      expect(preview()).toBeNull()
+      expect(bubble().querySelector('img')).toHaveAttribute('src', 'blob:2')
+    })
+
+    it.each([
+      ['GIF', () => file('a.gif', 'image/gif'), 'Chỉ gửi được ảnh JPG, PNG hoặc WebP'],
+      ['tệp rỗng', () => file('a.png', 'image/png', 0), 'Chỉ gửi được ảnh'],
+      ['quá 8 MB', () => file('a.png', 'image/png', 8 * 1024 * 1024 + 1), 'tối đa 8 MB'],
+      ['ảnh hỏng', () => file('hong.png'), 'Không đọc được ảnh này'],
+    ])('%s bị từ chối ngay, giữ ảnh đang chọn', async (_, bad, text) => {
+      await open()
+      await choose(file())
+      await choose(bad())
+      expect(screen.getByRole('alert')).toHaveTextContent(text)
+      expect(preview().querySelector('img')).toHaveAttribute('src', 'blob:1')
+      await choose(file())
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('mất mạng rồi gửi lại: cùng requestId, ảnh và chữ còn nguyên', async () => {
+      await open()
+      await choose(file())
+      type('Mẫu mới')
+      post = lost
+      await press(sendButton())
+      expect(screen.getByRole('alert')).toHaveTextContent('Không kết nối được')
+      expect(box()).toHaveValue('Mẫu mới')
+      expect(preview()).not.toBeNull()
+      post = reply()
+      await press(sendButton())
+      expect(posts()).toHaveLength(2)
+      expect(posts()[1].body).toEqual(posts()[0].body)
+      expect(box()).toHaveValue('')
+      expect(preview()).toBeNull()
+    })
+
+    it('mất mạng rồi đổi ảnh: là tin khác, requestId mới', async () => {
+      await open()
+      await choose(file('a.png'))
+      post = lost
+      await press(sendButton())
+      await choose(file('b.png'))
+      post = reply()
+      await press(sendButton())
+      expect(posts()).toHaveLength(2)
+      expect(posts()[1].body.requestId).not.toBe(posts()[0].body.requestId)
+      expect(posts()[1].body.image.name).toBe('b.png')
+    })
+
+    it('phản hồi mất nhưng CRM đã nhận: dọn ô soạn, không gửi lần hai', async () => {
+      await open()
+      await choose(file())
+      post = lost
+      await press(sendButton())
+      states.z1 = ready({ attempt: imageAttempt({ requestId: sentId() }) })
+      await wait(15000)
+      expect(preview()).toBeNull()
+      expect(posts()).toHaveLength(1)
+    })
+
+    it('ảnh chưa gửi được tự về ô soạn; trang khác thì phải chọn lại', async () => {
+      await open()
+      await choose(file())
+      type('Mẫu mới')
+      await press(sendButton())
+      states.z1 = ready({ attempt: imageAttempt({ status: 'chua-gui', reason: 'loi-tai-anh', canCancel: false, text: 'Mẫu mới', requestId: sentId() }) })
+      await wait(2000)
+      expect(bubble()).toHaveTextContent('Chưa tải được ảnh lên Zalo, khách chưa nhận gì')
+      expect(preview().querySelector('img')).toHaveAttribute('src', 'blob:1')
+      expect(box()).toHaveValue('Mẫu mới')
+      expect(sendButton()).toBeEnabled()
+
+      states.z2 = ready({ attempt: imageAttempt({ status: 'chua-gui', reason: 'loi-tai-anh', canCancel: false }) })
+      cleanup()
+      await open('z2')
+      expect(bubble()).toHaveTextContent('[Hình ảnh]')
+      expect(bubble()).toHaveTextContent('chọn lại ảnh')
+      expect(screen.queryByRole('button', { name: 'Đưa vào ô soạn' })).toBeNull()
+      expect(preview()).toBeNull()
+    })
+
+    it('"Gửi lại" ảnh chưa rõ dùng ảnh máy chủ đang giữ, bong bóng vẫn có ảnh', async () => {
+      await open()
+      await choose(file())
+      await press(sendButton())
+      states.z1 = ready({ attempt: imageAttempt({ status: 'chua-ro', canCancel: false, canResolve: true, requestId: sentId() }) })
+      await wait(2000)
+      post = (config) => ok(config, ready({ attempt: imageAttempt({ id: 'a2', ...JSON.parse(config.data) }) }))
+      await press(button('Gửi lại'))
+      await press(button('Vẫn gửi lại'))
+      expect(posts()[1]).toMatchObject({ url: '/zalo-personal/send/attempts/a1/resend' })
+      expect(Object.keys(posts()[1].body)).toEqual(['requestId'])
+      expect(bubble().querySelector('img')).toHaveAttribute('src', 'blob:1')
+    })
+
+    it('chỉ có máy bản cũ: khoá nút ảnh, ảnh đã chọn không gửi được, chữ vẫn gửi được', async () => {
+      await open()
+      await choose(file())
+      states.z1 = view({ imageReady: false })
+      await wait(15000)
+      expect(screen.getByTestId('btn-zalo-image')).toBeDisabled()
+      expect(screen.getByTestId('btn-zalo-image')).toHaveAttribute('title', expect.stringContaining('cập nhật tiện ích'))
+      expect(sendButton()).toBeDisabled()
+      await press(button('Bỏ ảnh'))
+      type('Chào bạn')
+      expect(sendButton()).toBeEnabled()
+    })
+
+    it('đổi người dùng: không để lại ảnh của người trước', async () => {
+      await open()
+      await choose(file())
+      act(() => useAuthStore.getState().setAuth('t2', { id: 'u2', displayName: 'B', roles: ['Reviewer'] }))
+      await flush()
+      expect(preview()).toBeNull()
+      expect(urls).toEqual([null])
+    })
   })
 })

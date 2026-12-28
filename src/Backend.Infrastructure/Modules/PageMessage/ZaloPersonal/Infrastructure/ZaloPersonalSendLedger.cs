@@ -23,6 +23,8 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
     internal static readonly TimeSpan ReadyFor = TimeSpan.FromSeconds(40);
     internal static readonly TimeSpan ContentKeptFor = TimeSpan.FromHours(24);
     internal static readonly TimeSpan ReportWithin = TimeSpan.FromSeconds(45);
+    /// <summary>Lượt ảnh còn phải tải ảnh về và tải lên Zalo trước khi gọi gửi.</summary>
+    internal static readonly TimeSpan ImageReportWithin = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan WaitAtMost = TimeSpan.FromMinutes(5);
     private static readonly ZaloPersonalSendStatus[] ClaimedOnce =
         [ZaloPersonalSendStatus.Claimed, ZaloPersonalSendStatus.Sent, ZaloPersonalSendStatus.NotSent, ZaloPersonalSendStatus.Unknown];
@@ -42,7 +44,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         var active = await db.ZaloPersonalSendAttempts.Where(x => x.SocialChannelId == channelId
             && (x.Status == ZaloPersonalSendStatus.Waiting || x.Status == ZaloPersonalSendStatus.Claimed)).ToListAsync(ct);
 
-        var overdue = active.Where(x => x.Status == ZaloPersonalSendStatus.Claimed && now - x.ClaimedAt > ReportWithin).ToList();
+        var overdue = active.Where(x => x.Status == ZaloPersonalSendStatus.Claimed && now - x.ClaimedAt > (IsImage(x) ? ImageReportWithin : ReportWithin)).ToList();
         foreach (var attempt in overdue)
         {
             MarkUnknown(attempt, now);
@@ -64,11 +66,13 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
     }
 
     /// <summary>Áp một bằng chứng tới lượt theo bảng "bằng chứng tới sau", và lưu.</summary>
+    /// <param name="photo">Lượt ảnh đã gửi: AttachmentsJson của dòng tin.</param>
     internal Task ApplyAsync(ZaloPersonalSendAttemptModel attempt, ZaloPersonalSendEvidence evidence, string? zaloMessageId, string? reason,
-        CancellationToken ct) => ApplyAsync(attempt, evidence, zaloMessageId, reason, ZaloPersonalSendMatch.ZaloMessageId, ct);
+        CancellationToken ct, string? photo = null)
+        => ApplyAsync(attempt, evidence, zaloMessageId, reason, ZaloPersonalSendMatch.ZaloMessageId, photo, ct);
 
     private async Task ApplyAsync(ZaloPersonalSendAttemptModel attempt, ZaloPersonalSendEvidence evidence, string? zaloMessageId,
-        string? reason, ZaloPersonalSendMatch matchedBy, CancellationToken ct)
+        string? reason, ZaloPersonalSendMatch matchedBy, string? photo, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         var held = attempt.Status == ZaloPersonalSendStatus.Claimed;
@@ -102,7 +106,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
                      && (verdict.AttachMessage || byId && attempt.MatchedBy == ZaloPersonalSendMatch.Content))
             {
                 freed = attempt.MatchedBy == ZaloPersonalSendMatch.Content;
-                await AttachAsync(attempt, zaloMessageId!, matchedBy, now, ct);
+                await AttachAsync(attempt, zaloMessageId!, matchedBy, photo, now, ct);
             }
         }
         await db.SaveChangesAsync(ct);
@@ -123,11 +127,13 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         attempt.SettledAt = now;
         // Giữ nội dung: còn cần để nhận ra bản tin thật.
         var row = protector.Unprotect(attempt.EncryptedText) is { } text
-            ? await InsertMessageAsync(attempt, TemporaryId(attempt), text, now, ct) : null;
+            ? await InsertMessageAsync(attempt, TemporaryId(attempt), TemporaryText(attempt, text), null, now, ct) : null;
         attempt.MessageId = row?.Id;
         await db.SaveChangesAsync(ct);
         await AssignIfFreeAsync(attempt, now, ct);
         if (row is not null) await MarkRepliedAsync(row, now, ct);
+        // Ảnh chỉ được khớp theo nội dung sau khi có người xác nhận: tin thật có thể đã vào CRM từ trước.
+        if (IsImage(attempt)) await RematchAsync(attempt.PageConversationId, ct);
     }
 
     /// <summary>Gắn các lượt của hội thoại với bản tin đã lưu mà chưa thuộc lượt nào.</summary>
@@ -143,21 +149,21 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         {
             if (await FindMessageAsync(attempt.SocialChannelId, attempt.ZaloMessageId!, ct) is { IsFromPage: true } row
                 && row.PageConversationId == conversationId)
-                await AttachAsync(attempt, attempt.ZaloMessageId!, attempt.MatchedBy, clock.GetUtcNow().UtcDateTime, ct);
+                await AttachAsync(attempt, attempt.ZaloMessageId!, attempt.MatchedBy, null, clock.GetUtcNow().UtcDateTime, ct);
         }
 
         if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.PageConversationId == conversationId
                 && x.Status == ZaloPersonalSendStatus.Claimed, ct)) return;
         var candidates = await db.ZaloPersonalSendAttempts
             .Where(x => x.PageConversationId == conversationId && x.EncryptedText != null && x.ClaimedAt != null && x.ZaloMessageId == null
-                && (x.Status == ZaloPersonalSendStatus.Unknown
+                && (x.Status == ZaloPersonalSendStatus.Unknown && x.Kind != ZaloPersonalSendAttemptModel.ImageKind
                     || x.Status == ZaloPersonalSendStatus.Sent && x.Resolution == ZaloPersonalSendResolution.ConfirmedByStaff))
             .OrderBy(x => x.ClaimedAt).ToListAsync(ct);
         foreach (var attempt in candidates)
         {
             if (protector.Unprotect(attempt.EncryptedText) is not { } text) continue;
             var from = attempt.ClaimedAt!.Value - MatchBefore;
-            var to = attempt.ClaimedAt!.Value + MatchAfter;
+            var to = attempt.ClaimedAt!.Value + MatchAfter + (IsImage(attempt) ? ImageReportWithin : TimeSpan.Zero);
             var channelId = attempt.SocialChannelId;
             var free = await db.PageMessages.AsNoTracking()
                 .Where(m => m.PageConversationId == conversationId && !m.IsDeleted && m.IsFromPage && m.SentAt >= from && m.SentAt <= to
@@ -166,9 +172,9 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
                         && (o.MessageId == m.Id || o.ZaloMessageId == m.ExternalMessageId)))
                 .OrderBy(m => m.SentAt).ThenBy(m => m.CreatedAt).ToListAsync(ct);
             var match = free.FirstOrDefault(m => ZaloPersonalSendRules.IsZaloMessageId(m.ExternalMessageId)
-                && ZaloPersonalSendRules.SameText(text, m.Text));
+                && (IsImage(attempt) ? SamePhoto(text, m) : ZaloPersonalSendRules.SameText(text, m.Text)));
             if (match is null) continue;
-            await ApplyAsync(attempt, ZaloPersonalSendEvidence.ZaloMessage, match.ExternalMessageId, null, ZaloPersonalSendMatch.Content, ct);
+            await ApplyAsync(attempt, ZaloPersonalSendEvidence.ZaloMessage, match.ExternalMessageId, null, ZaloPersonalSendMatch.Content, null, ct);
         }
     }
 
@@ -180,6 +186,8 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         var state = await db.ZaloPersonalSendStates.SingleOrDefaultAsync(x => x.SocialChannelId == attempt.SocialChannelId, ct);
         if (state is null) return;
         state.UnknownStreak = attempt.Status == ZaloPersonalSendStatus.Unknown ? state.UnknownStreak + 1 : 0;
+        // Ảnh tới Zalo rất lâu sau lúc nhận lượt: giãn cách với khách sau tính từ lúc xong.
+        if (IsImage(attempt)) state.LastClaimAt = attempt.SettledAt;
         await db.SaveChangesAsync(ct);
         if (state.UnknownStreak >= UnknownsBeforePause)
             await ZaloPersonalSendGate.PauseAsync(db, attempt.SocialChannelId, "ba-lan-chua-ro", clock.GetUtcNow().UtcDateTime, ct);
@@ -187,7 +195,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
 
     /// <summary>Chốt lượt là "Đã gửi" với mã tin Zalo, và trỏ nó vào đúng một dòng tin.</summary>
     private async Task AttachAsync(ZaloPersonalSendAttemptModel attempt, string zaloMessageId, ZaloPersonalSendMatch matchedBy,
-        DateTime now, CancellationToken ct)
+        string? photo, DateTime now, CancellationToken ct)
     {
         await LockConversationAsync(attempt.PageConversationId, ct);
         var becameSent = attempt.Status != ZaloPersonalSendStatus.Sent;
@@ -197,11 +205,17 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
 
         var row = await FindMessageAsync(attempt.SocialChannelId, zaloMessageId, ct);
         // Nội dung không còn đọc được thì không tự dựng dòng tin; dòng tạm còn đó thì lấy chữ của nó.
-        if (row is null && (protector.Unprotect(attempt.EncryptedText) ?? temporary?.Text) is { } text)
-            row = await InsertMessageAsync(attempt, zaloMessageId, text, now, ct);
+        // Lượt ảnh thì cần địa chỉ ảnh: dòng chỉ có chữ sẽ chặn bản tin thấy lại mang ảnh thật (cùng mã).
+        if (row is null && IsImage(attempt))
+        {
+            if (photo is not null)
+                row = await InsertMessageAsync(attempt, zaloMessageId, protector.Unprotect(attempt.EncryptedText), photo, now, ct);
+        }
+        else if (row is null && (protector.Unprotect(attempt.EncryptedText) ?? temporary?.Text) is { } text)
+            row = await InsertMessageAsync(attempt, zaloMessageId, text, null, now, ct);
         // Đổi sang mã chưa thấy tin, nội dung đã xoá: giữ tin đã tới khách bằng dòng tạm mang chữ của tin vừa gỡ.
         else if (row is null && temporary is null && previous?.Text is { } matched)
-            temporary = await InsertMessageAsync(attempt, TemporaryId(attempt), matched, now, ct);
+            temporary = await InsertMessageAsync(attempt, TemporaryId(attempt), matched, null, now, ct);
         if (row is not null && (row.PageConversationId != attempt.PageConversationId || !row.IsFromPage
                 || !await ReleaseAsync(row, attempt.Id, ct)))
             row = null;
@@ -218,6 +232,8 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         attempt.EncryptedText = null;
         attempt.MessageId = row?.Id ?? temporary?.Id;
         await db.SaveChangesAsync(ct);
+        // Đường nhận tin cũng tới đây, ngoài khung chung của kho gửi tin.
+        if (IsImage(attempt)) await ZaloPersonalSendGate.DropImagesAsync(db, attempt.SocialChannelId, ct);
 
         var replaced = row is not null && temporary is not null;
         if (replaced) await db.PageMessages.Where(x => x.Id == temporary!.Id).ExecuteDeleteAsync(ct);
@@ -241,7 +257,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         if (owner.Resolution == ZaloPersonalSendResolution.ConfirmedByStaff)
         {
             var text = protector.Unprotect(owner.EncryptedText) ?? row.Text ?? string.Empty;
-            owner.MessageId = (await InsertMessageAsync(owner, TemporaryId(owner), text, now, ct)).Id;
+            owner.MessageId = (await InsertMessageAsync(owner, TemporaryId(owner), TemporaryText(owner, text), null, now, ct)).Id;
         }
         else
         {
@@ -255,6 +271,16 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         return true;
     }
 
+    private static bool IsImage(ZaloPersonalSendAttemptModel attempt) => attempt.Kind == ZaloPersonalSendAttemptModel.ImageKind;
+
+    /// <summary>Tin ảnh có đúng chữ kèm (hoặc cùng không có chữ).</summary>
+    private static bool SamePhoto(string caption, PageMessageModel message)
+        => message.AttachmentsJson?.Contains("\"type\":\"image\"", StringComparison.Ordinal) == true
+            && (caption.Length == 0 ? string.IsNullOrWhiteSpace(message.Text) : ZaloPersonalSendRules.SameText(caption, message.Text));
+
+    private static string TemporaryText(ZaloPersonalSendAttemptModel attempt, string text)
+        => IsImage(attempt) ? $"[Hình ảnh] {text}".TrimEnd() : text;
+
     private static string TemporaryId(ZaloPersonalSendAttemptModel attempt) => TemporaryPrefix + attempt.Id;
 
     private Task LockConversationAsync(Guid conversationId, CancellationToken ct)
@@ -265,18 +291,19 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
             && x.ExternalMessageId == externalId && !x.IsDeleted, ct);
 
     /// <summary>Ghi một tin tài khoản đã gửi. Đã có dòng cùng mã (bản tin thấy lại tới trước) thì giữ dòng đó và giờ của nó.</summary>
-    private async Task<PageMessageModel> InsertMessageAsync(ZaloPersonalSendAttemptModel attempt, string externalId, string text,
-        DateTime now, CancellationToken ct)
+    private async Task<PageMessageModel> InsertMessageAsync(ZaloPersonalSendAttemptModel attempt, string externalId, string? text,
+        string? attachments, DateTime now, CancellationToken ct)
     {
         var owner = await (from p in db.PageConversations.AsNoTracking()
                            join c in db.SocialChannels.AsNoTracking() on p.SocialChannelId equals c.Id
                            where p.Id == attempt.PageConversationId
                            select new { p.ParticipantExternalId, c.ExternalPageId, c.PageName }).SingleAsync(ct);
         var id = Guid.NewGuid();
+        text = attachments is not null && string.IsNullOrEmpty(text) ? null : text;
         var sentAt = attempt.ClaimedAt ?? now;
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "SenderExternalId", "SenderName", "RecipientExternalId", "Text", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
-            VALUES ({id}, {attempt.PageConversationId}, {attempt.SocialChannelId}, {(int)SocialPlatform.Zalo}, {externalId}, {owner.ExternalPageId}, {owner.PageName}, {owner.ParticipantExternalId}, {text}, true, true, false, false, {sentAt}, {now}, false)
+            INSERT INTO "PageMessages" ("Id", "PageConversationId", "SocialChannelId", "Platform", "ExternalMessageId", "SenderExternalId", "SenderName", "RecipientExternalId", "Text", "AttachmentsJson", "IsFromPage", "IsEcho", "IsDelivered", "IsRead", "SentAt", "CreatedAt", "IsDeleted")
+            VALUES ({id}, {attempt.PageConversationId}, {attempt.SocialChannelId}, {(int)SocialPlatform.Zalo}, {externalId}, {owner.ExternalPageId}, {owner.PageName}, {owner.ParticipantExternalId}, {text}, {attachments}, true, true, false, false, {sentAt}, {now}, false)
             ON CONFLICT DO NOTHING
             """, ct);
         return (await FindMessageAsync(attempt.SocialChannelId, externalId, ct))!;
@@ -295,7 +322,7 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
     }
 
     private Task MarkRepliedAsync(PageMessageModel row, DateTime now, CancellationToken ct)
-        => ZaloOaConversationReplyState.ApplyAsync(db, row.PageConversationId, row.Text ?? "Tin nhắn", row.SentAt ?? row.CreatedAt, now, ct);
+        => ZaloOaConversationReplyState.ApplyAsync(db, row.PageConversationId, row.Text ?? (row.AttachmentsJson is null ? "Tin nhắn" : "Tệp đính kèm"), row.SentAt ?? row.CreatedAt, now, ct);
 
     /// <summary>Sau khi bỏ dòng tạm: đếm lại và lấy đoạn xem trước từ tin mới nhất, vì trạng thái "đã trả lời" không lùi hai trường này.</summary>
     private async Task RecountAsync(Guid conversationId, DateTime now, CancellationToken ct)
@@ -338,10 +365,11 @@ public sealed class ZaloPersonalSendLedger(AppDbContext db, TimeProvider clock, 
         if (next is { } conversation)
         {
             // Lượt nhận lúc LastClaimAt được tạo trước đó không quá WaitAtMost: đi theo chỉ mục (kênh, trạng thái, giờ tạo).
-            var createdFrom = last - WaitAtMost - TimeSpan.FromMinutes(1);
+            var createdFrom = last - WaitAtMost - ImageReportWithin - TimeSpan.FromMinutes(1);
             var previous = await db.ZaloPersonalSendAttempts.AsNoTracking()
                 .Where(x => x.SocialChannelId == channelId && ClaimedOnce.Contains(x.Status)
-                    && x.CreatedAt >= createdFrom && x.ClaimedAt == last)
+                    && x.CreatedAt >= createdFrom
+                    && (x.ClaimedAt == last || x.Kind == ZaloPersonalSendAttemptModel.ImageKind && x.SettledAt == last))
                 .Select(x => (Guid?)x.PageConversationId).FirstOrDefaultAsync(ct);
             gap = gaps.Between(previous, conversation);
         }

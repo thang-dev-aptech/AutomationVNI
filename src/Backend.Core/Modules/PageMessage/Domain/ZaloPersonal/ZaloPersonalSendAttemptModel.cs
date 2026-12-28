@@ -7,13 +7,14 @@ public enum ZaloPersonalSendMatch { None = 0, ZaloMessageId = 1, Content = 2 }
 /// <summary>Một lượt nhân viên bấm gửi tin từ CRM và kết quả của nó.</summary>
 public sealed class ZaloPersonalSendAttemptModel
 {
+    public const string TextKind = "text", ImageKind = "image";
+
     public Guid Id { get; set; }
     public Guid SocialChannelId { get; set; }
     public Guid PageConversationId { get; set; }
     public Guid RequestId { get; set; }
-    /// <summary>Chừa chỗ cho ảnh.</summary>
-    public string Kind { get; set; } = "text";
-    /// <summary>null: nội dung tạm đã xoá.</summary>
+    public string Kind { get; set; } = TextKind;
+    /// <summary>null: nội dung tạm đã xoá. Lượt ảnh: chữ kèm, là chuỗi rỗng (đã mã hoá) khi không có chữ.</summary>
     public string? EncryptedText { get; set; }
     public Guid StaffUserId { get; set; }
     public string StaffName { get; set; } = string.Empty;

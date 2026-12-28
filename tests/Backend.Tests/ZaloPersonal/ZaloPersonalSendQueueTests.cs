@@ -99,7 +99,7 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         var id = await rig.SendAsync(c, "  Dạ còn ạ  ", rig.Ha);
         var view = (await rig.Store().GetViewAsync(c, default))!;
         Assert.Equal(("san-sang", "Tài khoản thử"), (view.Mode, view.AccountName));
-        Assert.Equal(new ZaloPersonalSendAttemptView(id, "cho-may", null, "Dạ còn ạ", "Ha", rig.Now, true, false, 0, (await rig.AttemptAsync(id)).RequestId, false), view.Attempt);
+        Assert.Equal(new ZaloPersonalSendAttemptView(id, "cho-may", null, "Dạ còn ạ", "Ha", rig.Now, true, false, 0, (await rig.AttemptAsync(id)).RequestId, false, "text"), view.Attempt);
         Assert.Null(await rig.Store().GetViewAsync(Guid.NewGuid(), default));
         Assert.Null(await rig.Store().CreateAsync(Guid.NewGuid(), Guid.NewGuid(), "x", rig.Minh, default));
         Assert.DoesNotContain("Dạ", (await rig.AttemptAsync(id)).EncryptedText);
@@ -399,21 +399,21 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         await rig.ReadyAsync();
         var first = await rig.SendAsync(await rig.ConversationAsync("1"));
         var second = await rig.SendAsync(await rig.ConversationAsync("2"));
-        Assert.Equal(TimeSpan.Zero, await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Equal(TimeSpan.Zero, await rig.Store().GetWorkDelayAsync(rig.Channel, true, default));
         await rig.ClaimAsync();
         rig.Clock.Advance(Seconds(1));
         // Đang có lượt "đã nhận" thì không báo việc.
-        Assert.Null(await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Null(await rig.Store().GetWorkDelayAsync(rig.Channel, true, default));
         Assert.Equal("qua-som", await ClaimReasonAsync());
         await rig.FinishAsync(first);
         var reply = (await rig.Store().ClaimAsync(rig.Device, Guid.NewGuid(), default))!;
         Assert.Equal(("qua-som", 9000), (reply.Reason, reply.RetryAfterMs!.Value));
-        Assert.Equal(Seconds(9), await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Equal(Seconds(9), await rig.Store().GetWorkDelayAsync(rig.Channel, true, default));
         rig.Clock.Advance(Seconds(9));
-        Assert.Equal(TimeSpan.Zero, await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Equal(TimeSpan.Zero, await rig.Store().GetWorkDelayAsync(rig.Channel, true, default));
         Assert.Equal(second, (await rig.ClaimAsync()).AttemptId);
         await rig.FinishAsync(second);
-        Assert.Null(await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Null(await rig.Store().GetWorkDelayAsync(rig.Channel, true, default));
     }
 
     [Fact]
@@ -663,7 +663,7 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
     [Fact]
     public async Task PollReportsBothSwitchesAndRevokedDeviceGetsNothing()
     {
-        Assert.Equal(new ZaloPersonalSendPoll(rig.Channel, true), await rig.Store().BeginPollAsync(rig.Device, false, default));
+        Assert.Equal(new ZaloPersonalSendPoll(rig.Channel, true, false), await rig.Store().BeginPollAsync(rig.Device, false, default));
         rig.Options.Mode = ZaloPersonalSendOptions.Off;
         Assert.False((await rig.Store().BeginPollAsync(rig.Device, false, default))!.Enabled);
         var revokedAt = rig.Now;
@@ -747,6 +747,8 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
     {
         public string Protect(string text) => "\0";
         public string? Unprotect(string? value) => value;
+        public byte[] Protect(byte[] content) => content;
+        public byte[]? Unprotect(byte[] value) => value;
     }
 
     [Fact]
@@ -915,14 +917,14 @@ public sealed class ZaloPersonalSendQueueTests : IAsyncLifetime
         await SentNowAsync(c);
         var same = await rig.SendAsync(c);
         rig.Clock.Advance(Seconds(1));
-        Assert.Equal(Seconds(2), await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Equal(Seconds(2), await rig.Store().GetWorkDelayAsync(rig.Channel, true, default));
         Assert.Equal(("qua-som", 2000), await TryClaimAsync());
         rig.Clock.Advance(Seconds(2));
         Assert.Equal(same, (await rig.ClaimAsync()).AttemptId);
         await rig.FinishAsync(same);
         await rig.SendAsync(await rig.ConversationAsync("2"));
         rig.Clock.Advance(Seconds(1));
-        Assert.Equal(Seconds(9), await rig.Store().GetWorkDelayAsync(rig.Channel, default));
+        Assert.Equal(Seconds(9), await rig.Store().GetWorkDelayAsync(rig.Channel, true, default));
         Assert.Equal(("qua-som", 9000), await TryClaimAsync());
     }
 

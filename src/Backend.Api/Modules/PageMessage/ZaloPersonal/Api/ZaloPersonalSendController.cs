@@ -21,6 +21,7 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
     private const string Staff = "Admin,ContentManager,Reviewer";
     private const string DeviceScheme = "ZaloPersonalDevice";
     private const int ClientClosedRequest = 499;
+    private const int ImageBodyLimit = ZaloPersonalSendRules.MaxImageBytes + 64 * 1024;
     /// <summary>Đánh dấu cho ApiLogMiddleware: lần hỏi trả ngay vì gửi tin đang tắt. Nó không đọc nội dung trả lời.</summary>
     public const string PolledWhileOff = "zalo-send:off";
     /// <summary>Phải ngắn hơn 30 giây: quá thì Chrome có thể tắt phần nền đang chờ phản hồi.</summary>
@@ -33,6 +34,15 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
     {
         public Guid? RequestId { get; init; }
         public string? Text { get; init; }
+    }
+    /// <summary>Như trên, thêm một ảnh. Kích thước do trình duyệt đo.</summary>
+    public sealed class SendImageRequest
+    {
+        public Guid? RequestId { get; init; }
+        public string? Text { get; init; }
+        public IFormFile? Image { get; init; }
+        public int Width { get; init; }
+        public int Height { get; init; }
     }
     public sealed record ResendRequest(Guid? RequestId);
     public sealed record SwitchRequest(bool? Enabled);
@@ -51,6 +61,20 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
         => request.RequestId is { } requestId && requestId != Guid.Empty
             ? Reply(await store.CreateAsync(id, requestId, request.Text, UserId(), ct))
             : Invalid();
+
+    /// <summary>Ảnh chỉ nằm trong bộ nhớ của yêu cầu này, không ra tệp tạm.</summary>
+    [HttpPost("conversations/{id:guid}/image")]
+    [Authorize(Roles = Staff)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(ImageBodyLimit)]
+    [RequestFormLimits(MultipartBodyLengthLimit = ImageBodyLimit, MemoryBufferThreshold = ImageBodyLimit)]
+    public async Task<IActionResult> CreateImage(Guid id, [FromForm] SendImageRequest request, CancellationToken ct)
+    {
+        if (request.RequestId is not { } requestId || requestId == Guid.Empty || request.Image is not { Length: > 0 } file) return Invalid();
+        var content = new byte[file.Length];
+        await using (var stream = file.OpenReadStream()) await stream.ReadExactlyAsync(content, ct);
+        return Reply(await store.CreateImageAsync(id, requestId, request.Text, new(content, request.Width, request.Height), UserId(), ct));
+    }
 
     [HttpPost("attempts/{id:guid}/cancel")]
     [Authorize(Roles = Staff)]
@@ -113,7 +137,7 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
                 }
                 // Lấy phiên bản trước khi hỏi: lượt tạo xen giữa hai bước vẫn đánh thức.
                 var version = signal.Version(poll.ChannelId);
-                var delay = await store.GetWorkDelayAsync(poll.ChannelId, ct);
+                var delay = await store.GetWorkDelayAsync(poll.ChannelId, poll.Images, ct);
                 if (delay == TimeSpan.Zero) return Polled(work: true, off: false);
                 var wait = delay is { } gap && gap < CheckEvery ? gap : CheckEvery;
                 await signal.WaitAsync(poll.ChannelId, version, wait < remaining ? wait : remaining, stop.Token);
@@ -140,6 +164,18 @@ public sealed class ZaloPersonalSendController(IZaloPersonalSendStore store, Zal
         if (reply.Claim is not { } claim) return Refused(reply.Reason!, reply.RetryAfterMs);
         Log(claim.AttemptId, "da-nhan", null);
         return Ok(ApiResponse.Ok(claim));
+    }
+
+    /// <summary>Ảnh của lượt máy đang giữ. POST để mã nhận lượt không nằm trong địa chỉ.</summary>
+    [HttpPost("image")]
+    [Authorize(AuthenticationSchemes = DeviceScheme)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> Image([FromBody] ClaimRequest request, CancellationToken ct)
+    {
+        if (request.Nonce is not { } nonce || nonce == Guid.Empty) return Invalid();
+        if (await store.GetImageAsync(DeviceId(), nonce, ct) is not { } content) return Missing();
+        Response.Headers.CacheControl = "no-store";
+        return File(content, "application/octet-stream");
     }
 
     [HttpPost("result")]

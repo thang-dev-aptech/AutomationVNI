@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { useAuthStore } from '../../../auth/authStore'
 import { inboxApi } from '../api/inboxApi'
 import { createZaloRequestId } from './zaloReply'
-import { cleanText, reasonText } from './zaloPersonalSendText'
+import { IMAGE_TYPES, MAX_IMAGE, cleanText, reasonText } from './zaloPersonalSendText'
 
 const SENDING_MS = 2000
 const IDLE_MS = 15000
-const NETWORK_ERROR = 'Không kết nối được với CRM. Chữ vẫn giữ, hãy thử lại.'
-const ARRIVED = 'Tin trước đã tới CRM. Chữ vẫn giữ, xem tin đó rồi hãy gửi tiếp.'
+const NETWORK_ERROR = 'Không kết nối được với CRM. Tin vẫn giữ trong ô soạn, hãy thử lại.'
+const ARRIVED = 'Tin trước đã tới CRM. Tin trong ô soạn vẫn giữ, xem tin đó rồi hãy gửi tiếp.'
 const UNSURE = 'Chưa chắc tin trước đã tới CRM. Xem lại hội thoại rồi bấm Gửi lần nữa.'
 
 // Chỉ giữ trong bộ nhớ, theo mã hội thoại: InboxDetail dựng lại mỗi khi đổi hội thoại,
@@ -19,8 +19,8 @@ const emit = () => listeners.forEach((listener) => listener())
 const subscribe = (listener) => { listeners.add(listener); return () => listeners.delete(listener) }
 
 function entryOf(id) {
-  // ours: requestId của các lần gửi từ chính trang này.
-  if (!drafts.has(id)) drafts.set(id, { text: '', pending: null, ours: new Set(), restored: new Set(), resendIds: new Map() })
+  // ours: requestId của các lần gửi từ chính trang này. image: { file, url, width, height }; sent: ảnh theo requestId, để xem lại hoặc soạn lại.
+  if (!drafts.has(id)) drafts.set(id, { text: '', image: null, sent: new Map(), urls: new Set(), pending: null, ours: new Set(), restored: new Set(), resendIds: new Map() })
   return drafts.get(id)
 }
 
@@ -29,22 +29,65 @@ export function setDraft(id, text) {
   emit()
 }
 
-/** Chữ của tin chưa gửi tự về ô trống: chỉ lượt do trang này gửi, mỗi lượt một lần. */
+// Mỗi hội thoại nhớ vài ảnh đã gửi gần nhất; địa chỉ tạm của ảnh không ai dùng nữa thì trả lại trình duyệt.
+const SENT_IMAGES = 3
+function releaseImages(entry, all = false) {
+  while (entry.sent.size > SENT_IMAGES) entry.sent.delete(entry.sent.keys().next().value)
+  const used = all ? [] : [entry.image?.url, entry.pending?.image?.url, ...[...entry.sent.values()].map((image) => image.url)]
+  for (const url of [...entry.urls]) if (!used.includes(url)) { entry.urls.delete(url); URL.revokeObjectURL(url) }
+}
+
+export function setDraftImage(id, image) {
+  const entry = entryOf(id)
+  entry.image = image
+  if (image) entry.urls.add(image.url)
+  releaseImages(entry)
+  emit()
+}
+
+/** Đọc ảnh nhân viên chọn. Trả về { image } hoặc { error }. */
+export async function readImage(file) {
+  if (!IMAGE_TYPES.includes(file.type) || !file.size || file.size > MAX_IMAGE) return { error: reasonText('sai-anh') }
+  try {
+    const bitmap = await createImageBitmap(file)
+    const { width, height } = bitmap
+    bitmap.close?.()
+    return { image: { file, url: URL.createObjectURL(file), width, height } }
+  } catch {
+    return { error: 'Không đọc được ảnh này, hãy chọn ảnh khác' }
+  }
+}
+
+/** Tin chưa gửi tự về ô trống: chỉ lượt do trang này gửi, mỗi lượt một lần. */
 export function restoreDraft(id, attempt) {
   const entry = entryOf(id)
   if (!entry.ours.has(attempt.requestId) || entry.restored.has(attempt.id)) return
   entry.restored.add(attempt.id)
-  if (!entry.text.trim()) setDraft(id, attempt.text)
+  if (entry.text.trim() || entry.image) return
+  const image = entry.sent.get(attempt.requestId)
+  if (image) setDraftImage(id, image)
+  setDraft(id, attempt.text)
 }
 
 export const useZaloDraft = (id) => useSyncExternalStore(subscribe, () => drafts.get(id)?.text ?? '')
+export const useZaloDraftImage = (id) => useSyncExternalStore(subscribe, () => drafts.get(id)?.image ?? null)
+/** Ảnh của một lượt do chính trang này gửi; tải lại trang thì không còn. */
+export const useZaloSentImage = (id, requestId) => useSyncExternalStore(subscribe, () => drafts.get(id)?.sent.get(requestId) ?? null)
 
 // Đổi người dùng thì không để lại chữ của người trước.
 useAuthStore?.subscribe?.((state, previous) => {
   if (state.user?.id === previous.user?.id && state.token) return
+  drafts.forEach((entry) => releaseImages(entry, true))
   drafts.clear()
   emit()
 })
+
+/** Ô soạn vẫn đúng là tin này: chưa ai sửa chữ hay đổi ảnh. */
+const isDraft = (entry, message) => cleanText(entry.text) === message.text && entry.image === message.image
+function clearDraft(id) {
+  setDraftImage(id, null)
+  setDraft(id, '')
+}
 
 export const isSending = (attempt) => attempt?.status === 'cho-may' || attempt?.status === 'da-nhan'
 
@@ -105,7 +148,7 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
         entry.pending = null
         error = ''
         if (attempt.status !== 'chua-gui') {
-          if (cleanText(entry.text) === pending.text) setDraft(conversationId, '')
+          if (isDraft(entry, pending)) clearDraft(conversationId)
           else error = ARRIVED
         }
       }
@@ -174,14 +217,14 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
     }
   }
 
-  const send = (text) => run(async (current) => {
+  const send = (text, image = null) => run(async (current) => {
     const clean = cleanText(text)
     const entry = entryOf(conversationId)
     let pending = entry.pending
     const latest = current.view?.attempt
     const replaced = pending && latest && latest.id !== pending.beforeId && latest.requestId !== pending.requestId
-    // Đã sửa chữ, hoặc đã có lượt khác chen vào: hỏi lại trạng thái trước khi quyết định dùng requestId nào.
-    if (pending && (pending.text !== clean || replaced)) {
+    // Đã sửa chữ, đổi ảnh, hoặc đã có lượt khác chen vào: hỏi lại trạng thái trước khi quyết định dùng requestId nào.
+    if (pending && (pending.text !== clean || pending.image !== image || replaced)) {
       const view = await current.load()
       if (!view) {
         current.setError(NETWORK_ERROR)
@@ -198,14 +241,16 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
       }
       pending = null
     }
-    pending ??= { requestId: createZaloRequestId(), text: clean, beforeId: current.view?.attempt?.id }
+    pending ??= { requestId: createZaloRequestId(), text: clean, image, beforeId: current.view?.attempt?.id }
     entry.pending = pending
     entry.ours.add(pending.requestId)
+    if (image) entry.sent.set(pending.requestId, image)
     try {
-      const view = await inboxApi.zaloSend(conversationId, { requestId: pending.requestId, text: clean })
+      const body = { requestId: pending.requestId, text: clean }
+      const view = await (image ? inboxApi.zaloSendImage(conversationId, { ...body, image }) : inboxApi.zaloSend(conversationId, body))
       if (entry.pending === pending) entry.pending = null
       // Đã đăng xuất trong lúc chờ thì ô soạn giờ là của người khác.
-      if (drafts.get(conversationId) === entry && cleanText(entry.text) === clean) setDraft(conversationId, '')
+      if (drafts.get(conversationId) === entry && isDraft(entry, pending)) clearDraft(conversationId)
       current.apply(view)
       return true
     } catch (error) {
@@ -221,10 +266,12 @@ export default function useZaloPersonalSend(conversationId, { onSent } = {}) {
   const cancel = (attemptId) => run(async (current) => { current.apply(await inboxApi.zaloSendCancel(attemptId)); return true })
   const confirm = (attemptId) => run(async (current) => { current.apply(await inboxApi.zaloSendConfirm(attemptId)); return true })
   const resend = (attemptId) => run(async (current) => {
-    const { resendIds, ours } = entryOf(conversationId)
+    const { resendIds, ours, sent } = entryOf(conversationId)
     const requestId = resendIds.get(attemptId) ?? createZaloRequestId()
     resendIds.set(attemptId, requestId)
     ours.add(requestId)
+    const image = sent.get(current.view?.attempt?.requestId)
+    if (image && current.view.attempt.id === attemptId) sent.set(requestId, image)
     try {
       current.apply(await inboxApi.zaloSendResend(attemptId, { requestId }))
       resendIds.delete(attemptId)
