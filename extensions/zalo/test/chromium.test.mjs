@@ -6854,7 +6854,8 @@ test('Chromium 1.19 phản hồi bật tới sau khi đã tắt: không bật l�
 
 test('Chromium 1.19 5.001 bạn khi đang có tin chờ: CRM nhận 5.000, tin không mất (AC8b)', { timeout: 200000 }, async () => {
   const ids = Array.from({ length: 5001 }, (_, i) => String(100000 + i))
-  const w = await peopleWorld({ contacts: ids, prepare: world => { for (const id of ids) world.zalo.friendNames[id] = 'BAN-MAU-'.padEnd(200, 'x') } })
+  const photo = `https://s120-ava-talk.zadn.vn/a/${'p'.repeat(500 - 'https://s120-ava-talk.zadn.vn/a/.jpg'.length)}.jpg`
+  const w = await peopleWorld({ contacts: ids, prepare: world => { for (const id of ids) { world.zalo.friendNames[id] = 'BAN-MAU-'.padEnd(200, 'x'); world.zalo.photos[id] = photo } } })
   try {
     w.crm.failMessages = 503
     const queued = [await push19(w), await push19(w)]
@@ -6862,6 +6863,8 @@ test('Chromium 1.19 5.001 bạn khi đang có tin chờ: CRM nhận 5.000, tin k
     await agree19(w)
     const [list] = w.crm.people.lists
     assert.deepEqual([list.people.length, (await w.state()).people.cut, (await w.state()).people.count], [5000, true, 5000])
+    assert.equal(photo.length, 500)
+    assert.ok(list.people.every(person => person.name.length === 200 && person.avatar === photo), 'tên hay ảnh dài tối đa không tới đủ')
     w.crm.failMessages = 0
     // Gửi hỏng nhiều lần thì dòng bị hoãn cả phút: đặt lại hạn để bài test không phải đợi.
     await w.idbPut('queue', (await w.idb('queue')).map(row => ({ ...row, nextAttempt: 0 })))
@@ -7183,5 +7186,64 @@ test('Chromium 1.19 phần nền khởi động lại khi đang đồng ý: khô
       await sleep(1000)
       assert.deepEqual([...new Set((await shares()).map(command => `${command.uid} ${command.version}`))], [`${UID19} 1`])
     }
+  } finally { await w.close() }
+})
+
+/** Zalo đổi địa chỉ tại chỗ: Chrome báo "loading" nên phần nền bỏ mã tài liệu, còn trang và hook vẫn sống. Giữ lại lượt đổi mã để bài tự gọi. */
+const loseDoc19 = async w => {
+  const tabId = await w.run(w.sw, `chrome.tabs.query({ url: ZALO_URLS }).then(tabs => tabs[0].id)`)
+  await w.run(w.sw, `onTabUpdated(${tabId}, { status: 'loading' }); clearTimeout(renewTimers.get(${tabId})?.timer); renewTimers.delete(${tabId}); locked(() => null).then(() => docMem.get(${tabId}))`)
+  return { renew: () => w.run(w.sw, `renewLiveDoc(${tabId}).then(() => docMem.get(${tabId}) ?? '')`) }
+}
+const eventsAfterMessage19 = async w => {
+  const before = (await pageLog19(w, '__ev')).length
+  await push19(w)
+  await w.waitFor(async () => (await pageLog19(w, '__ev')).slice(before).some(event => event.kind === 'messages'), 'trang chưa phát tin')
+  return (await pageLog19(w, '__ev')).slice(before).filter(event => event.kind === 'messages')
+}
+
+for (const mode of [
+  { name: 'CRM trả 401', end: async w => { w.crm.revoke([...w.crm.tokens.keys()][0]); await tick19(w); await w.waitFor(async () => !(await w.state()).connected, 'chưa mất liên kết') } },
+  { name: 'bấm Ngắt', end: w => sendOwn(w, { type: 'disconnect' }) },
+]) {
+  test(`Chromium 1.19 trang đang đổi mã tài liệu thì ${mode.name}: trang còn sống vẫn ngừng kèm ảnh`, { timeout: 150000 }, async () => {
+    const w = await peopleWorld()
+    try {
+      await knownPhotos19(w, ['9001'])
+      await agree19(w)
+      assert.match(JSON.stringify(await eventsAfterMessage19(w)), /senderAvatar/)
+      const lost = await loseDoc19(w)
+      await mode.end(w)
+      await lost.renew()
+      await sleep(1000)
+      assert.doesNotMatch(JSON.stringify(await eventsAfterMessage19(w)), /senderAvatar/)
+    } finally { await w.close() }
+  })
+}
+
+test('Chromium 1.19 trang đổi mã tài liệu khi đang đồng ý: phần nền báo lại lựa chọn, tin lại kèm ảnh', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await knownPhotos19(w, ['9001'])
+    await agree19(w)
+    const before = (await pageLog19(w, '__cmd')).length
+    const lost = await loseDoc19(w)
+    assert.ok(await lost.renew() !== undefined)
+    await w.waitFor(async () => (await pageLog19(w, '__cmd')).slice(before).some(command => command.kind === 'people-share' && command.version === 1), 'chưa báo lại lựa chọn')
+    await w.waitFor(async () => JSON.stringify(await eventsAfterMessage19(w)).includes('senderAvatar'), 'tin chưa kèm ảnh lại')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 gửi lỗi rồi hết lượt trong ngày: công tắc báo hết lượt, không còn báo lỗi gửi cũ', { timeout: 200000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await w.run(w.sw, 'globalThis.__testPeopleRetryScale = 0.01; 1')
+    w.crm.people.failFriends = 503
+    assert.deepEqual(await toggle19(w, true), { ok: true })
+    await drive19(w, async () => (await w.state()).people.error === 'chua-gui-duoc', 'chưa bỏ cuộc')
+    w.crm.contactsPerDay = w.crm.grants.filter(grant => grant.kind === 'contact-list').length
+    assert.equal((await sendOwn(w, { type: 'contacts-refresh' })).ok, true)
+    await drive19(w, async () => (await w.store('contacts')).error === 'het-han-ngay', 'CRM chưa từ chối vì hết lượt')
+    assert.equal((await w.state()).people.error, 'het-han-ngay')
   } finally { await w.close() }
 })

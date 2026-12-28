@@ -137,14 +137,17 @@
       // điều hướng, có thể trước lệnh này) vẫn phải lớn hơn để thay được nó.
       docOrigin = Math.max(docOrigin, Number.isFinite(message.after) ? message.after : 0) + 1
       forward({ kind: 'page-start' })
+      // Mã mới là như một trang vừa tải: hook bỏ lựa chọn đang giữ (trước khi phát lại), phần nền báo lại khi trang báo tài khoản.
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'people-share', id: `share_${++commandCount}`, uid: '', version: null }) }))
       document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `renew_${++commandCount}` }) }))
       reply({ ok: true })
       return
     }
     if (message?.type === 'people-share') { // lựa chọn đưa bạn bè; `version: null` là ngừng
-      if (message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu', docId }); return }
-      if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook', docId }); return }
       const version = Number.isSafeInteger(message.version) && message.version >= 0 ? message.version : null
+      // Lệnh bật phải đúng tài liệu. Lệnh ngừng thì tài liệu đang sống nhận luôn: phần nền có thể không còn biết mã của nó.
+      if (version !== null && message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu', docId }); return }
+      if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook', docId }); return }
       const uid = typeof message.uid === 'string' && message.uid.length <= 200 ? message.uid : ''
       document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'people-share', id: `share_${++commandCount}`, uid, version }) }))
       reply({ ok: true, docId })

@@ -1784,18 +1784,20 @@ const receivedPhotos = async data => {
   const { out: version } = await withShare(value => value)
   return version === null ? { ...data, messages: data.messages.map(noPhoto) } : data
 }
-/** Báo lựa chọn cho trang (`only`: một tab). `version: null` là ngừng kèm tên, ảnh. */
+/** Báo lựa chọn cho trang (`only`: một tab). `version: null` là ngừng kèm tên, ảnh; lệnh ngừng không cần biết mã tài liệu. */
 const pushShare = async only => {
   const ids = only === undefined ? (await zaloTabs().catch(() => [])).map(tab => tab.id) : [only]
   await Promise.all(ids.map(async id => {
     if (!tabs.get(id)) await ensureTabs() // phần nền vừa thức dậy: hỏi các tab xong mới biết tab thuộc tài khoản nào
     const docId = docMem.get(id) ?? (await loadTabDocs())[id]?.docId
-    if (!docId) return
     const { out } = await withShare((version, state) => {
       const uid = tabs.get(id) || ''
       // Chưa biết tài khoản của tab thì không đoán là phải ngừng; trang báo tài khoản là được báo ngay. Lệnh ngừng cho mọi tab thì gửi luôn.
       if (version !== null && !uid) return null
-      return sendTab(id, { type: 'people-share', uid, version: uid && uid === state.pairedUid ? version : null, docId })
+      const share = uid && uid === state.pairedUid ? version : null
+      // Trang đổi địa chỉ tại chỗ thì phần nền tạm không biết mã tài liệu mà trang vẫn sống: lệnh ngừng vẫn gửi, lệnh bật thì không.
+      if (share !== null && !docId) return null
+      return sendTab(id, { type: 'people-share', uid, version: share, docId })
     })
     await within(out, 3000)
   }))
@@ -1969,7 +1971,8 @@ const peoplePublic = async state => {
   const sent = sentOf(state)
   return {
     choice: share.choice, version: share.version, pendingOff: !!state.peopleOff?.[C.offKey(state.crmOrigin, state.pairedUid)],
-    count: sent.count, at: sent.at, cut: sent.cut, error: sent.error || (share.choice === 'dong-y' && contactsOf(state).error === 'het-han-ngay' ? 'het-han-ngay' : ''), sending: !!heldList,
+    // Hết lượt là chuyện đang diễn ra, đi trước lỗi gửi cũ (một lần đọc thành công mới xoá nó, rồi mới có thể gửi lỗi tiếp).
+    count: sent.count, at: sent.at, cut: sent.cut, error: share.choice === 'dong-y' && contactsOf(state).error === 'het-han-ngay' ? 'het-han-ngay' : sent.error, sending: !!heldList,
   }
 }
 

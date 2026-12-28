@@ -2062,6 +2062,23 @@ test('people-share: tin của tài khoản trước phát muộn không được
   noPhoto(events)
 })
 
+test('bridge: lệnh ngừng tới tài liệu đang sống dù mã tài liệu không khớp; lệnh bật thì không; renew-doc tự ngừng trước khi phát lại', async () => {
+  const p = makePage(); const b = makeBridge(p); b.ready()
+  p.login('me'); p.hide([])
+  const commands = []
+  p.sandbox.document.addEventListener('crm-zalo-command', event => commands.push(JSON.parse(event.detail)))
+  const { docId } = await b.ask({ type: 'probe' })
+  for (const stale of ['', undefined, 'doc-cu']) assert.deepEqual(await b.ask({ type: 'people-share', uid: '', version: null, docId: stale }), { ok: true, docId }, `ngừng với mã ${stale}`)
+  for (const stale of ['', undefined, 'doc-cu']) assert.equal((await b.ask({ type: 'people-share', uid: 'me', version: 1, docId: stale })).reason, 'sai-tai-lieu', `bật với mã ${stale}`)
+  await b.ask({ type: 'people-share', uid: 'me', version: 1, docId })
+  friendPhotos(p); commands.length = 0
+  assert.deepEqual(await b.ask({ type: 'renew-doc', docId, after: 1 }), { ok: true })
+  assert.deepEqual(commands.map(c => c.kind), ['people-share', 'replay'])
+  assert.equal(commands[0].version, null)
+  groupMessage(p, 1)
+  assert.ok(sentMessages(p).every(m => !('senderAvatar' in m)), 'tài liệu vừa đổi mã không còn giữ lựa chọn')
+})
+
 test('bridge: people-share chỉ tới hook khi đúng docId; dòng người được dựng lại đúng ba trường', async () => {
   const b = makeBridge()
   const { docId } = await b.probe()
