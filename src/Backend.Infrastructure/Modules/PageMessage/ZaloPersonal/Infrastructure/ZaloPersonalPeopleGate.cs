@@ -35,11 +35,11 @@ internal static class ZaloPersonalPeopleGate
                 && c.ExternalPageId == zaloUserId
             select d.Id).AnyAsync(ct);
         if (!active) return;
-        var accepted = new HashSet<long>();
-        foreach (var version in photos.Select(x => x.Version).Distinct())
-            if (await AcceptsAsync(db, channelId, version, ct)) accepted.Add(version);
+        // Đang giữ khoá kênh nên lựa chọn không đổi giữa chừng: đọc một lần cho cả lô.
+        var share = await ShareAsync(db, channelId, ct);
+        if (share?.Choice != ZaloPersonalShareChoice.Agreed) return;
         // Mỗi người lấy ảnh của tin mới nhất.
-        var newest = photos.Where(x => accepted.Contains(x.Version)).GroupBy(x => x.SenderId)
+        var newest = photos.Where(x => x.Version == share.Version).GroupBy(x => x.SenderId)
             .Select(x => x.MaxBy(y => y.SentAt)).ToList();
         if (newest.Count == 0) return;
         var rowIds = newest.Select(_ => Guid.NewGuid()).ToArray();

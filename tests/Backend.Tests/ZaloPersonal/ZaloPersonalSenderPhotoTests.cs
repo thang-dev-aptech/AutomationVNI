@@ -3,9 +3,11 @@ using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Backend.Tests.ZaloPersonal;
@@ -296,5 +298,80 @@ public class ZaloPersonalSenderPhotoTests
 
         Assert.Equal(2, (await rig.Send.MessagesAsync(group)).Count);
         Assert.Empty(await PeopleAsync(rig.Send));
+    }
+
+    [Theory]
+    [InlineData("active", 1)]
+    [InlineData("revoked", 0)]
+    [InlineData("turned-off", 0)]
+    public async Task Store_photos_rechecks_device_and_choice(string state, int expected)
+    {
+        await using var rig = await PeopleRig.CreateAsync();
+        await AgreeAsync(rig);
+        if (state == "revoked")
+            Assert.True(await rig.Personal().RevokeDeviceAsync(rig.Send.Device, default));
+        if (state == "turned-off") await rig.ShareAsync(false, null);
+
+        // Hai phiên bản trong một lô: chỉ ảnh đọc đúng phiên bản đang đồng ý được lưu.
+        await ZaloPersonalPeopleGate.StorePhotosAsync(rig.Send.NewDb(), rig.Send.Device, SendRig.Uid, rig.Send.Channel,
+            [("2001", Photo, 1, 1), ("2002", OtherPhoto, 0, 2)], rig.Send.Now, default);
+
+        Assert.Equal(expected, (await PeopleAsync(rig.Send)).Count(x => x.ZaloUserId == "2001"));
+        Assert.Equal(expected, (await PeopleAsync(rig.Send)).Count);
+    }
+
+    [Fact]
+    public async Task Photo_write_failure_is_logged_without_sender_or_photo()
+    {
+        await using var rig = await PeopleRig.CreateAsync();
+        await AgreeAsync(rig);
+        await GroupAsync(rig.Send);
+        // Lỗi của cơ sở dữ liệu mang cả mã lẫn ảnh: nhật ký vẫn không được chép lại.
+        await rig.Send.WriteAsync(db => db.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION hong_anh() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION '% %', NEW."ZaloUserId", NEW."AvatarUrl"; END $$ LANGUAGE plpgsql;
+            CREATE TRIGGER hong_anh BEFORE INSERT ON "ZaloPersonalPeople" FOR EACH ROW EXECUTE FUNCTION hong_anh();
+            """));
+        var logger = new Lines();
+
+        var results = await rig.Send.ReceiveAsync(rig.Send.Device, SendRig.Uid, [Message(rig.Send, "m1", sender: "7300000000000000019")], logger);
+
+        Assert.Equal("accepted", Assert.Single(results).Status);
+        var (level, line) = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.DoesNotContain("7300000000000000019", line);
+        Assert.DoesNotContain(Photo, line);
+    }
+
+    [Fact]
+    public async Task Posted_json_stores_the_sender_photo()
+    {
+        await using var app = await SendApp.StartAsync();
+        var (status, _) = await app.CallAsync(HttpMethod.Put, "/api/zalo-personal/people/share", app.Machine,
+            new { zaloUserId = SendRig.Uid, choice = "dong-y", version = 0 });
+        Assert.Equal(200, status);
+        await GroupAsync(app.Rig);
+
+        var (sent, _) = await app.CallAsync(HttpMethod.Post, "/api/zalo-personal/messages", app.Machine, new
+        {
+            zaloUserId = SendRig.Uid,
+            messages = new[] { new
+            {
+                type = "message", messageId = "m1", threadId = GroupId, isGroup = true, senderId = "2001", senderName = "Người gửi",
+                isSelf = false, sentAt = new DateTimeOffset(app.Rig.Now).ToUnixTimeMilliseconds(), text = "Xin chào",
+                contentKind = "text", senderAvatar = Photo, peopleVersion = 1
+            } }
+        });
+
+        Assert.Equal(200, sent);
+        Assert.Equal(Photo, Assert.Single(await PeopleAsync(app.Rig)).AvatarUrl);
+    }
+
+    private sealed class Lines : ILogger<EfZaloPersonalStore>
+    {
+        public List<(LogLevel Level, string Line)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, $"{formatter(state, exception)} {exception}"));
     }
 }

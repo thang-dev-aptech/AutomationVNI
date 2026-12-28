@@ -6,6 +6,7 @@ using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Backend.Tests.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Infrastructure;
@@ -226,13 +227,13 @@ internal sealed class SendRig : IAsyncDisposable
 
     /// <summary>Một lô tin của một máy, qua đúng đường nhận tin.</summary>
     public async Task<IReadOnlyList<ZaloPersonalMessageResult>> ReceiveAsync(Guid device, string uid,
-        IReadOnlyList<ZaloPersonalIncomingMessage?> messages)
+        IReadOnlyList<ZaloPersonalIncomingMessage?> messages, ILogger<EfZaloPersonalStore>? logger = null)
     {
         var db = NewDb();
         var ingestor = new PageMessageIngestor(db, null!, new NoAssignment(), new NoCustomers(),
             Microsoft.Extensions.Options.Options.Create(new SocialPublishOptions()), NullLogger<PageMessageService>.Instance, Clock,
             personalSend: new ZaloPersonalSendLedger(db, Clock, Protector));
-        var results = await new EfZaloPersonalStore(db, Clock, ingestor).ReceiveMessagesAsync(device, uid, messages, default);
+        var results = await new EfZaloPersonalStore(db, Clock, ingestor, logger: logger).ReceiveMessagesAsync(device, uid, messages, default);
         Assert.NotNull(results);
         return results;
     }
