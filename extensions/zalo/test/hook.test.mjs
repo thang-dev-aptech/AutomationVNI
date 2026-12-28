@@ -40,7 +40,7 @@ const makePage = ({ fetchImpl, indexedDB, panelClock = false, noTitle = false, b
   const fetches = []
   const FakeDate = class extends Date { static now() { return fake.wall } }
   const sandbox = {
-    document: doc, CustomEvent, Event, EventTarget, BroadcastChannel: PageChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, Response, DecompressionStream,
+    document: doc, CustomEvent, Event, EventTarget, BroadcastChannel: PageChannel, crypto: globalThis.crypto, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, Blob, FormData, atob, AbortController, Response, DecompressionStream,
     setTimeout: later, clearTimeout: cancel, setInterval: () => 0, AbortController, atob, btoa, ArrayBuffer, Date: FakeDate, console,
     MutationObserver: class { constructor(fn) { observer = fn } observe() {} },
     XMLHttpRequest: class { open() { spies.xhr++ } }, WebSocket: Socket ?? class { constructor() { spies.websocket++ } },
@@ -985,6 +985,50 @@ test('open-chat: Enter trong input tìm kiếm phát chat null; tab hiện lại
   assert.equal(openEvents(p).length, 2); assert.ok(openEvents(p).every(e => e.chat === null))
 })
 
+// Trang giả có danh sách rộng 300 và thanh tên chat bên phải; `title.textContent` là tên đang hiện.
+const heldPage = async () => {
+  const ids = ['111111111', '222222222', '333333333', '444444444']; const p = await panelSetup(ids.map(userId => ({ userId, isGroup: false })))
+  const box = (left, top, width, height) => () => ({ left, top, width, height, right: left + width, bottom: top + height })
+  const rows = openRows(ids); Object.assign(rows[0].parentElement, { isConnected: true, getBoundingClientRect: box(0, 100, 300, 600) })
+  for (const row of rows) row.querySelector = selector => selector === '.conv-item-title__name' ? { textContent: ' Khách  An ' } : null
+  const title = { isConnected: true, parentElement: null, textContent: 'Khách An', getBoundingClientRect: box(320, 20, 100, 20) }
+  p.doc.createTreeWalker = () => { let done = false; return { nextNode: () => done ? null : (done = true, { data: title.textContent, parentElement: title }) } }
+  p.sandbox.getComputedStyle = () => ({ overflowY: 'visible' })
+  const at = x => { for (const l of p.listeners) l.fn({ target: panelEl({}), isTrusted: true, clientX: x }) }
+  const back = () => { Object.defineProperty(p.doc, 'visibilityState', { value: 'visible', configurable: true }); p.doc.dispatchEvent(new Event('visibilitychange')) }
+  p.click(rows[0]); assert.equal(openEvents(p).at(-1).chat.threadId, ids[0])
+  return { p, ids, title, list: rows[0].parentElement, at, back, count: () => openEvents(p).length }
+}
+test('open-chat 1.17.1: tên chat còn hiện thì bấm khung hội thoại, gõ phím, quay lại tab không phát gì', async () => {
+  const w = await heldPage(); w.at(500); w.p.keydown({ closest: () => null }); w.back()
+  assert.equal(w.count(), 1); assert.equal((await panelReport(w.p)).moChat.giu, 3)
+  assert.doesNotMatch(JSON.stringify(w.p.events), /Khách/)
+})
+test('open-chat 1.17.1: tên khác, bấm trong cột danh sách, không rõ toạ độ hoặc gõ ô tìm kiếm thì bỏ', async () => {
+  for (const act of [w => { w.title.textContent = 'Khách Bình'; w.p.fake.mono += 2000; w.at(500) }, w => w.at(100), w => w.at(undefined), w => w.p.keydown({ closest: s => s === 'input' ? {} : null })]) {
+    const w = await heldPage(); act(w)
+    assert.equal(w.count(), 2); assert.equal(openEvents(w.p).at(-1).chat, null); assert.ok(!openEvents(w.p).at(-1).blocked)
+  }
+})
+test('open-chat 1.17.1: Zalo gỡ hoặc giấu danh sách ngay sau cú bấm thì vẫn giữ', async () => {
+  for (const act of [w => { w.list.isConnected = false }, w => { w.list.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }) }]) {
+    const w = await heldPage(); act(w); w.p.fake.mono += 2000; w.at(500)
+    assert.equal(w.count(), 1)
+  }
+})
+test('open-chat 1.17.1: tên nằm trong vùng cuộn không phải tên chat, kể cả khi chưa đủ dài để cuộn; khung chứa cả ô soạn thì được', async () => {
+  for (const [composer, scrollHeight, kept] of [[null, 300, false], [{}, 300, true], [{}, 900, false]]) {
+    const w = await heldPage(); w.p.fake.mono += 2000
+    w.p.sandbox.getComputedStyle = () => ({ overflowY: 'auto' })
+    w.title.parentElement = { parentElement: null, scrollHeight, clientHeight: 300, querySelector: () => composer }
+    w.at(500); assert.equal(w.count(), kept ? 1 : 2)
+  }
+})
+test('open-chat 1.17.1: chat đang giữ bị ẩn thì báo chặn dù tên còn hiện', async () => {
+  const w = await heldPage(); w.p.hide([w.ids[0]]); w.at(500)
+  assert.deepEqual(openEvents(w.p).at(-1), { kind: 'open-chat', ownerUid: 'me', chat: null, blocked: true })
+})
+
 test('friend: không có prepare hợp lệ thì fire không phát', async () => {
   const p = makePage(); p.login('me'); p.hide([])
   for (const extra of [{ phone: '+84901234567' }, { message: 'xin chào' }]) {
@@ -1756,4 +1800,120 @@ test('send-text: cầu nối từ chối fire không kèm mã tài liệu', asyn
   assert.deepEqual({ ...page.core.classifySend(result) }, { outcome: 'not-sent', reason: 'chua-goi' })
   assert.deepEqual(bridge.toHook.map(c => c.kind), ['prepare'])
   assert.equal(page.fetches.length, 0)
+})
+
+// ── Gửi ảnh (1.18.0). Mọi mã, địa chỉ dưới đây là bịa. ──
+const FILE_MAP = { ...SEND_MAP, file: ['https://f.zalo.me/x'] }
+const UPLOADED = { finished: 1, photoId: '555666777', normalUrl: 'https://p.zdn.vn/n.jpg', hdUrl: 'https://p.zdn.vn/hd.jpg', thumbUrl: 'https://p.zdn.vn/t.jpg' }
+/** `reply(số thứ tự)` là phản hồi của từng lần tải lên; mặc định chỉ phần cuối có mã ảnh. */
+const photoPage = ({ chunk, reply = (n, total) => ({ error_code: 0, data: n === total ? UPLOADED : { finished: 0, photoId: '-1' } }), total = 1, map = FILE_MAP } = {}) => {
+  const hold = { at: 0, wait: null }
+  let uploads = 0
+  const page = makePage({ fetchImpl: async url => {
+    if (url.includes('/upload?')) { const n = ++uploads; if (hold.at === n) await hold.wait; const inner = reply(n, total); if (inner instanceof Error) throw inner; if (inner instanceof Response) return inner; return new Response(JSON.stringify({ error_code: 0, data: await page.core.aesEncode(KEY, JSON.stringify(inner)) })) }
+    return new Response(JSON.stringify({ error_code: 0, data: await page.core.aesEncode(KEY, JSON.stringify({ error_code: 0, data: { msgId: '123456789012345678' } })) }))
+  } })
+  page.login('me'); session(page, { zpw_enk: KEY, zpw_service_map_v3: map, ...(chunk ? { settings: { features: { sharefile: { chunk_size_file: chunk } } } } : {}) }); page.hide([])
+  return Object.assign(page, { hold })
+}
+const photoBytes = size => new Uint8Array(size).map((_, i) => i % 251)
+const uploadBody = (nonce, bytes, extra = {}) => ({ kind: 'upload', nonce, ttlMs: 80000, threadId: PEER, isGroup: false, text: '', clientId: '1800000000001', photo: { extension: 'png', width: 640, height: 480, size: bytes.length }, data: Buffer.from(bytes).toString('base64'), ...extra })
+const photoFire = (nonce, extra = {}) => fireBody(nonce, { ttlMs: 80000, text: '', photo: true, ...extra })
+const kinds = page => page.fetches.map(({ url }) => new URL(url).pathname.split('/').at(-1))
+const uploadParams = async (page, at) => JSON.parse(await page.core.aesDecode(KEY, new URL(page.fetches[at].url).searchParams.get('params')))
+
+test('ảnh: nhiều phần đúng thứ tự và đúng nội dung, rồi đúng một lời gọi gửi (A12)', async () => {
+  const bytes = photoBytes(65536 * 2 + 100)
+  for (const [isGroup, threadId, kind, type, where] of [[false, PEER, 'message', '2', { toid: PEER }], [true, `g${GROUP}`, 'group', '11', { grid: GROUP }]]) {
+    const page = photoPage({ chunk: 65536, total: 3 }), { nonce } = await sendPrep(page)
+    const up = await page.run(uploadBody(nonce, bytes, { isGroup, threadId }))
+    assert.deepEqual([up.ok, up.phase, up.reason], [true, 'truoc-phat', 'san-sang'])
+    assert.deepEqual(kinds(page), ['upload', 'upload', 'upload'])
+    const parts = []
+    for (let i = 0; i < 3; i++) {
+      const { url, init } = page.fetches[i], sent = new URL(url), file = init.body.get('chunkContent')
+      assert.equal(sent.origin + sent.pathname, `https://f.zalo.me/api/${kind}/photo_original/upload`)
+      assert.deepEqual([sent.searchParams.get('type'), sent.searchParams.get('zpw_ver'), sent.searchParams.get('zpw_type'), init.method, init.credentials], [type, '645', '30', 'POST', 'include'])
+      assert.deepEqual(await uploadParams(page, i), { ...where, totalChunk: 3, fileName: 'image.png', clientId: 1800000000001, totalSize: bytes.length, imei: 'IMEI-1234', isE2EE: 0, jxl: 0, chunkId: i + 1 })
+      parts.push(Buffer.from(await file.arrayBuffer()))
+    }
+    assert.ok(Buffer.concat(parts).equals(Buffer.from(bytes)))
+    const fired = await page.run(photoFire(nonce, { isGroup, threadId, text: 'Mẫu mới' }))
+    assert.deepEqual([fired.ok, fired.phase, fired.msgId, fired.photoUrl, fired.thumbUrl], [true, 'sau-phat', '123456789012345678', UPLOADED.normalUrl, UPLOADED.thumbUrl])
+    assert.deepEqual(kinds(page), ['upload', 'upload', 'upload', 'send'])
+    const sent = new URL(page.fetches[3].url)
+    assert.deepEqual([sent.origin + sent.pathname, sent.searchParams.get('nretry')], [`https://f.zalo.me/api/${kind}/photo_original/send`, '0'])
+    assert.deepEqual(await sentParams(page, 3), {
+      photoId: '555666777', clientId: '1800000000001', desc: 'Mẫu mới', width: 640, height: 480, ...where, rawUrl: UPLOADED.normalUrl, hdUrl: UPLOADED.hdUrl, thumbUrl: UPLOADED.thumbUrl,
+      ...(isGroup ? { oriUrl: UPLOADED.normalUrl } : { normalUrl: UPLOADED.normalUrl }), hdSize: String(bytes.length), zsource: -1, ttl: 0, jcp: '{"convertible":"jxl"}',
+    })
+    refused(await page.run(photoFire(nonce, { isGroup, threadId })), 'khac-ban-chuan-bi', 'một mã chỉ gửi một lần')
+  }
+})
+
+test('ảnh: một phần hỏng thì dừng ngay, là "chưa gửi", và fire sau đó cũng không gửi (A13)', async () => {
+  const bad = {
+    'mất mạng': new Error('net'), 'HTTP 500': new Response('', { status: 500 }), 'lỗi Zalo': { error_code: 114, data: null }, 'sai dạng': { error_code: 0, data: 'x' }, 'không phải JSON': new Response('<html>'),
+  }
+  for (const [note, answer] of Object.entries(bad)) {
+    const page = photoPage({ chunk: 65536, total: 3, reply: n => n === 2 ? answer : { error_code: 0, data: UPLOADED } }), { nonce } = await sendPrep(page)
+    const up = await page.run(uploadBody(nonce, photoBytes(65536 * 3)))
+    refused(up, 'loi-tai-anh', note)
+    assert.equal(up.errorCode, note === 'lỗi Zalo' ? 114 : undefined, note)
+    refused(await page.run(photoFire(nonce)), 'sai-lenh', note)
+    assert.deepEqual(kinds(page), ['upload', 'upload'], note)
+  }
+  for (const data of [{ finished: 0, photoId: '-1' }, { ...UPLOADED, photoId: '-1' }, { ...UPLOADED, normalUrl: 'javascript:1' }, {}]) {
+    const page = photoPage({ reply: () => ({ error_code: 0, data }) }), { nonce } = await sendPrep(page)
+    refused(await page.run(uploadBody(nonce, photoBytes(50))), 'loi-tai-anh', JSON.stringify(data))
+  }
+  const noMap = photoPage({ map: SEND_MAP }), { nonce } = await sendPrep(noMap)
+  refused(await noMap.run(uploadBody(nonce, photoBytes(50))), 'loi-tai-anh')
+  assert.equal(noMap.fetches.length, 0)
+})
+
+test('ảnh: chat ẩn, đổi tài khoản, quá hạn, sai lệnh thì 0 lời gọi tải lên (A14)', async () => {
+  const bytes = photoBytes(50)
+  for (const [reason, change, extra] of [
+    ['chat-an', page => page.hide([PEER])], ['chat-an', page => page.hide([`g${GROUP}`]), { isGroup: true, threadId: GROUP }],
+    ['khac-ban-chuan-bi', page => { page.login('other'); session(page, { zpw_enk: KEY, zpw_service_map_v3: FILE_MAP }) }], ['het-han', page => { page.fake.mono += 79001 }],
+    ['sai-lenh', () => {}, { data: 'AAAA' }], ['sai-lenh', () => {}, { photo: { extension: 'gif', width: 1, height: 1, size: 50 } }], ['sai-lenh', () => {}, { ttlMs: 90001 }], ['sai-lenh', () => {}, { text: 'a'.repeat(2001) }],
+    ['khac-ban-chuan-bi', () => {}, { nonce: NONCE(29999) }],
+  ]) {
+    const page = photoPage(), { nonce } = await sendPrep(page)
+    change(page)
+    refused(await page.run(uploadBody(nonce, bytes, extra)), reason, JSON.stringify(extra ?? reason).slice(0, 60))
+    assert.equal(page.fetches.length, 0, reason)
+  }
+})
+
+test('ảnh: chat vừa ẩn hoặc đổi tài khoản giữa hai phần thì không tải tiếp và không gửi (A14)', async () => {
+  for (const [reason, change] of [['chat-an', page => page.hide([PEER])], ['khac-ban-chuan-bi', page => { page.login('other'); session(page, { zpw_enk: KEY, zpw_service_map_v3: FILE_MAP }) }]]) {
+    const page = photoPage({ chunk: 65536, total: 2 }), { nonce } = await sendPrep(page)
+    let free; page.hold.at = 1; page.hold.wait = new Promise(resolve => { free = resolve })
+    const id = page.command(uploadBody(nonce, photoBytes(65536 * 2)))
+    await pause(30); change(page); free()
+    refused(await page.result(id), reason)
+    assert.equal((await page.run(photoFire(nonce))).phase, 'truoc-phat')
+    assert.deepEqual(kinds(page), ['upload'])
+  }
+})
+
+test('ảnh: fire chỉ gửi ảnh đã tải xong, tới đúng chat; chữ và ảnh không lẫn nhau (A14)', async () => {
+  const uploadedPage = async () => { const page = photoPage(), { nonce } = await sendPrep(page); assert.equal((await page.run(uploadBody(nonce, photoBytes(50)))).ok, true); return { page, nonce } }
+  for (const extra of [{ threadId: '700000000009' }, { isGroup: true }, { photo: undefined, text: 'Chào' }]) {
+    const { page, nonce } = await uploadedPage()
+    refused(await page.run(photoFire(nonce, extra)), 'sai-lenh', JSON.stringify(extra))
+    assert.deepEqual(kinds(page), ['upload'])
+  }
+  const text = photoPage(), first = await sendPrep(text)
+  refused(await text.run(photoFire(first.nonce)), 'sai-lenh', 'chưa tải lên')
+  const { page, nonce } = await uploadedPage()
+  page.hide([PEER])
+  refused(await page.run(photoFire(nonce)), 'chat-an')
+  const late = await uploadedPage(); late.page.fake.wall += 79001
+  refused(await late.page.run(photoFire(late.nonce)), 'het-han')
+  const twice = await uploadedPage()
+  refused(await twice.page.run(uploadBody(twice.nonce, photoBytes(50))), 'khac-ban-chuan-bi', 'một mã chỉ tải lên một lần')
+  assert.equal(text.fetches.length, 0)
 })

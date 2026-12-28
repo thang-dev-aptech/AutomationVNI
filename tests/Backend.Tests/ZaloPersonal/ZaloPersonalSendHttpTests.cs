@@ -935,9 +935,12 @@ public sealed class ZaloPersonalSendHttpTests
 
         public Task<ZaloPersonalSendView?> GetViewAsync(Guid conversationId, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendReply?> CreateAsync(Guid conversationId, Guid requestId, string? text, Guid staffId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ZaloPersonalSendReply?> CreateImageAsync(Guid conversationId, Guid requestId, string? text, ZaloPersonalSendUpload image,
+            Guid staffId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<byte[]?> GetImageAsync(Guid deviceId, Guid nonce, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendReply?> CancelAsync(Guid attemptId, Guid staffId, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendPoll?> BeginPollAsync(Guid deviceId, bool busy, CancellationToken ct) => throw new NotSupportedException();
-        public Task<TimeSpan?> GetWorkDelayAsync(Guid channelId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<TimeSpan?> GetWorkDelayAsync(Guid channelId, bool images, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendClaimReply?> ClaimAsync(Guid deviceId, Guid nonce, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendReportStatus> ReportAsync(Guid deviceId, ZaloPersonalSendReport report, CancellationToken ct) => throw new NotSupportedException();
         public Task<ZaloPersonalSendReply?> ConfirmAsync(Guid attemptId, Guid staffId, CancellationToken ct) => throw new NotSupportedException();

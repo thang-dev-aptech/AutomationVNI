@@ -24,9 +24,10 @@ internal static class ZaloPersonalSendGate
     public static async Task<TimeSpan?> OtherCallsWaitAsync(AppDbContext db, Guid channelId, DateTime now, CancellationToken ct)
     {
         // Quá hạn báo cáo thì không chặn nữa, kể cả khi chưa ai chốt lượt thành "Chưa rõ".
-        var reportDue = now - ZaloPersonalSendLedger.ReportWithin;
-        if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.SocialChannelId == channelId
-                && x.Status == ZaloPersonalSendStatus.Claimed && x.ClaimedAt > reportDue, ct))
+        var textDue = now - ZaloPersonalSendLedger.ReportWithin;
+        var imageDue = now - ZaloPersonalSendLedger.ImageReportWithin;
+        if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Claimed
+                && x.ClaimedAt > (x.Kind == ZaloPersonalSendAttemptModel.ImageKind ? imageDue : textDue), ct))
             return HeldRetry;
         var last = await db.ZaloPersonalSendStates.AsNoTracking().Where(x => x.SocialChannelId == channelId)
             .Select(x => x.LastClaimAt).SingleOrDefaultAsync(ct);
@@ -50,8 +51,18 @@ internal static class ZaloPersonalSendGate
     }
 
     /// <summary>Mọi lượt đang chờ của tài khoản thành "Chưa gửi". Ghi thẳng xuống cơ sở dữ liệu, trong giao dịch của người gọi; trả số lượt đã đổi.</summary>
-    public static Task<int> CancelWaitingAsync(AppDbContext db, Guid channelId, string reason, DateTime now, CancellationToken ct)
-        => db.ZaloPersonalSendAttempts.Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting)
+    public static async Task<int> CancelWaitingAsync(AppDbContext db, Guid channelId, string reason, DateTime now, CancellationToken ct)
+    {
+        var cancelled = await db.ZaloPersonalSendAttempts
+            .Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ZaloPersonalSendStatus.NotSent).SetProperty(x => x.Reason, reason)
                 .SetProperty(x => x.IsOpen, false).SetProperty(x => x.SettledAt, now), ct);
+        if (cancelled > 0) await DropImagesAsync(db, channelId, ct);
+        return cancelled;
+    }
+
+    /// <summary>Xoá ảnh tạm của mọi lượt không còn mở. Ghi thẳng, trong giao dịch của người gọi, sau khi lượt đã lưu.</summary>
+    public static Task<int> DropImagesAsync(AppDbContext db, Guid channelId, CancellationToken ct)
+        => db.ZaloPersonalSendImages.Where(i => db.ZaloPersonalSendAttempts
+            .Any(x => x.Id == i.AttemptId && x.SocialChannelId == channelId && !x.IsOpen)).ExecuteDeleteAsync(ct);
 }

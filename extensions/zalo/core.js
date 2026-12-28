@@ -822,7 +822,12 @@
     try { const bytes = fromBase64(keyText); return [16, 24, 32].includes(bytes.length) ? bytes : null } catch { return null }
   }
   const zeroIv = () => new Uint8Array(16)
-  const toBase64 = bytes => btoa(String.fromCharCode(...bytes))
+  // Từng đoạn một: ảnh vài MB vượt số đối số một lời gọi nhận được.
+  const toBase64 = bytes => {
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768))
+    return btoa(binary)
+  }
   /** AES-CBC, IV 16 byte 0, PKCS7, khoá là base64 của zpw_enk: giống encodeAES của zca-js. Trả về base64 của bản mã. */
   const aesEncode = async (keyText, text) => {
     const bytes = keyBytes(keyText)
@@ -957,7 +962,7 @@
   const HISTORY_MAX_CALLS = 2
   const QUEUE_ROOM = 1950 // dòng queue tối đa lúc mở lượt: trang 50 tin vừa vặn ngưỡng 2.000
   const QUEUE_HISTORY_MAX = 2000
-  const TTL_MIN = 1000, TTL_MAX = 10000
+  const TTL_MIN = 1000, TTL_MAX = 10000, PHOTO_TTL_MAX = 90000
   const MIN_TS = Date.UTC(2010, 0, 1)
   /** Mã nhóm chuẩn: chuỗi chữ số 1-30 ký tự; dạng g<chữ số> bỏ đúng một chữ g. Sai dạng thì ''. */
   const canonicalGroupId = value => {
@@ -1007,23 +1012,75 @@
   // Phản hồi được phân tích trong trang: trang có thể đặt sẵn trường trên Object.prototype, nên chỉ đọc trường của chính đối tượng.
   const hasOwn = Object.hasOwn
   const ownField = (object, key) => object && typeof object === 'object' && hasOwn(object, key) ? object[key] : undefined
-  /** Đọc phản hồi gửi tin. Mã tin dạng số quá mức an toàn đã bị làm tròn nên không dùng. */
-  const readSendReply = async (keyText, text) => {
+  /** Mã dạng số quá mức an toàn đã bị làm tròn nên không dùng. */
+  const replyId = raw => { const id = Number.isSafeInteger(raw) ? String(raw) : raw; return plainId(id) ? id : '' }
+  /** Mở phản hồi đã mã hoá: [data, null] hoặc [null, { reason, errorCode? }]. */
+  const openReply = async (keyText, text) => {
     let outer
-    try { outer = nativeParse(String(text)) } catch { return { reason: 'loi-giai-ma' } }
+    try { outer = nativeParse(String(text)) } catch { return [null, { reason: 'loi-giai-ma' }] }
     const outerCode = ownField(outer, 'error_code')
-    if (!Number.isSafeInteger(outerCode)) return { reason: 'sai-du-lieu' }
-    if (outerCode !== 0) return { reason: 'loi-zalo', errorCode: outerCode }
+    if (!Number.isSafeInteger(outerCode)) return [null, { reason: 'sai-du-lieu' }]
+    if (outerCode !== 0) return [null, { reason: 'loi-zalo', errorCode: outerCode }]
     let data = ownField(outer, 'data')
-    if (typeof data === 'string') { try { data = nativeParse(await aesDecode(keyText, data)) } catch { return { reason: 'loi-giai-ma' } } }
-    if (!data || typeof data !== 'object') return { reason: 'sai-du-lieu' }
+    if (typeof data === 'string') { try { data = nativeParse(await aesDecode(keyText, data)) } catch { return [null, { reason: 'loi-giai-ma' }] } }
+    if (!data || typeof data !== 'object') return [null, { reason: 'sai-du-lieu' }]
     const code = ownField(data, 'error_code') ?? ownField(data, 'error') ?? 0
-    if (!Number.isSafeInteger(code)) return { reason: 'sai-du-lieu' }
-    if (code !== 0) return { reason: 'loi-zalo', errorCode: code }
-    const raw = ownField(ownField(data, 'data'), 'msgId') ?? ownField(data, 'msgId')
-    const msgId = Number.isSafeInteger(raw) ? String(raw) : raw
-    return plainId(msgId) ? { reason: 'da-gui', msgId } : { reason: 'sai-du-lieu' }
+    if (!Number.isSafeInteger(code)) return [null, { reason: 'sai-du-lieu' }]
+    if (code !== 0) return [null, { reason: 'loi-zalo', errorCode: code }]
+    return [data, null]
   }
+  /** Đọc phản hồi gửi tin chữ hoặc gửi ảnh. */
+  const readSendReply = async (keyText, text) => {
+    const [data, failed] = await openReply(keyText, text)
+    if (failed) return failed
+    const msgId = replyId(ownField(ownField(data, 'data'), 'msgId') ?? ownField(data, 'msgId'))
+    return msgId ? { reason: 'da-gui', msgId } : { reason: 'sai-du-lieu' }
+  }
+
+  // ── Gửi ảnh từ CRM (1.18.0): theo uploadAttachment và sendMessage của zca-js, chưa đo trên Zalo thật ─────────
+  // Hai bước: tải ảnh lên dịch vụ tệp của Zalo (khách chưa thấy gì), rồi đúng một lời gọi gửi.
+  const PHOTO_MAX = 8 * 1024 * 1024, PHOTO_SIDE = 30000
+  const fileBase = map => {
+    try { const url = new URL(String(map?.file?.[0])); return groupHostOk(url) && !url.username && !url.password ? url.origin : '' } catch { return '' }
+  }
+  /** Thông tin ảnh CRM giao kèm lượt. */
+  const validPhoto = photo => !!photo && typeof photo === 'object' && ['jpg', 'png', 'webp'].includes(photo.extension)
+    && [photo.width, photo.height].every(side => Number.isSafeInteger(side) && side >= 1 && side <= PHOTO_SIDE)
+    && Number.isSafeInteger(photo.size) && photo.size >= 1 && photo.size <= PHOTO_MAX
+  /** Cỡ mỗi phần theo cài đặt trang đã tải; không thấy hoặc vô lý thì 3 MB. */
+  const photoChunkSize = settings => {
+    const size = Number(settings?.features?.sharefile?.chunk_size_file)
+    return Number.isSafeInteger(size) && size >= 65536 && size <= 64 * 1024 * 1024 ? size : 3 * 1024 * 1024
+  }
+  const photoUrl = ({ map, version, isGroup, step }) => {
+    const base = fileBase(map)
+    if (!base) throw new Error('no-file-base')
+    const url = new URL(`${base}/api/${isGroup ? 'group' : 'message'}/photo_original/${step}`)
+    if (step === 'upload') url.searchParams.set('type', isGroup ? '11' : '2')
+    else url.searchParams.set('nretry', '0')
+    url.searchParams.set('zpw_ver', version.ver)
+    url.searchParams.set('zpw_type', version.type)
+    return url
+  }
+  const uploadPhotoParams = ({ photo, clientId, imei, threadId, isGroup, totalChunk, chunkId }) => ({
+    ...(isGroup ? { grid: threadId } : { toid: threadId }), totalChunk, fileName: `image.${photo.extension}`,
+    clientId: Number.isSafeInteger(Number(clientId)) ? Number(clientId) : clientId, totalSize: photo.size, imei, isE2EE: 0, jxl: 0, chunkId,
+  })
+  /** { reason: 'da-gui', uploaded: { photoId, normalUrl, hdUrl, thumbUrl } | null }; null: Zalo còn đợi phần sau. */
+  const readUploadReply = async (keyText, text) => {
+    const [data, failed] = await openReply(keyText, text)
+    if (failed) return failed
+    const inner = ownField(data, 'data')
+    if (!inner || typeof inner !== 'object') return { reason: 'sai-du-lieu' }
+    const photoId = replyId(ownField(inner, 'photoId')), normalUrl = safeUrl(ownField(inner, 'normalUrl'))
+    if (!photoId || !normalUrl) return { reason: 'da-gui', uploaded: null }
+    return { reason: 'da-gui', uploaded: { photoId, normalUrl, hdUrl: safeUrl(ownField(inner, 'hdUrl')) || normalUrl, thumbUrl: safeUrl(ownField(inner, 'thumbUrl')) || normalUrl } }
+  }
+  const sendPhotoParams = ({ photo, uploaded, text, clientId, threadId, isGroup }) => ({
+    photoId: uploaded.photoId, clientId, desc: text, width: photo.width, height: photo.height, ...(isGroup ? { grid: threadId } : { toid: threadId }),
+    rawUrl: uploaded.normalUrl, hdUrl: uploaded.hdUrl, thumbUrl: uploaded.thumbUrl, ...(isGroup ? { oriUrl: uploaded.normalUrl } : { normalUrl: uploaded.normalUrl }),
+    hdSize: String(photo.size), zsource: -1, ttl: 0, jcp: '{"convertible":"jxl"}',
+  })
   /** Địa chỉ gốc của dịch vụ hồ sơ, nơi Zalo Web hỏi tên thành viên nhóm. */
   const profileBase = map => {
     try { const url = new URL(String(map?.profile?.[0])); return groupHostOk(url) && !url.username && !url.password ? url.origin : '' } catch { return '' }
@@ -1305,7 +1362,7 @@
   }
 
   // ── Kiểm trước phát (hook), danh sách đóng ──────────────────────────────────
-  const PRE_SEND_REASONS = ['sai-lenh', 'het-han', 'da-dung', 'khac-tai-khoan', 'chua-biet-chat-an', 'nhieu-tab', 'chat-an', 'qua-som', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-co-imei', 'khong-ro-phien-ban', 'dang-chay', 'khac-ban-chuan-bi', 'chua-co-hook', 'phien-bi-ngat']
+  const PRE_SEND_REASONS = ['loi-tai-anh', 'sai-lenh', 'het-han', 'da-dung', 'khac-tai-khoan', 'chua-biet-chat-an', 'nhieu-tab', 'chat-an', 'qua-som', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-co-imei', 'khong-ro-phien-ban', 'dang-chay', 'khac-ban-chuan-bi', 'chua-co-hook', 'phien-bi-ngat']
   const PRE_SEND = new Set(PRE_SEND_REASONS)
   const AFTER_SEND_REASONS = ['da-gui', 'loi-mang', 'loi-zalo', 'loi-giai-ma', 'sai-du-lieu', 'khong-ro']
   const AFTER_SEND = new Set(AFTER_SEND_REASONS)
@@ -1314,6 +1371,8 @@
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   const validNonce = nonce => typeof nonce === 'string' && UUID.test(nonce)
   const validTtl = ttl => Number.isSafeInteger(ttl) && ttl >= TTL_MIN && ttl <= TTL_MAX
+  /** Lượt ảnh còn phải tải ảnh về và tải lên trước lời gọi gửi. */
+  const validPhotoTtl = ttl => Number.isSafeInteger(ttl) && ttl >= TTL_MIN && ttl <= PHOTO_TTL_MAX
   const validCursor = cursor => cursor === null || (typeof cursor === 'string' && /^\d{1,30}$/.test(cursor))
   const OTHER_DOC_MS = 20000
   /**
@@ -1322,6 +1381,7 @@
    *        usedNonces (Set), nonce, preparedNonce, ttlMs, monoAge, wallAge, otherDocAge (ms, null nếu chưa thấy), sinceLastActive (ms, Infinity nếu chưa),
    *        hasKey, hasBase, hasImei, hasVersion, busy }
    * `send-text` thêm `cut` (phiên bị Zalo ngắt) và lúc fire thêm `send`: { threadId, isGroup, text, clientId }.
+   * Lượt ảnh: `photo` đúng, `mode` có thêm 'upload' (kiểm như fire, trước mỗi phần tải lên), chữ kèm được trống.
    */
   const preSendReason = c => {
     if (!validNonce(c.nonce)) return 'sai-lenh'
@@ -1339,9 +1399,10 @@
     } else if (c.task === SEND_TASK) { // người nhận chỉ tới ở bước fire
       if (ids.length || c.groupId || c.itemId || c.peerUid || (c.cursor ?? null) !== null) return 'sai-lenh'
     } else return 'sai-lenh'
-    if (c.mode === 'fire') {
+    const calling = c.mode === 'fire' || c.mode === 'upload'
+    if (calling) {
       if (c.nonce !== c.preparedNonce) return 'khac-ban-chuan-bi'
-      if (!validTtl(c.ttlMs)) return 'sai-lenh'
+      if (!(c.photo ? validPhotoTtl : validTtl)(c.ttlMs)) return 'sai-lenh'
       const limit = c.ttlMs - 1000
       if (!(c.monoAge >= 0 && c.monoAge <= limit) || !(c.wallAge >= 0 && c.wallAge <= limit)) return 'het-han'
     }
@@ -1351,10 +1412,10 @@
     if (c.otherDocAge !== null && c.otherDocAge !== undefined && c.otherDocAge <= OTHER_DOC_MS) return 'nhieu-tab'
     if (c.task === SEND_TASK) {
       if (c.cut) return 'phien-bi-ngat'
-      if (c.mode === 'fire') {
+      if (calling) {
         const { threadId, isGroup, text, clientId } = c.send || {}
         const target = isGroup === true ? canonicalGroupId(threadId) : isGroup === false && validPeerUid(threadId) ? threadId : ''
-        if (!plainId(target) || target === c.ownUid || typeof text !== 'string' || !text.trim() || text.length > SEND_TEXT_MAX || typeof clientId !== 'string' || !/^\d{1,30}$/.test(clientId)) return 'sai-lenh'
+        if (!plainId(target) || target === c.ownUid || typeof text !== 'string' || (!c.photo && !text.trim()) || text.length > SEND_TEXT_MAX || typeof clientId !== 'string' || !/^\d{1,30}$/.test(clientId)) return 'sai-lenh'
         if (c.hidden.has(threadId) || isHiddenGroup(c.hidden, target)) return 'chat-an'
       }
     }
@@ -1393,8 +1454,11 @@
    */
   const classifySend = answer => {
     const { phase, reason, msgId, errorCode } = answer && typeof answer === 'object' ? answer : {}
-    if (phase === 'truoc-phat' && PRE_SEND.has(reason)) return { outcome: 'not-sent', reason: reason === 'chat-an' ? 'khong-gui-duoc' : 'chua-goi' }
-    if (phase === 'sau-phat' && reason === 'da-gui' && plainId(msgId)) return { outcome: 'sent', msgId }
+    if (phase === 'truoc-phat' && PRE_SEND.has(reason)) return { outcome: 'not-sent', reason: reason === 'chat-an' ? 'khong-gui-duoc' : reason === 'loi-tai-anh' ? reason : 'chua-goi' }
+    if (phase === 'sau-phat' && reason === 'da-gui' && plainId(msgId)) {
+      const photoUrl = safeUrl(answer.photoUrl), thumbUrl = safeUrl(answer.thumbUrl)
+      return { outcome: 'sent', msgId, ...(photoUrl ? { photoUrl } : {}), ...(photoUrl && thumbUrl ? { thumbUrl } : {}) }
+    }
     if (phase === 'sau-phat' && reason === 'loi-zalo' && intCode(errorCode) && errorCode >= -(2 ** 31) && errorCode < 2 ** 31) return { outcome: 'zalo-error', errorCode }
     return { outcome: 'unknown' }
   }
@@ -1422,7 +1486,7 @@
     }
   }
   /** Phần nền thức dậy thấy lượt gửi dở: chỉ báo, không bao giờ gọi Zalo. Đã chuyển lệnh sang trang thì không được nói "chưa gửi". */
-  const sendWakeDecision = phase => phase === 'preparing' ? 'drop' : phase === 'claiming' ? 'not-sent' : 'unknown'
+  const sendWakeDecision = phase => phase === 'preparing' ? 'drop' : phase === 'claiming' || phase === 'uploading' ? 'not-sent' : 'unknown'
   // ── Kết bạn: phần quyết định thuần (H3, H4) ─────────────────────────────────
   const FRIEND_RESULTS = { 'friend-lookup': ['found', 'not_found', 'unavailable'], 'friend-request': ['invited', 'friend', 'unavailable'] }
   /** Như classifyFire, nhưng `done` mà kết quả không thuộc đúng bước thì coi là không rõ. */
@@ -1871,7 +1935,7 @@
     } catch { return null }
   }
   const validPanelPath = path => typeof path === 'string' && path.length <= 80 && /^\/(?:[^/]+(?:\/[^/]+)*)?$/.test(path) && path.slice(1).split('/').every(x => x === '#' || x === '*' || PANEL_PATH_WORDS.has(x))
-  const createPanelProbe = () => ({ moChat: { mo: 0, an: 0, chuaBietAn: 0, khongPhaiHang: 0, chuaXacMinh: 0 }, soLanBam: 0, soLanBamKhopChat: 0, bamChuaBietAn: 0, bamBiHuy: 0, bamBiThay: 0, bamMoHo: 0, thuocTinhLa: 0, thuocTinhKhop: [], thuocTinhChon: [], treUrl: { truoc300: 0, truoc1500: 0 }, treUrlCoChat: { truoc300: 0, truoc1500: 0 }, treTieuDe: { truoc300: 0, truoc1500: 0 }, treChon: { truoc300: 0, truoc1500: 0 }, treTin: { truoc300: 0, truoc1500: 0 }, duongDanSauBam: [], doiUrlKhongBam: 0, doiTieuDeKhongBam: 0, nhan: { soKhoNhan: 0, jsonNhan: 0, coTextChuoi: false, textCoVeMaHoa: false, coDanhSachChat: false, truongNhan: [], duongDanNhan: [] } })
+  const createPanelProbe = () => ({ moChat: { mo: 0, an: 0, chuaBietAn: 0, khongPhaiHang: 0, chuaXacMinh: 0, giu: 0, doiTen: 0, khongThayTen: 0 }, soLanBam: 0, soLanBamKhopChat: 0, bamChuaBietAn: 0, bamBiHuy: 0, bamBiThay: 0, bamMoHo: 0, thuocTinhLa: 0, thuocTinhKhop: [], thuocTinhChon: [], treUrl: { truoc300: 0, truoc1500: 0 }, treUrlCoChat: { truoc300: 0, truoc1500: 0 }, treTieuDe: { truoc300: 0, truoc1500: 0 }, treChon: { truoc300: 0, truoc1500: 0 }, treTin: { truoc300: 0, truoc1500: 0 }, duongDanSauBam: [], doiUrlKhongBam: 0, doiTieuDeKhongBam: 0, nhan: { soKhoNhan: 0, jsonNhan: 0, coTextChuoi: false, textCoVeMaHoa: false, coDanhSachChat: false, truongNhan: [], duongDanNhan: [] } })
   const panelCount = (rows, row, limit) => { const found = rows.find(r => Object.keys(row).every(k => r[k] === row[k])); if (found) found.n++; else if (rows.length < limit) rows.push({ ...row, n: 1 }) }
   const notePanelClick = (p, sample) => {
     p.soLanBamKhopChat++
@@ -1985,7 +2049,7 @@ function normalizeQuickReplySearch(text) {
     if (!hasToken) return { show: 'need-crm' }
     return { show: chat.isGroup ? 'group' : 'customer' }
   }
-  const api = { SEND_TASK, SEND_TEXT_MAX, chatBase, sendTextUrl, sendTextParams, readSendReply, classifySend, createPageTurn, sendWakeDecision, chatPhotos, MORE_WAIT_MS, historyEnded, moreView, crmReason, FRIEND_MAX, contactParams, contactUrl, readFriendIds, friendFlags, contactDue, friendStateOf, chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, moreText, oldChatsText, QUIET_TASKS, OLD_CMD, groupListBase, groupListUrl, readGroupList, encodeOldRequest, olderId, oldPageFacts, oldChatsStep, oldChatsView, oldChatsNext, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { toBase64, PHOTO_MAX, fileBase, validPhoto, validPhotoTtl, photoChunkSize, photoUrl, uploadPhotoParams, readUploadReply, sendPhotoParams, SEND_TASK, SEND_TEXT_MAX, chatBase, sendTextUrl, sendTextParams, readSendReply, classifySend, createPageTurn, sendWakeDecision, chatPhotos, MORE_WAIT_MS, historyEnded, moreView, crmReason, FRIEND_MAX, contactParams, contactUrl, readFriendIds, friendFlags, contactDue, friendStateOf, chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, moreText, oldChatsText, QUIET_TASKS, OLD_CMD, groupListBase, groupListUrl, readGroupList, encodeOldRequest, olderId, oldPageFacts, oldChatsStep, oldChatsView, oldChatsNext, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

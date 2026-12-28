@@ -17,4 +17,12 @@ public sealed class ZaloPersonalSendProtector(IDataProtectionProvider provider) 
         try { return protector.Unprotect(value); }
         catch (CryptographicException) { return null; }
     }
+
+    public byte[] Protect(byte[] content) => protector.Protect(content);
+
+    public byte[]? Unprotect(byte[] content)
+    {
+        try { return protector.Unprotect(content); }
+        catch (CryptographicException) { return null; }
+    }
 }

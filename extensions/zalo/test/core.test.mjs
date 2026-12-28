@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.17.0')
+  assert.equal(manifest.version, '1.18.0')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1587,8 +1587,10 @@ test('classifySend: chat ẩn chỉ còn lý do chung', () => {
   const verdict = answer => ({ ...core.classifySend(answer) })
   assert.deepEqual(verdict({ phase: 'truoc-phat', reason: 'chat-an' }), { outcome: 'not-sent', reason: 'khong-gui-duoc' })
   assert.ok(core.PRE_SEND_REASONS.includes('phien-bi-ngat'))
-  for (const reason of core.PRE_SEND_REASONS.filter(r => r !== 'chat-an')) assert.deepEqual(verdict({ phase: 'truoc-phat', reason }), { outcome: 'not-sent', reason: 'chua-goi' }, reason)
+  for (const reason of core.PRE_SEND_REASONS.filter(r => r !== 'chat-an' && r !== 'loi-tai-anh')) assert.deepEqual(verdict({ phase: 'truoc-phat', reason }), { outcome: 'not-sent', reason: 'chua-goi' }, reason)
+  assert.deepEqual(verdict({ phase: 'truoc-phat', reason: 'loi-tai-anh', errorCode: 5 }), { outcome: 'not-sent', reason: 'loi-tai-anh' })
   assert.deepEqual(verdict({ phase: 'sau-phat', reason: 'da-gui', msgId: '7' }), { outcome: 'sent', msgId: '7' })
+  assert.deepEqual(verdict({ phase: 'sau-phat', reason: 'da-gui', msgId: '7', photoUrl: 'https://p/a.jpg', thumbUrl: 'javascript:1' }), { outcome: 'sent', msgId: '7', photoUrl: 'https://p/a.jpg' })
   assert.deepEqual(verdict({ phase: 'sau-phat', reason: 'loi-zalo', errorCode: -5 }), { outcome: 'zalo-error', errorCode: -5 })
 })
 
@@ -1648,4 +1650,21 @@ test('tin của mình giữ cliMsgId để đếm, pickMessage không đưa trư
   assert.equal(mine.cliMsgId, '1700000000123')
   assert.equal('cliMsgId' in core.pickMessage(mine), false)
   assert.equal('cliMsgId' in core.normalizeMessage({ ...raw, uidFrom: '77' }, false, 'me'), false, 'tin của khách không cần')
+})
+
+// ── Gửi ảnh (1.18.0) ──
+test('ảnh: thông tin CRM giao phải đủ và hợp lý; cỡ mỗi phần lấy từ cài đặt trang', () => {
+  const photo = { extension: 'jpg', width: 640, height: 480, size: 100 }
+  assert.ok(core.validPhoto(photo))
+  for (const bad of [null, {}, { ...photo, extension: 'gif' }, { ...photo, width: 0 }, { ...photo, height: 1.5 }, { ...photo, size: 0 }, { ...photo, size: core.PHOTO_MAX + 1 }, { ...photo, width: '640' }]) assert.equal(core.validPhoto(bad), false, JSON.stringify(bad))
+  const size = value => core.photoChunkSize({ features: { sharefile: { chunk_size_file: value } } })
+  assert.deepEqual([size(1048576), size('1048576'), size(10), size(undefined), core.photoChunkSize(null)], [1048576, 1048576, 3145728, 3145728, 3145728])
+  assert.deepEqual([core.validPhotoTtl(80000), core.validPhotoTtl(90001), core.validTtl(80000)], [true, false, false])
+})
+test('ảnh: mã hoá base64 ảnh nhiều MB không vỡ', () => {
+  const bytes = new Uint8Array(5 * 1024 * 1024 + 7).map((_, i) => i * 31)
+  assert.equal(core.toBase64(bytes), Buffer.from(bytes).toString('base64'))
+})
+test('ảnh: phần nền bị tắt lúc đang tải ảnh là "chưa gửi", đã gọi gửi thì "không rõ"', () => {
+  assert.deepEqual(['preparing', 'claiming', 'uploading', 'sending'].map(core.sendWakeDecision), ['drop', 'not-sent', 'not-sent', 'unknown'])
 })

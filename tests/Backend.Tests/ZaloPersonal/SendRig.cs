@@ -173,6 +173,21 @@ internal sealed class SendRig : IAsyncDisposable
         return reply.View!.Attempt!.Id;
     }
 
+    /// <summary>Tiện ích của máy đang chạy bản này.</summary>
+    public Task VersionAsync(string version, Guid? device = null) => WriteAsync(db => db.ZaloPersonalDevices
+        .Where(x => x.Id == (device ?? Device)).ExecuteUpdateAsync(s => s.SetProperty(x => x.ExtensionVersion, version)));
+
+    /// <summary>Tệp ảnh nhỏ nhất qua được bước kiểm; <paramref name="mark"/> để phân biệt ảnh này với ảnh khác.</summary>
+    public static byte[] Jpeg(byte mark = 1) => [0xFF, 0xD8, 0xFF, 0xE0, .. Enumerable.Repeat(mark, 60)];
+
+    public async Task<Guid> SendImageAsync(Guid conversation, string? text = null, byte mark = 1, Guid? staff = null)
+    {
+        var reply = await Store().CreateImageAsync(conversation, Guid.NewGuid(), text, new(Jpeg(mark), 640, 480), staff ?? Minh, default);
+        Assert.NotNull(reply);
+        Assert.Null(reply.Error);
+        return reply.View!.Attempt!.Id;
+    }
+
     public async Task<ZaloPersonalSendClaim> ClaimAsync(Guid? device = null, Guid? nonce = null)
     {
         var reply = await Store().ClaimAsync(device ?? Device, nonce ?? Guid.NewGuid(), default);
@@ -194,7 +209,8 @@ internal sealed class SendRig : IAsyncDisposable
             await Store().ReportAsync(Device, new(nonce, outcome, msgId, errorCode, null), default));
 
     /// <summary>Tiện ích thấy lại một tin của chat, qua đúng đường nhận tin.</summary>
-    public async Task EchoAsync(Guid conversation, string msgId, string text, DateTime? sentAt = null, bool self = true)
+    public async Task EchoAsync(Guid conversation, string msgId, string? text, DateTime? sentAt = null, bool self = true,
+        string? photo = null)
     {
         var external = await ReadAsync(db => db.PageConversations.Where(x => x.Id == conversation).Select(x => x.ExternalConversationId).SingleAsync());
         var split = external.IndexOf(':');
@@ -206,7 +222,8 @@ internal sealed class SendRig : IAsyncDisposable
         var results = await new EfZaloPersonalStore(db, Clock, ingestor).ReceiveMessagesAsync(Device, Uid,
         [
             new("message", msgId, peer, external.StartsWith("zalo-group:", StringComparison.Ordinal), self ? Uid : peer,
-                self ? "Tài khoản thử" : "Khách", self, new DateTimeOffset(sentAt ?? Now).ToUnixTimeMilliseconds(), text, "text", null, null)
+                self ? "Tài khoản thử" : "Khách", self, new DateTimeOffset(sentAt ?? Now).ToUnixTimeMilliseconds(), text, photo is null ? "text" : "chat.photo",
+                photo is null ? null : [new("image", photo, null, null)], null)
         ], default);
         Assert.Contains(Assert.Single(results!).Status, new[] { "accepted", "duplicate" });
     }

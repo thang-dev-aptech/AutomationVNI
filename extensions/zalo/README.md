@@ -203,7 +203,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
 - Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích tự lấy thêm tối đa 100 tin cũ mỗi nhóm, và từ bản 1.15.0 nhân viên bấm lấy thêm được (xem mục trên).
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
-- Tự động gửi hoặc lên lịch gửi tin Zalo; gửi ảnh, tệp từ CRM. Trả lời bằng chữ: xem mục Gửi tin từ CRM. Lời mời kết bạn: xem mục Kết bạn.
+- Tự động gửi hoặc lên lịch gửi tin Zalo; gửi tệp, video hay nhiều ảnh một lúc từ CRM. Trả lời bằng chữ hoặc một ảnh: xem mục Gửi tin từ CRM. Lời mời kết bạn: xem mục Kết bạn.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
 
 ## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
@@ -232,6 +232,7 @@ Mục `nhanTaiKhoan` cho biết vì sao chưa nhận ra tài khoản Zalo: quy�
 - **Nhận lại tab Zalo (1.9.7):** trang Zalo đổi địa chỉ khi còn phần tải dở thì tiện ích tự nhận lại sau khoảng 1 giây và thử lại vài lần, không đợi Chrome báo tải xong. Bảng bên chỉ theo tab của cửa sổ chứa nó, nên mở CRM ở cửa sổ khác không làm bảng rời tab Zalo.
 - **Mở lại tab Zalo (1.9.9):** lệnh phát lại tin chỉ có trong 2 phút sau khi ghép. Ngoài hạn đó, tab nào báo xong danh sách ẩn thì phần nền gửi lệnh `list`: trang tự đọc danh sách chat trong trình duyệt để nhận ra hàng được bấm, không phát danh sách ra ngoài và không gọi Zalo.
 - **Bấm chat lúc trang còn tải (1.9.9):** lần bấm gần nhất được giữ tối đa 60 giây trong trang và xét lại một lần khi đã biết danh sách ẩn và danh sách chat. Bấm chỗ khác, gõ phím ngoài ô soạn tin, quay lại tab, đổi địa chỉ hay hàng đã đổi sang chat khác đều bỏ lần bấm đó. Phần nền vừa thức dậy, chưa nhận lại danh sách ẩn, cũng giữ lần bấm theo cách đó: chỉ trong bộ nhớ, không ghi storage.
+- **Giữ khách đang chọn (1.17.1):** bấm vào khung hội thoại, gõ phím ngoài ô soạn tin hay quay lại tab không còn khoá các ô khách, miễn là tên chat đã bấm vẫn hiện ở thanh tên phía trên khung hội thoại. Trang kiểm lại mỗi giây; tên đổi thì bỏ khách trong khoảng 1 giây. Vẫn bỏ khi: bấm trong cột danh sách mà không trúng hàng chat đã biết, gõ trong ô tìm kiếm, hoặc không thấy tên chat. Chỉ đọc chữ trên màn hình, không gọi Zalo. Báo cáo đếm ở `moChat`: `giu`, `doiTen`, `khongThayTen`. Hạn chế: chuyển sang chat khác trùng y tên mà không bấm hàng trong danh sách (ví dụ qua thông báo) thì không nhận ra. Vị trí thanh tên và cách cuộn vùng tin chưa đo trên Zalo thật.
 - **Chữ trên ô khách (1.9.9):** "Đang chờ tab Zalo", "Bấm một chat trong Zalo" hoặc "Không hiện cho chat này" (chat ẩn hoặc chưa có trong CRM). Đang chờ thì không hiện tên hay dữ liệu nào.
 - **Tên chat đọc trên màn hình (1.9.9):** cứ 5 giây, trang đọc tên ở các hàng chat đang hiện (`.conv-item-title__name`) của chat đã biết và không ẩn. Phần nền chỉ điền cho chat đã đồng bộ mà chưa có tên, đếm ở `ten-man-hinh` của báo cáo. CRM điền tên cho hội thoại, định danh và khách đang trống tên hoặc mang mã chat; tên đã có không bị đổi.
 - **Tên tài khoản (1.9.9):** hồ sơ chưa có tên thì lấy tên trong gói phiên của trang, gửi kèm nhịp `heartbeat`. CRM chỉ thay tên tạm "Tài khoản Zalo".
@@ -344,7 +345,7 @@ Zalo Web chỉ giữ một phần lịch sử ("Sử dụng ứng dụng Zalo PC
 
 ## Gửi tin từ CRM (bản 1.17.0)
 
-Nhân viên gõ chữ trong hộp thư CRM và bấm gửi; một máy đang mở Zalo Web của tài khoản đó nhận lượt và gọi Zalo đúng một lần. Chỉ gửi chữ (tối đa 2.000 ký tự), cho cá nhân hoặc nhóm. Tiện ích không tự tạo tin, không tự gửi lại, và không gửi vào chat ẩn.
+Nhân viên gõ chữ trong hộp thư CRM và bấm gửi; một máy đang mở Zalo Web của tài khoản đó nhận lượt và gọi Zalo đúng một lần. Gửi chữ (tối đa 2.000 ký tự), hoặc một ảnh từ bản 1.18.0, cho cá nhân hoặc nhóm. Tiện ích không tự tạo tin, không tự gửi lại, và không gửi vào chat ẩn.
 
 **Điều kiện.**
 
@@ -376,6 +377,14 @@ Mỗi hội thoại sẽ đo phải có một dòng riêng (`:0`, `:1`, `:2`…)
 
 **Tab Zalo đứng.** Trang không trả lời trong 22 giây thì tin là "Chưa rõ". Trang tỉnh lại và cho biết chắc là chưa gọi Zalo thì CRM tự đổi thành "Chưa gửi" (lần đó vẫn được đếm vào ba lượt "Chưa rõ" liên tiếp). Vẫn ở "Chưa rõ" khi Chrome đã cho phần nền của tiện ích nghỉ trước lúc trang trả lời, hoặc trang đứng giữa lúc mã hoá rồi quá hạn 20 giây của cầu nối.
 
+**Gửi ảnh (bản 1.18.0).** Mỗi lần một ảnh JPG, PNG hoặc WebP, tối đa 8 MB, có hoặc không kèm chữ; mọi điều kiện, giãn cách và hạn mức như gửi chữ.
+
+- Máy nhận lượt tải ảnh từ CRM, đưa ảnh lên dịch vụ tệp của Zalo (ảnh lớn chia nhiều phần), rồi mới gọi gửi đúng một lần. Hỏng trước lời gọi đó thì chắc chắn khách chưa nhận: tin là "Chưa gửi", gửi lại được ngay, tài khoản không bị tạm dừng.
+- Chat ẩn, đổi tài khoản, mở tab Zalo thứ hai hoặc quá hạn đều được kiểm lại trước mỗi phần tải lên và trước lời gọi gửi.
+- Máy còn bản cũ vẫn gửi chữ bình thường và không bao giờ được giao lượt ảnh. Không có máy nào từ 1.18.0 thì CRM khoá nút **Ảnh**.
+- CRM giữ ảnh đã mã hoá cho tới khi lượt có kết quả (tối đa 24 giờ với lượt "Chưa rõ", để còn "Gửi lại"), rồi xoá. Tiện ích chỉ giữ ảnh trong bộ nhớ.
+- Lượt ảnh "Chưa rõ" không tự khớp theo nội dung như chữ, vì hai ảnh khác nhau trông giống nhau với CRM; nhân viên xem Zalo rồi bấm **Khách đã nhận** hoặc **Gửi lại**.
+
 **Cách gọi Zalo** tham khảo [zca-js](https://github.com/RFS-ADRENO/zca-js) 2.4.0 (giấy phép MIT), chỉ xem cách gọi, không nhúng thư viện.
 
 **Thứ tự triển khai:** cập nhật CRM trước, công tắc tổng tắt; cập nhật tiện ích trên các máy; đo; bật cho một tài khoản của trung tâm trong vài ngày; rồi mới bật cho các tài khoản khác.
@@ -392,6 +401,7 @@ Chưa mục nào dưới đây được thử trên Zalo thật. Chỉ dùng tà
 | `gui_khong-goi` | tiện ích chắc chắn chưa gọi Zalo |
 | `gui_khong-ro` | đã chuyển lệnh mà không biết kết quả |
 | `gui_loi_<mã>` | Zalo trả mã lỗi `<mã>` |
+| `gui_anh-loi`, `gui_anh-loi_<mã>` | tải ảnh lên Zalo hỏng (kèm mã lỗi Zalo nếu có); khách chưa nhận gì |
 | `gui_ma-khop` | mã tin Zalo trả trùng mã trong bản tin thấy lại |
 | `gui_cli-khop` | `clientId` quay lại trong bản tin dưới tên `cliMsgId` |
 
@@ -441,3 +451,8 @@ Hai khoá `-khop` chỉ đếm bản tin tới trực tiếp và đối chiếu 
 - Tab thứ hai đăng nhập tài khoản khác rồi đóng: đọc `soTabZalo`, `nhanTaiKhoan` trong báo cáo và dòng trạng thái ở CRM; tab còn lại phải tải lại hay không.
 - Phần nền sống bao lâu khi đang hỏi chờ: để yên trên 10 phút, không mở DevTools của phần nền (mở ra là giữ nó sống), xem ô soạn CRM còn báo sẵn sàng không.
 - Tab bị đóng băng: đóng băng tab Zalo ở `chrome://discards`, xem ô soạn CRM có khoá trong khoảng 60 giây không và tin gửi lúc đó thành trạng thái gì.
+
+**Gửi ảnh (1.18.0), chưa đo.** Địa chỉ và tham số lấy theo zca-js nên phải đo hết các mục này trước khi cho nhân viên dùng.
+- Làm: gửi cho cá nhân và cho nhóm thử: một ảnh JPG, một PNG, một WebP, một ảnh trên 3 MB, một ảnh chụp dọc; có và không kèm chữ. So trên điện thoại người nhận: đúng ảnh, đúng chiều, đúng chữ, chỉ một lần.
+- Đọc: mỗi ảnh một `gui_ok` và một `gui_ma-khop`; hội thoại CRM có đúng một dòng tin có ảnh.
+- Dừng khi: `gui_anh-loi…` hoặc `gui_khong-ro` tăng, khách nhận hai lần, hoặc CRM hiện hai dòng cho một ảnh.

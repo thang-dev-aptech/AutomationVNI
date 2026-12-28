@@ -615,6 +615,18 @@ const callCrm = async (state, method, path, body, timeoutMs = 20000, signal = nu
     return { status: response.status, data: json?.success ? json.data : null, raw: json?.data ?? null, retryAfter, errorCode }
   } catch { return { status: 0, data: null, raw: null, retryAfter: 0, errorCode: '' } } finally { clearTimeout(timer) }
 }
+/** Tải nội dung nhị phân. Null: không tải được. */
+const callCrmBytes = async (state, path, body, timeoutMs) => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetch(`${state.crmOrigin}/api/zalo-personal/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.deviceToken}` }, body: JSON.stringify(body),
+      credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
+    })
+    return response.status === 200 ? new Uint8Array(await response.arrayBuffer()) : null
+  } catch { return null } finally { clearTimeout(timer) }
+}
 const sameLink = (a, b) => a.deviceToken === b.deviceToken && a.crmOrigin === b.crmOrigin
 /** Cập nhật trạng thái kết nối theo phản hồi. Trả về false khi phải ngừng. Phản hồi của lần ghép nối cũ bị bỏ qua. */
 const applyResponseState = async (state, used, status) => {

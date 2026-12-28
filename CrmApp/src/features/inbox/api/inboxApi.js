@@ -45,6 +45,20 @@ export const inboxApi = {
     return sendView(res)
   },
 
+  // Kích thước do trình duyệt đo; máy chủ chỉ kiểm có hợp lý không.
+  zaloSendImage: async (conversationId, { requestId, text, image }) => {
+    const form = new FormData()
+    form.append('requestId', requestId)
+    form.append('text', text)
+    form.append('width', image.width)
+    form.append('height', image.height)
+    form.append('image', image.file)
+    const res = await crmApi.post(`/zalo-personal/send/conversations/${conversationId}/image`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000,
+    })
+    return sendView(res)
+  },
+
   zaloSendCancel: async (attemptId) => {
     const res = await crmApi.post(`/zalo-personal/send/attempts/${attemptId}/cancel`, {}, { timeout: 30000 })
     return sendView(res)

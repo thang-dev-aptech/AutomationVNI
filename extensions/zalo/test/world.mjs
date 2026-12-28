@@ -34,12 +34,12 @@ const createCrm = () => {
   // ── Gửi tin từ CRM (1.17.0): send/poll, send/claim, send/result theo hợp đồng ZaloPersonalSendController. Mặc định tắt: 404 như CRM bản cũ.
   const sending = crm.send = {
     on: false, off: false, pollMs: 25000, gapMs: 3000, otherGapMs: 10000, lastClaim: null, claimStatus: 0, holdClaim: null, drop: { poll: 0, claim: 0 },
-    attempts: [], claims: [], results: [], polls: [], refused: new Set(), lastClaimAt: 0, open: 0, maxOpen: 0, waiters: new Set(),
+    attempts: [], claims: [], results: [], images: [], polls: [], refused: new Set(), lastClaimAt: 0, open: 0, maxOpen: 0, waiters: new Set(),
   }
   const wake = () => { for (const notify of [...sending.waiters]) notify() }
   /** Nhân viên bấm Gửi: lượt "chờ máy". */
-  crm.press = ({ threadId, isGroup = false, text }) => {
-    const attempt = { id: randomUUID(), threadId, isGroup, text, clientId: String(1700000000000 + sending.attempts.length), status: 'waiting', nonce: null, pressedAt: Date.now(), doneAt: 0 }
+  crm.press = ({ threadId, isGroup = false, text, photo = null }) => { // photo: { bytes, extension, width, height } (1.18.0)
+    const attempt = { id: randomUUID(), threadId, isGroup, text, photo, clientId: String(1700000000000 + sending.attempts.length), status: 'waiting', nonce: null, pressedAt: Date.now(), doneAt: 0 }
     sending.attempts.push(attempt); wake()
     return attempt
   }
@@ -95,7 +95,15 @@ const createCrm = () => {
       Object.assign(attempt, { status: 'claimed', nonce: body.nonce, claimedAt: sending.lastClaimAt })
       if (sending.holdClaim) await sending.holdClaim // đã giao lượt, phản hồi còn trên đường
       if (sending.drop.claim > 0) { sending.drop.claim--; return loseResponse(res) }
-      return send(res, 200, { attemptId: attempt.id, threadId: attempt.threadId, isGroup: attempt.isGroup, text: attempt.text, clientId: attempt.clientId, ttlMs: crm.ttlMs })
+      return send(res, 200, { attemptId: attempt.id, threadId: attempt.threadId, isGroup: attempt.isGroup, text: attempt.text, clientId: attempt.clientId, ttlMs: attempt.photo ? 80000 : crm.ttlMs,
+        ...(attempt.photo ? { image: { extension: attempt.photo.extension, width: attempt.photo.width, height: attempt.photo.height, size: attempt.photo.bytes.length } } : {}) })
+    }
+    // Chỉ máy đang giữ lượt "đã nhận" lấy được ảnh.
+    if (path === 'send/image') {
+      const attempt = sending.attempts.find(a => a.nonce === body.nonce && a.status === 'claimed' && a.photo)
+      sending.images.push({ at: Date.now(), nonce: body.nonce, ok: !!attempt })
+      if (!attempt) return send(res, 404, null, 'NOT_FOUND')
+      res.writeHead(200, { 'content-type': 'application/octet-stream', ...CORS }); return res.end(attempt.photo.bytes)
     }
     if (path === 'send/result') {
       sending.results.push({ at: Date.now(), ...body })
@@ -409,7 +417,7 @@ const createZalo = () => {
     holdHidden: null, people: {}, friendDelay: () => 0, holdFriend: null, // people: số '84…' -> { uid, lookup?: mã lỗi tìm, request?: mã lỗi mời, drop?: 'lookup' | 'request' }
     hiddenPeople: [], groupList: [], groupListError: 0, // groupList: mã nhóm tài khoản còn tham gia (getlg/v4)
     oldMessages: [], oldPage: 4, oldMode: 'ok', // oldMessages: tin cũ của chat cá nhân, mới tới cũ; oldMode: 'ok' | 'im-lang' | 'loi'
-    sends: [], holdSend: null, sendCode: 0, sendSeq: 0, // gửi tin chữ: mỗi yêu cầu nhận được là một dòng của `sends`
+    sends: [], uploads: [], holdUpload: null, uploadCode: 0, holdSend: null, sendCode: 0, sendSeq: 0, // gửi tin chữ: mỗi yêu cầu nhận được là một dòng của `sends`
     sockets: new Set(), // holdHidden: một promise để trả danh sách chat ẩn chậm
   }
   const json = (res, value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
@@ -419,7 +427,7 @@ const createZalo = () => {
     if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(pageHtml(zalo.port)) }
     if (url.pathname === '/api/login/getServerInfo' && url.searchParams.has('cham')) return setTimeout(() => json(res, { error_code: 0, data: {} }), Number(url.searchParams.get('cham')))
     if (url.pathname === '/api/login/getServerInfo') return json(res, { error_code: 0, data: {} }) // như Zalo Web thật: chỉ địa chỉ này có imei
-    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { chat: [origin], group_cloud_message: [origin], group: [origin], group_poll: [origin], friend: [origin], profile: [origin] } } } })
+    if (url.pathname === '/api/login/getLoginInfo') return json(res, { error_code: 0, data: { error_code: 0, data: { uid: zalo.uid, zpw_enk: KEY_TEXT, zpw_service_map_v3: { chat: [origin], group_cloud_message: [origin], group: [origin], group_poll: [origin], friend: [origin], profile: [origin], file: [origin] } } } })
     if (url.pathname === '/chua-dang-nhap') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>Zalo giả chưa đăng nhập</title>') }
     if (url.pathname === '/me') return json(res, { error_code: 0, data: { profile: { userId: zalo.uid, displayName: zalo.name, ...zalo.profileExtra } } })
     if (url.pathname === '/groups') return json(res, { data: { gridInfoMap: Object.fromEntries(Object.entries(zalo.groupNames).map(([id, name]) => [id, { name, totalMember: 3 }])) } })
@@ -492,6 +500,28 @@ const createZalo = () => {
       const echo = [{ msgId, cliMsgId: String(params.clientId), uidFrom: '0', idTo: isGroup ? params.grid : params.toid, ts: String(Date.now()), msgType: 'webchat', content: params.message }]
       await zalo.pushSocket(isGroup ? 521 : 501, { data: isGroup ? { groupMsgs: echo } : { msgs: echo } })
       return
+    }
+    const photoStep = /^\/api\/(message|group)\/photo_original\/(upload|send)$/.exec(url.pathname)
+    if (photoStep && req.method === 'POST') {
+      const chunks = []; for await (const chunk of req) chunks.push(chunk)
+      const raw = Buffer.concat(chunks), isGroup = photoStep[1] === 'group'
+      if (photoStep[2] === 'upload') {
+        const params = JSON.parse(open(SECRETS.sessionKey, url.searchParams.get('params')))
+        // Thân multipart đúng một phần: giữa dòng trống đầu tiên và dấu kết thúc.
+        const boundary = /boundary=(.+)$/.exec(req.headers['content-type'])[1], start = raw.indexOf('\r\n\r\n') + 4, end = raw.lastIndexOf(`\r\n--${boundary}--`)
+        const call = { at: Date.now(), isGroup, type: url.searchParams.get('type'), threadId: isGroup ? params.grid : params.toid, params, head: raw.subarray(0, start).toString('latin1'), bytes: raw.subarray(start, end) }
+        zalo.uploads.push(call)
+        if (zalo.holdUpload) await zalo.holdUpload
+        if (zalo.uploadCode) return json(res, { error_code: zalo.uploadCode, error_message: 'x', data: null })
+        const photoId = 9000000000000 + zalo.uploads.length, done = params.chunkId === params.totalChunk
+        const data = done ? { photoId, normalUrl: `https://photo.zadn.vn/n/${photoId}.jpg`, hdUrl: `https://photo.zadn.vn/h/${photoId}.jpg`, thumbUrl: `https://photo.zadn.vn/t/${photoId}.jpg`, chunkId: params.chunkId, finished: true } : { photoId: -1, chunkId: params.chunkId, finished: false }
+        return json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, { error_code: 0, data }) })
+      }
+      const params = JSON.parse(open(SECRETS.sessionKey, new URLSearchParams(raw.toString()).get('params'))), msgId = String(7000000000000 + ++zalo.sendSeq)
+      zalo.sends.push({ at: Date.now(), photo: true, isGroup, threadId: isGroup ? params.grid : params.toid, text: params.desc, clientId: String(params.clientId), msgId, uid: zalo.uid, params })
+      if (zalo.holdSend) await zalo.holdSend
+      if (zalo.sendCode) return json(res, { error_code: zalo.sendCode, error_message: 'x', data: null })
+      return json(res, { error_code: 0, error_message: '', data: seal(SECRETS.sessionKey, { error_code: 0, data: { msgId: Number(msgId) } }) })
     }
     if (url.pathname === '/api/other/path') { zalo.requests.push({ kind: 'redirect-target', path: url.pathname, at: Date.now() }); return json(res, { error_code: 0 }) }
     if (url.pathname === '/api/group/getmg-v2' && req.method === 'POST') {
