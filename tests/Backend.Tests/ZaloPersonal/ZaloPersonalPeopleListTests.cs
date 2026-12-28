@@ -403,6 +403,10 @@ public sealed class ZaloPersonalPeopleListTests
     [InlineData("Lan 0912345678", false)]
     [InlineData("0912345678x", false)]
     [InlineData("Xuân", false)]
+    [InlineData("\u202A+84 912 345 678\u202C", true)]
+    [InlineData("\u200B0912\u200B345678\uFEFF", true)]
+    [InlineData("\u202ALan 0912345678\u202C", false)]
+    [InlineData("\u200B123456", false)]
     [InlineData("Alex", false)]
     [InlineData("", false)]
     public void Phone_only_names(string name, bool expected)

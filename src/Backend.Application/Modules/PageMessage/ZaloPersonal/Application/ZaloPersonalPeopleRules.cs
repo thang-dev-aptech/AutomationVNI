@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Backend.Shared.Text;
@@ -31,7 +32,14 @@ public static partial class ZaloPersonalPeopleRules
 
     /// <summary>
     /// Toàn chuỗi chỉ là một số điện thoại: không chữ nào, ít nhất 7 chữ số. Không dùng ClassifyPhone: hàm đó coi chữ x
-    /// là dấu che nên sẽ xoá tên "Xuân".
+    /// là dấu che nên sẽ xoá tên "Xuân". Số chép từ nơi khác hay bị bọc ký tự ẩn (đổi chiều chữ, khoảng trắng rộng 0,
+    /// BOM; loại Cf) nên bỏ chúng trước khi xét.
     /// </summary>
-    public static bool IsPhoneOnly(string value) => PhoneShape().IsMatch(value) && value.Count(char.IsAsciiDigit) >= 7;
+    public static bool IsPhoneOnly(string value)
+    {
+        var shown = string.Concat(value.EnumerateRunes()
+            .Where(x => Rune.GetUnicodeCategory(x) != UnicodeCategory.Format)
+            .Select(x => x.ToString()));
+        return PhoneShape().IsMatch(shown) && shown.Count(char.IsAsciiDigit) >= 7;
+    }
 }
