@@ -406,6 +406,29 @@ describe('gửi tin cho bạn Zalo chưa có hội thoại', () => {
     return result
   }
 
+  it('"Thử lại" lỗi mạng rồi CRM trả lượt đó: câu lỗi cũ cũng mất', async () => {
+    await heldPair()
+    await press(retryButton())
+    expect(screen.getByRole('alert')).toHaveTextContent('Không kết nối được')
+    conversations.c1 = view({ attempt: attempt({ text: 'X', requestId: posts()[0].body.requestId }) })
+    await wait(15000)
+    expect(retryButton()).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(box()).toHaveValue('Y')
+  })
+
+  it('POST cho người về tới khi đang xem hội thoại khác: không hỏi lại hội thoại đó', async () => {
+    const held = hold()
+    post = held.post
+    const result = await show(personUi('a'))
+    type('X')
+    await press(sendButton())
+    await move(result, conversationUi('c2'))
+    calls.length = 0
+    await run(() => held.ok())
+    expect(calls.filter((call) => call.url === toConversation('c2'))).toEqual([])
+  })
+
   it.each([
     ['da-gui', 'Y'],
     ['chua-gui', 'Y\nX'],

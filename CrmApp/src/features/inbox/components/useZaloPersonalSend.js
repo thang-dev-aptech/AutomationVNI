@@ -245,6 +245,7 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
         const sent = source && source.pending
         if (!sent || sent.requestId !== attempt?.requestId) continue
         source.pending = null
+        error = '' // câu lỗi của lần "Thử lại" trước cũng hết đúng.
         if (attempt.status !== 'chua-gui' && isDraft(source, sent)) clearDraft(from)
       }
       joinWaiting()
