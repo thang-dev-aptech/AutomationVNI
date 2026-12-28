@@ -18,6 +18,11 @@ public sealed class ZaloPersonalFriendRow
 /// <summary><see cref="Count"/>: số bạn CRM đang giữ. <see cref="State"/> chỉ có khi chưa đồng ý hoặc lệch phiên bản.</summary>
 public sealed record ZaloPersonalFriendsReply(ZaloPersonalPeopleStatus Status, int Count, ZaloPersonalShareState? State);
 
+/// <summary>Một người bạn tìm thấy. Không có mã Zalo: CRM chỉ cần <see cref="PersonId"/>.</summary>
+public sealed record ZaloPersonalPersonRow(Guid PersonId, string Name, string? AvatarUrl, Guid ChannelId, string AccountName, Guid? ConversationId);
+/// <summary><see cref="More"/>: còn người khớp ngoài trang này, nhân viên cần gõ thêm.</summary>
+public sealed record ZaloPersonalPeoplePage(IReadOnlyList<ZaloPersonalPersonRow> Items, bool More);
+
 public interface IZaloPersonalPeopleStore
 {
     /// <summary>null: máy không còn hiệu lực hoặc không phải của tài khoản này.</summary>
@@ -32,4 +37,10 @@ public interface IZaloPersonalPeopleStore
     /// </summary>
     Task<ZaloPersonalFriendsReply> ReplaceFriendsAsync(Guid deviceId, string zaloUserId, long version, Guid nonce,
         IReadOnlyList<ZaloPersonalFriendRow> people, CancellationToken ct);
+
+    /// <summary>
+    /// Bạn bè của các tài khoản đang kết nối và đang đồng ý, tên chứa <paramref name="query"/> (không phân biệt hoa thường
+    /// và dấu). Chỉ đọc. Vai trò do nơi gọi kiểm.
+    /// </summary>
+    Task<ZaloPersonalPeoplePage> SearchAsync(string query, Guid? channelId, CancellationToken ct);
 }

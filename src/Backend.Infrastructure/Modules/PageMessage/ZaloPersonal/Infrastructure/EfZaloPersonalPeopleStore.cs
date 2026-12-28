@@ -82,6 +82,29 @@ public sealed class EfZaloPersonalPeopleStore(AppDbContext db, TimeProvider cloc
         return new(ZaloPersonalPeopleStatus.Ok, count, null);
     }
 
+    private const int PageSize = 20;
+
+    public async Task<ZaloPersonalPeoplePage> SearchAsync(string query, Guid? channelId, CancellationToken ct)
+    {
+        var text = ZaloPersonalPeopleRules.SearchText(query);
+        // Toàn dấu thì bỏ dấu xong không còn gì, mẫu "%%" sẽ khớp mọi người.
+        if (text.Length < 2) return new([], false);
+        var pattern = "%" + text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+        var rows = await (from p in db.ZaloPersonalPeople.AsNoTracking()
+            join c in db.SocialChannels on p.SocialChannelId equals c.Id
+            join s in db.ZaloPersonalPeopleShares on p.SocialChannelId equals s.SocialChannelId
+            where p.IsFriend && c.IsActive && !c.IsDeleted && c.ChannelType == SocialChannelType.ZaloPersonal
+                && s.Choice == ZaloPersonalShareChoice.Agreed && (channelId == null || p.SocialChannelId == channelId)
+                && EF.Functions.Like(p.SearchName, pattern, "\\")
+            orderby p.SearchName, p.Id
+            select new ZaloPersonalPersonRow(p.Id, p.Name, p.AvatarUrl, c.Id, c.PageName,
+                db.PageConversations.Where(x => x.SocialChannelId == p.SocialChannelId && !x.IsDeleted
+                    && x.ExternalConversationId == "zalo-direct:" + p.ZaloUserId).Select(x => (Guid?)x.Id).FirstOrDefault()))
+            // Lấy dư một dòng để biết còn nữa.
+            .Take(PageSize + 1).ToListAsync(ct);
+        return new(rows.Take(PageSize).ToList(), rows.Count > PageSize);
+    }
+
     /// <summary>Thay toàn bộ danh sách, mỗi bước một câu lệnh cho cả lô (tới 5.000 người).</summary>
     private async Task ApplyFriendsAsync(Guid channelId, IReadOnlyList<ZaloPersonalFriendRow> people, CancellationToken ct)
     {

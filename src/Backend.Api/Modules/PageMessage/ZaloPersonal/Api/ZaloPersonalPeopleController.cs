@@ -6,11 +6,15 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Api;
 
-/// <summary>Bạn bè Zalo trên CRM. Mã Zalo và tên chỉ nằm trong thân yêu cầu, không vào địa chỉ hay nhật ký.</summary>
+/// <summary>
+/// Bạn bè Zalo trên CRM. Mã Zalo, tên và từ khoá tìm chỉ nằm trong thân yêu cầu, không vào địa chỉ hay nhật ký.
+/// Thẻ máy đưa dữ liệu lên, phiên đăng nhập CRM tìm. Không đặt [Authorize] ở lớp: sẽ gộp hai loại thẻ vào một đường.
+/// </summary>
 [ApiController]
 [Route("api/zalo-personal/people")]
 public sealed class ZaloPersonalPeopleController(IZaloPersonalPeopleStore store) : ControllerBase
 {
+    private const string Staff = "Admin,ContentManager,Reviewer";
     private const string DeviceScheme = "ZaloPersonalDevice";
 
     /// <summary>Lớp thường, không phải record: MVC ghi ToString() của tham số ở mức Trace, record sẽ in cả mã Zalo.</summary>
@@ -30,6 +34,24 @@ public sealed class ZaloPersonalPeopleController(IZaloPersonalPeopleStore store)
         /// <summary>Mã giấy phép "contact-list" đã đọc ra danh sách này.</summary>
         public Guid? Nonce { get; init; }
         public List<ZaloPersonalFriendRow?>? People { get; init; }
+    }
+
+    /// <summary>Như trên: từ khoá thường là tên người.</summary>
+    public sealed class SearchRequest
+    {
+        public string? Q { get; init; }
+        public Guid? ChannelId { get; init; }
+    }
+
+    [HttpPost("search")]
+    [Authorize(Roles = Staff)]
+    [RequestSizeLimit(4 * 1024)]
+    public async Task<IActionResult> Search([FromBody] SearchRequest request, CancellationToken ct)
+    {
+        // PostgreSQL không nhận ký tự NUL.
+        if (request.Q?.Trim() is not { Length: >= 2 and <= 100 } query || query.Contains('\0'))
+            return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Gõ từ 2 đến 100 ký tự để tìm."));
+        return Ok(ApiResponse.Ok(await store.SearchAsync(query, request.ChannelId, ct)));
     }
 
     [HttpPut("friends")]
