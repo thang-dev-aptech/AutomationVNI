@@ -135,6 +135,42 @@
   flex-shrink: 0;
 }
 
+.crm-zalo-person__header {
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.crm-zalo-person__text {
+  min-width: 0;
+}
+
+.crm-zalo-person__name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.crm-zalo-person__account,
+.crm-zalo-person__empty {
+  font-size: 13px;
+  color: var(--crm-text-muted);
+}
+
+.crm-zalo-person__empty {
+  margin: auto;
+}
+
+.crm-inbox-open-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--crm-text);
+}
+
 .crm-chat-messages {
   flex: 1;
   padding: 20px;

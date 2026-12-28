@@ -1,7 +1,6 @@
 import React from 'react'
 import Avatar from '../../../shared/components/Avatar'
-
-const NO_NAME = 'Bạn Zalo chưa có tên'
+import { NO_NAME } from './zaloPersonalSendText'
 
 /** Bạn bè Zalo khớp từ khoá, dưới danh sách hội thoại. */
 export default function ZaloPeopleResults({ items, more, error, shownConversationIds, selectedPersonId, onSelect }) {

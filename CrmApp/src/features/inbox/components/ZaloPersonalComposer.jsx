@@ -152,7 +152,8 @@ export default function ZaloPersonalComposer({ conversationId, personId, onConve
       )}
       {unsure}
       {alert}
-      {mode.hidden ? guide : (
+      {/* Khung người chưa có hội thoại không có hướng dẫn trả lời: chưa bật gửi thì hiện lý do với ô soạn khoá. */}
+      {mode.hidden && !personId ? guide : (
         <>
           <div className="crm-zalo-send-status" data-tone={stale ? 'warning' : mode.tone} data-testid="zalo-send-status" role="status">
             <span>{stale && !gone ? 'Mất kết nối với CRM, chưa gửi được' : mode.text}</span>
