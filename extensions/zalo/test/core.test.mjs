@@ -1680,6 +1680,10 @@ test('tên người: gộp khoảng trắng, bỏ ký tự điều khiển, cắ
   for (const phone of ['0912 345 678', '+84 912-345-678', '(028) 3812.3456',
     // Trùng ví dụ của ZaloPersonalPeopleListTests (IsPhoneOnly): ký tự ẩn loại Cf không cứu được một số điện thoại.
     '\u202A+84 912 345 678\u202C', '\u200B0912\u200B345678\uFEFF', '\u00010912 345 678']) assert.equal(core.personName(phone), '', JSON.stringify(phone))
+  // Gạch ngang dài, chữ số toàn chiều rộng và ký tự không hiện (ngoài loại Cf). Trùng Phone_only_names_in_disguise ở backend.
+  for (const phone of ['0912\u2013345\u2013678', '0912\u2014345 678', '\u221284 912 345 678', '\uFF10\uFF19\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18', '\uFF08\uFF10\uFF19\uFF11\uFF09 234\uFF0E5678',
+    '0912\uFE0F345678', '\u31640912345678', '0912\u034F345678', '\u28000912 345 678']) assert.equal(core.personName(phone), '', JSON.stringify(phone))
+  for (const name of ['Lan \u2013 0912345678', 'Nhà 12\u201314', 'Lan\u3164 0912345678', 'Kho \uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17', '\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', '12\u201334', 'Lan \u2764\uFE0F 2']) assert.equal(core.personName(name), name, JSON.stringify(name))
   assert.equal(core.personName('Lan 0912345678'), 'Lan 0912345678')
   assert.equal(core.personName('\u202ALan 0912345678\u202C'), '\u202ALan 0912345678\u202C')
   assert.equal(core.personName('\u200B123456'), '\u200B123456')

@@ -1699,7 +1699,8 @@ const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
 const CONTACT_FRESH_MS = 3 * 24 * 3600000 // lấy lỗi nhiều ngày thì không còn dựa vào danh sách để nói "Chưa kết bạn"
 const CONTACT_NO_MAX = 3000 // người được báo riêng là "chưa là bạn" trong lúc chưa có đủ danh sách
 const contactsOf = state => state.pairedUid && state.contacts?.uid === state.pairedUid ? state.contacts : { uid: state.pairedUid } // chưa ghép thì cả hai đều trống, không được coi là khớp
-const contactPart = (state, patch) => ({ contacts: { ...contactsOf(state), ...patch } })
+// askedFor: lượt đọc (nonce) mà lời hẹn đọc lại này thay cho; lời hẹn khác đặt đè thì bỏ.
+const contactPart = (state, patch) => ({ contacts: { ...contactsOf(state), ...('asked' in patch && { askedFor: '' }), ...patch } })
 const friendBook = state => {
   const own = !!state.pairedUid && state.contactIds?.uid === state.pairedUid ? state.contactIds : {}
   const split = value => new Set(typeof value === 'string' && value ? value.split(',') : [])
@@ -1788,7 +1789,7 @@ const receivedPhotos = async data => {
 const pushShare = async only => {
   const ids = only === undefined ? (await zaloTabs().catch(() => [])).map(tab => tab.id) : [only]
   await Promise.all(ids.map(async id => {
-    if (!tabs.get(id)) await ensureTabs() // phần nền vừa thức dậy: hỏi các tab xong mới biết tab thuộc tài khoản nào
+    if (!tabs.get(id)) await within(ensureTabs(), 3000) // phần nền vừa thức dậy: hỏi các tab xong mới biết tab thuộc tài khoản nào; tab treo không được giữ chân nút Ngắt
     const docId = docMem.get(id) ?? (await loadTabDocs())[id]?.docId
     const { out } = await withShare((version, state) => {
       const uid = tabs.get(id) || ''
@@ -1913,7 +1914,7 @@ const peopleShareAction = async ({ uid, on, version }) => {
 const giveUpList = async (state, wait, retryAt) => {
   const link = await linkOf(state)
   if (link !== wait.link || state.pairedUid !== wait.uid || currentShare(state, link) !== wait.version) return save(dropWait(state, wait.nonce))
-  await save({ ...dropWait(state, wait.nonce), peopleSent: { ...sentOf(state), error: 'chua-gui-duoc' }, ...contactPart(state, { asked: true, retryAt }) })
+  await save({ ...dropWait(state, wait.nonce), peopleSent: { ...sentOf(state), error: 'chua-gui-duoc' }, ...contactPart(state, { asked: true, retryAt, askedFor: wait.nonce }) })
 }
 /** Phần nền vừa khởi động mà còn dấu `peopleWait`: danh sách đã mất cùng bộ nhớ. */
 let peopleRecovered = null
@@ -1937,13 +1938,22 @@ const sendPeople = async job => {
       : { state, reply: callCrm(state, 'PUT', 'people/friends', { zaloUserId: job.uid, version, nonce: job.nonce, people }, 60000) })
     if (!out) break
     const { status, data, raw } = await out.reply
-    if (heldList !== job) return
+    const sentNow = () => ({ peopleSent: { uid: job.uid, at: Date.now(), count: Number.isSafeInteger(data?.count) ? data.count : people.length, cut: job.cut, error: '', coTen: people.filter(p => p.name).length, coAnh: people.filter(p => p.avatar).length } })
+    if (heldList !== job) {
+      // Đã bỏ cuộc (ví dụ CRM trả 403 cho lời gọi khác) mà CRM vẫn nhận đúng lượt này: không cần đọc lại nữa.
+      if (status === 200) await locked(async () => {
+        const state = await load()
+        if (contactsOf(state).askedFor !== job.nonce || await linkOf(state) !== job.link || state.pairedUid !== job.uid || state.peopleShare?.version !== job.version) return
+        await save({ ...sentNow(), ...contactPart(state, { asked: false, retryAt: 0 }) })
+        announce()
+      })
+      return
+    }
     if (status === 200) {
       await locked(async () => {
         const state = await load()
         if (heldList !== job || await linkOf(state) !== job.link) return
-        const count = Number.isSafeInteger(data?.count) ? data.count : people.length
-        await save({ ...dropWait(state, job.nonce), peopleSent: { uid: job.uid, at: Date.now(), count, cut: job.cut, error: '', coTen: people.filter(p => p.name).length, coAnh: people.filter(p => p.avatar).length } })
+        await save({ ...dropWait(state, job.nonce), ...sentNow() })
       })
       break
     }
@@ -2663,7 +2673,7 @@ const finalizeRun = async (run, answer, before = 0, memberIds = [], known = new 
           patch.peopleWait = { link, uid: run.uid, version, nonce: run.nonce, at: receivedAt }
         } else if (version !== null && answer.banBe.ds.length && state.peopleWait?.nonce === run.nonce && !contactsOf(state).asked) {
           // Đang đồng ý mà trang không đưa tên (chưa nhận lựa chọn, hay đọc theo phiên bản khác): đọc lại sau. Zalo trả 0 dòng thì giữ lịch cũ.
-          Object.assign(patch.contacts, { asked: true, retryAt: receivedAt + PEOPLE_AGAIN_MS })
+          Object.assign(patch.contacts, { asked: true, askedFor: '', retryAt: receivedAt + PEOPLE_AGAIN_MS })
         }
       }
     } else if (run.oldId) {

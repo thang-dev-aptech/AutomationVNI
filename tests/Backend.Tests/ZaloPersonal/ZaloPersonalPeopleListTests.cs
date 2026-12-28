@@ -411,4 +411,25 @@ public sealed class ZaloPersonalPeopleListTests
     [InlineData("", false)]
     public void Phone_only_names(string name, bool expected)
         => Assert.Equal(expected, ZaloPersonalPeopleRules.IsPhoneOnly(name));
+
+    // Gạch ngang dài, chữ số toàn chiều rộng và ký tự không hiện (ngoài loại Cf). Trùng ví dụ của core.test.mjs (personName).
+    [Theory]
+    [InlineData("0912\u2013345\u2013678", true)]
+    [InlineData("0912\u2014345 678", true)]
+    [InlineData("\u221284 912 345 678", true)]
+    [InlineData("\uFF10\uFF19\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18", true)]
+    [InlineData("\uFF08\uFF10\uFF19\uFF11\uFF09 234\uFF0E5678", true)]
+    [InlineData("0912\uFE0F345678", true)]
+    [InlineData("\u31640912345678", true)]
+    [InlineData("0912\u034F345678", true)]
+    [InlineData("\u28000912 345 678", true)]
+    [InlineData("Lan \u2013 0912345678", false)]
+    [InlineData("Nhà 12\u201314", false)]
+    [InlineData("Lan\u3164 0912345678", false)]
+    [InlineData("Kho \uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17", false)]
+    [InlineData("\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16", false)]
+    [InlineData("12\u201334", false)]
+    [InlineData("Lan \u2764\uFE0F 2", false)]
+    public void Phone_only_names_in_disguise(string name, bool expected)
+        => Assert.Equal(expected, ZaloPersonalPeopleRules.IsPhoneOnly(name));
 }

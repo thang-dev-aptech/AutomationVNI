@@ -1177,9 +1177,11 @@
   const personName = value => {
     if (typeof value !== 'string') return ''
     const name = value.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim().slice(0, 200).trim().toWellFormed()
-    const shown = name.replace(/\p{Cf}/gu, '') // số chép từ nơi khác hay bị bọc ký tự ẩn
+    // Số chép từ nơi khác hay bị bọc ký tự ẩn: loại Cf và vài ký tự không hiện thuộc loại khác.
+    const shown = name.replace(/[\p{Cf}\u034F\u115F\u1160\u2800\u3164\uFE00-\uFE0F\uFFA0]/gu, '')
     if (!shown.trim()) return ''
-    return /^[0-9\s+.\-()]+$/.test(shown) && shown.replace(/[^0-9]/g, '').length >= 7 ? '' : name
+    // Chữ số, ngoặc, dấu cộng, chấm có cả dạng toàn chiều rộng; gạch nối gồm mọi loại gạch và dấu trừ.
+    return /^[0-9\uFF10-\uFF19\s+.()\p{Pd}\u2212\uFF08\uFF09\uFF0B\uFF0E]+$/u.test(shown) && shown.replace(/[^0-9\uFF10-\uFF19]/g, '').length >= 7 ? '' : name
   }
   /** Danh sách bạn bè → [{ id, name, avatar }], null khi không có dòng nào đọc được. Chỉ đọc đúng các trường dùng tới; số điện thoại không bao giờ được đụng. */
   const readFriendPeople = payload => {
