@@ -7,6 +7,13 @@ const sendView = (res) => {
   return view
 }
 
+// Khung chat của một người bạn: `{ conversationId, view }`; view hỏng cũng là không rõ kết quả.
+const personView = (res) => {
+  const data = res.data?.data
+  if (typeof data?.view?.mode !== 'string') throw new Error('Trạng thái gửi không hợp lệ')
+  return data
+}
+
 export const inboxApi = {
   exportMessage: async (id, format) => {
     const res = await crmApi.get(`/CrmInbox/message/${id}/export`, { params: { format }, responseType: 'blob' })
@@ -33,6 +40,23 @@ export const inboxApi = {
   listZaloMembers: async (id, { search, take }) => {
     const res = await crmApi.get(`/CrmInbox/message/${id}/zalo-members`, { params: { search: search || undefined, take } })
     return res.data?.data || res.data
+  },
+
+  // Từ khoá chỉ nằm trong thân yêu cầu: URL được ghi vào nhật ký truy cập.
+  searchZaloPeople: async (q, channelId, signal) => {
+    const res = await crmApi.post('/zalo-personal/people/search', { q, channelId }, { signal, timeout: 15000 })
+    if (!Array.isArray(res.data?.data?.items)) throw new Error('Kết quả tìm không hợp lệ')
+    return res.data.data
+  },
+
+  getZaloPersonSend: async (personId) => {
+    const res = await crmApi.get(`/zalo-personal/send/people/${personId}`, { timeout: 15000 })
+    return personView(res)
+  },
+
+  sendToZaloPerson: async (personId, requestId, text) => {
+    const res = await crmApi.post(`/zalo-personal/send/people/${personId}`, { requestId, text }, { timeout: 30000 })
+    return personView(res)
   },
 
   zaloSendState: async (conversationId) => {
