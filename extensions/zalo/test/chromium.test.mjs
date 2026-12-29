@@ -5959,7 +5959,7 @@ test('Chromium 1.15.0: CRM từ chối thì chỉ báo ở nút, Zalo lỗi thì
 
 // ── 1.15.1: ảnh của chat chưa hiện trên màn hình ──
 test('Chromium 1.15.1: danh sách bạn bè có ảnh thì chat chưa cuộn tới vẫn có ảnh ở CRM; người không có chat và chat ẩn thì không', { timeout: 180000 }, async () => {
-  const photo = name => `https://s120-ava-talk.zadn.vn/0/${name}.jpg`
+  const photo = name => `https://s120-26-ava-talk.zadn.vn/0/${name}.jpg?key=k_1&time=1802891962`
   const w = await memberWorld({ 1001: memberInfo(2) }, world => {
     world.crm.contactList = true
     world.zalo.contacts = ['100001', '100004', '880999999']

@@ -1468,6 +1468,27 @@ test('1.11.0: ảnh chat chỉ từ máy chủ ảnh của Zalo, đúng loại n
   assert.deepEqual(core.rowAvatar(['https://la.example.com/x.jpg?khoa=1', 'data:,x'], false), { url: null, bo: ['la.example.com'] })
 })
 
+test('1.20.0: nhận ảnh có chữ ký của máy chủ ảnh kiểu mới, đúng hai tham số key và time', () => {
+  const signed = (time = 1802891962, key = 'aB3_x-9') => `https://s120-26-ava-talk.zadn.vn/204/abc.jpg?key=${key}&time=${time}`
+  const group = 'https://s120-26-ava-grp-talk.zadn.vn/204/abc.jpg?key=a&time=1802891962'
+  assert.equal(core.chatAvatar(signed(), false), signed()); assert.equal(core.chatAvatar(group, true), group); assert.equal(core.chatAvatar(signed(), true), null)
+  const bare = signed().split('?')[0]
+  for (const query of ['?key=a', '?time=1', '?time=1&key=a', '?key=&time=1', '?key=a&time=', '?key=a&time=x', '?key=a&time=1&zpw_sek=b', '?zpw_sek=b&key=a&time=1', '?key=a%20&time=1', '?key=a&time=1#x', '?key=a&time=1?key=a&time=1'])
+    assert.equal(core.validAvatarUrl(bare + query), false, query)
+  assert.equal(core.validAvatarUrl('https://la.example.com/a.jpg?key=a&time=1'), false)
+  // Ký lại hay đổi cỡ vẫn là một ảnh; tệp khác là ảnh khác.
+  assert.deepEqual(core.rowAvatar([signed(), signed(1802999999, 'khac').replace('s120', 's240')], false), { url: signed(), bo: [] })
+  assert.notEqual(core.avatarKey(signed()), core.avatarKey(signed().replace('abc', 'abd')))
+})
+
+test('1.20.0: cùng một ảnh chỉ gửi lại khi hạn chữ ký xa hơn ít nhất 7 ngày', () => {
+  const at = time => `https://s120-26-ava-talk.zadn.vn/204/abc.jpg?key=k&time=${time}`, now = 1802891962, day = 86400, plain = 'https://s120-ava-talk.zadn.vn/a.jpg'
+  assert.equal(core.newerAvatar(undefined, at(now)), true); assert.equal(core.newerAvatar(at(now), undefined), false); assert.equal(core.newerAvatar(undefined, null), false)
+  assert.equal(core.newerAvatar(at(now), at(now)), false); assert.equal(core.newerAvatar(at(now), at(now + 7 * day - 1)), false)
+  assert.equal(core.newerAvatar(at(now), at(now + 7 * day)), true); assert.equal(core.newerAvatar(at(now + 7 * day), at(now)), false, 'không lùi về hạn cũ')
+  assert.equal(core.newerAvatar(at(now), at(now).replace('abc', 'abd')), true); assert.equal(core.newerAvatar(plain, plain.replace('s120', 's240')), false)
+})
+
 test('1.11.0: danh sách chat giữ ảnh khi lên lại; ảnh thành viên chỉ nhận ảnh người hợp lệ', () => {
   const avatar = 'https://s120-ava-talk.zadn.vn/a.jpg'
   const { chats } = core.includeChats([{ threadId: '7', isGroup: false, name: 'A', avatar }], [{ threadId: '7', isGroup: false, name: 'A', lastAt: 5 }], new Set())

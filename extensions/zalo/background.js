@@ -1179,7 +1179,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       let changed = 0
       const selectedChats = (learned.selectedChats || state.selectedChats || []).map(chat => {
         const photo = C.isHiddenChat(hidden, chat) ? null : photos.get(C.chatKey(chat))
-        if (!photo || C.avatarKey(photo) === C.avatarKey(chat.avatar)) return chat
+        if (!C.newerAvatar(chat.avatar, photo)) return chat
         changed += 1
         return { ...chat, avatar: photo }
       })
@@ -2947,7 +2947,7 @@ const technicalReport = async () => {
   return {
     nhanTaiKhoan: await accountReport(state),
     phienBan: chrome.runtime.getManifest().version, trangThai: statusOf(state, await hiddenKnown(state)), daThayDangNhap: !!state.observed?.fromLogin, daThayTen: !!state.observed && state.observed.name !== 'Tài khoản Zalo',
-    soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: hidden.size,
+    soTabZalo: tabs.size, soChatTrongDanhSach: (state.chatDirectory || []).length, soChatCoAnh: (state.selectedChats || []).filter(chat => chat.avatar).length, soChatDaChon: (state.selectedChats || []).length, soChatAn: hidden.size,
     dangCho: await readStore('queue', 'count'), daBo: state.dropped || 0, loiMang: state.netError || '', soLanLoiLienTiep: state.failures || 0,
     setup: state.deviceToken && state.setup?.[state.pairedUid] ? { status: state.setup[state.pairedUid].status, nhom: state.setup[state.pairedUid].groups?.filter(id => !C.isHiddenGroup(hidden, id)).length ?? null, xong: (await historyPublic(state)).groupsDone, synced: !!state.setup[state.pairedUid].syncedAt } : null,
     lichSu: await historyReport(state), tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
@@ -3257,7 +3257,9 @@ chrome.runtime.onInstalled.addListener(details => {
   if (details?.reason === 'update') locked(async () => {
     const state = await load()
     if (!state.deviceToken || state.pairRestore || state.pairSettled === false || !state.selectedChats?.length) return
-    await save({ selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1 })
+    // Bản trước 1.20.0 bỏ mọi ảnh có chữ ký: đọc lại danh sách bạn bè ngay, không đợi tới lượt của ngày hôm sau.
+    const oldPhotos = /^1\.(?:\d|1\d)\./.test(details.previousVersion || '') && contactsOf(state).triedAt
+    await save({ selectionPending: true, selectionRevision: (state.selectionRevision || 0) + 1, ...(oldPhotos ? contactPart(state, { triedAt: 0 }) : {}) })
   }).then(() => drain()).catch(() => {})
 })
 chrome.runtime.onStartup.addListener(() => { configurePanel().catch(() => {}) })
