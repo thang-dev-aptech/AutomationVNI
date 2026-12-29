@@ -212,7 +212,7 @@ public static class ZaloCampaignPause { NguoiDung="nguoi-dung", DungAnToan="dung
 
 | Điều kiện, xét từ trên xuống | Mục |
 |---|---|
-| có bất kỳ lượt `Sent` | `Sent` từ **mọi** trạng thái; `SentAt` = giờ nhận lượt đó; `ResentManually` = lượt đó không phải `IsCampaign`. Lượt chiến dịch **khác** của mục còn chờ máy thì xoá trong cùng giao dịch |
+| có bất kỳ lượt `Sent` | `Sent` từ **mọi** trạng thái; `AttemptId` = chính lượt đó, để sau này sổ thu lại bằng chứng thì còn nhận ra; `SentAt` = giờ nhận lượt đó; `ResentManually` = lượt đó không phải `IsCampaign`. Lượt chiến dịch **khác** của mục còn chờ máy thì xoá trong cùng giao dịch |
 | mục `Sending` mà lượt không còn | `Failed` / `khong-con-chat` |
 | lượt `Unknown`, mục `Sending` hoặc `Sent` | `Unknown`, `EverUnknown = true` |
 | lượt `NotSent`, đã nhận (`ClaimedAt != null`) hoặc là lượt gửi lại bằng tay; mục `Sending`, `Unknown`, `Sent` | `Failed`, lý do của lượt |
@@ -238,7 +238,7 @@ Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên k
 | `LateProofAfterRetryPreventsASecondSend` | mục `Failed` được đưa về `Waiting`, bằng chứng của lượt cũ tới → `Sent`, tick tiếp không giao (C14) |
 | `LateProofWhileTheRetryIsWaitingForADevice` | lượt A hôm qua `NotSent`, gửi lại tạo lượt B đang chờ, bằng chứng của A tới → máy hỏi nhận thì không có việc, B bị xoá, mục `Sent` (C14) |
 | `EverUnknownSurvivesLaterNotSent` | Chưa rõ → máy báo chưa gửi → `Failed`, `EverUnknown` vẫn đúng |
-| `ReleasedProofTurnsTheItemUnknownEvenWhenDone` | chiến dịch `Done`, sổ lấy lại dòng tin cho lượt khác có đúng mã → `ListDueChannelsAsync` có kênh này, mục `Unknown`, chiến dịch vẫn `Done` |
+| `ReleasedProofTurnsTheItemUnknownEvenWhenDone` | chiến dịch `Done`, sổ lấy lại dòng tin cho lượt khác có đúng mã; {`AttemptId` còn nguyên, đã bấm gửi lại nên `AttemptId` trống trước khi bằng chứng tới} → `ListDueChannelsAsync` có kênh này, mục `Unknown`, chiến dịch vẫn `Done` |
 | `StaffCancelSkipsTheItem` | huỷ trong hội thoại → `Skipped`, tick tiếp không giao (C29) |
 | `FailedManualResendIsFailedNotResent` | "Chưa rõ" → "Gửi lại" → không gửi được → `Failed`, `ResentManually == false` (C30) |
 | `ManualResendKeepsTheItemUnknownUntilItSettles` | lượt gửi lại chờ → đã nhận: mục `Unknown`, `Resending`; rồi `Sent` với `ResentManually`, hoặc `Unknown` nếu lại chưa rõ |
@@ -329,7 +329,7 @@ Mã từ chối: `chien-dich-tat`, `chi-nhom`, `tai-khoan-khong-dung-duoc`, `thi
 - Người theo thẻ mà không gửi được → dòng `Excluded/khong-gui-duoc`; mang thẻ "Không liên hệ Zalo" (chọn bằng cách nào cũng vậy) → `Excluded/khong-lien-he`; chữ rỗng hoặc quá 2.000 → `Excluded/qua-dai`.
 - Một hội thoại một mục. Thứ tự: nhóm, từng người, rồi theo thẻ xếp theo tên. Quá 1.000 mục kể cả dòng bị bỏ → `qua-nhieu-nguoi`.
 - Tên chốt: nhóm lấy tên nhóm; 1-1 lấy `CrmCustomers.DisplayName` rồi `ParticipantName`; mỗi bước qua `RealName`. Thiếu thì lưu `null`.
-- `UpdateAsync` đòi đúng `Version` (`da-doi` nếu lệch) rồi tăng `Version`. `Draft`: thay được cả người nhận. `Active` chưa tới `StartAt`, `Paused`, hoặc `Done` còn mục gửi lại được: chỉ đổi mẫu, chữ thay tên, ảnh, giờ, hạn; người nhận gửi lên bị bỏ qua; trạng thái → `Paused/cho-xac-nhan`. Còn lại → `khong-sua-duoc`. Sau khi sửa, mục `Waiting` và `Excluded/qua-dai` được xét lại độ dài.
+- `UpdateAsync` đòi đúng `Version` (`da-doi` nếu lệch) rồi tăng `Version`. `Draft`: thay được cả người nhận. `Active` chưa tới `StartAt`, `Paused`, hoặc `Done` còn mục gửi lại được: chỉ đổi mẫu, chữ thay tên, ảnh, giờ, hạn; người nhận gửi lên bị bỏ qua; trạng thái → `Paused/cho-xac-nhan`. Còn lại → `khong-sua-duoc`. Sửa một chiến dịch `Done` thì trong cùng giao dịch đưa luôn các mục gửi lại được về `Waiting` bằng hàm `RequeueFailedAsync` (khớp lại một lần, `SyncAsync`, rồi mới lấy mục; Việc 7 dùng lại). Vì vậy tập người sẽ nhận **luôn** là các mục `Waiting`, cho xem trước, bỏ chọn, xét độ dài lẫn lúc bắt đầu. Sau khi sửa, mục `Waiting` và `Excluded/qua-dai` được xét lại độ dài.
 - `KeepImage` giữ ảnh cũ; ảnh cũ đã bị xoá thì `sai-anh`. Ảnh mã hoá bằng `IZaloPersonalSendProtector`.
 
 - [ ] **Viết test:** `CreatesOneItemPerConversation` (3 nhóm, 2 khách theo thẻ, một khách chọn hai cách → 5 mục, C1); `RejectsForeignUnreceivedOrTooMany` (3 trường hợp, bảng chiến dịch rỗng, C2); `SameRequestCreatesOneCampaign` (cả khi hai yêu cầu song song, C3); `UnknownVariableIsNamed` (`Details == ["{ten_khachh}"]`, C4); `MissingOrNumericNamesUseTheFallback` (C5); `NamesAreFrozenAtPreview` (đổi tên khách rồi gửi: chữ gửi bằng chữ đã xem, C7); `ConversationTagOrCustomerTagMatches`; `NoContactGroupIsExcluded`; `OnlyTheOverlongRecipientIsExcluded`; `StaleVersionIsRefused`; `ModeOffAndGroupsRefuse` (C26); `TestModeOffersOnlyTestConversations`; `ThousandRecipientsUseAFixedNumberOfQueries` (đếm lệnh bằng `DbCommandInterceptor`: 10 và 1.000 người cùng số câu `SELECT`).
@@ -364,14 +364,14 @@ public sealed record ZaloCampaignSituation(string Code, DateTime? At, string? Na
 Thêm mã: `can-xem-lai`, `can-xac-nhan`, `dung-an-toan`, `da-xu-ly`, `het-han`, `mat-anh`, `khong-co-muc`.
 
 - **Gửi lại được** (`Retryable`), một biểu thức dùng chung: `Failed && !EverUnknown && !Gone`.
-- `StartAsync`: từ `Draft` hoặc `Paused/cho-xac-nhan`; `version` lệch → `can-xem-lai`; đã `Active` cùng `version` → trả thành công, không đổi gì. Kiểm lại công tắc, mức `Groups`, giờ, hạn ngừng còn ở tương lai, ảnh còn. `skipItemIds` → `Excluded/bo-chon`. Không còn mục `Waiting` hay `Sending` mà có mục gửi lại được (sửa từ chiến dịch đã xong) → đưa các mục đó về `Waiting` như `RetryFailedAsync`. Vẫn không có mục nào → `khong-co-nguoi-nhan`. `StartAt` trống hoặc đã qua → `now`. Người bấm thành `Sender*`; `CreatorName` không đổi.
+- `StartAsync`: từ `Draft` hoặc `Paused/cho-xac-nhan`; `version` lệch → `can-xem-lai`; đã `Active` cùng `version` → trả thành công, không đổi gì. Kiểm lại công tắc, mức `Groups`, giờ, hạn ngừng còn ở tương lai, ảnh còn. `skipItemIds` → `Excluded/bo-chon`. Không còn mục `Waiting` nào sau khi bỏ chọn → `khong-co-nguoi-nhan`, không lưu gì; không bao giờ tự lấy thêm mục khác. `StartAt` trống hoặc đã qua → `now`. Người bấm thành `Sender*`; `CreatorName` không đổi.
 - `PauseAsync`: `Active` → `Paused/nguoi-dung`, rút lượt đang chờ. Lượt đã nhận để nguyên.
 - `ResumeAsync`: `cho-xac-nhan` → `can-xac-nhan`; tài khoản còn tạm dừng gửi → `dung-an-toan`; kênh không hoạt động → `tai-khoan-khong-dung-duoc`; công tắc `Off` → `chien-dich-tat`. Người bấm thành `Sender*`; `FirstUnreceivedAt` của mọi mục chờ về `null`.
 - `CancelAsync`: `Draft` → xoá hẳn; khác → `Cancelled`, rút lượt đang chờ; được cả khi công tắc `Off`.
 - `SkipItemAsync`: `Waiting` → `Skipped`; `Sending` mà lượt còn chờ → `MarkNotSent(da-huy)`; khác → `da-xu-ly`.
-- `RetryFailedAsync`: `version` lệch → `da-doi`, không làm gì; làm được thì tăng `Version`. Nhờ vậy một lần bấm bị phát lại, kể cả sau lần bấm của người khác, không tạo thêm lượt. `Cancelled`, `Draft` hoặc `cho-xac-nhan` → `khong-sua-duoc`; quá hạn → `het-han`; có ảnh mà ảnh đã xoá → `mat-anh`. Gọi `ZaloPersonalSendLedger.RematchAsync` cho hội thoại của các mục có lượt còn nội dung, rồi `SyncAsync`, rồi mới lấy mục; mục → `Waiting`, `AttemptId = null`. `Done` → `Active`, xoá `FinishedAt`, người bấm thành `Sender*`.
+- `RetryFailedAsync`: `version` lệch → `da-doi`, không làm gì; làm được thì tăng `Version`. Nhờ vậy một lần bấm bị phát lại, kể cả sau lần bấm của người khác, không tạo thêm lượt. `Cancelled`, `Draft` hoặc `cho-xac-nhan` → `khong-sua-duoc`; quá hạn → `het-han`; có ảnh mà ảnh đã xoá → `mat-anh`. Gọi `RequeueFailedAsync`: `ZaloPersonalSendLedger.RematchAsync` cho hội thoại của các mục có lượt còn nội dung, rồi `SyncAsync`, rồi mới lấy mục; mục → `Waiting`, `AttemptId = null`. `Done` → `Active`, xoá `FinishedAt`, người bấm thành `Sender*`.
 - `SituationAsync` dùng chính `PickAsync`, để dòng trạng thái không nói khác việc giao. Xét lần lượt: `nhap`, `tam-dung`, `xong`, `da-huy`, `da-hen` (At), `chien-dich-tat`, `chua-bat`, `ngoai-gio` (At), `het-luot`, `cho-may`, `ban-cu-anh`, `cho-chien-dich` (Name: chiến dịch xếp trước đang có mục giao được hoặc đang gửi), `cho-dong-bo`, `mai-gui-tiep`, `dang-gui`.
-- `Text` của một mục chỉ có khi mục sẽ nhận tin với mẫu hiện tại (`Waiting`, hoặc mục gửi lại được khi `cho-xac-nhan` không còn mục chờ). `q` so tên không phân biệt hoa thường.
+- `Text` của một mục chỉ có khi mục sẽ nhận tin với mẫu hiện tại (`Waiting`). `q` so tên không phân biệt hoa thường.
 - Nhật ký: `TaoChienDich`, `SuaChienDich`, `BatDauChienDich`, `TamDungChienDich`, `TiepTucChienDich`, `GuiLaiChienDich`, `HuyChienDich`; chỉ người, giờ, kênh.
 
 - [ ] **Viết test:**
@@ -385,6 +385,8 @@ Thêm mã: `can-xem-lai`, `can-xac-nhan`, `dung-an-toan`, `da-xu-ly`, `het-han`,
 | `RetryTakesEachFailedItemOnce` | bấm hai lần cùng `version` → mỗi mục 1 lượt mới, lần hai `da-doi`; bấm A, thất bại, bấm B, thất bại, phát lại A → không lượt mới; không lấy `EverUnknown`, `Gone`, `Unknown`, `Sent` (C14, C15, C30) |
 | `RetryRematchesFirst` | bản tin đã lưu chứng minh đã gửi → mục `Sent`, không giao lại (C14) |
 | `RetryNeedsAFreshDeadlineAndImage`, `EditedDoneCampaignResendsOnlyFailedOnes` | §4 |
+| `DeselectingEveryoneNeverPullsInOthers` | tạm dừng, A `Failed`, B `Waiting`; sửa, bỏ chọn B, bắt đầu → `khong-co-nguoi-nhan`, A vẫn `Failed`, không lượt nào |
+| `EditedDoneCampaignExcludesTheNowOverlongOne` | hai mục `Failed`, mẫu mới làm A quá 2.000 → xem trước: A `Excluded/qua-dai`, B có chữ; chỉ B nhận |
 | `ResumeBeforeSyncDoesNotFailItems` | tạm dừng 3 ngày, danh sách chat rỗng → không mục nào `Failed`; đồng bộ xong thì gửi (C28) |
 | `ResumerBecomesTheSenderButTheSignatureStays` | lượt mang tên người mới; chữ vẫn tên người tạo |
 | `ResumeIsRefusedWhileTheAccountIsHalted` | C16 |
