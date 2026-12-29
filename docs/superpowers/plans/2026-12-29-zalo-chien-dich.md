@@ -115,7 +115,7 @@ public class ZaloCampaignModel {
   Guid CreatorUserId; string CreatorName; string AccountName;      // chốt lúc tạo, dùng cho {ten_nhan_vien}, {ten_trang}
   Guid SenderUserId; string SenderName;                            // người chịu trách nhiệm hiện tại
   DateTime? StartAt; int FromMinute, ToMinute; DateTime? StopAfter;
-  int Version; Guid? LastRetryRequestId; DateTime CreatedAt, UpdatedAt; DateTime? FinishedAt; }
+  int Version; DateTime CreatedAt, UpdatedAt; DateTime? FinishedAt; }
 
 public class ZaloCampaignItemModel {
   Guid Id, CampaignId, SocialChannelId, PageConversationId; bool IsGroup; int Position; string? Name /*300*/;
@@ -171,7 +171,7 @@ Quyết định:
 - **Đếm lúc nhận.** Một hàm `CountClaim(state, now, isCampaign)`: đổi ngày thì đặt **cả hai** số về 0 rồi mới cộng.
 - **Không gán người, không "Đã trả lời".** Trong sổ, lượt `IsCampaign` bỏ `AssignIfFreeAsync`, và dùng `TouchAsync` thay `ApplyAsync`; áp ở cả `AttachAsync` và `ConfirmAsync`. `TouchAsync` = `ApplyAsync` trừ `InboxStatus`, `LastReadAtUtc`, `UnreadCount`; hai hàm dùng chung phần còn lại, không chép.
 - **Khớp lại.** Ứng viên của `RematchAsync` thêm: `IsCampaign && NotSent && ClaimedAt != null` (cả ảnh). Ảnh "Chưa rõ" vẫn chỉ khớp sau khi nhân viên xác nhận, như hiện nay. Lượt "Chưa rõ" và lượt đã xác nhận được khớp trước, lượt `NotSent` sau. Tin gõ tay giữ nguyên điều kiện.
-- **Bản tin thấy lại tới trước.** `IsCampaignEchoAsync` đúng khi hội thoại có lượt `IsCampaign` mà: cùng `ZaloMessageId`; hoặc `ClaimedAt != null`, `ZaloMessageId == null`, còn nội dung, giờ tin trong cùng khoảng như `RematchAsync`, và cùng chữ (hoặc cùng là ảnh với cùng chữ kèm). Khoảng giờ và so chữ/ảnh tách thành hàm dùng chung với `RematchAsync`. Trả sai khi hội thoại có lượt **gửi tay từ CRM** cùng mã tin, hoặc cùng khớp giờ và chữ (hay ảnh): tin tay được ưu tiên. Đường nhận tin: đúng thì `TouchAsync`, sai thì `ApplyAsync` như cũ. Tin gửi thẳng từ điện thoại trùng chữ trong cùng khoảng giờ là sai số thiết kế §9 đã chấp nhận.
+- **Bản tin thấy lại tới trước.** `IsCampaignEchoAsync` đúng khi hội thoại có lượt `IsCampaign` mà: cùng `ZaloMessageId`; hoặc `ClaimedAt != null`, `ZaloMessageId == null`, còn nội dung, giờ tin trong cùng khoảng như `RematchAsync`, và cùng chữ (hoặc cùng là ảnh với cùng chữ kèm). Khoảng giờ và so chữ/ảnh tách thành hàm dùng chung với `RematchAsync`. Thứ tự quyết định: (1) lượt nào trong hội thoại đã giữ đúng mã tin này thì theo lượt đó, chiến dịch → đúng, gửi tay → sai; (2) không ai giữ mã thì xét chữ, có lượt **gửi tay từ CRM** cùng khớp giờ và chữ (hay ảnh) → sai; (3) có lượt chiến dịch khớp → đúng. Đường nhận tin: đúng thì `TouchAsync`, sai thì `ApplyAsync` như cũ. Tin gửi thẳng từ điện thoại trùng chữ trong cùng khoảng giờ là sai số thiết kế §9 đã chấp nhận.
 
 - [ ] **Viết test:**
 
@@ -184,6 +184,7 @@ Quyết định:
 | `CampaignNeverAssignsOrMarksReplied` — {chữ, ảnh} × {kết quả trước, bản tin trước, kết quả mất rồi "Khách đã nhận"} | hội thoại `New`, chưa ai phụ trách, 2 chưa đọc, `LastReadAtUtc` không đổi; đoạn xem trước và giờ tin cuối đã đổi; đúng 1 dòng tin (C18) |
 | `OwnPhoneMessageStillMarksReplied` | tin tự gửi khác chữ, hoặc ngoài khoảng giờ → `Replied`, chưa đọc 0 |
 | `ManualSendOfTheSameTextStillMarksReplied` | lượt chiến dịch `NotSent`, nhân viên gửi tay đúng chữ đó từ CRM trong 60 giây; {bản tin trước, kết quả trước, kết quả mất} → `Replied`, được gán người, dòng tin thuộc lượt tay |
+| `ExactIdWinsOverSameContent` | ảnh chiến dịch đã báo mã X (chưa có dòng tin), nhân viên gửi tay cùng ảnh cùng chữ, rồi bản tin X tới → số chưa đọc và trạng thái giữ nguyên, X thuộc lượt chiến dịch |
 | `ClaimedNotSentCampaignIsMatchedByContent` (chữ, ảnh) và `ManualNotSentIsNotMatched` | lượt chiến dịch → `Sent`; lượt tay giữ `NotSent` |
 | `ResendOfACampaignAttemptIsManual` | lượt mới `IsCampaign == false`, `CampaignItemId` giữ nguyên, được gán người và "Đã trả lời" |
 
@@ -228,7 +229,7 @@ Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên k
 4. `Active` hoặc `Paused` (trừ `cho-xac-nhan`) không còn mục `Waiting`/`Sending` → `Done`, `FinishedAt = now`.
 5. `Done` quá 24 giờ → xoá ảnh (giữ `HasImage`). `Draft` có `UpdatedAt` quá 24 giờ → xoá cả chiến dịch.
 
-`DueChannels` = kênh có chiến dịch `Active`; hoặc mục `Sending`; hoặc mục chưa `Sent` có lượt `Sent`; hoặc việc của bước 2, 3, 5 đang chờ. `ListDueChannelsAsync` gộp thêm các kênh này.
+`DueChannels` = kênh có chiến dịch `Active`; hoặc mục `Sending`; hoặc mục chưa `Sent` có lượt `Sent`; hoặc mục `Sent` mà lượt `AttemptId` đã bị sổ trả về `Unknown` và không còn lượt `Sent` nào (tìm từ phía lượt `Unknown` có `CampaignItemId`); hoặc việc của bước 2, 3, 5 đang chờ. `ListDueChannelsAsync` gộp thêm các kênh này.
 
 - [ ] **Viết test:** một `[Theory]` phủ từng dòng của bảng `SyncAsync`; và
 
@@ -237,6 +238,7 @@ Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên k
 | `LateProofAfterRetryPreventsASecondSend` | mục `Failed` được đưa về `Waiting`, bằng chứng của lượt cũ tới → `Sent`, tick tiếp không giao (C14) |
 | `LateProofWhileTheRetryIsWaitingForADevice` | lượt A hôm qua `NotSent`, gửi lại tạo lượt B đang chờ, bằng chứng của A tới → máy hỏi nhận thì không có việc, B bị xoá, mục `Sent` (C14) |
 | `EverUnknownSurvivesLaterNotSent` | Chưa rõ → máy báo chưa gửi → `Failed`, `EverUnknown` vẫn đúng |
+| `ReleasedProofTurnsTheItemUnknownEvenWhenDone` | chiến dịch `Done`, sổ lấy lại dòng tin cho lượt khác có đúng mã → `ListDueChannelsAsync` có kênh này, mục `Unknown`, chiến dịch vẫn `Done` |
 | `StaffCancelSkipsTheItem` | huỷ trong hội thoại → `Skipped`, tick tiếp không giao (C29) |
 | `FailedManualResendIsFailedNotResent` | "Chưa rõ" → "Gửi lại" → không gửi được → `Failed`, `ResentManually == false` (C30) |
 | `ManualResendKeepsTheItemUnknownUntilItSettles` | lượt gửi lại chờ → đã nhận: mục `Unknown`, `Resending`; rồi `Sent` với `ResentManually`, hoặc `Unknown` nếu lại chưa rõ |
@@ -273,7 +275,7 @@ internal static readonly string[] CampaignRoles = ["Admin", "ContentManager"];
 
 **`PickAsync`** đọc theo lô, số truy vấn không phụ thuộc số mục. Bỏ qua tạm thời mục: từng người khi mức là `Groups`; `ZaloPersonalSend` không `Allows`; hội thoại có lượt đang mở; đã có lượt `IsCampaign` trong ngày với `ClaimedAt >= DayStartUtc` và trạng thái khác `NotSent`; lượt mới nhất là `khong-gui-duoc` trong 10 phút. Thẻ "Không liên hệ Zalo" (`CrmTagSystemKeys.ZaloNoContact`) xét ở `CrmTagLinks` của hội thoại và `CrmCustomerTagLinks` của khách có danh tính `(SocialChannelId, ParticipantExternalId)`. Chữ lấy từ `ZaloCampaignTemplate.Render` với tên đã chốt.
 
-**`ClaimAsync`**: với lượt `IsCampaign`, `CampaignRefusalAsync` kiểm lại trước khi giao. Việc đầu tiên là khoá dòng mục (`SELECT … FROM "ZaloCampaignItems" WHERE "Id" = … FOR UPDATE`) rồi mới đọc `Gone`, và giữ khoá tới lúc commit: xoá khách xong trước thì máy không nhận được, xoá khách tới sau thì chờ. Trả `khong-lien-he` khi có thẻ; `rut-lai` khi mục không còn `Sending` với đúng `AttemptId` này, mục `Gone`, chiến dịch không còn `Active`, ngoài giờ, quá hạn, mức công tắc không cho, đủ 150, người gửi mất quyền, hoặc hội thoại đã nhận tin chiến dịch trong ngày. Có lý do thì `MarkNotSent` rồi xét lượt sau trong hàng.
+**`ClaimAsync`**: với lượt `IsCampaign`, `CampaignRefusalAsync` kiểm lại trước khi giao. Việc đầu tiên là khoá dòng mục (`SELECT … FROM "ZaloCampaignItems" WHERE "Id" = … FOR UPDATE`) rồi mới đọc `Gone`, và giữ khoá tới lúc commit: xoá khách xong trước thì máy không nhận được, xoá khách tới sau thì chờ. Đường nhận tin đã khoá dòng `SocialChannels` trước khi đối soát, nên bằng chứng không thể chen vào giữa `SyncAsync` và lúc ghi `Claimed`; giữ nguyên khoá đó. "Lúc giao tin" đối với thẻ "Không liên hệ Zalo" là lúc đọc thẻ trong giao dịch này: thẻ lưu xong trước đó thì không gửi, thẻ lưu sau đó coi như gắn sau khi đã giao; không thêm khoá vào đường gắn thẻ. Trả `khong-lien-he` khi có thẻ; `rut-lai` khi mục không còn `Sending` với đúng `AttemptId` này, mục `Gone`, chiến dịch không còn `Active`, ngoài giờ, quá hạn, mức công tắc không cho, đủ 150, người gửi mất quyền, hoặc hội thoại đã nhận tin chiến dịch trong ngày. Có lý do thì `MarkNotSent` rồi xét lượt sau trong hàng.
 
 - [ ] **Viết test:**
 
@@ -345,7 +347,7 @@ Task<ZaloCampaignResult<Guid>?> PauseAsync(Guid id, Guid userId, CancellationTok
 Task<ZaloCampaignResult<Guid>?> ResumeAsync(Guid id, Guid userId, CancellationToken ct);
 Task<ZaloCampaignResult<Guid>?> CancelAsync(Guid id, Guid userId, CancellationToken ct);
 Task<ZaloCampaignResult<Guid>?> SkipItemAsync(Guid id, Guid itemId, Guid userId, CancellationToken ct);
-Task<ZaloCampaignResult<Guid>?> RetryFailedAsync(Guid id, Guid requestId, Guid userId, CancellationToken ct);
+Task<ZaloCampaignResult<Guid>?> RetryFailedAsync(Guid id, int version, Guid userId, CancellationToken ct);
 Task<IReadOnlyList<ZaloCampaignListRow>> ListAsync(CancellationToken ct);     // mới nhất trước, 200 dòng
 Task<ZaloCampaignDetail?> GetAsync(Guid id, CancellationToken ct);
 Task<ZaloCampaignItems?> ItemsAsync(Guid id, string? filter, string? q, int page, CancellationToken ct);   // 50 dòng mỗi trang
@@ -367,7 +369,7 @@ Thêm mã: `can-xem-lai`, `can-xac-nhan`, `dung-an-toan`, `da-xu-ly`, `het-han`,
 - `ResumeAsync`: `cho-xac-nhan` → `can-xac-nhan`; tài khoản còn tạm dừng gửi → `dung-an-toan`; kênh không hoạt động → `tai-khoan-khong-dung-duoc`; công tắc `Off` → `chien-dich-tat`. Người bấm thành `Sender*`; `FirstUnreceivedAt` của mọi mục chờ về `null`.
 - `CancelAsync`: `Draft` → xoá hẳn; khác → `Cancelled`, rút lượt đang chờ; được cả khi công tắc `Off`.
 - `SkipItemAsync`: `Waiting` → `Skipped`; `Sending` mà lượt còn chờ → `MarkNotSent(da-huy)`; khác → `da-xu-ly`.
-- `RetryFailedAsync`: `requestId == LastRetryRequestId` → thành công, không làm gì. `Cancelled`, `Draft` hoặc `cho-xac-nhan` → `khong-sua-duoc`; quá hạn → `het-han`; có ảnh mà ảnh đã xoá → `mat-anh`. Gọi `ZaloPersonalSendLedger.RematchAsync` cho hội thoại của các mục có lượt còn nội dung, rồi `SyncAsync`, rồi mới lấy mục; mục → `Waiting`, `AttemptId = null`. `Done` → `Active`, xoá `FinishedAt`, người bấm thành `Sender*`.
+- `RetryFailedAsync`: `version` lệch → `da-doi`, không làm gì; làm được thì tăng `Version`. Nhờ vậy một lần bấm bị phát lại, kể cả sau lần bấm của người khác, không tạo thêm lượt. `Cancelled`, `Draft` hoặc `cho-xac-nhan` → `khong-sua-duoc`; quá hạn → `het-han`; có ảnh mà ảnh đã xoá → `mat-anh`. Gọi `ZaloPersonalSendLedger.RematchAsync` cho hội thoại của các mục có lượt còn nội dung, rồi `SyncAsync`, rồi mới lấy mục; mục → `Waiting`, `AttemptId = null`. `Done` → `Active`, xoá `FinishedAt`, người bấm thành `Sender*`.
 - `SituationAsync` dùng chính `PickAsync`, để dòng trạng thái không nói khác việc giao. Xét lần lượt: `nhap`, `tam-dung`, `xong`, `da-huy`, `da-hen` (At), `chien-dich-tat`, `chua-bat`, `ngoai-gio` (At), `het-luot`, `cho-may`, `ban-cu-anh`, `cho-chien-dich` (Name: chiến dịch xếp trước đang có mục giao được hoặc đang gửi), `cho-dong-bo`, `mai-gui-tiep`, `dang-gui`.
 - `Text` của một mục chỉ có khi mục sẽ nhận tin với mẫu hiện tại (`Waiting`, hoặc mục gửi lại được khi `cho-xac-nhan` không còn mục chờ). `q` so tên không phân biệt hoa thường.
 - Nhật ký: `TaoChienDich`, `SuaChienDich`, `BatDauChienDich`, `TamDungChienDich`, `TiepTucChienDich`, `GuiLaiChienDich`, `HuyChienDich`; chỉ người, giờ, kênh.
@@ -380,7 +382,7 @@ Thêm mã: `can-xem-lai`, `can-xac-nhan`, `dung-an-toan`, `da-xu-ly`, `het-han`,
 | `ConcurrentStartsDispatchOnce` | 2 `StartAsync` + 2 tick song song → 1 lượt |
 | `PauseWithdrawsWaitingButLetsClaimedFinish` | §4 |
 | `EditedTemplateReachesOnlyTheRemaining`, `EditWhileClaimedNeverResends` | C25 |
-| `RetryTakesEachFailedItemOnce` | bấm hai lần cùng mã → mỗi mục 1 lượt mới; không lấy `EverUnknown`, `Gone`, `Unknown`, `Sent` (C14, C15, C30) |
+| `RetryTakesEachFailedItemOnce` | bấm hai lần cùng `version` → mỗi mục 1 lượt mới, lần hai `da-doi`; bấm A, thất bại, bấm B, thất bại, phát lại A → không lượt mới; không lấy `EverUnknown`, `Gone`, `Unknown`, `Sent` (C14, C15, C30) |
 | `RetryRematchesFirst` | bản tin đã lưu chứng minh đã gửi → mục `Sent`, không giao lại (C14) |
 | `RetryNeedsAFreshDeadlineAndImage`, `EditedDoneCampaignResendsOnlyFailedOnes` | §4 |
 | `ResumeBeforeSyncDoesNotFailItems` | tạm dừng 3 ngày, danh sách chat rỗng → không mục nào `Failed`; đồng bộ xong thì gửi (C28) |
@@ -424,7 +426,7 @@ internal static class ZaloCampaignGate
 | `GET setup`, `GET ""`, `GET {id}`, `POST {id}/items/search {filter,q,page}`, `GET {id}/image` | xem |
 | `POST recipients/search {channelId,groups,q}`, `GET recipients/tags?channelId=` | sửa |
 | `POST ""`, `PUT {id}`: multipart, trường `data` (JSON của `ZaloCampaignForm`) và `image` tuỳ chọn | sửa |
-| `POST {id}/start {version,skipItemIds}`, `/pause`, `/resume`, `/cancel`, `/retry {requestId}`, `/items/{itemId}/skip` | sửa |
+| `POST {id}/start {version,skipItemIds}`, `/pause`, `/resume`, `/cancel`, `/retry {version}`, `/items/{itemId}/skip` | sửa |
 
 Theo quy ước của `ZaloPersonalSendController`: `ApiResponse`, `UserId()`, giới hạn cỡ yêu cầu như đường gửi ảnh. Từ chối: 409, mã `ZALO_CAMPAIGN_REFUSED`, `Data = { reason, details }`. Không có chiến dịch: 404. Ảnh trả kèm `Cache-Control: no-store` và `X-Content-Type-Options: nosniff`.
 
@@ -468,7 +470,7 @@ Theo quy ước của `ZaloPersonalSendController`: `ApiResponse`, `UserId()`, g
 - "Tiếp tục" hoặc "Gửi lại" khi `SignsWithCreator` và người bấm khác người tạo: `ConfirmDialog` "Tin vẫn ký tên <tên người tạo>."
 - `het-han` hoặc `mat-anh`: mở phần sửa kèm lý do. Dòng "Chưa rõ" có chữ "Mở hội thoại để xác nhận hoặc gửi lại". `Resending` hiện "Đang gửi lại bằng tay"; `ResentManually` hiện "Đã gửi lại bằng tay". Mục không còn tên hiện "Khách đã xoá", hoặc "Chưa có tên" khi hội thoại còn.
 
-- [ ] **Viết test:** đúng nút theo từng trạng thái và vai trò; nút gửi lại dùng cùng `requestId` khi lỗi mạng rồi bấm lại; `mat-anh` mở phần sửa; hỏi lại khi tên ký khác; bộ lọc gọi máy chủ đúng tham số; phản hồi cũ không đè.
+- [ ] **Viết test:** đúng nút theo từng trạng thái và vai trò; nút gửi lại kèm `version` đang hiện, gặp `da-doi` thì tải lại chi tiết và không tự bấm lại; `mat-anh` mở phần sửa; hỏi lại khi tên ký khác; bộ lọc gọi máy chủ đúng tham số; phản hồi cũ không đè.
 - [ ] **Viết code**, lint, build, commit `feat(crm): theo dõi chiến dịch`.
 
 ### Việc 13: Tài liệu, chạy toàn bộ, review
