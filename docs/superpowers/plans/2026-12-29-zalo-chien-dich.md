@@ -217,7 +217,7 @@ public static class ZaloCampaignPause { NguoiDung="nguoi-dung", DungAnToan="dung
 | lượt `Unknown`, mục `Sending` hoặc `Sent` | `Unknown`, `EverUnknown = true` |
 | lượt `NotSent`, đã nhận (`ClaimedAt != null`) hoặc là lượt gửi lại bằng tay; mục `Sending`, `Unknown`, `Sent` | `Failed`, lý do của lượt |
 | lượt `NotSent`, chưa nhận, `IsCampaign`, mục `Sending`: `da-huy` → `Skipped`; `khong-lien-he` → `Skipped`; `chua-goi` → `Failed`; mục `Gone` → `Failed`/`khong-con-chat` | |
-| như trên, lý do còn lại | `Waiting`, `AttemptId = null`, **xoá lượt đó**; lý do `khong-may-nhan` hoặc `qua-lau` thì `CampaignNotBefore = now + 60 giây` |
+| như trên, lý do còn lại | `Waiting`, `AttemptId = null`, **xoá lượt đó** (riêng `khong-gui-duoc` thì giữ lượt, vì `PickAsync` cần mốc của nó để chờ 10 phút); lý do `khong-may-nhan` hoặc `qua-lau` thì `CampaignNotBefore = now + 60 giây` |
 | lượt còn chờ hoặc đã nhận | giữ nguyên: lượt chiến dịch thì mục là `Sending`; lượt "Gửi lại" bằng tay thì mục vẫn `Unknown` tới khi lượt đó có kết quả, và không giữ chiến dịch lại |
 
 Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên không bị lượt cũ kéo về "Không gửi được", nhưng bằng chứng "đã gửi" của lượt cũ vẫn có tác dụng.
@@ -267,9 +267,8 @@ internal static readonly string[] CampaignRoles = ["Admin", "ContentManager"];
 
 `SettleAsync(channelId, ct)` gọi `InChannelAsync(channelId, async () => (true, await DispatchAsync(channelId, ct)), ct)`. Chỉ nhịp nền giao lượt chiến dịch.
 
-**`DispatchAsync`** dừng (trả `false`) khi: `ZaloCampaign` `Off`; gửi tin `Off`; công tắc tài khoản tắt; đang tạm dừng; kênh không còn hoạt động hoặc đang xoá; kênh có **bất kỳ** lượt `Waiting`/`Claimed`; `CampaignNotBefore > now`; `CampaignClaimedToday >= LimitFor(DailyLimit)` hoặc `ClaimedToday >= DailyLimit` (tính theo ngày hiện tại); không có máy sẵn sàng. Rồi duyệt chiến dịch `Active`, `StartAt <= now`, đang trong giờ, chưa quá hạn, xếp theo `StopAfter` (null cuối), `StartAt`, `CreatedAt`:
+**`DispatchAsync`** — việc đầu tiên, trước mọi điều kiện dừng ở dưới (kể cả không có máy, công tắc tắt, đang có lượt chờ): mọi chiến dịch `Active`, `StartAt <= now` mà người chịu trách nhiệm bị khoá hoặc không còn vai trò trong `CampaignRoles` → `Paused/nguoi-gui`, lưu lại; mở khoá người đó về sau không tự chạy tiếp. Sau đó dừng khi: `ZaloCampaign` `Off`; gửi tin `Off`; công tắc tài khoản tắt; đang tạm dừng; kênh không còn hoạt động hoặc đang xoá; kênh có **bất kỳ** lượt `Waiting`/`Claimed`; `CampaignNotBefore > now`; `CampaignClaimedToday >= LimitFor(DailyLimit)` hoặc `ClaimedToday >= DailyLimit` (tính theo ngày hiện tại); không có máy sẵn sàng. Rồi duyệt chiến dịch `Active`, `StartAt <= now`, đang trong giờ, chưa quá hạn, xếp theo `StopAfter` (null cuối), `StartAt`, `CreatedAt`:
 
-- Người chịu trách nhiệm bị khoá hoặc không còn vai trò trong `CampaignRoles` → `Paused/nguoi-gui`, sang chiến dịch sau.
 - Có ảnh mà không máy nào gửi được ảnh → bỏ qua chiến dịch này.
 - `PickAsync` trả mục đầu tiên giao được; ghi `Gone` → `Failed/khong-con-chat` và xoá tên; `NoContact` → `Skipped/khong-lien-he`; `Unreceived` → đặt `FirstUnreceivedAt` nếu trống, đã quá 24 giờ thì `Failed/khong-gui-duoc`; mục nhận lại được thì xoá `FirstUnreceivedAt`.
 - Có mục: `InsertAsync(… requestId: Guid.NewGuid()` cho **mỗi** lượt (không dùng mã của mục: lượt cũ còn giữ lại để đối chiếu)`, staffId: SenderUserId, staffName: SenderName, campaignItemId, isCampaign: true)`, chép ảnh bằng một câu `INSERT … SELECT` vào `ZaloPersonalSendImages`, mục → `Sending` với `AttemptId`. Trả `true`. Mỗi lần nhiều nhất một lượt.
@@ -290,13 +289,13 @@ internal static readonly string[] CampaignRoles = ["Admin", "ContentManager"];
 | `ClaimedNotSentIsNotDispatchedAgain`, `UnknownIsNotDispatchedAgain` | tick qua 3 ngày, không lượt mới (C13, C15) |
 | `NoContactTagAddedLater` — {thẻ khách, thẻ hội thoại, thẻ hội thoại nhóm} × {trước khi giao, khi lượt đang chờ máy} | không tin, `Skipped` (C17) |
 | `ResumesAfterZaloWasClosed`, `ResumesAfterRestart` (kho dựng lại từ đầu) | không hội thoại nào có 2 tin (C19, C20) |
-| `LockedSenderPausesTheCampaign` (bị khoá; mất vai trò; cả khi lượt đang chờ máy) | `Paused/nguoi-gui` (C22) |
+| `LockedSenderPausesTheCampaign` (bị khoá; mất vai trò; cả khi lượt đang chờ máy; cả khi không máy nào mở: khoá → tick → mở khoá → nối máy → tick) | `Paused/nguoi-gui`, không lượt mới tới khi có người bấm "Tiếp tục" (C22) |
 | `ImageCampaignWaitsForANewerExtensionWithoutBlockingOthers` | máy 1.17: chiến dịch chữ tạo sau vẫn chạy; máy 1.18: ảnh đi đúng, ảnh tạm bị xoá khi xong (C24, C31) |
 | `ModeOffDispatchesNothing`, `GroupsModeLeavesDirectItemsWaiting` | C26 |
 | `UnreceivedChatsWaitAndThenContinue`, `UnreceivedForADayFails` | C28; không chặn chiến dịch sau |
 | `EarliestDeadlineGoesFirst`, `BlockedCampaignDoesNotBlockTheNext` | §8 |
 | `BacksOffAMinuteWhenNoDeviceClaims` | trong 60 giây không có lượt mới |
-| `OpenOrRecentlyRefusedConversationIsSkippedForNow` | mục khác được giao trước |
+| `OpenOrRecentlyRefusedConversationIsSkippedForNow` | mục khác được giao trước; lượt chiến dịch bị từ chối `khong-gui-duoc` lúc máy hỏi, hội thoại nhận lại ngay: 9 phút sau chưa giao, 11 phút sau giao đúng 1 lần |
 | `PurgeInProgressDispatchesNothing` | C23, phần giao |
 
 - [ ] **Viết code**, build, commit `feat(zalo): giao từng tin của chiến dịch`.
