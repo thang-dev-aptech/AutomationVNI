@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.19.0')
+  assert.equal(manifest.version, '1.20.0')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1538,15 +1538,24 @@ test('1.15.0 historyEnded: đọc được cả bản ghi của bản cũ', () =
   assert.deepEqual([undefined, g(), g({ doneReason: 'het-luot' }), { calls: 1, cursor: null, done: false, doneReason: '' }, { calls: 0, cursor: null, done: true, doneReason: 'trung-ma' }].map(core.historyEnded), [false, false, false, false, false])
   assert.deepEqual([g({ ended: true }), g({ doneReason: 'het-tin' }), g({ doneReason: 'zalo-10002' }), g({ doneReason: 'khong-con-tro' }), g({ cursor: null })].map(core.historyEnded), [true, true, true, true, true])
 })
-test('1.15.0 moreView: chỉ của đúng liên kết, đợi quá 10 phút thì bỏ, kết quả cũ thì ẩn', () => {
-  const now = 1_000_000_000, more = (status, age, extra = {}) => ({ id: 'x', link: 'L', groupId: '123', status, at: now - age, ...extra })
-  assert.equal(core.moreView(null, 'L', now), null)
-  assert.equal(core.moreView(more('waiting', 0), 'M', now), null)
-  assert.equal(core.moreView(more('waiting', 0), null, now), null)
-  assert.deepEqual(core.moreView(more('waiting', 599999), 'L', now), { groupId: '123', status: 'waiting', added: null, ended: false, reason: '' })
-  assert.deepEqual(core.moreView(more('waiting', 600000), 'L', now), { groupId: '123', status: 'error', added: null, ended: false, reason: 'qua-lau' })
-  assert.deepEqual(core.moreView(more('done', 5, { added: 30, ended: true }), 'L', now), { groupId: '123', status: 'done', added: 30, ended: true, reason: '' })
-  assert.equal(core.moreView(more('done', 600000), 'L', now), null)
+test('1.20.0 roundGroups: mọi nhóm CRM đã nhận trừ nhóm ẩn, trùng mã và đã hết tin; nhóm vừa có tin đi trước', () => {
+  const g = (threadId, lastAt) => ({ threadId, isGroup: true, lastAt })
+  const many = Array.from({ length: 40 }, (_, i) => g(String(7000 + i), i + 1))
+  assert.equal(core.roundGroups({ chats: many, hidden: new Set() }).length, 40, 'không bị giới hạn 15 nhóm')
+  const chats = [g('1001', 5), g('g1002', 9), g('1003', 7), g('1004', 1), g('1005', 3), g('g1005', 4), { threadId: '555', isGroup: false, lastAt: 99 }, g('1006')]
+  const groups = { 1004: { done: true, doneReason: 'het-tin' }, 1001: { done: true, doneReason: 'du-100', cursor: '7', calls: 2 } }
+  assert.deepEqual(core.roundGroups({ chats, hidden: new Set(['1003']), groups }), ['1002', '1001', '1006'])
+})
+test('1.20.0 roundView: chỉ của đúng lần ghép và đúng tài khoản, chỉ có số đếm; hết việc thì chốt', () => {
+  const round = { id: 'x', link: 'L', uid: 'U', status: 'running', reason: '', left: ['1001', '1002'], total: 5, people: 3, peopleTotal: 5, added: 40, tin: 60, at: 1 }
+  for (const [link, uid] of [['M', 'U'], ['L', 'V'], ['', 'U'], [null, undefined]]) assert.equal(core.roundView(round, link, uid), null)
+  assert.equal(core.roundView(null, 'L', 'U'), null)
+  assert.deepEqual(core.roundView(round, 'L', 'U'), { status: 'running', reason: '', done: 3, total: 5, peopleDone: 2, peopleTotal: 5, peopleReason: '', added: 40, tin: 60, etaMs: 5 * 17500, overDay: false })
+  assert.equal(core.settleRound(round), round)
+  assert.equal(core.settleRound({ ...round, left: [] }).status, 'running')
+  assert.deepEqual(['status', 'reason'].map(key => core.settleRound({ ...round, status: 'paused', reason: 'nguoi-dung', left: [], people: 0 })[key]), ['done', ''])
+  assert.deepEqual([0, 1, 60, 61].map(core.roundEtaMs), [0, 17500, 1050000, 3617500])
+  assert.equal(core.roundView({ ...round, left: Array(201).fill('1'), total: 201, people: 0 }, 'L', 'U').overDay, true)
 })
 
 test('1.16.0: gói xin tin cũ đúng định dạng, con trỏ lạ thì không tạo gói', () => {
