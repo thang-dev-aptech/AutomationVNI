@@ -170,15 +170,20 @@ export const isSending = (attempt) => attempt?.status === 'cho-may' || attempt?.
 // 4xx là máy chủ đã từ chối; còn lại không biết yêu cầu đã tới hay chưa nên giữ requestId.
 const isRefusal = (error) => error?.response?.status >= 400 && error.response.status < 500
 
-export default function useZaloPersonalSend(conversationId, { onSent, personId, onConversation } = {}) {
+export default function useZaloPersonalSend(conversationId, { onSent, personId, onConversation, onLinked } = {}) {
   const key = draftKey(conversationId, personId)
   const [state, setState] = useState({ id: null, view: null, stale: false, error: '' })
   const [busy, setBusy] = useState(false)
   const session = useRef(null)
   const onSentRef = useRef(onSent)
   const onConversationRef = useRef(onConversation)
+  const onLinkedRef = useRef(onLinked)
   const told = useRef(null)
-  useLayoutEffect(() => { onSentRef.current = onSent; onConversationRef.current = onConversation })
+  useLayoutEffect(() => {
+    onSentRef.current = onSent
+    onConversationRef.current = onConversation
+    onLinkedRef.current = onLinked
+  })
 
   useEffect(() => {
     let alive = true
@@ -267,7 +272,10 @@ export default function useZaloPersonalSend(conversationId, { onSent, personId, 
       const id = data.conversationId
       if (!id || owner !== epoch) return
       linkDraft(personId, id)
-      if (!alive || told.current === id) return
+      if (told.current === id) return
+      // Đã rời khung vẫn phải báo người này đã có hội thoại; chỉ việc chuyển khung mới cần khung còn mở.
+      onLinkedRef.current?.(id)
+      if (!alive) return
       told.current = id
       onConversationRef.current?.(id)
     }

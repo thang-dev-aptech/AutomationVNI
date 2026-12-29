@@ -5,7 +5,7 @@ import { draftKey } from './useZaloPersonalSend'
 import { NO_NAME } from './zaloPersonalSendText'
 
 /** Khung chat trống của một người bạn chưa có hội thoại. Mở ra không ghi gì; gửi tin đầu tiên mới có hội thoại. */
-export default function ZaloPersonDraft({ person, onBack, onConversation, variables, narrow, notice }) {
+export default function ZaloPersonDraft({ person, onBack, onConversation, onLinked, variables, narrow, notice }) {
   const name = person.name || NO_NAME
 
   return (
@@ -29,6 +29,7 @@ export default function ZaloPersonDraft({ person, onBack, onConversation, variab
           key={draftKey(null, person.personId)}
           personId={person.personId}
           onConversation={onConversation}
+          onLinked={onLinked}
           accountName={person.accountName}
           variables={variables}
           narrow={narrow}

@@ -250,6 +250,38 @@ describe('gửi tin cho bạn Zalo chưa có hội thoại', () => {
     expect(screen.queryByTestId('guide')).toBeNull()
   })
 
+  it.each([
+    ['CRM trả 500', (config) => fail(config, 500)],
+    ['mất mạng', () => lost()],
+  ])('hỏi trạng thái lần đầu hỏng (%s): báo mất kết nối, hỏi lại rồi hiện ô soạn', async (_, broken) => {
+    const usual = crmApi.defaults.adapter
+    crmApi.defaults.adapter = broken
+    await show(personUi('a'))
+    expect(screen.getByRole('status')).toHaveTextContent('Mất kết nối với CRM, chưa gửi được')
+    expect(screen.queryByTestId('guide')).toBeNull()
+    crmApi.defaults.adapter = usual
+    await wait(15000)
+    expect(box()).not.toBeDisabled()
+    expect(screen.queryByText('Mất kết nối với CRM, chưa gửi được')).toBeNull()
+  })
+
+  it('hội thoại đã có mà hỏi trạng thái hỏng thì vẫn giữ hướng dẫn', async () => {
+    conversations.c1 = 500
+    await show(conversationUi('c1'))
+    expect(screen.getByTestId('guide')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['chưa bật gửi', () => person({ view: view({ mode: 'chua-bat' }) })],
+    ['người không còn trong danh sách', () => 404],
+  ])('ô khoá (%s): không hiện câu nhắc gửi chữ trước', async (_, state) => {
+    people.a = state()
+    await show(personUi('a'))
+    expect(box()).toBeDisabled()
+    expect(screen.queryByText(PHOTO_LATER)).toBeNull()
+    expect(screen.getByTestId('btn-zalo-image')).not.toHaveAttribute('title', PHOTO_LATER)
+  })
+
   it('nút ảnh khoá kèm câu giải thích dù imageReady', async () => {
     await show(personUi('a'))
     expect(screen.getByTestId('btn-zalo-image')).toBeDisabled()

@@ -777,6 +777,111 @@ describe('Inbox: nhắn tin đầu tiên cho bạn bè Zalo', () => {
     expect(inboxApi.zaloSend).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['danh sách trên có người đó', true],
+    ['danh sách trên không có', false],
+  ])('quay lại khi tin đầu tiên đang gửi: vẫn chỉ một dòng cho người đó, không bị mở (%s)', async (_, listed) => {
+    friends = [B]
+    listRows = []
+    const { container } = await open()
+    await find()
+    await pick('Nguyễn B')
+    write('Chào bạn')
+    const held = holdOn(post)
+    await send()
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Quay lại danh sách' }))
+    if (listed) listRows = [conv('c-b', 'Nguyễn B')]
+    await answer(held, { conversationId: 'c-b', view: view() })
+    // Danh sách tự tải lại ngay, không đợi lượt nền 20 giây.
+    if (listed) expect(listItem('c-b')).not.toBeNull()
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await settle()
+    const sidebar = container.querySelector('.crm-inbox-sidebar')
+    const rows = within(sidebar).getAllByText('Nguyễn B').map((node) => node.closest('button, [data-testid^="conv-item-"]'))
+    expect(new Set(rows).size).toBe(1)
+    if (!listed) expect(row('Nguyễn B')).toHaveAccessibleName(/Đã có hội thoại/)
+    expect(detailName()).not.toBe('Nguyễn B')
+    expect(getMessage).not.toHaveBeenCalledWith('c-b')
+  })
+
+  it('đổi người dùng khi tin đầu tiên đang gửi: phản hồi về không làm gì', async () => {
+    await open()
+    await find()
+    await pick('Nguyễn B')
+    write('Chào bạn')
+    const held = holdOn(post)
+    await send()
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Quay lại danh sách' }))
+    act(() => useAuthStore.getState().setAuth('token-2', { id: 'agent-2', displayName: 'Huệ', roles: ['Reviewer'] }))
+    await settle()
+    const loads = filter.mock.calls.length
+    await answer(held, { conversationId: 'c-b', view: view() })
+    expect(filter.mock.calls.length).toBe(loads)
+    expect(row('Nguyễn B')).not.toHaveAccessibleName(/Đã có hội thoại/)
+    expect(getMessage).not.toHaveBeenCalledWith('c-b')
+  })
+
+  it('mở A, đổi từ khoá, A mở xong rồi danh sách mới về chỉ có D chưa đọc: vẫn ở A, không đánh dấu D', async () => {
+    friends = [A]
+    listRows = []
+    await open()
+    await find()
+    const detail = holdOn(getMessage, (id) => id === 'c-a')
+    await pick('Nguyễn A')
+    const list = holdOn(filter)
+    await find('Nguyễn A')
+    await answer(detail, detailOf('c-a'))
+    await answer(list, { items: [conv('c-d', 'Nguyễn D', { unreadCount: 3 })], total: 1 })
+    expect(listItem('c-d')).not.toBeNull()
+    expect(detailName()).toBe('Nguyễn A')
+    expect(readIds()).toEqual(['c-a'])
+  })
+
+  it('URL đang có id: mở bạn A rồi đổi từ khoá thì không quay về hội thoại cũ', async () => {
+    friends = [A]
+    await open('/inbox?id=hoi-x')
+    await find()
+    await pick('Nguyễn A')
+    listRows = [conv('c-a', 'Nguyễn A'), conv('hoi-x', 'Khách đã nhắn')]
+    await find('Nguyễn A')
+    expect(detailName()).toBe('Nguyễn A')
+  })
+
+  it('đổi tài khoản khi hội thoại của tài khoản cũ còn đang mở: không mở nó nữa', async () => {
+    friends = [A]
+    listRows = []
+    await open()
+    await find()
+    const detail = holdOn(getMessage, (id) => id === 'c-a')
+    await pick('Nguyễn A')
+    await bubbleClick('Huệ Zalo')
+    await answer(detail, detailOf('c-a'))
+    expect(detailName()).toBeNull()
+    expect(readIds()).toEqual([])
+  })
+
+  it('đổi nguồn khi đang xem một người: danh sách mới lại tự chọn dòng đầu', async () => {
+    await open()
+    await find()
+    await pick('Nguyễn B')
+    await act(async () => { fireEvent.click(screen.getByTestId('platform-rail-zalo')) })
+    await settle()
+    expect(detailName()).toBe('Khách đã nhắn')
+  })
+
+  it('từ khung người mở một hội thoại khác: lần tải danh sách sau vẫn cập nhật lựa chọn', async () => {
+    friends = [A, B]
+    listRows = []
+    await open()
+    await find()
+    await pick('Nguyễn B')
+    await pick('Nguyễn A')
+    expect(detailName()).toBe('Nguyễn A')
+    listRows = [conv('hoi-x', 'Khách đã nhắn')]
+    await find('Nguyễn A')
+    expect(detailName()).toBe('Khách đã nhắn')
+  })
+
   it('tài khoản chưa bật gửi: thấy lý do, ô soạn khoá', async () => {
     state.mockResolvedValue({ conversationId: null, view: view({ mode: 'chua-bat' }) })
     await open()
@@ -786,6 +891,7 @@ describe('Inbox: nhắn tin đầu tiên cho bạn bè Zalo', () => {
     expect(within(pane()).getByText('Tài khoản này chưa bật gửi từ CRM')).toBeInTheDocument()
     expect(box()).toBeDisabled()
     expect(screen.getByTestId('btn-zalo-send')).toBeDisabled()
+    expect(within(pane()).queryByText(PHOTO_LATER)).toBeNull()
   })
 
   it('công tắc tắt giữa chừng: báo lý do và giữ chữ', async () => {

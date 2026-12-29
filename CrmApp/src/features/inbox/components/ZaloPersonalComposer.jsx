@@ -11,6 +11,7 @@ import { IMAGE_TYPES, MAX_TEXT, PERSON_GONE, cleanText, modeText, reasonText } f
 
 const COUNT_FROM = 1800
 const PHOTO_LATER = 'Gửi một tin chữ trước, sau đó mới gửi ảnh được'
+const LOST = 'Mất kết nối với CRM, chưa gửi được'
 
 /** Đếm lùi giữa hai lần hỏi máy chủ; không xuống dưới 1. */
 function WaitingText({ attempt }) {
@@ -81,9 +82,9 @@ function Attempt({ attempt, draft, draftImage, image, busy, reloading, onCancel,
 }
 
 // Nơi dùng đặt key={draftKey(conversationId, personId)} để đổi người thì dựng lại cả khung.
-export default function ZaloPersonalComposer({ conversationId, personId, onConversation, accountName, assignedName, isMine, variables, guide, onSent, narrow }) {
+export default function ZaloPersonalComposer({ conversationId, personId, onConversation, onLinked, accountName, assignedName, isMine, variables, guide, onSent, narrow }) {
   const { view, gone, stale, busy, reloading, error, send, retry, cancel, confirm, resend, clearError } =
-    useZaloPersonalSend(conversationId, { onSent, personId, onConversation })
+    useZaloPersonalSend(conversationId, { onSent, personId, onConversation, onLinked })
   const key = draftKey(conversationId, personId)
   const draft = useZaloDraft(key)
   const image = useZaloDraftImage(key)
@@ -105,7 +106,17 @@ export default function ZaloPersonalComposer({ conversationId, personId, onConve
   const alert = error && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{error}</div>
 
   // Chưa biết trạng thái (đang tải, 404, lỗi): giữ hướng dẫn cũ.
-  if (!view && !gone) return <>{unsure}{alert}{guide}</>
+  // Riêng khung người, câu "đang kiểm tra" không được đứng mãi khi lần hỏi đầu đã hỏng.
+  if (!view && !gone) {
+    return (
+      <>
+        {unsure}{alert}
+        {personId && stale
+          ? <div className="crm-zalo-send-status" data-tone="warning" data-testid="zalo-send-status" role="status"><span>{LOST}</span></div>
+          : guide}
+      </>
+    )
+  }
 
   const mode = gone
     ? { tone: 'danger', text: PERSON_GONE, locked: true, hidden: false }
@@ -156,7 +167,7 @@ export default function ZaloPersonalComposer({ conversationId, personId, onConve
       {mode.hidden && !personId ? guide : (
         <>
           <div className="crm-zalo-send-status" data-tone={stale ? 'warning' : mode.tone} data-testid="zalo-send-status" role="status">
-            <span>{stale && !gone ? 'Mất kết nối với CRM, chưa gửi được' : mode.text}</span>
+            <span>{stale && !gone ? LOST : mode.text}</span>
             {assignedName && !isMine && <span className="crm-zalo-send-status__owner">{assignedName} đang phụ trách</span>}
           </div>
           {image && (
@@ -167,7 +178,7 @@ export default function ZaloPersonalComposer({ conversationId, personId, onConve
           )}
           {imageError && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{imageError}</div>}
           {image && !locked && !imageReady && <div className="crm-zalo-reply-notice" data-tone="warning">{reasonText('ban-cu-anh')}</div>}
-          {personId && <div className="crm-zalo-reply-notice" data-tone="info">{PHOTO_LATER}</div>}
+          {personId && !locked && <div className="crm-zalo-reply-notice" data-tone="info">{PHOTO_LATER}</div>}
           <form
             className={`crm-chat-input-box${narrow ? ' crm-chat-input-box--compact' : ''}`}
             data-testid="zalo-send-form"
@@ -192,7 +203,7 @@ export default function ZaloPersonalComposer({ conversationId, personId, onConve
                 variant="secondary"
                 size={narrow ? 'lg' : 'md'}
                 disabled={locked || busy || !imageReady}
-                title={personId ? PHOTO_LATER : !locked && !imageReady ? reasonText('ban-cu-anh') : 'Chọn một ảnh từ máy, tối đa 8 MB'}
+                title={personId && !locked ? PHOTO_LATER : !locked && !imageReady ? reasonText('ban-cu-anh') : 'Chọn một ảnh từ máy, tối đa 8 MB'}
                 icon={<Icon name="image" size={16} />}
                 onClick={() => picker.current?.click()}
                 data-testid="btn-zalo-image"

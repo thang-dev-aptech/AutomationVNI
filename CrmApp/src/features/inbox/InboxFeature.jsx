@@ -826,6 +826,8 @@ export const InboxFeature = () => {
     }
     if (seq !== selectSeqRef.current || !isMountedRef.current) return
     openingRef.current = null
+    // Lần tải danh sách bắt đầu trong lúc chờ không được tự chọn dòng khác đè lên hội thoại này.
+    selectSeqRef.current += 1
     if (!data) {
       setOpenError({ id })
       return
@@ -836,32 +838,39 @@ export const InboxFeature = () => {
     showConversation(listed ?? itemFromDetail(id, 1, data))
   }
 
+  // Id còn trên URL không được kéo khung về hội thoại cũ ở lần tải sau: bỏ như khi đổi nguồn.
+  const dropDeepLink = () => {
+    const nextParams = new URLSearchParams(searchParamsRef.current)
+    if (!nextParams.get('id')) return
+    invalidatedDeepLinkIdRef.current = nextParams.get('id')
+    nextParams.delete('id')
+    searchParamsRef.current = nextParams
+    setSearchParams(nextParams, { replace: true })
+  }
+
   const handleSelectPerson = (person) => {
+    dropDeepLink()
     if (person.conversationId) {
       void openConversation(person.conversationId)
       return
     }
     changeSelection(person)
-    // Như khi đổi nguồn: id còn trên URL không được kéo khung về hội thoại cũ.
-    const nextParams = new URLSearchParams(searchParamsRef.current)
-    if (nextParams.get('id')) {
-      invalidatedDeepLinkIdRef.current = nextParams.get('id')
-      nextParams.delete('id')
-      searchParamsRef.current = nextParams
-      setSearchParams(nextParams, { replace: true })
-    }
     setSelectedItem(null)
     setMobileView('detail')
   }
 
-  // Tin đầu tiên đã tạo hội thoại (hoặc đồng nghiệp tạo trước). Chỉ chuyển khung khi người đó vẫn đang được chọn
-  // và không có hội thoại nào khác đang chờ mở.
-  const handlePersonConversation = (personId, conversationId) => {
+  // Tin đầu tiên đã tạo hội thoại (hoặc đồng nghiệp tạo trước): ghi vào dòng bạn bè và tải lại danh sách,
+  // kể cả khi người dùng đã rời khung.
+  const handlePersonLinked = (personId, conversationId) => {
     zaloPeople.linkConversation(personId, conversationId)
+    loadListRef.current?.(true)
+  }
+
+  // Chỉ chuyển khung khi người đó vẫn đang được chọn và không có hội thoại nào khác đang chờ mở.
+  const handlePersonConversation = (personId, conversationId) => {
     if (selectedPersonRef.current?.personId === personId && openingRef.current !== selectSeqRef.current) {
       void openConversation(conversationId)
     }
-    loadListRef.current?.(true)
   }
 
   const handleBackToList = () => {
@@ -1106,6 +1115,7 @@ export const InboxFeature = () => {
           variables={{ customerName: selectedPerson.name, employeeName: user?.displayName || user?.userName, channelName: selectedPerson.accountName }}
           onBack={handleBackToList}
           onConversation={(conversationId) => handlePersonConversation(selectedPerson.personId, conversationId)}
+          onLinked={(conversationId) => handlePersonLinked(selectedPerson.personId, conversationId)}
         />
       ) : <InboxDetail
         item={selectedItem}
