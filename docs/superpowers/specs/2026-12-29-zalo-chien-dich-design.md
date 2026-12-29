@@ -76,6 +76,8 @@ Ngừng gửi sau  [không đặt]
 - nếu "Ngừng gửi sau" tới sớm hơn thời gian dự kiến: "Chỉ kịp khoảng N người";
 - lời cảnh báo: "Gửi nhiều tin giống nhau từ Zalo cá nhân có thể khiến tài khoản bị hạn chế hoặc bị xoá khỏi nhóm. Giới hạn của CRM chỉ giảm rủi ro." Phải tích "Tôi đã đọc và đồng ý gửi" mới bấm được "Bắt đầu".
 
+Bấm "Xem trước" là lưu một **bản nháp** ở máy chủ: danh sách, tên từng người, mẫu, ảnh và giờ. "Bắt đầu" chạy đúng bản nháp vừa xem; nếu bản nháp đã bị sửa ở nơi khác thì từ chối và mời xem lại. Nháp không dùng tới bị xoá sau 24 giờ.
+
 **Chi tiết một chiến dịch**
 
 ```
@@ -96,6 +98,7 @@ Dòng trạng thái luôn nói **vì sao chưa chạy** và ai làm gì được
 | Không máy nào mở Zalo | Đang chờ mở Zalo của tài khoản này |
 | Có ảnh mà máy chạy bản cũ | Cần cập nhật tiện ích để gửi ảnh |
 | Đủ 150 tin, hoặc tài khoản đủ 200 tin | Hết lượt hôm nay, mai gửi tiếp |
+| Chỉ còn mục mà chat chưa được đồng bộ lại (vừa ghép lại máy) | Đang chờ tiện ích đồng bộ danh sách chat |
 | Chiến dịch khác của tài khoản đang gửi | Chờ chiến dịch "…" gửi xong |
 | Công tắc gửi tin của tài khoản đang tắt | Tài khoản chưa bật gửi tin, nhờ Admin bật |
 | Tạm dừng do người | … đã tạm dừng |
@@ -103,11 +106,11 @@ Dòng trạng thái luôn nói **vì sao chưa chạy** và ai làm gì được
 
 **Hành động**
 - **Tạm dừng / Tiếp tục.** Tin máy đã nhận vẫn gửi xong; không giao tin mới.
-- **Sửa mẫu, ảnh, giờ gửi, hạn ngừng:** chỉ khi đã hẹn hoặc đang tạm dừng. Áp cho người chưa gửi; phải xem trước và xác nhận lại. Không thêm được người nhận.
+- **Sửa mẫu, ảnh, giờ gửi, hạn ngừng:** khi đã hẹn, đang tạm dừng, hoặc đã xong mà còn mục "Không gửi được". Áp cho người chưa gửi; phải xem trước và xác nhận lại. Không thêm được người nhận.
 - **Bỏ một người đang chờ.**
-- **Gửi lại các tin không gửi được:** chỉ cho mục "Không gửi được", không bao giờ cho mục "Chưa rõ". Một lần bấm đưa mỗi mục về hàng chờ đúng một lần.
+- **Gửi lại các tin không gửi được:** chỉ cho mục "Không gửi được", không bao giờ cho mục "Chưa rõ". Một lần bấm đưa mỗi mục về hàng chờ đúng một lần. Mục từng "Chưa rõ" không bao giờ nằm trong nút này. Đã quá hạn ngừng hoặc ảnh đã bị xoá thì CRM mở phần sửa để đặt hạn mới hoặc chọn lại ảnh trước.
 - **Huỷ:** các mục đang chờ thành "Đã huỷ". Không chạy lại được.
-- Mục **"Chưa rõ"** gỡ trong hội thoại bằng hai nút đã có ("Khách đã nhận", "Gửi lại"). Màn chiến dịch hiện theo: "Đã gửi" hoặc "Đã gửi lại bằng tay".
+- Mục **"Chưa rõ"** gỡ trong hội thoại bằng hai nút đã có ("Khách đã nhận", "Gửi lại"). Sau "Gửi lại", mục theo kết quả của **lượt mới**: chỉ hiện "Đã gửi lại bằng tay" khi lượt mới đã gửi được.
 
 Trong hội thoại, tin chiến dịch là một tin thường mang tên người tạo, có thêm nhãn nhỏ "Chiến dịch: <tên>" chừng nào chiến dịch còn trong CRM.
 
@@ -119,11 +122,11 @@ Trong hội thoại, tin chiến dịch là một tin thường mang tên ngư�
 | Tạo, sửa, tạm dừng, tiếp tục, bỏ người, gửi lại, huỷ | Admin, ContentManager **[đề xuất]** |
 | Bật gửi tin của tài khoản, mở lại sau dừng an toàn | Admin, như hiện nay |
 
-- Reviewer vẫn gửi tay được như hiện nay, chỉ không tạo được chiến dịch.
-- Người tạo bị khoá tài khoản CRM hoặc mất vai trò tạo thì chiến dịch tạm dừng. Người bấm "Tiếp tục" trở thành người chịu trách nhiệm: các tin sau đó mang tên người này.
+- Reviewer vẫn gửi tay được như hiện nay, chỉ không tạo được chiến dịch. Trong hội thoại, ai huỷ được một tin đang chờ thì cũng huỷ được tin chiến dịch đang chờ ở đó; người ấy thành "Đã bỏ qua" và chiến dịch không gửi lại.
+- Người tạo bị khoá tài khoản CRM hoặc mất vai trò tạo thì chiến dịch tạm dừng. Người bấm "Tiếp tục" trở thành người chịu trách nhiệm: các tin sau đó mang tên người này trong CRM. Chữ `{ten_nhan_vien}` trong tin vẫn là tên người tạo đã chốt; khi hai tên khác nhau, nút "Tiếp tục" báo rõ "Tin vẫn ký tên …" để người bấm sửa mẫu nếu muốn.
 - Ghi nhật ký: tạo, sửa, tạm dừng, tiếp tục, gửi lại, huỷ; ai làm và lúc nào, không ghi nội dung tin.
 
-**Công tắc tổng** `ZaloCampaign__Mode`: `Off` (mặc định) hoặc `On`. Đang `Off`: không tạo, không giao tin mới; vẫn xem và huỷ được. Chiến dịch chỉ chạy khi cả công tắc này, `ZaloPersonalSend__Mode` và công tắc của tài khoản đều cho phép. `ZaloPersonalSend__Mode=TestConversations` thì chỉ chọn được các hội thoại thử; dùng chế độ này để đo ở §11.
+**Công tắc tổng** `ZaloCampaign__Mode`: `Off` (mặc định), `Groups` (chỉ nhóm chat) hoặc `On` (cả nhóm và từng người). Đang `Off`: không tạo, không giao tin mới; vẫn xem và huỷ được. Chỉ chuyển sang `On` sau khi đã đo các mã lỗi của khách 1-1 (§11); lúc `Groups` thì mục từng người đã có sẽ chờ. Chiến dịch chỉ chạy khi cả công tắc này, `ZaloPersonalSend__Mode` và công tắc của tài khoản đều cho phép. `ZaloPersonalSend__Mode=TestConversations` thì chỉ chọn được các hội thoại thử; dùng chế độ này để đo ở §11.
 
 ## 6. Người nhận
 
@@ -133,7 +136,7 @@ Trong hội thoại, tin chiến dịch là một tin thường mang tên ngư�
 - **Chọn từng người:** hội thoại 1-1 tìm theo tên.
 - Chỉ hội thoại mà cổng gửi tin hiện có đang nhận mới vào được. Chat ẩn, chat khách đã chặn không bị lộ lý do riêng: chỉ hiện "Không gửi được tới chat này".
 - **Thẻ "Không liên hệ Zalo"** ở khách hoặc ở hội thoại (kể cả hội thoại nhóm): bỏ ra lúc tạo, và **kiểm lại ngay trước khi giao từng tin**.
-- Danh sách được chốt lúc bấm "Bắt đầu". Khách được gắn thẻ sau đó không tự vào chiến dịch.
+- Danh sách được chốt lúc bấm "Xem trước". Khách được gắn thẻ sau đó không tự vào chiến dịch.
 - Tối đa 1.000 người nhận mỗi chiến dịch **[đề xuất]**.
 
 ## 7. Mẫu
@@ -152,8 +155,8 @@ Trong hội thoại, tin chiến dịch là một tin thường mang tên ngư�
 
 **Chọn tin kế tiếp** cho một tài khoản, theo thứ tự:
 1. Chiến dịch đang chạy, đã tới giờ, đang trong giờ gửi, chưa quá hạn ngừng.
-2. Trong số đó, chiến dịch có hạn ngừng sớm nhất đi trước (không đặt hạn thì sau cùng), rồi tới giờ bắt đầu sớm hơn. Chiến dịch sau chỉ được giao khi chiến dịch trước không còn mục nào giao được hôm nay.
-3. Mục theo thứ tự trong danh sách, bỏ qua tạm thời mục mà hội thoại đang có lượt mở (tin gõ tay hoặc "Chưa rõ"), hoặc đã nhận tin chiến dịch trong ngày.
+2. Trong số đó, chiến dịch có hạn ngừng sớm nhất đi trước (không đặt hạn thì sau cùng), rồi tới giờ bắt đầu sớm hơn. Chiến dịch sau chỉ được giao khi chiến dịch trước không còn mục nào giao được **lúc này**. Chiến dịch có ảnh mà không máy nào gửi được ảnh, hoặc chỉ còn mục đang chờ đồng bộ chat, không chặn chiến dịch sau.
+3. Mục theo thứ tự trong danh sách, bỏ qua tạm thời mục mà hội thoại đang có lượt mở (tin gõ tay hoặc "Chưa rõ"), đã nhận tin chiến dịch trong ngày, vừa bị từ chối trong 10 phút, hoặc chat chưa được đồng bộ.
 
 **Tin gõ tay đi trước.** Khi nhân viên bấm gửi mà tài khoản có một lượt chiến dịch **đang chờ máy**, lượt đó được rút lại và mục trở về hàng chờ, trong cùng giao dịch. Lượt chiến dịch máy đã nhận thì gửi xong rồi mới tới tin gõ tay.
 
@@ -161,9 +164,9 @@ Trong hội thoại, tin chiến dịch là một tin thường mang tên ngư�
 
 | Mức | Giá trị |
 |---|---|
-| Tin chiến dịch mỗi tài khoản mỗi ngày (giờ Việt Nam) | 150, nằm trong 200 tin chung |
+| Tin chiến dịch mỗi tài khoản mỗi ngày (giờ Việt Nam) | 150 **[đề xuất]**, nằm trong 200 tin chung |
 | Còn dành cho tin gõ tay | ít nhất 50 |
-| Tin chiến dịch tới một hội thoại mỗi ngày, tính mọi chiến dịch | 1 (chủ dự án đồng ý cho nhóm; áp dụng cho cả khách là **[đề xuất]**) |
+| Tin chiến dịch tới một hội thoại mỗi ngày, tính mọi chiến dịch | 1, cho cả nhóm và khách **[đề xuất]** |
 | Giãn cách giữa hai hội thoại | 10 giây, như hiện nay, nhịp đều |
 
 - Số 150 đếm lúc máy nhận lượt, cùng chỗ và cùng ngày với số 200, và được giữ khi xoá dữ liệu tài khoản.
@@ -177,12 +180,16 @@ Trong hội thoại, tin chiến dịch là một tin thường mang tên ngư�
 | Lượt gửi | Mục |
 |---|---|
 | Chưa máy nào nhận: bị rút cho tin gõ tay, quá lâu, không máy nhận, hết hạn mức, tạm dừng, chưa bật | về hàng chờ, tự giao lại sau |
-| Chưa máy nào nhận: không gửi được tới chat này, hội thoại không còn | Không gửi được |
+| Chưa máy nào nhận: chat hiện không được nhận vào CRM | chờ và kiểm lại; quá 24 giờ vẫn vậy thì "Không gửi được" |
+| Chưa máy nào nhận: hội thoại không còn, chữ hoặc ảnh không đọc được | Không gửi được |
+| Chưa máy nào nhận: nhân viên bấm huỷ trong hội thoại | Đã bỏ qua; không giao lại |
 | Máy đã nhận, "Chưa gửi" vì bất kỳ lý do gì | Không gửi được; không tự giao lại |
 | "Chưa rõ" | Chưa rõ; không tự giao lại |
 | "Đã gửi", kể cả bằng chứng tới muộn sau khi mục đã là "Không gửi được" hay "Chưa rõ" | Đã gửi |
 
-Lý do không tự giao lại mục máy đã nhận: bằng chứng "đã gửi" có thể tới sau báo cáo "chưa gửi", tự giao lại sẽ thành gửi hai lần. Trước khi đưa một mục về hàng chờ, nút "Gửi lại các tin không gửi được" cũng kiểm kết quả mới nhất.
+Lý do không tự giao lại mục máy đã nhận: bằng chứng "đã gửi" có thể tới sau báo cáo "chưa gửi", tự giao lại sẽ thành gửi hai lần. Để bằng chứng tới muộn có tác dụng, với **riêng lượt chiến dịch** máy đã nhận mà "Chưa gửi", CRM cũng khớp với bản tin thấy lại theo nội dung và khoảng giờ như lượt "Chưa rõ"; ảnh thì khớp khi cùng là ảnh và cùng chữ kèm. Hiện nay việc khớp này chỉ xét lượt "Chưa rõ" và lượt nhân viên đã xác nhận. Nút "Gửi lại các tin không gửi được" khớp lại một lần trước khi lấy mục. Cách khớp của tin gõ tay không đổi.
+
+Chat chưa được nhận phải **chờ** chứ không hỏng ngay, vì ngắt kết nối xoá danh sách chat đang nhận, và danh sách chỉ đầy lại sau khi tiện ích đồng bộ. Tính là hỏng ngay thì bấm "Tiếp tục" sớm sẽ làm hỏng cả danh sách trong vài giây.
 
 Không máy nào nhận dù máy báo sẵn sàng thì chờ ít nhất 60 giây rồi mới giao lại, để không tạo lượt liên tục.
 
@@ -194,7 +201,9 @@ Không máy nào nhận dù máy báo sẵn sàng thì chờ ít nhất 60 giây
 
 - **Người phụ trách:** tin chiến dịch không bao giờ đặt hay đổi người phụ trách.
 - **Trạng thái hội thoại:** tin chiến dịch cập nhật đoạn xem trước và giờ tin cuối, nhưng **không** chuyển sang "Đã trả lời", không đưa số chưa đọc về 0, không đánh dấu đã đọc. Nếu không, câu hỏi khách vừa gửi sẽ biến khỏi việc cần làm mà chưa ai trả lời.
-- Hai luật trên đúng với cả hai đường ghi: kết quả từ máy, và bản tin tiện ích thấy lại, tới theo thứ tự bất kỳ.
+- Hai luật trên đúng với cả ba đường ghi: kết quả từ máy, bản tin tiện ích thấy lại, và nút "Khách đã nhận"; tới theo thứ tự bất kỳ.
+- **Bản tin thấy lại tới trước kết quả.** Đường nhận tin hiện đánh dấu "Đã trả lời" trước khi biết tin thuộc lượt nào, và không hoàn lại được. Vì vậy trước khi đánh dấu, nó phải kiểm: hội thoại có lượt chiến dịch máy đã nhận mà chưa chốt được, trong khoảng giờ khớp, và bản tin cùng chữ (hoặc cùng là ảnh với cùng chữ kèm) thì coi là tin chiến dịch. Ảnh có kết quả bị mất cũng theo luật này. Chấp nhận sai trong trường hợp nhân viên tự gửi đúng nội dung đó từ điện thoại trong cùng phút.
+- "Gửi lại" trong hội thoại là tin gõ tay, nên theo luật của tin gõ tay.
 - Một tin vẫn là đúng một dòng trong hội thoại, như bản gửi tin §7.
 - **Xoá dữ liệu:** xoá lịch sử hoặc xoá toàn bộ của một tài khoản thì xoá mọi chiến dịch, mục và ảnh của tài khoản đó, và không giao tin nào từ lúc việc xoá bắt đầu. Ngắt kết nối thì chiến dịch chưa xong chuyển sang tạm dừng. Xoá một hội thoại hoặc một khách thì xoá tên đã chốt; mục chưa gửi thành "Không gửi được".
 - Ảnh của chiến dịch bị xoá khi chiến dịch xong đã 24 giờ hoặc bị huỷ. Sau đó muốn gửi lại các tin không gửi được thì phải chọn lại ảnh.
@@ -208,7 +217,7 @@ Không máy nào nhận dù máy báo sẵn sàng thì chờ ít nhất 60 giây
 3. Không vượt 150 tin chiến dịch và 200 tin tổng mỗi tài khoản mỗi ngày, kể cả khi nhiều người bấm cùng lúc hoặc xoá rồi ghép lại tài khoản.
 4. Người mang thẻ "Không liên hệ Zalo" lúc giao tin thì không nhận tin.
 5. Chiến dịch không thay đổi người phụ trách, trạng thái và số chưa đọc của hội thoại.
-6. Hành vi gửi tay hiện có giữ nguyên, trừ việc được đi trước lượt chiến dịch đang chờ.
+6. Hành vi gửi tay hiện có giữ nguyên, kể cả cách khớp bản tin thấy lại, trừ việc được đi trước lượt chiến dịch đang chờ.
 7. Quyền kiểm ở máy chủ, không chỉ ở giao diện.
 
 **Tiêu chí**
@@ -232,7 +241,7 @@ Không máy nào nhận dù máy báo sẵn sàng thì chờ ít nhất 60 giây
 | C15 | Kết quả "Chưa rõ" | không tự giao lại; nút gửi lại không lấy mục này; "Khách đã nhận" thì mục "Đã gửi" |
 | C16 | Zalo báo lỗi | việc gửi và mọi chiến dịch đang chạy của tài khoản tạm dừng; Admin mở lại thì chiến dịch vẫn dừng tới khi bấm "Tiếp tục" |
 | C17 | Khách bị gắn thẻ "Không liên hệ Zalo" sau khi chiến dịch bắt đầu | không nhận tin; mục "Đã bỏ qua" |
-| C18 | Gửi thành công vào hội thoại chưa có người phụ trách, đang có 2 tin chưa đọc | vẫn chưa có người phụ trách, vẫn 2 tin chưa đọc, trạng thái giữ nguyên; với cả hai thứ tự tới của kết quả và bản tin thấy lại |
+| C18 | Gửi thành công (chữ, và ảnh) vào hội thoại chưa có người phụ trách, đang có 2 tin chưa đọc | vẫn chưa có người phụ trách, vẫn 2 tin chưa đọc, trạng thái giữ nguyên; đúng với cả hai thứ tự tới, khi kết quả bị mất, và khi bấm "Khách đã nhận" |
 | C19 | Tắt Zalo giữa chừng, hôm sau mở lại | tiếp tục từ mục chưa gửi, không mục nào gửi hai lần |
 | C20 | Máy chủ khởi động lại giữa lúc giao | như C19 |
 | C21 | Reviewer gọi thẳng API tạo hoặc huỷ | 403 |
@@ -240,22 +249,32 @@ Không máy nào nhận dù máy báo sẵn sàng thì chờ ít nhất 60 giây
 | C23 | Xoá dữ liệu tài khoản khi chiến dịch đang chạy | không giao thêm; không còn chiến dịch, mục, ảnh; số đã dùng trong ngày còn nguyên |
 | C24 | Chiến dịch có ảnh, chỉ có máy bản 1.17 | không giao; hiện "Cần cập nhật tiện ích để gửi ảnh" |
 | C25 | Tạm dừng, sửa mẫu, tiếp tục | người đã nhận không nhận lại; người còn lại nhận chữ mới |
-| C26 | `ZaloCampaign__Mode=Off` | không tạo, không giao; gửi tay không đổi |
+| C26 | `ZaloCampaign__Mode=Off`, rồi `Groups` | `Off`: không tạo, không giao, gửi tay không đổi; `Groups`: chọn hay giao tin cho từng người đều bị từ chối ở máy chủ |
+| C27 | Bản nháp bị sửa ở cửa sổ khác rồi bấm "Bắt đầu" ở cửa sổ cũ | từ chối, không gửi gì |
+| C28 | Bấm "Tiếp tục" khi danh sách chat đang nhận còn trống sau khi ghép lại máy | không mục nào hỏng; gửi tiếp khi chat được đồng bộ |
+| C29 | Nhân viên huỷ tin chiến dịch đang chờ trong hội thoại | mục "Đã bỏ qua", không giao lại |
+| C30 | Mục "Chưa rõ", bấm "Gửi lại" trong hội thoại, lượt mới không gửi được | mục "Không gửi được", không phải "Đã gửi lại"; nút gửi lại hàng loạt không lấy mục này |
+| C31 | Chiến dịch ảnh không có máy gửi được, chiến dịch chữ tạo sau | chiến dịch chữ vẫn chạy |
 
 ## 11. Đo trên Zalo thật trước khi bật cho mọi người
 
-Dùng `ZaloPersonalSend__Mode=TestConversations` với vài nhóm của công ty:
+Dùng `ZaloPersonalSend__Mode=TestConversations` với vài nhóm của công ty, nên chiến dịch chỉ chạm được các hội thoại thử. Mục 1–4 để `ZaloCampaign__Mode=Groups`; mục 5 để `On` cùng chế độ thử đó:
 
 1. Ba nhóm nhận tin chữ, rồi tin có ảnh; đúng thứ tự, cách nhau từ 10 giây.
 2. Nhân viên gửi tay giữa chừng: tin tay đi trước.
-3. **Nhóm chỉ cho trưởng nhóm gửi tin.** Zalo trả một mã lỗi mà CRM chưa biết. Mã lạ hiện làm **dừng toàn bộ việc gửi của tài khoản** tới khi Admin mở lại. Đo mã này, rồi thêm vào danh sách mã chỉ liên quan một người nhận, để lần sau chỉ mục đó "Không gửi được". Trước khi đo xong, không đưa nhóm loại này vào chiến dịch.
+3. **Nhóm chỉ cho trưởng nhóm gửi tin.** Zalo trả một mã lỗi mà CRM chưa biết. Mã lạ hiện làm **dừng toàn bộ việc gửi của tài khoản** tới khi Admin mở lại. Đo mã này. Khi chắc tin không tới nhóm, thêm mã vào **cả hai** danh sách "chắc chắn không gửi" và "chỉ liên quan một người nhận"; thiếu một trong hai thì mục thành "Chưa rõ" và ba mục liên tiếp vẫn dừng tài khoản. Trước khi đo xong, không đưa nhóm loại này vào chiến dịch.
 4. Tắt Zalo giữa chừng rồi mở lại.
+
+Đạt bốn mục trên thì bật `Groups`.
+
+5. **Điều kiện để bật `On` (gửi từng người):** đo như mục 3 với hai tài khoản của mình, cho khách đã chặn tài khoản và khách không nhận tin người lạ. Nếu không đo, một khách đã chặn là đủ làm dừng cả đợt chúc Tết.
 
 ## 12. Rủi ro
 
 - **Tài khoản bị hạn chế hoặc khoá, bị xoá khỏi nhóm.** Gửi nhiều tin giống nhau là điều Zalo và quản trị nhóm để ý. Hạn mức giảm rủi ro, không loại bỏ. Con số 150 và 200 là lựa chọn của dự án, không phải mức Zalo công bố.
 - **Nhóm khoá gửi tin** dừng cả tài khoản cho tới khi đo được mã lỗi (§11).
 - **Zalo phải mở.** Chúc Tết 310 người cần khoảng ba ngày có Zalo mở trong giờ gửi; nên hẹn bắt đầu trước Tết hoặc chia cho nhiều nhân viên, mỗi người chúc khách của tài khoản mình.
+- **Việc khác của tiện ích phải nhường.** Lấy tin cũ và kết bạn theo danh sách cần 15 giây yên sau mỗi tin, nên gần như dừng trong lúc chiến dịch gửi liên tục (30–40 phút cho 150 tin), rồi tự chạy tiếp.
 - **Tin "Chưa rõ" chặn gửi tay** trong chính hội thoại đó tới khi có người gỡ hoặc đủ 24 giờ, như hiện nay.
 
 ## 13. Để người làm quyết
