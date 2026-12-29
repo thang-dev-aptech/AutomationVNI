@@ -5,9 +5,13 @@ import { useAuth } from '../../auth/useAuth'
 import InboxFilterBar from './components/InboxFilterBar'
 import InboxSourceTabs from './components/InboxSourceTabs'
 import InboxChannelBubbles from './components/InboxChannelBubbles'
-import { channelsOfKind, scopeZaloKind, zaloKindOf } from './components/zaloKindFilter'
+import { ZALO_KIND, channelsOfKind, scopeZaloKind, zaloKindOf } from './components/zaloKindFilter'
 import InboxList from './components/InboxList'
 import InboxDetail from './components/InboxDetail'
+import ZaloPeopleResults from './components/ZaloPeopleResults'
+import ZaloPersonDraft from './components/ZaloPersonDraft'
+import Button from '../../shared/components/Button'
+import useZaloPeopleSearch, { showsZaloPeople } from './components/useZaloPeopleSearch'
 import { canReplyTo, conversationKey } from './components/inboxDetailHelpers'
 import { isZaloConversation } from './components/zaloReply'
 import CustomerPanel from './components/CustomerPanel'
@@ -36,10 +40,44 @@ const isDetailOnScreen = (mobileView) => {
   return !window.matchMedia('(max-width: 900px)').matches
 }
 
+/** Item danh sách dựng từ chi tiết, cho hội thoại được mở mà chưa chắc có trong danh sách. */
+const itemFromDetail = (id, kind, detailData) => {
+  const conv = detailData.conversation || detailData.thread || detailData
+  return {
+    id,
+    kind,
+    socialChannelId: conv.socialChannelId || detailData.socialChannelId || null,
+    channelName: conv.channelName || detailData.channelName || null,
+    displayName: conv.participantName || conv.authorName || conv.displayName || 'Khách hàng',
+    snippet: conv.snippet || conv.messages?.[0]?.text || conv.message || '',
+    // Chỉ dùng mốc của server: mốc này là dấu đã đọc khi tự chọn, không lấy giờ trình duyệt.
+    lastCustomerActivityAt: conv.lastCustomerActivityAt || conv.lastMessageAt || conv.commentedAt || null,
+    status: conv.inboxStatus || conv.status || 1,
+    assignedUserId: conv.assignedUserId || null,
+    assignedTo: conv.assignedTo || null,
+    // Chi tiết không trả số chưa đọc của danh sách: null = chưa biết, mở ra vẫn phải gọi /read.
+    unreadCount: typeof conv.unreadCount === 'number' ? conv.unreadCount : null,
+    canReply: conv.canReply ?? false,
+    tags: detailData.tags || [],
+  }
+}
+
+/**
+ * Dòng được phép vẽ khi danh sách đang giữ (tải theo `loaded`) chưa khớp bộ lọc: đổi sang nguồn khác thì bỏ hết,
+ * đổi sang tài khoản khác thì chỉ giữ dòng của tài khoản đó. Mở rộng về "Tất cả" thì giữ.
+ */
+const rowsInScope = (rows, loaded, filters) => {
+  if (filters.source && loaded.source !== filters.source) return []
+  if (filters.socialChannelId && loaded.socialChannelId !== filters.socialChannelId) {
+    return rows.filter((row) => row.socialChannelId === filters.socialChannelId)
+  }
+  return rows
+}
+
 export const InboxFeature = () => {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { canCare, isReadOnly, isAdmin, isContentManager, isReviewer } = useAuth()
+  const { user, canCare, isReadOnly, isAdmin, isContentManager, isReviewer } = useAuth()
   // Tập "vừa đọc" key: `${kind}:${id}` -> timestamp (ms). Dùng để chống hồi sinh badge khi polling merge.
   const readTimestampsRef = useRef(new Map())
   // Lượt đọc hiện hành theo kind:id (token tăng dần) để hoàn tác đúng lượt khi API từ chối.
@@ -52,6 +90,9 @@ export const InboxFeature = () => {
 
   // State
   const [items, setItems] = useState([])
+  // Bộ lọc mà `items` đã được tải theo.
+  const [itemsScope, setItemsScope] = useState({ source: null, socialChannelId: null })
+  const itemsScopeRef = useRef(itemsScope)
   const [selectedItem, setSelectedItem] = useState(null)
   // Hồ sơ và chi tiết luôn đi kèm khoá kind:id đã tải; lệch khoá đang chọn thì coi như chưa có.
   const [customerProfile, setCustomerProfile] = useState({ key: null, data: null })
@@ -133,7 +174,8 @@ export const InboxFeature = () => {
 
   useLayoutEffect(() => {
     itemsRef.current = items
-  }, [items])
+    itemsScopeRef.current = itemsScope
+  }, [items, itemsScope])
 
   // Auxiliary data
   const [channels, setChannels] = useState([])
@@ -200,6 +242,37 @@ export const InboxFeature = () => {
   useLayoutEffect(() => {
     mobileViewRef.current = mobileView
   })
+
+  // Người bạn Zalo chưa có hội thoại đang mở ở khung chat. Ref đổi ngay trong hàm chọn, cho phần chạy sau await.
+  const [selectedPerson, setSelectedPerson] = useState(null)
+  const selectedPersonRef = useRef(null)
+  // Tăng ở mọi thao tác chọn người, chọn hội thoại, quay lại, đổi phạm vi: phần chạy sau await thấy số đã đổi thì thôi.
+  const selectSeqRef = useRef(0)
+  const openingRef = useRef(null) // số của lần mở hội thoại đang chờ chi tiết
+  const [openError, setOpenError] = useState(null)
+
+  // Đổi nguồn, tài khoản, hoặc sang bộ lọc không còn chat 1-1 Zalo cá nhân (kể cả do URL) thì bỏ người đang chọn.
+  const personScope = `${filters.source}\0${filters.socialChannelId}\0${filters.kind === 2 || filters.zaloKind === ZALO_KIND.OA}`
+  const [seenPersonScope, setSeenPersonScope] = useState(personScope)
+  if (seenPersonScope !== personScope) {
+    setSeenPersonScope(personScope)
+    setOpenError(null)
+    if (selectedPerson) {
+      setSelectedPerson(null)
+      setMobileView('list')
+    }
+  }
+  useLayoutEffect(() => {
+    selectSeqRef.current += 1
+    selectedPersonRef.current = null
+  }, [personScope])
+
+  const changeSelection = (person = null) => {
+    selectSeqRef.current += 1
+    selectedPersonRef.current = person
+    setSelectedPerson(person)
+    setOpenError(null)
+  }
 
   const isMountedRef = useRef(true)
   const channelActivityRequestRef = useRef(0)
@@ -288,6 +361,8 @@ export const InboxFeature = () => {
         }
       }
       const myGen = listGenRef.current
+      const mySelectSeq = selectSeqRef.current
+      const scope = { source: filters.source || null, socialChannelId: filters.socialChannelId || null }
       const myBackgroundSeq = isBackground ? ++backgroundSeqRef.current : 0
       void loadChannelActivity(filters.source)
       try {
@@ -334,7 +409,10 @@ export const InboxFeature = () => {
             // giữ các trang đã tải và hội thoại đang chọn.
             // Item có mặt ở trang 1 mới xếp đúng thứ tự trang 1 lên đầu (kể cả item cũ vừa có
             // hoạt động mới); phần còn lại giữ thứ tự cũ phía sau.
-            setItems((prev) => {
+            const loaded = itemsScopeRef.current
+            setItemsScope(scope)
+            setItems((all) => {
+              const prev = rowsInScope(all, loaded, filters)
               const prevMap = new Map(prev.map((it) => [`${it.kind}:${it.id}`, it]))
               const page1Keys = new Set(fetchedItems.map((it) => `${it.kind}:${it.id}`))
               const head = fetchedItems.map((it) => {
@@ -398,24 +476,7 @@ export const InboxFeature = () => {
                   detailData = await inboxApi.getMessage(targetId)
                 }
                 if (detailData && myGen === listGenRef.current) {
-                  const conv = detailData.conversation || detailData.thread || detailData
-                  targetItem = {
-                    id: targetId,
-                    kind: targetKind,
-                    socialChannelId: conv.socialChannelId || detailData.socialChannelId || null,
-                    channelName: conv.channelName || detailData.channelName || null,
-                    displayName: conv.participantName || conv.authorName || conv.displayName || 'Khách hàng',
-                    snippet: conv.snippet || conv.messages?.[0]?.text || conv.message || '',
-                    // Chỉ dùng mốc của server: mốc này là dấu đã đọc khi tự chọn, không lấy giờ trình duyệt.
-                    lastCustomerActivityAt: conv.lastCustomerActivityAt || conv.lastMessageAt || conv.commentedAt || null,
-                    status: conv.inboxStatus || conv.status || 1,
-                    assignedUserId: conv.assignedUserId || null,
-                    assignedTo: conv.assignedTo || null,
-                    // Chi tiết không trả số chưa đọc của danh sách: null = chưa biết, mở ra vẫn phải gọi /read.
-                    unreadCount: typeof conv.unreadCount === 'number' ? conv.unreadCount : null,
-                    canReply: conv.canReply ?? false,
-                    tags: detailData.tags || [],
-                  }
+                  targetItem = itemFromDetail(targetId, targetKind, detailData)
                   if (!filters.socialChannelId || targetItem.socialChannelId === filters.socialChannelId) {
                     itemsToDisplay = [targetItem, ...itemsToDisplay]
                   } else {
@@ -428,7 +489,10 @@ export const InboxFeature = () => {
             }
 
             if (myGen !== listGenRef.current) return
+            setItemsScope(scope)
             setItems(itemsToDisplay)
+            // Người dùng đã tự chọn trong lúc tải, đang xem một người bạn, hoặc đang chờ mở hội thoại: chỉ cập nhật danh sách.
+            if (mySelectSeq !== selectSeqRef.current || selectedPersonRef.current || openingRef.current === selectSeqRef.current) return
             // Hội thoại được tự chọn (từ URL hoặc item đầu) mà chi tiết hiện trên màn hình thì cũng là đã mở:
             // đánh dấu đã đọc như khi bấm chọn (kể cả khi chưa biết số chưa đọc). Giữ nguyên lựa chọn cũ thì
             // không đánh dấu lại.
@@ -725,17 +789,92 @@ export const InboxFeature = () => {
     markItemReadRef.current = markItemRead
   })
 
-  const handleSelectItem = (item) => {
-    if (!item) return
-    const key = `${item.kind}:${item.id}`
+  // Bạn bè Zalo khớp từ khoá, hiện dưới danh sách hội thoại.
+  // Tài khoản đang chọn đã biết là OA thì không có bạn bè Zalo để tìm.
+  const selectedChannel = channelActivity?.rows.find((row) => row.socialChannelId === filters.socialChannelId)
+  const zaloPeople = useZaloPeopleSearch({
+    q: filters.keyword,
+    channelId: filters.socialChannelId || null,
+    enabled: showsZaloPeople(filters, !isReadOnly && (isAdmin || isContentManager || isReviewer))
+      && selectedChannel?.isZaloPersonal !== false,
+  })
+
+  const showConversation = (item) => {
     const nextSelected = markItemRead(item)
     setSelectedItem(nextSelected)
     setMobileView('detail')
     // Đổi khoá thì effect tải; bấm lại đúng hội thoại đang mở thì làm mới tại đây.
-    if (key === activeKeyRef.current) loadDetail(nextSelected)
+    if (conversationKey(item) === activeKeyRef.current) loadDetail(nextSelected)
+  }
+
+  const handleSelectItem = (item) => {
+    if (!item) return
+    changeSelection()
+    showConversation(item)
+  }
+
+  // Mở một hội thoại chỉ biết mã. Khung hiện tại giữ nguyên cho tới khi có chi tiết.
+  const openConversation = async (id) => {
+    const seq = ++selectSeqRef.current
+    openingRef.current = seq
+    setOpenError(null)
+    let data
+    try {
+      data = await inboxApi.getMessage(id)
+    } catch {
+      data = null
+    }
+    if (seq !== selectSeqRef.current || !isMountedRef.current) return
+    openingRef.current = null
+    // Lần tải danh sách bắt đầu trong lúc chờ không được tự chọn dòng khác đè lên hội thoại này.
+    selectSeqRef.current += 1
+    if (!data) {
+      setOpenError({ id })
+      return
+    }
+    const listed = itemsRef.current.find((it) => it.kind === 1 && it.id === id)
+    selectedPersonRef.current = null
+    setSelectedPerson(null)
+    showConversation(listed ?? itemFromDetail(id, 1, data))
+  }
+
+  // Id còn trên URL không được kéo khung về hội thoại cũ ở lần tải sau: bỏ như khi đổi nguồn.
+  const dropDeepLink = () => {
+    const nextParams = new URLSearchParams(searchParamsRef.current)
+    if (!nextParams.get('id')) return
+    invalidatedDeepLinkIdRef.current = nextParams.get('id')
+    nextParams.delete('id')
+    searchParamsRef.current = nextParams
+    setSearchParams(nextParams, { replace: true })
+  }
+
+  const handleSelectPerson = (person) => {
+    dropDeepLink()
+    if (person.conversationId) {
+      void openConversation(person.conversationId)
+      return
+    }
+    changeSelection(person)
+    setSelectedItem(null)
+    setMobileView('detail')
+  }
+
+  // Tin đầu tiên đã tạo hội thoại (hoặc đồng nghiệp tạo trước): ghi vào dòng bạn bè và tải lại danh sách,
+  // kể cả khi người dùng đã rời khung.
+  const handlePersonLinked = (personId, conversationId) => {
+    zaloPeople.linkConversation(personId, conversationId)
+    loadListRef.current?.(true)
+  }
+
+  // Chỉ chuyển khung khi người đó vẫn đang được chọn và không có hội thoại nào khác đang chờ mở.
+  const handlePersonConversation = (personId, conversationId) => {
+    if (selectedPersonRef.current?.personId === personId && openingRef.current !== selectSeqRef.current) {
+      void openConversation(conversationId)
+    }
   }
 
   const handleBackToList = () => {
+    changeSelection()
     setMobileView('list')
   }
 
@@ -898,6 +1037,15 @@ export const InboxFeature = () => {
     }
   }
 
+  const rows = rowsInScope(items, itemsScope, filters)
+  const listTotal = rows.length === items.length ? total : 0
+  const openAlert = openError && (
+    <div className="crm-inbox-open-error" role="alert">
+      <span>Chưa mở được hội thoại.</span>
+      <Button type="button" variant="secondary" size="sm" onClick={() => void openConversation(openError.id)}>Thử lại</Button>
+    </div>
+  )
+
   return (
     <div
       className={`crm-inbox-grid crm-inbox-mobile-${mobileView} ${!showCustomerPanel ? 'crm-inbox-grid--no-customer' : ''}`}
@@ -931,24 +1079,45 @@ export const InboxFeature = () => {
         />
 
         <InboxList
-          items={items}
+          items={rows}
           selectedId={selectedItem?.id}
           onSelectItem={handleSelectItem}
           loading={loadingList}
           error={error}
-          total={total}
-          hasMore={items.length < total}
+          total={listTotal}
+          hasMore={rows.length < listTotal}
           loadingMore={loadingMore}
           pageError={pageError}
           onLoadMore={loadMore}
           onRetryPage={handleRetryPage}
           listRef={listRef}
         />
+        {!selectedPerson && openAlert}
+        <ZaloPeopleResults
+          items={zaloPeople.items}
+          more={zaloPeople.more}
+          error={zaloPeople.error}
+          shownConversationIds={new Set(rows.map((item) => item.id))}
+          selectedPersonId={selectedPerson?.personId}
+          onSelect={handleSelectPerson}
+        />
         </div>
       </div>
 
       {/* Middle Column: Chat Detail */}
-      <InboxDetail
+      {selectedPerson ? (
+        <ZaloPersonDraft
+          key={selectedPerson.personId}
+          person={selectedPerson}
+          narrow={narrow}
+          notice={openAlert}
+          // Tên trống thì để trống: chữ thay trên đầu khung không được đi vào tin gửi khách.
+          variables={{ customerName: selectedPerson.name, employeeName: user?.displayName || user?.userName, channelName: selectedPerson.accountName }}
+          onBack={handleBackToList}
+          onConversation={(conversationId) => handlePersonConversation(selectedPerson.personId, conversationId)}
+          onLinked={(conversationId) => handlePersonLinked(selectedPerson.personId, conversationId)}
+        />
+      ) : <InboxDetail
         item={selectedItem}
         detail={detail}
         loading={loadingDetail}
@@ -974,7 +1143,7 @@ export const InboxFeature = () => {
         onOpenCustomerPanel={showCustomerPanel ? undefined : toggleCustomerPanel}
         mockMessaging={mockMessaging}
         onMockIncoming={handleMockIncoming}
-      />
+      />}
 
       {/* Right Column: Customer Panel */}
       {showCustomerPanel && (

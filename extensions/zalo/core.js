@@ -97,7 +97,10 @@
     if (!m || typeof m !== 'object' || !['message', 'recall'].includes(m.type)) return null
     const [messageId, threadId, senderId] = [m.messageId, m.threadId, m.senderId].map(value => typeof value === 'string' ? value : '')
     if (!messageId || messageId.length > 500 || !threadId || threadId.length > 200 || !senderId || senderId.length > 200) return null
+    // Ảnh người gửi (chỉ trang mới gắn, khi đã đồng ý) đi cùng số phiên bản lựa chọn: thiếu hay sai một trong hai thì bỏ cả hai, không để null.
+    const photo = m.isGroup === true && Number.isSafeInteger(m.peopleVersion) && m.peopleVersion >= 0 ? chatAvatar(m.senderAvatar, false) : null
     return {
+      ...(photo ? { senderAvatar: photo, peopleVersion: m.peopleVersion } : {}),
       type: m.type, messageId, threadId, isGroup: m.isGroup === true, senderId, senderName: clip(m.senderName, 300), isSelf: m.isSelf === true,
       sentAt: Math.max(1, Math.min(253402300799999, Math.trunc(Number(m.sentAt) || Date.now()))), text: clip(m.text, MAX_TEXT), contentKind: clip(m.contentKind, 120),
       attachments: list(m.attachments).slice(0, 100).filter(a => a && typeof a === 'object')
@@ -1086,7 +1089,7 @@
     try { const url = new URL(String(map?.profile?.[0])); return groupHostOk(url) && !url.username && !url.password ? url.origin : '' } catch { return '' }
   }
   // ── Bạn bè của tài khoản (1.13.0) ───────────────────────────────────────────
-  // Chỉ lấy mã người và cờ "là bạn"; không chép tên, số điện thoại hay ảnh. Kết quả chỉ nằm trong trình duyệt này, không gửi về CRM.
+  // Chỉ lấy mã người và cờ "là bạn"; không chép tên, số điện thoại hay ảnh. Danh sách mã này chỉ nằm trong trình duyệt; tên và ảnh bạn bè (1.19.0, sau khi đồng ý) đi đường riêng.
   const FRIEND_MAX = 20000
   const CONTACT_EVERY_MS = 24 * HOUR_MS
   const contactParams = imei => ({ incInvalid: 1, page: 1, count: FRIEND_MAX, avatar_size: 120, actiontime: 0, imei })
@@ -1167,6 +1170,74 @@
     const known = rows.slice(0, FRIEND_MAX).filter(row => personId(row?.userId))
     if (rows.length && !known.length) return null
     return { ds: [...new Set(known.filter(row => row.isFr !== 0).map(row => personId(row.userId)))], du: rows.length > 0 && rows.length < FRIEND_MAX }
+  }
+  // ── Tên, ảnh bạn bè và ảnh người gửi: chỉ rời trang khi chủ tài khoản đã đồng ý (hook.js giữ lựa chọn) ──
+  const PEOPLE_MAX = 5000
+  /** Tên để hiện: gộp khoảng trắng, bỏ ký tự điều khiển, cắt 200. Chỉ là một số điện thoại thì trống. Trùng ZaloPersonalPeopleRules.IsPhoneOnly ở backend. */
+  const personName = value => {
+    if (typeof value !== 'string') return ''
+    const name = value.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim().slice(0, 200).trim().toWellFormed()
+    // Số chép từ nơi khác hay bị bọc ký tự ẩn: loại Cf và vài ký tự không hiện thuộc loại khác.
+    const shown = name.replace(/[\p{Cf}\u034F\u115F\u1160\u2800\u3164\uFE00-\uFE0F\uFFA0]/gu, '')
+    if (!shown.trim()) return ''
+    // Chữ số là mọi chữ số thập phân Unicode (loại Nd); ngoặc, dấu cộng, chấm có cả dạng toàn chiều rộng; gạch nối gồm mọi loại gạch và dấu trừ.
+    return /^[\p{Nd}\s+.()\p{Pd}\u2212\uFF08\uFF09\uFF0B\uFF0E]+$/u.test(shown) && (shown.match(/\p{Nd}/gu)?.length ?? 0) >= 7 ? '' : name
+  }
+  /** Danh sách bạn bè → [{ id, name, avatar }], null khi không có dòng nào đọc được. Chỉ đọc đúng các trường dùng tới; số điện thoại không bao giờ được đụng. */
+  const readFriendPeople = payload => {
+    const rows = layersOf(payload).find(Array.isArray)
+    const known = rows ? rows.slice(0, FRIEND_MAX).filter(row => personId(row?.userId)) : []
+    if (!known.length) return null
+    const people = new Map()
+    for (const row of known) {
+      const id = personId(row.userId)
+      if (row.isFr === 0 || people.has(id)) continue
+      people.set(id, { id, name: personName(row.displayName) || personName(row.zaloName), avatar: chatAvatar(row.avatar, false) || '' })
+    }
+    return [...people.values()]
+  }
+  /** Lựa chọn đưa bạn bè phần nền báo cho trang: { uid, version }, null khi ngừng hay sai dạng. */
+  const validShare = value => typeof value?.uid === 'string' && value.uid && value.uid.length <= 200 && Number.isSafeInteger(value.version) && value.version >= 0
+    ? { uid: value.uid, version: value.version } : null
+  /** Bản sao các tin, thêm `senderAvatar` và `peopleVersion` cho tin nhóm của người khác. Chat ẩn, chưa biết chat ẩn hay khác tài khoản thì không thêm. */
+  const withSenderPhotos = (messages, { share, uid, hidden, photoOf }) => messages.map(message => {
+    const { isGroup, isSelf, senderId, threadId } = message
+    if (!share || share.uid !== uid || !hidden || !isGroup || isSelf || !senderId || senderId === uid) return message
+    if (isHiddenChat(hidden, { threadId, isGroup }) || hidden.has(senderId) || isHiddenGroup(hidden, senderId)) return message
+    const photo = chatAvatar(photoOf(senderId), false)
+    return photo ? { ...message, senderAvatar: photo, peopleVersion: share.version } : message
+  })
+  // ── Lựa chọn đưa bạn bè lên CRM, phía phần nền ──
+  const SHARE_CHOICES = new Set(['chua-tra-loi', 'dong-y', 'tu-choi'])
+  const validShareState = value => SHARE_CHOICES.has(value?.choice) && Number.isSafeInteger(value.version) && value.version >= 0
+  /** Khoá của một lần tắt đang chờ CRM xác nhận: mỗi cặp CRM và tài khoản một mục. */
+  const offKey = (crmOrigin, uid) => `${crmOrigin} ${uid}`
+  /** Phiên bản đang được phép gửi tên, ảnh; null là không gửi. Thiếu hay lệch bất cứ điều gì đều là null. */
+  const activeShare = ({ peopleShare: share, peopleOff, uid, link, crmOrigin }) => uid && link && share && share.uid === uid && share.link === link
+    && share.choice === 'dong-y' && validShareState(share) && !peopleOff?.[offKey(crmOrigin, uid)] ? share.version : null
+  /** Giá trị CRM vừa báo. Cùng liên kết mà phiên bản nhỏ hơn (phản hồi cũ tới muộn), không đổi gì hay sai dạng thì trả `current`. */
+  const nextShare = (current, { uid, link, choice, version }) => {
+    if (!uid || !link || !validShareState({ choice, version })) return current ?? null
+    if (current?.link === link && current.uid === uid && (version < current.version || (version === current.version && choice === current.choice))) return current
+    return { uid, link, choice, version }
+  }
+  /** Bỏ ảnh người gửi của một tin khi không còn đúng phiên bản, hoặc khi ảnh làm tin vượt giới hạn một yêu cầu. */
+  const fitPhoto = (row, version, maxBytes) => {
+    if (!row || typeof row !== 'object' || (!('senderAvatar' in row) && !('peopleVersion' in row))) return row
+    if (version !== null && row.peopleVersion === version && utf8Size([row]) < maxBytes) return row
+    const { senderAvatar: _photo, peopleVersion: _version, ...rest } = row
+    return rest
+  }
+  /** Lọc lại danh sách trang đưa ra (script trong tab Zalo giả được): chỉ chép mã, tên, ảnh. */
+  const cleanFriendRows = (rows, ownUid) => {
+    const people = new Map()
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (people.size >= PEOPLE_MAX) break
+      const id = row?.id
+      if (!validPeerUid(id) || id === ownUid || people.has(id)) continue
+      people.set(id, { id, name: personName(row.name), avatar: chatAvatar(row.avatar, false) || '' })
+    }
+    return [...people.values()]
   }
   /** Cờ "là bạn" trong dữ liệu trang tự tải (hồ sơ của người vừa mở chat, danh sách bạn bè): [{ id, friend }]. */
   const friendFlags = root => {
@@ -2049,7 +2120,7 @@ function normalizeQuickReplySearch(text) {
     if (!hasToken) return { show: 'need-crm' }
     return { show: chat.isGroup ? 'group' : 'customer' }
   }
-  const api = { toBase64, PHOTO_MAX, fileBase, validPhoto, validPhotoTtl, photoChunkSize, photoUrl, uploadPhotoParams, readUploadReply, sendPhotoParams, SEND_TASK, SEND_TEXT_MAX, chatBase, sendTextUrl, sendTextParams, readSendReply, classifySend, createPageTurn, sendWakeDecision, chatPhotos, MORE_WAIT_MS, historyEnded, moreView, crmReason, FRIEND_MAX, contactParams, contactUrl, readFriendIds, friendFlags, contactDue, friendStateOf, chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, moreText, oldChatsText, QUIET_TASKS, OLD_CMD, groupListBase, groupListUrl, readGroupList, encodeOldRequest, olderId, oldPageFacts, oldChatsStep, oldChatsView, oldChatsNext, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { validShareState, offKey, activeShare, nextShare, fitPhoto, cleanFriendRows, PEOPLE_MAX, personName, readFriendPeople, validShare, withSenderPhotos, toBase64, PHOTO_MAX, fileBase, validPhoto, validPhotoTtl, photoChunkSize, photoUrl, uploadPhotoParams, readUploadReply, sendPhotoParams, SEND_TASK, SEND_TEXT_MAX, chatBase, sendTextUrl, sendTextParams, readSendReply, classifySend, createPageTurn, sendWakeDecision, chatPhotos, MORE_WAIT_MS, historyEnded, moreView, crmReason, FRIEND_MAX, contactParams, contactUrl, readFriendIds, friendFlags, contactDue, friendStateOf, chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, moreText, oldChatsText, QUIET_TASKS, OLD_CMD, groupListBase, groupListUrl, readGroupList, encodeOldRequest, olderId, oldPageFacts, oldChatsStep, oldChatsView, oldChatsNext, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

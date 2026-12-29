@@ -37,4 +37,6 @@ public static class ZaloPersonalAuditActions
     public const string MoLaiGuiTin = "MoLaiGuiTin";
     /// <summary>Nhân viên đã bấm "Khách đã nhận" rồi máy lại báo chắc chắn chưa gửi.</summary>
     public const string GuiTinTraiXacNhan = "GuiTinTraiXacNhan";
+    public const string PeopleShareOn = "BatDuaBanBe";
+    public const string PeopleShareOff = "TatDuaBanBe";
 }

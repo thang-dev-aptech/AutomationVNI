@@ -1077,6 +1077,12 @@ const friendWorld = inner => {
   const hold = { wait: null }
   const p = friendPage(async url => { await hold.wait; return new Response(JSON.stringify({ error_code: 0, data: await p.core.aesEncode(KEY, JSON.stringify(inner(String(url)))) })) })
   const b = makeBridge(p); b.ready()
+  // Lựa chọn đưa bạn bè đi như thật: phần nền → cầu nối → hook.
+  p.background = (uid, version) => {
+    let docId
+    b.listeners[0]({ type: 'probe' }, {}, answer => { docId = answer.docId })
+    b.listeners[0]({ type: 'people-share', uid, version, docId }, {}, () => {})
+  }
   let n = 0
   const call = async (task, extra = {}, fire = task === 'friend-lookup' ? { phone: '+84901234567' } : { message: 'Chào Lan' }) => {
     const nonce = NONCE(7000 + ++n), { docId } = await b.probe()
@@ -1371,7 +1377,7 @@ test('contact-list: một lời gọi GET, chỉ mã người ra khỏi trang; b
   assert.equal(at.origin + at.pathname, 'https://pr.zalo.me/api/social/friend/getfriends'); assert.equal(init.method, 'GET'); assert.equal(init.body, undefined)
   const params = JSON.parse(await w.p.core.aesDecode(KEY, at.searchParams.get('params')))
   assert.deepEqual([params.page, params.count, params.incInvalid], [1, 20000, 1])
-  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind !== 'hidden')]), /Lan|84900000000|IMEI-1234|9102/)
+  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind !== 'hidden')]), /Lan|84900000000|IMEI-1234|"9102"/)
 })
 test('contact-list: dữ liệu lạ và mã lỗi đều không có danh sách', async () => {
   assert.equal((await contactWorld({ la: 1 }).contacts()).reason, 'sai-du-lieu')
@@ -1916,4 +1922,197 @@ test('ảnh: fire chỉ gửi ảnh đã tải xong, tới đúng chat; chữ v�
   const twice = await uploadedPage()
   refused(await twice.page.run(uploadBody(twice.nonce, photoBytes(50))), 'khac-ban-chuan-bi', 'một mã chỉ tải lên một lần')
   assert.equal(text.fetches.length, 0)
+})
+
+// ── Tên, ảnh bạn bè và ảnh người gửi: mặc định không, chỉ khi có lệnh people-share ──
+const ANH = 'https://s120-ava-talk.zadn.vn/a/b/c/1/120/p.jpg'
+const plain = value => JSON.parse(JSON.stringify(value ?? null))
+const share = (p, version = 1, uid = 'me') => p.background ? p.background(uid, version) : p.command({ kind: 'people-share', uid, version })
+const PEOPLE = [
+  { userId: '9101', isFr: 1, displayName: 'Lan', avatar: ANH, phoneNumber: '84900000000' },
+  { userId: '9102', isFr: 1, displayName: 'Ẩn Danh', avatar: ANH },
+  { userId: '555', isFr: 1, zaloName: 'An', avatar: ANH },
+]
+const groupMessage = (p, msgId, extra = {}) => panelParse(p, { data: { groupMsgs: [{ ...rec(msgId, p.fake.wall), ...extra }] } })
+const sentMessages = p => p.events.filter(e => e.kind === 'messages').flatMap(e => plain(e.messages))
+const friendPhotos = (p, ids = ['555', '9102']) => panelParse(p, { data: ids.map(userId => ({ userId, avatar: ANH })) })
+
+test('people-share: chưa có lệnh thì kết quả và tin không có tên, ảnh', async () => {
+  const w = contactWorld(PEOPLE); w.p.hide(['9102'])
+  const answer = await w.contacts()
+  assert.deepEqual(plain(answer.banBe), { ds: ['9101', '555'], du: false })
+  groupMessage(w.p, 1)
+  const [message] = sentMessages(w.p)
+  assert.ok(!('senderAvatar' in message) && !('peopleVersion' in message))
+  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind === 'request-result' || e.kind === 'messages')]), /zadn|"Lan"|84900000000/)
+})
+
+test('people-share: có lệnh thì trả đúng ba trường, bỏ người ẩn, không có số điện thoại', async () => {
+  const w = contactWorld(PEOPLE); w.p.hide(['9102']); share(w.p, 4)
+  const answer = await w.contacts()
+  assert.deepEqual(plain(answer.banBe), { ds: ['9101', '555'], du: false, nguoi: [{ id: '9101', name: 'Lan', avatar: ANH }, { id: '555', name: 'An', avatar: ANH }], phienBan: 4, cat: false })
+  assert.equal(w.p.fetches.length, 1, 'không thêm lời gọi Zalo')
+  assert.doesNotMatch(JSON.stringify([answer, w.p.events]), /84900000000|Ẩn Danh/)
+})
+
+test('people-share: mọi người ẩn thì nguoi rỗng; Zalo trả 0 dòng thì không có nguoi', async () => {
+  const w = contactWorld([PEOPLE[1]]); w.p.hide(['9102']); share(w.p)
+  assert.deepEqual(plain((await w.contacts()).banBe.nguoi), [])
+  const empty = contactWorld([]); share(empty.p)
+  assert.deepEqual(plain((await empty.contacts()).banBe), { ds: [], du: false })
+})
+
+test('people-share: lệnh ngừng tới giữa lúc đang hỏi thì kết quả không có nguoi', async () => {
+  const w = contactWorld(PEOPLE); share(w.p)
+  let release; w.hold.wait = new Promise(resolve => { release = resolve })
+  const pending = w.contacts()
+  for (let i = 0; i < 200 && !w.p.fetches.length; i++) await pause(2)
+  share(w.p, null); release()
+  const answer = await pending
+  assert.equal(answer.reason, 'da-gui')
+  assert.deepEqual(Object.keys(answer.banBe).sort(), ['ds', 'du'])
+})
+
+test('people-share: của tài khoản khác hay đã đổi tài khoản thì không kèm gì, quay lại cũng vậy', async () => {
+  const other = contactWorld(PEOPLE); share(other.p, 1, 'other')
+  assert.equal((await other.contacts()).banBe.nguoi, undefined)
+  const p = makePage(); p.login('me'); p.hide([]); share(p)
+  p.login('other'); p.hide([]); p.login('me'); p.hide([])
+  friendPhotos(p); groupMessage(p, 1)
+  assert.ok(sentMessages(p).every(m => !('senderAvatar' in m)))
+})
+
+test('people-share: hơn 5.000 người thì gửi 5.000 người đầu và đánh dấu cắt', async () => {
+  const w = contactWorld(Array.from({ length: 5001 }, (_, i) => ({ userId: String(100000 + i), isFr: 1, displayName: `B${i}` }))); share(w.p)
+  const { banBe } = await w.contacts()
+  assert.deepEqual([banBe.nguoi.length, banBe.cat, banBe.nguoi[0].id, banBe.nguoi[4999].id], [5000, true, '100000', '104999'])
+})
+
+test('people-share: ảnh người gửi theo nhóm không ẩn; người gửi ẩn hay chưa biết chat ẩn thì không', () => {
+  const p = makePage(); p.login('me'); friendPhotos(p); share(p, 2)
+  groupMessage(p, 1)
+  p.hide(['9102']); groupMessage(p, 2); groupMessage(p, 3, { uidFrom: '9102' }); groupMessage(p, 4, { uidFrom: '0' })
+  const byId = Object.fromEntries(sentMessages(p).map(m => [m.messageId, m]))
+  assert.ok(!('senderAvatar' in byId[1]), 'chưa biết danh sách chat ẩn')
+  assert.deepEqual([byId[2].senderAvatar, byId[2].peopleVersion], [ANH, 2])
+  for (const id of [3, 4]) assert.ok(byId[id] && !('senderAvatar' in byId[id]) && !('peopleVersion' in byId[id]), `tin ${id}`)
+})
+
+test('people-share: phát lại kèm ảnh theo phiên bản hiện hành, ngừng rồi thì không', () => {
+  const p = makePage(); p.login('me'); p.hide([]); friendPhotos(p); share(p, 1); groupMessage(p, 1)
+  const replayed = gen => { replayCmd(p, gen); return plain(p.events.filter(e => e.kind === 'messages' && e.replayGen === gen).flatMap(e => e.messages)) }
+  share(p, 3)
+  assert.deepEqual(replayed(1).map(m => [m.senderAvatar, m.peopleVersion]), [[ANH, 3]])
+  share(p, null)
+  const [after] = replayed(2)
+  assert.ok(after && !('senderAvatar' in after) && !('peopleVersion' in after), 'trang không giữ ảnh trong tin đã nhận')
+})
+
+test('people-share: trang tin cũ của nhóm cũng kèm ảnh khi đã đồng ý', async () => {
+  let core
+  const p = makePage({ fetchImpl: () => cloud(core, [rec(1, 1_800_000_000_000)]) }); core = p.core
+  p.login('me'); p.hide([]); friendPhotos(p); share(p, 5)
+  await p.run(prep(NONCE(1)))
+  const fired = await p.run({ kind: 'fire', nonce: NONCE(1), ttlMs: 10000 })
+  assert.deepEqual([fired.messages[0].senderAvatar, fired.messages[0].peopleVersion], [ANH, 5])
+})
+
+/** Trang tin cũ bị giữ giữa chừng: trả về { p, fired, release }. */
+const heldHistory = async () => {
+  let core, release
+  const wait = new Promise(resolve => { release = resolve })
+  const p = makePage({ fetchImpl: async () => { await wait; return cloud(core, [rec(1, 1_800_000_000_000)]) } }); core = p.core
+  p.login('me'); p.hide([]); friendPhotos(p); share(p, 5)
+  await p.run(prep(NONCE(1)))
+  const fired = p.run({ kind: 'fire', nonce: NONCE(1), ttlMs: 10000 })
+  for (let i = 0; i < 200 && !p.fetches.length; i++) await pause(2)
+  return { p, fired, release }
+}
+const noPhoto = value => assert.doesNotMatch(JSON.stringify(plain(value)), /senderAvatar|peopleVersion/)
+
+test('people-share: lệnh ngừng tới giữa lúc đang hỏi tin cũ thì trang tin không kèm ảnh', async () => {
+  const { p, fired, release } = await heldHistory()
+  share(p, null); release()
+  const answer = await fired
+  assert.equal(answer.messages.length, 1)
+  noPhoto([answer, p.events])
+})
+
+test('people-share: đổi tài khoản giữa lúc đang hỏi tin cũ thì không kèm ảnh của tài khoản nào', async () => {
+  const { p, fired, release } = await heldHistory()
+  p.login('other'); p.hide([]); friendPhotos(p); share(p, 5, 'other'); release()
+  noPhoto([await fired, p.events])
+})
+
+test('people-share: đổi tài khoản giữa lúc đang hỏi danh sách bạn bè thì không có tên, ảnh', async () => {
+  const w = contactWorld(PEOPLE); share(w.p)
+  let release; w.hold.wait = new Promise(resolve => { release = resolve })
+  const pending = w.contacts()
+  for (let i = 0; i < 200 && !w.p.fetches.length; i++) await pause(2)
+  w.p.login('other'); w.p.hide([]); share(w.p, 1, 'other'); release()
+  const answer = await pending
+  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind === 'request-result')]), /nguoi|zadn|"Lan"/)
+})
+
+test('people-share: tin của tài khoản trước phát muộn không được kèm ảnh của tài khoản đang đăng nhập', async () => {
+  const p = sendPage(undefined, { Socket: FakeSocket })
+  p.login('me'); p.hide([])
+  const socket = await openSocket(p)
+  const data = JSON.stringify({ data: { groupMsgs: [rec(1, p.fake.wall)] } })
+  // Khung vào trang lúc còn là "me"; giải mã xong thì đã là "other", đã đồng ý và có ảnh của "other".
+  socket.dispatchEvent(new MessageEvent('message', { data: frame(521, 0, { encrypt: 0, data }) }))
+  p.login('other'); p.hide([]); friendPhotos(p); share(p, 1, 'other')
+  await pause(20)
+  const events = p.events.filter(e => e.kind === 'messages')
+  assert.deepEqual([events.length, events[0]?.ownerUid], [1, 'me'])
+  noPhoto(events)
+})
+
+test('bridge: lệnh ngừng tới tài liệu đang sống dù mã tài liệu không khớp; lệnh bật thì không; renew-doc tự ngừng trước khi phát lại', async () => {
+  const p = makePage(); const b = makeBridge(p); b.ready()
+  p.login('me'); p.hide([])
+  const commands = []
+  p.sandbox.document.addEventListener('crm-zalo-command', event => commands.push(JSON.parse(event.detail)))
+  const { docId } = await b.ask({ type: 'probe' })
+  for (const stale of ['', undefined, 'doc-cu']) assert.deepEqual(await b.ask({ type: 'people-share', uid: '', version: null, docId: stale }), { ok: true, docId }, `ngừng với mã ${stale}`)
+  for (const stale of ['', undefined, 'doc-cu']) assert.equal((await b.ask({ type: 'people-share', uid: 'me', version: 1, docId: stale })).reason, 'sai-tai-lieu', `bật với mã ${stale}`)
+  await b.ask({ type: 'people-share', uid: 'me', version: 1, docId })
+  friendPhotos(p); commands.length = 0
+  assert.deepEqual(await b.ask({ type: 'renew-doc', docId, after: 1 }), { ok: true })
+  assert.deepEqual(commands.map(c => c.kind), ['people-share', 'replay'])
+  assert.equal(commands[0].version, null)
+  groupMessage(p, 1)
+  assert.ok(sentMessages(p).every(m => !('senderAvatar' in m)), 'tài liệu vừa đổi mã không còn giữ lựa chọn')
+})
+
+test('bridge: people-share chỉ tới hook khi đúng docId; dòng người được dựng lại đúng ba trường', async () => {
+  const b = makeBridge()
+  const { docId } = await b.probe()
+  assert.deepEqual(await b.ask({ type: 'people-share', uid: 'me', version: 1, docId }), { ok: false, reason: 'chua-co-hook', docId })
+  b.ready()
+  assert.deepEqual(await b.ask({ type: 'people-share', uid: 'me', version: 1, docId: 'doc-cu' }), { ok: false, reason: 'sai-tai-lieu', docId })
+  assert.equal(b.toHook.length, 0)
+  assert.deepEqual(await b.ask({ type: 'people-share', uid: 'me', version: 2, docId }), { ok: true, docId })
+  assert.deepEqual(await b.ask({ type: 'people-share', uid: 'me', version: null, docId }), { ok: true, docId })
+  await b.ask({ type: 'people-share', uid: 'x'.repeat(201), version: '2', docId })
+  assert.deepEqual(b.toHook.map(c => [c.kind, c.uid, c.version]), [['people-share', 'me', 2], ['people-share', 'me', null], ['people-share', '', null]])
+  const answer = async banBe => {
+    const pending = b.ask({ type: 'fire', nonce: NONCE(1), expectDocId: docId, ttlMs: 10000 })
+    const id = b.toHook.filter(c => c.kind === 'fire').at(-1).id
+    b.doc.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: JSON.stringify({ kind: 'request-result', id, ok: true, phase: 'sau-phat', reason: 'da-gui', banBe }) }))
+    return (await pending).banBe
+  }
+  const rows = [{ id: '1', name: 'L'.repeat(300), avatar: ANH, phoneNumber: '84900000000' }, { id: 2, name: 'số' }, null, { id: '3', name: 7, avatar: `https://x/${'a'.repeat(500)}` }, { id: '4', name: 'B', avatar: 'javascript:alert(1)' }]
+  const on = version => b.ask({ type: 'people-share', uid: 'me', version, docId })
+  // Cầu nối đang ngừng, hay giữ phiên bản khác: bỏ tên, ảnh, giữ mã.
+  assert.deepEqual(await answer({ ds: ['1'], nguoi: [{ id: '1', name: 'A', avatar: ANH }], phienBan: 2 }), { ds: ['1'], du: false })
+  await on(3)
+  assert.deepEqual(await answer({ ds: ['1'], nguoi: [{ id: '1', name: 'A', avatar: ANH }], phienBan: 2 }), { ds: ['1'], du: false })
+  await on(2)
+  assert.deepEqual(await answer({ ds: ['1'], du: true, nguoi: rows, phienBan: 2, cat: 1, la: 'x' }),
+    { ds: ['1'], du: true, nguoi: [{ id: '1', name: 'L'.repeat(200), avatar: ANH }, { id: '3', name: '', avatar: '' }, { id: '4', name: 'B', avatar: '' }], phienBan: 2, cat: false })
+  await on(0)
+  const many = await answer({ ds: [], nguoi: Array.from({ length: 5001 }, (_, i) => ({ id: String(i + 1), name: '', avatar: '' })), phienBan: 0, cat: true })
+  assert.deepEqual([many.nguoi.length, many.phienBan, many.cat], [5000, 0, true])
+  for (const phienBan of [undefined, null, '1', -1, 1.5]) assert.deepEqual(await answer({ ds: [], nguoi: [], phienBan }), { ds: [], du: false }, String(phienBan))
 })

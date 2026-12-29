@@ -17,6 +17,10 @@ public sealed record ZaloPersonalSendAttemptView(Guid Id, string Status, string?
 public sealed record ZaloPersonalSendView(string Mode, string AccountName, string? PauseReason, ZaloPersonalSendAttemptView? Attempt, bool ImageReady);
 /// <summary><paramref name="Error"/> null: được nhận.</summary>
 public sealed record ZaloPersonalSendReply(string? Error, ZaloPersonalSendView? View);
+/// <summary>Khung chat của một người bạn. ConversationId null: chưa có hội thoại. Không mang mã Zalo.</summary>
+public sealed record ZaloPersonalPersonView(Guid? ConversationId, string Name, string? AvatarUrl, ZaloPersonalSendView View);
+/// <summary><paramref name="Error"/> null: được nhận.</summary>
+public sealed record ZaloPersonalPersonReply(string? Error, Guid? ConversationId, ZaloPersonalSendView? View);
 /// <param name="Image">Null: lượt chữ. Nội dung ảnh máy tải riêng, bằng mã đã nhận lượt.</param>
 public sealed record ZaloPersonalSendClaim(Guid AttemptId, string ThreadId, bool IsGroup, string Text, string ClientId, int TtlMs,
     ZaloPersonalSendClaimImage? Image = null);
@@ -59,6 +63,10 @@ public interface IZaloPersonalSendStore
     /// <summary>Như <see cref="CreateAsync"/> nhưng gửi một ảnh; <paramref name="text"/> là chữ kèm, có thể trống.</summary>
     Task<ZaloPersonalSendReply?> CreateImageAsync(Guid conversationId, Guid requestId, string? text, ZaloPersonalSendUpload image, Guid staffId,
         CancellationToken ct);
+    /// <summary>Trạng thái gửi cho một người bạn, không ghi gì. Null: không gửi được cho người này.</summary>
+    Task<ZaloPersonalPersonView?> GetPersonViewAsync(Guid personId, CancellationToken ct);
+    /// <summary>Gửi tin chữ cho một người bạn, tạo hội thoại nếu chưa có. Null: không gửi được cho người này.</summary>
+    Task<ZaloPersonalPersonReply?> CreateForPersonAsync(Guid personId, Guid requestId, string? text, Guid staffId, CancellationToken ct);
     Task<ZaloPersonalSendReply?> CancelAsync(Guid attemptId, Guid staffId, CancellationToken ct);
     /// <summary>Null: máy đã thu hồi.</summary>
     Task<ZaloPersonalSendPoll?> BeginPollAsync(Guid deviceId, bool busy, CancellationToken ct);

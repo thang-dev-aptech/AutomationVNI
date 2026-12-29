@@ -15,7 +15,7 @@
   const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
   const invalidate = () => { ++viewToken; lastView = null; openGroup = undefined; moreError = chatsError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
-  const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.')) send({ type: 'disconnect' }) }
+  const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.\n\nBạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.')) send({ type: 'disconnect' }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
   function iframe() { clear(); header(root, 'Chưa kết nối'); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
   function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill'); motionButton(h) }
@@ -263,10 +263,89 @@
   // Đã hỏi hết chưa chắc đã đủ tên: Zalo có thể không trả tên cho vài nhóm.
   const namesAsked = () => { const n = state.setup?.steps?.names; return n ? n.state === 'done' : state.groupNames?.status === 'done' }
   const namesSub = () => { const n = state.setup?.steps?.names; return n?.missing ? `còn ${n.missing}` : namesAsked() ? 'xong' : n ? 'còn 0' : '' }
+  /* Đưa bạn bè lên CRM (1.19.0): thẻ hỏi khi chưa trả lời; công tắc khi đã trả lời hoặc đang chờ xoá. */
+  let agreeing = false, declining = false, peopleTurn = 0 // lời bật và lời tắt đang chờ trả lời; số của lần bấm mới nhất
+  let peopleNote = null // câu báo sau một lần bấm, chỉ còn đúng khi lựa chọn chưa đổi tiếp
+  const peopleKey = p => JSON.stringify([state.pairedUid, p?.choice, p?.version, p?.pendingOff])
+  const sentWhen = at => {
+    const date = new Date(at), time = date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+    return date.toDateString() === new Date().toDateString() ? time : `${time} ${date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}`
+  }
+  const shareLine = p => p.pendingOff ? 'Đang chờ xoá trên CRM' : p.choice !== 'dong-y' ? ''
+    : p.error === 'het-han-ngay' ? 'Hôm nay đã hết lượt đọc danh sách, mai thử lại' : p.error ? 'Chưa gửi được, sẽ thử lại sau'
+    : p.cut ? `Đã gửi ${p.count.toLocaleString('vi-VN')} người · Chỉ đưa 5.000 người đầu` : p.at ? `Đã gửi ${p.count.toLocaleString('vi-VN')} người · ${sentWhen(p.at)}` : 'Đang đợi đọc danh sách bạn bè'
+  /* Một lần bấm chỉ được là một câu trả lời: không để Enter lặp hay cú bấm thứ hai thành lựa chọn ngược lại. */
+  const SETTLE_MS = 700
+  let settledAt = 0 // công tắc vừa thay thẻ: chưa nhận bấm, kẻo cú bấm đang dở rơi trúng nó
+  const choiceButton = (parent, text, fn, cls) => {
+    const b = button(parent, text, event => { if (event.detail <= 1) fn() }, cls) // detail > 1: cú thứ hai của bấm đúp
+    b.onkeydown = event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }
+    return b
+  }
+  /* Lời từ chối luôn được nhận, kể cả khi lời bật còn chờ CRM; lời bật thì đợi mọi lời trước xong. */
+  async function answerPeople(on) {
+    if (declining || on && agreeing) return
+    const turn = ++peopleTurn
+    on ? agreeing = true : declining = true
+    try {
+      peopleNote = null; drawPeople()
+      await sendPeopleChoice(on, turn)
+    } finally { on ? agreeing = false : declining = false; drawPeople() }
+  }
+  async function sendPeopleChoice(on, turn) {
+    const reply = await send({ type: 'people-share', uid: state.pairedUid, on, version: state.people.version })
+    await refreshState() // vẽ theo lựa chọn và phiên bản mới; không tự gửi lại
+    if (turn !== peopleTurn) return // đã bấm tiếp: câu báo của lần này không còn đúng
+    const p = state.people
+    // Tắt mà CRM chưa xác nhận thì ý định đã được giữ: dòng "Đang chờ xoá" đã nói đủ.
+    const text = reply?.ok || reply?.reason === 'chua-ghep' || (!on && p?.pendingOff) ? '' : reply?.reason === 'da-doi' ? 'Lựa chọn vừa được đổi ở máy khác. Xem lại rồi bấm lần nữa.' : 'Chưa đổi được, hãy thử lại.'
+    peopleNote = text ? { text, key: peopleKey(p) } : null
+  }
+  function buildCard(box) {
+    const card = node('section', null, box); node('h2', 'Đưa bạn bè Zalo lên CRM?', card)
+    node('p', 'Để nhân viên tìm và nhắn cho người đã kết bạn, tiện ích sẽ gửi lên CRM:', card)
+    const list = node('ul', null, card); for (const item of ['tên và ảnh của tất cả bạn bè trong tài khoản này;', 'ảnh của người đã nhắn trong các nhóm.']) node('li', item, list)
+    node('p', 'Mọi nhân viên vào được Inbox của CRM đều xem được. Không gửi trường số điện thoại (nhưng tên bạn tự đặt có thể chứa số), không gửi chat ẩn.', card)
+    node('p', 'Nếu tài khoản có bạn bè riêng tư, hãy ẩn chat với họ trong Zalo trước, hoặc bấm "Không đưa lên".', card)
+    // Hai nút giống hệt nhau, không chọn sẵn: người giữ tài khoản phải tự quyết.
+    const acts = node('div', null, card, 'acts-row'); choiceButton(acts, 'Đồng ý đưa lên', () => answerPeople(true)); choiceButton(acts, 'Không đưa lên', () => answerPeople(false)).dataset.refuses = 'true'
+  }
+  function buildSwitch(box) {
+    const section = node('section', null, box), toggle = choiceButton(section, '', () => { if (Date.now() >= settledAt) answerPeople(toggle.getAttribute('aria-checked') !== 'true') }, 'switch')
+    section.tabIndex = -1; section.setAttribute('aria-label', 'Đưa bạn bè lên CRM') // chỗ đứng của bàn phím sau khi trả lời thẻ: Enter ở đây không làm gì
+    toggle.classList.remove('btn-outline-primary'); toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-describedby', 'people-status people-note')
+    node('span', 'Đưa bạn bè lên CRM', toggle); node('span', null, toggle, 'track').setAttribute('aria-hidden', 'true')
+    const status = node('p', '', section, 'muted'); status.id = 'people-status'; status.dataset.part = 'status'; status.setAttribute('role', 'status')
+  }
+  /** Cập nhật tại chỗ; chỉ dựng lại khi đổi giữa thẻ và công tắc. */
+  function drawPeople() {
+    const box = root.querySelector('[data-part="people"]'); if (!box) return
+    const p = state.people, kind = !p ? '' : !p.pendingOff && p.choice === 'chua-tra-loi' ? 'card' : 'switch'
+    if (box.dataset.kind !== kind) {
+      const held = box.contains(document.activeElement)
+      if (box.dataset.kind === 'card' && kind === 'switch') settledAt = Date.now() + SETTLE_MS
+      box.dataset.kind = kind; box.replaceChildren()
+      if (kind) {
+        kind === 'card' ? buildCard(box) : buildSwitch(box)
+        const note = node('p', '', box.firstElementChild, 'muted'); note.id = 'people-note'; note.dataset.part = 'note'; note.setAttribute('role', 'status')
+        // Nút vừa bấm không còn nữa: giữ bàn phím ở khung, không phải ở công tắc.
+        if (held) { const section = box.firstElementChild; section.tabIndex = -1; section.focus() }
+      }
+    }
+    if (!kind) return
+    if (kind === 'switch') {
+      const toggle = box.querySelector('[role="switch"]'), on = !p.pendingOff && p.choice === 'dong-y'
+      toggle.setAttribute('aria-checked', String(on)); toggle.dataset.refuses = String(on) // đang bật thì bấm là tắt
+      setText(box.querySelector('[data-part="status"]'), shareLine(p))
+    }
+    // aria-disabled chứ không disabled: nút đang chọn vẫn giữ bàn phím trong lúc chờ CRM.
+    for (const b of box.querySelectorAll('button')) b.setAttribute('aria-disabled', String(declining || agreeing && b.dataset.refuses !== 'true'))
+    setText(box.querySelector('[data-part="note"]'), peopleNote?.key === peopleKey(p) ? peopleNote.text : '')
+  }
   function updateHome() {
     const subs = { friends: friends.sub(), chat: `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, old: oldSub(), names: namesSub(), connect: state.crmName || '' }
     for (const [id, text] of Object.entries(subs)) { const el = root.querySelector(`[data-tile="${id}"] .sub`); if (el) el.textContent = text }
-    drawWork()
+    drawWork(); drawPeople()
     root.querySelector('[data-tile="old"]')?.classList.toggle('warning', !!state.halt)
     const existing = root.querySelector('[data-tile="halt"]')
     if (!state.halt) existing?.remove()
@@ -277,7 +356,7 @@
   /** Vì sao ô khách đang khoá: chờ trang Zalo, chưa bấm chat nào, hay chat không được hiện. */
   const lockedText = () => !lastView || lastView.waiting ? 'Đang chờ tab Zalo' : lastView.show === 'no-chat' ? 'Bấm một chat trong Zalo' : lastView.show === 'not-paired' ? 'Chưa kết nối CRM' : 'Không hiện cho chat này'
   function home() {
-    clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
+    clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); node('div', null, body).dataset.part = 'people'; drawPeople(); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
     const work = node('div', null, body, 'work'); work.dataset.part = 'work'; node('div', null, work, 'rows'); node('p', '', work, 'muted').setAttribute('role', 'status'); drawWork()
     const blocked = !lastView || ['blocked', 'no-chat', 'not-paired'].includes(lastView.show), data = lastView?.data || {}, c = data.customer
     const groups = [

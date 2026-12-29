@@ -149,6 +149,8 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalSendImageModel> ZaloPersonalSendImages => Set<ZaloPersonalSendImageModel>();
     public DbSet<ZaloPersonalSendStateModel> ZaloPersonalSendStates => Set<ZaloPersonalSendStateModel>();
     public DbSet<ZaloPersonalSendRefusedNonceModel> ZaloPersonalSendRefusedNonces => Set<ZaloPersonalSendRefusedNonceModel>();
+    public DbSet<ZaloPersonalPersonModel> ZaloPersonalPeople => Set<ZaloPersonalPersonModel>();
+    public DbSet<ZaloPersonalPeopleShareModel> ZaloPersonalPeopleShares => Set<ZaloPersonalPeopleShareModel>();
     public DbSet<ZaloPersonalPairerModel> ZaloPersonalPairers => Set<ZaloPersonalPairerModel>();
     public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
     public DbSet<ZaloPersonalStaffChannelModel> ZaloPersonalStaffChannels => Set<ZaloPersonalStaffChannelModel>();
@@ -269,6 +271,21 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => new { x.SocialChannelId, x.GrantedAt });
             e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<ZaloPersonalDeviceModel>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalPersonModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPeople"); e.HasKey(x => x.Id);
+            e.Property(x => x.ZaloUserId).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.SearchName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.AvatarUrl).HasMaxLength(500);
+            e.HasIndex(x => new { x.SocialChannelId, x.ZaloUserId }).IsUnique();
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloPersonalPeopleShareModel>(e =>
+        {
+            e.ToTable("ZaloPersonalPeopleShares"); e.HasKey(x => x.SocialChannelId);
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ZaloPersonalSendAttemptModel>(e =>
         {

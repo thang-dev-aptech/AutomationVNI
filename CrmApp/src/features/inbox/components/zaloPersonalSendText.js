@@ -30,6 +30,9 @@ const reasons = {
   'loi-tai-anh': 'Chưa tải được ảnh lên Zalo, khách chưa nhận gì',
 }
 
+export const NO_NAME = 'Bạn Zalo chưa có tên'
+export const PERSON_GONE = 'Người này không còn trong danh sách bạn bè Zalo đã đưa lên CRM.'
+
 export const reasonText = (reason) => reasons[reason] ?? 'Tin chưa được gửi'
 
 /** Dòng trạng thái phía trên ô soạn theo `mode` của máy chủ. */

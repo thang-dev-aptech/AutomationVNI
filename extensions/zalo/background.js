@@ -22,6 +22,9 @@ const reportedAccounts = new Map() // tabId -> UID đã được trang xác nh�
 const tabVersions = new Map() // ngăn kết quả probe cũ ghi đè sự kiện trang mở/đóng đến sau
 const touchTabVersion = id => tabVersions.set(id, (tabVersions.get(id) || 0) + 1)
 let tabsChecked = null
+// Tab không trả lời lời hỏi trong hạn (bị đóng băng, treo): vẫn nằm trong `tabs` với tài khoản '' nên cổng chat ẩn đóng, và không lệnh nào đợi nó.
+const silentTabs = new Set()
+const PROBE_MS = 3000
 let retryTimer = null
 
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {})
@@ -416,11 +419,14 @@ const checkTabs = async () => {
   const found = await chrome.tabs.query({ url: ZALO_URLS })
   const versions = new Map(found.map(tab => [tab.id, tabVersions.get(tab.id) || 0]))
   const probed = new Map()
+  const timedOut = new Map() // tabId -> lời hỏi còn treo cùng trạng thái lúc hỏi
   await Promise.all(found.map(async tab => {
-    try {
-      const answer = await chrome.tabs.sendMessage(tab.id, { type: 'probe' })
-      if (answer?.hookReady) probed.set(tab.id, answer.uid || '')
-    } catch { /* tab mở trước khi cài tiện ích, hoặc đang tải */ }
+    const before = { uid: tabs.get(tab.id), doc: docMem.get(tab.id) }
+    // Hỏng (tab mở trước khi cài tiện ích, đang tải) thì answer null; quá hạn thì cả lời hỏi trả null.
+    const asked = chrome.tabs.sendMessage(tab.id, { type: 'probe' }).then(answer => ({ answer }), () => ({ answer: null }))
+    const reply = await within(asked, PROBE_MS)
+    if (!reply) { timedOut.set(tab.id, { asked, before }); return }
+    if (reply.answer?.hookReady) probed.set(tab.id, reply.answer.uid || '')
   }))
   // A tab may close while its probe is pending. Reconcile against Chrome's current
   // tab list, and never let that old probe resurrect an entry removed by onRemoved.
@@ -428,11 +434,24 @@ const checkTabs = async () => {
   for (const tab of found) {
     const id = tab.id
     if (!C.tabEventIsCurrent(versions.get(id), tabVersions.get(id) || 0, current.has(id))) continue
+    const late = timedOut.get(id)
+    if (late) {
+      if (tabs.get(id) !== late.before.uid) continue // sự kiện của tab đã tới trong lúc đợi
+      tabs.set(id, '')
+      silentTabs.add(id)
+      // Gắn sau khi đã ghi '': trả lời tới lúc nào cũng không bị lượt ghi này đè.
+      late.asked.then(({ answer }) => noteLateProbe(id, versions.get(id), late.before.doc, answer)).catch(() => {})
+      continue
+    }
+    silentTabs.delete(id)
     if (probed.has(id)) tabs.set(id, probed.get(id))
     else tabs.delete(id)
   }
   for (const id of tabs.keys()) {
-    if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) tabs.delete(id)
+    if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) {
+      tabs.delete(id)
+      silentTabs.delete(id) // tab đã chuyển sang trang khác
+    }
   }
   // Dọn hàng của tab đã đóng trong hiddenTabs/tabDocs: đọc rồi ghi trong locked(), như noteDoc/setHiddenTab,
   // để không ghi đè bản mới (vd. noteDoc vừa đặt hiddenTabs[tab] = '' sau khi tải lại) bằng ảnh chụp cũ.
@@ -458,12 +477,26 @@ const checkTabs = async () => {
     if (sessionChanged) await chrome.storage.session.set({ hiddenTabs: session.hiddenTabs || {}, hiddenDocs: session.hiddenDocs || {}, tabDocs: session.tabDocs || {} })
   }).catch(() => {})
 }
+/** Tab im lặng nay trả lời: ghi như một lượt hỏi bình thường, trừ khi từ lúc hỏi đã có sự kiện, chuyển trang hay đóng tab. Lời hỏi hỏng muộn thì giữ cổng đóng. */
+const noteLateProbe = async (id, version, doc, answer) => {
+  if (!answer) return
+  const tab = await chrome.tabs.get(id).catch(() => null)
+  if (!silentTabs.has(id) || !tabs.has(id) || !C.tabEventIsCurrent(version, tabVersions.get(id) || 0, !!tab && isZaloUrl(tab.url))) return
+  if (docMem.get(id) !== doc || (answer.docId && doc && answer.docId !== doc)) return
+  silentTabs.delete(id)
+  if (!answer.hookReady) { tabs.delete(id); return }
+  tabs.set(id, answer.uid || '')
+  if ((await load()).peopleShare) await pushShare(id)
+  hiddenSettled()
+  drain()
+  announce()
+}
 const ensureTabs = () => tabsChecked ??= checkTabs().catch(() => { tabsChecked = null })
 const statusOf = (state, knowsHidden) => {
   if (!state.deviceToken) return state.needsPair ? 'needs-pair' : 'not-paired'
   if (state.blocked) return 'wrong-account'
   const open = [...tabs.values()].filter(Boolean)
-  if (!open.includes(state.pairedUid)) return open.length ? 'wrong-account' : 'no-tab'
+  if (!open.includes(state.pairedUid)) return open.length ? 'wrong-account' : silentTabs.size ? 'tab-silent' : 'no-tab'
   if (!knowsHidden) return 'waiting-hidden'
   return state.netError ? 'offline' : 'connected'
 }
@@ -549,6 +582,7 @@ const missingAccountReason = async state => {
   if (!found.length) return 'no-tab'
   if (state.observed?.uid && found.some(tab => tab.uid === state.observed.uid)) return ''
   if (state.observed?.uid && found.some(tab => tab.uid)) return 'other-account' // đang đổi tài khoản, hoặc tab của tài khoản đã thấy vừa đóng
+  if (found.some(tab => silentTabs.has(tab.id))) return 'tab-silent' // đã mở sẵn mà chưa trả lời: tải lại hay mở thêm không phải việc đầu tiên
   if (found.some(tab => tab.hookReady)) return 'not-logged-in'
   return found.some(tab => tab.complete) ? 'reload-tab' : 'loading' // Chrome không gắn tiện ích vào tab đã mở từ trước khi cài
 }
@@ -572,7 +606,7 @@ const publicState = async () => {
     groupNames: { status: state.groupNames?.status || 'idle', reason: state.groupNames?.reason || '' },
     friends: { running: !!state.deviceToken && friendRunning, seq: friendSeq, wait: await friendWaitReason(state, knowsHidden),
       login: (await chrome.storage.session.get('panelAuth')).panelAuth?.issuedAt ?? null }, // lần đăng nhập CRM đang dùng: đổi thì màn Kết bạn phải ẩn tới khi CRM xác nhận lại là ai
-    contacts: await contactsPublic(state),
+    contacts: await contactsPublic(state), people: await peoplePublic(state),
     netError: state.netError || '', selectionPending: !!state.selectionPending,
     chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
     connect: flowPublic(await readFlow()), crm: crmPublic(), originRemoved: !!state.originRemoved,
@@ -633,13 +667,24 @@ const applyResponseState = async (state, used, status) => {
     const kind = C.classifyHttp(status)
     if (!sameLink(state, used)) return { ok: false, reauth: false }
     if (kind === 'reauth') {
+      endShare(state.deviceToken)
       // C4b: 401 giữ ô activeRun ở pha sending (đợi kết quả fire), các pha khác thì giải phóng. pendingReports và bốn store lịch sử được giữ.
-      await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, ...(state.activeRun && C.detachRunDecision(state.activeRun.phase) === 'release' ? { activeRun: null } : {}) })
+      await save({ deviceToken: null, needsPair: true, selectedChats: [], serverChats: [], selectionPending: false, blocked: false, netError: '', handoffs: {}, pairRestore: null, peopleShare: null, peopleSent: null, peopleWait: null, ...(state.activeRun && C.detachRunDecision(state.activeRun.phase) === 'release' ? { activeRun: null } : {}) })
       await transact((queue, seen) => { queue.clear(); seen.clear() })
       await clearFriendUids()
       return { ok: false, reauth: true }
     }
-    if (kind === 'wrong-account') { await save({ blocked: true }); return { ok: false, reauth: false } }
+    if (kind === 'wrong-account') {
+      await save({ blocked: true })
+      if (state.peopleShare) {
+        heldList = null
+        shareEpoch += 1
+        // Danh sách chưa tới được CRM thì tính như gửi hỏng. `state` là bản đọc trước khi bị chặn.
+        if (state.peopleWait) await giveUpList({ ...state, blocked: false }, state.peopleWait, Date.now() + PEOPLE_AGAIN_MS)
+        pushShare().catch(() => {})
+      }
+      return { ok: false, reauth: false }
+    }
     await save({ blocked: false, netError: kind === 'retry' ? (status ? String(status) : 'NETWORK') : '' })
     return { ok: true, reauth: false }
 }
@@ -916,7 +961,9 @@ const invalidateDoc = async (tabId, seq) => {
 }
 const countOf = event => Array.isArray(event?.messages) ? event.messages.length : 0
 const addLost = async count => { if (count > 0) await save({ dropped: ((await load()).dropped || 0) + count }) }
-const holdEvent = async (tabId, uid, data) => {
+const holdEvent = async (tabId, uid, received) => {
+  // Bộ giữ nằm trong chrome.storage.session: không để ảnh người gửi vào đó, chỉ giữ tin.
+  const data = Array.isArray(received.messages) ? { ...received, messages: received.messages.map(noPhoto) } : received
   const { held = {} } = await chrome.storage.session.get('held')
   const previous = held[tabId]
   // Tab đổi tài khoản: lô của tài khoản cũ không bao giờ được phát lại.
@@ -1050,6 +1097,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     const currentTab = await chrome.tabs.get(tabId).catch(() => null)
     if (C.tabEventIsCurrent(eventVersion, tabVersions.get(tabId) || 0, !!currentTab)) {
       tabs.set(tabId, uid || '')
+      silentTabs.delete(tabId)
       if (data.kind === 'page-start') {
         reportedAccounts.delete(tabId)
         await locked(() => setHiddenTab(tabId, ''))
@@ -1060,7 +1108,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       }
     }
   }
-  if (data.kind === 'messages' && uid) await onMessages(uid, data, tabId)
+  if (data.kind === 'messages' && uid) await onMessages(uid, await receivedPhotos(data), tabId)
   if (data.kind === 'conversations' && uid && tabId !== undefined && !replay) await onConversations(uid, data, tabId)
   if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
   if (data.kind === 'session-key-seen' && data.value === true) await chrome.storage.session.set({ thayKhoaPhien: true }) // chỉ true/false, không bao giờ là nội dung khoá
@@ -1080,6 +1128,10 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
         ...(other && !state.deviceToken ? { chatDirectory: [] } : {}),
       })
     })
+    if (tabId !== undefined && !replay) {
+      await dropListOfOtherAccount(uid)
+      if ((await load()).peopleShare) pushShare(tabId).catch(() => {}) // tài liệu mới hay vừa đổi tài khoản: trang không còn lựa chọn
+    }
     drain()
   }
   if (data.kind === 'groups' && Array.isArray(data.groups)) {
@@ -1253,7 +1305,9 @@ const sendQueue = async () => {
     })
     if (!wanted) return
     if (wanted.waiting && !wanted.sendable.size) return scheduleRetry(Date.now() + 2000)
-    const due = [...wanted.sendable].filter(row => row.nextAttempt <= Date.now())
+    // Ảnh người gửi được xét TRƯỚC khi chia lô: ảnh không được làm một tin vượt giới hạn rồi bị tính là tin bỏ.
+    const { out: photoVersion } = await withShare((version, now) => sameLink(now, state) ? version : null)
+    const due = [...wanted.sendable].filter(row => row.nextAttempt <= Date.now()).map(row => C.fitPhoto(row, photoVersion, MAX_REQUEST))
     if (!due.length) {
       const times = [...[...wanted.sendable].map(row => row.nextAttempt), ...(wanted.held ? wanted.holdUntil : [])]
       if (times.length) scheduleRetry(Math.min(...times))
@@ -1271,8 +1325,11 @@ const sendQueue = async () => {
     })
     if (stillAllowed === null) return
     if (!stillAllowed) continue
-    const messages = batch.map(C.pickMessage)
-    const { status, data, retryAfter } = await callCrm(state, 'POST', 'messages', { zaloUserId: state.pairedUid, messages })
+    // Kiểm lại phiên bản ngay lúc gửi: lựa chọn có thể vừa đổi trong lúc chuẩn bị lô.
+    const { out: posted } = await withShare((version, now) => callCrm(state, 'POST', 'messages', {
+      zaloUserId: state.pairedUid, messages: batch.map(row => C.pickMessage(C.fitPhoto(row, sameLink(now, state) ? version : null, MAX_REQUEST))),
+    }))
+    const { status, data, retryAfter } = await posted
     if (!await acceptResponse(state, status)) return
     const kind = C.classifyHttp(status)
     if (kind === 'split') {
@@ -1391,6 +1448,7 @@ const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
     // Thế hệ ghép tăng đơn điệu qua mọi lần ngắt (lastPairGen nằm trong danh sách giữ lại); pairedAt chỉ để tính hạn 2 phút phát lại tin.
     const pairGen = (Number.isSafeInteger(old.lastPairGen) ? old.lastPairGen : 0) + 1
     myGen = pairGen
+    endedToken = '' // ghép mới: CRM có thể cấp lại đúng mã cũ
     await save({
       restoreGen: 0, restoreMismatch: 0, restoreFailedAt: 0, restoreTryAt: 0,
       pairGen, lastPairGen: pairGen, pairedAt: Date.now(), pairSettled: false, // pairSettled: chưa quyết định xong pairRestore; replayMessages chờ
@@ -1520,6 +1578,8 @@ const replayMessages = async () => {
   }
 }
 const disconnect = async () => {
+  // Trang ngừng kèm tên, ảnh trước lần chờ mạng đầu tiên, kể cả khi bàn giao bên dưới bị treo.
+  const stopped = endShare((await load()).deviceToken)
   await clearPanelAuth()
   await clearPanelChats()
   // Nút "Ngắt" chỉ xoá cục bộ: thử gửi bàn giao của liên kết hiện tại một lần (5 giây) trước khi xoá, thành công hay thất bại đều ngắt tiếp.
@@ -1531,12 +1591,13 @@ const disconnect = async () => {
       await callCrm(state, 'POST', 'active-calls/handoff', { hadLegacy: !!entry.hadLegacy, ...(entry.haltReason ? { haltReason: entry.haltReason } : {}) }, 5000)
     }
   } catch { /* vẫn ngắt */ }
+  await sendOff(5000).catch(() => false) // lần tắt đang chờ: thử một lần trước khi xoá mã máy; hỏng thì giữ tới lần ghép lại
   await locked(async () => {
     const { activeRun } = await load()
     await transact((queue, seen) => { queue.clear(); seen.clear() })
     await clearFriendUids()
     // Xoá từng khoá trừ những khoá phải sống qua ngắt kênh: nhật ký gọi Zalo không bao giờ có lúc trống, ô activeRun và báo cáo chờ vẫn phải chốt, bốn store lịch sử nằm ở IndexedDB.
-    const keep = new Set(['observed', 'stats', 'callLog', 'friendPace', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated', 'setup', 'historyEpochs'])
+    const keep = new Set(['observed', 'stats', 'callLog', 'friendPace', 'activeRun', 'pendingReports', 'migratedTo', 'history', 'legacyPending', 'lastPairGen', 'msgSeen', 'listOnly', 'msgSeenMigrated', 'setup', 'historyEpochs', 'peopleOff'])
     await chrome.storage.local.remove(Object.keys(await load()).filter(key => !keep.has(key)))
     if (activeRun && C.detachRunDecision(activeRun.phase) === 'release') await save({ activeRun: null }) // C4b: ngắt kênh chỉ giữ ô ở pha sending
   })
@@ -1545,6 +1606,7 @@ const disconnect = async () => {
   // Riêng bước "hidden" là của lần ghép vừa ngắt (đã ghép, chỉ còn chờ danh sách ẩn): giữ lại thì lần bấm Kết nối sau không ghép được.
   const flow = await readFlow()
   if (flow && (!C.connectActive(flow) || flow.step === 'hidden')) await writeFlow(null)
+  await stopped
   announce()
 }
 // ── Hồ sơ chính chủ (ảnh, trạng thái số) ───────────────────────────────────────
@@ -1608,11 +1670,17 @@ const tick = async () => {
   hiddenSettled() // tab khác vừa rời Zalo thì không còn phải đợi nó
   const state = await load()
   if (state.deviceToken) {
+    await flushOff() // lần tắt đang chờ đi trước mọi việc khác với CRM
     // Chỉ báo còn sống khi đúng tài khoản đang mở và đã gắn được vào trang, để CRM báo mất kết nối cho đúng.
     if ([...tabs.values()].includes(state.pairedUid)) {
       const named = state.pairedName && state.pairedName !== 'Tài khoản Zalo'
-      const { status } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid, extensionVersion: chrome.runtime.getManifest().version, ...(named ? { displayName: state.pairedName } : {}) })
-      if (await acceptResponse(state, status) && C.classifyHttp(status) === 'success') await drain()
+      const { status, data } = await callCrm(state, 'POST', 'heartbeat', { zaloUserId: state.pairedUid, extensionVersion: chrome.runtime.getManifest().version, ...(named ? { displayName: state.pairedName } : {}) })
+      if (await acceptResponse(state, status) && C.classifyHttp(status) === 'success') {
+        if (data?.people) await noteShare(state, data.people)
+        else if (data) await forgetShare(state)
+        if ((await load()).peopleShare) await pushShare()
+        await drain()
+      }
       await sendProfile()
       replayMessages().catch(() => {}) // lệnh trước có thể đã rơi mất; trang đã đọc danh sách rồi thì bỏ qua
     }
@@ -1661,12 +1729,13 @@ const friendWait = (state, ms) => ({ friendRetryAt: Math.max(state.friendRetryAt
 const wakeFriends = () => { friendWake = true; runActive().catch(() => {}) }
 
 // ── Bạn bè của tài khoản đang ghép (1.13.0) ──
-// Chỉ giữ mã người, trong storage.local của trình duyệt này; không gửi về CRM. Ngắt kết nối thì `disconnect` xoá cả hai khoá.
+// Chỉ giữ mã người, trong storage.local của trình duyệt này (tên và ảnh đưa lên CRM sau khi đồng ý không được lưu ở đây). Ngắt kết nối thì `disconnect` xoá cả hai khoá.
 // contacts: { uid, at, count, full, error, triedAt, asked, retryAt }; contactIds: { uid, yes: 'mã,mã', no: 'mã,mã' }.
 const CONTACT_FRESH_MS = 3 * 24 * 3600000 // lấy lỗi nhiều ngày thì không còn dựa vào danh sách để nói "Chưa kết bạn"
 const CONTACT_NO_MAX = 3000 // người được báo riêng là "chưa là bạn" trong lúc chưa có đủ danh sách
 const contactsOf = state => state.pairedUid && state.contacts?.uid === state.pairedUid ? state.contacts : { uid: state.pairedUid } // chưa ghép thì cả hai đều trống, không được coi là khớp
-const contactPart = (state, patch) => ({ contacts: { ...contactsOf(state), ...patch } })
+// askedFor: lượt đọc (nonce) mà lời hẹn đọc lại này thay cho; lời hẹn khác đặt đè thì bỏ.
+const contactPart = (state, patch) => ({ contacts: { ...contactsOf(state), ...('asked' in patch && { askedFor: '' }), ...patch } })
 const friendBook = state => {
   const own = !!state.pairedUid && state.contactIds?.uid === state.pairedUid ? state.contactIds : {}
   const split = value => new Set(typeof value === 'string' && value ? value.split(',') : [])
@@ -1720,6 +1789,244 @@ const contactsRefresh = async () => {
   announce()
   if (out.ok) wakeFriends()
   return out
+}
+
+// ── Đưa bạn bè lên CRM (1.19.0) ──
+// Lựa chọn thuộc về tài khoản, do CRM giữ: ở đây chỉ có bản CRM báo gần nhất (peopleShare) và các lần tắt chưa được xác nhận (peopleOff).
+// Chưa chắc đang đồng ý thì không gửi gì. Tên, ảnh bạn bè chỉ nằm trong `heldList` (bộ nhớ): không vào storage, nhật ký hay báo cáo.
+const PEOPLE_RETRY_MS = [5000, 15000, 45000]
+const PEOPLE_AGAIN_MS = 3600000 // đọc lại danh sách chưa tới được CRM: sau ít nhất 1 giờ
+const peopleRetryScale = () => Number(globalThis.__testPeopleRetryScale) > 0 ? Number(globalThis.__testPeopleRetryScale) : 1
+let heldList = null // { link, uid, version, nonce, people, cut }: danh sách đang gửi
+let endedToken = '' // mã máy vừa mất hiệu lực: coi như chưa đồng ý, kể cả khi còn nằm trong storage
+let offClicks = 0 // đã bấm tắt mà chưa kịp ghi: coi như đã tắt
+let shareEpoch = 0 // tăng sau mỗi thay đổi lựa chọn, để không gửi theo bản đọc trước thay đổi
+/** Phiên bản đang được phép gửi tên, ảnh; null là không. */
+const currentShare = (state, link) => !link || offClicks || state.deviceToken === endedToken || state.blocked ? null
+  : C.activeShare({ peopleShare: state.peopleShare, peopleOff: state.peopleOff, uid: state.pairedUid, link, crmOrigin: state.crmOrigin })
+/** Đọc lựa chọn rồi gọi `send` ngay trong cùng nhịp đồng bộ: không có thay đổi nào chen được vào giữa. Trả { out: kết quả của send }. */
+const withShare = async send => {
+  for (;;) {
+    const epoch = shareEpoch
+    const state = await load()
+    const link = await linkOf(state)
+    if (epoch === shareEpoch) return { out: send(currentShare(state, link), state, link) }
+  }
+}
+const noPhoto = message => C.fitPhoto(message, null, Infinity)
+/** Tin vừa từ trang tới: đang không chia sẻ thì bỏ ảnh người gửi ngay, không để vào hàng đợi (script trong tab giả được sự kiện). */
+const receivedPhotos = async data => {
+  if (!Array.isArray(data.messages) || data.messages.every(message => noPhoto(message) === message)) return data
+  const { out: version } = await withShare(value => value)
+  return version === null ? { ...data, messages: data.messages.map(noPhoto) } : data
+}
+/** Báo lựa chọn cho trang (`only`: một tab). `version: null` là ngừng kèm tên, ảnh; lệnh ngừng không cần biết mã tài liệu. */
+const pushShare = async only => {
+  const ids = only === undefined ? (await zaloTabs().catch(() => [])).map(tab => tab.id) : [only]
+  await Promise.all(ids.map(async id => {
+    if (!tabs.get(id)) await ensureTabs() // phần nền vừa thức dậy: hỏi các tab xong mới biết tab thuộc tài khoản nào
+    const docId = docMem.get(id) ?? (await loadTabDocs())[id]?.docId
+    const { out } = await withShare((version, state) => {
+      const uid = tabs.get(id) || ''
+      // Chưa biết tài khoản của tab thì không đoán là phải ngừng; trang báo tài khoản là được báo ngay. Lệnh ngừng cho mọi tab thì gửi luôn.
+      if (version !== null && !uid) return null
+      const share = uid && uid === state.pairedUid ? version : null
+      // Trang đổi địa chỉ tại chỗ thì phần nền tạm không biết mã tài liệu mà trang vẫn sống: lệnh ngừng vẫn gửi, lệnh bật thì không.
+      if (share !== null && !docId) return null
+      return sendTab(id, { type: 'people-share', uid, version: share, docId })
+    })
+    // Tab im lặng chỉ có thể nhận lệnh ngừng (tài khoản ''): gửi để nó thấy khi tỉnh lại, không đợi.
+    if (!silentTabs.has(id)) await within(out, 3000)
+  }))
+}
+/** Liên kết vừa hết (bấm Ngắt, hay CRM trả 401). Phần đầu chạy đồng bộ, trước mọi lần chờ mạng. */
+const endShare = token => {
+  endedToken = token || ''
+  heldList = null
+  shareEpoch += 1
+  return pushShare().catch(() => {})
+}
+const sentOf = state => state.peopleSent?.uid === state.pairedUid ? state.peopleSent : { uid: state.pairedUid, at: 0, count: 0, cut: false, error: '' }
+const dropWait = (state, nonce) => state.peopleWait?.nonce === nonce ? { peopleWait: null } : {}
+/** Mọi giá trị lựa chọn CRM trả về đi qua đây: nhịp báo sống, 200 và 409 của people/share, 409 của people/friends. */
+const noteShare = async (used, value) => {
+  const next = await locked(async () => {
+    const state = await load()
+    const link = await linkOf(state)
+    if (!link || link !== await linkOf(used) || state.deviceToken === endedToken) return null
+    const current = state.peopleShare ?? null
+    const share = C.nextShare(current, { uid: state.pairedUid, link, choice: value?.choice, version: value?.version })
+    if (share === current) return null
+    const patch = { peopleShare: share }
+    if (current?.link !== link || current.version !== share.version) {
+      patch.peopleSent = null // số của phiên bản trước
+      // CRM chỉ cấp giấy phép đọc danh sách cho máy chính: máy chính phải tự xin, dù bật ở máy nào. Mỗi phiên bản một lần.
+      if (share.choice === 'dong-y' && !state.peopleOff?.[C.offKey(state.crmOrigin, state.pairedUid)]) Object.assign(patch, contactPart(state, { asked: true, retryAt: 0 }))
+    }
+    if (share.choice !== 'dong-y' || state.peopleWait && state.peopleWait.version !== share.version) patch.peopleWait = null
+    if (heldList && (share.choice !== 'dong-y' || heldList.version !== share.version)) heldList = null
+    await save(patch)
+    shareEpoch += 1
+    return share
+  })
+  if (!next) return
+  await pushShare()
+  announce()
+  if (next.choice === 'dong-y') wakeFriends()
+}
+/** CRM bản cũ (nhịp báo sống không có `people`): quên lựa chọn đã ghi, chạy như 1.18.0. */
+const forgetShare = async used => {
+  const had = await locked(async () => {
+    const state = await load()
+    if (!sameLink(state, used) || !state.peopleShare && !state.peopleWait) return false
+    heldList = null
+    await save({ peopleShare: null, peopleWait: null })
+    shareEpoch += 1
+    return true
+  })
+  if (had) await pushShare()
+}
+/** Gửi lần tắt đang chờ của liên kết này. Trả true khi không còn gì chờ. Mạng lỗi thì giữ nguyên, lần sau thử lại. */
+const sendOff = async timeoutMs => {
+  const state = await load()
+  const key = C.offKey(state.crmOrigin, state.pairedUid)
+  const at = state.peopleOff?.[key]
+  if (!state.deviceToken || !at) return !at
+  const { status, data } = await callCrm(state, 'PUT', 'people/share', { zaloUserId: state.pairedUid, choice: 'tu-choi' }, timeoutMs)
+  if (status === 401) await acceptResponse(state, status)
+  if (status !== 200 || !C.validShareState(data)) return false
+  const agreed = await locked(async () => {
+    const now = await load()
+    const link = await linkOf(now)
+    const patch = {}
+    if (now.peopleOff?.[key] === at) { const { [key]: _done, ...rest } = now.peopleOff; patch.peopleOff = rest }
+    // Một lần ghi: không lúc nào activeShare thấy đã hết chờ tắt mà lựa chọn vẫn là bản đồng ý cũ.
+    if (link && link === await linkOf(state)) Object.assign(patch, { peopleShare: C.nextShare(now.peopleShare, { uid: now.pairedUid, link, ...data }), peopleSent: null, peopleWait: null })
+    // Máy khác đã bật lại trong lúc chờ: phiên bản đó tới khi còn chờ tắt nên chưa ai xin đọc danh sách cho nó.
+    const unread = patch.peopleShare?.choice === 'dong-y' && !(patch.peopleOff ?? now.peopleOff)?.[key]
+    if (unread) Object.assign(patch, contactPart(now, { asked: true, retryAt: 0 }))
+    await save(patch)
+    shareEpoch += 1
+    return unread
+  })
+  await pushShare()
+  announce()
+  if (agreed) wakeFriends()
+  return true
+}
+let offFlight = null
+const flushOff = () => offFlight ??= sendOff(10000).catch(() => false).finally(() => { offFlight = null })
+/** Công tắc "Đưa bạn bè lên CRM" của bảng bên. `version`: phiên bản màn đang hiện. */
+const peopleShareAction = async ({ uid, on, version }) => {
+  const state = await load()
+  if (!state.deviceToken) return { ok: false, reason: 'chua-ghep' }
+  if (typeof on !== 'boolean' || uid !== state.pairedUid) return { ok: false, reason: 'da-doi' }
+  const key = C.offKey(state.crmOrigin, uid)
+  if (!on) {
+    // Ghi ý định tắt và bỏ danh sách đang giữ TRƯỚC khi gọi mạng.
+    offClicks += 1
+    heldList = null
+    shareEpoch += 1
+    try {
+      await locked(async () => save({ peopleOff: { ...(await load()).peopleOff, [key]: Date.now() } }))
+    } finally { offClicks -= 1; shareEpoch += 1 }
+    await pushShare()
+    announce()
+    // Gửi riêng cho lần bấm này: lượt thử lại đang bay (nếu có) không xác nhận được mục vừa ghi.
+    await sendOff(10000).catch(() => false)
+    return (await load()).peopleOff?.[key] ? { ok: false, reason: 'loi-crm' } : { ok: true }
+  }
+  if (state.peopleOff?.[key] || state.blocked || state.peopleShare?.link !== await linkOf(state)) return { ok: false, reason: 'loi-crm' }
+  if (!Number.isSafeInteger(version) || version < 0) return { ok: false, reason: 'da-doi' }
+  const reply = await callCrm(state, 'PUT', 'people/share', { zaloUserId: uid, choice: 'dong-y', version }, 10000)
+  if (reply.status === 401) { await acceptResponse(state, reply.status); return { ok: false, reason: 'chua-ghep' } }
+  if (reply.status === 409 && C.validShareState(reply.raw)) { await noteShare(state, reply.raw); return { ok: false, reason: 'da-doi' } }
+  if (reply.status !== 200 || !C.validShareState(reply.data)) return { ok: false, reason: 'loi-crm' }
+  await noteShare(state, reply.data)
+  const { out: now } = await withShare(value => value)
+  return now === null ? { ok: false, reason: 'da-doi' } : { ok: true }
+}
+/** Danh sách đã đọc mà không tới được CRM: ghi lỗi và hẹn đọc lại trong hạn mức đang có; đã đổi liên kết, tài khoản hay lựa chọn thì chỉ xoá dấu. Gọi trong `locked`. */
+const giveUpList = async (state, wait, retryAt) => {
+  const link = await linkOf(state)
+  if (link !== wait.link || state.pairedUid !== wait.uid || currentShare(state, link) !== wait.version) return save(dropWait(state, wait.nonce))
+  await save({ ...dropWait(state, wait.nonce), peopleSent: { ...sentOf(state), error: 'chua-gui-duoc' }, ...contactPart(state, { asked: true, retryAt, askedFor: wait.nonce }) })
+}
+/** Phần nền vừa khởi động mà còn dấu `peopleWait`: danh sách đã mất cùng bộ nhớ. */
+let peopleRecovered = null
+const recoverPeople = () => peopleRecovered ??= locked(async () => {
+  const state = await load()
+  if (state.peopleWait && !heldList) await giveUpList(state, state.peopleWait, state.peopleWait.at + PEOPLE_AGAIN_MS)
+}).catch(error => { peopleRecovered = null; throw error }) // lỗi ghi: lượt sau làm lại, không kẹt mọi lời gọi chủ động
+/** Tab sang tài khoản khác: bỏ danh sách đang giữ. */
+const dropListOfOtherAccount = async uid => {
+  const job = heldList
+  if (!job || job.uid === uid) return
+  heldList = null
+  await locked(async () => giveUpList(await load(), job, Date.now() + PEOPLE_AGAIN_MS))
+}
+/** Gửi cả danh sách trong một yêu cầu; lỗi tạm thì thử lại 3 lần. Trước mỗi lần, liên kết, tài khoản và phiên bản phải còn đúng như lúc giữ. */
+const sendPeople = async job => {
+  for (let attempt = 0; heldList === job; attempt++) {
+    const hidden = new Set([...await loadHidden(job.uid), ...(hiddenLatest.get(job.uid) || [])])
+    const people = job.people.filter(person => !hidden.has(person.id) && !C.isHiddenGroup(hidden, person.id))
+    const { out } = await withShare((version, state, link) => heldList !== job || link !== job.link || state.pairedUid !== job.uid || version !== job.version ? null
+      : { state, reply: callCrm(state, 'PUT', 'people/friends', { zaloUserId: job.uid, version, nonce: job.nonce, people }, 60000) })
+    if (!out) break
+    const { status, data, raw } = await out.reply
+    const sentNow = () => ({ peopleSent: { uid: job.uid, at: Date.now(), count: Number.isSafeInteger(data?.count) ? data.count : people.length, cut: job.cut, error: '', coTen: people.filter(p => p.name).length, coAnh: people.filter(p => p.avatar).length } })
+    if (heldList !== job) {
+      // Đã bỏ cuộc (ví dụ CRM trả 403 cho lời gọi khác) mà CRM vẫn nhận đúng lượt này: không cần đọc lại nữa.
+      if (status === 200) await locked(async () => {
+        const state = await load()
+        if (contactsOf(state).askedFor !== job.nonce || await linkOf(state) !== job.link || state.pairedUid !== job.uid || state.peopleShare?.version !== job.version) return
+        await save({ ...sentNow(), ...contactPart(state, { asked: false, retryAt: 0 }) })
+        announce()
+      })
+      return
+    }
+    if (status === 200) {
+      await locked(async () => {
+        const state = await load()
+        if (heldList !== job || await linkOf(state) !== job.link) return
+        await save({ ...dropWait(state, job.nonce), ...sentNow() })
+      })
+      break
+    }
+    if (status === 401) { heldList = null; await acceptResponse(out.state, status); return }
+    if (status === 409) {
+      heldList = null
+      await noteShare(out.state, raw)
+      await locked(async () => save(dropWait(await load(), job.nonce)))
+      return
+    }
+    if (status === 400 || status === 410 || attempt >= PEOPLE_RETRY_MS.length) {
+      await locked(async () => {
+        if (heldList !== job) return
+        const state = await load()
+        // 410 mà đã có lần đọc mới đang được yêu cầu (lựa chọn đổi lúc đang đọc): để lần đó chạy, không hẹn đè một giờ, không báo lỗi.
+        // Không lặp được: cấp giấy phép là hạ `asked`, nên lần đọc đó mà cũng 410 thì theo luật một giờ.
+        if (status === 410 && contactsOf(state).asked) await save(dropWait(state, job.nonce))
+        else await giveUpList(state, job, Date.now() + PEOPLE_AGAIN_MS)
+      })
+      break
+    }
+    await new Promise(resolve => setTimeout(resolve, PEOPLE_RETRY_MS[attempt] * peopleRetryScale()))
+  }
+  if (heldList === job) heldList = null
+  announce()
+}
+/** Phần của công tắc trong publicState. null: CRM chưa báo (bản cũ). */
+const peoplePublic = async state => {
+  const link = await linkOf(state)
+  const share = state.peopleShare
+  if (!link || share?.link !== link) return null
+  const sent = sentOf(state)
+  return {
+    choice: share.choice, version: share.version, pendingOff: !!state.peopleOff?.[C.offKey(state.crmOrigin, state.pairedUid)],
+    // Hết lượt là chuyện đang diễn ra, đi trước lỗi gửi cũ (một lần đọc thành công mới xoá nó, rồi mới có thể gửi lỗi tiếp).
+    count: sent.count, at: sent.at, cut: sent.cut, error: share.choice === 'dong-y' && contactsOf(state).error === 'het-han-ngay' ? 'het-han-ngay' : sent.error, sending: !!heldList,
+  }
 }
 
 // ── Xem thành viên của nhóm nhân viên vừa mở (1.10.0) ──
@@ -2278,6 +2585,7 @@ const preSendPatch = (state, run, verdict, reason) => {
 const driveRun = async (run, peerUid = null, memberIds = []) => {
   const friend = C.isFriendTask(run.task), member = run.task === 'group-members', contact = run.task === 'contact-list', press = !!(run.moreId || run.oldId)
   const common = { type: 'prepare', task: run.task, nonce: run.nonce, uid: run.uid }
+  if (contact && (await load()).peopleShare) await pushShare(run.tabId)
   const answer = pageResult(await within(sendTab(run.tabId, run.task === 'group-history' ? { ...common, groupId: run.groupId, cursor: run.cursor, isOld: run.isOld }
     : member ? { ...common, groupId: run.groupId, ids: memberIds } : contact ? common : run.oldId ? { ...common, cursor: run.cursor ?? null }
     : friend ? { ...common, itemId: run.itemId, ...(run.task === 'friend-request' ? { peerUid, ...(run.groupId ? { groupId: run.groupId } : {}) } : {}) } : { ...common, ids: run.ids }), PAGE_PREPARE_MS))
@@ -2342,6 +2650,9 @@ const driveRun = async (run, peerUid = null, memberIds = []) => {
       patch.groupNames = { ...IDLE_NAMES, ...state.groupNames, status: 'running', reason: '' }
     }
     if (contact) Object.assign(patch, contactPart(state, { triedAt: at, asked: false, retryAt: 0 })) // ghi trước khi gửi: phần nền chết giữa chừng cũng không hỏi lại trong ngày
+    // Dấu phục hồi, ghi cùng lần: đang đồng ý thì danh sách lần này phải tới được CRM.
+    const shared = contact ? currentShare(state, run.link) : null
+    if (shared !== null) patch.peopleWait = { link: run.link, uid: run.uid, version: shared, nonce: run.nonce, at }
     await save(patch)
     if (run.oldId) for (const chat of state.selectedChats || []) known.add(C.chatKey(chat))
     // Xác nhận tab lần cuối, ngay trước khi gửi fire.
@@ -2349,7 +2660,7 @@ const driveRun = async (run, peerUid = null, memberIds = []) => {
     const docs = await loadTabDocs()
     if (tabsNow.length !== 1 || tabsNow[0].id !== run.tabId || docs[run.tabId]?.docId !== run.docId || (friend && !await friendReady(await load(), run, peerUid))) {
       const cur = await load()
-      await releaseRun({ pendingReports: pushReport(cur, run, 'not-sent'), friendPace: C.paceAfter(cur.friendPace, run.task, before, { phase: 'truoc-phat' }, 0), ...(friend ? friendWait(cur, C.friendDelay('qua-som')) : contact ? contactPart(cur, { asked: true, retryAt: at + 60000 }) : {}), ...(run.task === 'group-names' ? { groupNames: { ...IDLE_NAMES, ...cur.groupNames, status: 'idle' } } : {}) })
+      await releaseRun({ pendingReports: pushReport(cur, run, 'not-sent'), friendPace: C.paceAfter(cur.friendPace, run.task, before, { phase: 'truoc-phat' }, 0), ...(friend ? friendWait(cur, C.friendDelay('qua-som')) : contact ? { ...contactPart(cur, { asked: true, retryAt: at + 60000 }), ...dropWait(cur, run.nonce) } : {}), ...(run.task === 'group-names' ? { groupNames: { ...IDLE_NAMES, ...cur.groupNames, status: 'idle' } } : {}) })
       return null
     }
     return { ttlMs: decision.ttlMs, ...decision.payload }
@@ -2368,14 +2679,14 @@ const finalizeRun = async (run, answer, before = 0, memberIds = [], known = new 
   const receivedAt = Date.now()
   const friend = C.isFriendTask(run.task)
   const verdict = friend ? C.classifyFriend(run.task, answer) : C.classifyFire(answer)
-  let friendsChanged = false, pushChats = false
+  let friendsChanged = false, pushChats = false, list = null
   await locked(async () => {
     const state = await load()
     if (!stillOwn(state, run, 'sending')) return // Q2: không thuộc lượt đang chờ
     const link = await linkOf(state)
     const friendPace = C.paceAfter(state.friendPace, run.task, before, answer, receivedAt)
-    if (!link || link !== run.link) { await releaseRun({ friendPace }); return } // liên kết đã đổi: chỉ giữ nhịp của trình duyệt, CRM cũ tự expired
-    const patch = { friendPace, pendingReports: pushReport(state, run, verdict.outcome, verdict.errorCode, verdict.friendResult) }
+    if (!link || link !== run.link) { await releaseRun({ friendPace, ...dropWait(state, run.nonce) }); return } // liên kết đã đổi: chỉ giữ nhịp của trình duyệt, CRM cũ tự expired
+    const patch = { friendPace, pendingReports: pushReport(state, run, verdict.outcome, verdict.errorCode, verdict.friendResult), ...dropWait(state, run.nonce) }
     // Danh sách bạn bè chỉ để hiện nhãn: Zalo báo lỗi thì ghi lại và đợi hôm sau, không dừng mọi việc khác. Nút Tải thêm chat cũ cũng chỉ báo ở nút.
     if (verdict.halt && !C.QUIET_TASKS.has(run.task)) patch.activeHalt = { link, reason: verdict.halt, haltSeq: null }
     if (friend) {
@@ -2397,6 +2708,16 @@ const finalizeRun = async (run, answer, before = 0, memberIds = [], known = new 
         const ids = answer.banBe.ds.filter(id => C.validPeerUid(id) && id !== run.uid && !hidden.has(id) && !C.isHiddenGroup(hidden, id))
         Object.assign(patch, contactPart(state, { at: receivedAt, full: answer.banBe.du === true && ids.length === answer.banBe.ds.length, error: '' }), bookPart(run.uid, ids, []))
         friendsChanged = true
+        // Tên, ảnh chỉ nhận khi trang đọc đúng phiên bản đang đồng ý; lọc lại từng dòng vì script trong tab giả được.
+        const { nguoi, phienBan, cat } = answer.banBe
+        const version = currentShare(state, link)
+        if (version !== null && phienBan === version && Array.isArray(nguoi)) {
+          list = heldList = { link, uid: run.uid, version, nonce: run.nonce, people: C.cleanFriendRows(nguoi, run.uid), cut: cat === true || nguoi.length > C.PEOPLE_MAX }
+          patch.peopleWait = { link, uid: run.uid, version, nonce: run.nonce, at: receivedAt }
+        } else if (version !== null && answer.banBe.ds.length && state.peopleWait?.nonce === run.nonce && !contactsOf(state).asked) {
+          // Đang đồng ý mà trang không đưa tên (chưa nhận lựa chọn, hay đọc theo phiên bản khác): đọc lại sau. Zalo trả 0 dòng thì giữ lịch cũ.
+          Object.assign(patch.contacts, { asked: true, askedFor: '', retryAt: receivedAt + PEOPLE_AGAIN_MS })
+        }
       }
     } else if (run.oldId) {
       if (verdict.outcome === 'not-sent') Object.assign(patch, moreWait(state, run, answer?.reason, verdict.delayMs))
@@ -2418,7 +2739,8 @@ const finalizeRun = async (run, answer, before = 0, memberIds = [], known = new 
         const chosen = sendableGroupChats(state).some(chat => String(chat.threadId) === run.crmThreadId)
         const writeOk = state.pairedUid === run.uid && chosen && !C.isHiddenGroup(hidden, run.groupId) && !await hasHistoryDone(run.uid, run.nonce)
         const page = { next: typeof answer.next === 'string' ? answer.next : null, hasMore: answer.hasMore === 1 ? 1 : 0, isOld: answer.isOld === 1 ? 1 : 0, count: Number.isSafeInteger(answer.count) ? answer.count : 0, endCode: Number.isSafeInteger(answer.errorCode) ? answer.errorCode : 0 }
-        const messages = (Array.isArray(answer.messages) ? answer.messages : []).slice(0, C.HISTORY_PAGE)
+        const shared = currentShare(state, link)
+        const messages = (Array.isArray(answer.messages) ? answer.messages : []).slice(0, C.HISTORY_PAGE).map(message => shared === null ? noPhoto(message) : message)
         const out = await recordHistoryPage(run, page, messages, hidden, writeOk)
         const h = { ...(state.history || IDLE_HISTORY) }
         if (out && !out.already) {
@@ -2445,6 +2767,7 @@ const finalizeRun = async (run, answer, before = 0, memberIds = [], known = new 
     }
     await releaseRun(patch)
   })
+  if (list) sendPeople(list).catch(() => {}) // không đợi: thử lại kéo dài hàng chục giây
   if (friendsChanged) announceFriends().catch(() => {})
   announce()
   if (pushChats) pushSelection().then(drain).catch(() => {}) // không đợi: báo kết quả cho CRM trước
@@ -2485,6 +2808,7 @@ const activeStep = async () => {
   await ensureRestore()
   await migrateSeen()
   await migrate()
+  await recoverPeople()
   await wakeRun()
   await autoStart()
   await extendHistory()
@@ -2607,7 +2931,7 @@ const accountReport = async state => {
   return {
     daGhep: !!state.deviceToken, coQuyenZalo: await zaloAllowed(), thieu: await missingAccountReason(state), soTab: found.length,
     tab: await Promise.all(found.slice(0, 5).map(async tab => {
-      const answer = await sendTab(tab.id, { type: 'probe' })
+      const answer = await within(sendTab(tab.id, { type: 'probe' }), PROBE_MS)
       const current = docMem.has(tab.id) ? docMem.get(tab.id) : docs[tab.id]?.docId
       return {
         taiXong: tab.status === 'complete', cauNoi: !!answer, hook: answer?.hookReady === true, trangCoTaiKhoan: !!answer?.uid, nenCoTaiKhoan: !!tabs.get(tab.id),
@@ -2628,6 +2952,8 @@ const technicalReport = async () => {
     setup: state.deviceToken && state.setup?.[state.pairedUid] ? { status: state.setup[state.pairedUid].status, nhom: state.setup[state.pairedUid].groups?.filter(id => !C.isHiddenGroup(hidden, id)).length ?? null, xong: (await historyPublic(state)).groupsDone, synced: !!state.setup[state.pairedUid].syncedAt } : null,
     lichSu: await historyReport(state), tenNhom: await nameReport(state), thayKhoaPhien: !!(await chrome.storage.session.get('thayKhoaPhien')).thayKhoaPhien,
     soDem: Object.fromEntries(Object.entries(state.stats || {}).sort(([a], [b]) => a.localeCompare(b))),
+    // Đưa bạn bè lên CRM: chỉ lựa chọn, số đếm và mã lỗi.
+    ...(state.peopleShare ? { chiaSe: { luaChon: state.peopleShare.choice, choTat: !!state.peopleOff?.[C.offKey(state.crmOrigin, state.pairedUid)], coTen: state.peopleSent?.coTen || 0, coAnh: state.peopleSent?.coAnh || 0, loi: state.peopleSent?.error || '' } } : {}),
     dongBo: await syncReport(state), banBe: state.deviceToken ? { soNguoi: friendBook(state).yes.size, daCoDanhSach: friendBook(state).full, loi: C.nameReason(contactsOf(state).error || ''), dangCho: !!contactsOf(state).asked } : null,
     xemThanhVien: memberView && { trangThai: memberView.status, lyDo: MEMBER_REASONS.has(memberView.reason) ? memberView.reason : C.nameReason(memberView.reason), soNguoi: memberView.people.size, chuaCoTen: memberView.left.length, thieu: memberView.partial }, // chỉ số lượng
   }
@@ -2637,8 +2963,8 @@ const syncReport = async state => {
   const { dongBo: d = {} } = await chrome.storage.session.get('dongBo')
   const seconds = (from, to) => Number.isSafeInteger(from) && Number.isSafeInteger(to) && to >= from ? Math.round((to - from) / 1000) : null
   const owner = ownerUid(state)
-  const tab = [...tabs].find(([, uid]) => uid && uid === owner)?.[0] ?? [...tabs.keys()][0]
-  const shapes = tab === undefined ? null : await sendTab(tab, { type: 'shape-report' })
+  const tab = [...tabs].find(([, uid]) => uid && uid === owner)?.[0] ?? [...tabs.keys()].find(id => !silentTabs.has(id))
+  const shapes = tab === undefined ? null : await within(sendTab(tab, { type: 'shape-report' }), PROBE_MS)
   const cleaned = C.cleanShapes(shapes?.hinhGoi)
   const records = C.cleanRecordRows(shapes?.banGhiKho)
   const panel = C.cleanPanelProbe(shapes?.bangBen)
@@ -2754,8 +3080,9 @@ const zaloTabFacts = async () => {
   const docs = await loadTabDocs()
   return Promise.all(found.map(async tab => {
     const base = { id: tab.id, complete: tab.status === 'complete', docId: (docMem.has(tab.id) ? docMem.get(tab.id) : docs[tab.id]?.docId) || '' }
+    if (silentTabs.has(tab.id)) return { ...base, hookReady: false, uid: '' }
     if (tabs.has(tab.id)) return { ...base, hookReady: true, uid: tabs.get(tab.id) || '' }
-    const answer = await sendTab(tab.id, { type: 'probe' })
+    const answer = await within(sendTab(tab.id, { type: 'probe' }), PROBE_MS)
     return { ...base, hookReady: !!answer?.hookReady, uid: answer?.hookReady && typeof answer.uid === 'string' ? answer.uid : '' }
   }))
 }
@@ -3087,6 +3414,7 @@ const handleOwnPage = async message => {
     case 'technical-report': return technicalReport()
     case 'group-names-retry': return retryNames()
     case 'contacts-refresh': return contactsRefresh()
+    case 'people-share': return peopleShareAction(message)
     case 'history-pause': return historyPause()
     case 'history-resume': return historyResume()
     case 'history-more': return historyMore(String(message.groupId ?? ''))
@@ -3153,6 +3481,7 @@ chrome.tabs.onRemoved.addListener(id => {
   clearTimeout(renewTimers.get(id)?.timer)
   renewTimers.delete(id)
   tabs.delete(id)
+  silentTabs.delete(id)
   reportedAccounts.delete(id)
   locked(async () => {
     await setHiddenTab(id); await dropHeld(id)
@@ -3175,6 +3504,8 @@ chatSendWake() // lượt gửi dở của lần chạy trước được báo t
 // Worker mới không thể có pair() đang chạy dở (pair() sống trong bộ nhớ worker cũ), nên pairSettled === false lúc này là còn sót: đặt true trước khi phát lại, nếu không không bao giờ phát lại.
 load().then(async state => {
   if (!state.deviceToken) return
+  if (state.peopleShare) pushShare().catch(() => {}) // trang còn mở có thể đang giữ lựa chọn cũ
+  flushOff().catch(() => {})
   const gen = state.pairGen
   if (state.pairSettled === false) await locked(async () => { const now = await load(); if (now.deviceToken && now.pairGen === gen && now.pairSettled === false) await save({ pairSettled: true }) })
   await ensureRestore()

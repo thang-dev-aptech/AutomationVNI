@@ -18,6 +18,8 @@ const ACTION_TEXT = {
   BatGuiTin: 'bật gửi tin từ CRM',
   TatGuiTin: 'tắt gửi tin từ CRM',
   MoLaiGuiTin: 'mở lại gửi tin sau khi tạm dừng',
+  BatDuaBanBe: 'đồng ý đưa bạn bè Zalo lên CRM',
+  TatDuaBanBe: 'tắt đưa bạn bè Zalo lên CRM',
   // Đã chốt "Khách đã nhận" mà sau đó máy báo chưa gọi Zalo.
   GuiTinTraiXacNhan: 'đã xác nhận khách nhận tin nhưng máy báo chưa gửi',
 }

@@ -82,7 +82,7 @@ test('Manifest chỉ xin quyền Zalo và đúng các địa chỉ CRM trong dan
   assert.equal(manifest.optional_host_permissions, undefined)
   assert.deepEqual(manifest.externally_connectable, { matches: origins.map(origin => `${origin}/*`) })
   assert.equal(manifest.action.default_popup, undefined)
-  assert.equal(manifest.version, '1.18.0')
+  assert.equal(manifest.version, '1.19.0')
   // Dấu * chỉ có ở một chỗ: ảnh đại diện từ máy chủ ảnh của Zalo. Mã, kết nối và mọi thứ khác vẫn phải ghi đúng địa chỉ.
   const csp = manifest.content_security_policy.extension_pages, images = "img-src 'self' https://*.zadn.vn; "
   assert.equal(csp.split(images).length, 2)
@@ -1667,4 +1667,142 @@ test('ảnh: mã hoá base64 ảnh nhiều MB không vỡ', () => {
 })
 test('ảnh: phần nền bị tắt lúc đang tải ảnh là "chưa gửi", đã gọi gửi thì "không rõ"', () => {
   assert.deepEqual(['preparing', 'claiming', 'uploading', 'sending'].map(core.sendWakeDecision), ['drop', 'not-sent', 'not-sent', 'unknown'])
+})
+
+// ── Tên, ảnh bạn bè và ảnh người gửi (chỉ khi chủ tài khoản đã đồng ý) ──
+const ANH = 'https://s120-ava-talk.zadn.vn/a/b/c/1/120/p.jpg'
+const ANH_NHOM = 'https://s120-ava-grp-talk.zadn.vn/a/b/c/1/120/g.jpg'
+
+test('tên người: gộp khoảng trắng, bỏ ký tự điều khiển, cắt 200; chỉ là số điện thoại thì trống', () => {
+  assert.equal(core.PEOPLE_MAX, 5000)
+  assert.equal(core.personName('  Lan \n\t Anh '), 'Lan Anh')
+  assert.equal(core.personName('L\u0000a\u0007n\u0085'), 'Lan')
+  for (const phone of ['0912 345 678', '+84 912-345-678', '(028) 3812.3456',
+    // Trùng ví dụ của ZaloPersonalPeopleListTests (IsPhoneOnly): ký tự ẩn loại Cf không cứu được một số điện thoại.
+    '\u202A+84 912 345 678\u202C', '\u200B0912\u200B345678\uFEFF', '\u00010912 345 678']) assert.equal(core.personName(phone), '', JSON.stringify(phone))
+  // Gạch ngang dài, chữ số toàn chiều rộng và ký tự không hiện (ngoài loại Cf). Trùng Phone_only_names_in_disguise ở backend.
+  for (const phone of ['0912\u2013345\u2013678', '0912\u2014345 678', '\u221284 912 345 678', '\uFF10\uFF19\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18', '\uFF08\uFF10\uFF19\uFF11\uFF09 234\uFF0E5678',
+    '0912\uFE0F345678', '\u31640912345678', '0912\u034F345678', '\u28000912 345 678']) assert.equal(core.personName(phone), '', JSON.stringify(phone))
+  for (const name of ['Lan \u2013 0912345678', 'Nhà 12\u201314', 'Lan\u3164 0912345678', 'Kho \uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17', '\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', '12\u201334', 'Lan \u2764\uFE0F 2']) assert.equal(core.personName(name), name, JSON.stringify(name))
+  // Chữ số Ả Rập-Ấn, Devanagari và chữ số toán học (ngoài BMP), trùng ví dụ của bên CRM.
+  for (const phone of ['\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669', '\u0966\u0967\u0968\u0969\u096A\u096B\u096C\u096D\u096E\u096F',
+    '\u{1D7CE}\u{1D7CF}\u{1D7D0}\u{1D7D1}\u{1D7D2}\u{1D7D3}\u{1D7D4}']) assert.equal(core.personName(phone), '', JSON.stringify(phone))
+  for (const name of ['\u0660\u0661\u0662\u0663\u0664\u0665', 'Lan \u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667', '\u0966\u0967\u0968\u0969\u096A\u096B\u096C Lan']) assert.equal(core.personName(name), name)
+  assert.equal(core.personName('Lan 0912345678'), 'Lan 0912345678')
+  assert.equal(core.personName('\u202ALan 0912345678\u202C'), '\u202ALan 0912345678\u202C')
+  assert.equal(core.personName('\u200B123456'), '\u200B123456')
+  assert.equal(core.personName('Xuân'), 'Xuân')
+  assert.equal(core.personName('\u200B\u202A'), '', 'chỉ toàn ký tự ẩn thì coi như không có tên')
+  assert.equal(core.personName('a'.repeat(300)).length, 200)
+  assert.equal(core.personName(`${'a'.repeat(199)}😀`), `${'a'.repeat(199)}\uFFFD`, 'cắt giữa cặp surrogate vẫn ra chuỗi hợp lệ')
+  for (const bad of [undefined, null, 123, {}, ['Lan']]) assert.equal(core.personName(bad), '')
+})
+
+test('danh sách người: chỉ mã, tên, ảnh; không bao giờ chép số điện thoại', () => {
+  const rows = [
+    { userId: '9101_0', displayName: 'Lan', zaloName: 'Lan Zalo', avatar: ANH, phoneNumber: '84912345678', isFr: 1 },
+    { userId: '9102', displayName: '', zaloName: 'Minh', avatar: 'https://evil.example/a.jpg' },
+    { userId: '9103', displayName: '0912 345 678', avatar: ANH_NHOM },
+    { userId: '9104', displayName: 'không phải bạn', isFr: 0 },
+    { userId: '9101', displayName: 'trùng mã' },
+    { userId: 'khong-phai-ma', displayName: 'dòng hỏng' },
+    null,
+  ]
+  const people = core.readFriendPeople({ data: rows })
+  assert.deepEqual(people, [{ id: '9101', name: 'Lan', avatar: ANH }, { id: '9102', name: 'Minh', avatar: '' }, { id: '9103', name: '', avatar: '' }])
+  assert.doesNotMatch(JSON.stringify(people), /84912345678|0912/)
+  assert.equal(core.readFriendPeople([]), null, '0 dòng')
+  assert.equal(core.readFriendPeople([{ la: 1 }, null]), null, 'mọi dòng hỏng')
+  assert.equal(core.readFriendPeople({ la: 1 }), null)
+  assert.deepEqual(core.readFriendPeople([{ userId: '9104', isFr: 0 }]), [])
+})
+
+test('lựa chọn đưa bạn bè: chỉ nhận uid chuỗi và phiên bản số nguyên không âm', () => {
+  assert.deepEqual(core.validShare({ uid: 'me', version: 0, la: 1 }), { uid: 'me', version: 0 })
+  for (const bad of [null, undefined, 'x', {}, { uid: 'me' }, { uid: 'me', version: null }, { uid: 'me', version: '1' }, { uid: 'me', version: 1.5 }, { uid: 'me', version: -1 }, { uid: '', version: 1 }, { uid: 5, version: 1 }, { uid: 'x'.repeat(201), version: 1 }]) assert.equal(core.validShare(bad), null, JSON.stringify(bad))
+})
+
+test('ảnh người gửi: chỉ tin nhóm của người khác, không ẩn, đúng tài khoản và đã đồng ý', () => {
+  const message = { type: 'message', messageId: '1', threadId: '123', isGroup: true, senderId: '555', isSelf: false }
+  const base = { share: { uid: 'me', version: 3 }, uid: 'me', hidden: new Set(), photoOf: () => ANH }
+  const one = (m = message, extra = {}) => core.withSenderPhotos([m], { ...base, ...extra })[0]
+  assert.deepEqual(one(), { ...message, senderAvatar: ANH, peopleVersion: 3 })
+  assert.ok(!('senderAvatar' in message), 'trả bản sao')
+  for (const [why, m, extra] of [
+    ['chưa đồng ý', message, { share: null }],
+    ['khác tài khoản', message, { uid: 'other' }],
+    ['chưa biết chat ẩn', message, { hidden: null }],
+    ['nhóm ẩn', message, { hidden: new Set(['123']) }],
+    ['người gửi ẩn', message, { hidden: new Set(['555']) }],
+    ['tin 1-1', { ...message, isGroup: false }, {}],
+    ['tin của mình', { ...message, isSelf: true }, {}],
+    ['không có ảnh', message, { photoOf: () => undefined }],
+    ['ảnh miền lạ', message, { photoOf: () => 'https://evil.example/a.jpg' }],
+    ['ảnh nhóm', message, { photoOf: () => ANH_NHOM }],
+  ]) assert.deepEqual(one(m, extra), m, why)
+})
+
+test('pickMessage: ảnh người gửi và phiên bản đi cùng nhau, đúng kiểu, chỉ tin nhóm', () => {
+  const message = { type: 'message', messageId: '1', threadId: '123', isGroup: true, senderId: '555', sentAt: 1, senderAvatar: ANH, peopleVersion: 0 }
+  const picked = core.pickMessage(message)
+  assert.deepEqual([picked.senderAvatar, picked.peopleVersion], [ANH, 0])
+  for (const extra of [{ isGroup: false }, { peopleVersion: undefined }, { peopleVersion: null }, { peopleVersion: '1' }, { peopleVersion: 1.5 }, { peopleVersion: -1 },
+    { senderAvatar: undefined }, { senderAvatar: null }, { senderAvatar: '' }, { senderAvatar: 'https://evil.example/a.jpg' }, { senderAvatar: ANH_NHOM }]) {
+    const out = core.pickMessage({ ...message, ...extra })
+    assert.ok(!('senderAvatar' in out) && !('peopleVersion' in out), JSON.stringify(extra))
+  }
+})
+
+test('chia sẻ bạn bè: fitPhoto bỏ ảnh khi lệch phiên bản hoặc không còn lựa chọn, và không để ảnh làm tin thành quá lớn', () => {
+  const bare = { messageId: '1', isGroup: true, content: 'x'.repeat(100) }
+  const limit = core.utf8Size([bare]) + 20
+  const photo = { ...bare, senderAvatar: 'https://s120-ava-talk.zadn.vn/a/b/c/1/120/p.jpg', peopleVersion: 3 }
+  for (const version of [3, 2, null]) {
+    const row = core.fitPhoto(photo, version, limit)
+    assert.ok(!('senderAvatar' in row) && !('peopleVersion' in row), `phiên bản ${version}`)
+    assert.equal(core.makeBatches([row], 50, limit).length, 1)
+  }
+  assert.equal(core.fitPhoto(photo, 3, 1e6), photo, 'đúng phiên bản và còn chỗ thì giữ nguyên')
+  assert.equal(core.fitPhoto(bare, null, 10), bare, 'không có ảnh thì trả nguyên dòng')
+  const forged = core.fitPhoto({ ...bare, senderAvatar: photo.senderAvatar, peopleVersion: null }, null, 1e6)
+  assert.ok(!('senderAvatar' in forged), 'không có lựa chọn thì bỏ, kể cả khi phiên bản bị giả là null')
+  assert.ok('senderAvatar' in photo, 'dòng gốc không bị sửa')
+})
+
+test('chia sẻ bạn bè: activeShare chỉ có giá trị khi đúng tài khoản, liên kết, đã đồng ý và không chờ tắt', () => {
+  const peopleShare = { uid: 'me', link: 'L', choice: 'dong-y', version: 4 }
+  const base = { peopleShare, peopleOff: undefined, uid: 'me', link: 'L', crmOrigin: 'https://crm' }
+  assert.equal(core.activeShare(base), 4)
+  assert.equal(core.activeShare({ ...base, peopleShare: { ...peopleShare, version: 0 } }), 0)
+  for (const change of [{ peopleShare: undefined }, { uid: 'khac' }, { uid: undefined }, { link: 'M' }, { link: null },
+    { peopleShare: { ...peopleShare, choice: 'tu-choi' } }, { peopleShare: { ...peopleShare, choice: 'chua-tra-loi' } },
+    { peopleShare: { ...peopleShare, version: '4' } }, { peopleOff: { 'https://crm me': 1 } }]) {
+    assert.equal(core.activeShare({ ...base, ...change }), null, JSON.stringify(change))
+  }
+  assert.equal(core.activeShare({ ...base, peopleOff: { 'https://crm khac': 1, 'https://khac me': 1 } }), 4, 'lần tắt của cặp khác không tính')
+})
+
+test('chia sẻ bạn bè: nextShare giữ bản mới hơn của cùng liên kết và bỏ giá trị sai dạng', () => {
+  const current = { uid: 'me', link: 'L', choice: 'tu-choi', version: 4 }
+  const next = value => core.nextShare(current, { uid: 'me', link: 'L', ...value })
+  assert.equal(next({ choice: 'dong-y', version: 3 }), current, 'trả lời cũ tới muộn')
+  assert.equal(next({ choice: 'tu-choi', version: 4 }), current, 'không đổi thì trả đúng bản đang có')
+  assert.deepEqual(next({ choice: 'dong-y', version: 5 }), { uid: 'me', link: 'L', choice: 'dong-y', version: 5 })
+  assert.deepEqual(next({ link: 'M', choice: 'dong-y', version: 1 }), { uid: 'me', link: 'M', choice: 'dong-y', version: 1 })
+  for (const value of [{ choice: 'co', version: 9 }, { choice: 'dong-y' }, { choice: 'dong-y', version: -1 }, { choice: 'dong-y', version: 1.5 }]) assert.equal(next(value), current, JSON.stringify(value))
+  assert.equal(core.nextShare(undefined, { uid: 'me', link: 'L', choice: 'x', version: 1 }), null)
+})
+
+test('chia sẻ bạn bè: cleanFriendRows lọc lại từng dòng trang đưa ra, không bao giờ chép số điện thoại', () => {
+  const photo = 'https://s120-ava-talk.zadn.vn/a/b/c/1/120/p.jpg'
+  const rows = [
+    { id: '1', name: 'Lan', avatar: photo, phoneNumber: '84900000000' },
+    { id: '1', name: 'Trùng' },
+    { id: 'me', name: 'Chính tôi' }, { id: '2', name: '0900 000 000', avatar: 'https://evil.example/a.jpg' },
+    { id: 'abc', name: 'Mã sai' }, { id: '3'.repeat(31) }, null, 'x', { id: '4' },
+  ]
+  assert.deepEqual(core.cleanFriendRows(rows, '77'), [{ id: '1', name: 'Lan', avatar: photo }, { id: '2', name: '', avatar: '' }, { id: '4', name: '', avatar: '' }])
+  assert.deepEqual(core.cleanFriendRows(rows, '1').map(row => row.id), ['2', '4'])
+  assert.equal(core.cleanFriendRows(Array.from({ length: 5001 }, (_, i) => ({ id: String(i + 1) })), 'me').length, 5000)
+  assert.deepEqual(core.cleanFriendRows('x', 'me'), [])
 })

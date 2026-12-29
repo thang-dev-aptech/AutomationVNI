@@ -67,12 +67,16 @@ public sealed partial class EfZaloPersonalStore
                 open.Attempts = 0;
                 open.NextAttemptAt = now;
             }
+            // Kênh đã ngắt từ lượt xoá trước: dọn bạn bè còn sót.
+            await ZaloPersonalPeopleGate.ResetAsync(db, channelId, ct);
             Audit(now, actorUserId, ZaloPersonalAuditActions.RequestPurgeAll, channelId: channelId);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             return new(ZaloPersonalPurgeStatusCode.Ok, await ToInfoAsync(open, ct));
         }
         if (channel.IsActive) await DisconnectLockedAsync(channel, actorUserId, now, ct);
+        // Gọi lại cả khi kênh đã ngắt từ trước.
+        await ZaloPersonalPeopleGate.ResetAsync(db, channelId, ct);
         // Ẩn ngay: hộp thư, trang khách, dòng thời gian và tìm kiếm đều lọc hội thoại đã ẩn.
         await db.PageConversations.Where(x => x.SocialChannelId == channelId && !x.IsDeleted)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true).SetProperty(x => x.DeletedAt, now)

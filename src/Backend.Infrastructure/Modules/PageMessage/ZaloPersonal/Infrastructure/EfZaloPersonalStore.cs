@@ -10,13 +10,15 @@ using System.Text.Json;
 using Backend.Modules.SocialChannel;
 using Backend.Modules.SocialChannel.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 
 public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider clock,
     IZaloOaPageMessageIngestor? zaloIngestor = null, IFriendCallPort? friendCalls = null,
-    IOptions<ZaloPersonalSendOptions>? sendOptions = null) : IZaloPersonalStore
+    IOptions<ZaloPersonalSendOptions>? sendOptions = null,
+    ILogger<EfZaloPersonalStore>? logger = null) : IZaloPersonalStore
 {
     public async Task<PairingCodeResult> CreatePairingCodeAsync(Guid userId, CancellationToken ct)
     {
@@ -138,6 +140,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
         // Ngắt kênh xoá hồ sơ chính chủ (ảnh, số): ghép lại phải nhận hồ sơ mới từ tiện ích.
         await db.ZaloPersonalProfiles.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
+        // Bạn bè đã đưa lên CRM xoá theo kênh; kết nối lại phải được hỏi lại.
+        await ZaloPersonalPeopleGate.ResetAsync(db, channelId, ct);
         channel.IsActive = false;
         if (actorUserId != Guid.Empty) Audit(now, actorUserId, ZaloPersonalAuditActions.Disconnect, channelId: channelId);
     }
@@ -232,6 +236,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
 
     /// <summary>Tên tạm tiện ích dùng khi chưa đọc được tên tài khoản. Phải trùng với chữ trong tiện ích.</summary>
     private const string UnknownAccountName = "Tài khoản Zalo";
+    private static readonly TimeSpan NewChatKeptFor = TimeSpan.FromHours(24);
 
     public Task<bool> HeartbeatAsync(Guid deviceId, string zaloUserId, string? displayName, CancellationToken ct)
         => HeartbeatAsync(deviceId, zaloUserId, displayName, ct, null);
@@ -278,7 +283,9 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         var now = clock.GetUtcNow().UtcDateTime;
         var existing = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == identity.ChannelId).ToListAsync(ct);
         var desired = chats.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
-        db.ZaloPersonalSelectedChats.RemoveRange(existing.Where(x => !desired.Contains((x.IsGroup, x.ThreadId))));
+        var kept = await NewChatKeysAsync(identity.ChannelId, now, ct);
+        db.ZaloPersonalSelectedChats.RemoveRange(existing.Where(x => !desired.Contains((x.IsGroup, x.ThreadId))
+            && (x.IsGroup || !kept.Contains("zalo-direct:" + x.ThreadId))));
         var oldKeys = existing.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
         db.ZaloPersonalSelectedChats.AddRange(chats.Where(x => !oldKeys.Contains((x.IsGroup, x.ThreadId)))
             .Select(x => new ZaloPersonalSelectedChatModel { SocialChannelId = identity.ChannelId,
@@ -298,6 +305,20 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await UpdateAvatarsAsync(identity.ChannelId, chats, ct);
         await tx.CommitAsync(ct);
         return true;
+    }
+
+    /// <summary>
+    /// Hội thoại 1-1 CRM vừa mở cho một người bạn: còn lượt đang mở, hoặc có lượt tạo trong 24 giờ qua. Dòng chat của chúng không bị
+    /// máy khác (chưa biết chat mới) xoá mất; sau đó các máy đã tự thấy tin và tự thêm chat.
+    /// </summary>
+    private async Task<HashSet<string>> NewChatKeysAsync(Guid channelId, DateTime now, CancellationToken ct)
+    {
+        var since = now - NewChatKeptFor;
+        return [.. await (from a in db.ZaloPersonalSendAttempts.AsNoTracking()
+                          join p in db.PageConversations.AsNoTracking() on a.PageConversationId equals p.Id
+                          where a.SocialChannelId == channelId && a.FromPersonId != null && (a.IsOpen || a.CreatedAt >= since)
+                              && !p.IsDeleted && p.ExternalConversationId.StartsWith("zalo-direct:")
+                          select p.ExternalConversationId).ToListAsync(ct)];
     }
 
     /// <summary>
@@ -448,6 +469,15 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             .Where(x => x.SocialChannelId == identity.ChannelId && x.Status == ZaloPersonalPurgeStatus.Done)
             .OrderByDescending(x => x.CompletedAt).ThenByDescending(x => x.Cutoff)
             .Select(x => x.Scope == ZaloPersonalPurgeScope.Everything ? null : (DateTime?)x.Cutoff).FirstOrDefaultAsync(ct);
+        var photos = new List<(string SenderId, string Url, long Version, long SentAt)>();
+        // Chỉ gọi cho tin đã vào CRM. Ảnh không đạt thì chỉ bỏ ảnh, kết quả của tin không đổi.
+        void CollectPhoto(ZaloPersonalIncomingMessage x)
+        {
+            if (x is { Type: "message", IsGroup: true, IsSelf: false, PeopleVersion: { } version }
+                && x.SenderId != identity.ZaloUserId && x.SenderId!.Length <= 30 && x.SenderId.All(char.IsAsciiDigit)
+                && ZaloPersonalProfileRules.ChatAvatar(x.SenderAvatar, false) is { } url)
+                photos.Add((x.SenderId, url, version, x.SentAt));
+        }
         foreach (var item in messages)
         {
             if (!ValidIncoming(item)) { results.Add(new(item?.MessageId, "invalid", item?.Type)); continue; }
@@ -459,7 +489,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             // Read selection for the exact channel and chat. The ingestion path owns persistence and deduplication.
             var existing = item!.Type != "recall" && await db.PageMessages.AsNoTracking().AnyAsync(x => x.SocialChannelId == identity.ChannelId
                 && x.ExternalMessageId == item.MessageId && !x.IsDeleted, ct);
-            if (existing) { results.Add(new(item.MessageId, "duplicate", item.Type)); continue; }
+            if (existing) { results.Add(new(item.MessageId, "duplicate", item.Type)); CollectPhoto(item); continue; }
             var attachments = item!.Attachments?.Where(x => x is not null
                 && (ValidHttpUrl(x.Url) || ValidHttpUrl(x.ThumbnailUrl) || !string.IsNullOrWhiteSpace(x.Title))).Select(x => new
             {
@@ -481,8 +511,19 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
                 attachments is { Length: > 0 } ? JsonSerializer.Serialize(attachments) : null,
                 item.MessageId!, sentAt, isSelf, false, item.QuotedMessageId, item.Type == "recall"), deviceId, ct);
             results.Add(new(item.MessageId, ingested ? "accepted" : "not-selected", item.Type));
+            if (ingested) CollectPhoto(item);
             // Mỗi tin là một giao dịch riêng: không để dữ liệu đang theo dõi của tin này lọt sang tin sau.
             db.ChangeTracker.Clear();
+        }
+        try
+        {
+            await ZaloPersonalPeopleGate.StorePhotosAsync(db, deviceId, zaloUserId, identity.ChannelId, photos,
+                clock.GetUtcNow().UtcDateTime, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Tin đã lưu. Trả lỗi ở đây thì tiện ích gửi lại cả lô mãi chỉ vì ảnh. Chỉ ghi loại lỗi: nội dung có thể chứa mã, ảnh.
+            logger?.LogWarning("Không lưu được ảnh người gửi Zalo: {Error}", e.GetType().Name);
         }
         return results;
     }

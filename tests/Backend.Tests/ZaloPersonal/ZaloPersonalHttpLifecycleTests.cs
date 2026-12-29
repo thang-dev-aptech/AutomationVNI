@@ -56,6 +56,7 @@ public sealed class ZaloPersonalHttpLifecycleTests
                 services.AddScoped<PageMessageIngestor>();
                 services.AddScoped<IZaloOaPageMessageIngestor>(sp => sp.GetRequiredService<PageMessageIngestor>());
                 services.AddScoped<IZaloPersonalStore, EfZaloPersonalStore>();
+                services.AddScoped<IZaloPersonalPeopleStore, EfZaloPersonalPeopleStore>();
                 services.AddScoped<ZaloPersonalService>();
                 services.AddAuthentication("TestJwt")
                     .AddScheme<AuthenticationSchemeOptions, TestJwtHandler>("TestJwt", _ => { })

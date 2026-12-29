@@ -1059,6 +1059,7 @@ const InboxDetailBody = ({
           </div>
         ) : zaloPersonal ? (
           <ZaloPersonalComposer
+            key={item.id}
             conversationId={item.id}
             accountName={conv?.channelName || item.channelName}
             assignedName={assignedName}

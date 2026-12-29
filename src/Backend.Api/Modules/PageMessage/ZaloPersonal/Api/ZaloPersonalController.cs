@@ -256,14 +256,16 @@ public sealed class ZaloPersonalController(ZaloPersonalService service, IConfigu
 
     [HttpPost("heartbeat")]
     [Authorize(AuthenticationSchemes = DeviceScheme)]
-    public async Task<IActionResult> Heartbeat([FromBody] HeartbeatRequest request, CancellationToken ct)
+    public async Task<IActionResult> Heartbeat([FromBody] HeartbeatRequest request, [FromServices] IZaloPersonalPeopleStore people,
+        CancellationToken ct)
     {
         if (!Valid(request.ZaloUserId, 200)) return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "UID không hợp lệ."));
         var deviceId = Guid.Parse(User.FindFirstValue("device_id")!);
         // Tên chỉ để hiện: sai dạng thì bỏ tên, vẫn ghi nhận thiết bị còn sống.
         var displayName = Valid(request.DisplayName, 200) ? request.DisplayName : null;
-        return await service.HeartbeatAsync(deviceId, request.ZaloUserId!, displayName, ct, request.ExtensionVersion)
-            ? Ok(ApiResponse.Ok(new { active = true })) : Forbid();
+        if (!await service.HeartbeatAsync(deviceId, request.ZaloUserId!, displayName, ct, request.ExtensionVersion)) return Forbid();
+        var share = await people.GetShareAsync(deviceId, request.ZaloUserId!, ct);
+        return share is null ? Forbid() : Ok(ApiResponse.Ok(new { active = true, people = share }));
     }
 
     [HttpGet("chats")]

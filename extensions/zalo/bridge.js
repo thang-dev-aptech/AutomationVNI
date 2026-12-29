@@ -14,6 +14,16 @@
   let chain = Promise.resolve()
   const pending = new Map() // id lệnh → hàm trả lời
   let commandCount = 0
+  // Lựa chọn đưa bạn bè phần nền đang bật cho tài liệu này: { uid, version }. Chỉ lấy từ lệnh của phần nền: script trong trang tự phát
+  // được lệnh tới hook, nên tên, ảnh bạn bè và ảnh người gửi chỉ qua cầu nối khi khớp lựa chọn giữ ở đây.
+  let sharing = null
+  const allowed = (version, owner) => !!sharing && version === sharing.version && (!owner || owner === sharing.uid)
+  /** Bỏ riêng ảnh người gửi không khớp lựa chọn; nội dung tin giữ nguyên. */
+  const gatePhotos = (messages, owner) => messages.map(message => {
+    if (!message || typeof message !== 'object' || !('senderAvatar' in message || 'peopleVersion' in message) || allowed(message.peopleVersion, owner)) return message
+    const { senderAvatar: _photo, peopleVersion: _version, ...rest } = message
+    return rest
+  })
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
   // `uid` của lần gửi được chốt lúc đưa vào hàng đợi: thử lại không đọc lại UID hiện tại.
   const deliver = async (data, sendUid) => {
@@ -31,6 +41,7 @@
   const forward = data => {
     const sendUid = typeof data.ownerUid === 'string' && data.ownerUid ? data.ownerUid : data.kind === 'account' ? data.uid : uid
     const stamped = { ...data, docId, docOrigin }
+    if (Array.isArray(data.messages)) stamped.messages = gatePhotos(data.messages, data.ownerUid)
     chain = chain.then(() => deliver(stamped, sendUid))
   }
   forward({ kind: 'page-start' }) // trước mọi dữ liệu của trang này
@@ -48,7 +59,7 @@
     if (ok && phase === 'sau-phat' && typeof data.msgId === 'string' && /^[1-9]\d{0,29}$/.test(data.msgId)) out.msgId = data.msgId
     if (out.msgId) for (const key of ['photoUrl', 'thumbUrl']) if (typeof data[key] === 'string' && data[key].length <= 1000 && /^https?:\/\//.test(data[key])) out[key] = data[key]
     if (ok && phase === 'sau-phat' && Array.isArray(data.messages)) {
-      out.messages = data.messages.slice(0, MAX_RESULT_MESSAGES).filter(m => m && typeof m === 'object')
+      out.messages = gatePhotos(data.messages.slice(0, MAX_RESULT_MESSAGES).filter(m => m && typeof m === 'object'), data.ownerUid)
       out.next = typeof data.next === 'string' && /^\d{1,30}$/.test(data.next) ? data.next : null
       for (const flag of ['hasMore', 'isOld', 'isFiltered']) out[flag] = data[flag] === 1 ? 1 : 0
     }
@@ -66,8 +77,18 @@
       out.nguoiNhom = khoa === true ? { khoa: true } : khongCo === true || !Array.isArray(ds) ? { khongCo: true }
         : { ds: ds.slice(0, 500).filter(row => /^\d{1,30}$/.test(typeof row?.id === 'string' ? row.id : '')).map(row => ({ id: row.id, ten: text(row.ten, 100), ...(row.anh ? { anh: text(row.anh, 500) } : {}) })), thieu: thieu === true }
     }
-    // Danh sách bạn bè: chỉ chuyển mã người và cờ "đã đủ".
-    if (ok && phase === 'sau-phat' && Array.isArray(data.banBe?.ds)) out.banBe = { ds: data.banBe.ds.slice(0, 20000).filter(id => typeof id === 'string' && /^\d{1,30}$/.test(id)), du: data.banBe.du === true }
+    // Danh sách bạn bè: mã người và cờ "đã đủ". Đã đồng ý thì thêm tên, ảnh: dựng lại từng dòng đúng ba trường, phải kèm số phiên bản.
+    if (ok && phase === 'sau-phat' && Array.isArray(data.banBe?.ds)) {
+      const { ds, du, nguoi, phienBan, cat } = data.banBe, isId = id => typeof id === 'string' && /^\d{1,30}$/.test(id)
+      out.banBe = { ds: ds.slice(0, 20000).filter(isId), du: du === true }
+      if (Array.isArray(nguoi) && Number.isSafeInteger(phienBan) && allowed(phienBan, data.ownerUid)) Object.assign(out.banBe, {
+        nguoi: nguoi.slice(0, 5000).filter(row => isId(row?.id)).map(row => ({
+          id: row.id, name: text(row.name, 200).toWellFormed(),
+          avatar: typeof row.avatar === 'string' && row.avatar.length <= 500 && /^https:\/\/[^\s]+$/.test(row.avatar) ? row.avatar : '',
+        })),
+        phienBan, cat: cat === true,
+      })
+    }
     // Tải thêm chat cũ: chỉ mã chat, số tin và mã tin cũ nhất.
     const idsOf = (value, max) => value.slice(0, max).filter(id => typeof id === 'string' && /^\d{1,30}$/.test(id))
     if (ok && phase === 'sau-phat' && Array.isArray(data.nhomCu?.ds)) out.nhomCu = { ds: idsOf(data.nhomCu.ds, 2000) }
@@ -123,12 +144,27 @@
       // Trang đổi địa chỉ tại chỗ: Chrome vẫn báo "loading" nên phần nền đã bỏ mã cũ. Đổi mã rồi báo lại từ đầu như một trang vừa tải.
       if (message.docId !== docId) { reply({ ok: false }); return }
       docId = crypto.randomUUID()
+      sharing = null
       // Chỉ nhỉnh hơn mốc phần nền đang giữ, không lấy giờ hiện tại: nếu trang này đang rời đi thì trang mới (timeOrigin là lúc bắt đầu
       // điều hướng, có thể trước lệnh này) vẫn phải lớn hơn để thay được nó.
       docOrigin = Math.max(docOrigin, Number.isFinite(message.after) ? message.after : 0) + 1
       forward({ kind: 'page-start' })
+      // Mã mới là như một trang vừa tải: hook bỏ lựa chọn đang giữ (trước khi phát lại), phần nền báo lại khi trang báo tài khoản.
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'people-share', id: `share_${++commandCount}`, uid: '', version: null }) }))
       document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'replay', id: `renew_${++commandCount}` }) }))
       reply({ ok: true })
+      return
+    }
+    if (message?.type === 'people-share') { // lựa chọn đưa bạn bè; `version: null` là ngừng
+      const version = Number.isSafeInteger(message.version) && message.version >= 0 ? message.version : null
+      if (version === null) sharing = null // ngừng: bỏ trước mọi kiểm tra và trước khi báo trang
+      // Lệnh bật phải đúng tài liệu. Lệnh ngừng thì tài liệu đang sống nhận luôn: phần nền có thể không còn biết mã của nó.
+      if (version !== null && message.docId !== docId) { reply({ ok: false, reason: 'sai-tai-lieu', docId }); return }
+      if (!hookReady) { reply({ ok: false, reason: 'chua-co-hook', docId }); return }
+      const uid = typeof message.uid === 'string' && message.uid.length <= 200 ? message.uid : ''
+      sharing = version === null ? null : { uid, version }
+      document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'people-share', id: `share_${++commandCount}`, uid, version }) }))
+      reply({ ok: true, docId })
       return
     }
     if (message?.type === 'replay') {

@@ -36,6 +36,84 @@
   min-height: 0;
 }
 
+/* Bạn bè Zalo: dưới danh sách hội thoại, tự cuộn, nhiều hội thoại khớp vẫn thấy. */
+.crm-zalo-people {
+  flex: 0 0 auto;
+  max-height: 40%;
+  overflow-y: auto;
+  border-top: 1px solid var(--crm-border);
+}
+
+.crm-zalo-people__title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--crm-surface);
+  margin: 0;
+  padding: 8px 12px 4px;
+  font-size: 13px;
+  color: var(--crm-text-muted);
+}
+
+.crm-zalo-people__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.crm-zalo-people__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.crm-zalo-people__row:hover,
+.crm-zalo-people__row[aria-current] {
+  background: var(--crm-primary-light);
+}
+
+.crm-zalo-people__row:focus-visible {
+  outline: 2px solid var(--crm-primary-text);
+  outline-offset: -2px;
+}
+
+.crm-zalo-people__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.crm-zalo-people__name,
+.crm-zalo-people__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-zalo-people__name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.crm-zalo-people__meta,
+.crm-zalo-people__note {
+  font-size: 12px;
+  color: var(--crm-text-muted);
+}
+
+.crm-zalo-people__note {
+  margin: 0;
+  padding: 6px 12px 10px;
+}
+
 /* Column 2: Chat Detail */
 .crm-chat-pane {
   background: var(--crm-surface);
@@ -60,6 +138,43 @@
 
 .crm-chat-actions {
   flex-shrink: 0;
+}
+
+/* Hai lớp: InboxPage.css nạp sau và cũng đặt justify-content cho .crm-chat-header. */
+.crm-chat-header.crm-zalo-person__header {
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.crm-zalo-person__text {
+  min-width: 0;
+}
+
+.crm-zalo-person__name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.crm-zalo-person__account,
+.crm-zalo-person__empty {
+  font-size: 13px;
+  color: var(--crm-text-muted);
+}
+
+.crm-zalo-person__empty {
+  margin: auto;
+}
+
+.crm-inbox-open-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--crm-text);
 }
 
 .crm-chat-messages {
@@ -1189,6 +1304,8 @@
     display: none !important;
   }
 
+  /* Cột danh sách rỗng khi đang xem chi tiết vẫn là một ô lưới: ẩn cả cột để không chừa khoảng trống. */
+  .crm-inbox-grid.crm-inbox-mobile-detail .crm-inbox-list-pane,
   .crm-inbox-grid.crm-inbox-mobile-detail .crm-inbox-sidebar,
   .crm-inbox-grid.crm-inbox-mobile-detail .crm-channel-bubbles,
   .crm-inbox-grid.crm-inbox-mobile-detail .crm-platform-rail {
@@ -1273,6 +1390,9 @@
 
 .crm-zalo-reply-notice { padding: 10px 12px; margin-bottom: 10px; border: 1px solid; border-radius: var(--crm-radius-md); font-size: 13px; }
 .crm-zalo-reply-notice p { margin: 4px 0 0; }
+.crm-zalo-unsure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.crm-zalo-unsure > span { min-width: 0; overflow-wrap: anywhere; }
+.crm-zalo-unsure > button { flex-shrink: 0; }
 .crm-zalo-reply-notice[data-tone="danger"] { background: var(--crm-danger-light); border-color: var(--crm-danger); color: var(--crm-danger-text); }
 .crm-zalo-reply-notice[data-tone="warning"] { background: var(--crm-warning-light); border-color: var(--crm-warning); color: var(--crm-warning-text); }
 .crm-zalo-reply-notice[data-tone="info"] { background: var(--crm-info-light); border-color: var(--crm-info); color: var(--crm-info-text); }

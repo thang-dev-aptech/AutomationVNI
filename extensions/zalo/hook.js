@@ -21,8 +21,18 @@
     const emitMessages = (messages, source, command, ownerUid) => {
       if (!messages.length) return
       quiet(() => { messages.forEach(rememberChat); if (pendingPanel && ownerUid === pendingPanel.owner && ownUid() === pendingPanel.owner && !core.isHiddenChat(new Set(hs.hidden || []), pendingPanel.chat) && messages.some(m => core.chatKey(m) === core.chatKey(pendingPanel.chat))) markPanel('messages') })
-      emit({ kind: 'messages', source, messages, ...(command ? { command } : {}), ...(ownerUid ? { ownerUid } : {}) })
+      emit({ kind: 'messages', source, messages: addPhotos(messages, ownerUid), ...(command ? { command } : {}), ...(ownerUid ? { ownerUid } : {}) })
       if (ownerUid) quiet(() => { recent = core.keepRecent(recent, { owner: ownerUid, source, ...(command ? { command } : {}), messages }, RECENT_MESSAGES, RECENT_CHARS) })
+    }
+    // Đưa bạn bè lên CRM: mặc định không. Chỉ phần nền bật (lệnh people-share), đổi tài khoản là tắt. `recent` giữ tin không ảnh;
+    // ảnh gắn lúc phát, theo lựa chọn đang có lúc đó.
+    let share = null
+    const addPhotos = (messages, ownerUid) => {
+      if (!share || !ownerUid || ownerUid !== ownUid()) return messages
+      return core.withSenderPhotos(messages, {
+        share, uid: ownerUid, hidden: hs.hidden && hs.hiddenOwner === ownerUid ? new Set(hs.hidden) : null,
+        photoOf: id => photoOwner === ownerUid ? photoBook.get(core.chatKey({ threadId: id, isGroup: false }))?.url : undefined,
+      })
     }
     /** Phát lại đúng thứ tự nhận: gộp các mục LIÊN TIẾP cùng (nguồn, lệnh) thành sự kiện tối đa 50 tin. Không gọi announce(). */
     const replayRecent = (gen, uid) => {
@@ -30,7 +40,7 @@
       if (!owner || typeof gen !== 'number' || !Number.isSafeInteger(gen) || gen <= replayedGen || uid !== owner) return false
       replayedGen = gen
       let group = null
-      const flush = () => { if (group?.messages.length) { const { key: _key, ...rest } = group; emit({ kind: 'messages', ...rest, ownerUid: owner, replayed: true, replayGen: gen }) } group = null }
+      const flush = () => { if (group?.messages.length) { const { key: _key, ...rest } = group; emit({ kind: 'messages', ...rest, messages: addPhotos(rest.messages, owner), ownerUid: owner, replayed: true, replayGen: gen }) } group = null }
       for (const entry of recent) {
         if (entry.owner !== owner) continue
         const key = `${entry.source}\u0000${entry.command || ''}`
@@ -549,6 +559,7 @@
       const reduced = core.reduceHidden(hs, { uid: ownUid(), hidden: found.hidden || null })
       if (hs.hidden !== reduced.state.hidden || hs.hiddenOwner !== reduced.state.hiddenOwner) hiddenGen++
       hs = reduced.state
+      if (share && ownUid() && share.uid !== ownUid()) share = null
       if (reduced.resetGroups) { groups = []; prepared = null; recent = []; knownTokens.clear(); knownChats.clear(); listKnown = ''; waitingClick = null; sentNames.clear(); photoBook.clear() }
       const accountChanged = stringify(account()) !== before
       if (accountChanged) emitAccount()
@@ -728,7 +739,7 @@
         if (record.task === 'group-history') {
           const page = await core.readCloudPage(groupKey, text, record.groupId, record.uid)
           if (page.reason !== 'da-gui') return result(id, { ok: false, reason: page.reason, ...(page.errorCode ? { errorCode: page.errorCode } : {}) })
-          return result(id, { ok: true, reason: 'da-gui', count: page.count, messages: page.messages, next: page.next, hasMore: page.hasMore, isOld: page.isOld, isFiltered: page.isFiltered, ...(page.endCode ? { errorCode: page.endCode } : {}) })
+          return result(id, { ok: true, reason: 'da-gui', count: page.count, messages: addPhotos(page.messages, record.uid), next: page.next, hasMore: page.hasMore, isOld: page.isOld, isFiltered: page.isFiltered, ...(page.endCode ? { errorCode: page.endCode } : {}) })
         }
         let response
         try { response = nativeParse(text) } catch { return result(id, { ok: false, reason: 'loi-giai-ma' }) }
@@ -747,7 +758,14 @@
           const hidden = new Set(hs.hidden)
           const shown = list.ds.filter(peer => !hidden.has(peer) && !core.isHiddenGroup(hidden, peer))
           // Có bạn thuộc chat ẩn thì danh sách không còn đủ: không được dùng nó để nói ai "Chưa kết bạn".
-          return result(id, { ok: true, reason: 'da-gui', count: 0, banBe: { ds: shown.filter(peer => peer !== record.uid), du: list.du && shown.length === list.ds.length } })
+          const banBe = { ds: shown.filter(peer => peer !== record.uid), du: list.du && shown.length === list.ds.length }
+          // Tên, ảnh: xét lựa chọn lúc ĐỌC kết quả, nên lệnh ngừng tới giữa lúc đang hỏi vẫn chặn được.
+          const people = share?.uid === record.uid ? core.readFriendPeople(decoded.payload) : null
+          if (people) {
+            const visible = people.filter(person => person.id !== record.uid && !hidden.has(person.id) && !core.isHiddenGroup(hidden, person.id))
+            Object.assign(banBe, { nguoi: visible.slice(0, core.PEOPLE_MAX), phienBan: share.version, cat: visible.length > core.PEOPLE_MAX })
+          }
+          return result(id, { ok: true, reason: 'da-gui', count: 0, banBe })
         }
         if (record.task === 'group-list') {
           const ids = core.readGroupList(decoded.payload)
@@ -938,6 +956,7 @@
         case 'fire': fire(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'upload': upload(command, id).catch(() => refuse(id, 'loi-tai-anh')); return
         case 'send-ready': sendReady(command, id); return
+        case 'people-share': share = core.validShare(command); return
         case 'replay': if (command.messages === true) { if (replayRecent(command.gen, command.uid)) emitConversations(command.gen, command.uid).catch(() => {}) } else if (command.list === true) learnList(command.uid).catch(() => {}); else announce(); return
         case 'shape-report': shapeReport(id).catch(() => {}); return
         case 'request-group-names': // kiểu 1.3 (không giấy phép): chỉ còn dry run

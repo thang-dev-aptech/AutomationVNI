@@ -34,7 +34,9 @@ public sealed record ZaloPersonalAttachment(string? Kind, string? Url, string? T
 public sealed record ZaloPersonalIncomingMessage(string? Type, string? MessageId, string? ThreadId,
     bool IsGroup, string? SenderId, string? SenderName, bool IsSelf, long SentAt,
     string? Text, string? ContentKind, IReadOnlyList<ZaloPersonalAttachment?>? Attachments,
-    string? QuotedMessageId);
+    string? QuotedMessageId,
+    // Từ tiện ích mới: ảnh người gửi trong nhóm và số phiên bản lựa chọn lúc đọc ảnh. Sai thì chỉ bỏ ảnh, không bỏ tin.
+    string? SenderAvatar = null, long? PeopleVersion = null);
 public sealed record ZaloPersonalMessageResult(string? MessageId, string Status, string? Type = null);
 
 public static class ZaloPersonalHaltReasons

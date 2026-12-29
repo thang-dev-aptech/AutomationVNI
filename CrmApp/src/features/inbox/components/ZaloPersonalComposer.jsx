@@ -4,11 +4,14 @@ import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import Icon from '../../../shared/components/Icon'
 import QuickReplyInput from './QuickReplyInput'
 import useZaloPersonalSend, {
-  isSending, readImage, restoreDraft, setDraft, setDraftImage, useZaloDraft, useZaloDraftImage, useZaloSentImage,
+  draftKey, isSending, readImage, restoreDraft, setDraft, setDraftImage, useZaloDraft, useZaloDraftImage, useZaloSentImage,
+  useZaloStray, useZaloUnsure,
 } from './useZaloPersonalSend'
-import { IMAGE_TYPES, MAX_TEXT, cleanText, modeText, reasonText } from './zaloPersonalSendText'
+import { IMAGE_TYPES, MAX_TEXT, PERSON_GONE, cleanText, modeText, reasonText } from './zaloPersonalSendText'
 
 const COUNT_FROM = 1800
+const PHOTO_LATER = 'Gửi một tin chữ trước, sau đó mới gửi ảnh được'
+const LOST = 'Mất kết nối với CRM, chưa gửi được'
 
 /** Đếm lùi giữa hai lần hỏi máy chủ; không xuống dưới 1. */
 function WaitingText({ attempt }) {
@@ -36,6 +39,16 @@ function describe({ status, reason, text, hasMessage }) {
       : 'Mở Zalo xem tin đã tới khách chưa trước khi gửi lại.']
   }
   return ['Đang gửi', '']
+}
+
+/** Yêu cầu gửi cho người bạn mà CRM chưa trả lời. */
+function Unsure({ pending, busy, onRetry }) {
+  return (
+    <div className="crm-zalo-reply-notice crm-zalo-unsure" data-tone="warning" data-testid="zalo-send-unsure">
+      <span>Chưa chắc tin này đã tới CRM: {pending.text}</span>
+      <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onRetry}>Thử lại</Button>
+    </div>
+  )
 }
 
 const appended = (draft, text) => draft === text || draft.endsWith(`\n${text}`)
@@ -68,40 +81,64 @@ function Attempt({ attempt, draft, draftImage, image, busy, reloading, onCancel,
   )
 }
 
-export default function ZaloPersonalComposer({ conversationId, accountName, assignedName, isMine, variables, guide, onSent, narrow }) {
-  const { view, stale, busy, reloading, error, send, cancel, confirm, resend, clearError } = useZaloPersonalSend(conversationId, { onSent })
-  const draft = useZaloDraft(conversationId)
-  const image = useZaloDraftImage(conversationId)
-  const sentImage = useZaloSentImage(conversationId, view?.attempt?.requestId)
+// Nơi dùng đặt key={draftKey(conversationId, personId)} để đổi người thì dựng lại cả khung.
+export default function ZaloPersonalComposer({ conversationId, personId, onConversation, onLinked, accountName, assignedName, isMine, variables, guide, onSent, narrow }) {
+  const { view, gone, stale, busy, reloading, error, send, retry, cancel, confirm, resend, clearError } =
+    useZaloPersonalSend(conversationId, { onSent, personId, onConversation, onLinked })
+  const key = draftKey(conversationId, personId)
+  const draft = useZaloDraft(key)
+  const image = useZaloDraftImage(key)
+  const sentImage = useZaloSentImage(key, view?.attempt?.requestId)
+  const own = useZaloUnsure(key)
+  const stray = useZaloStray(key)
   const [imageError, setImageError] = useState('')
   const picker = useRef(null)
   const [resendFor, setResendFor] = useState(null)
   const attempt = view?.attempt
 
   useEffect(() => {
-    if (attempt?.status === 'chua-gui' && attempt.text != null) restoreDraft(conversationId, attempt)
-  }, [conversationId, attempt])
+    if (attempt?.status === 'chua-gui' && attempt.text != null) restoreDraft(key, attempt)
+  }, [key, attempt])
+
+  // Người không còn trong danh sách thì ô soạn của họ khoá, chỉ còn gửi lại yêu cầu chưa rõ kết quả.
+  const pending = personId ? (gone ? own : null) : stray
+  const unsure = pending && <Unsure pending={pending} busy={busy} onRetry={() => void retry(personId ? key : draftKey(null, pending.personId))} />
+  const alert = error && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{error}</div>
 
   // Chưa biết trạng thái (đang tải, 404, lỗi): giữ hướng dẫn cũ.
-  if (!view) return guide
+  // Riêng khung người, câu "đang kiểm tra" không được đứng mãi khi lần hỏi đầu đã hỏng.
+  if (!view && !gone) {
+    return (
+      <>
+        {unsure}{alert}
+        {personId && stale
+          ? <div className="crm-zalo-send-status" data-tone="warning" data-testid="zalo-send-status" role="status"><span>{LOST}</span></div>
+          : guide}
+      </>
+    )
+  }
 
-  const mode = modeText({ ...view, accountName: view.accountName || accountName })
-  const locked = stale || mode.locked
+  const mode = gone
+    ? { tone: 'danger', text: PERSON_GONE, locked: true, hidden: false }
+    : modeText({ ...view, accountName: view.accountName || accountName })
+  const locked = gone || stale || mode.locked
+  // Chat chưa có hội thoại chỉ nhận tin chữ.
+  const imageReady = !personId && view?.imageReady === true
   const length = cleanText(draft).length
   // Máy chủ chỉ cho một tin đang mở mỗi hội thoại.
   const open = isSending(attempt) || (attempt?.status === 'chua-ro' && attempt.canResolve)
-  const canSend = !locked && !busy && !open && length <= MAX_TEXT && (image ? view.imageReady === true : length > 0)
+  const canSend = !locked && !busy && !open && length <= MAX_TEXT && (image ? imageReady : length > 0)
   const pick = async (event) => {
     const file = event.target.files?.[0]
     event.target.value = '' // chọn lại đúng tệp vừa bỏ vẫn có sự kiện
     if (!file) return
     const picked = await readImage(file)
     setImageError(picked.error ?? '')
-    if (picked.image) setDraftImage(conversationId, picked.image)
+    if (picked.image) setDraftImage(key, picked.image)
   }
   const restore = () => {
-    if (sentImage) setDraftImage(conversationId, sentImage)
-    if (attempt.text && !appended(draft, attempt.text)) setDraft(conversationId, draft.trim() ? `${draft}\n${attempt.text}` : attempt.text)
+    if (sentImage) setDraftImage(key, sentImage)
+    if (attempt.text && !appended(draft, attempt.text)) setDraft(key, draft.trim() ? `${draft}\n${attempt.text}` : attempt.text)
   }
 
   return (
@@ -124,21 +161,24 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
           onRestore={restore}
         />
       )}
-      {error && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{error}</div>}
-      {mode.hidden ? guide : (
+      {unsure}
+      {alert}
+      {/* Khung người chưa có hội thoại không có hướng dẫn trả lời: chưa bật gửi thì hiện lý do với ô soạn khoá. */}
+      {mode.hidden && !personId ? guide : (
         <>
           <div className="crm-zalo-send-status" data-tone={stale ? 'warning' : mode.tone} data-testid="zalo-send-status" role="status">
-            <span>{stale ? 'Mất kết nối với CRM, chưa gửi được' : mode.text}</span>
+            <span>{stale && !gone ? LOST : mode.text}</span>
             {assignedName && !isMine && <span className="crm-zalo-send-status__owner">{assignedName} đang phụ trách</span>}
           </div>
           {image && (
             <div className="crm-zalo-send-image" data-testid="zalo-send-image">
               <img src={image.url} alt="Ảnh sắp gửi" />
-              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setDraftImage(conversationId, null)}>Bỏ ảnh</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setDraftImage(key, null)}>Bỏ ảnh</Button>
             </div>
           )}
           {imageError && <div className="crm-zalo-reply-notice" data-tone="danger" role="alert">{imageError}</div>}
-          {image && !locked && !view.imageReady && <div className="crm-zalo-reply-notice" data-tone="warning">{reasonText('ban-cu-anh')}</div>}
+          {image && !locked && !imageReady && <div className="crm-zalo-reply-notice" data-tone="warning">{reasonText('ban-cu-anh')}</div>}
+          {personId && !locked && <div className="crm-zalo-reply-notice" data-tone="info">{PHOTO_LATER}</div>}
           <form
             className={`crm-chat-input-box${narrow ? ' crm-chat-input-box--compact' : ''}`}
             data-testid="zalo-send-form"
@@ -147,7 +187,7 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
             <QuickReplyInput
               placeholder={image ? 'Chữ gửi kèm ảnh (không bắt buộc)…' : 'Nhập tin nhắn…'}
               value={draft}
-              onChange={(value) => { setDraft(conversationId, value); if (error) clearError() }}
+              onChange={(value) => { setDraft(key, value); if (error) clearError() }}
               disabled={locked || busy}
               variables={variables}
             />
@@ -162,8 +202,8 @@ export default function ZaloPersonalComposer({ conversationId, accountName, assi
                 type="button"
                 variant="secondary"
                 size={narrow ? 'lg' : 'md'}
-                disabled={locked || busy || !view.imageReady}
-                title={!locked && !view.imageReady ? reasonText('ban-cu-anh') : 'Chọn một ảnh từ máy, tối đa 8 MB'}
+                disabled={locked || busy || !imageReady}
+                title={personId && !locked ? PHOTO_LATER : !locked && !imageReady ? reasonText('ban-cu-anh') : 'Chọn một ảnh từ máy, tối đa 8 MB'}
                 icon={<Icon name="image" size={16} />}
                 onClick={() => picker.current?.click()}
                 data-testid="btn-zalo-image"
