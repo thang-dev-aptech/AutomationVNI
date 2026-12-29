@@ -22,6 +22,9 @@ const reportedAccounts = new Map() // tabId -> UID đã được trang xác nh�
 const tabVersions = new Map() // ngăn kết quả probe cũ ghi đè sự kiện trang mở/đóng đến sau
 const touchTabVersion = id => tabVersions.set(id, (tabVersions.get(id) || 0) + 1)
 let tabsChecked = null
+// Tab không trả lời lời hỏi trong hạn (bị đóng băng, treo): vẫn nằm trong `tabs` với tài khoản '' nên cổng chat ẩn đóng, và không lệnh nào đợi nó.
+const silentTabs = new Set()
+const PROBE_MS = 3000
 let retryTimer = null
 
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {})
@@ -416,11 +419,14 @@ const checkTabs = async () => {
   const found = await chrome.tabs.query({ url: ZALO_URLS })
   const versions = new Map(found.map(tab => [tab.id, tabVersions.get(tab.id) || 0]))
   const probed = new Map()
+  const timedOut = new Map() // tabId -> lời hỏi còn treo cùng trạng thái lúc hỏi
   await Promise.all(found.map(async tab => {
-    try {
-      const answer = await chrome.tabs.sendMessage(tab.id, { type: 'probe' })
-      if (answer?.hookReady) probed.set(tab.id, answer.uid || '')
-    } catch { /* tab mở trước khi cài tiện ích, hoặc đang tải */ }
+    const before = { uid: tabs.get(tab.id), doc: docMem.get(tab.id) }
+    // Hỏng (tab mở trước khi cài tiện ích, đang tải) thì answer null; quá hạn thì cả lời hỏi trả null.
+    const asked = chrome.tabs.sendMessage(tab.id, { type: 'probe' }).then(answer => ({ answer }), () => ({ answer: null }))
+    const reply = await within(asked, PROBE_MS)
+    if (!reply) { timedOut.set(tab.id, { asked, before }); return }
+    if (reply.answer?.hookReady) probed.set(tab.id, reply.answer.uid || '')
   }))
   // A tab may close while its probe is pending. Reconcile against Chrome's current
   // tab list, and never let that old probe resurrect an entry removed by onRemoved.
@@ -428,6 +434,16 @@ const checkTabs = async () => {
   for (const tab of found) {
     const id = tab.id
     if (!C.tabEventIsCurrent(versions.get(id), tabVersions.get(id) || 0, current.has(id))) continue
+    const late = timedOut.get(id)
+    if (late) {
+      if (tabs.get(id) !== late.before.uid) continue // sự kiện của tab đã tới trong lúc đợi
+      tabs.set(id, '')
+      silentTabs.add(id)
+      // Gắn sau khi đã ghi '': trả lời tới lúc nào cũng không bị lượt ghi này đè.
+      late.asked.then(({ answer }) => noteLateProbe(id, versions.get(id), late.before.doc, answer)).catch(() => {})
+      continue
+    }
+    silentTabs.delete(id)
     if (probed.has(id)) tabs.set(id, probed.get(id))
     else tabs.delete(id)
   }
@@ -457,6 +473,20 @@ const checkTabs = async () => {
     }
     if (sessionChanged) await chrome.storage.session.set({ hiddenTabs: session.hiddenTabs || {}, hiddenDocs: session.hiddenDocs || {}, tabDocs: session.tabDocs || {} })
   }).catch(() => {})
+}
+/** Tab im lặng nay trả lời: ghi như một lượt hỏi bình thường, trừ khi từ lúc hỏi đã có sự kiện, chuyển trang hay đóng tab. Lời hỏi hỏng muộn thì giữ cổng đóng. */
+const noteLateProbe = async (id, version, doc, answer) => {
+  if (!answer) return
+  const tab = await chrome.tabs.get(id).catch(() => null)
+  if (!silentTabs.has(id) || !tabs.has(id) || !C.tabEventIsCurrent(version, tabVersions.get(id) || 0, !!tab && isZaloUrl(tab.url))) return
+  if (docMem.get(id) !== doc || (answer.docId && doc && answer.docId !== doc)) return
+  silentTabs.delete(id)
+  if (!answer.hookReady) { tabs.delete(id); return }
+  tabs.set(id, answer.uid || '')
+  if ((await load()).peopleShare) await pushShare(id)
+  hiddenSettled()
+  drain()
+  announce()
 }
 const ensureTabs = () => tabsChecked ??= checkTabs().catch(() => { tabsChecked = null })
 const statusOf = (state, knowsHidden) => {
@@ -1063,6 +1093,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     const currentTab = await chrome.tabs.get(tabId).catch(() => null)
     if (C.tabEventIsCurrent(eventVersion, tabVersions.get(tabId) || 0, !!currentTab)) {
       tabs.set(tabId, uid || '')
+      silentTabs.delete(tabId)
       if (data.kind === 'page-start') {
         reportedAccounts.delete(tabId)
         await locked(() => setHiddenTab(tabId, ''))
@@ -1789,7 +1820,7 @@ const receivedPhotos = async data => {
 const pushShare = async only => {
   const ids = only === undefined ? (await zaloTabs().catch(() => [])).map(tab => tab.id) : [only]
   await Promise.all(ids.map(async id => {
-    if (!tabs.get(id)) await within(ensureTabs(), 3000) // phần nền vừa thức dậy: hỏi các tab xong mới biết tab thuộc tài khoản nào; tab treo không được giữ chân nút Ngắt
+    if (!tabs.get(id)) await ensureTabs() // phần nền vừa thức dậy: hỏi các tab xong mới biết tab thuộc tài khoản nào
     const docId = docMem.get(id) ?? (await loadTabDocs())[id]?.docId
     const { out } = await withShare((version, state) => {
       const uid = tabs.get(id) || ''
@@ -1800,7 +1831,8 @@ const pushShare = async only => {
       if (share !== null && !docId) return null
       return sendTab(id, { type: 'people-share', uid, version: share, docId })
     })
-    await within(out, 3000)
+    // Tab im lặng chỉ có thể nhận lệnh ngừng (tài khoản ''): gửi để nó thấy khi tỉnh lại, không đợi.
+    if (!silentTabs.has(id)) await within(out, 3000)
   }))
 }
 /** Liên kết vừa hết (bấm Ngắt, hay CRM trả 401). Phần đầu chạy đồng bộ, trước mọi lần chờ mạng. */
@@ -2888,7 +2920,7 @@ const accountReport = async state => {
   return {
     daGhep: !!state.deviceToken, coQuyenZalo: await zaloAllowed(), thieu: await missingAccountReason(state), soTab: found.length,
     tab: await Promise.all(found.slice(0, 5).map(async tab => {
-      const answer = await sendTab(tab.id, { type: 'probe' })
+      const answer = await within(sendTab(tab.id, { type: 'probe' }), PROBE_MS)
       const current = docMem.has(tab.id) ? docMem.get(tab.id) : docs[tab.id]?.docId
       return {
         taiXong: tab.status === 'complete', cauNoi: !!answer, hook: answer?.hookReady === true, trangCoTaiKhoan: !!answer?.uid, nenCoTaiKhoan: !!tabs.get(tab.id),
@@ -2920,8 +2952,8 @@ const syncReport = async state => {
   const { dongBo: d = {} } = await chrome.storage.session.get('dongBo')
   const seconds = (from, to) => Number.isSafeInteger(from) && Number.isSafeInteger(to) && to >= from ? Math.round((to - from) / 1000) : null
   const owner = ownerUid(state)
-  const tab = [...tabs].find(([, uid]) => uid && uid === owner)?.[0] ?? [...tabs.keys()][0]
-  const shapes = tab === undefined ? null : await sendTab(tab, { type: 'shape-report' })
+  const tab = [...tabs].find(([, uid]) => uid && uid === owner)?.[0] ?? [...tabs.keys()].find(id => !silentTabs.has(id))
+  const shapes = tab === undefined ? null : await within(sendTab(tab, { type: 'shape-report' }), PROBE_MS)
   const cleaned = C.cleanShapes(shapes?.hinhGoi)
   const records = C.cleanRecordRows(shapes?.banGhiKho)
   const panel = C.cleanPanelProbe(shapes?.bangBen)
@@ -3037,8 +3069,9 @@ const zaloTabFacts = async () => {
   const docs = await loadTabDocs()
   return Promise.all(found.map(async tab => {
     const base = { id: tab.id, complete: tab.status === 'complete', docId: (docMem.has(tab.id) ? docMem.get(tab.id) : docs[tab.id]?.docId) || '' }
+    if (silentTabs.has(tab.id)) return { ...base, hookReady: false, uid: '' }
     if (tabs.has(tab.id)) return { ...base, hookReady: true, uid: tabs.get(tab.id) || '' }
-    const answer = await sendTab(tab.id, { type: 'probe' })
+    const answer = await within(sendTab(tab.id, { type: 'probe' }), PROBE_MS)
     return { ...base, hookReady: !!answer?.hookReady, uid: answer?.hookReady && typeof answer.uid === 'string' ? answer.uid : '' }
   }))
 }
@@ -3437,6 +3470,7 @@ chrome.tabs.onRemoved.addListener(id => {
   clearTimeout(renewTimers.get(id)?.timer)
   renewTimers.delete(id)
   tabs.delete(id)
+  silentTabs.delete(id)
   reportedAccounts.delete(id)
   locked(async () => {
     await setHiddenTab(id); await dropHeld(id)

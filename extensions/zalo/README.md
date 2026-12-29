@@ -209,6 +209,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 ## Hạn chế đã biết (chủ dự án chấp nhận ngày 2026-12-12, sau 10 lượt review độc lập)
 
 - Danh sách ẩn vượt 5.000 ID khiến tab bị chặn bảng và không gửi dữ liệu thụ động cho đến khi nhận danh sách đầy đủ trong giới hạn.
+- Tab Zalo treo hay bị trình duyệt đóng băng: tiện ích chỉ đợi 3 giây rồi coi là tab chưa rõ tài khoản. Trong lúc đó không tin nào lên CRM (kể cả khi còn tab Zalo khác) và không việc gì được giao cho tab đó; **Ngắt kết nối** và công tắc vẫn dùng được. Tab trả lời lại thì tự dùng tiếp, không phải tải lại.
 
 - Chỉ một tab Zalo: tab thứ hai mở đúng trong khoảng từ lần kiểm tab cuối của phần nền tới lúc gọi (tối đa vài giây) có thể không bị phát hiện kịp; lời gọi đó vẫn có giấy phép và vẫn kiểm chat ẩn (chủ dự án chấp nhận 2026-12-14).
 

@@ -70,6 +70,10 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
       if (req.url === '/api/zalo-personal/heartbeat' && req.method === 'POST') { apiBodies.push(body); return apiResponse(res, 200, { active: true }) }
       if (req.url === '/api/zalo-personal/messages' && req.method === 'POST') {
         apiBodies.push(body); messageRequests.push(body)
+        if (holdMessages) {
+          const wait = holdMessages; holdMessages = null
+          return wait.then(() => { accepted.push(...body.messages); apiResponse(res, 200, body.messages.map(m => ({ messageId: m.messageId, status: 'accepted', type: m.type }))) })
+        }
         if (failId && body?.messages?.some(m => m.messageId === failId)) return apiResponse(res, 500, null, 'TEST_500')
         if (nextStatus !== 200) { const status = nextStatus; nextStatus = 200; return apiResponse(res, status, null, `TEST_${status}`) }
         const refuse = id => { if (id !== refuseOnce) return false; refuseOnce = ''; return true }
@@ -93,6 +97,7 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
   </script>`
   let hiddenIds = ['peer-hidden']
   let holdPut = null
+  let holdMessages = null // giữ phản hồi của lời gọi tin kế tiếp
   const putBodies = []
   let loginUid = 'my-work-uid'
   let holdHidden = null // đặt một promise để giả Zalo trả danh sách chat ẩn chậm
@@ -302,10 +307,15 @@ test('Chromium giả: đường thụ động 1.3 giữ nguyên (mọi chat tr�
     // Nhiều gói cùng lúc không được làm mất tin hay số đếm.
     const beforeBurst = messageRequests.length
     const burst = Array.from({ length: 30 }, (_, i) => msg(`burst-${i}`, 'peer-selected', { ts: String(1765424001000 + i) }))
+    let releaseMessages; holdMessages = new Promise(resolve => { releaseMessages = resolve })
     await Promise.all(burst.map(m => emit(501, [m])))
+    // Giữ phản hồi đầu tới khi cả 30 tin đã nằm trong hàng đợi (tin đang gửi vẫn còn đó): số lời gọi không còn tuỳ máy nhanh chậm.
+    await waitFor(async () => await run(popupSession, `new Promise(resolve=>{const r=indexedDB.open('zalo-crm-inbox');r.onsuccess=()=>{const q=r.result.transaction('queue').objectStore('queue').getAll();q.onsuccess=()=>resolve(q.result.filter(row=>row.messageId.startsWith('burst-')).length)}})`) === burst.length, 'chưa đủ 30 tin trong hàng đợi', 30000)
+    releaseMessages()
     await waitFor(() => burst.every(m => got(m.msgId) === 1), 'mất tin khi tới dồn dập')
-    // Máy bận thì gói tới rải ra nhiều lô hơn: chỉ đòi có gom (30 tin không thành 30 lời gọi). Đúng một lần mỗi tin thì giữ nguyên ở trên.
-    assert.ok(messageRequests.length - beforeBurst < burst.length / 2, `tin tới cùng lúc phải được gom lô (${messageRequests.length - beforeBurst} lời gọi)`)
+    // Một lời gọi đang bị giữ, phần còn lại đi chung một lô.
+    assert.ok(messageRequests.length - beforeBurst <= 2, `tin tới cùng lúc phải được gom lô (${messageRequests.length - beforeBurst} lời gọi)`)
+    assert.deepEqual(burst.map(m => got(m.msgId)), burst.map(() => 1), 'mỗi tin đúng một lần')
 
     // Một tin làm CRM lỗi mãi không chặn tin khác; mọi chat đều về, trừ chat ẩn.
     failId = 'retry-after-restart'
@@ -7477,3 +7487,103 @@ for (const [name, other] of [['đúng lượt ấy thì thôi hẹn đọc lại
     } finally { await w.close() }
   })
 }
+
+// ── Tab Zalo bị đóng băng thật (CDP): không lời chờ nào được vô hạn ─────────
+const freeze19 = async (w, state) => {
+  await w.call('Page.enable', {}, w.zaloTab)
+  const result = await w.call('Page.setWebLifecycleState', { state }, w.zaloTab)
+  assert.ok(!result.error, result.error?.message)
+}
+const zaloTabId19 = w => w.run(w.sw, 'chrome.tabs.query({ url: ZALO_URLS }).then(t => t[0].id)')
+/** Đóng băng tab rồi cho phần nền quên các tab, như vừa thức dậy. */
+const frozen19 = async (w, id) => {
+  await freeze19(w, 'frozen')
+  assert.equal(await w.run(w.sw, `Promise.race([chrome.tabs.sendMessage(${id}, { type: 'probe' }).then(() => 'trả lời', () => 'lỗi'), new Promise(resolve => setTimeout(resolve, 1500, 'im lặng'))])`), 'im lặng', 'tab chưa đứng thật')
+  await w.run(w.sw, 'tabs.clear(); tabsChecked = null; 1')
+}
+const within19 = (w, session, expression, ms) => w.run(session, `Promise.race([Promise.resolve(${expression}), new Promise(resolve => setTimeout(resolve, ${ms}, 'QUÁ HẠN'))])`)
+
+test('Chromium 1.19 tab đóng băng: Ngắt vẫn xoá mã máy, popup và bảng bên đều báo đã ngắt', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await agree19(w)
+    const page = await panel19(w)
+    await frozen19(w, await zaloTabId19(w))
+    // Một lượt chủ động đang giữ khoá và hỏi tab đúng lúc bấm Ngắt.
+    await w.run(w.sw, "chrome.storage.local.remove(['nextActiveAt', 'friendPace', 'callLog']).then(() => { runActive(); return 1 })")
+    await sleep(300)
+    await w.run(w.popup, "document.querySelector('#disconnect-button').click()", true)
+    await w.run(w.popup, "document.querySelector('#disconnect-button').click()", true)
+    await w.waitFor(async () => (await w.store('deviceToken')) === null, 'Ngắt chưa xoá mã máy', 15000)
+    await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Chưa kết nối'), 'bảng bên chưa báo đã ngắt', 15000)
+    assert.doesNotMatch(await w.run(page, 'document.body.textContent'), /● Đã kết nối/)
+    await w.waitFor(async () => !(await w.run(w.popup, 'document.body.innerText')).includes('Đã nối'), 'popup còn ghi Đã nối', 15000)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 tab đóng băng: "Không đưa lên" tới CRM, công tắc hiện và bấm được; tan băng thì dùng lại tab, không tải lại', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const page = await panel19(w), id = await zaloTabId19(w)
+    await w.run(w.zaloTab, 'window.__chuaTaiLai = 1')
+    await frozen19(w, id)
+    await press19(w, page, 'Không đưa lên')
+    await w.waitFor(async () => await checked19(w, page) === 'false' && await w.run(page, `${SWITCH19}.getAttribute('aria-disabled') === 'false'`), 'công tắc còn mờ sau 10 giây', 10000)
+    assert.equal(w.crm.channel(UID19).share.choice, 'tu-choi')
+    assert.equal(await w.run(w.sw, `tabs.get(${id})`), '', 'tab im lặng là tài khoản chưa rõ, không bị coi như không có')
+    assert.equal(await w.run(w.sw, 'load().then(hiddenKnown)'), false)
+    await freeze19(w, 'active')
+    await w.waitFor(async () => await w.run(w.sw, `tabs.get(${id})`) === UID19, 'trả lời muộn chưa được ghi', 15000)
+    assert.equal(await w.run(w.sw, 'load().then(hiddenKnown)'), true)
+    assert.equal(await w.run(w.zaloTab, 'window.__chuaTaiLai'), 1)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 tab đóng băng cạnh một tab khoẻ: tin chờ không lên CRM; tan băng thì lên đúng một lần', { timeout: 200000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const id = await zaloTabId19(w)
+    w.crm.failMessages = 503
+    const msgId = await push19(w)
+    await w.waitFor(async () => w.crm.log.some(row => row.path === 'messages'), 'chưa thử gửi')
+    await w.openZaloTab()
+    await w.waitFor(async () => await w.run(w.sw, "chrome.storage.session.get('hiddenTabs').then(x => Object.values(x.hiddenTabs || {}).filter(Boolean).length)") === 2, 'tab thứ hai chưa báo danh sách ẩn', 30000)
+    await frozen19(w, id)
+    w.crm.failMessages = 0
+    await w.setStore({ retryAt: 0 })
+    assert.notEqual(await within19(w, w.sw, 'publicState().then(() => 1)', 10000), 'QUÁ HẠN', 'get-state treo theo tab')
+    await w.run(w.sw, 'drain(); 1')
+    await sleep(6000)
+    assert.equal(w.crm.accepted.filter(row => row.messageId === msgId).length, 0, 'gửi khi chưa rõ tab đóng băng')
+    await freeze19(w, 'active')
+    await w.waitFor(() => w.crm.accepted.some(row => row.messageId === msgId), 'tan băng rồi tin vẫn chưa đi', 30000)
+    await sleep(3000)
+    assert.equal(w.crm.accepted.filter(row => row.messageId === msgId).length, 1)
+    assert.equal(await w.run(w.sw, `tabs.get(${id})`), UID19)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 câu trả lời muộn của tài liệu cũ, tab đã đóng hay đã chuyển trang không đổi gì', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    const id = await zaloTabId19(w)
+    // Lời hỏi tab bị giữ tay; "biến cố" xảy ra sau khi đã hết hạn chờ, rồi mới trả lời.
+    await w.run(w.sw, `globalThis.__ask = chrome.tabs.sendMessage.bind(chrome.tabs); chrome.tabs.sendMessage = (tabId, message, ...rest) => message?.type === 'probe' ? new Promise(resolve => { globalThis.__late = resolve }) : __ask(tabId, message, ...rest); 1`)
+    const late = async (event, answer) => {
+      await w.run(w.sw, `tabs.clear(); tabsChecked = null; ensureTabs().then(() => 1)`)
+      assert.equal(await w.run(w.sw, `tabs.get(${id})`), '')
+      await w.run(w.sw, `${event}; __late(${JSON.stringify(answer)}); 1`)
+      await sleep(500)
+      return w.run(w.sw, `tabs.get(${id}) ?? 'không có'`)
+    }
+    const good = { hookReady: true, uid: UID19 }
+    const doc = await w.run(w.sw, `docMem.get(${id})`)
+    assert.ok(doc)
+    assert.equal(await late(`touchTabVersion(${id})`, good), '', 'đã có sự kiện hay tab đã đóng')
+    assert.equal(await late(`docMem.set(${id}, '')`, good), '', 'tab đã chuyển trang')
+    await w.run(w.sw, `docMem.set(${id}, ${JSON.stringify(doc)}); 1`)
+    assert.equal(await late('0', { ...good, docId: 'tai-lieu-cu' }), '', 'trả lời của tài liệu cũ')
+    assert.equal(await late(`tabs.delete(${id})`, good), 'không có', 'tab đã bị bỏ')
+    assert.equal(await late('0', { ...good, docId: doc }), UID19, 'trả lời đúng thì được ghi')
+  } finally { await w.close() }
+})
