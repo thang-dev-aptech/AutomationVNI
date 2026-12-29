@@ -44,7 +44,7 @@ function describe({ status, reason, text, hasMessage }) {
 /** Yêu cầu gửi cho người bạn mà CRM chưa trả lời. */
 function Unsure({ pending, busy, onRetry }) {
   return (
-    <div className="crm-zalo-reply-notice" data-tone="warning" data-testid="zalo-send-unsure">
+    <div className="crm-zalo-reply-notice crm-zalo-unsure" data-tone="warning" data-testid="zalo-send-unsure">
       <span>Chưa chắc tin này đã tới CRM: {pending.text}</span>
       <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onRetry}>Thử lại</Button>
     </div>
