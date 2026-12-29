@@ -158,7 +158,7 @@ Mở ô **Tin cũ** ở bảng bên rồi bấm **Lấy thêm tin cũ**. Không 
 - **Mỗi lượt vẫn là một lời gọi có giấy phép CRM,** cách nhau 15–20 giây, trong trần 60 lời gọi/giờ và 200 lời gọi/ngày (lô cá nhân tối đa 30/ngày). 40 nhóm mất khoảng 15 phút. Hết lượt thì đợt tự đợi và chạy tiếp. Mỗi trang phải gửi xong về CRM rồi mới hỏi trang sau.
 - **Tạm dừng** và **Tiếp tục** dùng chung cho đợt và phần tự động. Tiện ích khởi động lại thì đợt chạy tiếp; ngắt kết nối thì bỏ đợt.
 - Nhóm ẩn (kể cả ẩn giữa đợt), nhóm CRM chưa nhận và nhóm đã hết tin thì bỏ qua. Danh sách 15 nhóm và 2 lượt mỗi nhóm của phần tự động không áp dụng cho nút và không bị nút tiêu mất.
-- Lô cá nhân lỗi thì chỉ bỏ phần cá nhân của đợt và nói lý do. Zalo báo lỗi khi lấy tin nhóm thì theo luật dừng an toàn chung; gỡ dừng rồi bấm **Tiếp tục** để lấy nốt.
+- Lô cá nhân lỗi thì chỉ bỏ phần cá nhân của đợt và nói lý do. Zalo báo lỗi khi lấy tin nhóm thì theo luật dừng an toàn chung; nhóm đó bị bỏ qua trong đợt này; gỡ dừng rồi bấm **Tiếp tục** để lấy nốt các nhóm sau.
 - Kết bạn sắp tới giờ thì đi trước đợt.
 - Sau **Ngắt và xoá lịch sử chat**, CRM vẫn bỏ qua tin có trước mốc xoá, kể cả tin lấy bằng nút này.
 

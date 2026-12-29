@@ -1700,7 +1700,7 @@
   /** Zalo không còn tin cũ hơn cho nhóm này. Bản ghi trước 1.15.0 không có `ended` thì suy từ lý do chốt, hoặc từ việc không còn con trỏ. */
   const historyEnded = group => !!group && (group.ended === true || /^(?:het-tin|khong-con-tro|zalo-)/.test(group.doneReason || '') || (!!group.done && group.calls > 0 && group.cursor == null))
   // Từ 1.20.0 một lần bấm là một đợt cho mọi chat: `historyRound` = { id, link, uid, status: 'running' | 'paused' | 'done', reason, left: [nhóm còn phải lấy], total,
-  // people: lô tin cá nhân còn lại, peopleTotal, peopleReason, added: tin nhóm mới, tin: tin cá nhân Zalo trả, at }. Mỗi lượt vẫn là một lời gọi có giấy phép riêng.
+  // failed: nhóm Zalo báo lỗi, people: lô tin cá nhân còn lại, asked: lô đã lấy, peopleTotal, peopleReason, added: tin nhóm mới, tin: tin cá nhân Zalo trả, at }. Mỗi lượt vẫn là một lời gọi có giấy phép riêng.
   const ROUND_PEOPLE = 5
   const ownRound = (round, link, uid) => round && link && round.link === link && round.uid === uid ? round : null
   /** Nhóm của một đợt: mọi nhóm CRM đã nhận, không ẩn, không trùng mã, chưa hết tin; nhóm vừa có tin đi trước. */
@@ -1722,8 +1722,8 @@
   const roundView = (round, link, uid) => {
     const own = ownRound(round, link, uid)
     if (!own) return null
-    const { status, reason = '', left, total, people, peopleTotal, peopleReason = '', added = 0, tin = 0 } = own, calls = left.length + people
-    return { status, reason, done: total - left.length, total, peopleDone: peopleTotal - people, peopleTotal, peopleReason, added, tin, etaMs: roundEtaMs(calls), overDay: calls > PACE.DAY_CAP }
+    const { status, reason = '', left, total, failed = 0, people, asked = 0, peopleTotal, peopleReason = '', added = 0, tin = 0 } = own, calls = left.length + people
+    return { status, reason, done: total - left.length - failed, total, failed, peopleDone: asked, peopleTotal, peopleReason, added, tin, etaMs: roundEtaMs(calls), overDay: calls > PACE.DAY_CAP }
   }
 
   // ── Nhận tin lịch sử (C5), hàm thuần dùng trong transaction IndexedDB ───────

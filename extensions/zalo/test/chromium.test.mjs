@@ -5936,7 +5936,7 @@ test('Chromium 1.20.0: bấm Lấy thêm tin cũ một lần thì lấy tin cá 
   } finally { await w.close() }
 })
 test('Chromium 1.20.0: tạm dừng, khởi động lại, CRM từ chối và lô cá nhân lỗi đều không mất đợt; Zalo lỗi ở nhóm thì dừng an toàn', { timeout: 400000 }, async () => {
-  const w = await roundWorld({ 1001001: 30, 1001002: 30, 1001003: 30 }, world => { world.zalo.oldMode = 'loi' })
+  const w = await roundWorld({ 1001001: 30, 1001002: 30, 1001003: 30, 1001004: 30 }, world => { world.zalo.oldMode = 'loi' })
   try {
     const { zalo, crm } = w
     await noAuto(w); await panelScreen(w, w.page, 'old')
@@ -5945,6 +5945,7 @@ test('Chromium 1.20.0: tạm dừng, khởi động lại, CRM từ chối và l
     await w.pressMore()
     await w.waitFor(async () => (await w.people())?.startsWith('Tin cá nhân: '), async () => `lô lỗi mà không báo: ${await w.count()}`, 90000)
     assert.deepEqual([w.older(), (await w.round()).people, (await w.round()).status], [1, 0, 'running'])
+    assert.match(await w.count(), /^0\/5 lô tin cá nhân · 0\/4 nhóm/)
     assert.equal(await w.store('activeHalt'), null)
     // Tạm dừng: không phát lượt nào nữa; phần tự động đã xong thì giữ nguyên.
     await w.sendMessage({ type: 'history-pause' })
@@ -5959,20 +5960,28 @@ test('Chromium 1.20.0: tạm dừng, khởi động lại, CRM từ chối và l
     assert.equal((await w.round()).status, 'running')
     crm.refuseKind = {}; crm.refuseAfterMs = 0; await w.hurry()
     await w.waitFor(() => zalo.cloud().length === 1, 'chưa chạy tiếp', 60000)
-    await w.waitFor(async () => (await w.round()).left.length === 2, 'chưa ghi nhóm đầu')
+    await w.waitFor(async () => (await w.round()).left.length === 3, 'chưa ghi nhóm đầu')
     // Phần nền chết giữa đợt, đúng lúc một lượt đang giữ chỗ: đợt còn nguyên, nhóm đã xong không bị hỏi lại.
     await w.run(w.sw, `locked(async () => { const state = await load(); await save({ activeRun: { runId: 'cu', nonce: crypto.randomUUID(), phase: 'preparing', link: await linkOf(state), uid: state.pairedUid, task: 'group-history', roundId: state.historyRound.id, groupId: state.historyRound.left[0], cancelled: false } }) }).then(() => 1)`)
     await w.hurry()
     await w.waitFor(() => zalo.cloud().length === 2, 'lượt cũ chặn đợt', 60000)
     assert.equal(new Set(w.asked()).size, 2, 'hỏi lại nhóm đã xong')
-    // Zalo báo lỗi ở nhóm cuối.
-    zalo.cloudMode = 'outer-error'
+    // Một nhóm lúc nào cũng lỗi: dừng an toàn, gỡ rồi Tiếp tục thì lấy nốt nhóm sau chứ không kẹt ở nhóm lỗi.
+    await w.waitFor(async () => (await w.round()).left.length === 2, 'chưa ghi nhóm thứ hai')
+    const [bad, last] = (await w.round()).left
+    zalo.cloudRefuse = { [bad]: 604 }
     await w.waitFor(async () => (await w.store('activeHalt'))?.reason === 'loi-zalo-604', 'Zalo lỗi mà không dừng an toàn', 60000)
-    assert.deepEqual([(await w.round()).status, (await w.round()).reason, (await w.round()).left.length], ['paused', 'loi-zalo-604', 1])
-    await w.waitFor(async () => (await w.line())?.startsWith('Zalo báo lỗi 604'), async () => `Zalo lỗi: ${await w.line()}`)
+    assert.deepEqual([(await w.round()).status, (await w.round()).reason, (await w.round()).left], ['paused', 'loi-zalo-604', [last]])
+    await w.waitFor(async () => (await w.line())?.startsWith('Zalo báo lỗi 604') && /2\/4 nhóm\..*Bỏ qua 1 nhóm/.test(await w.count()), async () => `Zalo lỗi: ${await w.line()} | ${await w.count()}`)
     assert.deepEqual(await w.more(), { ok: false, reason: 'dang-dung' })
     await sleep(1500)
     assert.equal(zalo.cloud().length, 3)
+    await w.waitFor(async () => Number.isSafeInteger((await w.state()).halt?.haltSeq), 'CRM chưa nhận lần dừng')
+    const { halt } = await w.state()
+    assert.equal((await w.sendMessage({ type: 'halt-clear', link: halt.link, haltSeq: halt.haltSeq })).ok, true)
+    assert.deepEqual(await w.sendMessage({ type: 'history-resume' }), { ok: true }); await w.hurry()
+    await roundDone(w, 60000)
+    assert.deepEqual(w.asked().slice(2), [bad, last])
     // Ngắt kết nối: đợt cũ không còn hiện.
     await w.run(w.sw, 'disconnect().then(() => 1)')
     assert.equal((await w.state()).round, null)
@@ -5987,6 +5996,29 @@ test('Chromium 1.20.0: chưa biết chat ẩn thì nút không chạy; đợt nh
     assert.deepEqual(await w.more(), { ok: false, reason: 'chua-biet-chat-an' })
     assert.equal(await w.round() ?? null, null)
     await w.run(w.sw, `chrome.storage.session.set(${JSON.stringify({ hiddenTabs })}).then(() => 1)`)
+    // Không còn gì để lấy: chốt ngay, không gọi Zalo.
+    const empty = await w.run(w.sw, `(async () => {
+      const state = await load(), link = await linkOf(state), now = Date.now()
+      await putGroupDone(state.pairedUid, '1001001', 'het-tin'); await save({ oldChats: { link, uid: state.pairedUid, groups: [], ended: true, at: 0, status: 'idle' } })
+      await historyMore(); const round = (await load()).historyRound
+      await clearHistory(state.pairedUid); await save({ oldChats: null })
+      return [round.status, round.total, round.peopleTotal]
+    })()`)
+    assert.deepEqual(empty, ['done', 0, 0])
+    // Phần nền chết lúc lượt đã phát: không rõ kết quả thì dừng an toàn, nhóm đó không tự hỏi lại, nhóm sau còn nguyên.
+    // Lý do tạm thời thì giữ trọn đợt; máy khác đang hỏi thì cả đợt đợi; hết trần riêng thì chỉ bỏ phần cá nhân.
+    const kept = await w.run(w.sw, `(async () => {
+      const state = await load(), link = await linkOf(state), base = { nonce: crypto.randomUUID(), link, uid: state.pairedUid, roundId: 'dot' }
+      const round = { id: 'dot', link, uid: state.pairedUid, status: 'running', reason: '', left: ['1', '2'], total: 2, people: 5, asked: 0, failed: 0, peopleTotal: 5 }
+      const wait = (task, reason, pause) => { const out = roundWait({ ...state, historyRound: round }, { ...base, task, groupId: task === 'group-history' ? '1' : undefined }, reason, 0, pause); return [out.nextActiveAt > Date.now() + 4000, out.historyRound?.status || '', out.historyRound?.people ?? '', out.historyRound?.left.length ?? ''] }
+      const out = [wait('old-messages', 'nhieu-tab', 'nhieu-tab'), wait('group-history', 'nhieu-tab', 'nhieu-tab'), wait('old-messages', 'khong-phai-may-chinh', 'may-khac-dang-chay'), wait('old-messages', 'het-han-ngay'), wait('group-history', 'khong-co-khoa', 'khong-co-khoa'), wait('group-history', 'chat-an', 'chat-an')]
+      await locked(() => save({ historyRound: round, activeRun: { ...base, runId: 'cu', phase: 'sending', task: 'group-history', groupId: '1' } }))
+      await wakeRun(); const woke = await load()
+      out.push([woke.activeRun, woke.activeHalt?.reason, woke.historyRound.status, woke.historyRound.left.join()])
+      await save({ activeHalt: null, pendingReports: [] })
+      return out
+    })()`)
+    assert.deepEqual(kept, [[true, '', '', ''], [true, '', '', ''], [true, 'paused', 5, 2], [true, 'running', 0, 2], [true, 'paused', 5, 2], [true, 'running', 5, 1], [null, 'khong-ro-ket-qua', 'paused', '2']])
     // Hỏi thẳng nơi chọn việc: có bước kết bạn tới giờ thì chọn kết bạn, bước đó còn xa thì chọn đợt.
     const picks = await w.run(w.sw, `(async () => {
       await locked(async () => { const state = await load(), link = await linkOf(state); await save({ callLog: { calls: [] }, nextActiveAt: 0, friendPace: {}, historyRound: { id: 'dot', link, uid: state.pairedUid, status: 'running', reason: '', left: ['1001001'], total: 1, people: 0, peopleTotal: 0, added: 0, tin: 0, at: Date.now() } }) })

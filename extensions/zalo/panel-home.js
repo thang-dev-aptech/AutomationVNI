@@ -150,7 +150,7 @@
     const parts = [round.peopleTotal ? `${round.peopleDone}/${round.peopleTotal} lô tin cá nhân` : '', round.total ? `${round.done}/${round.total} nhóm` : ''].filter(Boolean).join(' · ')
     const got = [round.added ? `${round.added} tin nhóm mới` : '', round.tin ? `${round.tin} tin cá nhân` : ''].filter(Boolean).join(', ')
     const eta = round.status !== 'running' ? '' : round.overDay ? ' Nhiều hơn 200 lượt một ngày nên sẽ chạy tiếp vào hôm sau.' : ` Còn khoảng ${Math.ceil(round.etaMs / 60000)} phút.`
-    return `${parts}.${got ? ` Đã lấy ${got}.` : ''}${eta}`
+    return `${parts}.${got ? ` Đã lấy ${got}.` : ''}${round.failed ? ` Bỏ qua ${round.failed} nhóm vì Zalo không trả được tin.` : ''}${eta}`
   }
   /** Đợt đang làm gì hoặc vì sao dừng: chữ, hoặc đồng hồ đếm ngược. */
   const roundLine = round => {

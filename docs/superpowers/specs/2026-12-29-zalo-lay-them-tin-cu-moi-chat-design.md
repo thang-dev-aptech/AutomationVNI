@@ -38,7 +38,7 @@ Một đợt gồm:
 | A6 | Tiện ích khởi động lại giữa đợt thì đợt chạy tiếp; lượt không rõ kết quả thì không tự gọi lại. |
 | A7 | Lô cá nhân lỗi, hết trần ngày riêng hoặc mất kết nối: bỏ phần cá nhân, nói lý do, vẫn lấy tin nhóm. |
 | A8 | CRM từ chối tạm thời hoặc hết lượt chung: đợt giữ nguyên và tự chạy tiếp khi được phép. |
-| A9 | Zalo báo lỗi khi lấy tin nhóm: dừng an toàn, đợt tạm dừng, bấm Tiếp tục sau khi gỡ thì chạy nốt. |
+| A9 | Zalo báo lỗi khi lấy tin nhóm: dừng an toàn, đợt tạm dừng, nhóm lỗi ra khỏi đợt này; gỡ dừng rồi bấm Tiếp tục thì chạy nốt các nhóm sau. |
 | A10 | Kết bạn sắp tới giờ thì đi trước đợt; đợt không chặn kết bạn. |
 | A11 | Ghép sang CRM khác hoặc ngắt kết nối: đợt cũ không chạy và không hiện. |
 | A12 | Bảng hiện số nhóm và số lô đã xong trên tổng số, thời gian ước tính, lý do đang đợi; trạng thái không chứa mã hay tên chat. |

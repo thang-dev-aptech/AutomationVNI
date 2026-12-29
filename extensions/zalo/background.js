@@ -2493,15 +2493,22 @@ const openRun = async friend => {
 const roundPart = (state, run, patch) => run.roundId && state.historyRound?.id === run.roundId ? { historyRound: C.settleRound({ ...state.historyRound, at: Date.now(), ...patch }) } : {}
 /** Một nhóm đã qua lượt của nó trong đợt này, có tin hay không. */
 const roundGroupDone = (state, run, added = 0) => run.roundId && state.historyRound?.id === run.roundId ? roundPart(state, run, { left: state.historyRound.left.filter(id => id !== run.groupId), added: (state.historyRound.added || 0) + added }) : {}
-/** Zalo không trả được. Lô cá nhân hỏng thì chỉ bỏ phần cá nhân của đợt; nhóm hỏng thì đợt dừng để nhân viên xem. */
-const roundFail = (state, run, reason) => roundPart(state, run, run.task === 'old-messages' ? { people: 0, peopleReason: reason } : { status: 'paused', reason })
+/** Dừng đợt để nhân viên xem; việc còn lại giữ nguyên cho lúc bấm Tiếp tục. */
+const roundPause = (state, run, reason) => roundPart(state, run, { status: 'paused', reason })
+/** Bỏ phần cá nhân của đợt, vẫn lấy tin nhóm. */
+const roundNoPeople = (state, run, reason) => roundPart(state, run, { people: 0, peopleReason: reason })
+/** Đã hỏi Zalo mà không được. Nhóm hỏng ra khỏi đợt này: để lại thì Tiếp tục sẽ hỏi đúng nhóm đó trước và dừng mãi một chỗ. */
+const roundFail = (state, run, reason) => run.task === 'old-messages' ? roundNoPeople(state, run, reason)
+  : roundPart(state, run, { status: 'paused', reason, left: (state.historyRound?.left || []).filter(id => id !== run.groupId), failed: (state.historyRound?.failed || 0) + 1 })
 /** Lý do tự hết: giữ đợt và tự thử lại. */
 const ROUND_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab', 'ngoai-gio', 'het-han-gio', 'tam-dung', 'cho-ban-giao', 'loi-crm', 'dung-an-toan'])
 /** Chưa gọi được Zalo. `pause`: lý do không tự hết. Luôn lùi ít nhất 5 giây để không quay vòng; trần ngày riêng của lô cá nhân không lùi giờ gọi chung. */
 const roundWait = (state, run, reason, ms, pause = reason === 'crm-cu' ? reason : null) => {
   if (reason === 'chat-an' && run.groupId) return { ...softDelay(state, 5000), ...roundGroupDone(state, run) } // trang biết nhóm vừa ẩn trước phần nền
-  const skip = run.task === 'old-messages' && pause !== 'may-khac-dang-chay' && !ROUND_RETRY.has(reason)
-  return { ...softDelay(state, skip ? 5000 : Math.max(5000, ms || 0)), ...(skip || pause ? roundFail(state, run, pause || reason) : {}) }
+  if (ROUND_RETRY.has(reason)) return softDelay(state, Math.max(5000, ms || 0))
+  // Máy khác đang hỏi Zalo thì phần nào cũng phải đợi, không riêng gì lô cá nhân.
+  if (run.task === 'old-messages' && pause !== 'may-khac-dang-chay') return { ...softDelay(state, 5000), ...roundNoPeople(state, run, reason) }
+  return { ...softDelay(state, Math.max(5000, ms || 0)), ...(pause ? roundPause(state, run, pause) : {}) }
 }
 /** Chat nhóm đúng mã này mà CRM đã nhận và không ẩn; hai chat trùng mã thì không biết gửi vào đâu nên không lấy. */
 const roundChat = (state, hidden, groupId) => {
@@ -2520,7 +2527,7 @@ const openRound = async (state, base, round) => {
   const { groups } = await historyMeta(state.pairedUid), left = [...round.left]
   // Nhóm vừa bị ẩn, vừa bị gỡ, hoặc phần tự động vừa lấy hết tin: bỏ qua.
   while (left.length && (!roundChat(state, hidden, left[0]) || C.historyEnded(groups[left[0]]))) left.shift()
-  if (round.people > 0 || left.length !== round.left.length) await save({ historyRound: C.settleRound({ ...round, people: 0, left, at: Date.now() }) })
+  if (round.people > 0 || left.length !== round.left.length) await save({ historyRound: C.settleRound({ ...round, ...(round.people > 0 ? { people: 0, peopleTotal: round.asked || 0 } : {}), left, at: Date.now() }) })
   if (!left.length) return { at: Date.now() + 1000 }
   const group = groups[left[0]]
   return { run: { ...base, task: 'group-history', roundId: round.id, groupId: left[0], crmThreadId: String(roundChat(state, hidden, left[0]).threadId), cursor: group?.cursor ?? null, isOld: group?.isOld ?? 0 } }
@@ -2535,7 +2542,7 @@ const historyMore = async () => {
     if (own?.status === 'running') return { ok: true } // bấm hai lần vẫn là một đợt
     if (own?.status === 'paused') { await save({ historyRound: { ...own, status: 'running', reason: '', at: Date.now() } }); return { ok: true, wake: true } }
     const left = C.roundGroups({ chats: sendableGroupChats(state), hidden, groups: (await historyMeta(state.pairedUid)).groups }), people = ownOldChats(state, link).ended ? 0 : C.ROUND_PEOPLE
-    await save({ historyRound: C.settleRound({ id: crypto.randomUUID(), link, uid: state.pairedUid, status: 'running', reason: '', left, total: left.length, people, peopleTotal: people, peopleReason: '', added: 0, tin: 0, at: Date.now() }) })
+    await save({ historyRound: C.settleRound({ id: crypto.randomUUID(), link, uid: state.pairedUid, status: 'running', reason: '', left, total: left.length, people, peopleTotal: people, asked: 0, failed: 0, peopleReason: '', added: 0, tin: 0, at: Date.now() }) })
     return { ok: true, wake: true }
   })
   announce()
@@ -2550,9 +2557,10 @@ const roundPublic = async (state, knowsHidden) => {
 /** Một lô tin cá nhân của đợt. Tin tự vào hàng đợi như mọi sự kiện tin; ở đây chỉ nhớ đã lùi tới đâu. */
 const takeRoundPeople = (state, run, got) => {
   if (!got) return roundFail(state, run, 'khac-tai-khoan')
-  const old = ownOldChats(state, run.link), next = C.oldChatsNext(old, got), round = state.historyRound
+  const old = ownOldChats(state, run.link), next = C.oldChatsNext(old, got), round = state.historyRound, asked = (round?.asked || 0) + 1
   // Zalo trả lô trống thì thôi, kể cả khi chưa chắc đã hết: không hỏi lại một chỗ năm lần.
-  return { oldChats: { status: 'idle', at: 0, ...old, ...next }, ...roundPart(state, run, { people: next.ended || !got.tin ? 0 : Math.max(0, (round?.people || 0) - 1), tin: (round?.tin || 0) + got.tin }), stats: bump(state.stats, { 'chat-cu_goi': 1, 'chat-cu_tin': got.tin }) }
+  const people = next.ended || !got.tin ? 0 : Math.max(0, (round?.people || 0) - 1)
+  return { oldChats: { status: 'idle', at: 0, ...old, ...next }, ...roundPart(state, run, { people, asked, ...(people ? {} : { peopleTotal: asked }), tin: (round?.tin || 0) + got.tin }), stats: bump(state.stats, { 'chat-cu_goi': 1, 'chat-cu_tin': got.tin }) }
 }
 // ── Lần bấm "Tải thêm chat cũ" ──
 const morePart = (state, run, patch) => run.oldId && state.oldChats?.id === run.oldId ? { oldChats: { ...state.oldChats, at: Date.now(), ...patch } } : {}

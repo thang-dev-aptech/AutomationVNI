@@ -1547,10 +1547,10 @@ test('1.20.0 roundGroups: mọi nhóm CRM đã nhận trừ nhóm ẩn, trùng m
   assert.deepEqual(core.roundGroups({ chats, hidden: new Set(['1003']), groups }), ['1002', '1001', '1006'])
 })
 test('1.20.0 roundView: chỉ của đúng lần ghép và đúng tài khoản, chỉ có số đếm; hết việc thì chốt', () => {
-  const round = { id: 'x', link: 'L', uid: 'U', status: 'running', reason: '', left: ['1001', '1002'], total: 5, people: 3, peopleTotal: 5, added: 40, tin: 60, at: 1 }
+  const round = { id: 'x', link: 'L', uid: 'U', status: 'running', reason: '', left: ['1001', '1002'], total: 5, failed: 1, people: 3, asked: 2, peopleTotal: 5, added: 40, tin: 60, at: 1 }
   for (const [link, uid] of [['M', 'U'], ['L', 'V'], ['', 'U'], [null, undefined]]) assert.equal(core.roundView(round, link, uid), null)
   assert.equal(core.roundView(null, 'L', 'U'), null)
-  assert.deepEqual(core.roundView(round, 'L', 'U'), { status: 'running', reason: '', done: 3, total: 5, peopleDone: 2, peopleTotal: 5, peopleReason: '', added: 40, tin: 60, etaMs: 5 * 17500, overDay: false })
+  assert.deepEqual(core.roundView(round, 'L', 'U'), { status: 'running', reason: '', done: 2, total: 5, failed: 1, peopleDone: 2, peopleTotal: 5, peopleReason: '', added: 40, tin: 60, etaMs: 5 * 17500, overDay: false })
   assert.equal(core.settleRound(round), round)
   assert.equal(core.settleRound({ ...round, left: [] }).status, 'running')
   assert.deepEqual(['status', 'reason'].map(key => core.settleRound({ ...round, status: 'paused', reason: 'nguoi-dung', left: [], people: 0 })[key]), ['done', ''])
