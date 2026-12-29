@@ -365,12 +365,23 @@ public sealed record ZaloCampaignSituation(string Code, DateTime? At, string? Na
 Thêm mã: `can-xem-lai`, `can-xac-nhan`, `dung-an-toan`, `da-xu-ly`, `het-han`, `mat-anh`, `khong-co-muc`.
 
 - **Gửi lại được** (`Retryable`), một biểu thức dùng chung: `Failed && !EverUnknown && !Gone`.
-- `StartAsync`: từ `Draft` hoặc `Paused/cho-xac-nhan` (`Done` → `khong-co-nguoi-nhan`, trạng thái khác → `khong-sua-duoc`); `version` lệch → `can-xem-lai`; đã `Active` cùng `version` → trả thành công, không đổi gì. Kiểm lại công tắc, mức `Groups`, giờ, hạn ngừng còn ở tương lai, ảnh còn. `skipItemIds` → `Excluded/bo-chon`. Không còn mục `Waiting` nào sau khi bỏ chọn → `khong-co-nguoi-nhan`, không lưu gì; không bao giờ tự lấy thêm mục khác. `StartAt` trống hoặc đã qua → `now`. Người bấm thành `Sender*`; `CreatorName` không đổi.
+- **Trạng thái nguồn**, xét dưới khoá kênh, trước mọi điều kiện khác (gọi thẳng API cũng không vượt được):
+
+| Hành động | Làm khi | Thành công, không đổi gì | Còn lại |
+|---|---|---|---|
+| Bắt đầu | `Draft`, `Paused/cho-xac-nhan` | `Active` cùng `version` | `Done` → `khong-co-nguoi-nhan`; khác → `khong-sua-duoc` |
+| Tạm dừng | `Active` | `Paused` | `khong-sua-duoc` |
+| Tiếp tục | `Paused` trừ `cho-xac-nhan` | `Active` | `Paused/cho-xac-nhan` → `can-xac-nhan`; khác (kể cả `Draft`) → `khong-sua-duoc` |
+| Huỷ | `Draft`, `Active`, `Paused` | `Cancelled` | `khong-sua-duoc` |
+| Bỏ một người | `Active`, `Paused` | — | `da-xu-ly` |
+| Gửi lại | `Active`, `Paused` trừ `cho-xac-nhan`, `Done` | — | `khong-sua-duoc` |
+
+- `StartAsync`: `version` lệch → `can-xem-lai`. Kiểm lại công tắc, mức `Groups`, giờ, hạn ngừng còn ở tương lai, ảnh còn. `skipItemIds` → `Excluded/bo-chon`. Không còn mục `Waiting` nào sau khi bỏ chọn → `khong-co-nguoi-nhan`, không lưu gì; không bao giờ tự lấy thêm mục khác. `StartAt` trống hoặc đã qua → `now`. Người bấm thành `Sender*`; `CreatorName` không đổi.
 - `PauseAsync`: `Active` → `Paused/nguoi-dung`, rút lượt đang chờ. Lượt đã nhận để nguyên.
-- `ResumeAsync`: `cho-xac-nhan` → `can-xac-nhan`; tài khoản còn tạm dừng gửi → `dung-an-toan`; kênh không hoạt động → `tai-khoan-khong-dung-duoc`; công tắc `Off` → `chien-dich-tat`. Người bấm thành `Sender*`; `FirstUnreceivedAt` của mọi mục chờ về `null`.
+- `ResumeAsync`: tài khoản còn tạm dừng gửi → `dung-an-toan`; kênh không hoạt động → `tai-khoan-khong-dung-duoc`; công tắc `Off` → `chien-dich-tat`. Người bấm thành `Sender*`; `FirstUnreceivedAt` của mọi mục chờ về `null`.
 - `CancelAsync`: `Draft` → xoá hẳn; khác → `Cancelled`, rút lượt đang chờ; được cả khi công tắc `Off`.
 - `SkipItemAsync`: `Waiting` → `Skipped`; `Sending` mà lượt còn chờ → `MarkNotSent(da-huy)`; khác → `da-xu-ly`.
-- `RetryFailedAsync`: `version` lệch → `da-doi`, không làm gì; làm được thì tăng `Version`. Nhờ vậy một lần bấm bị phát lại, kể cả sau lần bấm của người khác, không tạo thêm lượt. `Cancelled`, `Draft` hoặc `cho-xac-nhan` → `khong-sua-duoc`; quá hạn → `het-han`; có ảnh mà ảnh đã xoá → `mat-anh`. Gọi `RequeueFailedAsync`: `ZaloPersonalSendLedger.RematchAsync` cho hội thoại của các mục có lượt còn nội dung, rồi `SyncAsync`, rồi mới lấy mục; mục → `Waiting`, `AttemptId = null`; Mục mà chữ ghép theo mẫu **hiện tại** quá dài thì không lấy: vẫn `Failed`, lý do `qua-dai`, nên vẫn sửa mẫu rồi gửi lại được. Không lấy được mục nào mà có mục quá dài → trả `qua-dai`, không lưu gì. Xét độ dài là hàm dùng chung ở Việc 6 (biết có ảnh hay không). `Done` → `Active`, xoá `FinishedAt`, người bấm thành `Sender*`.
+- `RetryFailedAsync`: `version` lệch → `da-doi`, không làm gì; làm được thì tăng `Version`. Nhờ vậy một lần bấm bị phát lại, kể cả sau lần bấm của người khác, không tạo thêm lượt. Quá hạn → `het-han`; có ảnh mà ảnh đã xoá → `mat-anh`. Gọi `RequeueFailedAsync`: `ZaloPersonalSendLedger.RematchAsync` cho hội thoại của các mục có lượt còn nội dung, rồi `SyncAsync`, rồi mới lấy mục; mục → `Waiting`, `AttemptId = null`; Mục mà chữ ghép theo mẫu **hiện tại** quá dài thì không lấy: vẫn `Failed`, lý do `qua-dai`, nên vẫn sửa mẫu rồi gửi lại được. Không lấy được mục nào mà có mục quá dài → trả `qua-dai`, không lưu gì. Xét độ dài là hàm dùng chung ở Việc 6 (biết có ảnh hay không). `Done` → `Active`, xoá `FinishedAt`, người bấm thành `Sender*`.
 - `SituationAsync` dùng chính `PickAsync`, để dòng trạng thái không nói khác việc giao. Xét lần lượt: `nhap`, `tam-dung`, `xong`, `da-huy`, `da-hen` (At), `chien-dich-tat`, `chua-bat`, `ngoai-gio` (At), `het-luot`, `cho-may`, `ban-cu-anh`, `cho-chien-dich` (Name: chiến dịch xếp trước đang có mục giao được hoặc đang gửi), `cho-dong-bo`, `mai-gui-tiep`, `dang-gui`.
 - `Text` của một mục chỉ có khi mục sẽ nhận tin với mẫu hiện tại (`Waiting`). `q` so tên không phân biệt hoa thường.
 - Nhật ký: `TaoChienDich`, `SuaChienDich`, `BatDauChienDich`, `TamDungChienDich`, `TiepTucChienDich`, `GuiLaiChienDich`, `HuyChienDich`; chỉ người, giờ, kênh.
@@ -380,7 +391,8 @@ Thêm mã: `can-xem-lai`, `can-xac-nhan`, `dung-an-toan`, `da-xu-ly`, `het-han`,
 | Test | Khẳng định |
 |---|---|
 | `EditedDraftCannotBeStartedFromAnOldWindow` | `can-xem-lai`, không lượt nào (C27) |
-| `ConcurrentStartsDispatchOnce` | 2 `StartAsync` + 2 tick song song → 1 lượt |
+| `ConcurrentStartsDispatchOnce` | 2 `StartAsync` cùng `version` + 2 tick song song → cả hai thành công, 1 lượt, 1 dòng nhật ký |
+| `ActionsRespectTheSourceState` (`[Theory]`, mỗi hành động × mỗi trạng thái) | đúng bảng trên; riêng `ResumeAsync` trên `Draft` đã tới giờ rồi tick: vẫn `Draft`, không lượt nào |
 | `PauseWithdrawsWaitingButLetsClaimedFinish` | §4 |
 | `EditedTemplateReachesOnlyTheRemaining`, `EditWhileClaimedNeverResends` | C25 |
 | `RetryTakesEachFailedItemOnce` | bấm hai lần cùng `version` → mỗi mục 1 lượt mới, lần hai `da-doi`; bấm A, thất bại, bấm B, thất bại, phát lại A → không lượt mới; không lấy `EverUnknown`, `Gone`, `Unknown`, `Sent` (C14, C15, C30) |
