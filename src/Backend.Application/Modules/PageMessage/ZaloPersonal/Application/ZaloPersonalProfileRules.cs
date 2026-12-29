@@ -24,6 +24,13 @@ public static partial class ZaloPersonalProfileRules
     [GeneratedRegex(@"\A(?:s[0-9]{1,3}-(?:[0-9]{1,3}-)?)?ava(?<group>-grp)?-talk\.zadn\.vn\z", RegexOptions.CultureInvariant)]
     private static partial Regex AvatarHostRegex();
 
+    /// <summary>
+    /// Máy chủ ảnh kiểu mới của Zalo ký từng ảnh: <c>?key=&lt;chữ ký&gt;&amp;time=&lt;hạn&gt;</c>. Chữ ký chỉ mở được chính ảnh đó.
+    /// Giữ trùng với AVATAR_SIGNED trong extensions/zalo/core.js.
+    /// </summary>
+    [GeneratedRegex(@"\?key=[A-Za-z0-9_-]{1,100}&time=[0-9]{1,13}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SignedQueryRegex();
+
     public const int MaxAvatarLength = 500;
 
     // Ký tự che: dấu sao, chữ x, chấm tròn và các dấu tương tự. Có một ký tự che là coi như số đã bị ẩn, kể cả khi còn đủ chữ số.
@@ -63,16 +70,18 @@ public static partial class ZaloPersonalProfileRules
 
     /// <summary>
     /// Ảnh hợp lệ: HTTPS, đúng miền trong <see cref="AvatarHostRegex"/>, cổng mặc định, không có thông tin đăng nhập,
-    /// không có tham số hay phần sau dấu #. URL có tham số có thể là URL ký ngắn hạn hoặc mang khoá phiên nên bị bỏ.
+    /// không có phần sau dấu #, và không có tham số nào ngoài chữ ký ảnh (<see cref="SignedQueryRegex"/>).
+    /// Tham số khác có thể mang khoá phiên nên bị bỏ.
     /// </summary>
     public static bool ValidAvatarUrl(string? value)
     {
         if (string.IsNullOrEmpty(value) || value.Length > MaxAvatarLength || value.Any(c => c <= ' ' || c == '\\' || c > '~')) return false;
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return false;
+        var plain = SignedQueryRegex().Replace(value, "");
+        if (!Uri.TryCreate(plain, UriKind.Absolute, out var uri)) return false;
         return uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo)
-            && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) && !value.Contains('?') && !value.Contains('#')
+            && !plain.Contains('?') && !plain.Contains('#')
             && AvatarHostRegex().IsMatch(uri.Host) && uri.AbsolutePath.Length > 1
-            && value.StartsWith("https://" + uri.Host + "/", StringComparison.Ordinal);
+            && plain.StartsWith("https://" + uri.Host + "/", StringComparison.Ordinal);
     }
 
     /// <summary>
