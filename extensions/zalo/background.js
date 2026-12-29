@@ -2001,7 +2001,14 @@ const sendPeople = async job => {
       return
     }
     if (status === 400 || status === 410 || attempt >= PEOPLE_RETRY_MS.length) {
-      await locked(async () => { if (heldList === job) await giveUpList(await load(), job, Date.now() + PEOPLE_AGAIN_MS) })
+      await locked(async () => {
+        if (heldList !== job) return
+        const state = await load()
+        // 410 mà đã có lần đọc mới đang được yêu cầu (lựa chọn đổi lúc đang đọc): để lần đó chạy, không hẹn đè một giờ, không báo lỗi.
+        // Không lặp được: cấp giấy phép là hạ `asked`, nên lần đọc đó mà cũng 410 thì theo luật một giờ.
+        if (status === 410 && contactsOf(state).asked) await save(dropWait(state, job.nonce))
+        else await giveUpList(state, job, Date.now() + PEOPLE_AGAIN_MS)
+      })
       break
     }
     await new Promise(resolve => setTimeout(resolve, PEOPLE_RETRY_MS[attempt] * peopleRetryScale()))

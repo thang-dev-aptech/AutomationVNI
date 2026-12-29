@@ -34,7 +34,7 @@ const createCrm = () => {
     // Đưa bạn bè lên CRM, theo ZaloPersonalPeopleController và EfZaloPersonalPeopleStore. Mặc định tắt: nhịp báo sống không có `people`
     // và `people/*` trả 404 như CRM bản cũ. fail / failShare / failFriends: mã lỗi trả thay (hoặc 'drop' = đứt kết nối), chưa xử lý gì.
     // holdShare, holdFriends: xử lý xong rồi mới giữ phản hồi.
-    people: { enabled: false, delay: 0, fail: 0, failShare: 0, failFriends: 0, holdShare: null, holdFriends: null, lists: [], audit: [] },
+    people: { enabled: false, delay: 0, fail: 0, failShare: 0, failFriends: 0, holdShare: null, holdFriends: null, lists: [], audit: [], gone: [] },
   }
   // ── Gửi tin từ CRM (1.17.0): send/poll, send/claim, send/result theo hợp đồng ZaloPersonalSendController. Mặc định tắt: 404 như CRM bản cũ.
   const sending = crm.send = {
@@ -131,6 +131,7 @@ const createCrm = () => {
     }
     const before = ch.share.choice
     ch.share = { choice: agree ? 'dong-y' : 'tu-choi', version: ch.share.version + 1 }
+    ch.shareAt = Date.now()
     if (!agree) ch.friends = []
     if (agree || before !== 'tu-choi') crm.people.audit.push({ uid: ch.uid, action: agree ? 'on' : 'off' })
     return true
@@ -157,7 +158,8 @@ const createCrm = () => {
       || !rows.every(row => /^\d{1,30}$/.test(row?.id) && !ids.has(row.id) && ids.add(row.id) && (row.name == null || row.name.length <= 200 && !row.name.includes('\0')))) return send(res, 400, null, 'VALIDATION_ERROR')
     if (ch.share.choice !== 'dong-y' || ch.share.version !== body.version) return send(res, 409, { ...ch.share }, 'CHUA_DONG_Y')
     const call = ch.calls.find(c => c.nonce === body.nonce && c.token === token && c.kind === 'contact-list')
-    if (!call) return send(res, 410, null, 'GIAY_PHEP_HET')
+    // Như CRM thật: giấy phép cấp trước lần đổi lựa chọn gần nhất thì không còn giá trị.
+    if (!call || call.grantedAt < ch.shareAt) { options.gone.push(body.nonce); return send(res, 410, null, 'GIAY_PHEP_HET') }
     if (call.grantedAt > ch.lastListAt) { ch.friends = rows; ch.lastListAt = call.grantedAt; options.lists.push({ uid: ch.uid, version: body.version, nonce: body.nonce, people: rows }) }
     const reply = { count: ch.friends.length }
     if (options.holdFriends) await options.holdFriends

@@ -7478,6 +7478,46 @@ test('Chromium 1.19 chưa trả lời mà trang tự phát lệnh people-share: 
   } finally { await w.close() }
 })
 
+/** Một lượt đọc danh sách đã có giấy phép, getfriends còn đang bay thì người dùng bấm Đồng ý; `before` chạy ngay trước khi thả. */
+const agreeMidRead19 = async (w, before) => {
+  await knownPhotos19(w, ['9001'])
+  let release
+  w.zalo.onContacts = () => new Promise(resolve => { release = resolve })
+  const count = reads(w).length
+  assert.equal((await sendOwn(w, { type: 'contacts-refresh' })).ok, true)
+  await w.waitFor(async () => { if (reads(w).length > count) return true; await hurry19(w, false); await sleep(1000); return reads(w).length > count }, 'chưa gọi getfriends', 60000)
+  w.zalo.onContacts = null
+  assert.deepEqual(await toggle19(w, true), { ok: true })
+  before?.()
+  release()
+  await w.waitFor(async () => friendPuts(w).length === 1 && !(await w.state()).people.sending && !(await w.store('activeRun')), 'CRM chưa trả 410', 60000)
+}
+
+test('Chromium 1.19 đồng ý lúc getfriends đang bay: một lần 410, không báo lỗi, đọc lại ngay và CRM nhận danh sách', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await agreeMidRead19(w)
+    assert.deepEqual([w.crm.people.gone.length, (await w.state()).people.error, await w.store('peopleWait')], [1, '', null])
+    await drive19(w, () => w.crm.people.lists.length === 1, 'CRM chưa nhận danh sách')
+    await w.waitFor(async () => !(await w.state()).people.sending && !(await w.store('peopleWait')), 'danh sách chưa chốt')
+    assert.deepEqual([w.crm.people.gone.length, friendPuts(w).length, (await w.state()).people.error, (await w.state()).people.count], [1, 2, '', 2])
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 CRM cứ trả 410: chỉ đọc lại ngay một lần rồi hẹn một giờ, không lặp', { timeout: 200000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await agreeMidRead19(w, () => { w.crm.people.failFriends = 410 })
+    const before = reads(w).length
+    // Lần đầu (410 do CRM giả ép) không để lại lỗi; lần đọc đang được yêu cầu chạy rồi nhận 410 nữa thì giữ luật một giờ.
+    await drive19(w, async () => (await w.state()).people.error === 'chua-gui-duoc', 'chưa hẹn đọc lại')
+    const contacts = await w.store('contacts')
+    assert.ok(contacts.asked && contacts.retryAt > Date.now() + 3500000, JSON.stringify(contacts))
+    for (let i = 0; i < 4; i++) { await hurry19(w); await sleep(5000) }
+    assert.deepEqual([friendPuts(w).length, reads(w).length], [2, before + 1])
+  } finally { await w.close() }
+})
+
 // Trả lời thẻ xong, phím hay cú bấm còn dở không được đảo lựa chọn (review T9).
 const key19 = (w, page, type, extra = {}) => w.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}), ...extra }, page)
 const enter19 = async (w, page) => { await key19(w, page, 'keyDown'); await key19(w, page, 'keyUp') }
