@@ -149,17 +149,17 @@ Từ bản 1.4.0 tiện ích lấy tin cũ của **từng nhóm** bằng API HTT
 
 **Mã riêng của một nhóm (1.9.10).** Hai mã là câu trả lời về mục đang hỏi chứ không phải lỗi của tài khoản, nên chỉ chốt mục đó rồi sang nhóm sau: `10002` (mục không có lịch sử nhóm để đọc; suy ra từ các thư viện mã nguồn mở, Zalo không công bố nghĩa) và `-69` (Zalo Web gọi là `ERR_STOP_RETRY`: hết tin). Lý do chốt ghi là `zalo-<mã>`, báo cáo đếm ở `tin-cu-het_<mã>`. Nếu `tin-cu-het_10002` bằng số nhóm thì phải xem lại nghĩa của mã. Mọi mã khác vẫn dừng an toàn.
 
-### Nút "Lấy thêm tin cũ" (từ bản 1.15.0)
+### Nút "Lấy thêm tin cũ" (cho mọi chat từ bản 1.20.0)
 
-Mở một nhóm trong Zalo Web, mở ô **Tin cũ** ở bảng bên rồi bấm **Lấy thêm tin cũ**.
+Mở ô **Tin cũ** ở bảng bên rồi bấm **Lấy thêm tin cũ**. Không cần mở từng chat, chỉ cần để tab Zalo mở. Bản 1.15.0–1.19.0 chỉ lấy cho nhóm đang mở.
 
-- **Mỗi lần bấm là đúng một lời gọi Zalo, tối đa 50 tin, cho nhóm đang mở.** Lần sau đi tiếp từ chỗ lần trước dừng, kể cả chỗ phần tự động dừng ở 100 tin. Bấm nhiều lần khi đang đợi vẫn là một lượt.
-- Lượt bấm dùng chung giấy phép CRM, khoảng cách giữa hai lời gọi và trần 60 lời gọi/giờ, 200 lời gọi/ngày với các việc khác. Nó đi trước tên nhóm và tin cũ tự động, nhưng phải đợi các tin đang chờ gửi về CRM xong.
-- Tới tin đầu tiên của nhóm thì bảng báo đã hết tin cũ và nút không gọi Zalo nữa.
-- Nhóm đang ẩn, nhóm CRM chưa nhận và chat cá nhân không dùng được nút này. Zalo không cho lấy tin cũ của riêng một chat cá nhân; xem **Tải thêm chat cũ**.
-- CRM từ chối, hoặc phải đợi quá 10 phút, thì chỉ báo ở nút. Lần bấm không đổi trạng thái và không tính vào 2 lượt của phần tự động.
-- Mỗi lúc chỉ giữ một lần bấm: bấm ở nhóm khác khi đang đợi thì lần bấm trước bị thay.
-- Zalo trả lỗi thì theo luật dừng an toàn chung.
+- **Một lần bấm là một đợt:** tối đa 5 lô tin cá nhân, rồi mỗi nhóm CRM đã nhận một trang tối đa 50 tin, nhóm có tin gần đây đi trước. Bấm lần nữa thì lùi tiếp về trước, kể cả từ chỗ phần tự động dừng ở 100 tin.
+- **Tin cá nhân:** Zalo trả mỗi lô là tin của nhiều người, không chọn được từng người. Chỗ đã lùi tới dùng chung với nút **Tải thêm chat cũ**; người chưa có trong CRM cũng sẽ hiện.
+- **Mỗi lượt vẫn là một lời gọi có giấy phép CRM,** cách nhau 15–20 giây, trong trần 60 lời gọi/giờ và 200 lời gọi/ngày (lô cá nhân tối đa 30/ngày). 40 nhóm mất khoảng 15 phút. Hết lượt thì đợt tự đợi và chạy tiếp. Mỗi trang phải gửi xong về CRM rồi mới hỏi trang sau.
+- **Tạm dừng** và **Tiếp tục** dùng chung cho đợt và phần tự động. Tiện ích khởi động lại thì đợt chạy tiếp; ngắt kết nối thì bỏ đợt.
+- Nhóm ẩn (kể cả ẩn giữa đợt), nhóm CRM chưa nhận và nhóm đã hết tin thì bỏ qua. Danh sách 15 nhóm và 2 lượt mỗi nhóm của phần tự động không áp dụng cho nút và không bị nút tiêu mất.
+- Lô cá nhân lỗi thì chỉ bỏ phần cá nhân của đợt và nói lý do. Zalo báo lỗi khi lấy tin nhóm thì theo luật dừng an toàn chung; nhóm đó bị bỏ qua trong đợt này; gỡ dừng rồi bấm **Tiếp tục** để lấy nốt các nhóm sau.
+- Kết bạn sắp tới giờ thì đi trước đợt.
 - Sau **Ngắt và xoá lịch sử chat**, CRM vẫn bỏ qua tin có trước mốc xoá, kể cả tin lấy bằng nút này.
 
 ## Ảnh đại diện và số điện thoại của tài khoản đã ghép (kế hoạch 16/12/2026)
@@ -167,7 +167,7 @@ Mở một nhóm trong Zalo Web, mở ô **Tin cũ** ở bảng bên rồi bấm
 Tiện ích gửi lên CRM ảnh đại diện và **trạng thái** số điện thoại của chính tài khoản Zalo đang ghép (không phải của khách). Chỉ Admin thấy, trong Cài đặt → Zalo cá nhân.
 
 - **Nguồn:** object `profile` mà Zalo Web tự đọc (`userId`, `avatar`, `phoneNumber`, như `fetchAccountInfo` của zca-js). Chỉ nhận khi `userId` trùng UID đăng nhập; hồ sơ của người khác bị bỏ. Trường nào trang không có thì coi là chưa biết, không xoá dữ liệu cũ.
-- **Ảnh:** chỉ HTTPS, đúng máy chủ ảnh theo `AVATAR_HOST` (`core.js`, trùng `ZaloPersonalProfileRules.AvatarHostRegex` ở backend), cổng mặc định, không tham số, không phần sau `#`. Ảnh miền khác bị bỏ và CRM hiện chữ cái đầu. CRM tải ảnh với `referrerPolicy="no-referrer"`.
+- **Ảnh:** chỉ HTTPS, đúng máy chủ ảnh theo `AVATAR_HOST` (`core.js`, trùng `ZaloPersonalProfileRules.AvatarHostRegex` ở backend), cổng mặc định, không phần sau `#`, không tham số nào ngoài chữ ký ảnh `?key=…&time=…` của máy chủ ảnh kiểu mới (`s120-26-…`; `AVATAR_SIGNED` ở `core.js`, trùng `SignedQueryRegex` ở backend). Ảnh miền khác bị bỏ và CRM hiện chữ cái đầu. CRM tải ảnh với `referrerPolicy="no-referrer"`.
 - **Số:** hook phân loại ngay trong trang (`classifyOwnPhone`, cùng bảng quy tắc với backend): `full`, `hidden` (có ký tự che), `missing` (trống), `unverified` (còn lại). **Chữ số không bao giờ rời trang**: sự kiện DOM, bộ nhớ tiện ích, hàng đợi, báo cáo và request chỉ có trạng thái. Vì kênh DOM giữa trang và tiện ích không riêng tư, `full` được gửi thành `unverified` cho tới khi có đường truyền riêng (kế hoạch mục 3.2). Backend và CRM đã sẵn sàng cho `full` kèm số E.164 (CRM che số, bấm mới hiện).
 - **Gửi:** `PUT /api/zalo-personal/profile` của đúng liên kết và UID đang ghép, chỉ khi tab của tài khoản đó đang mở. Mỗi phần giữ lần thấy mới nhất (backend cũng so `observedAt`). CRM chưa có API này (404/405) thì nghỉ 24 giờ; 400/403 thì bỏ bản chờ; lỗi mạng thì thử lại có giãn cách. Lỗi hồ sơ không khoá tin, danh sách ẩn hay ghép nối. Ngắt tài khoản trong CRM xoá hồ sơ; ghép lại không khôi phục.
 - **Chưa đối chiếu trên Zalo Web thật** (kế hoạch mục 1): tên trường, miền ảnh và các dạng số mới lấy từ zca-js và dữ liệu giả. Lần thử thật đầu nên xem CRM hiện ảnh hay chữ cái đầu, và trạng thái số.
@@ -201,7 +201,7 @@ Zalo Web chỉ tải danh sách nhóm kèm mã, còn tên nhóm nằm trong bộ
 
 - Chat mã hóa đầu cuối mà trang không giải mã được.
 - Tin tới lúc không có tab Zalo nào mở chỉ về CRM khi Zalo Web được mở lại và tự tải tin cũ.
-- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích tự lấy thêm tối đa 100 tin cũ mỗi nhóm, và từ bản 1.15.0 nhân viên bấm lấy thêm được (xem mục trên).
+- Lịch sử chỉ gồm những tin Zalo Web tự tải (mở chat, cuộn lên). Từ bản 1.4.0 tiện ích tự lấy thêm tối đa 100 tin cũ mỗi nhóm, và từ bản 1.15.0 nhân viên bấm lấy thêm được, từ bản 1.20.0 cho mọi chat (xem mục trên).
 - Chat cá nhân chỉ có tên khi người kia nhắn; nhóm có tên sau khi Zalo tải thông tin nhóm hoặc sau khi tiện ích hỏi tên nhóm (xem mục trên).
 - Tự động gửi hoặc lên lịch gửi tin Zalo; gửi tệp, video hay nhiều ảnh một lúc từ CRM. Trả lời bằng chữ hoặc một ảnh: xem mục Gửi tin từ CRM. Lời mời kết bạn: xem mục Kết bạn.
 - Tự đoán UID khi dữ liệu tài khoản chưa xuất hiện trong trang.
@@ -276,6 +276,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 
 - **Khách và nhóm:** tiện ích đọc ảnh đang hiện trong danh sách chat của Zalo Web, cùng lúc đọc tên. Từ bản 1.15.1, tiện ích lấy thêm ảnh có sẵn trong các câu trả lời Zalo mà trang đã nhận (danh sách bạn bè, hồ sơ, thông tin nhóm), nên chat chưa cuộn tới cũng có thể có ảnh; ảnh đang hiện trên màn hình được ưu tiên. Không gọi thêm Zalo. Chỉ gửi ảnh của chat đã biết và không ẩn; người có trong danh sách bạn bè nhưng chưa có chat thì không gửi. Đổi tài khoản Zalo thì bỏ ảnh đã nhận; riêng câu trả lời của tài khoản cũ mà trang đọc muộn sau khi đổi thì không phân biệt được, nên ảnh trong đó có thể gắn cho chat trùng người ở tài khoản mới. CRM chỉ lưu đường dẫn; trình duyệt của nhân viên tải ảnh thẳng từ Zalo.
 - Chỉ nhận HTTPS từ máy chủ ảnh của Zalo (`ava-talk.zadn.vn`, `ava-grp-talk.zadn.vn`, có hoặc không có cỡ như `s120-`). Tiện ích và CRM cùng kiểm tra.
+- **Ảnh có chữ ký (1.20.0):** máy chủ ảnh kiểu mới trả địa chỉ dạng `….jpg?key=…&time=…`, `time` là hạn dùng. Bản trước bỏ mọi địa chỉ có tham số nên phần lớn chat không có ảnh. Cùng một ảnh thì chỉ gửi lại khi hạn mới xa hơn ít nhất 7 ngày; ảnh quá hạn thì CRM hiện chữ cái đầu cho tới lần gửi sau. Cần cập nhật CRM trước, rồi tới tiện ích. Sau khi cập nhật, tiện ích đọc lại danh sách bạn bè một lần. `soChatCoAnh` trong báo cáo là số chat đã có ảnh.
 - **Nhóm chưa đặt ảnh:** Zalo Web ghép ảnh vài thành viên. Tiện ích không lấy ảnh ghép; CRM hiện chữ cái đầu.
 - **Chat ẩn:** không lấy ảnh.
 - **Thành viên nhóm:** ảnh có sẵn trong câu trả lời của Zalo khi xem thành viên, chỉ hiện trong bảng, không lưu và không gửi lên CRM. Riêng ảnh của người đã **nhắn** trong nhóm thì từ bản 1.19.0 được gửi kèm tin, chỉ sau khi người giữ tài khoản đồng ý.
@@ -322,7 +323,7 @@ Phần này chưa được đo trên Zalo thật. Thử trước với một nh�
 Zalo Web chỉ giữ một phần lịch sử ("Sử dụng ứng dụng Zalo PC để tìm tin nhắn trước ngày…"). Nút **Tải thêm chat cũ** ở màn **Chat** của bảng bên hỏi máy chủ Zalo để tìm các chat không còn trong danh sách đó.
 
 - **Mỗi lần bấm là một lời gọi.** Lần đầu lấy danh sách nhóm tài khoản còn tham gia (`group/getlg/v4`). Các lần sau lấy từng lô tin cũ của nhiều chat cá nhân, qua kết nối tin nhắn sẵn có của Zalo Web (lệnh 510), lùi dần về trước cho tới khi Zalo không trả thêm.
-- **Nhóm cũ:** có trong danh sách chat ngay, tên và ảnh lấy dần bằng việc **Tên nhóm**. Muốn có tin cũ của nhóm thì mở nhóm đó rồi bấm **Lấy thêm tin cũ**.
+- **Nhóm cũ:** có trong danh sách chat ngay, tên và ảnh lấy dần bằng việc **Tên nhóm**. Muốn có tin cũ của nhóm thì bấm **Lấy thêm tin cũ** ở ô **Tin cũ**.
 - **Chat cá nhân cũ:** hiện ở CRM cùng những tin vừa lấy được. Bạn bè chưa từng nhắn tin thì không có hội thoại.
 - **Giới hạn:** cần giấy phép CRM (`group-list` tối đa 5 lần/ngày, `old-messages` tối đa 30 lần/ngày) và nằm trong trần chung 60 lời gọi/giờ, 200 lời gọi/ngày. Zalo báo lỗi thì chỉ báo ở nút, không dừng an toàn; lần bấm kế thử phần còn lại. Hết lượt riêng của nút thì các việc khác vẫn chạy. Tiện ích giữ tối đa 500 chat, đủ rồi thì nút khoá.
 - **Chat ẩn:** bị bỏ trong trang Zalo và lọc lại lần nữa ở phần nền; không lên CRM, không vào báo cáo.

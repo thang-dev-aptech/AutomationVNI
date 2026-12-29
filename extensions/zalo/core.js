@@ -121,9 +121,14 @@
    */
   const AVATAR_HOST = /^(?:s\d{1,3}-(?:\d{1,3}-)?)?ava(-grp)?-talk\.zadn\.vn$/
   const PHONE_STATUSES = new Set(['full', 'hidden', 'missing', 'unverified'])
-  /** Ảnh hợp lệ: HTTPS, đúng miền trong AVATAR_HOST, cổng mặc định, không thông tin đăng nhập, không tham số, không phần sau #. */
+  /**
+   * Máy chủ ảnh kiểu mới của Zalo (s120-26-…) ký từng ảnh: `?key=<chữ ký>&time=<hạn, giây>`. Chỉ nhận đúng hai tham số này, đúng thứ tự;
+   * chữ ký chỉ mở được chính ảnh đó. Trùng ZaloPersonalProfileRules.SignedQueryRegex ở backend.
+   */
+  const AVATAR_SIGNED = /\?key=[A-Za-z0-9_-]{1,100}&time=(\d{1,13})$/
+  /** Ảnh hợp lệ: HTTPS, đúng miền trong AVATAR_HOST, cổng mặc định, không thông tin đăng nhập, không tham số nào ngoài chữ ký ảnh, không phần sau #. */
   const validAvatarUrl = value => {
-    if (typeof value !== 'string' || !value || value.length > 500 || /[\x00-\x20\\\x7f-\uffff]/.test(value) || /[?#]/.test(value)) return false
+    if (typeof value !== 'string' || !value || value.length > 500 || /[\x00-\x20\\\x7f-\uffff]/.test(value) || /[?#]/.test(value.replace(AVATAR_SIGNED, ''))) return false
     try {
       const u = new URL(value)
       return u.protocol === 'https:' && !u.port && !u.username && !u.password && AVATAR_HOST.test(u.hostname)
@@ -135,8 +140,15 @@
    * ghép từ ảnh của vài thành viên, không được lấy một trong số đó làm ảnh nhóm. Trùng ZaloPersonalProfileRules.ChatAvatar ở backend.
    */
   const chatAvatar = (value, isGroup) => validAvatarUrl(value) && !!AVATAR_HOST.exec(new URL(value).hostname)[1] === !!isGroup ? value : null
-  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120- hay s160-26-, hoặc mục số ngay trước tên tệp như /120/) có cùng khoá, để đổi cỡ không bị coi là đổi ảnh. */
-  const avatarKey = url => url ? url.replace(/^https:\/\/s\d{1,3}-(?:\d{1,3}-)?/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
+  /** Cùng một ảnh ở các cỡ khác nhau (tên máy chủ s120- hay s160-26-, hoặc mục số ngay trước tên tệp như /120/) hay ở các lần ký khác nhau có cùng khoá, để đổi cỡ, đổi chữ ký không bị coi là đổi ảnh. */
+  const avatarKey = url => url ? url.replace(AVATAR_SIGNED, '').replace(/^https:\/\/s\d{1,3}-(?:\d{1,3}-)?/, 'https://').replace(/\/\d{1,3}(?=\/[^/]+$)/, '') : ''
+  const AVATAR_RENEW_S = 7 * 24 * 3600
+  /** Ảnh vừa thấy có đáng thay ảnh đang giữ không: ảnh khác, hoặc cùng ảnh mà hạn chữ ký xa hơn ít nhất 7 ngày (để ảnh ở CRM không hết hạn, mà không gửi lại mỗi lần Zalo ký). */
+  const newerAvatar = (kept, seen) => {
+    if (!seen || avatarKey(seen) !== avatarKey(kept)) return !!seen
+    const until = url => Number(AVATAR_SIGNED.exec(url)?.[1] ?? Infinity)
+    return until(seen) - until(kept) >= AVATAR_RENEW_S
+  }
   /** Ảnh trong một dòng của danh sách chat: chỉ nhận khi có đúng một ảnh hợp lệ. `bo` cho báo cáo biết vì sao ảnh bị bỏ:
    * tên máy chủ lạ, hoặc `nhom-ghep` (ảnh thành viên trong dòng nhóm), `nhieu-anh`, `sai-dang` (máy chủ đúng, địa chỉ sai dạng). Không có đường dẫn. */
   const rowAvatar = (urls, isGroup) => {
@@ -1683,16 +1695,35 @@
     return { next, duplicates: [...dup].filter(id => !groups[id]?.done), needed, finished }
   }
 
-  // ── Nhân viên bấm "Lấy thêm tin cũ" (1.15.0) ─────────────────────────────────
+  // ── Nhân viên bấm "Lấy thêm tin cũ" (1.15.0, cho mọi chat từ 1.20.0) ─────────────────────────────────
   const MORE_WAIT_MS = 10 * 60000 // quá mức này thì bỏ lần bấm: nhân viên không còn đợi
   /** Zalo không còn tin cũ hơn cho nhóm này. Bản ghi trước 1.15.0 không có `ended` thì suy từ lý do chốt, hoặc từ việc không còn con trỏ. */
   const historyEnded = group => !!group && (group.ended === true || /^(?:het-tin|khong-con-tro|zalo-)/.test(group.doneReason || '') || (!!group.done && group.calls > 0 && group.cursor == null))
-  /** Trạng thái của lần bấm để hiện, hoặc null. `more`: { id, link, groupId, status: 'waiting' | 'done' | 'end' | 'error', added, ended, reason, at }. */
-  const moreView = (more, link, now) => {
-    if (!more || !link || more.link !== link) return null
-    const old = !(now >= more.at && now - more.at < MORE_WAIT_MS)
-    if (more.status !== 'waiting') return old ? null : { groupId: more.groupId, status: more.status, added: more.added ?? null, ended: !!more.ended, reason: more.reason || '' }
-    return { groupId: more.groupId, status: old ? 'error' : 'waiting', added: null, ended: false, reason: old ? 'qua-lau' : '' }
+  // Từ 1.20.0 một lần bấm là một đợt cho mọi chat: `historyRound` = { id, link, uid, status: 'running' | 'paused' | 'done', reason, left: [nhóm còn phải lấy], total,
+  // failed: nhóm Zalo báo lỗi, people: lô tin cá nhân còn lại, asked: lô đã lấy, peopleTotal, peopleReason, added: tin nhóm mới, tin: tin cá nhân Zalo trả, at }. Mỗi lượt vẫn là một lời gọi có giấy phép riêng.
+  const ROUND_PEOPLE = 5
+  const ownRound = (round, link, uid) => round && link && round.link === link && round.uid === uid ? round : null
+  /** Nhóm của một đợt: mọi nhóm CRM đã nhận, không ẩn, không trùng mã, chưa hết tin; nhóm vừa có tin đi trước. */
+  const roundGroups = ({ chats, hidden, groups = {} }) => {
+    const found = new Map(), twice = new Set()
+    for (const chat of list(chats)) {
+      const id = chat?.isGroup ? canonicalGroupId(String(chat.threadId ?? '')) : ''
+      if (!id) continue
+      if (found.has(id)) twice.add(id)
+      else found.set(id, Number(chat.lastAt) || 0)
+    }
+    return [...found].filter(([id]) => !twice.has(id) && !isHiddenGroup(hidden, id) && !historyEnded(groups[id])).sort((a, b) => b[1] - a[1]).map(([id]) => id)
+  }
+  /** Hết việc thì chốt đợt. */
+  const settleRound = round => round.left.length || round.people > 0 ? round : { ...round, status: 'done', reason: '' }
+  /** Ước tính cho `calls` lượt: mỗi lượt cách nhau một nhịp, và mỗi giờ không quá HOUR_CAP lượt. */
+  const roundEtaMs = calls => calls <= 0 ? 0 : Math.floor((calls - 1) / PACE.HOUR_CAP) * HOUR_MS + ((calls - 1) % PACE.HOUR_CAP + 1) * (PACE.MIN_GAP_MS + PACE.JITTER_MS / 2)
+  /** Phần của đợt được đưa ra bảng: chỉ có số đếm và lý do. */
+  const roundView = (round, link, uid) => {
+    const own = ownRound(round, link, uid)
+    if (!own) return null
+    const { status, reason = '', left, total, failed = 0, people, asked = 0, peopleTotal, peopleReason = '', added = 0, tin = 0 } = own, calls = left.length + people
+    return { status, reason, done: total - left.length - failed, total, failed, peopleDone: asked, peopleTotal, peopleReason, added, tin, etaMs: roundEtaMs(calls), overDay: calls > PACE.DAY_CAP }
   }
 
   // ── Nhận tin lịch sử (C5), hàm thuần dùng trong transaction IndexedDB ───────
@@ -2061,7 +2092,6 @@ const STOP_REASONS = {
 /** Lý do chưa lấy thêm được tin cũ, nói bằng việc cần làm. Mã khác dùng `stopText`. */
 const MORE_TEXT = {
   'qua-lau': 'Đợi quá lâu nên đã bỏ lần bấm này. Hãy bấm lại.', 'cho-lau': 'Tiện ích phải đợi hơn 10 phút nữa mới được hỏi Zalo. Hãy bấm lại sau.', 'chua-san-sang': 'Tiện ích chưa chuẩn bị xong dữ liệu. Hãy đợi rồi bấm lại.',
-  'khong-co-nhom': 'CRM chưa nhận nhóm này nên chưa lấy tin cũ được. Hãy đợi đồng bộ xong rồi bấm lại.', 'hang-doi-day': 'Tin đang chờ gửi về CRM quá nhiều. Hãy đợi gửi bớt rồi bấm lại.',
   'het-han-gio': 'Đã đủ số lần hỏi Zalo trong giờ này. Hãy thử lại sau.', 'het-han-ngay': 'Đã đủ số lần hỏi Zalo hôm nay. Hãy thử lại vào ngày mai.',
   'khong-phai-may-chinh': 'Máy khác của tài khoản này đang hỏi Zalo. Hãy thử lại sau vài phút.', 'cho-ban-giao': 'Đang chờ các máy khác cập nhật tiện ích.',
   'dang-dung': 'Tiện ích đang dừng an toàn. Hãy gỡ dừng ở màn chính trước.', 'dung-an-toan': 'Tiện ích đang dừng an toàn. Hãy gỡ dừng ở màn chính trước.',
@@ -2120,7 +2150,7 @@ function normalizeQuickReplySearch(text) {
     if (!hasToken) return { show: 'need-crm' }
     return { show: chat.isGroup ? 'group' : 'customer' }
   }
-  const api = { validShareState, offKey, activeShare, nextShare, fitPhoto, cleanFriendRows, PEOPLE_MAX, personName, readFriendPeople, validShare, withSenderPhotos, toBase64, PHOTO_MAX, fileBase, validPhoto, validPhotoTtl, photoChunkSize, photoUrl, uploadPhotoParams, readUploadReply, sendPhotoParams, SEND_TASK, SEND_TEXT_MAX, chatBase, sendTextUrl, sendTextParams, readSendReply, classifySend, createPageTurn, sendWakeDecision, chatPhotos, MORE_WAIT_MS, historyEnded, moreView, crmReason, FRIEND_MAX, contactParams, contactUrl, readFriendIds, friendFlags, contactDue, friendStateOf, chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, moreText, oldChatsText, QUIET_TASKS, OLD_CMD, groupListBase, groupListUrl, readGroupList, encodeOldRequest, olderId, oldPageFacts, oldChatsStep, oldChatsView, oldChatsNext, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
+  const api = { newerAvatar, validShareState, offKey, activeShare, nextShare, fitPhoto, cleanFriendRows, PEOPLE_MAX, personName, readFriendPeople, validShare, withSenderPhotos, toBase64, PHOTO_MAX, fileBase, validPhoto, validPhotoTtl, photoChunkSize, photoUrl, uploadPhotoParams, readUploadReply, sendPhotoParams, SEND_TASK, SEND_TEXT_MAX, chatBase, sendTextUrl, sendTextParams, readSendReply, classifySend, createPageTurn, sendWakeDecision, chatPhotos, MORE_WAIT_MS, historyEnded, ROUND_PEOPLE, ownRound, roundGroups, settleRound, roundEtaMs, roundView, crmReason, FRIEND_MAX, contactParams, contactUrl, readFriendIds, friendFlags, contactDue, friendStateOf, chatAvatar, avatarKey, avatarHost, rowAvatar, screenName, CLOUD_END, MEMBER_MAX, MEMBER_PAGE, membersAllowed, readMembers, memberProfilesBody, readMemberNames, cleanMembers, profileBase, memberShape, memberShapes, cleanMemberRows, FRIEND_STEP_MS, FRIEND_MIN_MS, FRIEND_MESSAGE_MAX, validPeerUid, isFriendTask, friendNextAt, groupNextAt, paceKey, paceAfter, classifyFriend, friendStepOf, friendPeer, friendDelay, friendBase, friendLookupParams, friendRequestParams, readFriendReply, stopText, moreText, oldChatsText, QUIET_TASKS, OLD_CMD, groupListBase, groupListUrl, readGroupList, encodeOldRequest, olderId, oldPageFacts, oldChatsStep, oldChatsView, oldChatsNext, NAME_REASON_TEXT, matchFeature, expandQuickReply, normalizeQuickReplySearch, matchChatAttr, chatRowOk, panelView, PANEL_ATTRS, PANEL_PATH_WORDS, createPanelProbe, notePanelClick, notePanelLabels, panelPathShape, cleanPanelProbe, chatKeyForms, cleanListReport, isHiddenChat, conversationChats, fillChats, CONVERSATION_MAX, SHAPE_ROWS, FIELD_NAMES, SHAPE_MAX_LEN, shapeOf, createShapeTable, noteShape, shapeRows, cleanShapes, storageName, cleanStores, hiddenWaitSample, RECORD_STORES, RECORD_MAX_SAMPLES, recordKeys, verifiedKeys, storeShapes, validRecordShape, cleanRecordRows, fieldRows, cleanFieldRows, keepRecent, latencySummary, pushRecent, HISTORY_CAP, HISTORY_PAGE, HISTORY_MAX_CALLS, QUEUE_ROOM, QUEUE_HISTORY_MAX, PRE_SEND_REASONS, AFTER_SEND_REASONS, LICH_SU_KEYS, canonicalGroupId, isHiddenGroup, cloudBase, rawStringField, cloudParams, cloudUrl, readCloudPage, preReason, afterReason, validNonce, validTtl, validCursor, preSendReason, classifyFire, detachRunDecision, wakeRunDecision, reserveDecision, SETUP_GROUPS, pickSetupGroups, setupSteps, setupEtaMs, pickHistoryGroup, planHistoryPage, heldRecalls, matchSendResults, pruneRows, reduceHidden, nextTabDoc, legacyEvidence, lichSuReport, historyReason, migrationReason, NAME_BATCH, ASKED_TTL_MS, MAX_ASKED, validGroupId, groupHostOk, groupBase, pickVersion, pickImei, keyBytes, aesEncode, aesDecode, groupNamesBody, readGroupNames, namesFor, nameReason, pickNameIds, pruneAsked, errorCodeOf, PACE, PACE_BUFFER_MS, livePace, vnDay, nextCallAt, recordCall, SOCKET_COMMANDS, toBytes, idText, readShape, AVATAR_HOST, PHONE_STATUSES, validAvatarUrl, classifyOwnPhone, readOwnProfile, profileParts, mergeProfile, profileBody, parseBig, readFrame, decodeBody, normalizeMessage, pickMessage, eventsFromPayload, eventsFromSocket, chatKey, filterSelected, includeChats, utf8Size, makeBatches, shouldDrainQueue, shouldRetryQueue, hiddenTabsKnown, accountChanged, tabEventIsCurrent, handoffRetryDelay, classifyHttp, retryDelay, kindOf, BRIDGE_PROTOCOL, BRIDGE_PORT, CONNECT_LIMITS, isAllowedCrmSender, base64Url, makeVerifier, makeRequestId, challengeOf, portZaloName, portMessage, readPortMessage, connectActive, connectStart, connectStep, connectEvent }
   globalThis.ZaloExtensionCore = api
   if (typeof module !== 'undefined' && module.exports) module.exports = api
 })()

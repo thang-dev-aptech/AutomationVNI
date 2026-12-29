@@ -281,7 +281,7 @@ public sealed partial class ZaloPersonalReceiveTests : IAsyncLifetime
         Assert.Equal("Phụ huynh Lan", await ReadAsync(db => db.CrmCustomers.Select(x => x.DisplayName).SingleAsync()));
     }
 
-    private const string PersonPhoto = "https://s120-ava-talk.zadn.vn/fake/a.jpg", GroupPhoto = "https://s75-ava-grp-talk.zadn.vn/fake/g.jpg";
+    private const string PersonPhoto = "https://s120-26-ava-talk.zadn.vn/fake/a.jpg?key=aB_1&time=1802891962", GroupPhoto = "https://s75-ava-grp-talk.zadn.vn/fake/g.jpg";
 
     [Fact]
     public async Task Avatar_SentBeforeTheFirstMessage_ReachesConversationAndCustomerIdentity()

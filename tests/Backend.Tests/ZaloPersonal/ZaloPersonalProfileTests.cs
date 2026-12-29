@@ -88,6 +88,18 @@ public sealed class ZaloPersonalProfileTests
     [InlineData("https://evil.s120-ava-talk.zadn.vn/x.jpg", false)]
     [InlineData("https://user:pass@s120-ava-talk.zadn.vn/x.jpg", false)]
     [InlineData("https://s120-ava-talk.zadn.vn/x.jpg?sig=abc", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/204/x.jpg?key=aB3_x-9&time=1802891962", true)]
+    [InlineData("https://s120-26-ava-grp-talk.zadn.vn/204/x.jpg?key=a&time=1802891962", true)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?key=a", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?time=1&key=a", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?key=a&time=x", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?key=a&time=1&zpw_sek=b", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?zpw_sek=b&key=a&time=1", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?key=a&time=1#t", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?key=a&time=1?key=a&time=1", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/x.jpg?key=a&time=1\n", false)]
+    [InlineData("https://s120-26-ava-talk.zadn.vn/?key=a&time=1", false)]
+    [InlineData("https://la.example.com/x.jpg?key=a&time=1", false)]
     [InlineData("https://s120-ava-talk.zadn.vn/x.jpg#t", false)]
     [InlineData("https://s120-ava-talk.zadn.vn:8443/x.jpg", false)]
     [InlineData("https://S120-AVA-TALK.zadn.vn/x.jpg", false)]
@@ -96,7 +108,7 @@ public sealed class ZaloPersonalProfileTests
     [InlineData("data:image/png;base64,AAAA", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
-    public void AvatarAcceptsOnlyExactZaloHostsOverHttpsWithoutParameters(string? url, bool ok)
+    public void AvatarAcceptsOnlyExactZaloHostsOverHttpsWithNoParametersButThePhotoSignature(string? url, bool ok)
         => Assert.Equal(ok, ZaloPersonalProfileRules.ValidAvatarUrl(url));
 
     // ── Ghi vào cơ sở dữ liệu ───────────────────────────────────────────────────
