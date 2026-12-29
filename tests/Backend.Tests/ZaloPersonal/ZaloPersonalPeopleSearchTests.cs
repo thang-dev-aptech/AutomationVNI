@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
@@ -242,12 +243,36 @@ public sealed class ZaloPersonalPeopleSearchTests
             new { zaloUserId = SendRig.Uid, version = 1, nonce, people = new[] { new { id, name }, new { id, name } } });
         await ExpectAsync(200, HttpMethod.Post, Search, app.Minh, new { q = query });
         await ExpectAsync(400, HttpMethod.Post, Search, app.Minh, new { q = query + new string('a', 101) });
+        // Tin nhóm có ảnh người gửi, đi qua HTTP như tiện ích gửi.
+        const string senderId = "7300000000000000023", senderPhoto = "https://s120-ava-talk.zadn.vn/bimat/nguoigui.jpg";
+        var group = await app.Rig.ConversationAsync("777", group: true);
+        await app.Rig.WriteAsync(db => db.PageConversations.Where(x => x.Id == group)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ConversationKind, ZaloConversationKind.GmfGroup)));
+        await ExpectAsync(200, HttpMethod.Post, "/api/zalo-personal/messages", app.Machine, new
+        {
+            zaloUserId = SendRig.Uid,
+            messages = new[] { new
+            {
+                type = "message", messageId = "m1", threadId = "777", isGroup = true, senderId, senderName = name,
+                isSelf = false, sentAt = new DateTimeOffset(app.Rig.Now).ToUnixTimeMilliseconds(), text = "Xin chào",
+                contentKind = "text", senderAvatar = senderPhoto, peopleVersion = 1
+            } }
+        });
+        Assert.True(await app.Rig.ReadAsync(db => db.ZaloPersonalPeople.AnyAsync(x => x.ZaloUserId == senderId && x.AvatarUrl == senderPhoto)));
         await ExpectAsync(200, HttpMethod.Put, Share, app.Machine, Choice("tu-choi", 1));
 
         var apiLogs = await app.Rig.ReadAsync(db => db.ApiLogs.AsNoTracking().ToListAsync());
         var lines = app.Logs.Append(JsonSerializer.Serialize(apiLogs)).ToArray();
-        foreach (var secret in new[] { name, ZaloPersonalPeopleRules.SearchText(name), query, id, photo, "anhbimat" })
+        // Nhật ký thao tác: cả dòng, mọi cột.
+        var audit = await app.Rig.ReadAsync(db => db.ZaloPersonalAuditEntries.AsNoTracking().ToListAsync());
+        Assert.NotEmpty(audit);
+        var rows = audit.Select(x => JsonSerializer.Serialize(x)).ToArray();
+        foreach (var secret in new[] { name, ZaloPersonalPeopleRules.SearchText(name), query, id, photo, "anhbimat",
+                     senderId, senderPhoto, "nguoigui" })
+        {
             Assert.DoesNotContain(lines, x => x.Contains(secret, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(rows, x => x.Contains(secret, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Fact]                                                    // AC19

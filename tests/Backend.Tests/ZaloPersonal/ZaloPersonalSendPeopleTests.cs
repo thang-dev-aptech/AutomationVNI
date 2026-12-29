@@ -107,6 +107,21 @@ public sealed class ZaloPersonalSendPeopleTests
         Assert.Equal((0, 0, 0), await CountsAsync(rig));
     }
 
+    [Fact]
+    public async Task Open_attempt_is_reported_before_the_daily_limit()
+    {
+        var (people, rig, person) = await StartAsync();
+        await using var _ = people;
+        // Còn đúng một lượt trong ngày.
+        await rig.WriteAsync(db => db.ZaloPersonalSendStates.ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.Day, ZaloPersonalSendRules.VietnamDay(rig.Now)).SetProperty(x => x.ClaimedToday, 199)));
+
+        var replies = await Task.WhenAll(CreateAsync(rig, person, staff: rig.Minh), CreateAsync(rig, person, staff: rig.Ha));
+
+        Assert.Equal([null, "dang-co-tin"], replies.Select(x => x!.Error).OrderBy(x => x));
+        Assert.Equal((1, 1, 1), await CountsAsync(rig));
+    }
+
     [Fact]                                                    // AC10
     public async Task First_message_creates_all_and_device_can_claim()
     {

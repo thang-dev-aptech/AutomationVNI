@@ -135,10 +135,14 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
                 => (new(reason, current, await ViewAsync(target, null, ct)), false);
 
             var mode = await ModeAsync(target, ct);
+            Task<bool> HasOpenAsync()
+                => db.ZaloPersonalSendAttempts.AnyAsync(x => x.PageConversationId == target.ConversationId && x.IsOpen, ct);
+
+            // Đang có lượt mở thì báo điều đó trước hạn mức: chính lượt đang chờ ấy có thể là lượt chiếm chỗ cuối.
+            if (mode == ZaloPersonalSendReasons.HetHanMuc && await HasOpenAsync()) return await Refused(ZaloPersonalSendReasons.DangCoTin);
             if (mode != Ready) return await Refused(mode);
             if (ZaloPersonalSendRules.Clean(text) is not { } cleaned) return await Refused(ZaloPersonalSendReasons.SaiNoiDung);
-            if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.PageConversationId == target.ConversationId && x.IsOpen, ct))
-                return await Refused(ZaloPersonalSendReasons.DangCoTin);
+            if (await HasOpenAsync()) return await Refused(ZaloPersonalSendReasons.DangCoTin);
 
             // Từ đây mới ghi: mọi lối từ chối ở trên không để lại gì.
             if (current is null) target = target with { ConversationId = await CreateConversationAsync(friend.Person, ct) };

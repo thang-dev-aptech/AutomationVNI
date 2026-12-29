@@ -70,6 +70,8 @@ public sealed class EfZaloPersonalPeopleStore(AppDbContext db, TimeProvider cloc
             .Select(x => (DateTime?)x.GrantedAt).SingleOrDefaultAsync(ct);
         if (grantedAt is null) return new(ZaloPersonalPeopleStatus.LicenceGone, 0, null);
         var share = await db.ZaloPersonalPeopleShares.SingleAsync(x => x.SocialChannelId == channelId, ct);
+        // Giấy phép cấp trước lần đổi lựa chọn gần nhất: danh sách được đọc khi người dùng chưa (hoặc chưa lại) đồng ý.
+        if (grantedAt < share.ChangedAt) return new(ZaloPersonalPeopleStatus.LicenceGone, 0, null);
         // Thứ tự theo giờ cấp phép, không theo giờ tới: danh sách cũ hơn, hay chính danh sách đã nhận, thì không ghi.
         if (share.LastListGrantedAt is null || grantedAt > share.LastListGrantedAt)
         {

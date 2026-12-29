@@ -369,6 +369,24 @@ public sealed class ZaloPersonalPeopleListTests
             Body(One(new string('1', 30), new string('a', 200)), licence: nonce))).Status);
     }
 
+    [Fact]
+    public async Task Licence_granted_before_the_latest_choice_change_is_410()
+    {
+        await using var rig = await PeopleRig.CreateAsync();
+        await rig.ShareAsync(true, 0);
+        var old = await GrantAsync(rig.Send);
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(1));
+        await rig.ShareAsync(false, null);
+        await rig.ShareAsync(true, 2);
+
+        Assert.Equal(new(ZaloPersonalPeopleStatus.LicenceGone, 0, null), await ReplaceAsync(rig, old, 3, Row("2001")));
+        Assert.Empty(await PeopleAsync(rig.Send));
+        Assert.Null((await rig.RowAsync(rig.Send.Channel))!.LastListGrantedAt);
+
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(new(ZaloPersonalPeopleStatus.Ok, 1, null), await ReplaceAsync(rig, await GrantAsync(rig.Send), 3, Row("2001")));
+    }
+
     [Theory]
     [InlineData("  Nguyễn \t Văn\n Đức ", "nguyen van duc")]
     [InlineData("ĐẶNG Thị", "dang thi")]
@@ -430,6 +448,13 @@ public sealed class ZaloPersonalPeopleListTests
     [InlineData("\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16", false)]
     [InlineData("12\u201334", false)]
     [InlineData("Lan \u2764\uFE0F 2", false)]
+    // Chữ số Ả Rập-Ấn, Devanagari và chữ số toán học (ngoài BMP).
+    [InlineData("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669", true)]
+    [InlineData("\u0966\u0967\u0968\u0969\u096A\u096B\u096C\u096D\u096E\u096F", true)]
+    [InlineData("\U0001D7CE\U0001D7CF\U0001D7D0\U0001D7D1\U0001D7D2\U0001D7D3\U0001D7D4", true)]
+    [InlineData("\u0660\u0661\u0662\u0663\u0664\u0665", false)]
+    [InlineData("Lan \u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667", false)]
+    [InlineData("\u0966\u0967\u0968\u0969\u096A\u096B\u096C Lan", false)]
     public void Phone_only_names_in_disguise(string name, bool expected)
         => Assert.Equal(expected, ZaloPersonalPeopleRules.IsPhoneOnly(name));
 }
