@@ -1180,8 +1180,8 @@
     // Số chép từ nơi khác hay bị bọc ký tự ẩn: loại Cf và vài ký tự không hiện thuộc loại khác.
     const shown = name.replace(/[\p{Cf}\u034F\u115F\u1160\u2800\u3164\uFE00-\uFE0F\uFFA0]/gu, '')
     if (!shown.trim()) return ''
-    // Chữ số, ngoặc, dấu cộng, chấm có cả dạng toàn chiều rộng; gạch nối gồm mọi loại gạch và dấu trừ.
-    return /^[0-9\uFF10-\uFF19\s+.()\p{Pd}\u2212\uFF08\uFF09\uFF0B\uFF0E]+$/u.test(shown) && shown.replace(/[^0-9\uFF10-\uFF19]/g, '').length >= 7 ? '' : name
+    // Chữ số là mọi chữ số thập phân Unicode (loại Nd); ngoặc, dấu cộng, chấm có cả dạng toàn chiều rộng; gạch nối gồm mọi loại gạch và dấu trừ.
+    return /^[\p{Nd}\s+.()\p{Pd}\u2212\uFF08\uFF09\uFF0B\uFF0E]+$/u.test(shown) && (shown.match(/\p{Nd}/gu)?.length ?? 0) >= 7 ? '' : name
   }
   /** Danh sách bạn bè → [{ id, name, avatar }], null khi không có dòng nào đọc được. Chỉ đọc đúng các trường dùng tới; số điện thoại không bao giờ được đụng. */
   const readFriendPeople = payload => {

@@ -1684,6 +1684,10 @@ test('tên người: gộp khoảng trắng, bỏ ký tự điều khiển, cắ
   for (const phone of ['0912\u2013345\u2013678', '0912\u2014345 678', '\u221284 912 345 678', '\uFF10\uFF19\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18', '\uFF08\uFF10\uFF19\uFF11\uFF09 234\uFF0E5678',
     '0912\uFE0F345678', '\u31640912345678', '0912\u034F345678', '\u28000912 345 678']) assert.equal(core.personName(phone), '', JSON.stringify(phone))
   for (const name of ['Lan \u2013 0912345678', 'Nhà 12\u201314', 'Lan\u3164 0912345678', 'Kho \uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17', '\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16', '12\u201334', 'Lan \u2764\uFE0F 2']) assert.equal(core.personName(name), name, JSON.stringify(name))
+  // Chữ số Ả Rập-Ấn, Devanagari và chữ số toán học (ngoài BMP), trùng ví dụ của bên CRM.
+  for (const phone of ['\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669', '\u0966\u0967\u0968\u0969\u096A\u096B\u096C\u096D\u096E\u096F',
+    '\u{1D7CE}\u{1D7CF}\u{1D7D0}\u{1D7D1}\u{1D7D2}\u{1D7D3}\u{1D7D4}']) assert.equal(core.personName(phone), '', JSON.stringify(phone))
+  for (const name of ['\u0660\u0661\u0662\u0663\u0664\u0665', 'Lan \u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667', '\u0966\u0967\u0968\u0969\u096A\u096B\u096C Lan']) assert.equal(core.personName(name), name)
   assert.equal(core.personName('Lan 0912345678'), 'Lan 0912345678')
   assert.equal(core.personName('\u202ALan 0912345678\u202C'), '\u202ALan 0912345678\u202C')
   assert.equal(core.personName('\u200B123456'), '\u200B123456')

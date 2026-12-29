@@ -264,7 +264,8 @@
   const namesAsked = () => { const n = state.setup?.steps?.names; return n ? n.state === 'done' : state.groupNames?.status === 'done' }
   const namesSub = () => { const n = state.setup?.steps?.names; return n?.missing ? `còn ${n.missing}` : namesAsked() ? 'xong' : n ? 'còn 0' : '' }
   /* Đưa bạn bè lên CRM (1.19.0): thẻ hỏi khi chưa trả lời; công tắc khi đã trả lời hoặc đang chờ xoá. */
-  let peopleBusy = false, peopleNote = null // câu báo sau một lần bấm, chỉ còn đúng khi lựa chọn chưa đổi tiếp
+  let agreeing = false, declining = false, peopleTurn = 0 // lời bật và lời tắt đang chờ trả lời; số của lần bấm mới nhất
+  let peopleNote = null // câu báo sau một lần bấm, chỉ còn đúng khi lựa chọn chưa đổi tiếp
   const peopleKey = p => JSON.stringify([state.pairedUid, p?.choice, p?.version, p?.pendingOff])
   const sentWhen = at => {
     const date = new Date(at), time = date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
@@ -281,17 +282,20 @@
     b.onkeydown = event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }
     return b
   }
+  /* Lời từ chối luôn được nhận, kể cả khi lời bật còn chờ CRM; lời bật thì đợi mọi lời trước xong. */
   async function answerPeople(on) {
-    if (peopleBusy) return
-    peopleBusy = true
+    if (declining || on && agreeing) return
+    const turn = ++peopleTurn
+    on ? agreeing = true : declining = true
     try {
       peopleNote = null; drawPeople()
-      await sendPeopleChoice(on)
-    } finally { peopleBusy = false; drawPeople() }
+      await sendPeopleChoice(on, turn)
+    } finally { on ? agreeing = false : declining = false; drawPeople() }
   }
-  async function sendPeopleChoice(on) {
+  async function sendPeopleChoice(on, turn) {
     const reply = await send({ type: 'people-share', uid: state.pairedUid, on, version: state.people.version })
     await refreshState() // vẽ theo lựa chọn và phiên bản mới; không tự gửi lại
+    if (turn !== peopleTurn) return // đã bấm tiếp: câu báo của lần này không còn đúng
     const p = state.people
     // Tắt mà CRM chưa xác nhận thì ý định đã được giữ: dòng "Đang chờ xoá" đã nói đủ.
     const text = reply?.ok || reply?.reason === 'chua-ghep' || (!on && p?.pendingOff) ? '' : reply?.reason === 'da-doi' ? 'Lựa chọn vừa được đổi ở máy khác. Xem lại rồi bấm lần nữa.' : 'Chưa đổi được, hãy thử lại.'
@@ -304,7 +308,7 @@
     node('p', 'Mọi nhân viên vào được Inbox của CRM đều xem được. Không gửi trường số điện thoại (nhưng tên bạn tự đặt có thể chứa số), không gửi chat ẩn.', card)
     node('p', 'Nếu tài khoản có bạn bè riêng tư, hãy ẩn chat với họ trong Zalo trước, hoặc bấm "Không đưa lên".', card)
     // Hai nút giống hệt nhau, không chọn sẵn: người giữ tài khoản phải tự quyết.
-    const acts = node('div', null, card, 'acts-row'); choiceButton(acts, 'Đồng ý đưa lên', () => answerPeople(true)); choiceButton(acts, 'Không đưa lên', () => answerPeople(false))
+    const acts = node('div', null, card, 'acts-row'); choiceButton(acts, 'Đồng ý đưa lên', () => answerPeople(true)); choiceButton(acts, 'Không đưa lên', () => answerPeople(false)).dataset.refuses = 'true'
   }
   function buildSwitch(box) {
     const section = node('section', null, box), toggle = choiceButton(section, '', () => { if (Date.now() >= settledAt) answerPeople(toggle.getAttribute('aria-checked') !== 'true') }, 'switch')
@@ -329,12 +333,13 @@
       }
     }
     if (!kind) return
-    // aria-disabled chứ không disabled: nút đang chọn vẫn giữ bàn phím trong lúc chờ CRM.
-    for (const b of box.querySelectorAll('button')) b.setAttribute('aria-disabled', String(peopleBusy))
     if (kind === 'switch') {
-      box.querySelector('[role="switch"]').setAttribute('aria-checked', String(!p.pendingOff && p.choice === 'dong-y'))
+      const toggle = box.querySelector('[role="switch"]'), on = !p.pendingOff && p.choice === 'dong-y'
+      toggle.setAttribute('aria-checked', String(on)); toggle.dataset.refuses = String(on) // đang bật thì bấm là tắt
       setText(box.querySelector('[data-part="status"]'), shareLine(p))
     }
+    // aria-disabled chứ không disabled: nút đang chọn vẫn giữ bàn phím trong lúc chờ CRM.
+    for (const b of box.querySelectorAll('button')) b.setAttribute('aria-disabled', String(declining || agreeing && b.dataset.refuses !== 'true'))
     setText(box.querySelector('[data-part="note"]'), peopleNote?.key === peopleKey(p) ? peopleNote.text : '')
   }
   function updateHome() {

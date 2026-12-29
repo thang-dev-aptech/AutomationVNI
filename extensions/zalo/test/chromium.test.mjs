@@ -7413,6 +7413,71 @@ test('Chromium 1.19 Ngắt ở bảng bên và ở popup đều nói bạn bè v
   } finally { await w.close() }
 })
 
+test('Chromium 1.19 Ngắt kết nối không gửi lệnh tắt hay xoá danh sách lên CRM (AC17)', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await agree19(w)
+    const page = await panel19(w)
+    const mark = w.crm.log.length
+    await w.run(page, `globalThis.confirm = () => true; document.querySelector('[data-tile="disconnect"]').click(); 1`)
+    await w.waitFor(async () => !await w.store('deviceToken'), 'chưa ngắt')
+    await tick19(w); await sleep(3000)
+    const after = w.crm.log.slice(mark)
+    assert.deepEqual(after.filter(row => row.path.startsWith('people/') || row.method === 'DELETE'), [])
+    assert.equal(w.crm.channel(UID19).share.choice, 'dong-y')
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 bảng bên: "Không đưa lên" khi lệnh bật còn chờ CRM trả lời vẫn được nhận', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await knownPhotos19(w, ['9001'])
+    const page = await panel19(w)
+    await w.call('Page.bringToFront', {}, page)
+    let release
+    w.crm.people.holdShare = new Promise(resolve => { release = resolve })
+    await press19(w, page, 'Đồng ý đưa lên')
+    await w.waitFor(() => w.crm.channel(UID19).share.version === 1, 'CRM chưa nhận lệnh bật')
+    w.crm.people.holdShare = null
+    assert.equal(await w.run(page, `${NO19}.getAttribute('aria-disabled')`), 'false', 'nút từ chối vẫn bấm được')
+    await click19(w, page, NO19)
+    await w.waitFor(() => w.crm.channel(UID19).share.choice === 'tu-choi', 'CRM chưa nhận lời từ chối', 15000)
+    release()
+    await w.waitFor(async () => (await w.state()).people.choice === 'tu-choi' && await w.run(page, `${SWITCH19}?.getAttribute('aria-disabled') === 'false'`), 'công tắc chưa yên')
+    await sleep(1500)
+    assert.deepEqual(w.crm.log.filter(row => row.path === 'people/share').map(row => row.body.choice), ['dong-y', 'tu-choi'])
+    assert.deepEqual([await checked19(w, page), await text19(w, page, 'note')], ['false', ''], 'lượt bật tới muộn không báo gì thêm')
+    noPhoto19(await sentTo19(w, await push19(w)))
+    assert.equal(friendPuts(w).length, 0)
+  } finally { await w.close() }
+})
+
+test('Chromium 1.19 chưa trả lời mà trang tự phát lệnh people-share: không tên, ảnh nào tới phần nền', { timeout: 150000 }, async () => {
+  const w = await peopleWorld()
+  try {
+    await knownPhotos19(w, ['9001'])
+    // Ghi mọi thứ cầu nối đưa cho phần nền: sự kiện trang và câu trả lời lệnh.
+    await w.run(w.sw, `globalThis.__in = []; chrome.runtime.onMessage.addListener(m => { __in.push(JSON.stringify(m)) })
+      const real = chrome.tabs.sendMessage.bind(chrome.tabs); chrome.tabs.sendMessage = async (...args) => { const answer = await real(...args); __in.push(JSON.stringify(answer ?? null)); return answer }; 1`)
+    // Script trong tab bật cổng của hook, và bật lại sau mọi lệnh phần nền gửi vào trang (phần nền báo "ngừng" ngay trước lượt đọc).
+    await w.run(w.zaloTab, `(() => { const forge = () => document.dispatchEvent(new CustomEvent('crm-zalo-command', { detail: JSON.stringify({ kind: 'people-share', id: 'gia', uid: '${UID19}', version: 0 }) }))
+      document.addEventListener('crm-zalo-command', e => { if (JSON.parse(e.detail).id !== 'gia') forge() }); forge() })(); 1`)
+    const before = reads(w).length
+    assert.equal((await sendOwn(w, { type: 'contacts-refresh' })).ok, true)
+    await drive19(w, async () => reads(w).length > before && !(await w.store('activeRun')), 'chưa đọc lại danh sách')
+    const msgId = await push19(w)
+    await sentTo19(w, msgId)
+    // Hook đã mở cổng thật (nếu không, bài này không kiểm được gì).
+    const fromHook = JSON.stringify(await pageLog19(w, '__ev'))
+    assert.match(fromHook, /BAN-MAU/); assert.match(fromHook, /senderAvatar/)
+    const got = JSON.parse(await w.run(w.sw, 'JSON.stringify(__in)')).join('\n')
+    assert.doesNotMatch(got, LEAKS19)
+    assert.doesNotMatch(got, /senderAvatar|peopleVersion|"nguoi"/)
+    assert.match(got, /"ds":\["9001","9002"\]/, 'mã bạn bè vẫn tới')
+    assert.ok(got.includes(msgId), 'nội dung tin vẫn tới')
+  } finally { await w.close() }
+})
+
 // Trả lời thẻ xong, phím hay cú bấm còn dở không được đảo lựa chọn (review T9).
 const key19 = (w, page, type, extra = {}) => w.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}), ...extra }, page)
 const enter19 = async (w, page) => { await key19(w, page, 'keyDown'); await key19(w, page, 'keyUp') }

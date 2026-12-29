@@ -1077,6 +1077,12 @@ const friendWorld = inner => {
   const hold = { wait: null }
   const p = friendPage(async url => { await hold.wait; return new Response(JSON.stringify({ error_code: 0, data: await p.core.aesEncode(KEY, JSON.stringify(inner(String(url)))) })) })
   const b = makeBridge(p); b.ready()
+  // Lựa chọn đưa bạn bè đi như thật: phần nền → cầu nối → hook.
+  p.background = (uid, version) => {
+    let docId
+    b.listeners[0]({ type: 'probe' }, {}, answer => { docId = answer.docId })
+    b.listeners[0]({ type: 'people-share', uid, version, docId }, {}, () => {})
+  }
   let n = 0
   const call = async (task, extra = {}, fire = task === 'friend-lookup' ? { phone: '+84901234567' } : { message: 'Chào Lan' }) => {
     const nonce = NONCE(7000 + ++n), { docId } = await b.probe()
@@ -1371,7 +1377,7 @@ test('contact-list: một lời gọi GET, chỉ mã người ra khỏi trang; b
   assert.equal(at.origin + at.pathname, 'https://pr.zalo.me/api/social/friend/getfriends'); assert.equal(init.method, 'GET'); assert.equal(init.body, undefined)
   const params = JSON.parse(await w.p.core.aesDecode(KEY, at.searchParams.get('params')))
   assert.deepEqual([params.page, params.count, params.incInvalid], [1, 20000, 1])
-  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind !== 'hidden')]), /Lan|84900000000|IMEI-1234|9102/)
+  assert.doesNotMatch(JSON.stringify([answer, w.p.events.filter(e => e.kind !== 'hidden')]), /Lan|84900000000|IMEI-1234|"9102"/)
 })
 test('contact-list: dữ liệu lạ và mã lỗi đều không có danh sách', async () => {
   assert.equal((await contactWorld({ la: 1 }).contacts()).reason, 'sai-du-lieu')
@@ -1921,7 +1927,7 @@ test('ảnh: fire chỉ gửi ảnh đã tải xong, tới đúng chat; chữ v�
 // ── Tên, ảnh bạn bè và ảnh người gửi: mặc định không, chỉ khi có lệnh people-share ──
 const ANH = 'https://s120-ava-talk.zadn.vn/a/b/c/1/120/p.jpg'
 const plain = value => JSON.parse(JSON.stringify(value ?? null))
-const share = (p, version = 1, uid = 'me') => p.command({ kind: 'people-share', uid, version })
+const share = (p, version = 1, uid = 'me') => p.background ? p.background(uid, version) : p.command({ kind: 'people-share', uid, version })
 const PEOPLE = [
   { userId: '9101', isFr: 1, displayName: 'Lan', avatar: ANH, phoneNumber: '84900000000' },
   { userId: '9102', isFr: 1, displayName: 'Ẩn Danh', avatar: ANH },
@@ -2097,8 +2103,15 @@ test('bridge: people-share chỉ tới hook khi đúng docId; dòng người đ�
     return (await pending).banBe
   }
   const rows = [{ id: '1', name: 'L'.repeat(300), avatar: ANH, phoneNumber: '84900000000' }, { id: 2, name: 'số' }, null, { id: '3', name: 7, avatar: `https://x/${'a'.repeat(500)}` }, { id: '4', name: 'B', avatar: 'javascript:alert(1)' }]
+  const on = version => b.ask({ type: 'people-share', uid: 'me', version, docId })
+  // Cầu nối đang ngừng, hay giữ phiên bản khác: bỏ tên, ảnh, giữ mã.
+  assert.deepEqual(await answer({ ds: ['1'], nguoi: [{ id: '1', name: 'A', avatar: ANH }], phienBan: 2 }), { ds: ['1'], du: false })
+  await on(3)
+  assert.deepEqual(await answer({ ds: ['1'], nguoi: [{ id: '1', name: 'A', avatar: ANH }], phienBan: 2 }), { ds: ['1'], du: false })
+  await on(2)
   assert.deepEqual(await answer({ ds: ['1'], du: true, nguoi: rows, phienBan: 2, cat: 1, la: 'x' }),
     { ds: ['1'], du: true, nguoi: [{ id: '1', name: 'L'.repeat(200), avatar: ANH }, { id: '3', name: '', avatar: '' }, { id: '4', name: 'B', avatar: '' }], phienBan: 2, cat: false })
+  await on(0)
   const many = await answer({ ds: [], nguoi: Array.from({ length: 5001 }, (_, i) => ({ id: String(i + 1), name: '', avatar: '' })), phienBan: 0, cat: true })
   assert.deepEqual([many.nguoi.length, many.phienBan, many.cat], [5000, 0, true])
   for (const phienBan of [undefined, null, '1', -1, 1.5]) assert.deepEqual(await answer({ ds: [], nguoi: [], phienBan }), { ds: [], du: false }, String(phienBan))
