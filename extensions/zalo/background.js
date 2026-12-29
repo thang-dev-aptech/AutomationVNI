@@ -448,7 +448,10 @@ const checkTabs = async () => {
     else tabs.delete(id)
   }
   for (const id of tabs.keys()) {
-    if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) tabs.delete(id)
+    if (!current.has(id) && (tabVersions.get(id) || 0) === (versions.get(id) ?? tabVersions.get(id) ?? 0)) {
+      tabs.delete(id)
+      silentTabs.delete(id) // tab đã chuyển sang trang khác
+    }
   }
   // Dọn hàng của tab đã đóng trong hiddenTabs/tabDocs: đọc rồi ghi trong locked(), như noteDoc/setHiddenTab,
   // để không ghi đè bản mới (vd. noteDoc vừa đặt hiddenTabs[tab] = '' sau khi tải lại) bằng ảnh chụp cũ.
@@ -493,7 +496,7 @@ const statusOf = (state, knowsHidden) => {
   if (!state.deviceToken) return state.needsPair ? 'needs-pair' : 'not-paired'
   if (state.blocked) return 'wrong-account'
   const open = [...tabs.values()].filter(Boolean)
-  if (!open.includes(state.pairedUid)) return open.length ? 'wrong-account' : 'no-tab'
+  if (!open.includes(state.pairedUid)) return open.length ? 'wrong-account' : silentTabs.size ? 'tab-silent' : 'no-tab'
   if (!knowsHidden) return 'waiting-hidden'
   return state.netError ? 'offline' : 'connected'
 }
@@ -579,6 +582,7 @@ const missingAccountReason = async state => {
   if (!found.length) return 'no-tab'
   if (state.observed?.uid && found.some(tab => tab.uid === state.observed.uid)) return ''
   if (state.observed?.uid && found.some(tab => tab.uid)) return 'other-account' // đang đổi tài khoản, hoặc tab của tài khoản đã thấy vừa đóng
+  if (found.some(tab => silentTabs.has(tab.id))) return 'tab-silent' // đã mở sẵn mà chưa trả lời: tải lại hay mở thêm không phải việc đầu tiên
   if (found.some(tab => tab.hookReady)) return 'not-logged-in'
   return found.some(tab => tab.complete) ? 'reload-tab' : 'loading' // Chrome không gắn tiện ích vào tab đã mở từ trước khi cài
 }

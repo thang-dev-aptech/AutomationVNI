@@ -3297,7 +3297,11 @@ const docGateEvent = (w, id, uid, kind, docId, docOrigin, extra = {}, wait = tru
 }
 const docGateDrainPanel = (w, id) => w.run(w.sw, `panelEvent(${id}, () => 1).then(() => 1)`)
 const docGateDrainLock = w => w.run(w.sw, 'locked(() => 1).then(() => 1)')
-const docGateHold = w => w.run(w.sw, 'globalThis.__lockRelease = null; locked(() => new Promise(r => { globalThis.__lockRelease = r })); 1')
+const docGateHold = async w => {
+  await w.run(w.sw, 'globalThis.__lockRelease = null; locked(() => new Promise(r => { globalThis.__lockRelease = r })); 1')
+  // Khoá có thể còn người giữ: chỉ đi tiếp khi lượt giữ này đã vào khoá thật.
+  await w.waitFor(async () => await w.run(w.sw, "typeof __lockRelease === 'function'"), 'chưa giữ được khoá')
+}
 const docGateRelease = w => w.run(w.sw, '__lockRelease(); 1')
 const docGateChat = { ownerUid: '', chat: { threadId: 'panel-a', isGroup: false } }
 const docGateOrigin = (w, id) => w.run(w.sw, `chrome.storage.session.get('tabDocs').then(x => (x.tabDocs?.[${id}]?.docOrigin || 0) + 100000)`)
@@ -7454,20 +7458,6 @@ refusal19('bấm đúp chuột', async (w, page) => {
   await click19(w, page, SWITCH19, 2)
 })
 
-test('Chromium 1.19 Ngắt khi tab Zalo treo không trả lời vẫn xong và dọn sạch', { timeout: 150000 }, async () => {
-  const w = await peopleWorld()
-  try {
-    await agree19(w)
-    // Phần nền vừa thức dậy, lượt hỏi các tab không bao giờ xong.
-    await w.run(w.sw, 'tabs.clear(); tabsChecked = new Promise(() => {}); 1')
-    await w.run(w.popup, "globalThis.__done = ''; chrome.runtime.sendMessage({ type: 'disconnect' }).then(reply => { __done = JSON.stringify(reply ?? null) }); 1")
-    await w.waitFor(async () => await w.run(w.popup, '__done') === '{"ok":true}', 'Ngắt bị treo', 30000)
-    await w.run(w.sw, 'tabsChecked = null; 1') // get-state cũng đợi lượt hỏi tab: trả lại để đọc được trạng thái
-    assert.equal((await w.state()).connected, false)
-    for (const key of ['deviceToken', 'peopleShare', 'peopleSent', 'contactIds']) assert.equal(await w.store(key), null, key)
-  } finally { await w.close() }
-})
-
 for (const [name, other] of [['đúng lượt ấy thì thôi hẹn đọc lại', false], ['của lượt khác thì vẫn giữ lời hẹn', true]]) {
   test(`Chromium 1.19 CRM trả 200 muộn sau khi đã bỏ cuộc: ${name}`, { timeout: 150000 }, async () => {
     const w = await peopleWorld()
@@ -7501,6 +7491,7 @@ const frozen19 = async (w, id) => {
   assert.equal(await w.run(w.sw, `Promise.race([chrome.tabs.sendMessage(${id}, { type: 'probe' }).then(() => 'trả lời', () => 'lỗi'), new Promise(resolve => setTimeout(resolve, 1500, 'im lặng'))])`), 'im lặng', 'tab chưa đứng thật')
   await w.run(w.sw, 'tabs.clear(); tabsChecked = null; 1')
 }
+const SILENT19 = 'Tab Zalo đang mở chưa trả lời. Hãy bấm vào tab đó.'
 const within19 = (w, session, expression, ms) => w.run(session, `Promise.race([Promise.resolve(${expression}), new Promise(resolve => setTimeout(resolve, ${ms}, 'QUÁ HẠN'))])`)
 
 test('Chromium 1.19 tab đóng băng: Ngắt vẫn xoá mã máy, popup và bảng bên đều báo đã ngắt', { timeout: 150000 }, async () => {
@@ -7518,6 +7509,9 @@ test('Chromium 1.19 tab đóng băng: Ngắt vẫn xoá mã máy, popup và bả
     await w.waitFor(async () => (await w.run(page, 'document.body.textContent')).includes('Chưa kết nối'), 'bảng bên chưa báo đã ngắt', 15000)
     assert.doesNotMatch(await w.run(page, 'document.body.textContent'), /● Đã kết nối/)
     await w.waitFor(async () => !(await w.run(w.popup, 'document.body.innerText')).includes('Đã nối'), 'popup còn ghi Đã nối', 15000)
+    for (const key of ['deviceToken', 'peopleShare', 'peopleSent', 'contactIds']) assert.equal(await w.store(key), null, key)
+    // Chưa ghép mà tab duy nhất đang im lặng: chỉ vào tab đã mở, không bảo mở thêm.
+    assert.equal((await w.state()).accountMissing, 'tab-silent')
   } finally { await w.close() }
 })
 
@@ -7529,6 +7523,8 @@ test('Chromium 1.19 tab đóng băng: "Không đưa lên" tới CRM, công tắc
     await frozen19(w, id)
     await press19(w, page, 'Không đưa lên')
     await w.waitFor(async () => await checked19(w, page) === 'false' && await w.run(page, `${SWITCH19}.getAttribute('aria-disabled') === 'false'`), 'công tắc còn mờ sau 10 giây', 10000)
+    assert.equal((await w.state()).status, 'tab-silent')
+    await w.waitFor(async () => (await w.run(w.popup, 'document.body.innerText')).includes(SILENT19), 'popup chưa nhắc bấm vào tab đang mở', 15000)
     assert.equal(w.crm.channel(UID19).share.choice, 'tu-choi')
     assert.equal(await w.run(w.sw, `tabs.get(${id})`), '', 'tab im lặng là tài khoản chưa rõ, không bị coi như không có')
     assert.equal(await w.run(w.sw, 'load().then(hiddenKnown)'), false)

@@ -1,15 +1,19 @@
 'use strict'
 const $ = id => document.getElementById(id)
+// Tab đóng băng hay treo: việc cần làm là đánh thức nó.
+const TAB_SILENT = 'Tab Zalo đang mở chưa trả lời. Hãy bấm vào tab đó.'
 // Trạng thái kênh khi đã ghép: [chữ trên viên, màu viên, gợi ý dưới tên Zalo].
 const STATUS = {
   connected: ['Đã nối', 'green', ''],
   'no-tab': ['Chưa thấy tab Zalo', 'orange', 'Hãy mở chat.zalo.me. Tin chỉ về CRM khi tab Zalo đang mở.'],
+  'tab-silent': ['Tab Zalo chưa trả lời', 'orange', TAB_SILENT],
   'wrong-account': ['Sai tài khoản', 'orange', 'Zalo đang mở không phải tài khoản đã ghép, hoặc CRM đã ngừng tài khoản này. Hãy mở đúng tài khoản. Muốn ghép tài khoản khác thì ngắt kết nối trước.'],
   'waiting-hidden': ['Đang chờ Zalo', 'blue', 'Tiện ích đợi Zalo tải xong danh sách chat ẩn rồi mới chuyển tin, để không chuyển nhầm.'],
   offline: ['Không tới được CRM', 'orange', 'Tin đang được giữ trên máy này và sẽ tự gửi lại.'],
 }
 // Chưa ghép và không tab nào cho thấy tài khoản Zalo: việc cần làm.
 const ACCOUNT_MISSING = {
+  'tab-silent': TAB_SILENT,
   'no-access': 'Chrome đang chặn tiện ích trên chat.zalo.me. Vào chrome://extensions → Chi tiết → Quyền truy cập trang web, bật chat.zalo.me rồi tải lại tab Zalo.',
   'no-tab': 'Chưa mở tab Zalo. Hãy mở chat.zalo.me và đăng nhập, hoặc bấm Kết nối để tiện ích tự mở.',
   'reload-tab': 'Tab Zalo đã mở từ trước khi cài hoặc cập nhật tiện ích. Hãy tải lại tab Zalo (F5), hoặc bấm Kết nối để tiện ích tự tải lại.',
