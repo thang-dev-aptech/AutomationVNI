@@ -9,7 +9,8 @@ import { IMAGE_TYPES } from '../../inbox/components/zaloPersonalSendText'
 import { createZaloRequestId } from '../../inbox/components/zaloReply'
 import campaignApi from '../api/campaignApi'
 import {
-  GROUPS_ONLY, OFF, campaignStatus, errorText, fromLocalInput, isFuture, minuteOfTime, refusalOf, timeOfMinute, toLocalInput,
+  GROUPS_ONLY, OFF, STARTED_ELSEWHERE, campaignStatus, errorText, fromLocalInput, isFuture, keptText, minuteOfTime, refusalOf,
+  timeOfMinute, toLocalInput,
 } from '../campaignText'
 import CampaignImage from './CampaignImage'
 import CampaignPreview from './CampaignPreview'
@@ -38,6 +39,10 @@ export default function CampaignForm({ detail, reason }) {
   const [replies, setReplies] = useState([])
   const [values, setValues] = useState(() => initialValues(detail))
   const [pick, setPick] = useState(EMPTY_PICK)
+  // Người nhận đang lưu trong bản nháp mở lại. null khi không có gì để giữ, hoặc đã lưu danh sách khác đè lên.
+  const [kept, setKept] = useState(() => (
+    !editingSent && detail?.recipients?.groups + detail?.recipients?.people > 0 ? detail.recipients : null))
+  const [keep, setKeep] = useState(() => !!kept)
   const [image, setImage] = useState(null)
   const [keepImage, setKeepImage] = useState(() => !!detail?.hasImage && detail.imageKept !== false)
   const [previewId, setPreviewId] = useState(null)
@@ -66,13 +71,15 @@ export default function CampaignForm({ detail, reason }) {
   const off = setup?.mode === 'Off'
   const groupsOnly = setup?.mode === 'Groups'
   const set = (key) => (event) => setValues((old) => ({ ...old, [key]: event.target.value }))
+  const canKeep = !!kept && channelId === detail.channelId
+  const keeping = canKeep && keep
+  const chooseKeep = (next) => { setKeep(next); setPick(EMPTY_PICK) }
 
   const changeAccount = (event) => {
     const next = event.target.value
     if (next === channelId) return
-    // Người nhận thuộc tài khoản cũ: bỏ nháp cũ, không sửa đè lên nó.
-    draft.current = { id: null, version: null, requestId: createZaloRequestId(), lost: null }
-    setPick(EMPTY_PICK)
+    // Người nhận thuộc tài khoản cũ nên phải chọn lại. Nháp thì vẫn là nháp đó, không tạo thêm.
+    chooseKeep(false)
     setValues((old) => ({ ...old, channelId: next }))
   }
 
@@ -109,6 +116,7 @@ export default function CampaignForm({ detail, reason }) {
     stopAfter: fromLocalInput(values.stopAfter),
     keepImage: !image && keepImage,
     version: draft.current.version,
+    keepRecipients: keeping,
   })
 
   const save = async () => {
@@ -118,6 +126,7 @@ export default function CampaignForm({ detail, reason }) {
     if (current.id) {
       if (current.version == null) current.version = (await campaignApi.get(current.id)).version
       await campaignApi.update(current.id, { ...form, version: current.version }, file)
+      if (!form.keepRecipients) setKept(null)
     } else {
       const content = JSON.stringify({ ...form, image: image?.url ?? null })
       let created
@@ -161,7 +170,11 @@ export default function CampaignForm({ detail, reason }) {
         campaignId={previewId}
         onBack={() => setPreviewId(null)}
         onStarted={() => navigate(`/campaigns/${previewId}`)}
-        onLoaded={(value) => { draft.current.version = value.version }}
+        onElsewhere={() => navigate(`/campaigns/${previewId}`, { state: { notice: STARTED_ELSEWHERE } })}
+        onLoaded={(value) => {
+          draft.current.version = value.version
+          if (keeping && value.recipients) setKept(value.recipients)
+        }}
       />
     )
   }
@@ -193,9 +206,24 @@ export default function CampaignForm({ detail, reason }) {
           </label>
         )}
 
-        {!editingSent && channelId && (
-          <RecipientPicker channelId={channelId} groupsOnly={groupsOnly} value={pick} onChange={setPick} />
-        )}
+        {!editingSent && channelId && (keeping ? (
+          <fieldset className="crm-campaign-recipients">
+            <legend>Gửi tới</legend>
+            <div className="crm-campaign-inline">
+              <span>{keptText(kept)}</span>
+              <Button type="button" variant="secondary" size="sm" onClick={() => chooseKeep(false)}>Chọn lại</Button>
+            </div>
+          </fieldset>
+        ) : (
+          <>
+            {canKeep && (
+              <div className="crm-campaign-inline">
+                <Button type="button" variant="ghost" size="sm" onClick={() => chooseKeep(true)}>Giữ danh sách cũ</Button>
+              </div>
+            )}
+            <RecipientPicker channelId={channelId} groupsOnly={groupsOnly} value={pick} onChange={setPick} />
+          </>
+        ))}
 
         <label className="crm-campaign-field">
           <span>Mẫu</span>

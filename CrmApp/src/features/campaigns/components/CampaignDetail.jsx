@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../auth/useAuth'
 import Badge from '../../../shared/components/Badge'
 import Button from '../../../shared/components/Button'
@@ -7,7 +7,7 @@ import Card from '../../../shared/components/Card'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import campaignApi from '../api/campaignApi'
 import {
-  CANCEL_CONFIRM, OPEN_UNKNOWN, campaignStatus, countsByStatus, errorText, itemName, itemStatus, itemStatusText,
+  CANCEL_CONFIRM, OPEN_UNKNOWN, STARTED_ELSEWHERE, campaignStatus, countsByStatus, errorText, itemName, itemStatus, itemStatusText,
   refusalOf, situationText, statusLabel, statusVariant,
 } from '../campaignText'
 import CampaignImage from './CampaignImage'
@@ -73,7 +73,8 @@ export default function CampaignDetail({ id }) {
   const [page, setPage] = useState(1)
   const [reloadKey, setReloadKey] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  const { state: routeState } = useLocation()
+  const [notice, setNotice] = useState(() => routeState?.notice ?? '')
   const [confirm, setConfirm] = useState(null) // 'cancel' | 'resume' | 'retry'
   const { detail, items, error } = useLiveCampaign(id, filter, query, page, reloadKey)
 
@@ -158,7 +159,8 @@ export default function CampaignDetail({ id }) {
       </p>
 
       {needsPreview ? (
-        <CampaignPreview campaignId={id} onStarted={() => setReloadKey((key) => key + 1)} />
+        <CampaignPreview campaignId={id} onStarted={() => setReloadKey((key) => key + 1)}
+          onElsewhere={() => { setNotice(STARTED_ELSEWHERE); setReloadKey((key) => key + 1) }} />
       ) : (
         <>
           <p data-testid="campaign-counts">

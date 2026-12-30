@@ -3,22 +3,22 @@ import Button from '../../../shared/components/Button'
 import Card from '../../../shared/components/Card'
 import campaignApi from '../api/campaignApi'
 import {
-  AGREE, WARNING, countsByStatus, errorText, isFuture, itemName, itemReasonText, refusalOf, refusalText, summaryText,
+  AGREE, SKIPS_CLEARED, WARNING, errorText, isFuture, itemName, itemReasonText, refusalOf, refusalText, summaryText, whoText,
 } from '../campaignText'
 import useItems from '../useItems'
 import CampaignImage from './CampaignImage'
 import Pager from './Pager'
 
 /** Xem đúng bản nháp máy chủ đang giữ rồi mới được bấm "Bắt đầu". */
-export default function CampaignPreview({ campaignId, onStarted, onBack, onLoaded }) {
+export default function CampaignPreview({ campaignId, onStarted, onElsewhere, onBack, onLoaded }) {
   const [detail, setDetail] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [query, setQuery] = useState('')
   const [applied, setApplied] = useState('')
   const [page, setPage] = useState(1)
   const [excludedPage, setExcludedPage] = useState(1)
-  // Bỏ chọn giữ nguyên khi đổi trang, tìm hay tải lại: chỉ có thể gửi ít đi, không tự gửi thêm cho người đã bỏ.
-  const [skipped, setSkipped] = useState(() => new Set())
+  // Mã mục → có phải nhóm. Giữ khi đổi trang hay tìm; xoá khi nháp đã đổi, vì mục được tạo lại với mã mới.
+  const [skipped, setSkipped] = useState(() => new Map())
   const [agreed, setAgreed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -46,26 +46,37 @@ export default function CampaignPreview({ campaignId, onStarted, onBack, onLoade
     setBusy(true)
     setError('')
     try {
-      await campaignApi.start(campaignId, detail.version, [...skipped])
+      await campaignApi.start(campaignId, detail.version, [...skipped.keys()])
       onStarted?.()
     } catch (failure) {
       const refusal = refusalOf(failure)
+      if (refusal?.reason === 'khong-sua-duoc') {
+        onElsewhere?.()
+        return
+      }
+      let message = refusal ? refusalText(refusal.reason, refusal.details) : errorText(failure)
       if (refusal?.reason === 'can-xem-lai' || refusal?.reason === 'da-doi') {
+        if (skipped.size > 0) message = `${message}. ${SKIPS_CLEARED}`
+        setSkipped(new Map())
         setAgreed(false)
         setDetail(null)
         setPage(1)
         setExcludedPage(1)
         setReloadKey((key) => key + 1)
       }
-      setError(refusal ? refusalText(refusal.reason, refusal.details) : errorText(failure))
+      setError(message)
     } finally {
       setBusy(false)
     }
   }
 
-  const waiting = detail ? countsByStatus(detail.counts).Waiting : 0
-  const selected = Math.max(0, waiting - skipped.size)
-  const groupsOnly = !!recipients.rows?.length && recipients.rows.every((row) => row.isGroup)
+  // Danh sách của đúng lần tải này, không phải dòng còn sót của bản nháp trước.
+  const listed = recipients.loadedKey === reloadKey
+  const skippedGroups = [...skipped.values()].filter(Boolean).length
+  const skippedPeople = skipped.size - skippedGroups
+  const groups = Math.max(0, (detail?.recipients?.groups ?? 0) - skippedGroups)
+  const people = Math.max(0, (detail?.recipients?.people ?? 0) - skippedPeople)
+  const selected = groups + people
   const scheduled = isFuture(detail?.startAt)
   const reachable = detail?.estimate?.reachable
 
@@ -76,7 +87,7 @@ export default function CampaignPreview({ campaignId, onStarted, onBack, onLoade
       {detail && (
         <div className="crm-campaign-preview">
           <p className="crm-campaign-summary" data-testid="campaign-summary">
-            {summaryText(selected, groupsOnly, detail.estimate, scheduled)}
+            {summaryText(groups, people, detail.estimate, scheduled)}
           </p>
           {detail.stopAfter && reachable != null && reachable < selected && (
             <p className="crm-campaign-note">Chỉ kịp khoảng {reachable} người</p>
@@ -89,20 +100,20 @@ export default function CampaignPreview({ campaignId, onStarted, onBack, onLoade
               onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); search() } }} />
             <Button type="button" variant="secondary" size="sm" onClick={search}>Tìm</Button>
             {skipped.size > 0 && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setSkipped(new Set())}>
-                Chọn lại {skipped.size} người đã bỏ
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSkipped(new Map())}>
+                Chọn lại {whoText(skippedGroups, skippedPeople)} đã bỏ
               </Button>
             )}
           </div>
           {recipients.error && <p className="crm-campaign-alert" role="alert">{recipients.error}</p>}
           <ul className="crm-campaign-rows">
-            {recipients.rows?.map((row) => (
+            {listed && recipients.rows?.map((row) => (
               <li key={row.id}>
                 <label>
                   <input type="checkbox" checked={!skipped.has(row.id)}
                     onChange={() => setSkipped((old) => {
-                      const next = new Set(old)
-                      if (!next.delete(row.id)) next.add(row.id)
+                      const next = new Map(old)
+                      if (!next.delete(row.id)) next.set(row.id, !!row.isGroup)
                       return next
                     })} />
                   <strong>{itemName(row)}</strong>
@@ -137,7 +148,7 @@ export default function CampaignPreview({ campaignId, onStarted, onBack, onLoade
       )}
       <div className="crm-campaign-actions">
         {onBack && <Button type="button" variant="secondary" disabled={busy} onClick={onBack}>Quay lại sửa</Button>}
-        <Button type="button" variant="accent" isLoading={busy} disabled={!detail || !agreed || selected < 1} onClick={() => void start()}>
+        <Button type="button" variant="accent" isLoading={busy} disabled={!detail || !listed || !agreed || selected < 1} onClick={() => void start()}>
           Bắt đầu
         </Button>
       </div>

@@ -25,6 +25,8 @@ export function countsByStatus(counts) {
 
 export const WARNING = 'Gửi nhiều tin giống nhau từ Zalo cá nhân có thể khiến tài khoản bị hạn chế hoặc bị xoá khỏi nhóm. Giới hạn của CRM chỉ giảm rủi ro.'
 export const AGREE = 'Tôi đã đọc và đồng ý gửi'
+export const STARTED_ELSEWHERE = 'Chiến dịch đã được bắt đầu ở nơi khác. Kiểm tra danh sách người nhận'
+export const SKIPS_CLEARED = 'Các mục đã bỏ được chọn lại, hãy bỏ chọn lại nếu cần'
 export const GROUPS_ONLY = 'Hiện chỉ gửi được cho nhóm chat'
 export const OFF = 'Chiến dịch đang tắt trên máy chủ, nhờ Admin bật'
 export const CANCEL_CONFIRM = 'Các tin đang chờ sẽ không gửi nữa. Không chạy lại được.'
@@ -125,8 +127,14 @@ export function statusLabel(campaign) {
 export const statusVariant = (status) =>
   ({ Active: 'info', Paused: 'warning', Done: 'success' })[campaignStatus(status)] ?? 'default'
 
-export function summaryText(count, groupsOnly, estimate, scheduled) {
-  const who = `${count} ${groupsOnly ? 'nhóm' : 'người'}`
+export const whoText = (groups, people) =>
+  [groups > 0 && `${groups} nhóm`, people > 0 && `${people} người`].filter(Boolean).join(', ') || '0 người'
+
+export const keptText = ({ groups, people }) => `Giữ ${groups + people} người nhận đã chọn (${whoText(groups, people)})`
+
+export function summaryText(groups, people, estimate, scheduled) {
+  const count = groups + people
+  const who = whoText(groups, people)
   const days = estimate?.days ?? 0
   if (!count || !days) return who
   if (days > 1) return `${who}, khoảng ${days} ngày`

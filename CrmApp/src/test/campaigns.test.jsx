@@ -10,7 +10,7 @@ import { itemStatusText, refusalText, situationText } from '../features/campaign
 const setup = (mode = 'On') => ({ mode, accounts: [{ channelId: 'c1', name: 'Tuyển sinh 1', enabled: true }] })
 const detail = (extra) => ({ id: 'k1', name: 'Khai giảng', channelId: 'c1', accountName: 'Tuyển sinh 1', status: 'Draft',
   template: 'Chào {ten_khach}', fallbackName: 'bạn', hasImage: false, fromMinute: 480, toMinute: 1260, version: 1,
-  counts: { Waiting: 60 }, estimate: { days: 1, reachable: 60 }, ...extra })
+  counts: { Waiting: 60 }, recipients: { groups: 0, people: 60 }, estimate: { days: 1, reachable: 60 }, ...extra })
 const row = (n) => ({ id: `i${n}`, conversationId: `h${n}`, name: `Khách ${n}`, isGroup: false, status: 'Waiting', text: `Chào Khách ${n}` })
 
 describe('chiến dịch: tạo và xem trước', () => {
@@ -59,6 +59,7 @@ describe('chiến dịch: tạo và xem trước', () => {
         <Route path="/campaigns" element={<CampaignsFeature />} />
         <Route path="/campaigns/new" element={<CampaignsFeature />} />
         <Route path="/campaigns/:id" element={<CampaignsFeature />} />
+        <Route path="/campaigns/:id/edit" element={<CampaignsFeature />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -140,6 +141,150 @@ describe('chiến dịch: tạo và xem trước', () => {
     await screen.findByText('Chào Khách 1')
     expect(agree()).not.toBeChecked()
     expect(calls.filter((call) => call.method === 'get' && call.url.endsWith('/k1')).length).toBeGreaterThan(2)
+  })
+
+  const agree = () => screen.getByRole('checkbox', { name: 'Tôi đã đọc và đồng ý gửi' })
+  const puts = () => calls.filter((call) => call.method === 'put')
+  const accounts = [{ channelId: 'c1', name: 'Tuyển sinh 1' }, { channelId: 'c2', name: 'Tuyển sinh 2' }]
+  const changeToSecondAccount = async () => {
+    const select = screen.getByTestId('campaign-account')
+    await waitFor(() => expect(select.querySelector('option[value="c2"]')).not.toBeNull())
+    fireEvent.change(select, { target: { value: 'c2' } })
+  }
+
+  it.each(['can-xem-lai', 'da-doi'])('%s xoá lựa chọn bỏ người', async (reason) => {
+    let refused = false
+    handle = (config, body) => {
+      if (!refused && config.url.endsWith('/start')) { refused = true; return refuse(config, reason) }
+      return answer(config, body)
+    }
+    open()
+    await preview()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Khách 2' }))
+    fireEvent.click(agree())
+    fireEvent.click(button('Bắt đầu'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Các mục đã bỏ được chọn lại')
+    expect(await screen.findByRole('checkbox', { name: 'Khách 2' })).toBeChecked()
+    expect(screen.getByTestId('campaign-summary')).toHaveTextContent('60 người')
+    expect(agree()).not.toBeChecked()
+    fireEvent.click(agree())
+    fireEvent.click(button('Bắt đầu'))
+    await waitFor(() => expect(posted('/k1/start')).toHaveLength(2))
+    expect(posted('/k1/start')[1].body.skipItemIds).toEqual([])
+  })
+
+  it('khong-sua-duoc chuyển sang màn chi tiết và báo đã bắt đầu ở nơi khác', async () => {
+    let started = false
+    handle = (config, body) => {
+      if (config.url.endsWith('/start')) { started = true; return refuse(config, 'khong-sua-duoc') }
+      if (started && config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ status: 'Active' }))
+      return answer(config, body)
+    }
+    open()
+    await preview()
+    fireEvent.click(agree())
+    fireEvent.click(button('Bắt đầu'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('đã được bắt đầu ở nơi khác')
+    expect(screen.queryByRole('button', { name: 'Bắt đầu' })).toBeNull()
+  })
+
+  it('số nhóm và người lấy từ recipients trừ mục bị bỏ, không theo trang đang xem', async () => {
+    handle = (config, body) => {
+      if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ recipients: { groups: 2, people: 4 } }))
+      if (config.url.endsWith('/items/search') && body.filter === 'Waiting') {
+        return ok(config, { items: [{ ...row(1), isGroup: true }, row(2)], total: 6, pageSize: 50 })
+      }
+      return answer(config, body)
+    }
+    open()
+    await preview()
+    const summary = () => screen.getByTestId('campaign-summary')
+    expect(summary()).toHaveTextContent('2 nhóm, 4 người, xong trong hôm nay')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Khách 1' }))
+    expect(summary()).toHaveTextContent('1 nhóm, 4 người')
+  })
+
+  it('chỉ có nhóm thì chỉ nói nhóm; Bắt đầu khoá tới khi danh sách tải xong', async () => {
+    let release
+    handle = (config, body) => {
+      if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ recipients: { groups: 3, people: 0 } }))
+      if (config.url.endsWith('/items/search') && body.filter === 'Waiting') {
+        return new Promise((resolve) => { release = () => resolve(answer(config, body)) })
+      }
+      return answer(config, body)
+    }
+    open()
+    await fill()
+    fireEvent.click(button('Xem trước'))
+    const summary = await screen.findByTestId('campaign-summary')
+    expect(summary).toHaveTextContent('3 nhóm, xong trong hôm nay')
+    expect(summary).not.toHaveTextContent('người')
+    fireEvent.click(agree())
+    expect(button('Bắt đầu')).toBeDisabled()
+    release()
+    await waitFor(() => expect(button('Bắt đầu')).toBeEnabled())
+  })
+
+  const openSavedDraft = async () => {
+    handle = (config, body) => {
+      if (config.url.endsWith('/setup')) return ok(config, { mode: 'On', accounts })
+      if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ recipients: { groups: 2, people: 4 } }))
+      return answer(config, body)
+    }
+    open('/campaigns/k1/edit')
+    await screen.findByText('Giữ 6 người nhận đã chọn (2 nhóm, 4 người)')
+  }
+
+  it('mở lại bản nháp thì mặc định giữ người nhận', async () => {
+    await openSavedDraft()
+    expect(screen.queryByRole('radio', { name: /Nhóm chat/ })).toBeNull()
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Chào Khách 1')
+    expect(puts()[0].body).toMatchObject({ keepRecipients: true, groupIds: [], directIds: [], tagIds: [], version: 1 })
+    expect(posted('')).toHaveLength(0)
+  })
+
+  it('Chọn lại hiện bộ chọn rỗng; quay về giữ danh sách cũ được', async () => {
+    await openSavedDraft()
+    fireEvent.click(button('Chọn lại'))
+    expect(await screen.findByRole('checkbox', { name: /Nhóm một/ })).not.toBeChecked()
+    fireEvent.click(button('Giữ danh sách cũ'))
+    expect(screen.getByText('Giữ 6 người nhận đã chọn (2 nhóm, 4 người)')).toBeInTheDocument()
+    fireEvent.click(button('Chọn lại'))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Nhóm một/ }))
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Chào Khách 1')
+    expect(puts()[0].body).toMatchObject({ keepRecipients: false, groupIds: ['g1'] })
+    fireEvent.click(button('Quay lại sửa'))
+    // Danh sách cũ đã bị đè: không còn gì để quay về.
+    expect(screen.queryByRole('button', { name: 'Giữ danh sách cũ' })).toBeNull()
+  })
+
+  it('đổi tài khoản khi mở lại bản nháp thì sửa đúng nháp đó và phải chọn lại', async () => {
+    await openSavedDraft()
+    await changeToSecondAccount()
+    expect(screen.queryByRole('button', { name: 'Giữ danh sách cũ' })).toBeNull()
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Nhóm một/ }))
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Chào Khách 1')
+    expect(puts()[0].url).toBe('/zalo-personal/campaigns/k1')
+    expect(puts()[0].body).toMatchObject({ channelId: 'c2', keepRecipients: false, groupIds: ['g1'], version: 1 })
+    expect(posted('')).toHaveLength(0)
+  })
+
+  it('đổi tài khoản sau khi đã tạo nháp không tạo nháp thứ hai', async () => {
+    handle = (config, body) => (config.url.endsWith('/setup') ? ok(config, { mode: 'On', accounts }) : answer(config, body))
+    open()
+    await preview()
+    fireEvent.click(button('Quay lại sửa'))
+    await changeToSecondAccount()
+    const group = await screen.findByRole('checkbox', { name: /Nhóm một/ })
+    expect(group).not.toBeChecked()
+    fireEvent.click(group)
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Chào Khách 1')
+    expect(posted('')).toHaveLength(1)
+    expect(puts()[0].body).toMatchObject({ channelId: 'c2', requestId: posted('')[0].body.requestId, version: 1, keepRecipients: false })
   })
 
   it('mức Groups khoá hai cách chọn từng người', async () => {
