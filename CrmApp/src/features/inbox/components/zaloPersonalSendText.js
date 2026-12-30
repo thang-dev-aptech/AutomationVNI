@@ -28,7 +28,11 @@ const reasons = {
   'ban-cu-anh': 'Muốn gửi ảnh, hãy cập nhật tiện ích trên máy đang mở Zalo',
   'sai-anh': 'Chỉ gửi được ảnh JPG, PNG hoặc WebP, tối đa 8 MB',
   'loi-tai-anh': 'Chưa tải được ảnh lên Zalo, khách chưa nhận gì',
+  'rut-lai': 'Đã nhường cho tin của nhân viên',
+  'khong-lien-he': 'Khách có thẻ Không liên hệ Zalo',
 }
+
+export const campaignWaitingText = (name) => `Tin của chiến dịch “${name}” đang chờ. Tin bạn gửi sẽ đi trước.`
 
 export const NO_NAME = 'Bạn Zalo chưa có tên'
 export const PERSON_GONE = 'Người này không còn trong danh sách bạn bè Zalo đã đưa lên CRM.'
