@@ -1,0 +1,275 @@
+using Backend.Modules.Crm.Customers.Infrastructure;
+using Backend.Modules.PageMessage.Domain.ZaloPersonal;
+using Backend.Modules.PageMessage.ZaloPersonal.Application;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace Backend.Tests.ZaloPersonal;
+
+/// <summary>Thứ tự khoá, chốt an toàn lúc bắt đầu và lúc máy nhận, sửa nháp và đầu vào lạ.</summary>
+public sealed class ZaloCampaignGuardTests
+{
+    private const string Avatar = "https://s120-ava-talk.zadn.vn/a/b/c/avatar.jpg";
+
+    private static async Task WaitBlockedAsync(CampaignRig rig, Task other)
+    {
+        for (var i = 0; i < 100 && !other.IsCompleted; i++)
+        {
+            if (await rig.Send.ReadAsync(db => db.Database.SqlQueryRaw<int>(
+                "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+                    .SingleAsync()) > 0) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail("Bên kia không chờ khoá.");
+    }
+
+    /// <param name="customerName">Trùng mã: khách sẽ được đổi tên. Tên khác: chỉ định danh được ghi, hai lần (tên rồi ảnh).</param>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Chị Lan")]
+    public async Task ChatSyncAndCustomerDeleteDoNotDeadlock(string? customerName)
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var conversation = (await rig.DirectAsync(1))[0];
+        var peer = await rig.Send.ReadAsync(async db => (await db.PageConversations.SingleAsync(x => x.Id == conversation)).ParticipantExternalId);
+        var customer = await rig.CustomerAsync(conversation, customerName ?? peer);
+        await rig.CampaignAsync([conversation]);
+
+        await using var deleting = rig.Send.NewDb();
+        await using var tx = await deleting.Database.BeginTransactionAsync();
+        var store = new EfCrmCustomerDeleteStore(deleting);
+        var entity = (await store.FindCustomerForHardDeleteAsync(customer, default))!;
+
+        var sync = Task.Run(() => new EfZaloPersonalStore(rig.Send.NewDb(), rig.Send.Clock).ReplaceChatsAsync(rig.Send.Device, SendRig.Uid,
+            [new ZaloPersonalChat(peer, false, "Lan", Avatar)], default));
+        await WaitBlockedAsync(rig, sync);
+
+        await store.SoftDeleteRelatedDataAsync(customer, rig.Send.Now, "test", default);
+        entity.IsDeleted = true;
+        await deleting.SaveChangesAsync();
+        await tx.CommitAsync();
+        Assert.True(await sync);
+    }
+
+    [Theory]
+    [InlineData("tat")]
+    [InlineData("chi-nhom")]
+    [InlineData("ngoai-gio")]
+    [InlineData("qua-han")]
+    [InlineData("da-gui-hom-nay")]
+    public async Task DeviceAskingRechecksTheQueuedAttempt(string change)
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var campaign = await rig.CampaignAsync(await rig.DirectAsync(1));
+        await rig.TickAsync();
+        var queued = Assert.Single(await rig.Send.AttemptsAsync());
+
+        switch (change)
+        {
+            case "tat": rig.Send.CampaignOptions.Mode = ZaloCampaignOptions.Off; break;
+            case "chi-nhom": rig.Send.CampaignOptions.Mode = ZaloCampaignOptions.Groups; break;
+            case "ngoai-gio":
+                await rig.Send.WriteAsync(db => db.ZaloCampaigns.ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.FromMinute, 0).SetProperty(x => x.ToMinute, 1)));
+                break;
+            case "qua-han":
+                var past = rig.Send.Now.AddMinutes(-1);
+                await rig.Send.WriteAsync(db => db.ZaloCampaigns.ExecuteUpdateAsync(s => s.SetProperty(x => x.StopAfter, past)));
+                break;
+            default:
+                // Một tin chiến dịch khác của hội thoại này đã được máy nhận hôm nay, sau khi lượt này xếp hàng.
+                await rig.Send.WriteAsync(async db =>
+                {
+                    var row = await db.ZaloPersonalSendAttempts.AsNoTracking().SingleAsync();
+                    row.Id = Guid.NewGuid();
+                    row.ClientMessageId++;
+                    row.RequestId = Guid.NewGuid();
+                    row.CampaignItemId = Guid.NewGuid();
+                    row.Status = ZaloPersonalSendStatus.Sent;
+                    row.IsOpen = false;
+                    row.ClaimedAt = rig.Send.Now;
+                    row.SettledAt = rig.Send.Now;
+                    db.ZaloPersonalSendAttempts.Add(row);
+                });
+                break;
+        }
+
+        var reply = await rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default);
+
+        Assert.Null(reply!.Claim);
+        var item = await rig.ItemAsync(campaign);
+        Assert.Equal(change == "qua-han" ? ZaloCampaignItemStatus.Expired : ZaloCampaignItemStatus.Waiting, item.Status);
+        Assert.DoesNotContain(await rig.Send.AttemptsAsync(), x => x.Id == queued.Id && x.ClaimedAt != null);
+    }
+
+    [Fact]
+    public async Task GroupsModeRefusesToStartACampaignWithPeople()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var id = await rig.DraftAsync(rig.Form(await rig.GroupAsync(1), await rig.DirectAsync(1)));
+        rig.Send.CampaignOptions.Mode = ZaloCampaignOptions.Groups;
+
+        Assert.Equal("chi-nhom", await StartAsync(rig, id, 1));
+        Assert.Equal(ZaloCampaignStatus.Draft, (await rig.CampaignAsync(id)).Status);
+    }
+
+    private static async Task<string?> StartAsync(CampaignRig rig, Guid id, int version, params Guid[] skip)
+        => (await rig.Store().StartAsync(id, version, skip, rig.Send.Minh, default))!.Error;
+
+    private static async Task<string?> UpdateAsync(CampaignRig rig, Guid id, ZaloCampaignForm form)
+        => (await rig.Store().UpdateAsync(id, form, null, rig.Send.Minh, default))!.Error;
+
+    [Fact]
+    public async Task SkipIdsFromBeforeAnEditStartNothing()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var form = rig.Form(await rig.GroupAsync(2));
+        var id = await rig.DraftAsync(form);
+        var old = (await rig.ItemsAsync(id))[0].Id;
+        form.Version = 1;
+        Assert.Null(await UpdateAsync(rig, id, form));
+
+        Assert.Equal("can-xem-lai", await StartAsync(rig, id, 1, old));
+        Assert.Equal("can-xem-lai", await StartAsync(rig, id, 2, old));
+        await rig.TickAsync();
+
+        Assert.Equal(ZaloCampaignStatus.Draft, (await rig.CampaignAsync(id)).Status);
+        Assert.All(await rig.ItemsAsync(id), x => Assert.Equal(ZaloCampaignItemStatus.Waiting, x.Status));
+        Assert.Empty(await rig.Send.AttemptsAsync());
+    }
+
+    [Fact]
+    public async Task SecondStartWithAnotherSkipListIsRefused()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var id = await rig.DraftAsync(rig.Form(await rig.GroupAsync(3)));
+        var items = await rig.ItemsAsync(id);
+        Assert.Null(await StartAsync(rig, id, 1, items[0].Id));
+
+        Assert.Null(await StartAsync(rig, id, 1, items[0].Id));
+        Assert.Equal("khong-sua-duoc", await StartAsync(rig, id, 1, items[1].Id));
+        Assert.Equal("khong-sua-duoc", await StartAsync(rig, id, 1, items[0].Id, items[1].Id));
+        Assert.Equal("khong-sua-duoc", await StartAsync(rig, id, 1, Guid.NewGuid()));
+        Assert.NotEqual(ZaloCampaignItemStatus.Excluded, (await rig.ItemsAsync(id))[1].Status);
+    }
+
+    [Fact]
+    public async Task KeptRecipientsSurviveAnEditAndAreRechecked()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var groups = await rig.GroupAsync(3);
+        var direct = (await rig.DirectAsync(1))[0];
+        await rig.CustomerAsync(direct, "Chị Lan");
+        var form = rig.Form(groups, [direct]);
+        var id = await rig.DraftAsync(form);
+        var before = await rig.ItemsAsync(id);
+
+        var noContact = await rig.TagAsync("Không liên hệ Zalo", Backend.Modules.Crm.Tags.CrmTagSystemKeys.ZaloNoContact);
+        await rig.TagConversationAsync(groups[1], noContact);
+        var gone = await rig.Send.ReadAsync(async db => (await db.PageConversations.SingleAsync(x => x.Id == groups[2])).ParticipantExternalId);
+        await rig.Send.WriteAsync(db => db.ZaloPersonalSelectedChats.Where(x => x.ThreadId == gone).ExecuteDeleteAsync());
+
+        form.KeepRecipients = true;
+        form.GroupIds = [];
+        form.DirectIds = [];
+        form.Template = "Mới {ten_khach}";
+        form.Version = 1;
+        Assert.Null(await UpdateAsync(rig, id, form));
+
+        var after = await rig.ItemsAsync(id);
+        Assert.Equal(before.Select(x => (x.Id, x.PageConversationId, x.Name)), after.Select(x => (x.Id, x.PageConversationId, x.Name)));
+        Assert.Equal([null, "khong-lien-he", "khong-gui-duoc", null], after.Select(x => x.Reason));
+        var detail = (await rig.Store().GetAsync(id, default))!;
+        Assert.Equal(new ZaloCampaignRecipientCounts(1, 1), detail.Recipients);
+
+        // Chữ quá dài bỏ cả ra, chữ ngắn lại thì lấy lại đúng những người đó.
+        form.Template = new string('a', 1999) + " {ten_khach}";
+        form.Version = 2;
+        Assert.Null(await UpdateAsync(rig, id, form));
+        Assert.Equal(["qua-dai", "khong-lien-he", "khong-gui-duoc", "qua-dai"], (await rig.ItemsAsync(id)).Select(x => x.Reason));
+        form.Template = "Chào";
+        form.Version = 3;
+        Assert.Null(await UpdateAsync(rig, id, form));
+        Assert.Equal([null, "khong-lien-he", "khong-gui-duoc", null], (await rig.ItemsAsync(id)).Select(x => x.Reason));
+    }
+
+    [Fact]
+    public async Task KeptRecipientsCannotChangeAccountOrBreakGroupsMode()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var form = rig.Form(await rig.GroupAsync(1), await rig.DirectAsync(1));
+        var id = await rig.DraftAsync(form);
+        var (other, _) = await rig.Send.AddAccountAsync();
+        form.KeepRecipients = true;
+        form.Version = 1;
+
+        form.ChannelId = other;
+        Assert.Equal("sai-nguoi-nhan", await UpdateAsync(rig, id, form));
+        form.ChannelId = rig.Send.Channel;
+        rig.Send.CampaignOptions.Mode = ZaloCampaignOptions.Groups;
+        form.GroupIds = [];
+        form.DirectIds = [];
+        Assert.Equal("chi-nhom", await UpdateAsync(rig, id, form));
+
+        Assert.Equal(1, (await rig.CampaignAsync(id)).Version);
+        Assert.Equal(2, (await rig.ItemsAsync(id)).Count);
+    }
+
+    [Fact]
+    public async Task StatusDoesNotSaySendingWhenTheModeBlocksEveryoneLeft()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var id = await rig.CampaignAsync(await rig.DirectAsync(1));
+        rig.Send.CampaignOptions.Mode = ZaloCampaignOptions.Groups;
+        await rig.TickAsync();
+
+        Assert.Equal("chien-dich-tat", (await rig.Store().GetAsync(id, default))!.Situation.Code);
+    }
+
+    [Fact]
+    public async Task NulCharactersAndCutEmojiDoNotFail()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var form = rig.Form(await rig.GroupAsync(1));
+        form.Name = new string('n', 199) + "😀";
+        form.FallbackName = new string('f', 99) + "😀";
+        form.Template = "Chào\0 {ten_khach}";
+        var id = await rig.DraftAsync(form);
+
+        var campaign = await rig.CampaignAsync(id);
+        Assert.Equal((new string('n', 199), new string('f', 99), "Chào {ten_khach}"), (campaign.Name, campaign.FallbackName, campaign.Template));
+        Assert.Equal(1, (await rig.Store().ItemsAsync(id, null, "\0", 1, default))!.Total);
+
+        form.RequestId = Guid.NewGuid();
+        form.Name = "\0";
+        Assert.Equal("thieu-ten", (await rig.Store().CreateAsync(form, null, rig.Send.Minh, default)).Error);
+    }
+
+    [Fact]
+    public async Task StartTimeNearTheEndOfTheCalendarIsRefused()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var form = rig.Form(await rig.GroupAsync(1));
+        form.StartAt = new DateTime(9999, 12, 31, 23, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal("sai-gio", (await rig.Store().CreateAsync(form, null, rig.Send.Minh, default)).Error);
+    }
+
+    [Fact]
+    public async Task RefusedCampaignAttemptDoesNotLockManualSend()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var conversation = (await rig.GroupAsync(1))[0];
+        var campaign = await rig.CampaignAsync([conversation]);
+        await rig.TickAsync();
+        var attempt = Assert.Single(await rig.Send.AttemptsAsync());
+        await rig.AttemptAsync(attempt.Id, x => ZaloPersonalSendLedger.MarkNotSent(x, ZaloPersonalSendReasons.KhongGuiDuoc, rig.Send.Now));
+        await rig.TickAsync();
+        Assert.Equal(ZaloCampaignItemStatus.Waiting, (await rig.ItemAsync(campaign)).Status);
+
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(30));
+        await rig.Send.ReadyAsync();
+        await rig.Send.SendAsync(conversation);
+    }
+}
