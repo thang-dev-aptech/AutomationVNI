@@ -179,6 +179,7 @@ public class SocialCommentController(SocialCommentService service) : ControllerB
 public class SocialWebhookController(
     SocialCommentService service,
     PageMessageService pageMessageService,
+    MessengerWebhookRetryService messengerRetry,
     IOptions<MetaOAuthOptions> metaOptions,
     IConfiguration configuration,
     ILogger<SocialWebhookController> logger) : ControllerBase
@@ -212,58 +213,110 @@ public class SocialWebhookController(
             return Unauthorized();
         }
 
+        JsonDocument doc;
         try
         {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
-            // Messenger events are under entry[].messaging and are persisted directly.
-            await pageMessageService.IngestMetaWebhookAsync(doc.RootElement, ct);
+            doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
+        }
+        catch (JsonException)
+        {
+            // Gửi lại cũng không đọc được, nên vẫn nhận để nền tảng không lặp vô hạn.
+            logger.LogWarning("Meta webhook body is not valid JSON — ignored");
+            return Ok();
+        }
 
-            if (doc.RootElement.TryGetProperty("entry", out var entries)
-                && entries.ValueKind == JsonValueKind.Array)
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return Ok();
+
+            // Chỉ trả "đã nhận" khi mọi thứ đã được lưu hoặc đã xếp hàng thử lại; nếu không, nền tảng sẽ không gửi lại
+            // và tin của khách mất hẳn. Gửi lại là an toàn vì bình luận nhận diện theo EventKey, tin theo mid.
+            var stored = true;
+            foreach (var change in ReadCommentChanges(root))
             {
-                foreach (var entry in entries.EnumerateArray())
+                try
                 {
-                    var entryId = entry.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
-                    var time = entry.TryGetProperty("time", out var timeEl) && timeEl.TryGetInt64(out var t)
-                        ? t.ToString()
-                        : DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-
-                    if (!entry.TryGetProperty("changes", out var changes)) continue;
-                    foreach (var change in changes.EnumerateArray())
-                    {
-                        var field = change.TryGetProperty("field", out var f) ? f.GetString() : null;
-                        string? verb = null, item = null, commentId = null;
-                        if (change.TryGetProperty("value", out var value))
-                        {
-                            verb = value.TryGetProperty("verb", out var v) ? v.GetString() : null;
-                            item = value.TryGetProperty("item", out var i) ? i.GetString() : null;
-                            commentId = value.TryGetProperty("comment_id", out var c) ? c.GetString() : null;
-                        }
-
-                        if (!string.Equals(item, "comment", StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(field, "feed", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        var eventKey = $"fb:{entryId}:{commentId}:{verb}:{time}";
-                        await service.EnqueueWebhookAsync(
-                            SocialPlatform.Facebook,
-                            eventKey,
-                            commentId,
-                            verb,
-                            item ?? field,
-                            change.GetRawText(),
-                            ct);
-                    }
+                    await service.EnqueueWebhookAsync(
+                        SocialPlatform.Facebook, change.EventKey, change.CommentId, change.Verb, change.Item,
+                        change.Payload, ct);
+                }
+                catch (Exception ex)
+                {
+                    stored = false;
+                    logger.LogError("Cannot queue Facebook comment webhook ({ErrorType})", ex.GetType().Name);
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Meta webhook parse error — still returning 200");
-        }
 
-        return Ok();
+            try
+            {
+                // Messenger events are under entry[].messaging and are persisted directly.
+                await pageMessageService.IngestMetaWebhookAsync(root, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("Messenger webhook not fully saved ({ErrorType}) — queued for retry", ex.GetType().Name);
+                try
+                {
+                    await messengerRetry.StoreAsync(root, CancellationToken.None);
+                }
+                catch (Exception storeEx)
+                {
+                    stored = false;
+                    logger.LogError("Cannot queue Messenger webhook ({ErrorType})", storeEx.GetType().Name);
+                }
+            }
+
+            return stored ? Ok() : StatusCode(StatusCodes.Status500InternalServerError);
+        }
     }
+
+    private sealed record CommentChange(string EventKey, string? CommentId, string? Verb, string? Item, string Payload);
+
+    /// <summary>Đọc các thay đổi bình luận; phần sai cấu trúc bị bỏ qua, không làm hỏng phần còn lại.</summary>
+    private List<CommentChange> ReadCommentChanges(JsonElement root)
+    {
+        var result = new List<CommentChange>();
+        if (!root.TryGetProperty("entry", out var entries) || entries.ValueKind != JsonValueKind.Array) return result;
+
+        foreach (var entry in entries.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object
+                || !entry.TryGetProperty("changes", out var changes) || changes.ValueKind != JsonValueKind.Array)
+                continue;
+            var entryId = Text(entry, "id");
+            var time = entry.TryGetProperty("time", out var timeEl) && timeEl.ValueKind == JsonValueKind.Number
+                       && timeEl.TryGetInt64(out var t)
+                ? t.ToString()
+                : DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+
+            foreach (var change in changes.EnumerateArray())
+            {
+                if (change.ValueKind != JsonValueKind.Object) continue;
+                var field = Text(change, "field");
+                string? verb = null, item = null, commentId = null;
+                if (change.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.Object)
+                {
+                    verb = Text(value, "verb");
+                    item = Text(value, "item");
+                    commentId = Text(value, "comment_id");
+                }
+
+                if (!string.Equals(item, "comment", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(field, "feed", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                result.Add(new CommentChange(
+                    $"fb:{entryId}:{commentId}:{verb}:{time}", commentId, verb, item ?? field, change.GetRawText()));
+            }
+        }
+        return result;
+    }
+
+    private static string? Text(JsonElement element, string name)
+        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     [HttpGet("threads")]
     public IActionResult VerifyThreads(
@@ -292,33 +345,39 @@ public class SocialWebhookController(
             return Unauthorized();
         }
 
+        string? replyId, field;
+        string eventKey;
         try
         {
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
             var root = doc.RootElement;
             // Threads can send flat or nested shapes
-            var replyId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+            replyId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
             if (root.TryGetProperty("value", out var value) && value.TryGetProperty("id", out var vid))
                 replyId ??= vid.GetString();
 
-            var field = root.TryGetProperty("field", out var f) ? f.GetString()
+            field = root.TryGetProperty("field", out var f) ? f.GetString()
                 : (root.TryGetProperty("values", out var values)
                    && values.TryGetProperty("field", out var vf) ? vf.GetString() : "replies");
 
             var time = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-            var eventKey = $"th:{replyId}:{field}:{time}:{raw.GetHashCode()}";
-            await service.EnqueueWebhookAsync(
-                SocialPlatform.Threads,
-                eventKey,
-                replyId,
-                "add",
-                field,
-                raw,
-                ct);
+            eventKey = $"th:{replyId}:{field}:{time}:{raw.GetHashCode()}";
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Threads webhook parse error — still returning 200");
+            logger.LogWarning("Threads webhook parse error ({ErrorType}) — ignored", ex.GetType().Name);
+            return Ok();
+        }
+
+        try
+        {
+            await service.EnqueueWebhookAsync(SocialPlatform.Threads, eventKey, replyId, "add", field, raw, ct);
+        }
+        catch (Exception ex)
+        {
+            // Chưa lưu được: báo lỗi để nền tảng gửi lại.
+            logger.LogError("Cannot queue Threads webhook ({ErrorType})", ex.GetType().Name);
+            return StatusCode(StatusCodes.Status500InternalServerError);
         }
 
         return Ok();

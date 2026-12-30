@@ -221,6 +221,8 @@ public class SocialCommentService(
         var commentsUpserted = 0;
         string? cursor = null;
         var fetched = 0;
+        var failedPosts = 0;
+        SocialProviderException? firstFailure = null;
 
         while (fetched < maxPosts)
         {
@@ -233,13 +235,26 @@ public class SocialCommentService(
             {
                 var socialPost = await UpsertPostAsync(channel, p, ct);
                 postsUpserted++;
-                commentsUpserted += await SyncPostCommentsAsync(channel, socialPost, provider, maxCommentPages, ct);
+                try
+                {
+                    commentsUpserted += await SyncPostCommentsAsync(channel, socialPost, provider, maxCommentPages, ct);
+                }
+                catch (SocialProviderException ex) when (!ex.IsAuthError)
+                {
+                    // Một bài lỗi (đã xoá, bị hạn chế…) không được chặn các bài còn lại; báo lại ở cuối lượt.
+                    failedPosts++;
+                    firstFailure ??= ex;
+                }
             }
 
             fetched += posts.Count;
             cursor = next;
             if (string.IsNullOrWhiteSpace(cursor)) break;
         }
+
+        if (firstFailure is not null)
+            throw new SocialProviderException(
+                $"{failedPosts} bài không lấy được bình luận. {firstFailure.Message}", firstFailure.Code, inner: firstFailure);
 
         return (postsUpserted, commentsUpserted);
     }
@@ -331,6 +346,13 @@ public class SocialCommentService(
         return entity;
     }
 
+    private async Task<SocialPostModel> EnsurePostAsync(SocialChannelModel channel, string externalPostId, CancellationToken ct)
+    {
+        var post = await db.SocialPosts.FirstOrDefaultAsync(x => x.SocialChannelId == channel.Id
+            && x.ExternalPostId == externalPostId && !x.IsDeleted, ct);
+        return post ?? await UpsertPostAsync(channel, new ProviderPostDto { ExternalPostId = externalPostId }, ct);
+    }
+
     public async Task<SocialCommentModel> UpsertCommentAsync(
         SocialChannelModel channel,
         SocialPostModel socialPost,
@@ -343,6 +365,11 @@ public class SocialCommentService(
                                       && x.ExternalCommentId == dto.ExternalCommentId
                                       && !x.IsDeleted, ct);
         var isNew = entity is null;
+        var wasFromPage = entity?.IsFromPage ?? false;
+        var previousParentId = entity?.ParentCommentId;
+        var isFromPage = dto.IsFromPage || (channel.Platform == SocialPlatform.Facebook
+            && !string.IsNullOrWhiteSpace(dto.AuthorExternalId)
+            && dto.AuthorExternalId == channel.ExternalPageId);
         if (entity is null)
         {
             entity = new SocialCommentModel
@@ -365,7 +392,7 @@ public class SocialCommentService(
         entity.PermalinkUrl = dto.PermalinkUrl;
         entity.CommentedAt = dto.CommentedAt;
         entity.IsHidden = dto.IsHidden;
-        entity.IsFromPage = dto.IsFromPage;
+        entity.IsFromPage = isFromPage;
         entity.IsPending = dto.IsPending;
         entity.LikeCount = dto.LikeCount;
         entity.ReplyCount = dto.ReplyCount;
@@ -388,7 +415,8 @@ public class SocialCommentService(
         }
 
         // Reply từ page → đánh dấu parent đã trả lời
-        if (dto.IsFromPage && entity.ParentCommentId.HasValue)
+        if (isFromPage && entity.ParentCommentId.HasValue
+            && (isNew || !wasFromPage || entity.ParentCommentId != previousParentId))
         {
             var parent = await db.SocialComments
                 .FirstOrDefaultAsync(x => x.Id == entity.ParentCommentId.Value, ct);
@@ -399,12 +427,12 @@ public class SocialCommentService(
             }
         }
 
-        if (isNew && dto.IsFromPage)
+        if (isFromPage && (isNew || (!wasFromPage && entity.InboxStatus == CommentInboxStatus.New)))
             entity.InboxStatus = CommentInboxStatus.Replied;
 
         await db.SaveChangesAsync(ct);
 
-        if (!dto.IsFromPage && !string.IsNullOrWhiteSpace(dto.AuthorExternalId))
+        if (!isFromPage && !string.IsNullOrWhiteSpace(dto.AuthorExternalId))
         {
             await authorLink.LinkAuthorAsync(
                 channel.Platform, channel.Id, dto.AuthorExternalId, dto.AuthorName,
@@ -454,7 +482,14 @@ public class SocialCommentService(
 
         // Refresh replies for this post
         var post = await db.SocialPosts.FirstAsync(x => x.Id == comment.SocialPostId, ct);
-        await SyncPostCommentsAsync(channel, post, provider, 2, ct);
+        try
+        {
+            await SyncPostCommentsAsync(channel, post, provider, 2, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Không thể làm mới bình luận: {ErrorType}", ex.GetType().Name);
+        }
 
         return (await GetThreadAsync(comment.Id, ct))!;
     }
@@ -587,7 +622,7 @@ public class SocialCommentService(
         var exists = await db.WebhookEvents.AnyAsync(x => x.EventKey == eventKey && !x.IsDeleted, ct);
         if (exists) return false;
 
-        db.WebhookEvents.Add(new WebhookEventModel
+        var addedEvent = new WebhookEventModel
         {
             Id = Guid.NewGuid(),
             Platform = platform,
@@ -598,46 +633,25 @@ public class SocialCommentService(
             PayloadJson = payloadJson,
             Status = WebhookEventStatus.Pending,
             CreatedAt = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync(ct);
+        };
+        db.WebhookEvents.Add(addedEvent);
+        try { await db.SaveChangesAsync(ct); }
+        catch { db.Entry(addedEvent).State = EntityState.Detached; throw; }
         return true;
     }
 
-    public async Task<int> ProcessPendingWebhooksAsync(int batchSize, CancellationToken ct)
-    {
-        var events = await db.WebhookEvents
-            .Where(x => !x.IsDeleted && x.Status == WebhookEventStatus.Pending)
-            .OrderBy(x => x.CreatedAt)
-            .Take(Math.Max(1, batchSize))
-            .ToListAsync(ct);
-
-        var processed = 0;
-        foreach (var ev in events)
+    public Task<int> ProcessPendingWebhooksAsync(int batchSize, CancellationToken ct)
+        => WebhookEventQueue.ProcessAsync(db, logger, messenger: false, batchSize, async ev =>
         {
-            ev.Status = WebhookEventStatus.Processing;
-            ev.AttemptCount++;
-            await db.SaveChangesAsync(ct);
-
-            try
-            {
-                await HydrateWebhookEventAsync(ev, ct);
-                ev.Status = WebhookEventStatus.Completed;
-                ev.ProcessedAt = DateTime.UtcNow;
-                ev.ErrorMessage = null;
-                processed++;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Webhook hydrate failed for {EventKey}", ev.EventKey);
-                ev.Status = WebhookEventStatus.Failed;
-                ev.ErrorMessage = ex.Message.Length > 900 ? ex.Message[..900] : ex.Message;
-            }
-
-            await db.SaveChangesAsync(ct);
-        }
-
-        return processed;
-    }
+            // Sự kiện mới hơn của cùng bình luận đã xong: nó đã lấy trạng thái hiện tại (hoặc đã xoá), chạy lại sự kiện
+            // cũ có thể đưa bình luận về trạng thái trước đó.
+            if (ev.AttemptCount > 1 && !string.IsNullOrWhiteSpace(ev.ObjectId)
+                && await db.WebhookEvents.AnyAsync(x => !x.IsDeleted && x.Platform == ev.Platform
+                    && x.ObjectId == ev.ObjectId && x.CreatedAt > ev.CreatedAt
+                    && x.Status == WebhookEventStatus.Completed, ct))
+                return;
+            await HydrateWebhookEventAsync(ev, ct);
+        }, ct);
 
     private async Task HydrateWebhookEventAsync(WebhookEventModel ev, CancellationToken ct)
     {
@@ -711,7 +725,7 @@ public class SocialCommentService(
 
                 if (string.IsNullOrWhiteSpace(postId)) continue;
                 var provider = ResolveProvider(SocialPlatform.Facebook);
-                var socialPost = await UpsertPostAsync(channel, new ProviderPostDto { ExternalPostId = postId }, ct);
+                var socialPost = await EnsurePostAsync(channel, postId, ct);
                 var commentDto = await provider.GetCommentAsync(commentId, channel.AccessToken, ct);
                 if (commentDto is null)
                 {
@@ -765,7 +779,7 @@ public class SocialCommentService(
                 if (string.IsNullOrWhiteSpace(rootPostId))
                     rootPostId = replyId; // fallback: treat as top-level
 
-                var socialPost = await UpsertPostAsync(channel, new ProviderPostDto { ExternalPostId = rootPostId }, ct);
+                var socialPost = await EnsurePostAsync(channel, rootPostId, ct);
                 await UpsertCommentAsync(channel, socialPost, commentDto, ct, fromWebhook: true);
                 break;
             }

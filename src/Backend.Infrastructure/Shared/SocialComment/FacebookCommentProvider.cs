@@ -53,9 +53,9 @@ public class FacebookCommentProvider(
         if (!string.IsNullOrWhiteSpace(cursor))
             url += $"&after={Uri.EscapeDataString(cursor)}";
 
-        using var doc = await GetJsonAsync(url, ct);
+        using var doc = await GetListAsync(url, ct);
         var items = new List<ProviderPostDto>();
-        if (doc?.RootElement.TryGetProperty("data", out var data) == true && data.ValueKind == JsonValueKind.Array)
+        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in data.EnumerateArray())
             {
@@ -74,7 +74,7 @@ public class FacebookCommentProvider(
             }
         }
 
-        var next = GetPagingCursor(doc?.RootElement, "after");
+        var next = GetPagingCursor(doc.RootElement, "after");
         return (items, next);
     }
 
@@ -92,9 +92,9 @@ public class FacebookCommentProvider(
         if (!string.IsNullOrWhiteSpace(cursor))
             url += $"&after={Uri.EscapeDataString(cursor)}";
 
-        using var doc = await GetJsonAsync(url, ct);
+        using var doc = await GetListAsync(url, ct);
         var items = new List<ProviderCommentDto>();
-        if (doc?.RootElement.TryGetProperty("data", out var data) == true && data.ValueKind == JsonValueKind.Array)
+        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in data.EnumerateArray())
             {
@@ -103,7 +103,7 @@ public class FacebookCommentProvider(
             }
         }
 
-        return (items, GetPagingCursor(doc?.RootElement, "after"));
+        return (items, GetPagingCursor(doc.RootElement, "after"));
     }
 
     public async Task<ProviderCommentDto?> GetCommentAsync(
@@ -226,6 +226,16 @@ public class FacebookCommentProvider(
         }
 
         return ProviderActionResult.Ok(externalId);
+    }
+
+    private async Task<JsonDocument> GetListAsync(string url, CancellationToken ct)
+    {
+        var client = httpClientFactory.CreateClient(nameof(FacebookCommentProvider));
+        using var response = await client.GetAsync(url, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+            logger.LogWarning("Facebook Graph GET failed: {Status} {Body}", response.StatusCode, Truncate(body));
+        return GraphListResponse.Parse("Facebook", "Trang", response.StatusCode, body);
     }
 
     private async Task<JsonDocument?> GetJsonAsync(string url, CancellationToken ct)
