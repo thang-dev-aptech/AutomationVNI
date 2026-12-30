@@ -147,6 +147,7 @@ function PlatformsPageContent({ permissions, zalo }) {
       const removedN = Number(searchParams.get('removed') ?? '0') || 0
       const returned = Number(searchParams.get('returned') ?? '0') || 0
       const missingToken = Number(searchParams.get('missingToken') ?? '0') || 0
+      const notSubscribed = Number(searchParams.get('notSubscribed') ?? '0') || 0
 
       if (fb === 0) {
         toast.warning(
@@ -160,6 +161,11 @@ function PlatformsPageContent({ permissions, zalo }) {
             ? `Đã sync Meta: ${fb} Page, ${ig} Instagram, ${gr} Group (gỡ ${removedN} kênh cũ)`
             : `Đã sync Meta: ${fb} Page, ${ig} Instagram, ${gr} Group`,
         )
+        if (notSubscribed > 0) {
+          toast.warning(
+            `${notSubscribed} Page chưa đăng ký được nhận tin ngay, nên tin nhắn và bình luận mới có thể về CRM chậm. Hãy Connect lại và cấp đủ quyền cho Page.`,
+          )
+        }
       }
       refetchConnections()
       refetchChannels()

@@ -7,7 +7,8 @@ namespace Backend.Shared.Meta;
 
 public class MetaPageSyncService(
     SocialChannelRepository socialChannelRepository,
-    SocialConnectionRepository socialConnectionRepository)
+    SocialConnectionRepository socialConnectionRepository,
+    FacebookPageWebhookSubscriber webhookSubscriber)
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
 
@@ -39,6 +40,8 @@ public class MetaPageSyncService(
 
         var keepKeys = new List<(SocialPlatform Platform, string ExternalPageId)>();
 
+        var savedPages = new List<(string PageId, string AccessToken)>();
+
         foreach (var page in pageList)
         {
             if (string.IsNullOrWhiteSpace(page.Id))
@@ -60,6 +63,7 @@ public class MetaPageSyncService(
                 auditUser,
                 ct);
             keepKeys.Add((SocialPlatform.Facebook, page.Id));
+            savedPages.Add((page.Id, page.AccessToken));
             result.FacebookPagesSynced++;
 
             var ig = page.InstagramBusinessAccount;
@@ -128,6 +132,7 @@ public class MetaPageSyncService(
             auditUser,
             ct);
 
+        result.PagesNotSubscribed = (await webhookSubscriber.SubscribeAsync(savedPages, ct)).Count;
         return result;
     }
 }

@@ -76,7 +76,8 @@ public class MetaController(
             var redirect = o.FrontendSuccessUri;
             redirect += redirect.Contains('?') ? '&' : '?';
             redirect += $"fb={result.FacebookPagesSynced}&ig={result.InstagramAccountsSynced}&gr={result.FacebookGroupsSynced}&removed={result.ChannelsRemoved}" +
-                        $"&returned={result.PagesReturnedByMeta}&missingToken={result.PagesMissingToken}";
+                        $"&returned={result.PagesReturnedByMeta}&missingToken={result.PagesMissingToken}" +
+                        $"&notSubscribed={result.PagesNotSubscribed}";
             if (!string.IsNullOrWhiteSpace(result.GrantedPermissions))
                 redirect += $"&perms={Uri.EscapeDataString(result.GrantedPermissions)}";
             return Redirect(redirect);
