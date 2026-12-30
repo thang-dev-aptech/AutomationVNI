@@ -114,7 +114,8 @@ public sealed class ZaloCampaignLedgerTests
         await rig.Send.ReportAsync(await ClaimAsync(rig, first), "not-sent");
         var claimedAt = rig.Send.Now;
         await RequeueAsync(rig, campaign);
-        rig.Send.Clock.Advance(TimeSpan.FromDays(1));
+        // Sang ngày hôm sau, trong giờ gửi, nhưng chưa đủ 24 giờ: nội dung lượt cũ còn để khớp bằng chứng.
+        rig.Send.Clock.Advance(TimeSpan.FromHours(23));
         await rig.Send.ReadyAsync();
         await rig.TickAsync();
         Assert.NotEqual(first, (await rig.ItemAsync(campaign)).AttemptId);

@@ -95,7 +95,7 @@ public sealed class ZaloCampaignActionTests
         Assert.Null((await first)!.Error);
         Assert.Null((await second)!.Error);
         Assert.Single(await rig.Send.AttemptsAsync());
-        Assert.Single(await AuditAsync(rig));
+        Assert.Single(await AuditAsync(rig), x => x.Action == "BatDauChienDich");
     }
 
     [Theory]

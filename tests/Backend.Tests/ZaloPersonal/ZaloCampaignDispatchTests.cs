@@ -589,9 +589,8 @@ public sealed class ZaloCampaignDispatchTests
         var blocked = await rig.CampaignAsync(conversations, stopAfter: rig.Send.Now.AddDays(1));
         var next = await rig.CampaignAsync(await rig.GroupAsync(1));
         await rig.Send.SendAsync(conversations[0]);
-        await SendOneAsync(rig);
-        await rig.Send.WriteAsync(db => db.ZaloPersonalSendAttempts.ExecuteUpdateAsync(s => s
-            .SetProperty(x => x.Status, ZaloPersonalSendStatus.Unknown).SetProperty(x => x.IsOpen, true)));
+        var (_, nonce) = await ClaimAsync(rig);
+        await rig.Send.ReportAsync(nonce, "unknown");
         await LaterAsync(rig);
 
         await rig.TickAsync();
