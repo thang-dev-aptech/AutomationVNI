@@ -21,6 +21,8 @@ public interface ICrmCustomerMergeStore
     Task<CrmCustomerModel?> FindCustomerForUpdateIncludingDeletedAsync(Guid id, CancellationToken ct);
     void StageRestoredCustomer(CrmCustomerModel customer);
     Task RestoreMergeLinksAsync(Guid sourceId, CustomerMergeLinks links, CancellationToken ct);
+    /// <summary>Gọi ngay trước khi commit: gộp hay tách làm đổi khách mang thẻ "Không liên hệ Zalo", phải chờ tin chiến dịch đang giao dở.</summary>
+    Task BeforeTagsCommitAsync(CancellationToken ct);
 }
 
 public interface ICrmCustomerTransaction : IAsyncDisposable

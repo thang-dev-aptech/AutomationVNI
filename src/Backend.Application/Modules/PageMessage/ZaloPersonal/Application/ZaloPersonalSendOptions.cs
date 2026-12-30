@@ -4,7 +4,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Application;
 public sealed class ZaloPersonalSendOptions
 {
     public const string Off = "Off", TestOnly = "TestConversations", On = "On";
-    private const int DefaultDailyLimit = 200, DefaultMinGapMs = 3000, DefaultOtherChatGapMs = 10000;
+    public const int DefaultDailyLimit = 200, DefaultMinGapMs = 3000, DefaultOtherChatGapMs = 10000;
     private int dailyLimit = DefaultDailyLimit, minGapMs = DefaultMinGapMs, otherChatGapMs = DefaultOtherChatGapMs;
 
     public string Mode { get; set; } = Off;

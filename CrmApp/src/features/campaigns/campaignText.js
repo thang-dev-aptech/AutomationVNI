@@ -156,6 +156,7 @@ const REFUSALS = {
   'qua-dai': 'Tin quá 2.000 ký tự, hãy rút ngắn mẫu',
   'qua-nhieu-nguoi': 'Tối đa 1.000 người nhận mỗi chiến dịch',
   'sai-nguoi-nhan': 'Có người nhận không gửi được, hãy chọn lại',
+  'khach-doi': 'Thông tin khách vừa thay đổi. Bấm lại để thử lần nữa',
   'da-doi': 'Chiến dịch vừa được sửa ở nơi khác, đã tải lại. Kiểm tra rồi bấm lại',
   'khong-sua-duoc': 'Trạng thái hiện tại không cho làm việc này',
   'can-xem-lai': 'Bản nháp đã đổi, đã tải lại. Hãy xem lại trước khi bắt đầu',

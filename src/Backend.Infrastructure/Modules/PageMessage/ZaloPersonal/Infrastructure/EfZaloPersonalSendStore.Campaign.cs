@@ -31,8 +31,8 @@ public sealed partial class EfZaloPersonalSendStore
             || await db.ZaloPersonalSendAttempts.AnyAsync(x => x.SocialChannelId == channelId
                 && (x.Status == ZaloPersonalSendStatus.Waiting || x.Status == ZaloPersonalSendStatus.Claimed), ct)
             || state.CampaignNotBefore > now
-            || CampaignClaimedToday(state, now) >= ZaloCampaignRules.LimitFor(settings.DailyLimit)
-            || ClaimedToday(state, now) >= settings.DailyLimit
+            || CampaignClaimedToday(state, now) >= ZaloCampaignRules.LimitFor(DailyLimit)
+            || ClaimedToday(state, now) >= DailyLimit
             || !await ReadyDevices(channelId).AnyAsync(ct))
             return changed;
 
@@ -102,8 +102,8 @@ public sealed partial class EfZaloPersonalSendStore
             return Say("chua-bat");
         if (!ZaloCampaignRules.InHours(now, campaign.FromMinute, campaign.ToMinute))
             return Say("ngoai-gio", ZaloCampaignRules.NextOpening(now, campaign.FromMinute, campaign.ToMinute));
-        if (CampaignClaimedToday(state, now) >= ZaloCampaignRules.LimitFor(settings.DailyLimit)
-            || ClaimedToday(state, now) >= settings.DailyLimit)
+        if (CampaignClaimedToday(state, now) >= ZaloCampaignRules.LimitFor(DailyLimit)
+            || ClaimedToday(state, now) >= DailyLimit)
             return Say("het-luot");
         if (!await ReadyDevices(channelId).AnyAsync(ct)) return Say("cho-may");
         var images = await ImageReadyAsync(channelId, ct);
@@ -221,6 +221,7 @@ public sealed partial class EfZaloPersonalSendStore
         var item = attempt.CampaignItemId is not { } itemId ? null : (await db.ZaloCampaignItems
             .FromSqlInterpolated($"SELECT * FROM \"ZaloCampaignItems\" WHERE \"Id\" = {itemId} FOR UPDATE")
             .AsNoTracking().ToListAsync(ct)).SingleOrDefault();
+        await campaignCrm.HoldNoContactAsync(ct);
         if ((await campaignCrm.NoContactAsync([attempt.PageConversationId], ct)).Count > 0)
             return ZaloPersonalSendReasons.KhongLienHe;
         if (item is not { Status: ZaloCampaignItemStatus.Sending, Gone: false } || item.AttemptId != attempt.Id) return ZaloPersonalSendReasons.RutLai;
@@ -228,7 +229,7 @@ public sealed partial class EfZaloPersonalSendStore
         if (campaign is not { Status: ZaloCampaignStatus.Active }
             || !ZaloCampaignRules.InHours(now, campaign.FromMinute, campaign.ToMinute) || campaign.StopAfter <= now
             || !campaignSettings.Allows(item.IsGroup)
-            || CampaignClaimedToday(state, now) >= ZaloCampaignRules.LimitFor(settings.DailyLimit)
+            || CampaignClaimedToday(state, now) >= ZaloCampaignRules.LimitFor(DailyLimit)
             || (await UsedTodayAsync([attempt.PageConversationId], now, ct))(attempt.PageConversationId, item.Id))
             return ZaloPersonalSendReasons.RutLai;
         return null;

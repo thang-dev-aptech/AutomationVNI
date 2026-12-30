@@ -298,6 +298,7 @@ public class CrmCustomerService(
         await store.SaveChangesAsync(ct);
         // Nhật ký hành động chỉ giữ id và số lượng; snapshot cá nhân nằm riêng ở bản ghi gộp để tách.
         await AddLogAsync(keptCustomerId, "Merge", MergeLogPayload(mergeRecord.Id, snapshot), ct);
+        await mergeStore.BeforeTagsCommitAsync(ct);
         await tx.CommitAsync(ct);
 
         return new CrmCustomerMergeResult
@@ -376,6 +377,7 @@ public class CrmCustomerService(
         record.UpdatedBy = userContext.GetCurrentUserName();
         await store.SaveChangesAsync(ct);
         await AddLogAsync(record.KeptCustomerId, "Split", MergeLogPayload(record.Id, snapshot), ct);
+        await mergeStore.BeforeTagsCommitAsync(ct);
         await tx.CommitAsync(ct);
     }
 
@@ -481,7 +483,7 @@ public class CrmCustomerService(
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         });
-        await store.SaveChangesAsync(ct);
+        await store.SaveTagLinkAsync(tagId, ct);
     }
 
     public async Task DetachTagAsync(Guid customerId, Guid tagId, CancellationToken ct = default)

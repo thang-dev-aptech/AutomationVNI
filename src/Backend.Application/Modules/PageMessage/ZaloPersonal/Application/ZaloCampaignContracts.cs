@@ -19,7 +19,7 @@ public static class ZaloCampaignErrors
     public const string ChienDichTat = "chien-dich-tat", ChiNhom = "chi-nhom", TaiKhoanKhongDungDuoc = "tai-khoan-khong-dung-duoc",
         ThieuTen = "thieu-ten", SaiBien = "sai-bien", SaiNoiDung = "sai-noi-dung", SaiAnh = "sai-anh", SaiGio = "sai-gio",
         SaiHanNgung = "sai-han-ngung", KhongCoNguoiNhan = "khong-co-nguoi-nhan", QuaDai = "qua-dai",
-        QuaNhieuNguoi = "qua-nhieu-nguoi", SaiNguoiNhan = "sai-nguoi-nhan", DaDoi = "da-doi", KhongSuaDuoc = "khong-sua-duoc", CanXemLai = "can-xem-lai",
+        QuaNhieuNguoi = "qua-nhieu-nguoi", SaiNguoiNhan = "sai-nguoi-nhan", DaDoi = "da-doi", KhachDoi = "khach-doi", KhongSuaDuoc = "khong-sua-duoc", CanXemLai = "can-xem-lai",
         CanXacNhan = "can-xac-nhan", DungAnToan = "dung-an-toan", DaXuLy = "da-xu-ly", HetHan = "het-han", MatAnh = "mat-anh",
         KhongCoMuc = "khong-co-muc";
 }

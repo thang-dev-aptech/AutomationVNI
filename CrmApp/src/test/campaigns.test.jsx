@@ -142,7 +142,7 @@ describe('chiến dịch: tạo và xem trước', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Bản nháp đã đổi')
     await screen.findByText('Chào Khách 1')
     expect(agree()).not.toBeChecked()
-    expect(calls.filter((call) => call.method === 'get' && call.url.endsWith('/k1')).length).toBeGreaterThan(2)
+    expect(calls.filter((call) => call.method === 'get' && call.url.endsWith('/k1')).length).toBeGreaterThan(1)
   })
 
   const agree = () => screen.getByRole('checkbox', { name: 'Tôi đã đọc và đồng ý gửi' })
@@ -240,6 +240,7 @@ describe('chiến dịch: tạo và xem trước', () => {
   it('danh sách và chi tiết khác phiên bản: không bắt đầu được, đọc lại cả hai', async () => {
     // Danh sách là của bản 1, người khác lưu bản 2 rồi chi tiết mới tới; cùng số người.
     let lists = 0
+    version = 2
     handle = (config, body) => {
       if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ version: 2 }))
       if (config.url.endsWith('/items/search') && body.filter !== 'Excluded') {
@@ -277,6 +278,68 @@ describe('chiến dịch: tạo và xem trước', () => {
     await screen.findByText('Chào Khách 1')
     expect(agree()).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Khách 1' })).toBeChecked()
+  })
+
+  it('mục bị bỏ ra của phiên bản khác không còn hiện, và chỉ tự đọc lại có hạn', async () => {
+    let lists = 0
+    handle = (config, body) => {
+      if (config.url.endsWith('/items/search') && body.filter === 'Excluded') {
+        lists += 1
+        return ok(config, { items: [{ ...row(9), text: null, reason: 'khong-lien-he' }], total: 1, pageSize: 50, version: 7 })
+      }
+      return answer(config, body)
+    }
+    open()
+    await fill()
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Bản nháp đang được sửa ở nơi khác')
+    expect(lists).toBe(4)
+    expect(screen.queryByText('Khách 9')).toBeNull()
+    fireEvent.click(agree())
+    expect(button('Bắt đầu')).toBeDisabled()
+    fireEvent.click(button('Tải lại'))
+    await waitFor(() => expect(lists).toBe(5))
+  })
+
+  it('xem trước đã nạp bản của người khác, quay lại sửa rồi lưu thì phải hỏi, không ghi đè', async () => {
+    await openSavedDraft()
+    const saved = handle
+    fireEvent.change(screen.getByLabelText('Mẫu'), { target: { value: 'Bản của tôi' } })
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Chào Khách 1')
+    // Biểu mẫu là bản 2. Người khác lưu bản 3; lần bấm Bắt đầu bị từ chối và màn xem trước nạp bản 3.
+    version = 3
+    handle = (config, body) => {
+      if (config.url.endsWith('/start')) return refuse(config, 'can-xem-lai')
+      if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ version: 3, recipients: { groups: 2, people: 4 } }))
+      if (config.method === 'put' && body.version !== 3) return refuse(config, 'da-doi')
+      return saved(config, body)
+    }
+    fireEvent.click(agree())
+    fireEvent.click(button('Bắt đầu'))
+    await screen.findByRole('alert')
+    await screen.findByText('Chào Khách 1')
+    fireEvent.click(button('Quay lại sửa'))
+    fireEvent.click(button('Xem trước'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('vừa được sửa ở nơi khác')
+    expect(puts().at(-1).body.version).toBe(2)
+    expect(button('Lưu đè bằng bản của tôi')).toBeInTheDocument()
+  })
+
+  it('khách đổi trong lúc tạo nháp: bấm lại được, không mở nháp chưa có', async () => {
+    let refused = false
+    handle = (config, body) => {
+      if (config.method === 'post' && config.url === '/zalo-personal/campaigns' && !refused) { refused = true; return refuse(config, 'khach-doi') }
+      return answer(config, body)
+    }
+    open()
+    await fill()
+    fireEvent.click(button('Xem trước'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Thông tin khách vừa thay đổi')
+    expect(screen.queryByRole('button', { name: 'Mở bản mới' })).toBeNull()
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Chào Khách 1')
+    expect(posted('')).toHaveLength(2)
   })
 
   const conflictOnFirstPut = async () => {

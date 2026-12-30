@@ -244,7 +244,7 @@ public sealed partial class EfZaloPersonalSendStore
         if (state is not { Enabled: true } || settings.EffectiveMode == ZaloPersonalSendOptions.Off || purging)
             return ZaloPersonalSendReasons.ChuaBat;
         if (state.PauseReason is not null) return ZaloPersonalSendReasons.TamDung;
-        return ClaimedToday(state, now) >= settings.DailyLimit ? ZaloPersonalSendReasons.HetHanMuc : null;
+        return ClaimedToday(state, now) >= DailyLimit ? ZaloPersonalSendReasons.HetHanMuc : null;
     }
 
     private async Task<bool> SendsImagesAsync(Guid deviceId, CancellationToken ct)

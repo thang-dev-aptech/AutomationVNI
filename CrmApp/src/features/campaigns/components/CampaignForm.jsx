@@ -51,7 +51,7 @@ export default function CampaignForm({ detail, reason, onReload }) {
   const [conflict, setConflict] = useState(false)
   const templateBox = useRef(null)
   const picker = useRef(null)
-  // Nháp trên máy chủ. `lost` là nội dung của lần tạo không nhận được phản hồi.
+  // Nháp trên máy chủ, `version` là phiên bản mang đúng nội dung biểu mẫu. `lost` là nội dung của lần tạo không nhận được phản hồi.
   const draft = useRef({ id: detail?.id ?? null, version: detail?.version ?? null, requestId: createZaloRequestId(), lost: null })
 
   useEffect(() => {
@@ -125,8 +125,9 @@ export default function CampaignForm({ detail, reason, onReload }) {
     const file = image?.file ?? null
     const current = draft.current
     if (current.id) {
-      if (current.version == null) current.version = (await campaignApi.get(current.id)).version
-      await campaignApi.update(current.id, { ...form, version: current.version }, file)
+      const version = current.version ?? (await campaignApi.get(current.id)).version
+      await campaignApi.update(current.id, { ...form, version }, file)
+      current.version = version + 1
       if (!form.keepRecipients) setKept(null)
     } else {
       const content = JSON.stringify({ ...form, image: image?.url ?? null })
@@ -138,15 +139,15 @@ export default function CampaignForm({ detail, reason, onReload }) {
         throw failure
       }
       current.id = typeof created === 'string' ? created : created?.id
+      current.version = 1
       // Lần tạo trước mất phản hồi nhưng đã tới nơi: máy chủ trả bản cũ, phải ghi đè nội dung đã sửa.
       if (current.lost && current.lost !== content) {
         const { version } = await campaignApi.get(current.id)
         await campaignApi.update(current.id, { ...form, version }, file)
+        current.version = version + 1
       }
       current.lost = null
     }
-    current.version = null
-    current.version = (await campaignApi.get(current.id)).version
   }
 
   const submit = async () => {
@@ -185,8 +186,8 @@ export default function CampaignForm({ detail, reason, onReload }) {
         onStarted={() => navigate(`/campaigns/${previewId}`)}
         onElsewhere={() => navigate(`/campaigns/${previewId}`, { state: { notice: STARTED_ELSEWHERE } })}
         onLoaded={(value) => {
-          draft.current.version = value.version
-          if (keeping && value.recipients) setKept(value.recipients)
+          // `draft` giữ phiên bản của nội dung trong biểu mẫu. Bản mới hơn là của người khác: lần lưu sau phải hỏi lại.
+          if (keeping && value.recipients && value.version === draft.current.version) setKept(value.recipients)
         }}
       />
     )

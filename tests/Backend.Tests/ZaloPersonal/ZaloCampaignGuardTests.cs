@@ -1,7 +1,14 @@
+using Backend.Data;
+using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Application;
 using Backend.Modules.Crm.Customers.Infrastructure;
+using Backend.Modules.Crm.Tags;
+using Backend.Modules.Crm.Tags.Application;
+using Backend.Modules.Crm.Tags.Infrastructure;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
+using Backend.Shared.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -152,6 +159,111 @@ public sealed class ZaloCampaignGuardTests
         Assert.Equal("khong-sua-duoc", await StartAsync(rig, id, 1, items[0].Id, items[1].Id));
         Assert.Equal("khong-sua-duoc", await StartAsync(rig, id, 1, Guid.NewGuid()));
         Assert.NotEqual(ZaloCampaignItemStatus.Excluded, (await rig.ItemsAsync(id))[1].Status);
+    }
+
+    private sealed class Staff : IUserContext
+    {
+        public Guid? GetCurrentUserId() => null;
+        public string? GetCurrentUserName() => "test";
+        public IReadOnlyList<string> GetCurrentUserRoles() => [];
+    }
+
+    private static CrmCustomerService Customers(AppDbContext db)
+        => new(new EfCrmCustomerQueries(db), new EfCrmCustomerStore(db), new EfCrmCustomerMergeStore(db), new Staff(), new EfCustomerIdentityStore(db));
+
+    /// <summary>Máy đã đọc thẻ và đang chờ một khoá khác thì việc gắn thẻ hay gộp khách không được báo xong trước khi tin được giao.</summary>
+    [Theory]
+    [InlineData("khach")]
+    [InlineData("hoi-thoai")]
+    [InlineData("gop")]
+    public async Task NoContactIsNotSavedWhileAMessageIsBeingHandedOver(string how)
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var conversation = (await rig.DirectAsync(1))[0];
+        var customer = await rig.CustomerAsync(conversation, "Chị Lan");
+        var tag = await rig.TagAsync("Không liên hệ Zalo", CrmTagSystemKeys.ZaloNoContact);
+        var tagged = Guid.NewGuid();
+        await rig.Send.WriteAsync(db =>
+        {
+            db.CrmCustomers.Add(new CrmCustomerModel { Id = tagged, DisplayName = "Lan cũ" });
+            db.CrmCustomerTagLinks.Add(new CrmCustomerTagLinkModel { Id = Guid.NewGuid(), CrmCustomerId = tagged, CrmTagId = tag });
+            return Task.CompletedTask;
+        });
+        await rig.CampaignAsync([conversation]);
+        await rig.TickAsync();
+
+        await using var other = rig.Send.NewDb();
+        await using var tx = await other.Database.BeginTransactionAsync();
+        await other.Database.ExecuteSqlAsync($"SELECT 1 FROM \"ZaloPersonalDevices\" WHERE \"Id\" = {rig.Send.Device} FOR UPDATE");
+        var claim = Task.Run(() => rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default));
+        await WaitBlockedAsync(rig, claim);
+
+        await using var db = rig.Send.NewDb();
+        Task saving = how switch
+        {
+            "khach" => Customers(db).AttachTagAsync(customer, tag),
+            "hoi-thoai" => new CrmTagService(new EfCrmTagStore(db), new Staff()).AttachAsync(tag,
+                new CrmTagTargetRequest { TargetType = CrmTagTargetType.PageConversation, TargetId = conversation }),
+            _ => Customers(db).MergeAsync(customer, tagged),
+        };
+        await Task.WhenAny(saving, Task.Delay(700));
+        var early = saving.IsCompleted;
+
+        // Hai bên chạy xong rồi mới khẳng định: trượt giữa chừng thì bộ dựng huỷ kết nối đang dùng và treo.
+        await tx.CommitAsync();
+        var given = await claim;
+        await saving.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(early, "Đã báo lưu xong trong lúc tin còn đang được giao.");
+        Assert.NotNull(given!.Claim);
+        Assert.Contains(conversation, await new EfZaloCampaignCrmPort(rig.Send.NewDb()).NoContactAsync([conversation], default));
+    }
+
+    [Fact]
+    public async Task HandoverWaitsForANoContactTagAboutToBeSaved()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var conversation = (await rig.DirectAsync(1))[0];
+        var tag = await rig.TagAsync("Không liên hệ Zalo", CrmTagSystemKeys.ZaloNoContact);
+        var id = await rig.CampaignAsync([conversation]);
+        await rig.TickAsync();
+
+        await using var db = rig.Send.NewDb();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        db.CrmTagLinks.Add(new CrmTagLinkModel { CrmTagId = tag, TargetType = CrmTagTargetType.PageConversation, TargetId = conversation });
+        await db.SaveChangesAsync();
+        await NoContactGate.BeforeCommitAsync(db, default);
+        var claim = Task.Run(() => rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default));
+        await WaitBlockedAsync(rig, claim);
+        await tx.CommitAsync();
+
+        Assert.Null((await claim)!.Claim);
+        Assert.Equal("khong-lien-he", (await rig.ItemAsync(id)).Reason);
+    }
+
+    /// <summary>Cấu hình nới quá mức thiết kế không áp dụng khi chiến dịch bật; tắt chiến dịch thì gửi tay theo cấu hình như cũ.</summary>
+    [Theory]
+    [InlineData(ZaloCampaignOptions.On, true)]
+    [InlineData(ZaloCampaignOptions.Off, false)]
+    public async Task ConfiguredLimitsCannotLoosenTheDesignWhileCampaignsAreOn(string mode, bool stopped)
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        rig.Send.CampaignOptions.Mode = mode;
+        rig.Send.Options.DailyLimit = 250;
+        rig.Send.Options.OtherChatGapMs = 5000;
+        var day = ZaloPersonalSendRules.VietnamDay(rig.Send.Now);
+        var chats = await rig.DirectAsync(2);
+        foreach (var chat in chats) await rig.Send.SendAsync(chat);
+        var first = (await rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default))!.Claim;
+        await rig.Send.FinishAsync(first!.AttemptId);
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(6));
+        Assert.Equal(stopped, (await rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default))!.Claim is null);
+
+        await rig.Send.WriteAsync(db => db.ZaloPersonalSendStates
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ClaimedToday, 200).SetProperty(x => x.Day, day)));
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(30));
+        if (!stopped) return;
+        Assert.Null((await rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default))!.Claim);
+        Assert.Contains(await rig.Send.AttemptsAsync(), x => x.Reason == "het-han-muc");
     }
 
     [Fact]

@@ -58,4 +58,7 @@ internal sealed class EfCrmCustomerStore(AppDbContext db) : ICrmCustomerStore
         => db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtext('crm-row-import'))", ct);
 
     public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
+
+    public Task SaveTagLinkAsync(Guid tagId, CancellationToken ct)
+        => Backend.Modules.Crm.Tags.Infrastructure.NoContactGate.SaveTagAsync(db, tagId, ct);
 }

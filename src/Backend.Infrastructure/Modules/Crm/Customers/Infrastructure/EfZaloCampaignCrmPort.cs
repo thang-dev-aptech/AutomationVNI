@@ -23,6 +23,8 @@ public sealed class EfZaloCampaignCrmPort(AppDbContext db) : IZaloCampaignCrmPor
             .Select(p => p.Id).ToListAsync(ct)).ToHashSet();
     }
 
+    public Task HoldNoContactAsync(CancellationToken ct) => Backend.Modules.Crm.Tags.Infrastructure.NoContactGate.HoldAsync(db, ct);
+
     public async Task<IReadOnlyList<ZaloCampaignCrmTag>> TagsAsync(CancellationToken ct)
         => await db.CrmTags.AsNoTracking()
             .Where(x => !x.IsDeleted && x.SystemKey != CrmTagSystemKeys.ZaloNoContact)

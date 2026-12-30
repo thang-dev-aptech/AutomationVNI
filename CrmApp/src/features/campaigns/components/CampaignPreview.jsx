@@ -9,6 +9,9 @@ import useItems from '../useItems'
 import CampaignImage from './CampaignImage'
 import Pager from './Pager'
 
+// Tự đọc lại tối đa chừng này lần khi hai phản hồi lệch phiên bản, sau đó chờ người dùng bấm.
+const MAX_AUTO_RELOADS = 3
+
 /** Xem đúng bản nháp máy chủ đang giữ rồi mới được bấm "Bắt đầu". */
 export default function CampaignPreview({ campaignId, onStarted, onElsewhere, onBack, onLoaded }) {
   const [detail, setDetail] = useState(null)
@@ -22,6 +25,7 @@ export default function CampaignPreview({ campaignId, onStarted, onElsewhere, on
   const [agreed, setAgreed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [autoReloads, setAutoReloads] = useState(0)
   const loaded = useRef(onLoaded)
   useEffect(() => { loaded.current = onLoaded })
 
@@ -52,10 +56,13 @@ export default function CampaignPreview({ campaignId, onStarted, onElsewhere, on
 
   // Danh sách của đúng lần tải này, không phải dòng còn sót của bản nháp trước.
   const loadedList = recipients.loadedKey === reloadKey
+  const loadedExcluded = excluded.loadedKey === reloadKey
   // Chi tiết và danh sách là hai lần hỏi: có người lưu nháp ở giữa thì chúng thuộc hai phiên bản, không được bắt đầu.
-  const mixed = loadedList && !!detail && recipients.version !== detail.version
+  const mixed = !!detail && ((loadedList && recipients.version !== detail.version)
+    || (loadedExcluded && excluded.version !== detail.version))
   const listed = loadedList && !mixed
-  if (mixed) {
+  if (mixed && autoReloads < MAX_AUTO_RELOADS) {
+    setAutoReloads(autoReloads + 1)
     setError(skipped.size > 0 ? `${refusalText('can-xem-lai')}. ${SKIPS_CLEARED}` : refusalText('can-xem-lai'))
     reload()
   }
@@ -118,6 +125,12 @@ export default function CampaignPreview({ campaignId, onStarted, onElsewhere, on
               </Button>
             )}
           </div>
+          {mixed && (
+            <div className="crm-campaign-inline">
+              <span>Bản nháp đang được sửa ở nơi khác</span>
+              <Button type="button" variant="secondary" size="sm" onClick={reload}>Tải lại</Button>
+            </div>
+          )}
           {recipients.error && <p className="crm-campaign-alert" role="alert">{recipients.error}</p>}
           <ul className="crm-campaign-rows">
             {listed && recipients.rows?.map((row) => (
@@ -137,7 +150,8 @@ export default function CampaignPreview({ campaignId, onStarted, onElsewhere, on
           </ul>
           <Pager label="Trang người nhận" page={page} total={recipients.total} pageSize={recipients.pageSize} onPage={setPage} />
 
-          {excluded.rows?.length > 0 && (
+          {excluded.error && <p className="crm-campaign-alert" role="alert">{excluded.error}</p>}
+          {loadedExcluded && !mixed && excluded.rows?.length > 0 && (
             <section aria-label="Bị bỏ ra">
               <h3>Bị bỏ ra ({excluded.total})</h3>
               <ul className="crm-campaign-rows">

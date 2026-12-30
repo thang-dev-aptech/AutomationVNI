@@ -30,8 +30,12 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     private readonly IZaloPersonalStore personalStore = personal;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
+    // Bật chiến dịch thì cấu hình chỉ được chặt hơn mức của thiết kế: 200 tin mỗi ngày, 10 giây giữa hai khách.
+    private bool CampaignsOn => campaignSettings.EffectiveMode != ZaloCampaignOptions.Off;
+    private int DailyLimit => CampaignsOn ? Math.Min(settings.DailyLimit, ZaloPersonalSendOptions.DefaultDailyLimit) : settings.DailyLimit;
     private ZaloPersonalSendGaps Gaps => new(TimeSpan.FromMilliseconds(settings.MinGapMs),
-        TimeSpan.FromMilliseconds(Math.Max(settings.OtherChatGapMs, settings.MinGapMs)));
+        TimeSpan.FromMilliseconds(Math.Max(Math.Max(settings.OtherChatGapMs, settings.MinGapMs),
+            CampaignsOn ? ZaloPersonalSendOptions.DefaultOtherChatGapMs : 0)));
 
     /// <param name="ConversationId">Rỗng: người bạn chưa có hội thoại.</param>
     private sealed record Target(Guid ConversationId, Guid ChannelId, bool IsGroup, string ThreadId, string AccountName, bool ChannelLive);
@@ -588,7 +592,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
 
         var waiting = await db.ZaloPersonalSendAttempts
             .CountAsync(x => x.SocialChannelId == target.ChannelId && x.Status == ZaloPersonalSendStatus.Waiting && !x.IsCampaign, ct);
-        if (ClaimedToday(state, now) + waiting >= settings.DailyLimit) return ZaloPersonalSendReasons.HetHanMuc;
+        if (ClaimedToday(state, now) + waiting >= DailyLimit) return ZaloPersonalSendReasons.HetHanMuc;
 
         if (await ReadyDevices(target.ChannelId).AnyAsync(ct)) return Ready;
         var aliveFrom = now - AliveFor;

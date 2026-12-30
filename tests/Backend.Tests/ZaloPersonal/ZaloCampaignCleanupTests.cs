@@ -229,7 +229,7 @@ public sealed class ZaloCampaignCleanupTests
                 await Task.Delay(500);
                 Assert.False(draft.IsCompleted);
             });
-            Assert.Equal("da-doi", await draft!);
+            Assert.Equal("khach-doi", await draft!);
             Assert.Equal(existing is null ? 0 : 1, await rig.Send.ReadAsync(db => db.ZaloCampaigns.CountAsync()));
         }
 

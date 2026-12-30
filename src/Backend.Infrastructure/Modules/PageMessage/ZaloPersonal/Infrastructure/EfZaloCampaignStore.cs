@@ -114,7 +114,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
                 if (await AccountNameAsync(form.ChannelId, ct) is not { } account)
                     return (Refuse(ZaloCampaignErrors.TaiKhoanKhongDungDuoc), false);
                 var found = await ResolveAsync(form, ct);
-                if (!found.SameCustomers(first!)) return (Refuse(ZaloCampaignErrors.DaDoi), false);
+                if (!found.SameCustomers(first!)) return (Refuse(ZaloCampaignErrors.KhachDoi), false);
                 if (CheckRecipients(found) is { } refusal) return (refusal, false);
 
                 var now = Now;
@@ -200,7 +200,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             else
             {
                 found = await ResolveAsync(form, ct);
-                if (!found.SameCustomers(first!)) return (Refuse(ZaloCampaignErrors.DaDoi), false);
+                if (!found.SameCustomers(first!)) return (Refuse(ZaloCampaignErrors.KhachDoi), false);
                 if (CheckRecipients(found) is { } refusal) return (refusal, false);
             }
 

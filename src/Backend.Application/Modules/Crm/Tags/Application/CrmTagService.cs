@@ -92,7 +92,7 @@ public partial class CrmTagService(ICrmTagStore store, IUserContext userContext)
             CreatedAt = DateTime.UtcNow,
             CreatedBy = userContext.GetCurrentUserName()
         });
-        await store.SaveAsync(ct);
+        await store.SaveLinkAsync(tagId, ct);
     }
 
     public async Task DetachAsync(Guid tagId, CrmTagTargetRequest request, CancellationToken ct = default)

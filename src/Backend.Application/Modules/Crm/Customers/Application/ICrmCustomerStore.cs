@@ -19,4 +19,6 @@ public interface ICrmCustomerStore
     /// <summary>Chỉ một lượt nhập theo dòng chạy tại một thời điểm; khoá nhả khi giao dịch kết thúc.</summary>
     Task LockRowImportAsync(CancellationToken ct);
     Task SaveChangesAsync(CancellationToken ct);
+    /// <summary>Lưu thẻ vừa gắn; thẻ "Không liên hệ Zalo" thì chờ tin chiến dịch đang giao dở.</summary>
+    Task SaveTagLinkAsync(Guid tagId, CancellationToken ct);
 }

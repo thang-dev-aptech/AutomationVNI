@@ -16,6 +16,11 @@ public interface IZaloCampaignCrmPort
     /// <summary>Hội thoại mang thẻ "Không liên hệ Zalo", ở chính nó hoặc ở khách của nó.</summary>
     Task<IReadOnlySet<Guid>> NoContactAsync(IReadOnlyCollection<Guid> conversationIds, CancellationToken ct);
 
+    /// <summary>
+    /// Trong giao dịch giao tin, gọi trước khi đọc thẻ: từ lúc này tới khi commit, việc gắn thẻ "Không liên hệ Zalo" phải chờ.
+    /// </summary>
+    Task HoldNoContactAsync(CancellationToken ct);
+
     /// <summary>Các thẻ chọn được người nhận (không gồm "Không liên hệ Zalo"), xếp theo tên.</summary>
     Task<IReadOnlyList<ZaloCampaignCrmTag>> TagsAsync(CancellationToken ct);
 
