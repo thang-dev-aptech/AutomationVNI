@@ -236,10 +236,10 @@ Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên k
 
 **Rút lượt** (`WithdrawAsync`): chỉ mục đang `Sending` mà lượt `AttemptId` của nó là `IsCampaign` và `Status == Waiting`: xoá lượt đó, mục → `Waiting` (mục `Gone` → thẳng `Failed/khong-con-chat`), `AttemptId = null`, ngay trong giao dịch đang chạy (không đợi `SyncAsync`). Lượt đã nhận, lượt đã đóng (ví dụ `da-huy`) và mục đã có kết quả để nguyên.
 
-**Tạm dừng** (`PauseAsync`): **mọi** chỗ chuyển sang `Paused`, với bất kỳ lý do nào (nhân viên, dừng an toàn, mất quyền, ngắt kết nối, sửa), đều qua hàm này: đặt trạng thái, lý do, rồi `WithdrawAsync`. Nhờ vậy sau "Tiếp tục" luôn là lượt mới mang tên người vừa bấm.
+**Tạm dừng** (`PauseAsync`): **mọi** chỗ chuyển sang `Paused`, với bất kỳ lý do nào (nhân viên, dừng an toàn, mất quyền, ngắt kết nối, sửa), đều qua hàm này: đặt trạng thái, lý do, tăng `Version` một lần (đường sửa đã tự tăng thì không tăng nữa), rồi `WithdrawAsync`. Chiến dịch đã `Paused` thì không làm gì, không tăng. Nhờ vậy sau "Tiếp tục" luôn là lượt mới mang tên người vừa bấm.
 
 **`AdvanceAsync`**, theo thứ tự:
-0. Mục `Gone` đang `Waiting`, ở chiến dịch **bất kỳ trạng thái nào**, → `Failed/khong-con-chat`. Một quy tắc cho mọi đường đưa mục về `Waiting` (rút lượt, xếp lại sau `da-huy`, "Tiếp tục"), nên bước 4 không bị mục đã xoá giữ lại.
+0. Mục `Gone` đang `Waiting`, ở chiến dịch **bất kỳ trạng thái nào**, → `Failed/khong-con-chat`. Một quy tắc cho mọi đường đưa mục về `Waiting` (rút lượt, xếp lại sau `da-huy`, "Tiếp tục"), nên bước 4 không bị mục đã xoá giữ lại. Cùng bước: mục `Waiting` có `FirstUnreceivedAt` mà chat đang được nhận (`ZaloPersonalSendGate.ReceivedChats`) → `FirstUnreceivedAt = null`, bằng một câu ghi. Bước này chạy mỗi nhịp của kênh có chiến dịch `Active`, kể cả khi công tắc tắt, ngoài giờ hay hết hạn mức, nên không lỡ một đợt nhận lại nào.
 1. Kênh có `PauseReason`: chiến dịch `Active` có `StartAt <= now` → `Paused/dung-an-toan`. Đây là chỗ duy nhất làm việc này; `ResumeAsync` cũng đi qua khung chung nên Admin mở lại sớm tới đâu thì chiến dịch vẫn đã dừng.
 2. `StopAfter <= now` (`Active` hoặc `Paused`, trừ `cho-xac-nhan`): rút lượt đang chờ của chiến dịch, mục `Waiting` → `Expired`.
 3. Chiến dịch `Cancelled`: mục `Waiting` → `Cancelled`, xoá ảnh.
@@ -277,7 +277,7 @@ Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên k
 ```csharp
 // tham số dựng thêm hai tham số bắt buộc: IPanelUserReader users, IOptions<ZaloCampaignOptions> campaignOptions
 internal sealed record CampaignPick(ZaloCampaignItemModel? Item, string? Text, IReadOnlyList<Guid> Gone, IReadOnlyList<Guid> NoContact,
-    IReadOnlyList<Guid> Unreceived, IReadOnlyList<Guid> ReceivedAgain, bool OnlyUnreceivedLeft, bool OnlyTomorrowLeft);
+    IReadOnlyList<Guid> Unreceived, bool OnlyUnreceivedLeft, bool OnlyTomorrowLeft);
 internal Task<CampaignPick> PickAsync(ZaloCampaignModel campaign, DateTime now, CancellationToken ct);   // chỉ đọc
 private Task<bool> DispatchAsync(Guid channelId, CancellationToken ct);   // true: có lượt mới hoặc có mục, chiến dịch đổi trạng thái
 private Task<bool> PauseUnauthorizedAsync(Guid channelId, DateTime now, CancellationToken ct);   // true: có chiến dịch vừa bị dừng
@@ -290,7 +290,7 @@ internal static readonly string[] CampaignRoles = ["Admin", "ContentManager"];
 **`DispatchAsync`** — việc đầu tiên, trước mọi điều kiện dừng ở dưới (kể cả không có máy, công tắc tắt, đang có lượt chờ): `PauseUnauthorizedAsync`: mọi chiến dịch `Active`, **kể cả đã hẹn mà chưa tới giờ**, mà người chịu trách nhiệm bị khoá hoặc không còn vai trò trong `CampaignRoles` → `Paused/nguoi-gui`, lưu lại; mở khoá người đó về sau không tự chạy tiếp. Sau đó dừng khi: `ZaloCampaign` `Off`; gửi tin `Off`; công tắc tài khoản tắt; đang tạm dừng; kênh không còn hoạt động hoặc đang xoá; kênh có **bất kỳ** lượt `Waiting`/`Claimed`; `CampaignNotBefore > now`; `CampaignClaimedToday >= LimitFor(DailyLimit)` hoặc `ClaimedToday >= DailyLimit` (tính theo ngày hiện tại); không có máy sẵn sàng. Rồi duyệt chiến dịch `Active`, `StartAt <= now`, đang trong giờ, chưa quá hạn, xếp theo `StopAfter` (null cuối), `StartAt`, `CreatedAt`:
 
 - Có ảnh mà không máy nào gửi được ảnh → bỏ qua chiến dịch này.
-- `PickAsync` trả mục đầu tiên giao được; ghi `Gone` → `Failed/khong-con-chat` và xoá tên; `NoContact` → `Skipped/khong-lien-he`; `Unreceived` → đặt `FirstUnreceivedAt` nếu trống, đã quá 24 giờ thì `Failed/khong-gui-duoc`; `ReceivedAgain` = **mọi** mục chờ đang có `FirstUnreceivedAt` mà nhịp này thấy nhận lại được, kể cả mục chưa được chọn → xoá `FirstUnreceivedAt`. Test: `EachOutageCountsItsOwnDay` (hai mục A, B; A mất đồng bộ 1 giờ rồi nhận lại, nhịp đó chọn B; quá 24 giờ từ mốc đầu A mất đồng bộ lần nữa → A vẫn chờ, chỉ `Failed` sau đủ 24 giờ của đợt hai).
+- `PickAsync` trả mục đầu tiên giao được; ghi `Gone` → `Failed/khong-con-chat` và xoá tên; `NoContact` → `Skipped/khong-lien-he`; `Unreceived` → đặt `FirstUnreceivedAt` nếu trống, đã quá 24 giờ thì `Failed/khong-gui-duoc`. Xoá mốc khi chat được nhận lại là việc của `AdvanceAsync`, không phải ở đây. Test: `EachOutageCountsItsOwnDay` (hai mục A, B; A mất đồng bộ 1 giờ rồi nhận lại, nhịp đó chọn B; quá 24 giờ từ mốc đầu A mất đồng bộ lần nữa → A vẫn chờ, chỉ `Failed` sau đủ 24 giờ của đợt hai; lặp lại với đợt nhận lại nằm trọn trong lúc công tắc gửi tắt và trong lúc ngoài giờ).
 - Có mục: `InsertAsync(… requestId: Guid.NewGuid()` cho **mỗi** lượt (không dùng mã của mục: lượt cũ còn giữ lại để đối chiếu)`, staffId: SenderUserId, staffName: SenderName, campaignItemId, isCampaign: true)`, chép ảnh bằng một câu `INSERT … SELECT` vào `ZaloPersonalSendImages`, mục → `Sending` với `AttemptId`. Trả `true`. Mỗi lần nhiều nhất một lượt.
 
 **`PickAsync`** đọc theo lô, số truy vấn không phụ thuộc số mục. Bỏ qua tạm thời mục: từng người khi mức là `Groups`; `ZaloPersonalSend` không `Allows`; hội thoại có lượt đang mở; hội thoại đã dùng lượt hôm nay (`UsedTodayAsync`, một hàm cho cả `PickAsync` và `CampaignRefusalAsync`): có lượt `IsCampaign` với `ClaimedAt >= DayStartUtc`, **kể cả `NotSent`** vì bằng chứng "đã gửi" có thể về muộn; chỉ bỏ qua lượt `NotSent` của **chính mục này**, để bấm "Gửi lại" trong ngày vẫn chạy; lượt mới nhất là `khong-gui-duoc` trong 10 phút. Thẻ "Không liên hệ Zalo" (`CrmTagSystemKeys.ZaloNoContact`) xét ở `CrmTagLinks` của hội thoại và `CrmCustomerTagLinks` của khách có danh tính `(SocialChannelId, ParticipantExternalId)`. Chữ lấy từ `ZaloCampaignTemplate.Render` với tên đã chốt.
@@ -392,14 +392,14 @@ Thêm mã: `can-xem-lai`, `can-xac-nhan`, `dung-an-toan`, `da-xu-ly`, `het-han`,
 |---|---|---|---|
 | Bắt đầu | `Draft`, `Paused/cho-xac-nhan` | `Active` cùng `version` | `Done` → `khong-co-nguoi-nhan`; khác → `khong-sua-duoc` |
 | Tạm dừng | `Active` | `Paused` | `khong-sua-duoc` |
-| Tiếp tục | `Paused` trừ `cho-xac-nhan` | `Active` | `Paused/cho-xac-nhan` → `can-xac-nhan`; khác (kể cả `Draft`) → `khong-sua-duoc` |
+| Tiếp tục | `Paused` trừ `cho-xac-nhan` | `Active` cùng `version` | `Paused/cho-xac-nhan` → `can-xac-nhan`; khác (kể cả `Draft`) → `khong-sua-duoc` |
 | Huỷ | `Draft`, `Active`, `Paused` | `Cancelled` | `khong-sua-duoc` |
 | Bỏ một người | `Active`, `Paused` | — | `da-xu-ly` |
 | Gửi lại | `Active`, `Paused` trừ `cho-xac-nhan`, `Done` | — | `khong-sua-duoc` |
 
 - `StartAsync`: `version` lệch → `can-xem-lai`. Kiểm lại công tắc, mức `Groups`, giờ, hạn ngừng còn ở tương lai, ảnh còn. `skipItemIds` → `Excluded/bo-chon`. Không còn mục `Waiting` nào sau khi bỏ chọn → `khong-co-nguoi-nhan`, không lưu gì; không bao giờ tự lấy thêm mục khác. `StartAt` trống hoặc đã qua → `now`. Người bấm thành `Sender*`; `CreatorName` không đổi.
 - `PauseAsync`: gọi `ZaloCampaignLedger.PauseAsync(nguoi-dung)`.
-- `ResumeAsync`: tài khoản còn tạm dừng gửi → `dung-an-toan`; kênh không hoạt động → `tai-khoan-khong-dung-duoc`; công tắc `Off` → `chien-dich-tat`. Người bấm thành `Sender*`; `FirstUnreceivedAt` của mọi mục chờ về `null`.
+- `ResumeAsync`: `version` lệch → `da-doi`, không làm gì: yêu cầu cũ bị phát lại sau một lần dừng mới không mở lại chiến dịch (test `ReplayedResumeDoesNotUndoALaterPause`: tiếp tục → người khác dừng → phát lại đúng yêu cầu cũ → vẫn `Paused`, máy hỏi nhận không có tin). Tài khoản còn tạm dừng gửi → `dung-an-toan`; kênh không hoạt động → `tai-khoan-khong-dung-duoc`; công tắc `Off` → `chien-dich-tat`. Người bấm thành `Sender*`; `FirstUnreceivedAt` của mọi mục chờ về `null`.
 - `CancelAsync`: `Draft` → xoá hẳn; khác → `Cancelled`, rút lượt đang chờ; được cả khi công tắc `Off`.
 - `SkipItemAsync`: `Waiting` → `Skipped`; `Sending` mà lượt còn chờ → `MarkNotSent(da-huy)`; khác → `da-xu-ly`.
 - `RetryFailedAsync`: `version` lệch → `da-doi`, không làm gì; làm được thì tăng `Version`. Nhờ vậy một lần bấm bị phát lại, kể cả sau lần bấm của người khác, không tạo thêm lượt. Quá hạn → `het-han`; có ảnh mà ảnh đã xoá → `mat-anh`. Gọi `RequeueFailedAsync`: `ZaloPersonalSendLedger.RematchAsync` cho hội thoại của các mục có lượt còn nội dung, rồi `SyncAsync`, rồi mới lấy mục; mục → `Waiting`, `AttemptId = null`; Mục mà chữ ghép theo mẫu **hiện tại** quá dài thì không lấy: vẫn `Failed`, lý do `qua-dai`, nên vẫn sửa mẫu rồi gửi lại được. Không lấy được mục nào mà có mục quá dài → trả `qua-dai`, không lưu gì. Xét độ dài là hàm dùng chung ở Việc 6 (biết có ảnh hay không). `Done` → `Active`, xoá `FinishedAt`, người bấm thành `Sender*`.
@@ -469,7 +469,7 @@ internal static class ZaloCampaignGate
 | `GET setup`, `GET ""`, `GET {id}`, `POST {id}/items/search {filter,q,page}`, `GET {id}/image` | xem |
 | `POST recipients/search {channelId,groups,q}`, `GET recipients/tags?channelId=` | sửa |
 | `POST ""`, `PUT {id}`: multipart, trường `data` (JSON của `ZaloCampaignForm`) và `image` tuỳ chọn | sửa |
-| `POST {id}/start {version,skipItemIds}`, `/pause`, `/resume`, `/cancel`, `/retry {version}`, `/items/{itemId}/skip` | sửa |
+| `POST {id}/start {version,skipItemIds}`, `/pause`, `/resume {version}`, `/cancel`, `/retry {version}`, `/items/{itemId}/skip` | sửa |
 
 Theo quy ước của `ZaloPersonalSendController`: `ApiResponse`, `UserId()`, giới hạn cỡ yêu cầu như đường gửi ảnh. Từ chối: 409, mã `ZALO_CAMPAIGN_REFUSED`, `Data = { reason, details }`. Không có chiến dịch: 404. Ảnh trả kèm `Cache-Control: no-store` và `X-Content-Type-Options: nosniff`.
 
