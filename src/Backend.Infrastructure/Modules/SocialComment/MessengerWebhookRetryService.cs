@@ -23,8 +23,12 @@ public sealed class MessengerWebhookRetryService(
 
         db.ChangeTracker.Clear();
         var eventKey = "fbmsg:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+        // Chỉ bỏ qua khi còn một bản đang chờ thử lại; bản đã xong hoặc đã hết lượt thì phải xếp hàng bản mới.
+        var oldest = DateTime.UtcNow - WebhookEventQueue.RetryWindow;
         if (await db.WebhookEvents.AnyAsync(x => x.EventKey == eventKey && !x.IsDeleted
-                && x.Status != WebhookEventStatus.Completed, ct))
+                && (x.Status == WebhookEventStatus.Pending
+                    || (x.Status != WebhookEventStatus.Completed && x.CreatedAt >= oldest
+                        && x.AttemptCount < WebhookEventQueue.MaxAttempts)), ct))
             return;
 
         db.WebhookEvents.Add(new WebhookEventModel
@@ -44,7 +48,7 @@ public sealed class MessengerWebhookRetryService(
         => WebhookEventQueue.ProcessAsync(db, logger, messenger: true, batchSize, async ev =>
         {
             using var doc = JsonDocument.Parse(ev.PayloadJson);
-            await messages.IngestMetaWebhookAsync(doc.RootElement, ct);
+            await messages.IngestMetaWebhookAsync(doc.RootElement, ct, recovering: true);
         }, ct);
 
     private static string? ExtractMessaging(JsonElement root)

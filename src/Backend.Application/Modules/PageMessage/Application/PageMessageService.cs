@@ -82,8 +82,8 @@ public class PageMessageService
     public Task<PageConversationResponse> GetConversationSummaryAsync(Guid id, CancellationToken ct = default)
         => _queries.GetConversationSummaryAsync(id, ct);
 
-    public Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct)
-        => _ingestor.IngestMetaWebhookAsync(root, ct);
+    public Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct, bool recovering = false)
+        => _ingestor.IngestMetaWebhookAsync(root, ct, recovering);
 
     public Task SubscribeFacebookPagesAsync(CancellationToken ct)
         => _ingestor.SubscribeFacebookPagesAsync(ct);

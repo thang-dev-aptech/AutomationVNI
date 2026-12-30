@@ -111,6 +111,7 @@ public sealed class CrmApiLogPrivacyPipelineTests : IAsyncLifetime
                     services.AddPageMessaging();
                     services.AddSingleton(Options.Create(new ThreadsOAuthOptions()));
                     services.AddScoped<SocialCommentService>();
+                    services.AddScoped<MessengerWebhookRetryService>();
                     services.AddAuthentication(TestAuthHandler.SchemeName)
                         .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
                     services.AddAuthorization();

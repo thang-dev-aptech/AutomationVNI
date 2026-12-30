@@ -120,7 +120,7 @@ internal sealed partial class PageMessageIngestor(
         return (conversationCount, messageCount);
     }
 
-    public async Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct)
+    public async Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct, bool recovering = false)
     {
         if (!root.TryGetProperty("entry", out var entries) || entries.ValueKind != JsonValueKind.Array)
             return;
@@ -151,7 +151,7 @@ internal sealed partial class PageMessageIngestor(
                 {
                     try
                     {
-                        await IngestMessagingEventAsync(channel, pageId, evt, newCustomerMessages, ct);
+                        await IngestMessagingEventAsync(channel, pageId, evt, newCustomerMessages, recovering, ct);
                     }
                     catch (Exception ex)
                     {
@@ -184,6 +184,7 @@ internal sealed partial class PageMessageIngestor(
         string pageId,
         JsonElement evt,
         Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)> newCustomerMessages,
+        bool recovering,
         CancellationToken ct)
     {
         var senderId = GetNestedString(evt, "sender", "id");
@@ -231,6 +232,13 @@ internal sealed partial class PageMessageIngestor(
             var attachments = message.TryGetProperty("attachments", out var attachmentElement)
                 ? attachmentElement.GetRawText()
                 : null;
+
+            // Tin nhân viên đã đọc thì không xét lại: trạng thái hiện tại là do nhân viên chọn sau khi xem.
+            if (recovering && !isFromPage && !isEcho
+                && (conversation.LastReadAtUtc is null || timestamp > conversation.LastReadAtUtc)
+                && await db.PageMessages.AnyAsync(x => !x.IsDeleted && x.SocialChannelId == channel.Id
+                    && x.ExternalMessageId == messageId, ct))
+                TrackNewCustomerMessage(newCustomerMessages, conversation, timestamp);
 
             await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
             {

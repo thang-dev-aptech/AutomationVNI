@@ -49,6 +49,7 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
     private readonly ConversationHandler _httpHandler = new();
     private readonly CommentGraphHandler _comments = new();
     private readonly SaveFault _fault = new();
+    private readonly LogCapture _logs = new();
     private readonly IHost _host;
     private readonly Guid _actorUserId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
 
@@ -70,7 +71,7 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
                     services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
                     services.AddHttpContextAccessor();
                     services.AddScoped<IUserContext, HttpUserContext>();
-                    services.AddLogging();
+                    services.AddLogging(b => b.AddProvider(_logs));
                     services.AddIdentityCore<ApplicationUser>(o =>
                         {
                             o.Password.RequireDigit = false;
@@ -236,6 +237,8 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
     [InlineData("comments")]
     public async Task GraphError_IsReported_WithoutLeakingTheToken(string list)
     {
+        foreach (var path in new[] { "p/published_posts", "p/comments" })
+            _comments.Raw[path] = (HttpStatusCode.BadRequest, "{\"error\":{\"code\":190,\"message\":\"bad access_token=secret-tok\"}}");
         await using var scope = _host.Services.CreateAsyncScope();
         var provider = scope.ServiceProvider.GetRequiredService<ISocialCommentProvider>();
         var error = await Assert.ThrowsAsync<SocialProviderException>(async () =>
@@ -247,6 +250,8 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
         Assert.Equal(190, error.Code);
         Assert.Contains("kết nối lại Trang", error.Message);
         Assert.DoesNotContain("secret-tok", error.ToString());
+        Assert.Contains(_logs.Lines, x => x.Contains("Facebook Graph list failed"));
+        Assert.DoesNotContain(_logs.Lines, x => x.Contains("secret-tok"));
     }
 
     [Theory]
@@ -348,6 +353,47 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LateDeliveryOfAnOlderAdd_DoesNotBringBackARemovedComment()
+    {
+        await SeedChannelAsync("900005");
+        await CommentWebhookAsync("900005", "900005_1", "z1", from: ("u7", "Ha"));
+        await CommentWebhookAsync("900005", "900005_1", "z1", verb: "remove");
+        await CommentWebhookAsync("900005", "900005_1", "z1", from: ("u7", "Ha"));
+        // Lệnh xoá đang chờ trong cùng lượt với "add" cũ, và bình luận chưa từng được lưu.
+        await CommentWebhookAsync("900005", "900005_1", "z2", from: ("u7", "Ha"), process: false);
+        await CommentWebhookAsync("900005", "900005_1", "z2", verb: "remove");
+        await using var db = new AppDbContext(_options);
+        var comment = await db.SocialComments.SingleAsync();
+        Assert.Equal(("z1", true, CommentInboxStatus.Deleted), (comment.ExternalCommentId, comment.IsDeletedOnPlatform, comment.InboxStatus));
+    }
+
+    [Fact]
+    public async Task PartialWebhook_KeepsKnownDetails_AndStatusChosenByStaff()
+    {
+        var channelId = await SeedChannelAsync("900001");
+        _comments.Json["900001/published_posts"] = "{\"data\":[{\"id\":\"900001_1\"}]}";
+        _comments.Json["900001_1/comments"] = "{\"data\":[" + CommentJson("c1", "u1", "Lan", null) + "," + CommentJson("c2", "900001", "Trang A", "c1") + "]}";
+        Assert.Empty((await SyncCommentsAsync(channelId)).Errors);
+        await using (var db = new AppDbContext(_options))
+            await db.SocialComments.Where(x => x.ExternalCommentId == "c1")
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.InboxStatus, CommentInboxStatus.InProgress));
+
+        await using (var scope = _host.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<SocialCommentService>().EnqueueWebhookAsync(SocialPlatform.Facebook, "partial", "c2", "edited", "comment",
+                "{\"value\":{\"item\":\"comment\",\"verb\":\"edited\",\"comment_id\":\"c2\",\"post_id\":\"900001_1\",\"message\":\"moi\"}}", CancellationToken.None);
+        Assert.Equal(1, await ProcessCommentsAsync());
+        await using (var db = new AppDbContext(_options))
+        {
+            var reply = await db.SocialComments.SingleAsync(x => x.ExternalCommentId == "c2");
+            Assert.Equal((true, "900001", "c1", "moi"), (reply.IsFromPage, reply.AuthorExternalId, reply.ParentExternalCommentId, reply.Message));
+            Assert.NotNull(reply.ParentCommentId);
+        }
+        Assert.Empty((await SyncCommentsAsync(channelId)).Errors);
+        await using var after = new AppDbContext(_options);
+        Assert.Equal(CommentInboxStatus.InProgress, (await after.SocialComments.SingleAsync(x => x.ExternalCommentId == "c1")).InboxStatus);
+    }
+
+    [Fact]
     public async Task OneFailingEvent_DoesNotStopTheNext()
     {
         await SeedChannelAsync("900005");
@@ -426,6 +472,53 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
         await using var after = new AppDbContext(_options);
         var stored = await after.WebhookEvents.SingleAsync(x => x.Item == "messaging");
         Assert.Equal((WebhookEventStatus.Completed, "{}"), (stored.Status, stored.PayloadJson));
+    }
+
+    [Theory]
+    [InlineData(false, MessageInboxStatus.New)]
+    [InlineData(true, MessageInboxStatus.Replied)]
+    public async Task ReopenThatFailed_IsAppliedOnRetry_UnlessStaffHasReadTheMessage(bool staffRead, MessageInboxStatus expected)
+    {
+        var channelId = await SeedChannelAsync("900007");
+        var conversationId = Guid.NewGuid();
+        await using (var db = new AppDbContext(_options))
+        {
+            db.PageConversations.Add(new PageConversationModel { Id = conversationId, SocialChannelId = channelId, ExternalConversationId = "t_a", ParticipantExternalId = "a",
+                InboxStatus = MessageInboxStatus.Replied, CreatedAt = DateTime.UtcNow.AddDays(-1) });
+            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION fail_reopen() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated'; END $$;
+                CREATE TRIGGER fail_reopen BEFORE UPDATE OF "InboxStatus" ON "PageConversations" FOR EACH ROW EXECUTE FUNCTION fail_reopen();
+                """);
+        }
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(Body("900007", Message("a", "900007", "m-a"))));
+        await using (var db = new AppDbContext(_options))
+        {
+            await db.Database.ExecuteSqlRawAsync("""DROP TRIGGER fail_reopen ON "PageConversations";""");
+            Assert.Equal(MessageInboxStatus.Replied, (await db.PageConversations.SingleAsync()).InboxStatus);
+            if (staffRead)
+                await db.PageConversations.ExecuteUpdateAsync(x => x.SetProperty(c => c.LastReadAtUtc, DateTime.UtcNow.AddMinutes(1)));
+        }
+        Assert.Equal(1, await RetryMessengerAsync());
+        await using var after = new AppDbContext(_options);
+        var conversation = await after.PageConversations.SingleAsync();
+        Assert.Equal(expected, conversation.InboxStatus);
+        Assert.Equal(1, conversation.UnreadCount);
+    }
+
+    [Fact]
+    public async Task PayloadWhoseEarlierCopyRanOutOfAttempts_IsStoredAgain()
+    {
+        await SeedChannelAsync("900007");
+        var body = Body("900007", Message("a", "900007", "m-a"));
+        _fault.When = e => e is PageMessageModel;
+        await PostAsync(body);
+        await using (var db = new AppDbContext(_options))
+            await db.WebhookEvents.ExecuteUpdateAsync(x => x.SetProperty(e => e.Status, WebhookEventStatus.Failed).SetProperty(e => e.AttemptCount, 6));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(body));
+        _fault.When = null;
+        Assert.Equal(1, await RetryMessengerAsync());
+        await AssertOneConversationAsync("a", messages: 1, unread: 1);
     }
 
     [Fact]
@@ -587,6 +680,24 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
            + "\"created_time\":\"" + created.ToString("O") + "\","
            + "\"from\":{\"id\":\"" + fromId + "\",\"name\":\"n\"},"
            + "\"to\":{\"data\":[{\"id\":\"" + toId + "\"}]}}";
+
+    /// <summary>Giữ log của mã nguồn dự án; HttpClient tự che phần truy vấn của URL.</summary>
+    private sealed class LogCapture : ILoggerProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = new();
+        public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName.StartsWith("Backend.", StringComparison.Ordinal));
+        public void Dispose() { }
+
+        private sealed class Logger(LogCapture owner, bool keep) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => keep;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (keep) owner.Lines.Enqueue(formatter(state, exception) + exception);
+            }
+        }
+    }
 
     /// <summary>Giả lập lỗi ghi CSDL cho các dòng thoả điều kiện.</summary>
     private sealed class SaveFault : SaveChangesInterceptor

@@ -221,9 +221,16 @@ public class ThreadsCommentProvider(
         var client = httpClientFactory.CreateClient(nameof(ThreadsCommentProvider));
         using var response = await client.GetAsync(url, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
-            logger.LogWarning("Threads Graph GET failed: {Status} {Body}", response.StatusCode, Truncate(body));
-        return GraphListResponse.Parse("Threads", "tài khoản", response.StatusCode, body);
+        try
+        {
+            return GraphListResponse.Parse("Threads", "tài khoản", response.StatusCode, body);
+        }
+        catch (SocialProviderException ex)
+        {
+            // Không ghi nội dung phản hồi: có thể lặp lại URL kèm mã truy cập.
+            logger.LogWarning("Threads Graph list failed: {Status} {Code}", response.StatusCode, ex.Code);
+            throw;
+        }
     }
 
     private async Task<JsonDocument?> GetJsonAsync(string url, CancellationToken ct)

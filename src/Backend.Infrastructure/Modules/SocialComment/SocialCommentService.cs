@@ -653,6 +653,25 @@ public class SocialCommentService(
             await HydrateWebhookEventAsync(ev, ct);
         }, ct);
 
+    /// <summary>Gói webhook chỉ có một phần thông tin; phần thiếu giữ theo bản đã lưu thay vì xoá trống.</summary>
+    private static void KeepKnownDetails(ProviderCommentDto dto, SocialCommentModel known)
+    {
+        if (string.IsNullOrWhiteSpace(dto.AuthorExternalId))
+        {
+            dto.AuthorExternalId = known.AuthorExternalId;
+            dto.IsFromPage = known.IsFromPage;
+        }
+        dto.AuthorName ??= known.AuthorName;
+        dto.AuthorUsername ??= known.AuthorUsername;
+        dto.ParentExternalCommentId = known.ParentExternalCommentId ?? dto.ParentExternalCommentId;
+        dto.Message ??= known.Message;
+        dto.PermalinkUrl ??= known.PermalinkUrl;
+        dto.CommentedAt = known.CommentedAt ?? dto.CommentedAt;
+        dto.IsHidden = known.IsHidden;
+        dto.LikeCount = known.LikeCount;
+        dto.ReplyCount = known.ReplyCount;
+    }
+
     private async Task HydrateWebhookEventAsync(WebhookEventModel ev, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(ev.PayloadJson);
@@ -729,6 +748,14 @@ public class SocialCommentService(
                 var commentDto = await provider.GetCommentAsync(commentId, channel.AccessToken, ct);
                 if (commentDto is null)
                 {
+                    var known = await db.SocialComments.AsNoTracking().FirstOrDefaultAsync(x =>
+                        x.SocialChannelId == channel.Id && x.ExternalCommentId == commentId && !x.IsDeleted, ct);
+                    // Chỉ còn nội dung trong gói, có thể là gói đến trễ: không dựng lại bình luận đã bị xoá.
+                    if (known?.IsDeletedOnPlatform == true
+                        || await db.WebhookEvents.AnyAsync(x => !x.IsDeleted && x.Platform == SocialPlatform.Facebook
+                            && x.ObjectId == commentId && x.Verb == "remove", ct))
+                        continue;
+
                     commentDto = new ProviderCommentDto
                     {
                         ExternalCommentId = commentId,
@@ -744,6 +771,7 @@ public class SocialCommentService(
                             ? name.GetString()
                             : null
                     };
+                    if (known is not null) KeepKnownDetails(commentDto, known);
                 }
 
                 await UpsertCommentAsync(channel, socialPost, commentDto, ct, fromWebhook: true);
