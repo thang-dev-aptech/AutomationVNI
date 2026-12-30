@@ -150,6 +150,9 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
     public DbSet<ZaloPersonalSendStateModel> ZaloPersonalSendStates => Set<ZaloPersonalSendStateModel>();
     public DbSet<ZaloPersonalSendRefusedNonceModel> ZaloPersonalSendRefusedNonces => Set<ZaloPersonalSendRefusedNonceModel>();
     public DbSet<ZaloPersonalPersonModel> ZaloPersonalPeople => Set<ZaloPersonalPersonModel>();
+    public DbSet<ZaloCampaignModel> ZaloCampaigns => Set<ZaloCampaignModel>();
+    public DbSet<ZaloCampaignItemModel> ZaloCampaignItems => Set<ZaloCampaignItemModel>();
+    public DbSet<ZaloCampaignImageModel> ZaloCampaignImages => Set<ZaloCampaignImageModel>();
     public DbSet<ZaloPersonalPeopleShareModel> ZaloPersonalPeopleShares => Set<ZaloPersonalPeopleShareModel>();
     public DbSet<ZaloPersonalPairerModel> ZaloPersonalPairers => Set<ZaloPersonalPairerModel>();
     public DbSet<ZaloPersonalAuditEntryModel> ZaloPersonalAuditEntries => Set<ZaloPersonalAuditEntryModel>();
@@ -303,6 +306,7 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.HasIndex(x => x.SocialChannelId).IsUnique().HasFilter("\"Status\" = 1");
             e.HasIndex(x => x.PageConversationId).IsUnique().HasFilter("\"IsOpen\"");
             e.HasIndex(x => x.MessageId).IsUnique().HasFilter("\"MessageId\" IS NOT NULL");
+            e.HasIndex(x => x.CampaignItemId).HasFilter("\"CampaignItemId\" IS NOT NULL");
             e.HasIndex(x => new { x.SocialChannelId, x.Status, x.CreatedAt });
             // Chỉ mục lọc "IsOpen" không phủ lượt đã đóng.
             e.HasIndex(x => new { x.PageConversationId, x.CreatedAt });
@@ -332,6 +336,36 @@ public partial class AppDbContext : IdentityDbContext<ApplicationUser, Applicati
             e.ToTable("ZaloPersonalSendRefusedNonces");
             e.HasKey(x => new { x.SocialChannelId, x.Nonce });
             e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloCampaignModel>(e =>
+        {
+            e.ToTable("ZaloCampaigns");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.PauseReason).HasMaxLength(40);
+            e.Property(x => x.PausedByName).HasMaxLength(200);
+            e.Property(x => x.Template).HasColumnType("text").IsRequired();
+            e.Property(x => x.FallbackName).HasMaxLength(100).IsRequired();
+            e.HasIndex(x => new { x.CreatorUserId, x.RequestId }).IsUnique();
+            e.HasIndex(x => new { x.SocialChannelId, x.Status });
+            e.HasOne<SocialChannelModel>().WithMany().HasForeignKey(x => x.SocialChannelId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloCampaignItemModel>(e =>
+        {
+            e.ToTable("ZaloCampaignItems");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(300);
+            e.Property(x => x.Reason).HasMaxLength(40);
+            e.HasIndex(x => new { x.CampaignId, x.PageConversationId }).IsUnique();
+            e.HasIndex(x => new { x.SocialChannelId, x.Status });
+            e.HasOne<ZaloCampaignModel>().WithMany().HasForeignKey(x => x.CampaignId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ZaloCampaignImageModel>(e =>
+        {
+            e.ToTable("ZaloCampaignImages");
+            e.HasKey(x => x.CampaignId);
+            e.Property(x => x.Extension).HasMaxLength(8).IsRequired();
+            e.HasOne<ZaloCampaignModel>().WithOne().HasForeignKey<ZaloCampaignImageModel>(x => x.CampaignId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ZaloPersonalHandoffModel>(e =>
         {

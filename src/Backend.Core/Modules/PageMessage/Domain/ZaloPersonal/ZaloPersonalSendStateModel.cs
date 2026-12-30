@@ -9,6 +9,9 @@ public sealed class ZaloPersonalSendStateModel
     public DateTime? PausedAt { get; set; }
     public DateOnly? Day { get; set; }
     public int ClaimedToday { get; set; }
+    /// <summary>Lượt chiến dịch máy đã nhận trong <see cref="Day"/>.</summary>
+    public int CampaignClaimedToday { get; set; }
+    public DateTime? CampaignNotBefore { get; set; }
     public DateTime? LastClaimAt { get; set; }
     public int UnknownStreak { get; set; }
     public Guid? TurnAttemptId { get; set; }

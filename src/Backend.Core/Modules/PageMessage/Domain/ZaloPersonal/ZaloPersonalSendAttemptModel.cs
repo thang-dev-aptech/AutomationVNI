@@ -40,4 +40,8 @@ public sealed class ZaloPersonalSendAttemptModel
     public Guid? ResolvedByUserId { get; set; }
     public string? ResolvedByName { get; set; }
     public Guid? RetryOfAttemptId { get; set; }
+    /// <summary>Mục chiến dịch: cả lượt chiến dịch lẫn lượt "Gửi lại" bằng tay của mục đó. Không có khoá ngoại.</summary>
+    public Guid? CampaignItemId { get; set; }
+    /// <summary>Chỉ lượt do chiến dịch giao.</summary>
+    public bool IsCampaign { get; set; }
 }
