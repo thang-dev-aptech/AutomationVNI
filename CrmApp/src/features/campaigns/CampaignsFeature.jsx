@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useParams } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
 import campaignApi from './api/campaignApi'
 import { errorText } from './campaignText'
+import CampaignDetail from './components/CampaignDetail'
 import CampaignForm from './components/CampaignForm'
 import CampaignList from './components/CampaignList'
 import './campaigns.css'
@@ -35,7 +36,8 @@ export const CampaignsFeature = () => {
     <div className="crm-campaigns">
       {isNew && <CampaignForm key="new" />}
       {isEdit && <CampaignEdit key={id} id={id} reason={location.state?.reason} />}
-      {!isNew && !isEdit && <CampaignList canManage={canManage} />}
+      {!id && !isNew && <CampaignList canManage={canManage} />}
+      {id && !isEdit && <CampaignDetail key={id} id={id} />}
     </div>
   )
 }
