@@ -229,6 +229,9 @@ public sealed class ZaloCampaignDraftTests
             return counter.Count;
         }
 
+        // Kênh đã có chiến dịch thì khung chung đọc thêm; tạo trước một nháp để hai lần đo cùng điều kiện.
+        await rig.DraftAsync(rig.Form(groups.Take(1)));
+
         Assert.Equal(await CountAsync(groups.Take(10)), await CountAsync(groups));
     }
 

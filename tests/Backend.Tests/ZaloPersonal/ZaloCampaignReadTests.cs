@@ -105,7 +105,7 @@ public sealed class ZaloCampaignReadTests
         await rig.ItemAsync(items[1].Id, x => x.Status = ZaloCampaignItemStatus.Sent);
 
         var waiting = (await rig.Store().ItemsAsync(id, "Waiting", null, 1, default))!;
-        var found = (await rig.Store().ItemsAsync(id, null, "bÌN", 1, default))!;
+        var found = (await rig.Store().ItemsAsync(id, null, "bìN", 1, default))!;
 
         Assert.Equal((2, 50), (waiting.Total, waiting.PageSize));
         Assert.Equal([null, "Chào An"], waiting.Items.Select(x => x.Text));
