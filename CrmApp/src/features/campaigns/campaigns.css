@@ -152,6 +152,13 @@
   padding: 10px 0;
 }
 
+/* Màn chi tiết: tên, trạng thái, thao tác thẳng cột. Màn hẹp thì xuống dòng như thường. */
+@container (min-width: 601px) {
+  .crm-campaign-items li > strong,
+  .crm-campaign-items li > span:not(.crm-campaign-inline) { flex: 1 1 0; min-width: 0; }
+  .crm-campaign-items li > .crm-campaign-inline { flex: 0 0 160px; justify-content: flex-end; }
+}
+
 .crm-campaign-text {
   flex-basis: 100%;
   white-space: pre-wrap;
@@ -167,7 +174,7 @@
 
 .crm-campaign-list a {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto 72px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 140px 72px minmax(0, 1fr);
   align-items: center;
   gap: 4px 12px;
   padding: 12px 4px;
@@ -175,6 +182,7 @@
   text-decoration: none;
 }
 
+.crm-campaign-list a > * { justify-self: start; }
 .crm-campaign-list a:hover { background: var(--crm-surface-hover); }
 
 @container (max-width: 600px) {

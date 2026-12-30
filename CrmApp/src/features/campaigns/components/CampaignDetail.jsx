@@ -183,7 +183,7 @@ export default function CampaignDetail({ id }) {
                 <Button type="submit" variant="secondary" size="sm">Tìm</Button>
               </form>
               {items.rows.length === 0 && <p>Không có dòng nào.</p>}
-              <ul className="crm-campaign-rows">
+              <ul className="crm-campaign-rows crm-campaign-items">
                 {items.rows.map((row) => (
                   <li key={row.id} data-testid={`campaign-item-${row.id}`}>
                     <strong>{itemName(row)}</strong>
