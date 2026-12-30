@@ -83,6 +83,7 @@ public static class AdapterRegistration
     public static void AddSocialOAuthAdapters(this IServiceCollection services)
     {
         services.AddHttpClient(nameof(MetaOAuthService));
+        services.AddScoped<FacebookPageWebhookSubscriber>();
         services.AddScoped<MetaPageSyncService>();
         services.AddScoped<IMetaOAuthService, MetaOAuthService>();
 

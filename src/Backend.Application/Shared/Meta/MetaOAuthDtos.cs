@@ -23,6 +23,8 @@ public class MetaOAuthCallbackResult
     public int PagesReturnedByMeta { get; set; }
     /// <summary>Pages Meta listed but without usable page access_token.</summary>
     public int PagesMissingToken { get; set; }
+    /// <summary>Pages saved but not subscribed to instant comment/message notifications.</summary>
+    public int PagesNotSubscribed { get; set; }
     /// <summary>Comma-separated permissions granted on the user token (from /me/permissions).</summary>
     public string? GrantedPermissions { get; set; }
 }
