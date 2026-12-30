@@ -12,10 +12,11 @@ services:
     image: vni-automation:${VNI_IMAGE_TAG:?Set the Jenkins image tag}
     environment:
       ConnectionStrings__Default: ${VNI_PREVIEW_CONNECTION_STRING:-}
-      # This server's preview uses fake Messenger data.
-      MessageWorker__Enabled: "false"
-      CommentWorker__Enabled: "false"
+      # Pages connected through Facebook login receive real comments and messages.
+      MessageWorker__Enabled: "true"
+      CommentWorker__Enabled: "true"
       PageMetrics__Enabled: "false"
+      # Channels without a Facebook connection keep using fake Messenger data.
       CrmMockMessaging__Enabled: "true"
       CrmMockMessaging__ReplyDelaySeconds: "4"
       CrmScheduledMessageWorker__Enabled: "true"

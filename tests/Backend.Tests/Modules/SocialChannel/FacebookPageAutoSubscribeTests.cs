@@ -39,6 +39,7 @@ public sealed class FacebookPageAutoSubscribeTests : IDisposable
 
         Assert.Equal((2, 1, 0), (result.FacebookPagesSynced, result.PagesMissingToken, result.PagesNotSubscribed));
         Assert.Equal(["p1", "p2"], _graph.Calls.Keys.Order());
+        Assert.Equal(2, _graph.Requests.Count);
         Assert.Equal("token-2", _graph.Calls["p2"]["access_token"]);
         var fields = _graph.Calls["p1"]["subscribed_fields"].Split(',');
         Assert.Contains("feed", fields);
@@ -90,12 +91,14 @@ public sealed class FacebookPageAutoSubscribeTests : IDisposable
     private sealed class GraphHandler : HttpMessageHandler
     {
         public ConcurrentDictionary<string, Dictionary<string, string>> Calls { get; } = new();
+        public ConcurrentQueue<string> Requests { get; } = new();
         public Dictionary<string, (HttpStatusCode? Status, string Body)> Failures { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath.Trim('/').Split('/');
             Assert.Equal((HttpMethod.Post, "subscribed_apps", ""), (request.Method, path[2], request.RequestUri.Query));
+            Requests.Enqueue(path[1]);
             Calls[path[1]] = (await request.Content!.ReadAsStringAsync(ct)).Split('&').Select(x => x.Split('='))
                 .ToDictionary(x => x[0], x => Uri.UnescapeDataString(x[1]));
             var (status, body) = Failures.GetValueOrDefault(path[1], (HttpStatusCode.OK, "{\"success\":true}"));
