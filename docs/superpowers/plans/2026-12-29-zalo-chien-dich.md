@@ -77,7 +77,7 @@ public sealed record ZaloCampaignEstimate(int Days, int Reachable);
 ```
 
 - `Render` ghép một lượt bằng một `Regex.Replace`; giá trị biến không được ghép tiếp. Dấu `{` lẻ hoặc `{}` là chữ thường; `{x}` với `x` không rỗng, không chứa ngoặc, khác ba biến là chữ sai (kể cả `{ ten_khach }`).
-- `Estimate`: 15 giây mỗi tin. Mỗi ngày gửi được `min(limit, số phút còn trong giờ × 4)`; ngày của `nowUtc` trừ `usedToday`. `Days` = số ngày có gửi kể từ ngày gửi đầu tiên; `Reachable` = số tin kịp trước `stopUtc` (không đặt thì bằng `count`).
+- `Estimate`: 15 giây mỗi tin. Mỗi ngày gửi được `min(limit còn lại của ngày, số phút còn trong giờ × 4)`; `limit còn lại` = `limit`, riêng ngày của `nowUtc` là `max(0, limit - usedToday)` (trừ **trước** khi lấy `min`). `limit <= 0`, `count <= 0` hoặc `from >= to` → `Days = 0, Reachable = 0`, trả ngay, không vào vòng lặp ngày. `Days` = số ngày có gửi kể từ ngày gửi đầu tiên; `Reachable` = số tin kịp trước `stopUtc` (không đặt thì bằng `count`).
 
 - [ ] **Viết test** với các khẳng định:
 
@@ -94,7 +94,8 @@ InHours(2027-02-06T01:00Z, 480, 1260); !InHours(2027-02-06T00:59Z, …); !InHour
 NextOpening(2027-02-06T14:00Z, 480, 1260) == 2027-02-07T01:00Z
 DayStartUtc(2026-12-31T17:00Z) == 2026-12-31T17:00Z; DayStartUtc(2026-12-31T16:59Z) == 2026-12-30T17:00Z
 Estimate: bắt đầu 08:00 VN, used 0, limit 150: 24 → Days 1; 310 → 3; 600 → 4
-Estimate: 310, dừng cùng ngày 08:10 VN → Reachable 40
+Estimate: 310, dừng cùng ngày 08:10 VN → Reachable 40; như vậy với usedToday 100 → vẫn 40; usedToday 130 → 20; usedToday 200 → 0
+Estimate: limit 0, không hạn dừng → Days 0, Reachable 0
 ```
 
 - [ ] **Viết code**, build, commit `feat(zalo): luật ghép mẫu và giờ gửi của chiến dịch`.
@@ -239,7 +240,8 @@ Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên k
 **Tạm dừng** (`PauseAsync`): **mọi** chỗ chuyển sang `Paused`, với bất kỳ lý do nào (nhân viên, dừng an toàn, mất quyền, ngắt kết nối, sửa), đều qua hàm này: đặt trạng thái, lý do, tăng `Version`, rồi `WithdrawAsync`. Hai luật cho chiến dịch **đã** `Paused`: (a) lý do mới là `cho-xac-nhan` (sửa) thì **luôn** thay lý do cũ; (b) lý do khác thì không làm gì, không tăng, nên không bao giờ ghi đè `cho-xac-nhan`. Đường sửa: `UpdateAsync` tăng `Version`, `PauseAsync(cho-xac-nhan)` không tăng thêm. Test `EditingAPausedCampaignNeedsConfirmation`: dừng tay → sửa mẫu → `/resume` với phiên bản mới → `can-xac-nhan`, máy hỏi nhận không có tin; dừng an toàn xảy ra sau khi sửa vẫn giữ `cho-xac-nhan`; phiên bản chỉ tăng một. Nhờ vậy sau "Tiếp tục" luôn là lượt mới mang tên người vừa bấm.
 
 **`AdvanceAsync`**, theo thứ tự:
-0. Mục `Gone` đang `Waiting`, ở chiến dịch **bất kỳ trạng thái nào**, → `Failed/khong-con-chat`. Một quy tắc cho mọi đường đưa mục về `Waiting` (rút lượt, xếp lại sau `da-huy`, "Tiếp tục"), nên bước 4 không bị mục đã xoá giữ lại. Cùng bước: mục `Waiting` có `FirstUnreceivedAt` mà chat đang được nhận (`ZaloPersonalSendGate.ReceivedChats`) → `FirstUnreceivedAt = null`, bằng một câu ghi. Bước này chạy mỗi nhịp của kênh có chiến dịch `Active`, kể cả khi công tắc tắt, ngoài giờ hay hết hạn mức, và `EfZaloPersonalStore.ReplaceChatsAsync` cũng làm đúng câu ghi này cho các chat **vừa thêm lại**, trong cùng giao dịch, sau `LockItemsAsync` (đường này đã giữ khoá kênh), nên không lỡ một đợt nhận lại nào nằm giữa hai nhịp.
+0. Mục `Gone` đang `Waiting`, ở chiến dịch **bất kỳ trạng thái nào**, → `Failed/khong-con-chat`. Một quy tắc cho mọi đường đưa mục về `Waiting` (rút lượt, xếp lại sau `da-huy`, "Tiếp tục"), nên bước 4 không bị mục đã xoá giữ lại. 
+   **Đồng hồ mất đồng bộ** nằm trọn ở bước này, là chỗ duy nhất đặt mốc và cho hết hạn, xét mục `Waiting` của chiến dịch `Active` đã tới `StartAt`: chat đang được nhận (`ZaloPersonalSendGate.ReceivedChats`) → `FirstUnreceivedAt = null`; không được nhận mà mốc trống → `now`; không được nhận và mốc đã quá 24 giờ → `Failed/khong-gui-duoc`. Ghi theo tập, chỉ ghi dòng đổi giá trị. Chạy mỗi nhịp của kênh có chiến dịch `Active`, kể cả khi không máy nào mở, công tắc tắt, ngoài giờ hay hết hạn mức. `EfZaloPersonalStore.ReplaceChatsAsync` cũng xoá mốc cho các chat **vừa thêm lại**, trong cùng giao dịch, sau `LockItemsAsync` (đường này đã giữ khoá kênh), để không lỡ đợt nhận lại nằm giữa hai nhịp.
 1. Kênh có `PauseReason`: chiến dịch `Active` có `StartAt <= now` → `Paused/dung-an-toan`. Đây là chỗ duy nhất làm việc này; `ResumeAsync` cũng đi qua khung chung nên Admin mở lại sớm tới đâu thì chiến dịch vẫn đã dừng.
 2. `StopAfter <= now` (`Active` hoặc `Paused`, trừ `cho-xac-nhan`): rút lượt đang chờ của chiến dịch, mục `Waiting` → `Expired`.
 3. Chiến dịch `Cancelled`: mục `Waiting` → `Cancelled`, xoá ảnh.
@@ -277,7 +279,7 @@ Mục đã được bấm gửi lại hàng loạt có `AttemptId = null` nên k
 ```csharp
 // tham số dựng thêm hai tham số bắt buộc: IPanelUserReader users, IOptions<ZaloCampaignOptions> campaignOptions
 internal sealed record CampaignPick(ZaloCampaignItemModel? Item, string? Text, IReadOnlyList<Guid> Gone, IReadOnlyList<Guid> NoContact,
-    IReadOnlyList<Guid> Unreceived, bool OnlyUnreceivedLeft, bool OnlyTomorrowLeft);
+    bool OnlyUnreceivedLeft, bool OnlyTomorrowLeft);
 internal Task<CampaignPick> PickAsync(ZaloCampaignModel campaign, DateTime now, CancellationToken ct);   // chỉ đọc
 private Task<bool> DispatchAsync(Guid channelId, CancellationToken ct);   // true: có lượt mới hoặc có mục, chiến dịch đổi trạng thái
 private Task<bool> PauseUnauthorizedAsync(Guid channelId, DateTime now, CancellationToken ct);   // true: có chiến dịch vừa bị dừng
@@ -290,7 +292,7 @@ internal static readonly string[] CampaignRoles = ["Admin", "ContentManager"];
 **`DispatchAsync`** — việc đầu tiên, trước mọi điều kiện dừng ở dưới (kể cả không có máy, công tắc tắt, đang có lượt chờ): `PauseUnauthorizedAsync`: mọi chiến dịch `Active`, **kể cả đã hẹn mà chưa tới giờ**, mà người chịu trách nhiệm bị khoá hoặc không còn vai trò trong `CampaignRoles` → `Paused/nguoi-gui`, lưu lại; mở khoá người đó về sau không tự chạy tiếp. Sau đó dừng khi: `ZaloCampaign` `Off`; gửi tin `Off`; công tắc tài khoản tắt; đang tạm dừng; kênh không còn hoạt động hoặc đang xoá; kênh có **bất kỳ** lượt `Waiting`/`Claimed`; `CampaignNotBefore > now`; `CampaignClaimedToday >= LimitFor(DailyLimit)` hoặc `ClaimedToday >= DailyLimit` (tính theo ngày hiện tại); không có máy sẵn sàng. Rồi duyệt chiến dịch `Active`, `StartAt <= now`, đang trong giờ, chưa quá hạn, xếp theo `StopAfter` (null cuối), `StartAt`, `CreatedAt`:
 
 - Có ảnh mà không máy nào gửi được ảnh → bỏ qua chiến dịch này.
-- `PickAsync` trả mục đầu tiên giao được; ghi `Gone` → `Failed/khong-con-chat` và xoá tên; `NoContact` → `Skipped/khong-lien-he`; `Unreceived` → đặt `FirstUnreceivedAt` nếu trống, đã quá 24 giờ thì `Failed/khong-gui-duoc`. Xoá mốc khi chat được nhận lại là việc của `AdvanceAsync`, không phải ở đây. Test: `EachOutageCountsItsOwnDay` (hai mục A, B; A mất đồng bộ 1 giờ rồi nhận lại, nhịp đó chọn B; quá 24 giờ từ mốc đầu A mất đồng bộ lần nữa → A vẫn chờ, chỉ `Failed` sau đủ 24 giờ của đợt hai; lặp lại với đợt nhận lại nằm trọn trong lúc công tắc gửi tắt, trong lúc ngoài giờ, và nằm giữa hai lần lưu danh sách chat liên tiếp không có nhịp nào ở giữa).
+- `PickAsync` trả mục đầu tiên giao được; ghi `Gone` → `Failed/khong-con-chat` và xoá tên; `NoContact` → `Skipped/khong-lien-he`; mục có chat không được nhận thì chỉ bỏ qua, đồng hồ 24 giờ là việc của `AdvanceAsync`. Test: `EachOutageCountsItsOwnDay` (hai mục A, B; A mất đồng bộ 1 giờ rồi nhận lại, nhịp đó chọn B; quá 24 giờ từ mốc đầu A mất đồng bộ lần nữa → A vẫn chờ, chỉ `Failed` sau đủ 24 giờ của đợt hai; lặp lại với đợt nhận lại nằm trọn trong lúc công tắc gửi tắt, trong lúc ngoài giờ, và nằm giữa hai lần lưu danh sách chat liên tiếp không có nhịp nào ở giữa); `OutOfSyncExpiresWithoutAnyDevice` (không hạn ngừng, A mất đồng bộ, mọi máy tắt, hơn 24 giờ → `RunOnceAsync`: A `Failed/khong-gui-duoc`, chiến dịch `Done`).
 - Có mục: `InsertAsync(… requestId: Guid.NewGuid()` cho **mỗi** lượt (không dùng mã của mục: lượt cũ còn giữ lại để đối chiếu)`, staffId: SenderUserId, staffName: SenderName, campaignItemId, isCampaign: true)`, chép ảnh bằng một câu `INSERT … SELECT` vào `ZaloPersonalSendImages`, mục → `Sending` với `AttemptId`. Trả `true`. Mỗi lần nhiều nhất một lượt.
 
 **`PickAsync`** đọc theo lô, số truy vấn không phụ thuộc số mục. Bỏ qua tạm thời mục: từng người khi mức là `Groups`; `ZaloPersonalSend` không `Allows`; hội thoại có lượt đang mở; hội thoại đã dùng lượt hôm nay (`UsedTodayAsync`, một hàm cho cả `PickAsync` và `CampaignRefusalAsync`): có lượt `IsCampaign` với `ClaimedAt >= DayStartUtc`, **kể cả `NotSent`** vì bằng chứng "đã gửi" có thể về muộn; chỉ bỏ qua lượt `NotSent` của **chính mục này**, để bấm "Gửi lại" trong ngày vẫn chạy; lượt mới nhất là `khong-gui-duoc` trong 10 phút. Thẻ "Không liên hệ Zalo" (`CrmTagSystemKeys.ZaloNoContact`) xét ở `CrmTagLinks` của hội thoại và `CrmCustomerTagLinks` của khách có danh tính `(SocialChannelId, ParticipantExternalId)`. Chữ lấy từ `ZaloCampaignTemplate.Render` với tên đã chốt.
