@@ -1,5 +1,6 @@
 using Backend.Data;
 using Backend.Modules.Crm.Customers.Application;
+using Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Backend.Modules.Crm.Customers.Infrastructure;
@@ -13,6 +14,8 @@ internal sealed class EfCrmCustomerDeleteStore(AppDbContext db) : ICrmCustomerDe
     public async Task<CustomerDeleteImpact> SoftDeleteRelatedDataAsync(
         Guid customerId, DateTime now, string? actor, CancellationToken ct)
     {
+        // Ngay sau khi khoá khách, trước khi danh tính bị xoá: chiến dịch bỏ tên đã chốt của khách.
+        await ZaloCampaignGate.ForgetCustomerAsync(db, customerId, ct);
         var opportunityIds = await db.CrmOpportunities
             .Where(x => x.CrmCustomerId == customerId && !x.IsDeleted)
             .Select(x => x.Id)
@@ -49,6 +52,7 @@ internal sealed class EfCrmCustomerDeleteStore(AppDbContext db) : ICrmCustomerDe
     public async Task<CustomerDeleteImpact> HardDeleteCustomerDataAsync(CrmCustomerModel customer, CancellationToken ct)
     {
         var customerId = customer.Id;
+        await ZaloCampaignGate.ForgetCustomerAsync(db, customerId, ct);
         var opportunityIds = await db.CrmOpportunities
             .Where(x => x.CrmCustomerId == customerId)
             .Select(x => x.Id)

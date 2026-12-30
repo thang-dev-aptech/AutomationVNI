@@ -128,6 +128,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
     private async Task DisconnectLockedAsync(SocialChannelModel channel, Guid actorUserId, DateTime now, CancellationToken ct)
     {
         var channelId = channel.Id;
+        // Khoá mục trước mọi lần ghi khác; chiến dịch dừng và rút lượt đang chờ trước khi gửi tin bị tắt.
+        await ZaloCampaignGate.PauseAllAsync(db, channelId, now, ct);
         var active = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
             .Select(x => x.Id).ToListAsync(ct);
         await db.ZaloPersonalDevices.Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
