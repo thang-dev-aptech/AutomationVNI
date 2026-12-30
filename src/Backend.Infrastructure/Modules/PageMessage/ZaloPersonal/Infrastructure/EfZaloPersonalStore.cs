@@ -280,6 +280,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {identity.ChannelId} FOR UPDATE", ct);
         var current = await AuthenticateDeviceAsyncByUid(deviceId, zaloUserId, ct);
         if (current is null) return false;
+        await ZaloCampaignGate.LockItemsAsync(db, [identity.ChannelId], ct);
         var now = clock.GetUtcNow().UtcDateTime;
         var existing = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == identity.ChannelId).ToListAsync(ct);
         var desired = chats.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
@@ -300,6 +301,13 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             row.SelectedByDeviceId = deviceId;
         }
         await db.SaveChangesAsync(ct);
+        // Chat vừa thêm lại: bỏ mốc mất đồng bộ của chiến dịch, kể cả khi chưa nhịp nào kịp xét.
+        var added = chats.Where(x => !oldKeys.Contains((x.IsGroup, x.ThreadId)))
+            .Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToList();
+        if (added.Count > 0)
+            await db.ZaloCampaignItems.Where(x => x.SocialChannelId == identity.ChannelId && x.FirstUnreceivedAt != null
+                    && db.PageConversations.Any(p => p.Id == x.PageConversationId && added.Contains(p.ExternalConversationId)))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.FirstUnreceivedAt, (DateTime?)null), ct);
         await SyncEmptyConversationsAsync(identity.ChannelId, chats, now, ct);
         await FillMissingNamesAsync(identity.ChannelId, chats, ct);
         await UpdateAvatarsAsync(identity.ChannelId, chats, ct);

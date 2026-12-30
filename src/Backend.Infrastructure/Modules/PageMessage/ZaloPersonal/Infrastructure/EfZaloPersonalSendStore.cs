@@ -458,18 +458,21 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         var unresolved = await db.ZaloPersonalSendAttempts.AsNoTracking()
             .Where(x => x.Status == ZaloPersonalSendStatus.Unknown && x.IsOpen)
             .Select(x => new { x.SocialChannelId, x.EncryptedText }).ToListAsync(ct);
-        return due.Union(unresolved.Where(x => protector.Unprotect(x.EncryptedText) is null).Select(x => x.SocialChannelId)).ToList();
+        var campaigns = await new ZaloCampaignLedger(db, clock).DueChannels(Now).ToListAsync(ct);
+        return due.Union(unresolved.Where(x => protector.Unprotect(x.EncryptedText) is null).Select(x => x.SocialChannelId))
+            .Union(campaigns).ToList();
     }
 
     public async Task SettleAsync(Guid channelId, CancellationToken ct)
         => await InChannelAsync(channelId, () => Task.FromResult((true, false)), ct);
 
     /// <summary>
-    /// Khung chung: mở giao dịch, khoá hàng kênh, chốt hạn (đã lưu), làm việc, commit, rồi đánh thức lần hỏi chờ nếu hàng chờ đã đổi.
+    /// Khung chung: mở giao dịch, khoá hàng kênh rồi khoá mục chiến dịch, chốt hạn (đã lưu), đưa kết quả vào chiến dịch, làm việc,
+    /// đưa kết quả lần nữa, commit, rồi đánh thức lần hỏi chờ nếu hàng chờ đã đổi.
     /// </summary>
     /// <param name="report">Mã của lời báo kết quả: ghi nhật ký cả kết quả do việc làm chốt, không chỉ do chốt hạn.</param>
     private async Task<T> InChannelAsync<T>(Guid channelId, Func<Task<(T Result, bool Changed)>> work, CancellationToken ct,
-        Guid? report = null)
+        Guid? report = null, Func<Task>? beforeSync = null)
     {
         // Đọc lại sau khi khoá, không dùng bản đã theo dõi từ trước.
         db.ChangeTracker.Clear();
@@ -480,6 +483,8 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {channelId} FOR UPDATE", ct);
+            if (beforeSync is not null) await beforeSync();
+            await ZaloCampaignGate.LockItemsAsync(db, [channelId], ct);
             // Lượt còn mở (và lượt của lời báo) trước khi làm gì: thay đổi của chúng là kết quả cần ghi nhật ký.
             var before = await db.ZaloPersonalSendAttempts.AsNoTracking()
                 .Where(x => x.SocialChannelId == channelId && (x.IsOpen || report != null && x.Nonce == report))
@@ -487,9 +492,10 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             var settled = await ledger.SettleAsync(channelId, Gaps, ct);
             db.ChangeTracker.Clear();
             outcomes = report is null ? await OutcomesSinceAsync(before, ct) : [];
+            var synced = await SyncCampaignsAsync(channelId, ct);
             (result, var worked) = await work();
-            changed = settled || worked;
             if (report is not null) outcomes = await OutcomesSinceAsync(before, ct);
+            changed = await SyncCampaignsAsync(channelId, ct) || settled || synced || worked;
             await ZaloPersonalSendGate.DropImagesAsync(db, channelId, ct);
             await tx.CommitAsync(ct);
         }
@@ -504,6 +510,19 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             logger?.LogInformation("Zalo personal send {AttemptId} {Status} {Reason}", x.Id, StatusName(x.Status), x.Reason);
         if (changed) signal.Raise(channelId);
         return result;
+    }
+
+    /// <summary>Phần chiến dịch của khung chung. Kênh không có chiến dịch thì chỉ tốn một truy vấn.</summary>
+    private async Task<bool> SyncCampaignsAsync(Guid channelId, CancellationToken ct)
+    {
+        db.ChangeTracker.Clear();
+        if (!await db.ZaloCampaigns.AnyAsync(x => x.SocialChannelId == channelId, ct)) return false;
+        var campaigns = new ZaloCampaignLedger(db, clock);
+        var changed = await campaigns.SyncAsync(channelId, ct);
+        db.ChangeTracker.Clear();
+        await campaigns.AdvanceAsync(channelId, ct);
+        db.ChangeTracker.Clear();
+        return changed;
     }
 
     private sealed record Outcome(Guid Id, ZaloPersonalSendStatus Status, string? Reason);
