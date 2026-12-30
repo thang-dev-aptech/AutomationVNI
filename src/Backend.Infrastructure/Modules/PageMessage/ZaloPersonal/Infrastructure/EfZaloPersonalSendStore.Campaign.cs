@@ -36,10 +36,7 @@ public sealed partial class EfZaloPersonalSendStore
             || !await ReadyDevices(channelId).AnyAsync(ct))
             return changed;
 
-        var campaigns = await db.ZaloCampaigns.AsNoTracking()
-            .Where(x => x.SocialChannelId == channelId && x.Status == ZaloCampaignStatus.Active && !(x.StartAt > now))
-            .OrderBy(x => x.StopAfter == null).ThenBy(x => x.StopAfter).ThenBy(x => x.StartAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
-            .ToListAsync(ct);
+        var campaigns = await QueuedAsync(channelId, now, ct);
         foreach (var campaign in campaigns)
         {
             if (!ZaloCampaignRules.InHours(now, campaign.FromMinute, campaign.ToMinute) || campaign.StopAfter <= now
@@ -75,6 +72,56 @@ public sealed partial class EfZaloPersonalSendStore
             return true;
         }
         return changed;
+    }
+
+    /// <summary>Các chiến dịch đang chạy và đã tới giờ, theo thứ tự được giao.</summary>
+    private Task<List<ZaloCampaignModel>> QueuedAsync(Guid channelId, DateTime now, CancellationToken ct) => db.ZaloCampaigns.AsNoTracking()
+        .Where(x => x.SocialChannelId == channelId && x.Status == ZaloCampaignStatus.Active && !(x.StartAt > now))
+        .OrderBy(x => x.StopAfter == null).ThenBy(x => x.StopAfter).ThenBy(x => x.StartAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+        .ToListAsync(ct);
+
+    /// <summary>Dòng trạng thái: xét theo đúng điều kiện và hàm chọn mục của lúc giao. Chỉ đọc.</summary>
+    internal async Task<ZaloCampaignSituation> SituationAsync(ZaloCampaignModel campaign, CancellationToken ct)
+    {
+        static ZaloCampaignSituation Say(string code, DateTime? at = null, string? name = null) => new(code, at, name);
+
+        var now = Now;
+        switch (campaign.Status)
+        {
+            case ZaloCampaignStatus.Draft: return Say("nhap");
+            case ZaloCampaignStatus.Paused: return Say("tam-dung");
+            case ZaloCampaignStatus.Done: return Say("xong");
+            case ZaloCampaignStatus.Cancelled: return Say("da-huy");
+        }
+        if (campaign.StartAt > now) return Say("da-hen", campaign.StartAt);
+        if (campaignSettings.EffectiveMode == ZaloCampaignOptions.Off) return Say("chien-dich-tat");
+        var channelId = campaign.SocialChannelId;
+        var state = await db.ZaloPersonalSendStates.AsNoTracking().SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
+        if (settings.EffectiveMode == ZaloPersonalSendOptions.Off || state is not { Enabled: true, PauseReason: null }
+            || await LiveAccountAsync(channelId, ct) != true)
+            return Say("chua-bat");
+        if (!ZaloCampaignRules.InHours(now, campaign.FromMinute, campaign.ToMinute))
+            return Say("ngoai-gio", ZaloCampaignRules.NextOpening(now, campaign.FromMinute, campaign.ToMinute));
+        if (CampaignClaimedToday(state, now) >= ZaloCampaignRules.LimitFor(settings.DailyLimit)
+            || ClaimedToday(state, now) >= settings.DailyLimit)
+            return Say("het-luot");
+        if (!await ReadyDevices(channelId).AnyAsync(ct)) return Say("cho-may");
+        var images = await ImageReadyAsync(channelId, ct);
+        if (campaign.HasImage && !images) return Say("ban-cu-anh");
+        if (await db.ZaloCampaignItems.AnyAsync(x => x.CampaignId == campaign.Id && x.Status == ZaloCampaignItemStatus.Sending, ct))
+            return Say("dang-gui");
+
+        foreach (var earlier in (await QueuedAsync(channelId, now, ct)).TakeWhile(x => x.Id != campaign.Id))
+        {
+            if (!ZaloCampaignRules.InHours(now, earlier.FromMinute, earlier.ToMinute) || earlier.StopAfter <= now
+                || earlier.HasImage && !images) continue;
+            if (await db.ZaloCampaignItems.AnyAsync(x => x.CampaignId == earlier.Id && x.Status == ZaloCampaignItemStatus.Sending, ct)
+                || (await PickAsync(earlier, now, ct)).Item is not null)
+                return Say("cho-chien-dich", name: earlier.Name);
+        }
+
+        var pick = await PickAsync(campaign, now, ct);
+        return Say(pick.OnlyUnreceivedLeft ? "cho-dong-bo" : pick.OnlyTomorrowLeft ? "mai-gui-tiep" : "dang-gui");
     }
 
     /// <summary>Mục đầu tiên giao được theo thứ tự danh sách. Chỉ đọc; số truy vấn không phụ thuộc số mục.</summary>

@@ -136,6 +136,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
                     packed.CampaignId = campaign.Id;
                     db.ZaloCampaignImages.Add(packed);
                 }
+                Audit(campaign, userId, ZaloPersonalAuditActions.TaoChienDich, now);
                 await db.SaveChangesAsync(ct);
                 return (new(null, campaign.Id), false);
             }, ct, beforeSync: async () =>
@@ -205,6 +206,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
                 packed.CampaignId = id;
                 db.ZaloCampaignImages.Add(packed);
             }
+            Audit(campaign, userId, ZaloPersonalAuditActions.SuaChienDich, now);
             await db.SaveChangesAsync(ct);
             return (new(null, id), false);
         }, ct, beforeSync: async () =>
@@ -274,11 +276,17 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
                 packed.CampaignId = id;
                 db.ZaloCampaignImages.Add(packed);
             }
+            Audit(campaign, userId, ZaloPersonalAuditActions.SuaChienDich, now);
             await ZaloCampaignLedger.PauseAsync(db, campaign, ZaloCampaignPause.ChoXacNhan, null, now, ct);
             if (done) await RequeueFailedAsync(campaign, takeTooLong: true, ct);
             await RecheckLengthsAsync(campaign, ct);
             return (new(null, id), true);
         }, ct);
+
+    /// <summary>Nhật ký chỉ ghi người, giờ, kênh; không có nội dung.</summary>
+    private void Audit(ZaloCampaignModel campaign, Guid actor, string action, DateTime at)
+        => db.ZaloPersonalAuditEntries.Add(new ZaloPersonalAuditEntryModel
+        { Id = Guid.NewGuid(), At = at, ActorUserId = actor, Action = action, SocialChannelId = campaign.SocialChannelId });
 
     /// <summary>Mục gửi lại được.</summary>
     private IQueryable<ZaloCampaignItemModel> Resendable(Guid campaignId) => db.ZaloCampaignItems

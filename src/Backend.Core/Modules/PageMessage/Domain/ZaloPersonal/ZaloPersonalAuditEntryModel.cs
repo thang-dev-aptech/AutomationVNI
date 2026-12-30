@@ -39,4 +39,11 @@ public static class ZaloPersonalAuditActions
     public const string GuiTinTraiXacNhan = "GuiTinTraiXacNhan";
     public const string PeopleShareOn = "BatDuaBanBe";
     public const string PeopleShareOff = "TatDuaBanBe";
+    public const string TaoChienDich = "TaoChienDich";
+    public const string SuaChienDich = "SuaChienDich";
+    public const string BatDauChienDich = "BatDauChienDich";
+    public const string TamDungChienDich = "TamDungChienDich";
+    public const string TiepTucChienDich = "TiepTucChienDich";
+    public const string GuiLaiChienDich = "GuiLaiChienDich";
+    public const string HuyChienDich = "HuyChienDich";
 }
