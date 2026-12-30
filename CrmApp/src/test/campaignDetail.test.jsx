@@ -7,7 +7,7 @@ import { useAuthStore } from '../auth/authStore'
 import CampaignsFeature from '../features/campaigns/CampaignsFeature'
 
 const detail = (extra) => ({ id: 'k1', name: 'Khai giảng', channelId: 'c1', accountName: 'Tuyển sinh 1', status: 'Active',
-  template: 'Chào', fallbackName: 'bạn', hasImage: false, fromMinute: 480, toMinute: 1260, version: 7, creatorName: 'lan',
+  template: 'Chào', fallbackName: 'bạn', hasImage: false, fromMinute: 480, toMinute: 1260, version: 7, creatorUserId: 'u1', creatorName: 'lan',
   signsWithCreator: false, retryable: 0, usedToday: 40, dayLimit: 150, counts: { Sent: 9, Waiting: 13, Failed: 1, Unknown: 1 },
   situation: { code: 'dang-gui' }, ...extra })
 const rows = [
@@ -114,13 +114,21 @@ describe('chiến dịch: màn chi tiết', () => {
   })
 
   it('người khác ký tên thì hỏi lại trước khi Tiếp tục', async () => {
-    current = detail({ status: 'Paused', pauseReason: 'nguoi-dung', signsWithCreator: true, creatorName: 'mai' })
+    current = detail({ status: 'Paused', pauseReason: 'nguoi-dung', signsWithCreator: true, creatorUserId: 'u9', creatorName: 'mai' })
     await open()
     await press(button('Tiếp tục'))
     expect(screen.getByRole('dialog')).toHaveTextContent('Tin vẫn ký tên mai.')
     expect(posted('/resume')).toHaveLength(0)
     await press(button('Vẫn gửi'))
     expect(posted('/resume')[0].body).toEqual({ version: 7 })
+  })
+
+  it('nhận ra người tạo bằng mã, không bằng tên', async () => {
+    current = detail({ status: 'Paused', pauseReason: 'nguoi-dung', signsWithCreator: true, creatorUserId: 'u1', creatorName: 'Tên đã đổi' })
+    await open()
+    await press(button('Tiếp tục'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(posted('/resume')).toHaveLength(1)
   })
 
   it('bộ lọc gọi máy chủ đúng tham số', async () => {

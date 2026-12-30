@@ -91,10 +91,7 @@ export default function CampaignDetail({ id }) {
   const editable = status === 'Draft' || status === 'Paused' || scheduled || (status === 'Done' && detail.retryable > 0)
   const retryable = detail.retryable > 0 && (status === 'Active' || status === 'Done' || (status === 'Paused' && !unconfirmed))
   const skippable = canManage && (status === 'Active' || status === 'Paused')
-  const creatorId = detail.creatorUserId ?? detail.creatorId
-  const otherSigner = !!detail.signsWithCreator && (creatorId
-    ? creatorId !== user?.id
-    : detail.creatorName !== (user?.displayName || user?.userName))
+  const otherSigner = !!detail.signsWithCreator && detail.creatorUserId !== user?.id
 
   const run = async (action, { retrying = false, leave = false } = {}) => {
     setBusy(true)
