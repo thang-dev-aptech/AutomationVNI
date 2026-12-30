@@ -576,7 +576,10 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             return ZaloPersonalSendReasons.ChuaBat;
         if (state.PauseReason is not null) return ZaloPersonalSendReasons.TamDung;
 
-        var latest = await LatestAsync(target.ConversationId, ct);
+        // Chỉ lượt gửi tay mới khoá gửi tay; lượt chiến dịch bị từ chối chỉ làm chiến dịch chờ.
+        var latest = await db.ZaloPersonalSendAttempts.AsNoTracking()
+            .Where(x => x.PageConversationId == target.ConversationId && !x.IsCampaign)
+            .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.ClientMessageId).FirstOrDefaultAsync(ct);
         if (latest is { Status: ZaloPersonalSendStatus.NotSent, Reason: ZaloPersonalSendReasons.KhongGuiDuoc }
                 && now - latest.SettledAt < RefusalLock
             || !await ZaloPersonalSendGate.IsReceivedAsync(db, target.ChannelId, target.IsGroup, target.ThreadId, ct)

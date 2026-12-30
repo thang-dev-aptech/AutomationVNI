@@ -8,7 +8,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 /// <param name="Gone">Mục mà hội thoại không còn.</param>
 /// <param name="NoContact">Mục mang thẻ "Không liên hệ Zalo".</param>
 internal sealed record CampaignPick(ZaloCampaignItemModel? Item, string? Text, IReadOnlyList<Guid> Gone, IReadOnlyList<Guid> NoContact,
-    bool OnlyUnreceivedLeft, bool OnlyTomorrowLeft);
+    bool OnlyUnreceivedLeft, bool OnlyTomorrowLeft, bool OnlyModeBlockedLeft);
 
 /// <summary>Phần của chiến dịch: chọn mục kế tiếp, giao lượt, kiểm lại lúc máy nhận.</summary>
 public sealed partial class EfZaloPersonalSendStore
@@ -121,7 +121,8 @@ public sealed partial class EfZaloPersonalSendStore
         }
 
         var pick = await PickAsync(campaign, now, ct);
-        return Say(pick.OnlyUnreceivedLeft ? "cho-dong-bo" : pick.OnlyTomorrowLeft ? "mai-gui-tiep" : "dang-gui");
+        return Say(pick.OnlyModeBlockedLeft ? "chien-dich-tat"
+            : pick.OnlyUnreceivedLeft ? "cho-dong-bo" : pick.OnlyTomorrowLeft ? "mai-gui-tiep" : "dang-gui");
     }
 
     /// <summary>Mục đầu tiên giao được theo thứ tự danh sách. Chỉ đọc; số truy vấn không phụ thuộc số mục.</summary>
@@ -130,7 +131,7 @@ public sealed partial class EfZaloPersonalSendStore
         var waiting = await db.ZaloCampaignItems.AsNoTracking()
             .Where(x => x.CampaignId == campaign.Id && x.Status == ZaloCampaignItemStatus.Waiting)
             .OrderBy(x => x.Position).ToListAsync(ct);
-        if (waiting.Count == 0) return new(null, null, [], [], false, false);
+        if (waiting.Count == 0) return new(null, null, [], [], false, false, false);
         var ids = waiting.Select(x => x.PageConversationId).ToList();
         var channelId = campaign.SocialChannelId;
         var chats = await db.PageConversations.AsNoTracking()
@@ -153,18 +154,20 @@ public sealed partial class EfZaloPersonalSendStore
 
         List<Guid> gone = [], tagged = [];
         ZaloCampaignItemModel? pick = null;
-        int remaining = 0, unreceived = 0, tomorrow = 0;
+        int remaining = 0, unreceived = 0, tomorrow = 0, blocked = 0;
         foreach (var item in waiting)
         {
             var conversation = item.PageConversationId;
             if (item.Gone || !chats.TryGetValue(conversation, out var key)) gone.Add(item.Id);
             else if (noContact.Contains(conversation)) tagged.Add(item.Id);
+            // Mức hiện tại không cho gửi loại chat này: không tính vào phần còn gửi được.
+            else if (!campaignSettings.Allows(item.IsGroup)) blocked++;
             else
             {
                 remaining++;
                 if (!received.Contains(key)) unreceived++;
                 else if (usedToday(conversation, item.Id)) tomorrow++;
-                else if (pick is null && campaignSettings.Allows(item.IsGroup) && settings.Allows(conversation)
+                else if (pick is null && settings.Allows(conversation)
                          && !open.Contains(conversation) && !refused.Contains(conversation))
                     pick = item;
             }
@@ -175,7 +178,8 @@ public sealed partial class EfZaloPersonalSendStore
             text = ZaloCampaignTemplate.Compose(campaign.Template, pick.Name, campaign.FallbackName, campaign.CreatorName,
                 campaign.AccountName, campaign.HasImage);
         }
-        return new(pick, text, gone, tagged, remaining > 0 && unreceived == remaining, remaining > 0 && tomorrow == remaining);
+        return new(pick, text, gone, tagged, remaining > 0 && unreceived == remaining, remaining > 0 && tomorrow == remaining,
+            remaining == 0 && blocked > 0);
     }
 
     /// <summary>
