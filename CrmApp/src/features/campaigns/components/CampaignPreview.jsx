@@ -40,6 +40,26 @@ export default function CampaignPreview({ campaignId, onStarted, onElsewhere, on
     return () => { live = false }
   }, [campaignId, reloadKey])
 
+  // Đọc lại từ đầu: lựa chọn và lời đồng ý cũ thuộc về bản nháp trước.
+  const reload = () => {
+    setSkipped(new Map())
+    setAgreed(false)
+    setDetail(null)
+    setPage(1)
+    setExcludedPage(1)
+    setReloadKey((key) => key + 1)
+  }
+
+  // Danh sách của đúng lần tải này, không phải dòng còn sót của bản nháp trước.
+  const loadedList = recipients.loadedKey === reloadKey
+  // Chi tiết và danh sách là hai lần hỏi: có người lưu nháp ở giữa thì chúng thuộc hai phiên bản, không được bắt đầu.
+  const mixed = loadedList && !!detail && recipients.version !== detail.version
+  const listed = loadedList && !mixed
+  if (mixed) {
+    setError(skipped.size > 0 ? `${refusalText('can-xem-lai')}. ${SKIPS_CLEARED}` : refusalText('can-xem-lai'))
+    reload()
+  }
+
   const search = useCallback(() => { setApplied(query.trim()); setPage(1) }, [query])
 
   const start = async () => {
@@ -57,12 +77,7 @@ export default function CampaignPreview({ campaignId, onStarted, onElsewhere, on
       let message = refusal ? refusalText(refusal.reason, refusal.details) : errorText(failure)
       if (refusal?.reason === 'can-xem-lai' || refusal?.reason === 'da-doi') {
         if (skipped.size > 0) message = `${message}. ${SKIPS_CLEARED}`
-        setSkipped(new Map())
-        setAgreed(false)
-        setDetail(null)
-        setPage(1)
-        setExcludedPage(1)
-        setReloadKey((key) => key + 1)
+        reload()
       }
       setError(message)
     } finally {
@@ -70,8 +85,6 @@ export default function CampaignPreview({ campaignId, onStarted, onElsewhere, on
     }
   }
 
-  // Danh sách của đúng lần tải này, không phải dòng còn sót của bản nháp trước.
-  const listed = recipients.loadedKey === reloadKey
   const skippedGroups = [...skipped.values()].filter(Boolean).length
   const skippedPeople = skipped.size - skippedGroups
   const groups = Math.max(0, (detail?.recipients?.groups ?? 0) - skippedGroups)

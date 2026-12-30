@@ -361,6 +361,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
                   AND NOT EXISTS (SELECT 1 FROM "CrmOpportunities" AS o WHERE o."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "CrmScheduledMessages" AS s WHERE s."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "ZaloPersonalSendAttempts" AS a WHERE a."PageConversationId" = c."Id")
+                  AND NOT EXISTS (SELECT 1 FROM "ZaloCampaignItems" AS z WHERE z."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "MessageActionLogs" AS l WHERE l."PageConversationId" = c."Id" AND l."ActionType" <> {(int)MessageActionType.MarkRead})
                 ORDER BY c."Id" FOR UPDATE OF c),
             reads AS (DELETE FROM "MessageActionLogs" AS l USING gone WHERE l."PageConversationId" = gone."Id")

@@ -75,7 +75,8 @@ public sealed partial class EfZaloCampaignStore
             .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
         return new(items.Select(x => new ZaloCampaignItemRow(x.Id, x.PageConversationId, x.Name, x.IsGroup, x.Status.ToString(), x.Reason,
             x.SentAt, x.ResentManually, x.AttemptId is { } attempt && resending.Contains(attempt),
-            x.Status == ZaloCampaignItemStatus.Waiting ? Compose(campaign, x.Name) : null)).ToList(), total, PageSize);
+            x.Status == ZaloCampaignItemStatus.Waiting ? Compose(campaign, x.Name) : null)).ToList(), total, PageSize,
+            campaign.Version);
     }
 
     public async Task<ZaloCampaignPicture?> ImageAsync(Guid id, CancellationToken ct)

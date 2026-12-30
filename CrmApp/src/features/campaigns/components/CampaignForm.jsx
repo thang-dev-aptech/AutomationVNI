@@ -9,8 +9,8 @@ import { IMAGE_TYPES } from '../../inbox/components/zaloPersonalSendText'
 import { createZaloRequestId } from '../../inbox/components/zaloReply'
 import campaignApi from '../api/campaignApi'
 import {
-  GROUPS_ONLY, OFF, STARTED_ELSEWHERE, campaignStatus, errorText, fromLocalInput, isFuture, keptText, minuteOfTime, refusalOf,
-  timeOfMinute, toLocalInput,
+  EDITED_ELSEWHERE, GROUPS_ONLY, OFF, STARTED_ELSEWHERE, campaignStatus, errorText, fromLocalInput, isFuture, keptText, minuteOfTime,
+  refusalOf, timeOfMinute, toLocalInput,
 } from '../campaignText'
 import CampaignImage from './CampaignImage'
 import CampaignPreview from './CampaignPreview'
@@ -32,7 +32,7 @@ const initialValues = (detail) => ({
 })
 
 /** `detail` có khi sửa: chiến dịch đã qua nháp chỉ đổi mẫu, chữ thay tên, ảnh và giờ. */
-export default function CampaignForm({ detail, reason }) {
+export default function CampaignForm({ detail, reason, onReload }) {
   const navigate = useNavigate()
   const editingSent = !!detail && campaignStatus(detail.status) !== 'Draft'
   const [setup, setSetup] = useState(null)
@@ -48,6 +48,7 @@ export default function CampaignForm({ detail, reason }) {
   const [previewId, setPreviewId] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [conflict, setConflict] = useState(false)
   const templateBox = useRef(null)
   const picker = useRef(null)
   // Nháp trên máy chủ. `lost` là nội dung của lần tạo không nhận được phản hồi.
@@ -148,21 +149,33 @@ export default function CampaignForm({ detail, reason }) {
     current.version = (await campaignApi.get(current.id)).version
   }
 
-  const preview = async (event) => {
-    event.preventDefault()
+  const submit = async () => {
     setBusy(true)
     setError('')
+    setConflict(false)
     try {
       await save()
       setPreviewId(draft.current.id)
     } catch (failure) {
-      setError(errorText(failure))
-      const code = refusalOf(failure)?.reason
-      if (code === 'da-doi') draft.current.version = null // bấm lại sẽ đọc phiên bản mới
+      const changed = refusalOf(failure)?.reason === 'da-doi'
+      setConflict(changed)
+      setError(changed ? EDITED_ELSEWHERE : errorText(failure))
     } finally {
       setBusy(false)
     }
   }
+
+  const preview = (event) => {
+    event.preventDefault()
+    if (!conflict) void submit()
+  }
+
+  // Không tự ghi đè bản của người khác: người dùng chọn xem bản mới hoặc giữ bản đang soạn.
+  const overwrite = () => {
+    draft.current.version = null // `save` đọc phiên bản mới
+    void submit()
+  }
+  const openLatest = () => (onReload ? onReload() : navigate(`/campaigns/${draft.current.id}/edit`, { replace: true }))
 
   if (previewId) {
     return (
@@ -185,6 +198,12 @@ export default function CampaignForm({ detail, reason }) {
       {off && <p className="crm-campaign-alert" role="alert">{OFF}</p>}
       {groupsOnly && editingSent && <p className="crm-campaign-note">{GROUPS_ONLY}</p>}
       {error && <p className="crm-campaign-alert" role="alert">{error}</p>}
+      {conflict && (
+        <div className="crm-campaign-inline">
+          <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={openLatest}>Mở bản mới</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={overwrite}>Lưu đè bằng bản của tôi</Button>
+        </div>
+      )}
       <form className="crm-campaign-form" onSubmit={preview}>
         <label className="crm-campaign-field">
           <span>Tên</span>
@@ -294,7 +313,7 @@ export default function CampaignForm({ detail, reason }) {
 
         <div className="crm-campaign-actions">
           <Button type="button" variant="secondary" onClick={() => navigate(detail ? `/campaigns/${detail.id}` : '/campaigns')}>Đóng</Button>
-          <Button type="submit" isLoading={busy} disabled={off || (!detail && !setup)}>Xem trước</Button>
+          <Button type="submit" isLoading={busy} disabled={off || conflict || (!detail && !setup)}>Xem trước</Button>
         </div>
       </form>
     </Card>

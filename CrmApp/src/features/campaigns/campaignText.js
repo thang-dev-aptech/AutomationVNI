@@ -26,6 +26,7 @@ export function countsByStatus(counts) {
 export const WARNING = 'Gửi nhiều tin giống nhau từ Zalo cá nhân có thể khiến tài khoản bị hạn chế hoặc bị xoá khỏi nhóm. Giới hạn của CRM chỉ giảm rủi ro.'
 export const AGREE = 'Tôi đã đọc và đồng ý gửi'
 export const STARTED_ELSEWHERE = 'Chiến dịch đã được bắt đầu ở nơi khác. Kiểm tra danh sách người nhận'
+export const EDITED_ELSEWHERE = 'Chiến dịch vừa được sửa ở nơi khác. Phần bạn đang soạn chưa được lưu'
 export const SKIPS_CLEARED = 'Các mục đã bỏ được chọn lại, hãy bỏ chọn lại nếu cần'
 export const GROUPS_ONLY = 'Hiện chỉ gửi được cho nhóm chat'
 export const OFF = 'Chiến dịch đang tắt trên máy chủ, nhờ Admin bật'

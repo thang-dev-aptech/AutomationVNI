@@ -10,16 +10,18 @@ import './campaigns.css'
 
 function CampaignEdit({ id, reason }) {
   const [result, setResult] = useState({ detail: null, error: '' })
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     campaignApi.get(id)
       .then((detail) => { if (live) setResult({ detail, error: '' }) })
       .catch((failure) => { if (live) setResult({ detail: null, error: errorText(failure) }) })
     return () => { live = false }
-  }, [id])
+  }, [id, attempt])
   if (result.error) return <p className="crm-campaign-alert" role="alert">{result.error} <Link to="/campaigns">Về danh sách</Link></p>
   if (!result.detail) return <p role="status">Đang tải…</p>
-  return <CampaignForm detail={result.detail} reason={reason} />
+  return <CampaignForm detail={result.detail} reason={reason}
+    onReload={() => { setResult({ detail: null, error: '' }); setAttempt((n) => n + 1) }} />
 }
 
 // /campaigns, /campaigns/new, /campaigns/:id, /campaigns/:id/edit

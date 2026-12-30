@@ -155,6 +155,51 @@ public sealed class ZaloCampaignGuardTests
     }
 
     [Fact]
+    public async Task ChatMissingFromOneSyncKeepsItsCampaignPlace()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        ZaloPersonalChat[] chats = [new("701", true, "Tuyển sinh A"), new("702", true, "Tuyển sinh B")];
+        async Task SyncAsync(params ZaloPersonalChat[] list)
+        {
+            await using var db = rig.Send.NewDb();
+            Assert.True(await new EfZaloPersonalStore(db, rig.Send.Clock).ReplaceChatsAsync(rig.Send.Device, SendRig.Uid, list, default));
+        }
+        Task<List<Guid>> ConversationsAsync() => rig.Send.ReadAsync(db => db.PageConversations.AsNoTracking()
+            .Where(x => x.ExternalConversationId == "zalo-group:701" || x.ExternalConversationId == "zalo-group:702")
+            .OrderBy(x => x.ExternalConversationId).Select(x => x.Id).ToListAsync());
+
+        await SyncAsync(chats);
+        var both = await ConversationsAsync();
+        Assert.Equal(2, both.Count);
+        var id = await rig.CampaignAsync([both[0]]);
+
+        await SyncAsync();
+        // Chat không ở chiến dịch nào vẫn được dọn như cũ.
+        Assert.Equal([both[0]], await ConversationsAsync());
+        await rig.RunOnceAsync();
+        Assert.Equal(ZaloCampaignItemStatus.Waiting, (await rig.ItemAsync(id)).Status);
+
+        await SyncAsync(chats);
+        Assert.Equal(both[0], (await ConversationsAsync())[0]);
+        await rig.RunOnceAsync();
+        var item = await rig.ItemAsync(id);
+        Assert.Equal(ZaloCampaignItemStatus.Sending, item.Status); // đã xếp lượt cho máy
+        Assert.False(item.Gone);
+    }
+
+    [Fact]
+    public async Task RecipientListCarriesTheCampaignVersion()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var form = rig.Form(await rig.GroupAsync(1), []);
+        var id = await rig.DraftAsync(form);
+        Assert.Equal(1, (await rig.Store().ItemsAsync(id, "Waiting", null, 1, default))!.Version);
+        form.Version = 1;
+        Assert.Null(await UpdateAsync(rig, id, form));
+        Assert.Equal(2, (await rig.Store().ItemsAsync(id, "Waiting", null, 1, default))!.Version);
+    }
+
+    [Fact]
     public async Task KeptRecipientsSurviveAnEditAndAreRechecked()
     {
         await using var rig = await CampaignRig.CreateAsync();

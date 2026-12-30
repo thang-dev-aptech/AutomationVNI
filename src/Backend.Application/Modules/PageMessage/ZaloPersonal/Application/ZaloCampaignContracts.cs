@@ -73,7 +73,8 @@ public sealed record ZaloCampaignRecipientCounts(int Groups, int People);
 public sealed record ZaloCampaignItemRow(Guid Id, Guid ConversationId, string? Name, bool IsGroup, string Status, string? Reason,
     DateTime? SentAt, bool ResentManually, bool Resending, string? Text);
 
-public sealed record ZaloCampaignItems(IReadOnlyList<ZaloCampaignItemRow> Items, int Total, int PageSize);
+/// <param name="Version">Phiên bản chiến dịch đọc trước danh sách: màn xem trước không ghép danh sách với chi tiết của phiên bản khác.</param>
+public sealed record ZaloCampaignItems(IReadOnlyList<ZaloCampaignItemRow> Items, int Total, int PageSize, int Version);
 
 public sealed record ZaloCampaignPicture(byte[] Content, string ContentType);
 

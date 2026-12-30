@@ -18,6 +18,7 @@ describe('chiến dịch: tạo và xem trước', () => {
   let calls
   let mode
   let handle
+  let version
 
   const ok = (config, data) => Promise.resolve({ status: 200, data: { success: true, data }, headers: {}, config })
   const refuse = (config, reason, details) => Promise.reject(Object.assign(new Error('409'),
@@ -29,8 +30,8 @@ describe('chiến dịch: tạo và xem trước', () => {
     if (path === '/recipients/search') return ok(config, [{ conversationId: 'g1', name: 'Nhóm một' }])
     if (path === '/recipients/tags') return ok(config, [])
     if (path.endsWith('/items/search')) {
-      if (body.filter === 'Excluded') return ok(config, { items: [], total: 0, pageSize: 50 })
-      return ok(config, { items: body.page === 2 ? [row(51)] : [row(1), row(2)], total: 60, pageSize: 50 })
+      if (body.filter === 'Excluded') return ok(config, { items: [], total: 0, pageSize: 50, version })
+      return ok(config, { items: body.page === 2 ? [row(51)] : [row(1), row(2)], total: 60, pageSize: 50, version })
     }
     if (config.method === 'get' && path === '/k1') return ok(config, detail())
     if (config.method === 'post' && path === '') return ok(config, 'k1')
@@ -42,6 +43,7 @@ describe('chiến dịch: tạo và xem trước', () => {
     useAuthStore.getState().setAuth('t', { id: 'u1', displayName: 'Lan', roles: ['ContentManager'] })
     calls = []
     mode = 'On'
+    version = 1
     handle = answer
     crmApi.defaults.adapter = (config) => {
       let body = config.data
@@ -192,7 +194,7 @@ describe('chiến dịch: tạo và xem trước', () => {
     handle = (config, body) => {
       if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ recipients: { groups: 2, people: 4 } }))
       if (config.url.endsWith('/items/search') && body.filter === 'Waiting') {
-        return ok(config, { items: [{ ...row(1), isGroup: true }, row(2)], total: 6, pageSize: 50 })
+        return ok(config, { items: [{ ...row(1), isGroup: true }, row(2)], total: 6, pageSize: 50, version })
       }
       return answer(config, body)
     }
@@ -234,6 +236,85 @@ describe('chiến dịch: tạo và xem trước', () => {
     open('/campaigns/k1/edit')
     await screen.findByText('Giữ 6 người nhận đã chọn (2 nhóm, 4 người)')
   }
+
+  it('danh sách và chi tiết khác phiên bản: không bắt đầu được, đọc lại cả hai', async () => {
+    // Danh sách là của bản 1, người khác lưu bản 2 rồi chi tiết mới tới; cùng số người.
+    let lists = 0
+    handle = (config, body) => {
+      if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ version: 2 }))
+      if (config.url.endsWith('/items/search') && body.filter !== 'Excluded') {
+        lists += 1
+        return lists === 1 ? ok(config, { items: [row(1), row(2)], total: 2, pageSize: 50, version: 1 })
+          : ok(config, { items: [row(1), row(3)], total: 2, pageSize: 50, version: 2 })
+      }
+      return answer(config, body)
+    }
+    open()
+    await fill()
+    fireEvent.click(button('Xem trước'))
+    await screen.findByText('Chào Khách 3')
+    expect(screen.queryByText('Chào Khách 2')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent('Bản nháp đã đổi')
+    expect(agree()).not.toBeChecked()
+    fireEvent.click(agree())
+    await waitFor(() => expect(button('Bắt đầu')).toBeEnabled())
+    expect(lists).toBe(2) // chỉ đọc lại một lần
+    fireEvent.click(button('Bắt đầu'))
+    await waitFor(() => expect(posted('/k1/start')).toHaveLength(1))
+    expect(posted('/k1/start')[0].body.version).toBe(2)
+  })
+
+  it('sang trang thấy danh sách của phiên bản mới thì bỏ lựa chọn và lời đồng ý cũ', async () => {
+    open()
+    await preview()
+    fireEvent.click(agree())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Khách 1' }))
+    version = 2
+    handle = (config, body) => (config.method === 'get' && config.url.endsWith('/k1')
+      ? ok(config, detail({ version: 2 })) : answer(config, body))
+    fireEvent.click(screen.getByRole('button', { name: /sau/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Các mục đã bỏ được chọn lại')
+    await screen.findByText('Chào Khách 1')
+    expect(agree()).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Khách 1' })).toBeChecked()
+  })
+
+  const conflictOnFirstPut = async () => {
+    let latest = 1
+    await openSavedDraft()
+    const saved = handle
+    handle = (config, body) => {
+      if (config.method === 'put' && body.version !== 2) { latest = 2; return refuse(config, 'da-doi') }
+      if (config.method === 'get' && config.url.endsWith('/k1')) {
+        return ok(config, detail({ version: latest, name: 'Bản của Mai', recipients: { groups: 2, people: 4 } }))
+      }
+      return saved(config, body)
+    }
+    version = 2
+    fireEvent.change(screen.getByLabelText('Mẫu'), { target: { value: 'Bản của tôi' } })
+    fireEvent.click(button('Xem trước'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('vừa được sửa ở nơi khác')
+  }
+
+  it('da-doi khi lưu nháp: không tự ghi đè, mở được bản mới', async () => {
+    await conflictOnFirstPut()
+    expect(button('Xem trước')).toBeDisabled()
+    expect(screen.getByLabelText('Mẫu')).toHaveValue('Bản của tôi')
+    fireEvent.submit(screen.getByLabelText('Mẫu').closest('form'))
+    expect(puts()).toHaveLength(1)
+    fireEvent.click(button('Mở bản mới'))
+    await waitFor(() => expect(screen.getByLabelText('Tên')).toHaveValue('Bản của Mai'))
+    expect(screen.getByLabelText('Mẫu')).not.toHaveValue('Bản của tôi')
+    expect(puts()).toHaveLength(1)
+  })
+
+  it('da-doi khi lưu nháp: chỉ ghi đè khi người dùng chọn', async () => {
+    await conflictOnFirstPut()
+    fireEvent.click(button('Lưu đè bằng bản của tôi'))
+    await screen.findByText('Chào Khách 1')
+    expect(puts()).toHaveLength(2)
+    expect(puts()[1].body).toMatchObject({ version: 2, template: 'Bản của tôi', keepRecipients: true })
+  })
 
   it('mở lại bản nháp thì mặc định giữ người nhận', async () => {
     await openSavedDraft()
