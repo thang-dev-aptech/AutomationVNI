@@ -13,7 +13,7 @@ import './CrmLayout.css'
 const COLLAPSE_KEY = 'vni.crm.sidebar.collapsed'
 
 const CrmLayoutContent = () => {
-  const { user, logout, roles } = useAuth()
+  const { user, logout, roles, canCare } = useAuth()
   useZaloExtensionBridge(user?.id)
   const { openSettings } = useSettingsModal()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -44,6 +44,7 @@ const CrmLayoutContent = () => {
     { name: 'Hộp thư', path: '/inbox', icon: 'inbox', badge: null },
     { name: 'Khách hàng', path: '/customers', icon: 'customers', badge: null },
     { name: 'Việc của tôi', path: '/tasks', icon: 'tasks', badge: null },
+    ...(canCare ? [{ name: 'Chiến dịch', path: '/campaigns', icon: 'send', badge: null }] : []),
   ]
 
   const handleLogout = async () => {
