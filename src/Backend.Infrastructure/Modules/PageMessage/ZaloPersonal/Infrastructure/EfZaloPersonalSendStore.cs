@@ -16,7 +16,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 /// </summary>
 public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvider clock, IOptions<ZaloPersonalSendOptions> options,
     ZaloPersonalSendLedger ledger, IZaloPersonalSendProtector protector, ZaloPersonalSendSignal signal, IZaloPersonalStore personal,
-    IPanelUserReader users, IOptions<ZaloCampaignOptions> campaignOptions, ILogger<EfZaloPersonalSendStore>? logger = null)
+    IPanelUserReader users, IOptions<ZaloCampaignOptions> campaignOptions, IZaloCampaignCrmPort campaignCrm, ILogger<EfZaloPersonalSendStore>? logger = null)
     : IZaloPersonalSendStore
 {
     /// <summary>Máy có nhịp báo sống trong khoảng này được coi là đang mở Zalo.</summary>

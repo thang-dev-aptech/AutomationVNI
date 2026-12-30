@@ -1,5 +1,6 @@
 using Backend.Data;
 using Backend.Modules.Crm.Customers;
+using Backend.Modules.Crm.Customers.Infrastructure;
 using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
@@ -102,7 +103,8 @@ internal sealed class CampaignRig : IAsyncDisposable
     public EfZaloCampaignStore Store() => Store(Send.NewDb());
 
     public EfZaloCampaignStore Store(AppDbContext db) => new(db, Send.Clock, Send.Store(db), Send.Protector,
-        new ZaloPersonalSendLedger(db, Send.Clock, Send.Protector), Options.Create(Send.Options), Options.Create(Send.CampaignOptions));
+        new ZaloPersonalSendLedger(db, Send.Clock, Send.Protector), Options.Create(Send.Options), Options.Create(Send.CampaignOptions),
+        new EfZaloCampaignCrmPort(db));
 
     public ZaloCampaignForm Form(IEnumerable<Guid>? groups = null, IEnumerable<Guid>? direct = null, IEnumerable<Guid>? tags = null,
         string template = "Chào {ten_khach}") => new()

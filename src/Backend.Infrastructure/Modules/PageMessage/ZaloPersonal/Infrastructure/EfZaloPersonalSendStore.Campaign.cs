@@ -136,7 +136,7 @@ public sealed partial class EfZaloPersonalSendStore
         var chats = await db.PageConversations.AsNoTracking()
             .Where(x => ids.Contains(x.Id) && x.SocialChannelId == channelId && !x.IsDeleted)
             .ToDictionaryAsync(x => x.Id, x => x.ExternalConversationId, ct);
-        var noContact = await ZaloCampaignGate.NoContactAsync(db, ids, ct);
+        var noContact = await campaignCrm.NoContactAsync(ids, ct);
         var received = (await ZaloPersonalSendGate.ReceivedChats(db, channelId).Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct))
             .Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToHashSet();
         var open = (await db.ZaloPersonalSendAttempts.Where(x => ids.Contains(x.PageConversationId) && x.IsOpen)
@@ -217,7 +217,7 @@ public sealed partial class EfZaloPersonalSendStore
         var item = attempt.CampaignItemId is not { } itemId ? null : (await db.ZaloCampaignItems
             .FromSqlInterpolated($"SELECT * FROM \"ZaloCampaignItems\" WHERE \"Id\" = {itemId} FOR UPDATE")
             .AsNoTracking().ToListAsync(ct)).SingleOrDefault();
-        if ((await ZaloCampaignGate.NoContactAsync(db, [attempt.PageConversationId], ct)).Count > 0)
+        if ((await campaignCrm.NoContactAsync([attempt.PageConversationId], ct)).Count > 0)
             return ZaloPersonalSendReasons.KhongLienHe;
         if (item is not { Status: ZaloCampaignItemStatus.Sending, Gone: false } || item.AttemptId != attempt.Id) return ZaloPersonalSendReasons.RutLai;
         var campaign = await db.ZaloCampaigns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == item.CampaignId, ct);

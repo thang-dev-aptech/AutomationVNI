@@ -1,5 +1,4 @@
 using Backend.Data;
-using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Microsoft.EntityFrameworkCore;
@@ -45,39 +44,10 @@ internal static class ZaloCampaignGate
                 .SetProperty(x => x.Reason, ZaloCampaignItemReasons.KhongConChat), ct);
     }
 
-    /// <summary>
-    /// Xoá khách (mềm hoặc hẳn): gọi ngay sau khi đã giữ <c>FOR UPDATE</c> trên dòng khách, trước mọi lần ghi khác và trước khi danh
-    /// tính bị xoá. Không khoá kênh: đường này khoá khách trước, thêm khoá kênh sẽ ngược thứ tự với đường tạo nháp.
-    /// </summary>
-    public static async Task ForgetCustomerAsync(AppDbContext db, Guid customerId, CancellationToken ct)
-    {
-        var identities = db.CrmCustomerIdentities.Where(x => x.CrmCustomerId == customerId);
-        await LockItemsAsync(db, await identities.Select(x => x.SocialChannelId).Distinct().ToListAsync(ct), ct);
-        var conversations = await db.PageConversations.AsNoTracking()
-            .Where(p => p.ExternalConversationId.StartsWith("zalo-direct:")
-                && identities.Any(i => i.SocialChannelId == p.SocialChannelId && i.ExternalId == p.ParticipantExternalId))
-            .Select(p => p.Id).ToArrayAsync(ct);
-        await ForgetConversationsAsync(db, conversations, ct);
-    }
-
     /// <summary>Xoá dữ liệu kênh: xoá mọi chiến dịch của kênh (mục và ảnh đi theo). Trả số chiến dịch đã xoá.</summary>
     public static async Task<int> DeleteAllAsync(AppDbContext db, Guid channelId, CancellationToken ct)
     {
         await LockItemsAsync(db, [channelId], ct);
         return await db.ZaloCampaigns.Where(x => x.SocialChannelId == channelId).ExecuteDeleteAsync(ct);
-    }
-
-    /// <summary>Hội thoại mang thẻ "Không liên hệ Zalo", ở chính nó hoặc ở khách của nó.</summary>
-    public static async Task<HashSet<Guid>> NoContactAsync(AppDbContext db, IReadOnlyCollection<Guid> conversationIds, CancellationToken ct)
-    {
-        var tags = db.CrmTags.Where(t => !t.IsDeleted && t.SystemKey == CrmTagSystemKeys.ZaloNoContact);
-        return [.. await db.PageConversations.AsNoTracking()
-            .Where(p => conversationIds.Contains(p.Id) && (
-                db.CrmTagLinks.Any(l => !l.IsDeleted && l.TargetType == CrmTagTargetType.PageConversation && l.TargetId == p.Id
-                    && tags.Any(t => t.Id == l.CrmTagId))
-                || db.CrmCustomerIdentities.Any(i => !i.IsDeleted && i.SocialChannelId == p.SocialChannelId
-                    && i.ExternalId == p.ParticipantExternalId && db.CrmCustomerTagLinks.Any(l => !l.IsDeleted
-                        && l.CrmCustomerId == i.CrmCustomerId && tags.Any(t => t.Id == l.CrmTagId)))))
-            .Select(p => p.Id).ToListAsync(ct)];
     }
 }

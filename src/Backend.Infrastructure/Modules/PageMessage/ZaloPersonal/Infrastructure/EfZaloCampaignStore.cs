@@ -1,5 +1,4 @@
 using Backend.Data;
-using Backend.Modules.Crm.Tags;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Backend.Modules.SocialChannel.Enums;
@@ -15,7 +14,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 /// </summary>
 public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider clock, EfZaloPersonalSendStore send,
     IZaloPersonalSendProtector protector, ZaloPersonalSendLedger ledger, IOptions<ZaloPersonalSendOptions> sendOptions,
-    IOptions<ZaloCampaignOptions> campaignOptions) : IZaloCampaignStore
+    IOptions<ZaloCampaignOptions> campaignOptions, IZaloCampaignCrmPort crm) : IZaloCampaignStore
 {
     private const int MaxName = 200, MaxFallbackName = 100, MaxItemName = 300;
     private const string RequestIndex = "IX_ZaloCampaigns_CreatorUserId_RequestId";
@@ -70,11 +69,11 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             {
                 x.Id, x.ExternalConversationId, x.ParticipantExternalId, x.GroupName, x.ParticipantName, x.ParticipantAvatarUrl,
             }).ToListAsync(ct);
-        var customers = await CustomersAsync(channelId, conversations.Select(x => x.ParticipantExternalId).ToList(), ct);
+        var customers = await crm.CustomersAsync(channelId, conversations.Select(x => x.ParticipantExternalId).ToList(), ct);
         var term = q?.Trim();
         return conversations.Where(x => sendSettings.Allows(x.Id))
             .Select(x => new ZaloCampaignRecipient(x.Id,
-                FrozenName(groups, x.GroupName, x.ParticipantName, customers.GetValueOrDefault(x.ParticipantExternalId).Name)
+                FrozenName(groups, x.GroupName, x.ParticipantName, customers.GetValueOrDefault(x.ParticipantExternalId)?.Name)
                     ?? chats[x.ExternalConversationId],
                 x.ParticipantAvatarUrl))
             .Where(x => string.IsNullOrEmpty(term) || x.Name.Contains(term, StringComparison.OrdinalIgnoreCase))
@@ -85,10 +84,8 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
     public async Task<IReadOnlyList<ZaloCampaignTag>> TagsAsync(Guid channelId, CancellationToken ct)
     {
         // Thẻ "Không liên hệ Zalo" không phải cách chọn người nhận.
-        var tags = await db.CrmTags.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.SystemKey != CrmTagSystemKeys.ZaloNoContact)
-            .OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync(ct);
-        var counts = (await Tagged(channelId, tags.Select(x => x.Id).ToArray()).ToListAsync(ct))
+        var tags = await crm.TagsAsync(ct);
+        var counts = (await crm.TaggedAsync(channelId, tags.Select(x => x.Id).ToArray(), ct))
             .GroupBy(x => x.TagId).ToDictionary(x => x.Key, x => x.Select(row => row.ConversationId).Distinct().Count());
         return tags.Where(x => counts.ContainsKey(x.Id)).Select(x => new ZaloCampaignTag(x.Id, x.Name, counts[x.Id])).ToList();
     }
@@ -142,7 +139,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             }, ct, beforeSync: async () =>
             {
                 first = await ResolveAsync(form, ct);
-                await HoldCustomersAsync(first.CustomerIds, ct);
+                await crm.HoldCustomersAsync(first.CustomerIds, ct);
             });
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
@@ -212,7 +209,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
         }, ct, beforeSync: async () =>
         {
             first = await ResolveAsync(form, ct);
-            await HoldCustomersAsync(first.CustomerIds, ct);
+            await crm.HoldCustomersAsync(first.CustomerIds, ct);
             // Đổi tài khoản thì mục cũ thuộc kênh cũ: giữ khoá mục của cả hai kênh, rồi mới tới dòng chiến dịch.
             await ZaloCampaignGate.LockItemsAsync(db, [oldChannelId, form.ChannelId], ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"ZaloCampaigns\" WHERE \"Id\" = {id} FOR UPDATE", ct);
@@ -422,24 +419,24 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
         var groupIds = (form.GroupIds ?? []).Distinct().ToList();
         var directIds = (form.DirectIds ?? []).Distinct().ToList();
         var tagged = form.TagIds is { Length: > 0 } tagIds
-            ? (await Tagged(channelId, tagIds).Select(x => x.ConversationId).Distinct().ToListAsync(ct)) : [];
+            ? (await crm.TaggedAsync(channelId, tagIds, ct)).Select(x => x.ConversationId).Distinct().ToList() : [];
         var ids = groupIds.Concat(directIds).Concat(tagged).Distinct().ToList();
 
         var conversations = await db.PageConversations.AsNoTracking()
             .Where(x => ids.Contains(x.Id) && x.SocialChannelId == channelId && !x.IsDeleted)
             .Select(x => new { x.Id, x.ExternalConversationId, x.ParticipantExternalId, x.GroupName, x.ParticipantName })
             .ToDictionaryAsync(x => x.Id, ct);
-        var customers = await CustomersAsync(channelId, conversations.Values.Select(x => x.ParticipantExternalId).ToList(), ct);
+        var customers = await crm.CustomersAsync(channelId, conversations.Values.Select(x => x.ParticipantExternalId).ToList(), ct);
         var received = (await ZaloPersonalSendGate.ReceivedChats(db, channelId).Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct))
             .Select(x => (x.IsGroup ? GroupPrefix : DirectPrefix) + x.ThreadId).ToHashSet();
-        var noContact = await ZaloCampaignGate.NoContactAsync(db, ids, ct);
+        var noContact = await crm.NoContactAsync(ids, ct);
 
         Candidate? Read(Guid id)
         {
             if (!conversations.TryGetValue(id, out var row)) return null;
             var group = row.ExternalConversationId.StartsWith(GroupPrefix, StringComparison.Ordinal);
             var customer = customers.GetValueOrDefault(row.ParticipantExternalId);
-            return new(id, group, FrozenName(group, row.GroupName, row.ParticipantName, customer.Name), customer.Id,
+            return new(id, group, FrozenName(group, row.GroupName, row.ParticipantName, customer?.Name), customer?.Id,
                 received.Contains(row.ExternalConversationId) && sendSettings.Allows(id), noContact.Contains(id));
         }
 
@@ -456,43 +453,6 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
         return new(items, rejected);
     }
 
-    private sealed class TaggedChat
-    {
-        public Guid TagId { get; init; }
-        public Guid ConversationId { get; init; }
-    }
-
-    /// <summary>Chat 1-1 mang thẻ, ở chính hội thoại hoặc ở khách của nó.</summary>
-    private IQueryable<TaggedChat> Tagged(Guid channelId, Guid[] tagIds)
-    {
-        var direct = db.PageConversations.AsNoTracking().Where(p => p.SocialChannelId == channelId && !p.IsDeleted
-            && p.ExternalConversationId.StartsWith(DirectPrefix));
-        var live = db.CrmTags.Where(t => !t.IsDeleted && tagIds.Contains(t.Id));
-        var byConversation = from p in direct
-                             join link in db.CrmTagLinks on p.Id equals link.TargetId
-                             where !link.IsDeleted && link.TargetType == CrmTagTargetType.PageConversation
-                                 && live.Any(t => t.Id == link.CrmTagId)
-                             select new TaggedChat { TagId = link.CrmTagId, ConversationId = p.Id };
-        var byCustomer = from p in direct
-                         join identity in db.CrmCustomerIdentities on p.ParticipantExternalId equals identity.ExternalId
-                         join link in db.CrmCustomerTagLinks on identity.CrmCustomerId equals link.CrmCustomerId
-                         where identity.SocialChannelId == channelId && !identity.IsDeleted && !link.IsDeleted
-                             && live.Any(t => t.Id == link.CrmTagId)
-                         select new TaggedChat { TagId = link.CrmTagId, ConversationId = p.Id };
-        return byConversation.Concat(byCustomer);
-    }
-
-    private async Task<Dictionary<string, (Guid? Id, string? Name)>> CustomersAsync(Guid channelId, IReadOnlyCollection<string> externalIds,
-        CancellationToken ct)
-        => (await (from identity in db.CrmCustomerIdentities.AsNoTracking()
-                   join customer in db.CrmCustomers on identity.CrmCustomerId equals customer.Id
-                   where identity.SocialChannelId == channelId && !identity.IsDeleted && !customer.IsDeleted
-                       && externalIds.Contains(identity.ExternalId)
-                   orderby identity.ExternalId, customer.Id
-                   select new { identity.ExternalId, customer.Id, customer.DisplayName }).ToListAsync(ct))
-            .GroupBy(x => x.ExternalId)
-            .ToDictionary(x => x.Key, x => ((Guid?)x.First().Id, (string?)x.First().DisplayName));
-
     private static string? FrozenName(bool group, string? groupName, string? participantName, string? customerName)
     {
         var name = group
@@ -500,12 +460,6 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             : ZaloCampaignTemplate.RealName(customerName) ?? ZaloCampaignTemplate.RealName(participantName);
         return name is null ? null : Cut(name, MaxItemName);
     }
-
-    /// <summary>Giữ khách tới lúc commit: đang bị xoá hoặc gộp thì chờ, rồi lần tìm sau thấy khác.</summary>
-    private async Task HoldCustomersAsync(Guid[] ids, CancellationToken ct)
-        => await db.Database.SqlQuery<Guid>(
-            $"SELECT \"Id\" AS \"Value\" FROM \"CrmCustomers\" WHERE \"Id\" = ANY({ids}) AND NOT \"IsDeleted\" ORDER BY \"Id\" FOR KEY SHARE")
-            .ToListAsync(ct);
 
     private Task<Guid?> FindRequestAsync(Guid userId, Guid requestId, CancellationToken ct)
         => db.ZaloCampaigns.AsNoTracking().Where(x => x.CreatorUserId == userId && x.RequestId == requestId)

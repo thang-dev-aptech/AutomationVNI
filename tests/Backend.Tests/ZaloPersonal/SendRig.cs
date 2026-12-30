@@ -1,4 +1,5 @@
 using Backend.Data;
+using Backend.Modules.Crm.Customers.Infrastructure;
 using Backend.Modules.PageMessage;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
@@ -84,7 +85,8 @@ internal sealed class SendRig : IAsyncDisposable
     {
         return new EfZaloPersonalSendStore(db, Clock, Microsoft.Extensions.Options.Options.Create(Options),
             new ZaloPersonalSendLedger(db, Clock, Protector), Protector, Signal, new EfZaloPersonalStore(db, Clock),
-            new EfPanelUserReader(db), Microsoft.Extensions.Options.Options.Create(CampaignOptions));
+            new EfPanelUserReader(db), Microsoft.Extensions.Options.Options.Create(CampaignOptions),
+            new EfZaloCampaignCrmPort(db));
     }
 
     /// <summary>
