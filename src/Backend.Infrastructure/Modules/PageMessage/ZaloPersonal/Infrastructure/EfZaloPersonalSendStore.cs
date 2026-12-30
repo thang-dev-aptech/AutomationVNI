@@ -473,7 +473,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     /// đưa kết quả lần nữa, commit, rồi đánh thức lần hỏi chờ nếu hàng chờ đã đổi.
     /// </summary>
     /// <param name="report">Mã của lời báo kết quả: ghi nhật ký cả kết quả do việc làm chốt, không chỉ do chốt hạn.</param>
-    private async Task<T> InChannelAsync<T>(Guid channelId, Func<Task<(T Result, bool Changed)>> work, CancellationToken ct,
+    internal async Task<T> InChannelAsync<T>(Guid channelId, Func<Task<(T Result, bool Changed)>> work, CancellationToken ct,
         Guid? report = null, Func<Task>? beforeSync = null)
     {
         // Đọc lại sau khi khoá, không dùng bản đã theo dõi từ trước.

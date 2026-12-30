@@ -26,6 +26,13 @@ public static partial class ZaloCampaignTemplate
         });
     }
 
+    /// <summary>Chữ sẽ gửi cho một người; null: không gửi được. Có ảnh thì chữ được để trống.</summary>
+    public static string? Compose(string template, string? name, string fallback, string staffName, string accountName, bool image)
+    {
+        var rendered = Render(template, name, fallback, staffName, accountName);
+        return image ? ZaloPersonalSendRules.CleanCaption(rendered) : ZaloPersonalSendRules.Clean(rendered);
+    }
+
     /// <summary>Tên trống hoặc chỉ là mã số thì coi là thiếu.</summary>
     public static string? RealName(string? name)
     {

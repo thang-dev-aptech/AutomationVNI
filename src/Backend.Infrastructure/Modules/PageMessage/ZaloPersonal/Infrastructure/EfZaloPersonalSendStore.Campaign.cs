@@ -125,9 +125,8 @@ public sealed partial class EfZaloPersonalSendStore
         string? text = null;
         if (pick is not null)
         {
-            var rendered = ZaloCampaignTemplate.Render(campaign.Template, pick.Name, campaign.FallbackName, campaign.CreatorName,
-                campaign.AccountName);
-            text = campaign.HasImage ? ZaloPersonalSendRules.CleanCaption(rendered) : ZaloPersonalSendRules.Clean(rendered);
+            text = ZaloCampaignTemplate.Compose(campaign.Template, pick.Name, campaign.FallbackName, campaign.CreatorName,
+                campaign.AccountName, campaign.HasImage);
         }
         return new(pick, text, gone, tagged, remaining > 0 && unreceived == remaining, remaining > 0 && tomorrow == remaining);
     }
