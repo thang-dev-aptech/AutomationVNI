@@ -201,9 +201,8 @@ public sealed partial class EfZaloPersonalSendStore
                     attempt.Nonce = nonce;
                     attempt.DeviceId = deviceId;
                     attempt.ClaimedAt = now;
-                    state!.ClaimedToday = ClaimedToday(state, now) + 1;
-                    state.Day = ZaloPersonalSendRules.VietnamDay(now);
-                    state.LastClaimAt = now;
+                    CountClaim(state!, now, attempt.IsCampaign);
+                    state!.LastClaimAt = now;
                     // Đang gửi thì máy không hỏi chờ: ghi lại để không bị coi là đã tắt.
                     await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now), ct);
@@ -217,6 +216,20 @@ public sealed partial class EfZaloPersonalSendStore
                 return (new(null, ZaloPersonalSendReasons.QuaSom, (int)Math.Ceiling(tooSoon.TotalMilliseconds)), changed);
             return (new(claim, claim is null ? ZaloPersonalSendReasons.KhongCoViec : null), changed);
         }, ct);
+    }
+
+    /// <summary>Đếm một lượt máy nhận. Sang ngày mới thì cả hai số về 0 trước.</summary>
+    private static void CountClaim(ZaloPersonalSendStateModel state, DateTime now, bool isCampaign)
+    {
+        var day = ZaloPersonalSendRules.VietnamDay(now);
+        if (state.Day != day)
+        {
+            state.ClaimedToday = 0;
+            state.CampaignClaimedToday = 0;
+            state.Day = day;
+        }
+        state.ClaimedToday++;
+        if (isCampaign) state.CampaignClaimedToday++;
     }
 
     /// <summary>Kiểm lại lúc giao lượt những gì áp cho cả tài khoản; công tắc tổng ở mức chạy thử thì xét từng hội thoại.</summary>

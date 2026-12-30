@@ -8,6 +8,9 @@ public static class ZaloPersonalSendReasons
         SaiNoiDung = "sai-noi-dung", DaXuLy = "da-xu-ly", DaHuy = "da-huy", KhongMayNhan = "khong-may-nhan", QuaLau = "qua-lau",
         ChuaGoi = "chua-goi", DaTat = "da-tat", KhongRo = "khong-ro", KhongCoViec = "khong-co-viec", QuaSom = "qua-som",
         DaDung = "da-dung", TraiXacNhan = "trai-xac-nhan", BanCuAnh = "ban-cu-anh", SaiAnh = "sai-anh", LoiTaiAnh = "loi-tai-anh";
+    /// <summary>Lượt chiến dịch chưa máy nào nhận, rút lại; mục về hàng chờ.</summary>
+    public const string RutLai = "rut-lai";
+    public const string KhongLienHe = "khong-lien-he";
 }
 
 /// <summary>Status: cho-may | da-nhan | da-gui | chua-gui | chua-ro.</summary>

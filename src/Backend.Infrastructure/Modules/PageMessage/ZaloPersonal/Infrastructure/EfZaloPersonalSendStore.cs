@@ -75,7 +75,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.BanCuAnh, ct), false);
             if ((image is null ? ZaloPersonalSendRules.Clean(text) : ZaloPersonalSendRules.CleanCaption(text)) is not { } cleaned)
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.SaiNoiDung, ct), false);
-            if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.PageConversationId == conversationId && x.IsOpen, ct))
+            if (await BlocksManual(conversationId).AnyAsync(ct))
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.DangCoTin, ct), false);
 
             var fromPersonId = await ReadmitAsync(target, ct);
@@ -135,8 +135,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
                 => (new(reason, current, await ViewAsync(target, null, ct)), false);
 
             var mode = await ModeAsync(target, ct);
-            Task<bool> HasOpenAsync()
-                => db.ZaloPersonalSendAttempts.AnyAsync(x => x.PageConversationId == target.ConversationId && x.IsOpen, ct);
+            Task<bool> HasOpenAsync() => BlocksManual(target.ConversationId).AnyAsync(ct);
 
             // Đang có lượt mở thì báo điều đó trước hạn mức: chính lượt đang chờ ấy có thể là lượt chiếm chỗ cuối.
             if (mode == ZaloPersonalSendReasons.HetHanMuc && await HasOpenAsync()) return await Refused(ZaloPersonalSendReasons.DangCoTin);
@@ -267,11 +266,17 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         return string.IsNullOrWhiteSpace(staff?.FullName) ? staff?.UserName ?? string.Empty : staff.FullName;
     }
 
-    /// <summary>Thêm một lượt chờ máy và lưu.</summary>
+    /// <summary>Lượt đang mở chặn tin gõ tay: mọi lượt, trừ lượt chiến dịch còn chờ máy (sẽ bị rút).</summary>
+    private IQueryable<ZaloPersonalSendAttemptModel> BlocksManual(Guid conversationId)
+        => db.ZaloPersonalSendAttempts.Where(x => x.PageConversationId == conversationId && x.IsOpen
+            && !(x.IsCampaign && x.Status == ZaloPersonalSendStatus.Waiting));
+
+    /// <summary>Thêm một lượt chờ máy và lưu. Tin gõ tay đi trước: rút lượt chiến dịch đang chờ.</summary>
     private async Task<ZaloPersonalSendAttemptModel> InsertAsync(Target target, Guid requestId, string text, string kind, Guid staffId,
-        string staffName, Guid? retryOf, Guid? fromPersonId, CancellationToken ct)
+        string staffName, Guid? retryOf, Guid? fromPersonId, CancellationToken ct, Guid? campaignItemId = null, bool isCampaign = false)
     {
         var now = Now;
+        if (!isCampaign) await ZaloPersonalSendGate.WithdrawCampaignAsync(db, target.ChannelId, now, ct);
         var lastClientId = await db.ZaloPersonalSendAttempts.Where(x => x.SocialChannelId == target.ChannelId)
             .MaxAsync(x => (long?)x.ClientMessageId, ct) ?? 0;
         var attempt = new ZaloPersonalSendAttemptModel
@@ -286,6 +291,8 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             StaffName = staffName,
             RetryOfAttemptId = retryOf,
             FromPersonId = fromPersonId,
+            CampaignItemId = campaignItemId,
+            IsCampaign = isCampaign,
             // Giờ tính bằng mili giây như Zalo Web, luôn tăng trong một tài khoản; cũng phân thứ tự khi trùng giờ tạo.
             ClientMessageId = Math.Max(new DateTimeOffset(now).ToUnixTimeMilliseconds(), lastClientId + 1),
             Status = ZaloPersonalSendStatus.Waiting,
@@ -347,8 +354,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.SaiNoiDung, ct), false);
             if (withImage && !await ImageReadyAsync(target.ChannelId, ct))
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.BanCuAnh, ct), false);
-            if (await db.ZaloPersonalSendAttempts
-                    .AnyAsync(x => x.PageConversationId == target.ConversationId && x.IsOpen && x.Id != old.Id, ct))
+            if (await BlocksManual(target.ConversationId).AnyAsync(x => x.Id != old.Id, ct))
                 return (await RefuseAsync(target, ZaloPersonalSendReasons.DangCoTin, ct), false);
 
             var staffName = await StaffNameAsync(staffId, ct);
@@ -360,7 +366,12 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             old.ResolvedByName = staffName;
             // Đóng lượt cũ trước: mỗi hội thoại chỉ một lượt đang mở.
             await db.SaveChangesAsync(ct);
-            var attempt = await InsertAsync(target, requestId, text, old.Kind, staffId, staffName, old.Id, fromPersonId, ct);
+            var attempt = await InsertAsync(target, requestId, text, old.Kind, staffId, staffName, old.Id, fromPersonId, ct,
+                old.CampaignItemId);
+            // Mục chiến dịch theo lượt mới; khoá mục đã giữ từ khung chung.
+            if (old.CampaignItemId is { } itemId)
+                await db.ZaloCampaignItems.Where(x => x.Id == itemId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttemptId, (Guid?)attempt.Id), ct);
             // Ảnh đi theo lượt mới; lượt cũ không giữ bản nào.
             await db.ZaloPersonalSendImages.Where(x => x.AttemptId == old.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttemptId, attempt.Id), ct);
@@ -552,7 +563,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             return ZaloPersonalSendReasons.KhongGuiDuoc;
 
         var waiting = await db.ZaloPersonalSendAttempts
-            .CountAsync(x => x.SocialChannelId == target.ChannelId && x.Status == ZaloPersonalSendStatus.Waiting, ct);
+            .CountAsync(x => x.SocialChannelId == target.ChannelId && x.Status == ZaloPersonalSendStatus.Waiting && !x.IsCampaign, ct);
         if (ClaimedToday(state, now) + waiting >= settings.DailyLimit) return ZaloPersonalSendReasons.HetHanMuc;
 
         if (await ReadyDevices(target.ChannelId).AnyAsync(ct)) return Ready;

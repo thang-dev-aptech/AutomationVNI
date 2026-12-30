@@ -189,6 +189,50 @@ internal sealed class SendRig : IAsyncDisposable
         return reply.View!.Attempt!.Id;
     }
 
+    /// <summary>Chèn thẳng một lượt chiến dịch đang chờ máy.</summary>
+    /// <param name="backed">Không có <paramref name="itemId"/> thì dựng kèm chiến dịch và mục đang giao trỏ vào lượt.</param>
+    public async Task<ZaloPersonalSendAttemptModel> CampaignAttemptAsync(Guid conversationId, string text, bool image = false, Guid? itemId = null,
+        bool backed = true)
+    {
+        var campaign = !backed || itemId is not null ? null : new ZaloCampaignModel
+        {
+            Id = Guid.NewGuid(), SocialChannelId = Channel, RequestId = Guid.NewGuid(), Name = "Thử", Status = ZaloCampaignStatus.Active,
+            Template = text, FallbackName = "bạn", HasImage = image, CreatorUserId = Minh, CreatorName = "Minh", AccountName = "TS1",
+            SenderUserId = Minh, SenderName = "Minh", StartAt = Now, FromMinute = 0, ToMinute = 1440, CreatedAt = Now, UpdatedAt = Now,
+        };
+        if (campaign is not null) itemId = Guid.NewGuid();
+        var last = await ReadAsync(db => db.ZaloPersonalSendAttempts.MaxAsync(x => (long?)x.ClientMessageId)) ?? 0;
+        var attempt = new ZaloPersonalSendAttemptModel
+        {
+            Id = Guid.NewGuid(), SocialChannelId = Channel, PageConversationId = conversationId, RequestId = Guid.NewGuid(),
+            Kind = image ? ZaloPersonalSendAttemptModel.ImageKind : ZaloPersonalSendAttemptModel.TextKind,
+            EncryptedText = Protector.Protect(text), StaffUserId = Minh, StaffName = "Minh",
+            ClientMessageId = Math.Max(Clock.GetUtcNow().ToUnixTimeMilliseconds(), last + 1),
+            Status = ZaloPersonalSendStatus.Waiting, IsOpen = true, CreatedAt = Now, CampaignItemId = itemId, IsCampaign = true,
+        };
+        await WriteAsync(db =>
+        {
+            if (campaign is not null)
+            {
+                db.ZaloCampaigns.Add(campaign);
+                db.ZaloCampaignItems.Add(new ZaloCampaignItemModel
+                {
+                    Id = itemId!.Value, CampaignId = campaign.Id, SocialChannelId = Channel, PageConversationId = conversationId,
+                    Status = ZaloCampaignItemStatus.Sending, AttemptId = attempt.Id,
+                });
+            }
+            db.ZaloPersonalSendAttempts.Add(attempt);
+            if (image)
+                db.ZaloPersonalSendImages.Add(new ZaloPersonalSendImageModel
+                {
+                    Id = Guid.NewGuid(), AttemptId = attempt.Id, Extension = "jpg", Width = 640, Height = 480, Size = Jpeg(9).Length,
+                    EncryptedContent = Protector.Protect(Jpeg(9)),
+                });
+            return Task.CompletedTask;
+        });
+        return attempt;
+    }
+
     public async Task<ZaloPersonalSendClaim> ClaimAsync(Guid? device = null, Guid? nonce = null)
     {
         var reply = await Store().ClaimAsync(device ?? Device, nonce ?? Guid.NewGuid(), default);
