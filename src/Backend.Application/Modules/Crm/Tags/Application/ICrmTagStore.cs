@@ -17,4 +17,6 @@ public interface ICrmTagStore
     void StageTag(CrmTagModel tag);
     void StageLink(CrmTagLinkModel link);
     Task SaveAsync(CancellationToken ct);
+    /// <summary>Lưu liên kết vừa thêm; thẻ "Không liên hệ Zalo" thì chờ tin chiến dịch đang giao dở.</summary>
+    Task SaveLinkAsync(Guid tagId, CancellationToken ct);
 }

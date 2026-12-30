@@ -44,7 +44,7 @@ internal sealed class SendApp : IAsyncDisposable
     public string Outsider => tokens["NoRole"];
     public string Machine => Rig.DeviceTokens[Rig.Device];
 
-    public static async Task<SendApp> StartAsync(string mode = "On", int? poolSize = null)
+    public static async Task<SendApp> StartAsync(string mode = "On", int? poolSize = null, bool enabled = true)
     {
         var rig = await SendRig.CreateAsync();
         // Một bộ khoá chung: rig chốt hạn trên lượt ứng dụng tạo, không đọc được thì nó sẽ đóng lượt "Chưa rõ".
@@ -59,7 +59,7 @@ internal sealed class SendApp : IAsyncDisposable
         });
         var root = Directory.CreateTempSubdirectory("zalo-send-http-");
         var connection = poolSize is null ? rig.ConnectionString : $"{rig.ConnectionString};Maximum Pool Size={poolSize}";
-        var factory = new Factory(root.FullName, connection, mode, rig, keys);
+        var factory = new Factory(root.FullName, connection, mode, rig, keys, enabled);
         var app = new SendApp(rig, factory, root);
         app.Client = factory.CreateClient();
         var jwt = factory.Services.GetRequiredService<IServiceScopeFactory>();
@@ -127,7 +127,8 @@ internal sealed class SendApp : IAsyncDisposable
         root.Delete(recursive: true);
     }
 
-    private sealed class Factory(string root, string connection, string mode, SendRig rig, IDataProtectionProvider keys) : WebApplicationFactory<Program>
+    private sealed class Factory(string root, string connection, string mode, SendRig rig, IDataProtectionProvider keys, bool enabled)
+        : WebApplicationFactory<Program>
     {
         public ConcurrentQueue<string> Logs { get; } = new();
         public HeldStop Stopping { get; } = new();
@@ -147,9 +148,10 @@ internal sealed class SendApp : IAsyncDisposable
                 ["DevSeed:Enabled"] = "false",
                 ["Seed:AdminEmail"] = "",
                 ["Seed:ReviewerEmail"] = "",
-                ["ZaloPersonal:Enabled"] = "true",
+                ["ZaloPersonal:Enabled"] = enabled ? "true" : "false",
                 ["ZaloPersonalSend:Mode"] = mode,
                 ["ZaloPersonalSend:Worker:Enabled"] = "false",
+                ["ZaloCampaign:Mode"] = "On",
                 ["Logging:LogLevel:Default"] = "Trace",
                 ["Logging:LogLevel:Microsoft"] = "Trace",
                 ["Logging:LogLevel:Microsoft.AspNetCore"] = "Trace",

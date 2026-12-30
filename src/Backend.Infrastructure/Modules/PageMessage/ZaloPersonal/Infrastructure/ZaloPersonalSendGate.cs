@@ -61,6 +61,18 @@ internal static class ZaloPersonalSendGate
         return cancelled;
     }
 
+    /// <summary>Rút lượt chiến dịch chưa máy nào nhận. Ghi thẳng, trong giao dịch của người gọi.</summary>
+    public static async Task<int> WithdrawCampaignAsync(AppDbContext db, Guid channelId, DateTime now, CancellationToken ct)
+    {
+        var withdrawn = await db.ZaloPersonalSendAttempts
+            .Where(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Waiting && x.IsCampaign)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ZaloPersonalSendStatus.NotSent)
+                .SetProperty(x => x.Reason, ZaloPersonalSendReasons.RutLai).SetProperty(x => x.IsOpen, false)
+                .SetProperty(x => x.SettledAt, now), ct);
+        if (withdrawn > 0) await DropImagesAsync(db, channelId, ct);
+        return withdrawn;
+    }
+
     /// <summary>Xoá ảnh tạm của mọi lượt không còn mở. Ghi thẳng, trong giao dịch của người gọi, sau khi lượt đã lưu.</summary>
     public static Task<int> DropImagesAsync(AppDbContext db, Guid channelId, CancellationToken ct)
         => db.ZaloPersonalSendImages.Where(i => db.ZaloPersonalSendAttempts

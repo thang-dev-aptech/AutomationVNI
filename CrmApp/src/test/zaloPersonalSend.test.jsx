@@ -290,6 +290,31 @@ describe('gửi tin Zalo cá nhân từ hộp thư', () => {
     expect(bubble()).not.toHaveTextContent('giây')
   })
 
+  it('lượt chiến dịch đang chờ máy không khoá nút Gửi, vẫn huỷ được', async () => {
+    states.z1 = view({ attempt: attempt({ campaignName: 'Khai giảng' }) })
+    await open()
+    expect(bubble()).toHaveTextContent('Tin của chiến dịch “Khai giảng” đang chờ. Tin bạn gửi sẽ đi trước.')
+    expect(button('Huỷ')).toBeInTheDocument()
+    type('Chào em')
+    expect(sendButton()).toBeEnabled()
+    await press(sendButton())
+    expect(posts()).toHaveLength(1)
+  })
+
+  it('lượt chiến dịch máy đã nhận thì vẫn khoá nút Gửi', async () => {
+    states.z1 = view({ attempt: attempt({ status: 'da-nhan', canCancel: false, campaignName: 'Khai giảng' }) })
+    await open()
+    type('Chào em')
+    expect(sendButton()).toBeDisabled()
+  })
+
+  it('tin của chiến dịch mang nhãn chiến dịch cạnh tên người gửi', async () => {
+    const message = (id, extra) => ({ id, isFromPage: true, text: id, sentAt: '2026-12-25T01:00:00Z', ...extra })
+    await open('z1', { messages: [message('m1', { sentByStaffName: 'Nhân viên B', campaignName: 'Khai giảng' }), message('m2')] })
+    expect(screen.getByTestId('msg-bubble-m1')).toHaveTextContent('Chiến dịch: Khai giảng')
+    expect(screen.getByTestId('msg-bubble-m2')).not.toHaveTextContent('Chiến dịch:')
+  })
+
   it('hiện tên người gửi từ CRM; tin gửi trên điện thoại không có tên', async () => {
     const message = (id, extra) => ({ id, isFromPage: true, text: id, sentAt: '2026-12-25T01:00:00Z', ...extra })
     await open('z1', { messages: [message('m1', { sentByStaffName: 'Nhân viên B' }), message('m2')] })

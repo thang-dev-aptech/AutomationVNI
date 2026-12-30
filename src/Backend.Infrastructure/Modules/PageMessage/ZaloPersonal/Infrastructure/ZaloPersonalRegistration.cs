@@ -18,7 +18,10 @@ public static class ZaloPersonalRegistration
         services.TryAddSingleton<IZaloPersonalSendProtector, ZaloPersonalSendProtector>();
         services.TryAddSingleton<ZaloPersonalSendSignal>();
         services.AddScoped<ZaloPersonalSendLedger>();
-        services.AddScoped<IZaloPersonalSendStore, EfZaloPersonalSendStore>();
+        // Chiến dịch chạy mọi thao tác ghi trong khung khoá kênh của kho gửi, nên hai tên trỏ cùng một thể hiện.
+        services.AddScoped<EfZaloPersonalSendStore>();
+        services.AddScoped<IZaloPersonalSendStore>(x => x.GetRequiredService<EfZaloPersonalSendStore>());
+        services.AddScoped<IZaloCampaignStore, EfZaloCampaignStore>();
         if (configuration.GetValue("ZaloPersonalSend:Worker:Enabled", true)) services.AddHostedService<ZaloPersonalSendWorker>();
         // Xoá lịch sử chat (pha 2) chạy nền theo lô.
         services.AddScoped<ZaloPersonalPurgeRunner>();

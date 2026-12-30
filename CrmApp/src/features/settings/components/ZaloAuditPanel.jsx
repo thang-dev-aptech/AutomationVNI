@@ -20,6 +20,13 @@ const ACTION_TEXT = {
   MoLaiGuiTin: 'mở lại gửi tin sau khi tạm dừng',
   BatDuaBanBe: 'đồng ý đưa bạn bè Zalo lên CRM',
   TatDuaBanBe: 'tắt đưa bạn bè Zalo lên CRM',
+  TaoChienDich: 'tạo chiến dịch gửi tin',
+  SuaChienDich: 'sửa chiến dịch gửi tin',
+  BatDauChienDich: 'bắt đầu chiến dịch gửi tin',
+  TamDungChienDich: 'tạm dừng chiến dịch gửi tin',
+  TiepTucChienDich: 'tiếp tục chiến dịch gửi tin',
+  GuiLaiChienDich: 'gửi lại tin không gửi được của chiến dịch',
+  HuyChienDich: 'huỷ chiến dịch gửi tin',
   // Đã chốt "Khách đã nhận" mà sau đó máy báo chưa gọi Zalo.
   GuiTinTraiXacNhan: 'đã xác nhận khách nhận tin nhưng máy báo chưa gửi',
 }

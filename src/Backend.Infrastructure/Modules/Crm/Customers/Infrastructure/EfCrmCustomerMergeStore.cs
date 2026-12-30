@@ -144,6 +144,9 @@ internal sealed class EfCrmCustomerMergeStore(AppDbContext db) : ICrmCustomerMer
 
     public void StageRestoredCustomer(CrmCustomerModel customer) => db.CrmCustomers.Add(customer);
 
+    public Task BeforeTagsCommitAsync(CancellationToken ct)
+        => Backend.Modules.Crm.Tags.Infrastructure.NoContactGate.BeforeCommitAsync(db, ct);
+
     public async Task RestoreMergeLinksAsync(Guid sourceId, CustomerMergeLinks links, CancellationToken ct)
     {
         // Identity đã xoá mềm (ví dụ khi xoá khách giữ lại) mà Page/PSID đó nay đã liên kết với khách khác thì

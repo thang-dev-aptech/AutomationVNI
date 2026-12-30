@@ -128,6 +128,8 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
     private async Task DisconnectLockedAsync(SocialChannelModel channel, Guid actorUserId, DateTime now, CancellationToken ct)
     {
         var channelId = channel.Id;
+        // Khoá mục trước mọi lần ghi khác; chiến dịch dừng và rút lượt đang chờ trước khi gửi tin bị tắt.
+        await ZaloCampaignGate.PauseAllAsync(db, channelId, now, ct);
         var active = await db.ZaloPersonalDevices.AsNoTracking().Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
             .Select(x => x.Id).ToListAsync(ct);
         await db.ZaloPersonalDevices.Where(x => x.SocialChannelId == channelId && x.RevokedAt == null)
@@ -280,6 +282,9 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"SocialChannels\" WHERE \"Id\" = {identity.ChannelId} FOR UPDATE", ct);
         var current = await AuthenticateDeviceAsyncByUid(deviceId, zaloUserId, ct);
         if (current is null) return false;
+        // Khách trước khoá mục: cùng thứ tự với xoá khách, nếu không hai bên khoá chéo nhau.
+        var customers = await LockNamedCustomersAsync(identity.ChannelId, chats, ct);
+        await ZaloCampaignGate.LockItemsAsync(db, [identity.ChannelId], ct);
         var now = clock.GetUtcNow().UtcDateTime;
         var existing = await db.ZaloPersonalSelectedChats.Where(x => x.SocialChannelId == identity.ChannelId).ToListAsync(ct);
         var desired = chats.Select(x => (x.IsGroup, x.ThreadId)).ToHashSet();
@@ -300,8 +305,15 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
             row.SelectedByDeviceId = deviceId;
         }
         await db.SaveChangesAsync(ct);
+        // Chat vừa thêm lại: bỏ mốc mất đồng bộ của chiến dịch, kể cả khi chưa nhịp nào kịp xét.
+        var added = chats.Where(x => !oldKeys.Contains((x.IsGroup, x.ThreadId)))
+            .Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToList();
+        if (added.Count > 0)
+            await db.ZaloCampaignItems.Where(x => x.SocialChannelId == identity.ChannelId && x.FirstUnreceivedAt != null
+                    && db.PageConversations.Any(p => p.Id == x.PageConversationId && added.Contains(p.ExternalConversationId)))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.FirstUnreceivedAt, (DateTime?)null), ct);
         await SyncEmptyConversationsAsync(identity.ChannelId, chats, now, ct);
-        await FillMissingNamesAsync(identity.ChannelId, chats, ct);
+        await FillMissingNamesAsync(identity.ChannelId, chats, customers, ct);
         await UpdateAvatarsAsync(identity.ChannelId, chats, ct);
         await tx.CommitAsync(ct);
         return true;
@@ -349,6 +361,7 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
                   AND NOT EXISTS (SELECT 1 FROM "CrmOpportunities" AS o WHERE o."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "CrmScheduledMessages" AS s WHERE s."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "ZaloPersonalSendAttempts" AS a WHERE a."PageConversationId" = c."Id")
+                  AND NOT EXISTS (SELECT 1 FROM "ZaloCampaignItems" AS z WHERE z."PageConversationId" = c."Id")
                   AND NOT EXISTS (SELECT 1 FROM "MessageActionLogs" AS l WHERE l."PageConversationId" = c."Id" AND l."ActionType" <> {(int)MessageActionType.MarkRead})
                 ORDER BY c."Id" FOR UPDATE OF c),
             reads AS (DELETE FROM "MessageActionLogs" AS l USING gone WHERE l."PageConversationId" = gone."Id")
@@ -369,11 +382,29 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
     private static bool HasRealName(ZaloPersonalChat chat) => !string.IsNullOrWhiteSpace(chat.Name) && chat.Name.Trim() != chat.ThreadId;
 
     /// <summary>
+    /// Khoá trước, theo Id, các khách mà <see cref="FillMissingNamesAsync"/> và <see cref="UpdateAvatarsAsync"/> sẽ chạm: khách sẽ được
+    /// đổi tên, và khách có định danh chưa có tên. Định danh đó có thể bị ghi hai lần (tên rồi ảnh), lần sau Postgres kiểm lại khoá
+    /// ngoại và khoá dòng khách, dù đã giữ khoá mục. Người gọi đã giữ khoá hàng kênh.
+    /// </summary>
+    private async Task<Guid[]> LockNamedCustomersAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct)
+    {
+        var ids = chats.Where(x => !x.IsGroup && HasRealName(x)).Select(x => x.ThreadId).ToArray();
+        if (ids.Length == 0) return [];
+        return [.. await db.Database.SqlQuery<Guid>($"""
+            SELECT k."Id" AS "Value" FROM "CrmCustomers" AS k
+            WHERE EXISTS (SELECT 1 FROM "CrmCustomerIdentities" AS i
+                WHERE i."CrmCustomerId" = k."Id" AND i."SocialChannelId" = {channelId} AND i."ExternalId" = ANY({ids})
+                  AND (k."DisplayName" = i."ExternalId" OR COALESCE(btrim(i."DisplayName"), '') IN ('', i."ExternalId")))
+            ORDER BY k."Id" FOR UPDATE OF k
+            """).ToListAsync(ct)];
+    }
+
+    /// <summary>
     /// Tên thật thường tới sau tin đầu tiên, nên hội thoại đã tạo còn mang mã chat làm tên. Điền tên cho hội thoại, định danh và khách
     /// đang chưa có tên (trống hoặc trùng mã); tên đã có thì giữ nguyên. Người gọi đã giữ khoá hàng kênh.
-    /// Khoá theo thứ tự chung: hội thoại, khách, rồi tới định danh, mỗi loại theo Id.
+    /// Chỉ đổi khách đã khoá ở <see cref="LockNamedCustomersAsync"/>; ở đây khoá hội thoại rồi tới định danh, mỗi loại theo Id.
     /// </summary>
-    private async Task FillMissingNamesAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, CancellationToken ct)
+    private async Task FillMissingNamesAsync(Guid channelId, IReadOnlyList<ZaloPersonalChat> chats, Guid[] customers, CancellationToken ct)
     {
         var named = chats.Where(HasRealName).ToList();
         if (named.Count == 0) return;
@@ -400,13 +431,10 @@ public sealed partial class EfZaloPersonalStore(AppDbContext db, TimeProvider cl
         ids = people.Select(x => x.ThreadId).ToArray();
         names = people.Select(x => x.Name.Trim()).ToArray();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            WITH held AS (
-                SELECT k."Id", n.name FROM "CrmCustomers" AS k
-                JOIN "CrmCustomerIdentities" AS i ON i."CrmCustomerId" = k."Id" AND i."SocialChannelId" = {channelId}
-                JOIN unnest({ids}, {names}) AS n(id, name) ON n.id = i."ExternalId"
-                WHERE k."DisplayName" = i."ExternalId"
-                ORDER BY k."Id" FOR UPDATE OF k)
-            UPDATE "CrmCustomers" AS k SET "DisplayName" = held.name FROM held WHERE k."Id" = held."Id"
+            UPDATE "CrmCustomers" AS k SET "DisplayName" = n.name
+            FROM "CrmCustomerIdentities" AS i JOIN unnest({ids}, {names}) AS n(id, name) ON n.id = i."ExternalId"
+            WHERE k."Id" = ANY({customers}) AND i."CrmCustomerId" = k."Id" AND i."SocialChannelId" = {channelId}
+              AND k."DisplayName" = i."ExternalId"
             """, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             WITH held AS (

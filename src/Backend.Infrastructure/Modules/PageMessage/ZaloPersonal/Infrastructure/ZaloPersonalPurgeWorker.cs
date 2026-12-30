@@ -79,6 +79,8 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         var now = clock.GetUtcNow().UtcDateTime;
         if (conversationIds.Length > 0)
         {
+            // Khoá mục trước mọi lần ghi của lô, cùng thứ tự với đường xoá khách (lô này không khoá khách).
+            await ZaloCampaignGate.LockItemsAsync(db, [channelId], ct);
             var messageIds = await db.PageMessages.AsNoTracking().Where(x => conversationIds.Contains(x.PageConversationId))
                 .OrderBy(x => x.Id).Select(x => x.Id).Take(options.MessagesPerBatch + 1).ToArrayAsync(ct);
             if (messageIds.Length > options.MessagesPerBatch)
@@ -113,6 +115,8 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
             }
             else
             {
+                // Trước khi đụng tới danh tính: cùng thứ tự khoá với đường xoá khách.
+                job.OtherRowsDeleted += await ZaloCampaignGate.DeleteAllAsync(db, channelId, ct);
                 await StepAsync("identities", ct);
                 await ZaloPersonalPurgeTargets.RecordTracesAsync(db, channelId, ct);
                 job.OtherRowsDeleted += await db.Database.ExecuteSqlInterpolatedAsync(
@@ -252,6 +256,8 @@ public sealed class ZaloPersonalPurgeRunner(AppDbContext db, TimeProvider clock,
         count += await db.MessageActionLogs.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
         count += await db.ZaloOaGroupMembers.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
         count += await db.ZaloOaOutboundAttempts.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
+        // Mục chiến dịch không có khoá ngoại tới hội thoại: bỏ tên tại đây.
+        await ZaloCampaignGate.ForgetConversationsAsync(db, conversationIds, ct);
         // Khoá ngoại chặn xoá hội thoại còn lượt gửi.
         count += await db.ZaloPersonalSendAttempts.Where(x => conversationIds.Contains(x.PageConversationId)).ExecuteDeleteAsync(ct);
         return count;

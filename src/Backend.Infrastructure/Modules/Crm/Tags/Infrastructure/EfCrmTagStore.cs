@@ -45,6 +45,8 @@ internal sealed class EfCrmTagStore(AppDbContext db) : ICrmTagStore
 
     public Task SaveAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
 
+    public Task SaveLinkAsync(Guid tagId, CancellationToken ct) => NoContactGate.SaveTagAsync(db, tagId, ct);
+
     private IQueryable<CrmTagLinkModel> ActiveLinks(Guid tagId, CrmTagTargetType targetType, Guid targetId)
         => db.CrmTagLinks.Where(x =>
             !x.IsDeleted && x.CrmTagId == tagId && x.TargetType == targetType && x.TargetId == targetId);

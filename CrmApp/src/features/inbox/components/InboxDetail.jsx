@@ -935,6 +935,7 @@ const InboxDetailBody = ({
                   <MessageAttachments json={m.attachmentsJson} text={m.text} />
                   {m.text && <p className="crm-message-text">{m.text}</p>}
                   {isOutgoing && m.sentByStaffName && <span className="crm-message-sent-by">{m.sentByStaffName} gửi từ CRM · Đã gửi</span>}
+                  {isOutgoing && m.campaignName && <span className="crm-message-sent-by">Chiến dịch: {m.campaignName}</span>}
                   <span className="crm-message-time" style={{ textAlign: isOutgoing ? 'right' : 'left' }}>{formatVietnamDateTime(m.sentAt)}</span>
                 </div>
               )

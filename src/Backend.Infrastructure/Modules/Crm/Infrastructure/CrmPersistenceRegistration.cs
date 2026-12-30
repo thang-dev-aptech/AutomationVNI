@@ -44,6 +44,9 @@ public static class CrmPersistenceRegistration
             .AddScoped<Backend.Modules.PageMessage.ZaloPersonal.Application.IFriendCallPort, EfFriendCallPort>();
     }
 
+    public static IServiceCollection AddCrmZaloCampaignPort(this IServiceCollection services)
+        => services.AddScoped<Backend.Modules.PageMessage.ZaloPersonal.Application.IZaloCampaignCrmPort, EfZaloCampaignCrmPort>();
+
     public static IServiceCollection AddCrmOpportunityLinks(this IServiceCollection services)
         => services.AddScoped<ICrmOpportunityLinks, EfCrmOpportunityLinks>();
 

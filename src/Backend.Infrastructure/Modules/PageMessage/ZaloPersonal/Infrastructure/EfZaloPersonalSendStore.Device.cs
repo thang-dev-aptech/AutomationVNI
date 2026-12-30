@@ -150,9 +150,11 @@ public sealed partial class EfZaloPersonalSendStore
         {
             if (await DeviceChannelAsync(deviceId, ct) != channelId) return (null, false);
             var now = Now;
+            // Trước mọi nhánh trả sớm: lượt của người mất quyền phải được rút ngay.
+            var paused = await PauseUnauthorizedAsync(channelId, now, ct);
             if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.SocialChannelId == channelId && x.Nonce == nonce, ct)
                 || await db.ZaloPersonalSendRefusedNonces.AnyAsync(x => x.SocialChannelId == channelId && x.Nonce == nonce, ct))
-                return (new(null, ZaloPersonalSendReasons.DaDung), false);
+                return (new(null, ZaloPersonalSendReasons.DaDung), paused);
 
             var state = await db.ZaloPersonalSendStates.SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
             // Máy bản cũ chỉ thấy lượt chữ.
@@ -166,17 +168,24 @@ public sealed partial class EfZaloPersonalSendStore
                 .AnyAsync(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Claimed, ct);
             if (held || gap > TimeSpan.Zero)
                 return (new(null, ZaloPersonalSendReasons.QuaSom,
-                    gap > TimeSpan.Zero ? (int)Math.Ceiling(gap.TotalMilliseconds) : BusyRetryMs), false);
+                    gap > TimeSpan.Zero ? (int)Math.Ceiling(gap.TotalMilliseconds) : BusyRetryMs), paused);
 
             var refusal = await ClaimRefusalAsync(channelId, state, now, ct);
             if (refusal is not null)
             {
                 var cancelled = await ZaloPersonalSendGate.CancelWaitingAsync(db, channelId, refusal, now, ct);
-                return (new(null, ZaloPersonalSendReasons.KhongCoViec), cancelled > 0);
+                return (new(null, ZaloPersonalSendReasons.KhongCoViec), paused || cancelled > 0);
             }
 
+            // Lấy hết các khoá còn có thể phải chờ rồi mới chốt giờ: khung giờ, hạn mức, giãn cách và mốc giao đều theo giờ này.
+            // Khoá kênh và khoá mục đã giữ từ đầu nên khoá dòng mục ở dưới không phải chờ ai.
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"ZaloPersonalDevices\" WHERE \"Id\" = {deviceId} FOR NO KEY UPDATE", ct);
+            if (queue.Exists(x => x.IsCampaign)) await campaignCrm.HoldNoContactAsync(ct);
+            now = Now;
+
             ZaloPersonalSendClaim? claim = null;
-            var changed = false;
+            var changed = paused;
             var tooSoon = TimeSpan.Zero;
             foreach (var attempt in queue)
             {
@@ -191,22 +200,23 @@ public sealed partial class EfZaloPersonalSendStore
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.KhongGuiDuoc, now);
                 else if (protector.Unprotect(attempt.EncryptedText) is not { } text || withImage && image is null)
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.ChuaGoi, now);
+                else if (attempt.IsCampaign && await CampaignRefusalAsync(attempt, state!, now, ct) is { } reason)
+                    ZaloPersonalSendLedger.MarkNotSent(attempt, reason, now);
                 else
                 {
                     // Lượt đầu hàng vừa bị bỏ: lượt sau có thể là khách khác, phải chờ lâu hơn.
                     if (attempt != queue[0])
                         tooSoon = await ledger.GapLeftAsync(channelId, state!.LastClaimAt, attempt.PageConversationId, Gaps, now, ct);
                     if (tooSoon > TimeSpan.Zero) break;
+                    // Đang gửi thì máy không hỏi chờ: ghi lại để không bị coi là đã tắt.
+                    await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now), ct);
                     attempt.Status = ZaloPersonalSendStatus.Claimed;
                     attempt.Nonce = nonce;
                     attempt.DeviceId = deviceId;
                     attempt.ClaimedAt = now;
-                    state!.ClaimedToday = ClaimedToday(state, now) + 1;
-                    state.Day = ZaloPersonalSendRules.VietnamDay(now);
-                    state.LastClaimAt = now;
-                    // Đang gửi thì máy không hỏi chờ: ghi lại để không bị coi là đã tắt.
-                    await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
-                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now), ct);
+                    CountClaim(state!, now, attempt.IsCampaign);
+                    state!.LastClaimAt = now;
                     claim = new(attempt.Id, target.ThreadId, target.IsGroup, text, attempt.ClientMessageId.ToString(CultureInfo.InvariantCulture),
                         withImage ? ImageTtlMs : TtlMs, image);
                     break;
@@ -219,6 +229,20 @@ public sealed partial class EfZaloPersonalSendStore
         }, ct);
     }
 
+    /// <summary>Đếm một lượt máy nhận. Sang ngày mới thì cả hai số về 0 trước.</summary>
+    private static void CountClaim(ZaloPersonalSendStateModel state, DateTime now, bool isCampaign)
+    {
+        var day = ZaloPersonalSendRules.VietnamDay(now);
+        if (state.Day != day)
+        {
+            state.ClaimedToday = 0;
+            state.CampaignClaimedToday = 0;
+            state.Day = day;
+        }
+        state.ClaimedToday++;
+        if (isCampaign) state.CampaignClaimedToday++;
+    }
+
     /// <summary>Kiểm lại lúc giao lượt những gì áp cho cả tài khoản; công tắc tổng ở mức chạy thử thì xét từng hội thoại.</summary>
     private async Task<string?> ClaimRefusalAsync(Guid channelId, ZaloPersonalSendStateModel? state, DateTime now, CancellationToken ct)
     {
@@ -227,7 +251,7 @@ public sealed partial class EfZaloPersonalSendStore
         if (state is not { Enabled: true } || settings.EffectiveMode == ZaloPersonalSendOptions.Off || purging)
             return ZaloPersonalSendReasons.ChuaBat;
         if (state.PauseReason is not null) return ZaloPersonalSendReasons.TamDung;
-        return ClaimedToday(state, now) >= settings.DailyLimit ? ZaloPersonalSendReasons.HetHanMuc : null;
+        return ClaimedToday(state, now) >= DailyLimit ? ZaloPersonalSendReasons.HetHanMuc : null;
     }
 
     private async Task<bool> SendsImagesAsync(Guid deviceId, CancellationToken ct)

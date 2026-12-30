@@ -199,8 +199,15 @@ internal sealed partial class PageMessageIngestor : IZaloOaPageMessageIngestor
         await db.SaveChangesAsync(ct);
         // Tin mình gửi từ Zalo là câu trả lời: kênh cá nhân không có lượt gửi OA để đối soát, nên đánh dấu ngay tại đây.
         if (personalDeviceId.HasValue && isNew && countsAsNew && message.IsFromPage)
-            await ZaloOaConversationReplyState.ApplyAsync(db, conversation.Id, message.Text
-                ?? (safeAttachments is null ? "Tin nhắn" : "Tệp đính kèm"), dto.SentAt, clock.GetUtcNow().UtcDateTime, ct);
+        {
+            var preview = message.Text ?? (safeAttachments is null ? "Tin nhắn" : "Tệp đính kèm");
+            // Tin chiến dịch không phải câu trả lời, và đã đánh dấu thì không hoàn lại được.
+            if (personalSend is not null && await personalSend.IsCampaignEchoAsync(conversation.Id, messageId, message.Text,
+                    message.AttachmentsJson, dto.SentAt, ct))
+                await ZaloOaConversationReplyState.TouchAsync(db, conversation.Id, preview, dto.SentAt, clock.GetUtcNow().UtcDateTime, ct);
+            else
+                await ZaloOaConversationReplyState.ApplyAsync(db, conversation.Id, preview, dto.SentAt, clock.GetUtcNow().UtcDateTime, ct);
+        }
         // Có thể là bản thấy lại của một tin gửi từ CRM mà chưa có kết quả.
         if (personalDeviceId.HasValue && isNew && message.IsFromPage && personalSend is not null)
             await personalSend.RematchAsync(conversation.Id, ct);

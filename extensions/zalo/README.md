@@ -391,6 +391,18 @@ Mỗi hội thoại sẽ đo phải có một dòng riêng (`:0`, `:1`, `:2`…)
 
 **Thứ tự triển khai:** cập nhật CRM trước, công tắc tổng tắt; cập nhật tiện ích trên các máy; đo; bật cho một tài khoản của trung tâm trong vài ngày; rồi mới bật cho các tài khoản khác.
 
+### Chiến dịch (cùng một tin tới nhiều chat)
+
+Chiến dịch soạn ở CRM và đi qua đúng hàng gửi ở trên: cùng khoảng cách 10 giây giữa hai khách, chỉ gửi khi Zalo của tài khoản đang mở, tin nhân viên gõ tay luôn đi trước. Tiện ích không đổi, không cần cài bản mới.
+
+- Mỗi tài khoản gửi tối đa 150 tin chiến dịch một ngày, nằm trong `DailyLimit` và luôn chừa ít nhất 50 lượt cho nhân viên nhắn tay.
+- Khách mang thẻ "Không liên hệ Zalo" không bao giờ nhận tin chiến dịch.
+- Công tắc riêng ở máy chủ, đổi xong phải chạy lại backend. `ZaloPersonalSend` vẫn phải cho gửi thì chiến dịch mới chạy.
+
+| Khoá (biến môi trường) | Mặc định | Ý nghĩa |
+|------|----------|---------|
+| `ZaloCampaign:Mode` (`ZaloCampaign__Mode`) | `Off` | `Off`: tắt. `Groups`: chỉ gửi vào nhóm. `On`: nhóm và từng người. Giá trị lạ được coi là `Off`. |
+
 ## Đo trên Zalo thật (gửi tin)
 
 Chưa mục nào dưới đây được thử trên Zalo thật. Chỉ dùng tài khoản và nhóm của chính trung tâm, `Mode` để `TestConversations`. Ghi kết quả đo thì không ghi nội dung tin hay mã Zalo.
@@ -458,6 +470,14 @@ Hai khoá `-khop` chỉ đếm bản tin tới trực tiếp và đối chiếu 
 - Làm: gửi cho cá nhân và cho nhóm thử: một ảnh JPG, một PNG, một WebP, một ảnh trên 3 MB, một ảnh chụp dọc; có và không kèm chữ. So trên điện thoại người nhận: đúng ảnh, đúng chiều, đúng chữ, chỉ một lần.
 - Đọc: mỗi ảnh một `gui_ok` và một `gui_ma-khop`; hội thoại CRM có đúng một dòng tin có ảnh.
 - Dừng khi: `gui_anh-loi…` hoặc `gui_khong-ro` tăng, khách nhận hai lần, hoặc CRM hiện hai dòng cho một ảnh.
+
+**Chiến dịch, chưa đo.** Giữ `ZaloPersonalSend__Mode=TestConversations` với vài nhóm của trung tâm, nên chiến dịch chỉ chạm được các hội thoại thử. Mục 1–4 để `ZaloCampaign__Mode=Groups`; đạt cả bốn mới bật `Groups` cho mọi người.
+
+1. Ba nhóm nhận tin chữ, rồi tin có ảnh: đúng thứ tự, cách nhau từ 10 giây.
+2. Nhân viên gửi tay giữa chừng: tin gõ tay đi trước.
+3. Nhóm chỉ cho trưởng nhóm gửi tin: ghi lại mã lỗi Zalo trả về. Mã lạ làm dừng toàn bộ việc gửi của tài khoản tới khi Admin mở lại. Khi chắc tin không tới nhóm, thêm mã vào **cả hai** danh sách "chắc chắn không gửi" và "chỉ liên quan một người nhận". Trước khi đo xong, không đưa nhóm loại này vào chiến dịch.
+4. Tắt Zalo giữa chừng rồi mở lại: chiến dịch chờ, rồi gửi tiếp, không ai nhận hai lần.
+5. Điều kiện để bật `On`: đo như mục 3 với hai tài khoản của mình, một khách đã chặn tài khoản và một khách không nhận tin người lạ.
 
 ## Đưa bạn bè lên CRM (bản 1.19.0)
 

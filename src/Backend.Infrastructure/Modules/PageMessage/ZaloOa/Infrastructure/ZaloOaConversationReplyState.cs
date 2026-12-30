@@ -11,8 +11,17 @@ namespace Backend.Modules.PageMessage.ZaloOa.Infrastructure;
 /// </summary>
 public static class ZaloOaConversationReplyState
 {
-    public static async Task ApplyAsync(AppDbContext db, Guid conversationId, string text, DateTime sentAt,
+    public static Task ApplyAsync(AppDbContext db, Guid conversationId, string text, DateTime sentAt,
         DateTime now, CancellationToken ct)
+        => UpdateAsync(db, conversationId, text, sentAt, now, answered: true, ct);
+
+    /// <summary>Như <see cref="ApplyAsync"/> nhưng không coi là đã trả lời: giữ trạng thái, số chưa đọc và mốc đã đọc.</summary>
+    public static Task TouchAsync(AppDbContext db, Guid conversationId, string text, DateTime sentAt,
+        DateTime now, CancellationToken ct)
+        => UpdateAsync(db, conversationId, text, sentAt, now, answered: false, ct);
+
+    private static async Task UpdateAsync(AppDbContext db, Guid conversationId, string text, DateTime sentAt,
+        DateTime now, bool answered, CancellationToken ct)
     {
         var info = await (from conversation in db.PageConversations.AsNoTracking()
                           join channel in db.SocialChannels.AsNoTracking() on conversation.SocialChannelId equals channel.Id
@@ -26,15 +35,18 @@ public static class ZaloOaConversationReplyState
             text = ZaloOaMentionFormatter.Format(text, info.ParticipantExternalId, info.ExternalPageId, info.PageName, names)!;
         }
         // Never move a conversation backwards when the customer already wrote something newer.
-        await db.PageConversations.Where(x => x.Id == conversationId).ExecuteUpdateAsync(s => s
-            .SetProperty(x => x.Snippet, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? text : x.Snippet)
-            .SetProperty(x => x.LastMessageAt, x => x.LastMessageAt == null || x.LastMessageAt < sentAt ? sentAt : x.LastMessageAt)
-            .SetProperty(x => x.LastPageMessageAt, x => x.LastPageMessageAt == null || x.LastPageMessageAt < sentAt ? sentAt : x.LastPageMessageAt)
-            .SetProperty(x => x.InboxStatus, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? MessageInboxStatus.Replied : x.InboxStatus)
-            .SetProperty(x => x.LastReadAtUtc, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? now : x.LastReadAtUtc)
-            .SetProperty(x => x.UnreadCount, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? 0 : x.UnreadCount)
-            .SetProperty(x => x.MessageCount, x => db.PageMessages.Count(m => m.PageConversationId == x.Id && !m.IsDeleted))
-            .SetProperty(x => x.UpdatedAt, now), ct);
+        await db.PageConversations.Where(x => x.Id == conversationId).ExecuteUpdateAsync(s =>
+        {
+            s.SetProperty(x => x.Snippet, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? text : x.Snippet)
+                .SetProperty(x => x.LastMessageAt, x => x.LastMessageAt == null || x.LastMessageAt < sentAt ? sentAt : x.LastMessageAt)
+                .SetProperty(x => x.LastPageMessageAt, x => x.LastPageMessageAt == null || x.LastPageMessageAt < sentAt ? sentAt : x.LastPageMessageAt)
+                .SetProperty(x => x.MessageCount, x => db.PageMessages.Count(m => m.PageConversationId == x.Id && !m.IsDeleted))
+                .SetProperty(x => x.UpdatedAt, now);
+            if (!answered) return;
+            s.SetProperty(x => x.InboxStatus, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? MessageInboxStatus.Replied : x.InboxStatus)
+                .SetProperty(x => x.LastReadAtUtc, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? now : x.LastReadAtUtc)
+                .SetProperty(x => x.UnreadCount, x => x.LastMessageAt == null || x.LastMessageAt <= sentAt ? 0 : x.UnreadCount);
+        }, ct);
     }
 
     public static async Task ApplyForMessageAsync(AppDbContext db, Guid conversationId, string messageId,

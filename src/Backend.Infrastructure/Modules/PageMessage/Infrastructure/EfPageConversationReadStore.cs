@@ -161,7 +161,18 @@ public sealed partial class EfPageConversationReadStore(AppDbContext db, IZaloRe
             var writers = await db.ZaloPersonalSendAttempts.AsNoTracking()
                 .Where(x => x.PageConversationId == id && x.MessageId != null)
                 .ToDictionaryAsync(x => x.MessageId!.Value, x => x.StaffName, ct);
-            foreach (var message in result.Messages) message.SentByStaffName = writers.GetValueOrDefault(message.Id);
+            // Chỉ lượt của chiến dịch còn trong CRM; gửi lại bằng tay không còn là tin của chiến dịch.
+            var campaigns = await (from attempt in db.ZaloPersonalSendAttempts.AsNoTracking()
+                                   join item in db.ZaloCampaignItems on attempt.CampaignItemId equals (Guid?)item.Id
+                                   join campaign in db.ZaloCampaigns on item.CampaignId equals campaign.Id
+                                   where attempt.PageConversationId == id && attempt.IsCampaign && attempt.MessageId != null
+                                   select new { MessageId = attempt.MessageId!.Value, campaign.Name })
+                .ToDictionaryAsync(x => x.MessageId, x => x.Name, ct);
+            foreach (var message in result.Messages)
+            {
+                message.SentByStaffName = writers.GetValueOrDefault(message.Id);
+                message.CampaignName = campaigns.GetValueOrDefault(message.Id);
+            }
         }
         var group = channel?.Platform == SocialPlatform.Zalo && conversation.ConversationKind == ZaloConversationKind.GmfGroup;
         var members = group

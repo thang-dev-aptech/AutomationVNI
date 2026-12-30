@@ -738,6 +738,8 @@ public sealed class ZaloPersonalSendHttpTests
         Assert.Equal(new[]
         {
             "EfZaloPersonalSendStore.Device.cs", "EfZaloPersonalSendStore.cs", "ZaloPersonalRegistration.cs",
+            // Chiến dịch giao lượt ngay trong kho gửi, và ghi mọi thao tác trong khung khoá kênh của nó.
+            "EfZaloPersonalSendStore.Campaign.cs", "EfZaloCampaignStore.cs",
             "ZaloPersonalSendContracts.cs", "ZaloPersonalSendController.cs", "ZaloPersonalSendWorker.cs",
         }.Order(StringComparer.Ordinal), Holding(@"\b(IZaloPersonalSendStore|EfZaloPersonalSendStore)\b"));
         Assert.Equal(["EfZaloPersonalSendStore.cs"], Holding(@"new\s+ZaloPersonalSendAttemptModel\b"));

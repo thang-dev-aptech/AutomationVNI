@@ -7,7 +7,7 @@ import useZaloPersonalSend, {
   draftKey, isSending, readImage, restoreDraft, setDraft, setDraftImage, useZaloDraft, useZaloDraftImage, useZaloSentImage,
   useZaloStray, useZaloUnsure,
 } from './useZaloPersonalSend'
-import { IMAGE_TYPES, MAX_TEXT, PERSON_GONE, cleanText, modeText, reasonText } from './zaloPersonalSendText'
+import { IMAGE_TYPES, MAX_TEXT, PERSON_GONE, campaignWaitingText, cleanText, modeText, reasonText } from './zaloPersonalSendText'
 
 const COUNT_FROM = 1800
 const PHOTO_LATER = 'Gửi một tin chữ trước, sau đó mới gửi ảnh được'
@@ -26,7 +26,11 @@ function WaitingText({ attempt }) {
   return seconds ? `Đang chờ tới lượt, còn khoảng ${Math.max(1, seconds - clock.passed)} giây` : 'Đang gửi…'
 }
 
-function describe({ status, reason, text, hasMessage }) {
+// Lượt chiến dịch còn chờ máy nhường chỗ cho tin gõ tay, nên không khoá ô soạn.
+const campaignWaiting = (attempt) => attempt?.status === 'cho-may' && !!attempt.campaignName
+
+function describe({ status, reason, text, hasMessage, campaignName }) {
+  if (campaignWaiting({ status, campaignName })) return [campaignWaitingText(campaignName), '']
   if (status === 'da-gui') {
     if (reason === 'trai-xac-nhan') return ['Đã gửi', 'Máy báo chưa gửi tin này, trái với xác nhận "Khách đã nhận". Kiểm tra lại trên Zalo.']
     // Câu chờ dòng tin đã tự mở đầu bằng "Đã gửi".
@@ -66,7 +70,7 @@ function Attempt({ attempt, draft, draftImage, image, busy, reloading, onCancel,
     <div className="crm-zalo-send-attempt" data-status={status} data-testid="zalo-send-attempt">
       {isImage && (image ? <img src={image.url} alt="Ảnh gửi khách" /> : <em>[Hình ảnh]</em>)}
       {text && <p className="crm-message-text">{text}</p>}
-      {title && <strong>{isSending(attempt) ? <WaitingText attempt={attempt} /> : title}</strong>}
+      {title && <strong>{isSending(attempt) && !campaignWaiting(attempt) ? <WaitingText attempt={attempt} /> : title}</strong>}
       {note && <span>{note}</span>}
       {lost && <span>Muốn gửi lại thì chọn lại ảnh.</span>}
       <div className="crm-zalo-send-attempt__actions">
@@ -126,7 +130,7 @@ export default function ZaloPersonalComposer({ conversationId, personId, onConve
   const imageReady = !personId && view?.imageReady === true
   const length = cleanText(draft).length
   // Máy chủ chỉ cho một tin đang mở mỗi hội thoại.
-  const open = isSending(attempt) || (attempt?.status === 'chua-ro' && attempt.canResolve)
+  const open = (isSending(attempt) && !campaignWaiting(attempt)) || (attempt?.status === 'chua-ro' && attempt.canResolve)
   const canSend = !locked && !busy && !open && length <= MAX_TEXT && (image ? imageReady : length > 0)
   const pick = async (event) => {
     const file = event.target.files?.[0]

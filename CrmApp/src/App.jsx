@@ -6,6 +6,7 @@ import LoginPage from './modules/auth/LoginPage'
 import InboxPage from './modules/inbox/InboxPage'
 import CustomersPage from './modules/customers/CustomersPage'
 import TasksPage from './modules/tasks/TasksPage'
+import CampaignsPage from './modules/campaigns/CampaignsPage'
 import { useSettingsModal } from './shared/settings/useSettingsModal'
 
 const LegacySettingsRoute = () => {
@@ -44,6 +45,10 @@ export const App = () => {
         <Route path="/customers" element={<CustomersPage />} />
         <Route path="/customers/:id" element={<CustomersPage />} />
         <Route path="/tasks" element={<TasksPage />} />
+        <Route path="/campaigns" element={<CampaignsPage />} />
+        <Route path="/campaigns/new" element={<CampaignsPage />} />
+        <Route path="/campaigns/:id" element={<CampaignsPage />} />
+        <Route path="/campaigns/:id/edit" element={<CampaignsPage />} />
         <Route path="/settings" element={<LegacySettingsRoute />} />
       </Route>
 

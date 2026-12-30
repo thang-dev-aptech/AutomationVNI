@@ -8,11 +8,15 @@ public static class ZaloPersonalSendReasons
         SaiNoiDung = "sai-noi-dung", DaXuLy = "da-xu-ly", DaHuy = "da-huy", KhongMayNhan = "khong-may-nhan", QuaLau = "qua-lau",
         ChuaGoi = "chua-goi", DaTat = "da-tat", KhongRo = "khong-ro", KhongCoViec = "khong-co-viec", QuaSom = "qua-som",
         DaDung = "da-dung", TraiXacNhan = "trai-xac-nhan", BanCuAnh = "ban-cu-anh", SaiAnh = "sai-anh", LoiTaiAnh = "loi-tai-anh";
+    /// <summary>Lượt chiến dịch chưa máy nào nhận, rút lại; mục về hàng chờ.</summary>
+    public const string RutLai = "rut-lai";
+    public const string KhongLienHe = "khong-lien-he";
 }
 
 /// <summary>Status: cho-may | da-nhan | da-gui | chua-gui | chua-ro.</summary>
 public sealed record ZaloPersonalSendAttemptView(Guid Id, string Status, string? Reason, string? Text, string StaffName, DateTime CreatedAt,
-    bool CanCancel, bool CanResolve, int? WaitSeconds, Guid RequestId, bool HasMessage, string Kind);
+    bool CanCancel, bool CanResolve, int? WaitSeconds, Guid RequestId, bool HasMessage, string Kind,
+    string? CampaignName = null);
 /// <summary>Mode: san-sang | khong-co-may | ban-cu | chua-san-sang | chua-bat | het-han-muc | tam-dung | khong-gui-duoc. ImageReady: có máy sẵn sàng gửi được ảnh.</summary>
 public sealed record ZaloPersonalSendView(string Mode, string AccountName, string? PauseReason, ZaloPersonalSendAttemptView? Attempt, bool ImageReady);
 /// <summary><paramref name="Error"/> null: được nhận.</summary>
