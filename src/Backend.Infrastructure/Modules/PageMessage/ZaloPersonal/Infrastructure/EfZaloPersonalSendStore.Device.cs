@@ -177,6 +177,13 @@ public sealed partial class EfZaloPersonalSendStore
                 return (new(null, ZaloPersonalSendReasons.KhongCoViec), paused || cancelled > 0);
             }
 
+            // Lấy hết các khoá còn có thể phải chờ rồi mới chốt giờ: khung giờ, hạn mức, giãn cách và mốc giao đều theo giờ này.
+            // Khoá kênh và khoá mục đã giữ từ đầu nên khoá dòng mục ở dưới không phải chờ ai.
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"ZaloPersonalDevices\" WHERE \"Id\" = {deviceId} FOR NO KEY UPDATE", ct);
+            if (queue.Exists(x => x.IsCampaign)) await campaignCrm.HoldNoContactAsync(ct);
+            now = Now;
+
             ZaloPersonalSendClaim? claim = null;
             var changed = paused;
             var tooSoon = TimeSpan.Zero;
@@ -193,7 +200,7 @@ public sealed partial class EfZaloPersonalSendStore
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.KhongGuiDuoc, now);
                 else if (protector.Unprotect(attempt.EncryptedText) is not { } text || withImage && image is null)
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.ChuaGoi, now);
-                else if (attempt.IsCampaign && await CampaignRefusalAsync(attempt, state!, ct) is { } reason)
+                else if (attempt.IsCampaign && await CampaignRefusalAsync(attempt, state!, now, ct) is { } reason)
                     ZaloPersonalSendLedger.MarkNotSent(attempt, reason, now);
                 else
                 {
@@ -204,8 +211,6 @@ public sealed partial class EfZaloPersonalSendStore
                     // Đang gửi thì máy không hỏi chờ: ghi lại để không bị coi là đã tắt.
                     await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now), ct);
-                    // Giờ sau lần chờ khoá cuối: ghi giờ trước khi chờ thì khách kế tiếp được giao sớm hơn giãn cách.
-                    now = Now;
                     attempt.Status = ZaloPersonalSendStatus.Claimed;
                     attempt.Nonce = nonce;
                     attempt.DeviceId = deviceId;

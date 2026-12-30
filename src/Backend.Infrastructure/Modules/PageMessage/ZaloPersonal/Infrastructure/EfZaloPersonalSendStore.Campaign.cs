@@ -213,16 +213,14 @@ public sealed partial class EfZaloPersonalSendStore
         return paused;
     }
 
-    /// <summary>Kiểm lại ngay trước khi giao một lượt chiến dịch. Null: giao được.</summary>
-    private async Task<string?> CampaignRefusalAsync(ZaloPersonalSendAttemptModel attempt, ZaloPersonalSendStateModel state,
+    /// <summary>Kiểm lại ngay trước khi giao một lượt chiến dịch. Null: giao được. Người gọi đã giữ khoá thẻ "Không liên hệ".</summary>
+    private async Task<string?> CampaignRefusalAsync(ZaloPersonalSendAttemptModel attempt, ZaloPersonalSendStateModel state, DateTime now,
         CancellationToken ct)
     {
         // Khoá dòng mục tới lúc commit: xoá khách xong trước thì không giao, tới sau thì chờ.
         var item = attempt.CampaignItemId is not { } itemId ? null : (await db.ZaloCampaignItems
             .FromSqlInterpolated($"SELECT * FROM \"ZaloCampaignItems\" WHERE \"Id\" = {itemId} FOR UPDATE")
             .AsNoTracking().ToListAsync(ct)).SingleOrDefault();
-        await campaignCrm.HoldNoContactAsync(ct);
-        var now = Now; // Có thể đã chờ khoá: xét khung giờ và hạn mức theo giờ lúc này.
         if ((await campaignCrm.NoContactAsync([attempt.PageConversationId], ct)).Count > 0)
             return ZaloPersonalSendReasons.KhongLienHe;
         if (item is not { Status: ZaloCampaignItemStatus.Sending, Gone: false } || item.AttemptId != attempt.Id) return ZaloPersonalSendReasons.RutLai;

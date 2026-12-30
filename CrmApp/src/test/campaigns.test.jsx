@@ -379,6 +379,24 @@ describe('chiến dịch: tạo và xem trước', () => {
     expect(puts()[1].body).toMatchObject({ version: 2, template: 'Bản của tôi', keepRecipients: true })
   })
 
+  it.each(['get', 'put'])('Lưu đè bị rớt mạng ở bước %s, người khác lại sửa: bấm Xem trước phải hỏi lại', async (step) => {
+    await conflictOnFirstPut()
+    let server = 2
+    let drop = true
+    handle = (config, body) => {
+      if (drop && config.method === step) { drop = false; return Promise.reject(new Error('Network Error')) }
+      if (config.method === 'put') return body.version === server ? ok(config, null) : refuse(config, 'da-doi')
+      if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ version: server }))
+      return answer(config, body)
+    }
+    fireEvent.click(button('Lưu đè bằng bản của tôi'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Mất kết nối'))
+    server = 3
+    fireEvent.click(button('Xem trước'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('vừa được sửa ở nơi khác'))
+    expect(puts().at(-1).body.version).toBe(step === 'get' ? 1 : 2)
+  })
+
   it('mở lại bản nháp thì mặc định giữ người nhận', async () => {
     await openSavedDraft()
     expect(screen.queryByRole('radio', { name: /Nhóm chat/ })).toBeNull()

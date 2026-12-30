@@ -120,14 +120,14 @@ export default function CampaignForm({ detail, reason, onReload }) {
     keepRecipients: keeping,
   })
 
-  const save = async () => {
+  const save = async (force) => {
     const form = body()
     const file = image?.file ?? null
     const current = draft.current
     if (current.id) {
-      const version = current.version ?? (await campaignApi.get(current.id)).version
-      await campaignApi.update(current.id, { ...form, version }, file)
-      current.version = version + 1
+      if (force) current.version = (await campaignApi.get(current.id)).version
+      await campaignApi.update(current.id, { ...form, version: current.version }, file)
+      current.version += 1
       if (!form.keepRecipients) setKept(null)
     } else {
       const content = JSON.stringify({ ...form, image: image?.url ?? null })
@@ -152,12 +152,12 @@ export default function CampaignForm({ detail, reason, onReload }) {
     }
   }
 
-  const submit = async () => {
+  const submit = async (force = false) => {
     setBusy(true)
     setError('')
     setConflict(false)
     try {
-      await save()
+      await save(force)
       setPreviewId(draft.current.id)
     } catch (failure) {
       const changed = refusalOf(failure)?.reason === 'da-doi'
@@ -175,8 +175,7 @@ export default function CampaignForm({ detail, reason, onReload }) {
 
   // Không tự ghi đè bản của người khác: người dùng chọn xem bản mới hoặc giữ bản đang soạn.
   const overwrite = () => {
-    draft.current.version = null // `save` đọc phiên bản mới
-    void submit()
+    void submit(true) // chỉ lần bấm này được nhận phiên bản mới nhất làm bản để ghi đè
   }
   const openLatest = () => (onReload ? onReload() : navigate(`/campaigns/${draft.current.id}/edit`, { replace: true }))
 
