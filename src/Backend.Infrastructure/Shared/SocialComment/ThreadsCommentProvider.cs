@@ -35,9 +35,9 @@ public class ThreadsCommentProvider(
         if (!string.IsNullOrWhiteSpace(cursor))
             url += $"&after={Uri.EscapeDataString(cursor)}";
 
-        using var doc = await GetJsonAsync(url, ct);
+        using var doc = await GetListAsync(url, ct);
         var items = new List<ProviderPostDto>();
-        if (doc?.RootElement.TryGetProperty("data", out var data) == true && data.ValueKind == JsonValueKind.Array)
+        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in data.EnumerateArray())
             {
@@ -53,7 +53,7 @@ public class ThreadsCommentProvider(
             }
         }
 
-        return (items, GetPagingCursor(doc?.RootElement, "after"));
+        return (items, GetPagingCursor(doc.RootElement, "after"));
     }
 
     public async Task<(List<ProviderCommentDto> Items, string? NextCursor)> ListCommentsAsync(
@@ -70,9 +70,9 @@ public class ThreadsCommentProvider(
         if (!string.IsNullOrWhiteSpace(cursor))
             url += $"&after={Uri.EscapeDataString(cursor)}";
 
-        using var doc = await GetJsonAsync(url, ct);
+        using var doc = await GetListAsync(url, ct);
         var items = new List<ProviderCommentDto>();
-        if (doc?.RootElement.TryGetProperty("data", out var data) == true && data.ValueKind == JsonValueKind.Array)
+        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in data.EnumerateArray())
             {
@@ -81,7 +81,7 @@ public class ThreadsCommentProvider(
             }
         }
 
-        return (items, GetPagingCursor(doc?.RootElement, "after"));
+        return (items, GetPagingCursor(doc.RootElement, "after"));
     }
 
     public async Task<ProviderCommentDto?> GetCommentAsync(
@@ -214,6 +214,23 @@ public class ThreadsCommentProvider(
                 ? 1
                 : 0
         };
+    }
+
+    private async Task<JsonDocument> GetListAsync(string url, CancellationToken ct)
+    {
+        var client = httpClientFactory.CreateClient(nameof(ThreadsCommentProvider));
+        using var response = await client.GetAsync(url, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        try
+        {
+            return GraphListResponse.Parse("Threads", "tài khoản", response.StatusCode, body);
+        }
+        catch (SocialProviderException ex)
+        {
+            // Không ghi nội dung phản hồi: có thể lặp lại URL kèm mã truy cập.
+            logger.LogWarning("Threads Graph list failed: {Status} {Code}", response.StatusCode, ex.Code);
+            throw;
+        }
     }
 
     private async Task<JsonDocument?> GetJsonAsync(string url, CancellationToken ct)

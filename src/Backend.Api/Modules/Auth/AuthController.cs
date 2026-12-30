@@ -12,7 +12,8 @@ namespace Backend.Modules.Auth;
 public class AuthController(
     UserManager<ApplicationUser> userManager,
     SignInManager<ApplicationUser> signInManager,
-    JwtTokenService jwtTokenService) : ControllerBase
+    JwtTokenService jwtTokenService,
+    LoginAttemptLimiter loginAttemptLimiter) : ControllerBase
 {
     [HttpPost("login")]
     [AllowAnonymous]
@@ -20,6 +21,14 @@ public class AuthController(
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
             return BadRequest(ApiResponse.Fail("VALIDATION_ERROR", "Email và mật khẩu không được để trống"));
+
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        if (!loginAttemptLimiter.TryBegin(request.Email, ip, out var retryAfter))
+        {
+            Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var minutes = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalMinutes));
+            return StatusCode(429, ApiResponse.Fail("TOO_MANY_ATTEMPTS", $"Bạn đã nhập sai nhiều lần. Vui lòng thử lại sau {minutes} phút."));
+        }
 
         var user = await userManager.FindByEmailAsync(request.Email.Trim());
         if (user is null)
@@ -29,6 +38,7 @@ public class AuthController(
         if (!result.Succeeded)
             return Unauthorized(ApiResponse.Fail("UNAUTHORIZED", "Email hoặc mật khẩu không đúng"));
 
+        loginAttemptLimiter.Succeeded(request.Email, ip);
         var roles = await userManager.GetRolesAsync(user);
         var (token, expiresAt) = jwtTokenService.GenerateToken(user, roles);
 

@@ -128,6 +128,48 @@ public sealed class JwtSessionInvalidationPipelineTests(PostgresTestDatabase dat
         }
     }
 
+    [Fact]
+    public async Task RepeatedWrongPasswords_PauseNewLoginsOnly()
+    {
+        var root = Directory.CreateTempSubdirectory("login-limit-test-");
+        try
+        {
+            await using var host = new SessionHost(root.FullName, database.ConnectionString);
+            using var client = host.CreateClient();
+            const string email = "limited@example.test";
+            const string other = "other@example.test";
+            await using (var scope = host.Services.CreateAsyncScope())
+            {
+                var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+                foreach (var address in new[] { email, other })
+                    Assert.True((await users.CreateAsync(new ApplicationUser
+                    {
+                        UserName = address, Email = address, EmailConfirmed = true, LockoutEnabled = true
+                    }, "Testpass123")).Succeeded);
+            }
+            var token = await LoginAsync(client, email, "Testpass123");
+            for (var i = 0; i < 10; i++)
+            {
+                using var wrong = await client.PostAsJsonAsync("/api/Auth/login", new { email, password = "Wrongpass1" });
+                Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+            }
+
+            using var paused = await client.PostAsJsonAsync("/api/Auth/login", new { email = " LIMITED@example.test ", password = "Testpass123" });
+            Assert.Equal(HttpStatusCode.TooManyRequests, paused.StatusCode);
+            Assert.InRange(paused.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 1, 600);
+            Assert.Contains("TOO_MANY_ATTEMPTS", await paused.Content.ReadAsStringAsync());
+
+            // Phiên đang làm việc, tài khoản khác và trạng thái khoá của tài khoản đều không bị ảnh hưởng.
+            Assert.Equal(HttpStatusCode.OK, await SendAsync(client, token, HttpMethod.Get, "/api/Auth/me"));
+            await LoginAsync(client, other, "Testpass123");
+            await using var check = host.Services.CreateAsyncScope();
+            var saved = await check.ServiceProvider.GetRequiredService<AppDbContext>().Users.AsNoTracking().SingleAsync(x => x.Email == email);
+            Assert.Null(saved.LockoutEnd);
+            Assert.Equal(0, saved.AccessFailedCount);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task<string> LoginAsync(HttpClient client, string email, string password)
     {
         using var response = await client.PostAsJsonAsync("/api/Auth/login", new { email, password });

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.PageMessage.Application;
@@ -87,6 +88,11 @@ internal sealed partial class PageMessageIngestor(
 
                 foreach (var item in items)
                 {
+                    var participantKey = string.IsNullOrWhiteSpace(item.ParticipantExternalId)
+                        ? item.ExternalConversationId
+                        : item.ParticipantExternalId;
+                    await using var conversationLock =
+                        await PageConversationLock.AcquireAsync(db, channel.Id, participantKey, ct);
                     var conversation = await UpsertConversationAsync(channel, item, ct);
                     conversationCount++;
                     foreach (var message in item.Messages)
@@ -114,7 +120,7 @@ internal sealed partial class PageMessageIngestor(
         return (conversationCount, messageCount);
     }
 
-    public async Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct)
+    public async Task IngestMetaWebhookAsync(JsonElement root, CancellationToken ct, bool recovering = false)
     {
         if (!root.TryGetProperty("entry", out var entries) || entries.ValueKind != JsonValueKind.Array)
             return;
@@ -122,6 +128,7 @@ internal sealed partial class PageMessageIngestor(
         // Tin khách MỚI (lần đầu thấy mid) theo hội thoại: thời điểm gửi muộn nhất. Áp luật mở lại sau khi xử lý
         // hết payload để so với lần Page trả lời cuối cùng, giống sync (bug 91bcf6e5).
         var newCustomerMessages = new Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)>();
+        ExceptionDispatchInfo? firstFailure = null;
 
         try
         {
@@ -142,107 +149,161 @@ internal sealed partial class PageMessageIngestor(
 
                 foreach (var evt in messaging.EnumerateArray())
                 {
-                    var senderId = GetNestedString(evt, "sender", "id");
-                    var recipientId = GetNestedString(evt, "recipient", "id");
-                    var timestamp = GetUnixMilliseconds(evt, "timestamp") ?? DateTime.UtcNow;
-                    var isFromPage = senderId == pageId;
-                    var participantId = isFromPage ? recipientId : senderId;
-                    if (string.IsNullOrWhiteSpace(participantId)) continue;
-
-                    var conversation = await db.PageConversations.FirstOrDefaultAsync(x =>
-                        !x.IsDeleted
-                        && x.SocialChannelId == channel.Id
-                        && x.ParticipantExternalId == participantId, ct);
-                    if (conversation is null)
+                    try
                     {
-                        conversation = new PageConversationModel
-                        {
-                            Id = Guid.NewGuid(),
-                            SocialChannelId = channel.Id,
-                            ExternalConversationId = $"pending:{pageId}:{participantId}",
-                            ParticipantExternalId = participantId,
-                            ParticipantName = participantId,
-                            InboxStatus = MessageInboxStatus.New,
-                            CreatedAt = DateTime.UtcNow
-                        };
-                        db.PageConversations.Add(conversation);
-                        await db.SaveChangesAsync(ct);
-                        await AutoAssignNewConversationAsync(conversation, ct);
-                        await LinkConversationCustomerAsync(channel, conversation, ct);
+                        await IngestMessagingEventAsync(channel, pageId, evt, newCustomerMessages, recovering, ct);
                     }
-
-                    if (evt.TryGetProperty("message", out var message))
+                    catch (Exception ex)
                     {
-                        var messageId = GetString(message, "mid");
-                        if (string.IsNullOrWhiteSpace(messageId)) continue;
-                        var isEcho = message.TryGetProperty("is_echo", out var echo)
-                                     && echo.ValueKind == JsonValueKind.True;
-                        var attachments = message.TryGetProperty("attachments", out var attachmentElement)
-                            ? attachmentElement.GetRawText()
-                            : null;
-
-                        await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
-                        {
-                            ExternalMessageId = messageId,
-                            SenderExternalId = senderId,
-                            RecipientExternalId = recipientId,
-                            Text = GetString(message, "text"),
-                            AttachmentsJson = attachments,
-                            SentAt = timestamp,
-                            IsEcho = isEcho
-                        }, ct, newCustomerMessages, countUnread: true);
-
-                        if (!conversation.LastMessageAt.HasValue || timestamp >= conversation.LastMessageAt.Value)
-                        {
-                            conversation.Snippet = GetString(message, "text")
-                                                   ?? (attachments is null ? "Tin nhắn" : "Tệp đính kèm");
-                            conversation.LastMessageAt = timestamp;
-                        }
-                        if (isFromPage || isEcho)
-                        {
-                            if (!conversation.LastPageMessageAt.HasValue || timestamp > conversation.LastPageMessageAt.Value)
-                                conversation.LastPageMessageAt = timestamp;
-                        }
-                        conversation.UpdatedAt = DateTime.UtcNow;
+                        // Một sự kiện lỗi không được làm mất các tin của khách khác trong cùng gói. Bỏ thay đổi dở dang
+                        // rồi đi tiếp; lỗi đầu tiên được ném lại ở cuối để nơi gọi biết mà thử lại cả gói.
+                        db.ChangeTracker.Clear();
+                        firstFailure ??= ExceptionDispatchInfo.Capture(ex);
+                        if (ct.IsCancellationRequested) break;
                     }
-
-                    if (evt.TryGetProperty("read", out var read))
-                    {
-                        var watermark = GetUnixMilliseconds(read, "watermark");
-                        if (watermark.HasValue)
-                        {
-                            var messages = await db.PageMessages.Where(x =>
-                                x.PageConversationId == conversation.Id
-                                && x.IsFromPage
-                                && x.SentAt <= watermark.Value).ToListAsync(ct);
-                            foreach (var item in messages) item.IsRead = true;
-                        }
-                    }
-
-                    if (evt.TryGetProperty("delivery", out var delivery))
-                    {
-                        var watermark = GetUnixMilliseconds(delivery, "watermark");
-                        if (watermark.HasValue)
-                        {
-                            var messages = await db.PageMessages.Where(x =>
-                                x.PageConversationId == conversation.Id
-                                && x.IsFromPage
-                                && x.SentAt <= watermark.Value).ToListAsync(ct);
-                            foreach (var item in messages) item.IsDelivered = true;
-                        }
-                    }
-                    await db.SaveChangesAsync(ct);
                 }
+                if (ct.IsCancellationRequested) break;
             }
-
         }
-        catch
+        catch (Exception ex)
+        {
+            firstFailure ??= ExceptionDispatchInfo.Capture(ex);
+        }
+
+        if (firstFailure is not null)
         {
             await ApplyPendingReopensSafelyAsync(newCustomerMessages);
-            throw;
+            firstFailure.Throw();
         }
 
         await ApplyPendingReopensAsync(newCustomerMessages);
+    }
+
+    private async Task IngestMessagingEventAsync(
+        SocialChannelModel channel,
+        string pageId,
+        JsonElement evt,
+        Dictionary<Guid, (PageConversationModel Conversation, DateTime LatestAt)> newCustomerMessages,
+        bool recovering,
+        CancellationToken ct)
+    {
+        var senderId = GetNestedString(evt, "sender", "id");
+        var recipientId = GetNestedString(evt, "recipient", "id");
+        var timestamp = GetUnixMilliseconds(evt, "timestamp") ?? DateTime.UtcNow;
+        var isFromPage = senderId == pageId;
+        var participantId = isFromPage ? recipientId : senderId;
+        if (string.IsNullOrWhiteSpace(participantId)) return;
+
+        await using var conversationLock =
+            await PageConversationLock.AcquireAsync(db, channel.Id, participantId, ct);
+        var conversation = await db.PageConversations.FirstOrDefaultAsync(x =>
+            !x.IsDeleted
+            && x.SocialChannelId == channel.Id
+            && x.ParticipantExternalId == participantId, ct);
+        if (conversation is null)
+        {
+            conversation = new PageConversationModel
+            {
+                Id = Guid.NewGuid(),
+                SocialChannelId = channel.Id,
+                ExternalConversationId = $"pending:{pageId}:{participantId}",
+                ParticipantExternalId = participantId,
+                ParticipantName = participantId,
+                InboxStatus = MessageInboxStatus.New,
+                CreatedAt = DateTime.UtcNow
+            };
+            db.PageConversations.Add(conversation);
+            await db.SaveChangesAsync(ct);
+            await AutoAssignNewConversationAsync(conversation, ct);
+            await LinkConversationCustomerAsync(channel, conversation, ct);
+        }
+        else
+        {
+            // Hội thoại có thể đang được theo dõi từ sự kiện trước trong cùng gói, với số chưa đọc đã cũ.
+            await db.Entry(conversation).ReloadAsync(ct);
+        }
+
+        if (evt.TryGetProperty("message", out var message))
+        {
+            var messageId = GetString(message, "mid");
+            if (string.IsNullOrWhiteSpace(messageId)) return;
+            var isEcho = message.TryGetProperty("is_echo", out var echo)
+                         && echo.ValueKind == JsonValueKind.True;
+            var attachments = message.TryGetProperty("attachments", out var attachmentElement)
+                ? attachmentElement.GetRawText()
+                : null;
+
+            if (recovering && !isFromPage && !isEcho
+                && await IsReopenStillWantedAsync(channel.Id, conversation, messageId, ct))
+                TrackNewCustomerMessage(newCustomerMessages, conversation, timestamp);
+
+            await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
+            {
+                ExternalMessageId = messageId,
+                SenderExternalId = senderId,
+                RecipientExternalId = recipientId,
+                Text = GetString(message, "text"),
+                AttachmentsJson = attachments,
+                SentAt = timestamp,
+                IsEcho = isEcho
+            }, ct, newCustomerMessages, countUnread: true);
+
+            if (!conversation.LastMessageAt.HasValue || timestamp >= conversation.LastMessageAt.Value)
+            {
+                conversation.Snippet = GetString(message, "text")
+                                       ?? (attachments is null ? "Tin nhắn" : "Tệp đính kèm");
+                conversation.LastMessageAt = timestamp;
+            }
+            if (isFromPage || isEcho)
+            {
+                if (!conversation.LastPageMessageAt.HasValue || timestamp > conversation.LastPageMessageAt.Value)
+                    conversation.LastPageMessageAt = timestamp;
+            }
+            conversation.UpdatedAt = DateTime.UtcNow;
+        }
+
+        if (evt.TryGetProperty("read", out var read))
+        {
+            var watermark = GetUnixMilliseconds(read, "watermark");
+            if (watermark.HasValue)
+            {
+                var messages = await db.PageMessages.Where(x =>
+                    x.PageConversationId == conversation.Id
+                    && x.IsFromPage
+                    && x.SentAt <= watermark.Value).ToListAsync(ct);
+                foreach (var item in messages) item.IsRead = true;
+            }
+        }
+
+        if (evt.TryGetProperty("delivery", out var delivery))
+        {
+            var watermark = GetUnixMilliseconds(delivery, "watermark");
+            if (watermark.HasValue)
+            {
+                var messages = await db.PageMessages.Where(x =>
+                    x.PageConversationId == conversation.Id
+                    && x.IsFromPage
+                    && x.SentAt <= watermark.Value).ToListAsync(ct);
+                foreach (var item in messages) item.IsDelivered = true;
+            }
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Khi thử lại gói: tin đã lưu ở lượt trước có thể chưa kịp mở lại hội thoại. Chỉ xét lại nếu từ lúc tin được lưu
+    /// nhân viên chưa đọc và chưa tự chọn trạng thái; nếu không, trạng thái hiện tại là do nhân viên quyết định.
+    /// </summary>
+    private async Task<bool> IsReopenStillWantedAsync(
+        Guid channelId, PageConversationModel conversation, string messageId, CancellationToken ct)
+    {
+        var savedAt = await db.PageMessages
+            .Where(x => !x.IsDeleted && x.SocialChannelId == channelId && x.ExternalMessageId == messageId)
+            .Select(x => (DateTime?)x.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (savedAt is null || conversation.LastReadAtUtc >= savedAt) return false;
+        return !await db.MessageActionLogs.AnyAsync(x => x.PageConversationId == conversation.Id
+            && x.ActionType == MessageActionType.SetStatus && x.CreatedAt >= savedAt, ct);
     }
 
     public async Task SubscribeFacebookPagesAsync(CancellationToken ct)
@@ -370,7 +431,7 @@ internal sealed partial class PageMessageIngestor(
                     && m.IsFromPage
                     && (m.SentAt ?? m.CreatedAt) >= latestAt))
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.InboxStatus, MessageInboxStatus.New), ct);
-        if (reopened == 1)
+        if (reopened == 1 && db.Entry(conversation).State != EntityState.Detached)
         {
             // Đồng bộ entity đang theo dõi với DB mà KHÔNG để InboxStatus ở trạng thái Modified; nếu không, một
             // SaveChanges sau (chỉ đổi cột khác) sẽ ghi đè trạng thái mà nơi khác đã đổi trong lúc đó.

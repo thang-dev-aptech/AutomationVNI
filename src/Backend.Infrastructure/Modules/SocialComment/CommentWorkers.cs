@@ -39,6 +39,20 @@ public class CommentWebhookHydrationWorker(
                 logger.LogError(ex, "CommentWebhookHydrationWorker loop error");
             }
 
+            // Tách riêng để lỗi ở phần bình luận không chặn việc thử lại tin Messenger, và ngược lại.
+            try
+            {
+                using var scope = scopeFactory.CreateScope();
+                var messenger = scope.ServiceProvider.GetRequiredService<MessengerWebhookRetryService>();
+                var n = await messenger.ProcessDueAsync(settings.HydrationBatchSize, stoppingToken);
+                if (n > 0)
+                    logger.LogInformation("Saved {Count} Messenger webhook event(s) after retry", n);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Messenger webhook retry loop error");
+            }
+
             await Task.Delay(TimeSpan.FromSeconds(Math.Max(3, settings.HydrationIntervalSeconds)), stoppingToken);
         }
     }
