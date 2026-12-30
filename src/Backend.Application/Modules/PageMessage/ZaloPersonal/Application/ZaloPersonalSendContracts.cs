@@ -15,7 +15,8 @@ public static class ZaloPersonalSendReasons
 
 /// <summary>Status: cho-may | da-nhan | da-gui | chua-gui | chua-ro.</summary>
 public sealed record ZaloPersonalSendAttemptView(Guid Id, string Status, string? Reason, string? Text, string StaffName, DateTime CreatedAt,
-    bool CanCancel, bool CanResolve, int? WaitSeconds, Guid RequestId, bool HasMessage, string Kind);
+    bool CanCancel, bool CanResolve, int? WaitSeconds, Guid RequestId, bool HasMessage, string Kind,
+    string? CampaignName = null);
 /// <summary>Mode: san-sang | khong-co-may | ban-cu | chua-san-sang | chua-bat | het-han-muc | tam-dung | khong-gui-duoc. ImageReady: có máy sẵn sàng gửi được ảnh.</summary>
 public sealed record ZaloPersonalSendView(string Mode, string AccountName, string? PauseReason, ZaloPersonalSendAttemptView? Attempt, bool ImageReady);
 /// <summary><paramref name="Error"/> null: được nhận.</summary>

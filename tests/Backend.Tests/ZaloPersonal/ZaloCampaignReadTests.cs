@@ -1,4 +1,5 @@
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
+using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.PageMessage.ZaloPersonal.Application;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -109,6 +110,34 @@ public sealed class ZaloCampaignReadTests
         Assert.Equal((2, 50), (waiting.Total, waiting.PageSize));
         Assert.Equal([null, "Chào An"], waiting.Items.Select(x => x.Text));
         Assert.Equal(items[0].Id, Assert.Single(found.Items).Id);
+    }
+
+    [Fact]
+    public async Task MessageShowsItsCampaign()
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var conversation = (await rig.GroupAsync(1))[0];
+        var id = await rig.CampaignAsync([conversation]);
+        await SendOneAsync(rig);
+        async Task<string?> MessageNameAsync()
+        {
+            var db = rig.Send.NewDb();
+            var read = await new EfPageConversationReadStore(db).GetAsync(conversation, default);
+            return Assert.Single(read!.Messages).CampaignName;
+        }
+
+        Assert.Equal("Thử", (await rig.Send.Store().GetViewAsync(conversation, default))!.Attempt!.CampaignName);
+        Assert.Equal("Thử", await MessageNameAsync());
+
+        // Gửi lại bằng tay không còn là tin của chiến dịch.
+        await rig.Send.WriteAsync(db => db.ZaloPersonalSendAttempts.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsCampaign, false)));
+        Assert.Null((await rig.Send.Store().GetViewAsync(conversation, default))!.Attempt!.CampaignName);
+        Assert.Null(await MessageNameAsync());
+
+        await rig.Send.WriteAsync(db => db.ZaloPersonalSendAttempts.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsCampaign, true)));
+        await rig.Send.WriteAsync(db => db.ZaloCampaigns.Where(x => x.Id == id).ExecuteDeleteAsync());
+        Assert.Null((await rig.Send.Store().GetViewAsync(conversation, default))!.Attempt!.CampaignName);
+        Assert.Null(await MessageNameAsync());
     }
 
     [Fact]

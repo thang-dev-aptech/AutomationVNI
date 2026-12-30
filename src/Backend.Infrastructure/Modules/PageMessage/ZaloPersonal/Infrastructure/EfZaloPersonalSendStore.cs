@@ -615,7 +615,13 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
             .Select(x => x.PauseReason).SingleOrDefaultAsync(ct);
         attempt ??= await LatestAsync(target.ConversationId, ct);
         var wait = attempt?.Status == ZaloPersonalSendStatus.Waiting ? await WaitSecondsAsync(target.ChannelId, attempt.Id, ct) : null;
-        return new(mode, target.AccountName, pause, attempt is null ? null : ToView(attempt, wait),
+        var campaign = attempt is { IsCampaign: true, CampaignItemId: { } itemId }
+            ? await (from item in db.ZaloCampaignItems
+                     join c in db.ZaloCampaigns on item.CampaignId equals c.Id
+                     where item.Id == itemId
+                     select c.Name).SingleOrDefaultAsync(ct)
+            : null;
+        return new(mode, target.AccountName, pause, attempt is null ? null : ToView(attempt, wait, campaign),
             mode == Ready && await ImageReadyAsync(target.ChannelId, ct));
     }
 
@@ -635,12 +641,12 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
         return (int)Math.Ceiling(wait.TotalSeconds);
     }
 
-    private ZaloPersonalSendAttemptView ToView(ZaloPersonalSendAttemptModel attempt, int? waitSeconds)
+    private ZaloPersonalSendAttemptView ToView(ZaloPersonalSendAttemptModel attempt, int? waitSeconds, string? campaignName)
     {
         var text = protector.Unprotect(attempt.EncryptedText);
         return new(attempt.Id, StatusName(attempt.Status), attempt.Reason, text, attempt.StaffName, attempt.CreatedAt,
             attempt.Status == ZaloPersonalSendStatus.Waiting,
             attempt.Status == ZaloPersonalSendStatus.Unknown && attempt.IsOpen && text is not null, waitSeconds, attempt.RequestId,
-            attempt.MessageId is not null, attempt.Kind);
+            attempt.MessageId is not null, attempt.Kind, campaignName);
     }
 }
