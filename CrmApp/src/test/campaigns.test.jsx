@@ -468,6 +468,38 @@ describe('chiến dịch: tạo và xem trước', () => {
     expect(posted('')[1].body.requestId).toBe(posted('')[0].body.requestId)
   })
 
+  it.each([
+    ['chưa ai sửa thì ghi nội dung mới', 1],
+    ['người khác đã sửa thì hỏi, không ghi đè', 2],
+  ])('mất phản hồi lúc tạo rồi đổi nội dung: %s', async (_, server) => {
+    let drop = true
+    version = server
+    handle = (config, body) => {
+      if (drop && config.method === 'post' && config.url === '/zalo-personal/campaigns') {
+        drop = false
+        return Promise.reject(new Error('Network Error'))
+      }
+      if (config.method === 'get' && config.url.endsWith('/k1')) return ok(config, detail({ version }))
+      if (config.method === 'put') {
+        if (body.version !== version) return refuse(config, 'da-doi')
+        version += 1
+        return ok(config, null)
+      }
+      return answer(config, body)
+    }
+    open()
+    await fill()
+    fireEvent.click(button('Xem trước'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Mất kết nối')
+    fireEvent.change(screen.getByLabelText('Mẫu'), { target: { value: 'Nội dung mới' } })
+    fireEvent.click(button('Xem trước'))
+    if (server === 1) await screen.findByText('Chào Khách 1')
+    else expect(await screen.findByRole('button', { name: 'Lưu đè bằng bản của tôi' })).toBeInTheDocument()
+    const sent = calls.filter((call) => call.method === 'put')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].body).toMatchObject({ version: 1, template: 'Nội dung mới' })
+  })
+
   it('mỗi mã trạng thái có chữ riêng', () => {
     const codes = ['nhap', 'tam-dung', 'xong', 'da-huy', 'da-hen', 'chien-dich-tat', 'chua-bat', 'ngoai-gio', 'het-luot',
       'cho-may', 'ban-cu-anh', 'cho-chien-dich', 'cho-dong-bo', 'mai-gui-tiep', 'dang-gui']

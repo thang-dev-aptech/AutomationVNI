@@ -193,7 +193,7 @@ public sealed partial class EfZaloPersonalSendStore
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.KhongGuiDuoc, now);
                 else if (protector.Unprotect(attempt.EncryptedText) is not { } text || withImage && image is null)
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.ChuaGoi, now);
-                else if (attempt.IsCampaign && await CampaignRefusalAsync(attempt, state!, now, ct) is { } reason)
+                else if (attempt.IsCampaign && await CampaignRefusalAsync(attempt, state!, ct) is { } reason)
                     ZaloPersonalSendLedger.MarkNotSent(attempt, reason, now);
                 else
                 {
@@ -201,15 +201,17 @@ public sealed partial class EfZaloPersonalSendStore
                     if (attempt != queue[0])
                         tooSoon = await ledger.GapLeftAsync(channelId, state!.LastClaimAt, attempt.PageConversationId, Gaps, now, ct);
                     if (tooSoon > TimeSpan.Zero) break;
+                    // Đang gửi thì máy không hỏi chờ: ghi lại để không bị coi là đã tắt.
+                    await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now), ct);
+                    // Giờ sau lần chờ khoá cuối: ghi giờ trước khi chờ thì khách kế tiếp được giao sớm hơn giãn cách.
+                    now = Now;
                     attempt.Status = ZaloPersonalSendStatus.Claimed;
                     attempt.Nonce = nonce;
                     attempt.DeviceId = deviceId;
                     attempt.ClaimedAt = now;
                     CountClaim(state!, now, attempt.IsCampaign);
                     state!.LastClaimAt = now;
-                    // Đang gửi thì máy không hỏi chờ: ghi lại để không bị coi là đã tắt.
-                    await db.ZaloPersonalDevices.Where(x => x.Id == deviceId)
-                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendPollStartedAt, now), ct);
                     claim = new(attempt.Id, target.ThreadId, target.IsGroup, text, attempt.ClientMessageId.ToString(CultureInfo.InvariantCulture),
                         withImage ? ImageTtlMs : TtlMs, image);
                     break;

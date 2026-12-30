@@ -135,18 +135,20 @@ export default function CampaignForm({ detail, reason, onReload }) {
       try {
         created = await campaignApi.create(form, file)
       } catch (failure) {
-        if (!failure?.response) current.lost ??= content
+        // Mất phản hồi nhiều lần với nội dung khác nhau: không biết bản nào đã tới nơi, '' không khớp bản nào.
+        if (!failure?.response) current.lost = [undefined, null, content].includes(current.lost) ? content : ''
         throw failure
       }
       current.id = typeof created === 'string' ? created : created?.id
       current.version = 1
-      // Lần tạo trước mất phản hồi nhưng đã tới nơi: máy chủ trả bản cũ, phải ghi đè nội dung đã sửa.
-      if (current.lost && current.lost !== content) {
-        const { version } = await campaignApi.get(current.id)
-        await campaignApi.update(current.id, { ...form, version }, file)
-        current.version = version + 1
-      }
+      const stale = (current.lost ?? content) !== content
       current.lost = null
+      // Lần tạo trước mất phản hồi nhưng đã tới nơi: máy chủ trả bản cũ, phải ghi nội dung đã sửa. Ghi từ bản 1, là bản
+      // của chính biểu mẫu này: người khác đã sửa thì máy chủ báo `da-doi` và hỏi lại.
+      if (stale) {
+        await campaignApi.update(current.id, { ...form, version: 1 }, file)
+        current.version = 2
+      }
     }
   }
 

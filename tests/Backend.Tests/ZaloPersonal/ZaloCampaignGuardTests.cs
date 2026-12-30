@@ -240,6 +240,42 @@ public sealed class ZaloCampaignGuardTests
         Assert.Equal("khong-lien-he", (await rig.ItemAsync(id)).Reason);
     }
 
+    /// <summary>Giao tin phải chờ khoá thẻ thì giãn cách tính từ lúc giao thật, và khung giờ xét lại sau khi chờ.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitingForTheTagLockUsesTheTimeAfterTheWait(bool overClosing)
+    {
+        await using var rig = await CampaignRig.CreateAsync();
+        var chats = await rig.DirectAsync(2);
+        await rig.CampaignAsync([chats[0]]);
+        await rig.TickAsync();
+        // Đồng hồ bắt đầu lúc 10:00 giờ Việt Nam; chiến dịch đóng lúc 10:01, khi máy đang chờ khoá.
+        if (overClosing)
+        {
+            await rig.Send.WriteAsync(x => x.ZaloCampaigns.ExecuteUpdateAsync(s => s.SetProperty(c => c.ToMinute, 601)));
+            rig.Send.Clock.Advance(TimeSpan.FromSeconds(55));
+        }
+
+        await using var db = rig.Send.NewDb();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await NoContactGate.BeforeCommitAsync(db, default);
+        var claiming = Task.Run(() => rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default));
+        await WaitBlockedAsync(rig, claiming);
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(8));
+        await tx.CommitAsync();
+        var claim = (await claiming)!.Claim;
+
+        Assert.Equal(overClosing, claim is null);
+        if (overClosing) return;
+        await rig.Send.FinishAsync(claim!.AttemptId);
+        await rig.Send.SendAsync(chats[1]);
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(9));
+        Assert.Null((await rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default))!.Claim);
+        rig.Send.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.NotNull((await rig.Send.Store().ClaimAsync(rig.Send.Device, Guid.NewGuid(), default))!.Claim);
+    }
+
     /// <summary>Cấu hình nới quá mức thiết kế không áp dụng khi chiến dịch bật; tắt chiến dịch thì gửi tay theo cấu hình như cũ.</summary>
     [Theory]
     [InlineData(ZaloCampaignOptions.On, true)]
