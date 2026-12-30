@@ -96,6 +96,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
         if (settings.EffectiveMode == ZaloCampaignOptions.Off) return Refuse(ZaloCampaignErrors.ChienDichTat);
         if (await FindRequestAsync(userId, form.RequestId, ct) is { } known) return new(null, known);
 
+        DropNul(form);
         var name = form.Name?.Trim() ?? string.Empty;
         if (name.Length == 0) return Refuse(ZaloCampaignErrors.ThieuTen);
         // Kiểm và mã hoá ảnh trước khi khoá kênh: ảnh có thể tới 8 MB.
@@ -158,6 +159,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             .Select(x => new { x.SocialChannelId, x.Status }).SingleOrDefaultAsync(ct);
         if (current is null) return null;
         if (settings.EffectiveMode == ZaloCampaignOptions.Off) return Refuse(ZaloCampaignErrors.ChienDichTat);
+        DropNul(form);
         ZaloCampaignImageModel? packed = null;
         if (image is not null && (packed = Pack(image)) is null) return Refuse(ZaloCampaignErrors.SaiAnh);
         return current.Status == ZaloCampaignStatus.Draft
@@ -170,7 +172,8 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
     {
         var name = form.Name?.Trim() ?? string.Empty;
         if (name.Length == 0) return Refuse(ZaloCampaignErrors.ThieuTen);
-        if (CheckGroupsOnly(form) is { } restricted) return restricted;
+        var keepItems = form.KeepRecipients;
+        if (!keepItems && CheckGroupsOnly(form) is { } restricted) return restricted;
 
         Resolution? first = null;
         return await send.InChannelAsync<ZaloCampaignResult<Guid>?>(form.ChannelId, async () =>
@@ -185,19 +188,32 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             var keep = packed is null && form.KeepImage && campaign.HasImage;
             if (keep && !await existing.AnyAsync(ct)) return (Refuse(ZaloCampaignErrors.SaiAnh), false);
             if (CheckContent(form, packed is not null || keep, Utc(form.StartAt)) is { } invalid) return (invalid, false);
-            var found = await ResolveAsync(form, ct);
-            if (!found.SameCustomers(first!)) return (Refuse(ZaloCampaignErrors.DaDoi), false);
-            if (CheckRecipients(found) is { } refusal) return (refusal, false);
+            Resolution? found = null;
+            List<ZaloCampaignItemModel> kept = [];
+            if (keepItems)
+            {
+                if (campaign.SocialChannelId != form.ChannelId) return (Refuse(ZaloCampaignErrors.SaiNguoiNhan), false);
+                kept = await db.ZaloCampaignItems.Where(x => x.CampaignId == id).ToListAsync(ct);
+                if (settings.EffectiveMode == ZaloCampaignOptions.Groups && kept.Any(x => !x.IsGroup))
+                    return (Refuse(ZaloCampaignErrors.ChiNhom), false);
+            }
+            else
+            {
+                found = await ResolveAsync(form, ct);
+                if (!found.SameCustomers(first!)) return (Refuse(ZaloCampaignErrors.DaDoi), false);
+                if (CheckRecipients(found) is { } refusal) return (refusal, false);
+            }
 
             var now = Now;
-            await db.ZaloCampaignItems.Where(x => x.CampaignId == id).ExecuteDeleteAsync(ct);
+            if (found is not null) await db.ZaloCampaignItems.Where(x => x.CampaignId == id).ExecuteDeleteAsync(ct);
             if (!keep) await existing.ExecuteDeleteAsync(ct);
             campaign.SocialChannelId = form.ChannelId;
             campaign.AccountName = account;
             Fill(campaign, form, packed is not null || keep, now);
             campaign.Name = Cut(name, MaxName);
             campaign.Version++;
-            AddItems(campaign, found);
+            if (found is not null) AddItems(campaign, found);
+            else await RecheckKeptAsync(campaign, kept, ct);
             if (packed is not null)
             {
                 packed.CampaignId = id;
@@ -208,8 +224,12 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             return (new(null, id), false);
         }, ct, beforeSync: async () =>
         {
-            first = await ResolveAsync(form, ct);
-            await crm.HoldCustomersAsync(first.CustomerIds, ct);
+            // Giữ người nhận thì không chốt tên lại, nên không cần giữ khách.
+            if (!keepItems)
+            {
+                first = await ResolveAsync(form, ct);
+                await crm.HoldCustomersAsync(first.CustomerIds, ct);
+            }
             // Đổi tài khoản thì mục cũ thuộc kênh cũ: giữ khoá mục của cả hai kênh, rồi mới tới dòng chiến dịch.
             await ZaloCampaignGate.LockItemsAsync(db, [oldChannelId, form.ChannelId], ct);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT \"Id\" FROM \"ZaloCampaigns\" WHERE \"Id\" = {id} FOR UPDATE", ct);
@@ -351,7 +371,19 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
 
     private static ZaloCampaignResult<Guid> Refuse(string error, IReadOnlyList<string>? details = null) => new(error, default, details);
 
-    private static string Cut(string value, int length) => value.Length <= length ? value : value[..length];
+    /// <summary>Cắt theo giới hạn cột, không cắt đôi một biểu tượng (cặp surrogate).</summary>
+    private static string Cut(string value, int length) => value.Length <= length ? value
+        : value[..(char.IsHighSurrogate(value[length - 1]) ? length - 1 : length)];
+
+    /// <summary>Postgres không lưu được ký tự NUL.</summary>
+    private static string? NoNul(string? value) => value?.Replace("\0", string.Empty);
+
+    private static void DropNul(ZaloCampaignForm form)
+    {
+        form.Name = NoNul(form.Name)!;
+        form.Template = NoNul(form.Template)!;
+        form.FallbackName = NoNul(form.FallbackName)!;
+    }
 
     private static DateTime? Utc(DateTime? value) => value is not { } at ? null : at.Kind switch
     {
@@ -366,8 +398,10 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
         var template = form.Template ?? string.Empty;
         var unknown = ZaloCampaignTemplate.UnknownTokens(template);
         if (unknown.Count > 0) return Refuse(ZaloCampaignErrors.SaiBien, unknown);
-        if (!hasImage && string.IsNullOrWhiteSpace(template.Replace("\0", string.Empty))) return Refuse(ZaloCampaignErrors.SaiNoiDung);
+        if (!hasImage && string.IsNullOrWhiteSpace(template)) return Refuse(ZaloCampaignErrors.SaiNoiDung);
         if (form.FromMinute < 0 || form.ToMinute > 1440 || form.FromMinute >= form.ToMinute) return Refuse(ZaloCampaignErrors.SaiGio);
+        // Giờ hẹn sát ngày tối đa làm phép tính ngày của trang chi tiết bị tràn.
+        if (startAt > Now.AddYears(10)) return Refuse(ZaloCampaignErrors.SaiGio);
         var stop = Utc(form.StopAfter);
         return stop <= Now || stop <= startAt ? Refuse(ZaloCampaignErrors.SaiHanNgung) : null;
     }
@@ -394,15 +428,45 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
         campaign.UpdatedAt = now;
     }
 
+    /// <summary>
+    /// Sửa nháp mà giữ người nhận: cùng các dòng, cùng tên đã chốt; chỉ xét lại chat còn nhận được, thẻ "Không liên hệ Zalo" và chữ ghép.
+    /// Dòng mà hội thoại đã mất thì để nguyên.
+    /// </summary>
+    private async Task RecheckKeptAsync(ZaloCampaignModel campaign, List<ZaloCampaignItemModel> items, CancellationToken ct)
+    {
+        var channelId = campaign.SocialChannelId;
+        var ids = items.Select(x => x.PageConversationId).ToList();
+        var chats = await db.PageConversations.AsNoTracking()
+            .Where(x => ids.Contains(x.Id) && x.SocialChannelId == channelId && !x.IsDeleted)
+            .ToDictionaryAsync(x => x.Id, x => x.ExternalConversationId, ct);
+        var received = await ReceivedKeysAsync(channelId, ct);
+        var noContact = await crm.NoContactAsync(ids, ct);
+        foreach (var item in items.Where(x => !x.Gone
+                     && x.Status is ZaloCampaignItemStatus.Waiting or ZaloCampaignItemStatus.Excluded))
+        {
+            var sendable = chats.TryGetValue(item.PageConversationId, out var key) && received.Contains(key)
+                && sendSettings.Allows(item.PageConversationId);
+            item.Reason = ExclusionReason(campaign, noContact.Contains(item.PageConversationId), sendable, item.Name);
+            item.Status = item.Reason is null ? ZaloCampaignItemStatus.Waiting : ZaloCampaignItemStatus.Excluded;
+        }
+    }
+
+    private static string? ExclusionReason(ZaloCampaignModel campaign, bool noContact, bool sendable, string? name)
+        => noContact ? ZaloPersonalSendReasons.KhongLienHe
+            : !sendable ? ZaloPersonalSendReasons.KhongGuiDuoc
+            : Compose(campaign, name) is null ? ZaloCampaignItemReasons.QuaDai : null;
+
+    private async Task<HashSet<string>> ReceivedKeysAsync(Guid channelId, CancellationToken ct)
+        => (await ZaloPersonalSendGate.ReceivedChats(db, channelId).Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct))
+            .Select(x => (x.IsGroup ? GroupPrefix : DirectPrefix) + x.ThreadId).ToHashSet();
+
     /// <summary>Chốt danh sách và tên của từng người. Người không gửi được vẫn có dòng, để xem trước thấy.</summary>
     private void AddItems(ZaloCampaignModel campaign, Resolution found)
     {
         var position = 0;
         foreach (var candidate in found.Items)
         {
-            var reason = candidate.NoContact ? ZaloPersonalSendReasons.KhongLienHe
-                : !candidate.Sendable ? ZaloPersonalSendReasons.KhongGuiDuoc
-                : Compose(campaign, candidate.Name) is null ? ZaloCampaignItemReasons.QuaDai : null;
+            var reason = ExclusionReason(campaign, candidate.NoContact, candidate.Sendable, candidate.Name);
             db.ZaloCampaignItems.Add(new ZaloCampaignItemModel
             {
                 Id = Guid.NewGuid(), CampaignId = campaign.Id, SocialChannelId = campaign.SocialChannelId,
@@ -427,8 +491,7 @@ public sealed partial class EfZaloCampaignStore(AppDbContext db, TimeProvider cl
             .Select(x => new { x.Id, x.ExternalConversationId, x.ParticipantExternalId, x.GroupName, x.ParticipantName })
             .ToDictionaryAsync(x => x.Id, ct);
         var customers = await crm.CustomersAsync(channelId, conversations.Values.Select(x => x.ParticipantExternalId).ToList(), ct);
-        var received = (await ZaloPersonalSendGate.ReceivedChats(db, channelId).Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct))
-            .Select(x => (x.IsGroup ? GroupPrefix : DirectPrefix) + x.ThreadId).ToHashSet();
+        var received = await ReceivedKeysAsync(channelId, ct);
         var noContact = await crm.NoContactAsync(ids, ct);
 
         Candidate? Read(Guid id)

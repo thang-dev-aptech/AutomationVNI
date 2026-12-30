@@ -38,7 +38,15 @@ public sealed partial class EfZaloCampaignStore
             await db.ZaloCampaignImages.AnyAsync(x => x.CampaignId == id, ct), campaign.StartAt, campaign.FromMinute, campaign.ToMinute,
             campaign.StopAfter, campaign.Version, campaign.CreatorUserId, campaign.CreatorName, campaign.SenderName,
             ZaloCampaignTemplate.UsesStaffName(campaign.Template), counts, retryable, usedToday, limit,
-            await send.SituationAsync(campaign, ct), estimate);
+            await send.SituationAsync(campaign, ct), estimate, await RecipientCountsAsync(id, ct));
+    }
+
+    private async Task<ZaloCampaignRecipientCounts> RecipientCountsAsync(Guid campaignId, CancellationToken ct)
+    {
+        var rows = await db.ZaloCampaignItems.AsNoTracking()
+            .Where(x => x.CampaignId == campaignId && x.Status == ZaloCampaignItemStatus.Waiting)
+            .GroupBy(x => x.IsGroup).Select(x => new { IsGroup = x.Key, Count = x.Count() }).ToListAsync(ct);
+        return new(rows.Where(x => x.IsGroup).Sum(x => x.Count), rows.Where(x => !x.IsGroup).Sum(x => x.Count));
     }
 
     public async Task<ZaloCampaignItems?> ItemsAsync(Guid id, string? filter, string? q, int page, CancellationToken ct)
@@ -50,7 +58,7 @@ public sealed partial class EfZaloCampaignStore
             query = status == ZaloCampaignItemStatus.Waiting
                 ? query.Where(x => x.Status == status || x.Status == ZaloCampaignItemStatus.Sending)
                 : query.Where(x => x.Status == status);
-        if (q?.Trim() is { Length: > 0 } term)
+        if (NoNul(q)?.Trim() is { Length: > 0 } term)
         {
             var pattern = "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
             query = query.Where(x => x.Name != null && EF.Functions.ILike(x.Name, pattern, "\\"));

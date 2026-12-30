@@ -15,7 +15,14 @@ public sealed partial class EfZaloCampaignStore
     public Task<ZaloCampaignResult<Guid>?> StartAsync(Guid id, int version, IReadOnlyCollection<Guid> skipItemIds, Guid userId,
         CancellationToken ct) => ActAsync(id, async campaign =>
     {
-        if (campaign.Status == ZaloCampaignStatus.Active && campaign.Version == version) return Nothing;
+        var skip = skipItemIds.ToHashSet();
+        if (campaign.Status == ZaloCampaignStatus.Active && campaign.Version == version)
+        {
+            // Chỉ là bấm lại khi mọi người bị bỏ chọn ở lần này đúng là sẽ không nhận; không thì lần bấm này không có hiệu lực.
+            var dropped = await db.ZaloCampaignItems.CountAsync(x => x.CampaignId == id && skip.Contains(x.Id)
+                && (x.Status == ZaloCampaignItemStatus.Excluded || x.Status == ZaloCampaignItemStatus.Skipped || x.Gone), ct);
+            return dropped == skip.Count ? Nothing : Deny(ZaloCampaignErrors.KhongSuaDuoc);
+        }
         if (campaign.Status == ZaloCampaignStatus.Done) return Deny(ZaloCampaignErrors.KhongCoNguoiNhan);
         if (campaign.Status != ZaloCampaignStatus.Draft
             && !(campaign.Status == ZaloCampaignStatus.Paused && campaign.PauseReason == ZaloCampaignPause.ChoXacNhan))
@@ -23,11 +30,13 @@ public sealed partial class EfZaloCampaignStore
         if (campaign.Version != version) return Deny(ZaloCampaignErrors.CanXemLai);
         if (settings.EffectiveMode == ZaloCampaignOptions.Off) return Deny(ZaloCampaignErrors.ChienDichTat);
         if (await AccountNameAsync(campaign.SocialChannelId, ct) is null) return Deny(ZaloCampaignErrors.TaiKhoanKhongDungDuoc);
+        // Mã lạ: danh sách đã bị chốt lại sau khi màn hình này đọc, người bỏ chọn phải chọn lại.
+        if (await db.ZaloCampaignItems.CountAsync(x => x.CampaignId == id && skip.Contains(x.Id), ct) != skip.Count)
+            return Deny(ZaloCampaignErrors.CanXemLai);
 
         var now = Now;
         var waiting = await db.ZaloCampaignItems.Where(x => x.CampaignId == id && x.Status == ZaloCampaignItemStatus.Waiting)
             .ToListAsync(ct);
-        var skip = skipItemIds.ToHashSet();
         var going = waiting.Where(x => !skip.Contains(x.Id)).ToList();
         if (settings.EffectiveMode == ZaloCampaignOptions.Groups && going.Any(x => !x.IsGroup)) return Deny(ZaloCampaignErrors.ChiNhom);
         if (campaign.FromMinute >= campaign.ToMinute) return Deny(ZaloCampaignErrors.SaiGio);

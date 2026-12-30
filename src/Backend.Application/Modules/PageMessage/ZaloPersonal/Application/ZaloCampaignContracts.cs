@@ -40,6 +40,8 @@ public sealed class ZaloCampaignForm
     public int ToMinute { get; set; } = ZaloCampaignRules.DefaultTo;
     public DateTime? StopAfter { get; set; }
     public bool KeepImage { get; set; }
+    /// <summary>Chỉ cho sửa nháp cùng tài khoản: giữ nguyên danh sách người nhận, bỏ qua các mã đã chọn.</summary>
+    public bool KeepRecipients { get; set; }
     public int? Version { get; set; }
 }
 
@@ -61,7 +63,10 @@ public sealed record ZaloCampaignDetail(Guid Id, string Name, Guid ChannelId, st
     string? PausedByName, string Template, string FallbackName, bool HasImage, bool ImageKept, DateTime? StartAt, int FromMinute,
     int ToMinute, DateTime? StopAfter, int Version, Guid CreatorUserId, string CreatorName, string SenderName, bool SignsWithCreator,
     IReadOnlyDictionary<string, int> Counts, int Retryable, int UsedToday, int DayLimit, ZaloCampaignSituation Situation,
-    ZaloCampaignEstimate Estimate);
+    ZaloCampaignEstimate Estimate, ZaloCampaignRecipientCounts Recipients);
+
+/// <summary>Số mục đang chờ là nhóm và là cá nhân.</summary>
+public sealed record ZaloCampaignRecipientCounts(int Groups, int People);
 
 /// <param name="Resending">Mục "Chưa rõ" đang có lượt gửi lại bằng tay chờ máy hoặc đã nhận.</param>
 /// <param name="Text">Chữ sẽ gửi; chỉ có ở mục đang chờ.</param>
