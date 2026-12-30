@@ -150,9 +150,11 @@ public sealed partial class EfZaloPersonalSendStore
         {
             if (await DeviceChannelAsync(deviceId, ct) != channelId) return (null, false);
             var now = Now;
+            // Trước mọi nhánh trả sớm: lượt của người mất quyền phải được rút ngay.
+            var paused = await PauseUnauthorizedAsync(channelId, now, ct);
             if (await db.ZaloPersonalSendAttempts.AnyAsync(x => x.SocialChannelId == channelId && x.Nonce == nonce, ct)
                 || await db.ZaloPersonalSendRefusedNonces.AnyAsync(x => x.SocialChannelId == channelId && x.Nonce == nonce, ct))
-                return (new(null, ZaloPersonalSendReasons.DaDung), false);
+                return (new(null, ZaloPersonalSendReasons.DaDung), paused);
 
             var state = await db.ZaloPersonalSendStates.SingleOrDefaultAsync(x => x.SocialChannelId == channelId, ct);
             // Máy bản cũ chỉ thấy lượt chữ.
@@ -166,17 +168,17 @@ public sealed partial class EfZaloPersonalSendStore
                 .AnyAsync(x => x.SocialChannelId == channelId && x.Status == ZaloPersonalSendStatus.Claimed, ct);
             if (held || gap > TimeSpan.Zero)
                 return (new(null, ZaloPersonalSendReasons.QuaSom,
-                    gap > TimeSpan.Zero ? (int)Math.Ceiling(gap.TotalMilliseconds) : BusyRetryMs), false);
+                    gap > TimeSpan.Zero ? (int)Math.Ceiling(gap.TotalMilliseconds) : BusyRetryMs), paused);
 
             var refusal = await ClaimRefusalAsync(channelId, state, now, ct);
             if (refusal is not null)
             {
                 var cancelled = await ZaloPersonalSendGate.CancelWaitingAsync(db, channelId, refusal, now, ct);
-                return (new(null, ZaloPersonalSendReasons.KhongCoViec), cancelled > 0);
+                return (new(null, ZaloPersonalSendReasons.KhongCoViec), paused || cancelled > 0);
             }
 
             ZaloPersonalSendClaim? claim = null;
-            var changed = false;
+            var changed = paused;
             var tooSoon = TimeSpan.Zero;
             foreach (var attempt in queue)
             {
@@ -191,6 +193,8 @@ public sealed partial class EfZaloPersonalSendStore
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.KhongGuiDuoc, now);
                 else if (protector.Unprotect(attempt.EncryptedText) is not { } text || withImage && image is null)
                     ZaloPersonalSendLedger.MarkNotSent(attempt, ZaloPersonalSendReasons.ChuaGoi, now);
+                else if (attempt.IsCampaign && await CampaignRefusalAsync(attempt, state!, now, ct) is { } reason)
+                    ZaloPersonalSendLedger.MarkNotSent(attempt, reason, now);
                 else
                 {
                     // Lượt đầu hàng vừa bị bỏ: lượt sau có thể là khách khác, phải chờ lâu hơn.

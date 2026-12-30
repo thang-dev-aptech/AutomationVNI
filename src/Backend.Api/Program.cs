@@ -167,6 +167,7 @@ builder.Services.AddPageMessaging();
 builder.Services.AddZaloOa(builder.Configuration);
 builder.Services.Configure<FriendInviteOptions>(builder.Configuration.GetSection("ZaloFriendInvites"));
 builder.Services.Configure<ZaloPersonalSendOptions>(builder.Configuration.GetSection("ZaloPersonalSend"));
+builder.Services.Configure<ZaloCampaignOptions>(builder.Configuration.GetSection("ZaloCampaign"));
 builder.Services.AddZaloPersonal(builder.Configuration);
 if (builder.Configuration.GetValue<bool>("ZaloPersonal:Enabled"))
 {

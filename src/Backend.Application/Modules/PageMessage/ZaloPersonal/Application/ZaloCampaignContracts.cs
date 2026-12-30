@@ -10,5 +10,5 @@ public static class ZaloCampaignPause
 /// <summary>Lý do của mục, ngoài các mã lấy từ lượt gửi.</summary>
 public static class ZaloCampaignItemReasons
 {
-    public const string KhongConChat = "khong-con-chat";
+    public const string KhongConChat = "khong-con-chat", QuaDai = "qua-dai";
 }

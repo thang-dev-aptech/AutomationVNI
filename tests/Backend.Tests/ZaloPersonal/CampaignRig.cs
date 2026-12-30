@@ -16,6 +16,8 @@ internal sealed class CampaignRig : IAsyncDisposable
     public static async Task<CampaignRig> CreateAsync()
     {
         var rig = new CampaignRig(await SendRig.CreateAsync());
+        await rig.Send.GrantAsync(rig.Send.Minh);
+        await rig.Send.GrantAsync(rig.Send.Ha);
         await rig.Send.VersionAsync("1.18.0");
         await rig.Send.ReadyAsync();
         return rig;

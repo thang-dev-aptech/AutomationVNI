@@ -11,6 +11,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Backend.Modules.PageMessage.Application;
 using Backend.Modules.PageMessage.Infrastructure;
 using Backend.Modules.SocialChannel.Enums;
+using Backend.Modules.Users.Infrastructure;
+using Microsoft.AspNetCore.Identity;
 using Backend.Shared.SocialPublish;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -30,6 +32,7 @@ internal sealed class SendRig : IAsyncDisposable
 
     public Clock Clock { get; } = new(Morning);
     public ZaloPersonalSendOptions Options { get; } = new() { Mode = ZaloPersonalSendOptions.On };
+    public ZaloCampaignOptions CampaignOptions { get; } = new() { Mode = ZaloCampaignOptions.On };
     public IZaloPersonalSendProtector Protector { get; set; } = NewProtector();
     public ZaloPersonalSendSignal Signal { get; } = new();
     public Guid Channel { get; private set; }
@@ -58,6 +61,16 @@ internal sealed class SendRig : IAsyncDisposable
         return rig;
     }
 
+    /// <summary>Cấp vai trò cho một người dùng của bộ dựng; người chịu trách nhiệm chiến dịch phải có vai trò được gửi.</summary>
+    public Task GrantAsync(Guid userId, string roleName = "ContentManager") => WriteAsync(async db =>
+    {
+        var role = await db.Roles.SingleOrDefaultAsync(x => x.Name == roleName);
+        if (role is null)
+            db.Roles.Add(role = new ApplicationRole { Id = Guid.NewGuid(), Name = roleName, NormalizedName = roleName.ToUpperInvariant() });
+        if (!await db.UserRoles.AnyAsync(x => x.UserId == userId && x.RoleId == role.Id))
+            db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = userId, RoleId = role.Id });
+    });
+
     public AppDbContext NewDb()
     {
         var db = new AppDbContext(database.Options);
@@ -70,7 +83,8 @@ internal sealed class SendRig : IAsyncDisposable
     public EfZaloPersonalSendStore Store(AppDbContext db)
     {
         return new EfZaloPersonalSendStore(db, Clock, Microsoft.Extensions.Options.Options.Create(Options),
-            new ZaloPersonalSendLedger(db, Clock, Protector), Protector, Signal, new EfZaloPersonalStore(db, Clock));
+            new ZaloPersonalSendLedger(db, Clock, Protector), Protector, Signal, new EfZaloPersonalStore(db, Clock),
+            new EfPanelUserReader(db), Microsoft.Extensions.Options.Options.Create(CampaignOptions));
     }
 
     /// <summary>
@@ -200,7 +214,11 @@ internal sealed class SendRig : IAsyncDisposable
             Template = text, FallbackName = "bạn", HasImage = image, CreatorUserId = Minh, CreatorName = "Minh", AccountName = "TS1",
             SenderUserId = Minh, SenderName = "Minh", StartAt = Now, FromMinute = 0, ToMinute = 1440, CreatedAt = Now, UpdatedAt = Now,
         };
-        if (campaign is not null) itemId = Guid.NewGuid();
+        if (campaign is not null)
+        {
+            itemId = Guid.NewGuid();
+            await GrantAsync(Minh);
+        }
         var last = await ReadAsync(db => db.ZaloPersonalSendAttempts.MaxAsync(x => (long?)x.ClientMessageId)) ?? 0;
         var attempt = new ZaloPersonalSendAttemptModel
         {

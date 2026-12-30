@@ -1,3 +1,4 @@
+using Backend.Application.Auth;
 using Backend.Data;
 using Backend.Modules.PageMessage.Domain.ZaloOa;
 using Backend.Modules.PageMessage.Domain.ZaloPersonal;
@@ -15,7 +16,7 @@ namespace Backend.Modules.PageMessage.ZaloPersonal.Infrastructure;
 /// </summary>
 public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvider clock, IOptions<ZaloPersonalSendOptions> options,
     ZaloPersonalSendLedger ledger, IZaloPersonalSendProtector protector, ZaloPersonalSendSignal signal, IZaloPersonalStore personal,
-    ILogger<EfZaloPersonalSendStore>? logger = null)
+    IPanelUserReader users, IOptions<ZaloCampaignOptions> campaignOptions, ILogger<EfZaloPersonalSendStore>? logger = null)
     : IZaloPersonalSendStore
 {
     /// <summary>Máy có nhịp báo sống trong khoảng này được coi là đang mở Zalo.</summary>
@@ -24,6 +25,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     private const string Ready = "san-sang";
 
     private readonly ZaloPersonalSendOptions settings = options.Value;
+    private readonly ZaloCampaignOptions campaignSettings = campaignOptions.Value;
     /// <summary>Đặt dừng an toàn chung khi gửi tin gặp lỗi Zalo (bước báo kết quả).</summary>
     private readonly IZaloPersonalStore personalStore = personal;
 
@@ -464,7 +466,7 @@ public sealed partial class EfZaloPersonalSendStore(AppDbContext db, TimeProvide
     }
 
     public async Task SettleAsync(Guid channelId, CancellationToken ct)
-        => await InChannelAsync(channelId, () => Task.FromResult((true, false)), ct);
+        => await InChannelAsync(channelId, async () => (true, await DispatchAsync(channelId, ct)), ct);
 
     /// <summary>
     /// Khung chung: mở giao dịch, khoá hàng kênh rồi khoá mục chiến dịch, chốt hạn (đã lưu), đưa kết quả vào chiến dịch, làm việc,
