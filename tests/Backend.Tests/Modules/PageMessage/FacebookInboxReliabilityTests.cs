@@ -394,6 +394,60 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LateDeliveryOfOlderText_DoesNotReplaceANewerEdit()
+    {
+        await SeedChannelAsync("900005");
+        foreach (var (time, verb, message, expected) in new[]
+                 { (100, "add", "goc", "goc"), (300, "edited", "moi", "moi"), (101, "add", "goc", "moi"), (200, "edited", "cu", "moi"), (400, "edited", "moi hon", "moi hon") })
+        {
+            await using (var scope = _host.Services.CreateAsyncScope())
+                await scope.ServiceProvider.GetRequiredService<SocialCommentService>().EnqueueWebhookAsync(
+                    SocialPlatform.Facebook, $"fb:900005:c1:{verb}:{time}", "c1", verb, "comment",
+                    "{\"value\":" + CommentValue("900005_1", "c1", verb, null, null).Replace("\"hi\"", $"\"{message}\"") + "}", CancellationToken.None);
+            Assert.Equal(1, await ProcessCommentsAsync());
+            await using var db = new AppDbContext(_options);
+            Assert.Equal(expected, (await db.SocialComments.SingleAsync()).Message);
+        }
+    }
+
+    [Fact]
+    public async Task GraphCommentWithoutAuthorOrParent_KeepsThePageReplyRecognised()
+    {
+        await SeedChannelAsync("900001");
+        await CommentWebhookAsync("900001", "900001_1", "c1", from: ("u1", "Lan"));
+        await CommentWebhookAsync("900001", "900001_1", "c2", from: ("900001", "Trang A"), parent: "c1");
+        _comments.Json["c2"] = "{\"id\":\"c2\",\"message\":\"moi\"}";
+        await CommentWebhookAsync("900001", "900001_1", "c2", verb: "edited");
+        await using var db = new AppDbContext(_options);
+        var reply = await db.SocialComments.SingleAsync(x => x.ExternalCommentId == "c2");
+        Assert.Equal((true, "900001", "Trang A", "c1", "moi"),
+            (reply.IsFromPage, reply.AuthorExternalId, reply.AuthorName, reply.ParentExternalCommentId, reply.Message));
+        Assert.NotNull(reply.ParentCommentId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WorkerThatLostItsClaim_DoesNotOverwriteTheNewerResult(bool oldWorkerFails)
+    {
+        await SeedChannelAsync("900005");
+        await SeedEventAsync("900005", "c1", "add", WebhookEventStatus.Pending, 0, 1, 1);
+        _fault.When = e =>
+        {
+            if (e is not SocialCommentModel) return false;
+            // Tiến trình khác đã nhận lại sự kiện trong lúc lượt này còn chạy.
+            using var other = new AppDbContext(_options);
+            other.WebhookEvents.ExecuteUpdate(s => s.SetProperty(x => x.AttemptCount, 2).SetProperty(x => x.ErrorMessage, "newer")
+                .SetProperty(x => x.Status, oldWorkerFails ? WebhookEventStatus.Completed : WebhookEventStatus.Processing));
+            return oldWorkerFails;
+        };
+        await ProcessCommentsAsync();
+        await using var db = new AppDbContext(_options);
+        var ev = await db.WebhookEvents.SingleAsync();
+        Assert.Equal((oldWorkerFails ? WebhookEventStatus.Completed : WebhookEventStatus.Processing, 2, "newer"), (ev.Status, ev.AttemptCount, ev.ErrorMessage));
+    }
+
+    [Fact]
     public async Task OneFailingEvent_DoesNotStopTheNext()
     {
         await SeedChannelAsync("900005");
@@ -475,9 +529,11 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(false, MessageInboxStatus.New)]
-    [InlineData(true, MessageInboxStatus.Replied)]
-    public async Task ReopenThatFailed_IsAppliedOnRetry_UnlessStaffHasReadTheMessage(bool staffRead, MessageInboxStatus expected)
+    [InlineData("none", MessageInboxStatus.New)]
+    [InlineData("status-before", MessageInboxStatus.New)]
+    [InlineData("read", MessageInboxStatus.Replied)]
+    [InlineData("status-after", MessageInboxStatus.Replied)]
+    public async Task ReopenThatFailed_IsAppliedOnRetry_UnlessStaffHasActedSinceTheMessage(string staff, MessageInboxStatus expected)
     {
         var channelId = await SeedChannelAsync("900007");
         var conversationId = Guid.NewGuid();
@@ -491,19 +547,28 @@ public sealed class FacebookInboxReliabilityTests : IAsyncLifetime
                 CREATE TRIGGER fail_reopen BEFORE UPDATE OF "InboxStatus" ON "PageConversations" FOR EACH ROW EXECUTE FUNCTION fail_reopen();
                 """);
         }
+        if (staff == "status-before") await ChooseRepliedAsync(conversationId);
         Assert.Equal(HttpStatusCode.OK, await PostAsync(Body("900007", Message("a", "900007", "m-a"))));
         await using (var db = new AppDbContext(_options))
         {
             await db.Database.ExecuteSqlRawAsync("""DROP TRIGGER fail_reopen ON "PageConversations";""");
             Assert.Equal(MessageInboxStatus.Replied, (await db.PageConversations.SingleAsync()).InboxStatus);
-            if (staffRead)
+            if (staff == "read")
                 await db.PageConversations.ExecuteUpdateAsync(x => x.SetProperty(c => c.LastReadAtUtc, DateTime.UtcNow.AddMinutes(1)));
         }
+        if (staff == "status-after") await ChooseRepliedAsync(conversationId);
         Assert.Equal(1, await RetryMessengerAsync());
         await using var after = new AppDbContext(_options);
         var conversation = await after.PageConversations.SingleAsync();
         Assert.Equal(expected, conversation.InboxStatus);
         Assert.Equal(1, conversation.UnreadCount);
+    }
+
+    private async Task ChooseRepliedAsync(Guid conversationId)
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<PageMessageService>()
+            .SetStatusAsync(conversationId, MessageInboxStatus.Replied, CancellationToken.None);
     }
 
     [Fact]

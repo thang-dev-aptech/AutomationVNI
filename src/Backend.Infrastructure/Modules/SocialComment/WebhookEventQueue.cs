@@ -30,7 +30,7 @@ internal static class WebhookEventQueue
             {
                 await handle(ev);
                 await db.SaveChangesAsync(ct);
-                await CompleteAsync(db, ev.Id, clearPayload: messenger);
+                await CompleteAsync(db, ev, clearPayload: messenger);
                 processed++;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -39,7 +39,7 @@ internal static class WebhookEventQueue
                 db.ChangeTracker.Clear();
                 logger.LogWarning("Webhook event {EventKey} failed on attempt {Attempt}: {Error}",
                     ev.EventKey, ev.AttemptCount, Describe(ex));
-                await FailAsync(db, ev.Id, Describe(ex));
+                await FailAsync(db, ev, Describe(ex));
             }
         }
         return processed;
@@ -89,18 +89,23 @@ internal static class WebhookEventQueue
         return claimed;
     }
 
-    private static Task CompleteAsync(AppDbContext db, Guid id, bool clearPayload)
-        => db.WebhookEvents.Where(x => x.Id == id).ExecuteUpdateAsync(s => s
+    /// <summary>Chỉ lượt đang giữ sự kiện được ghi kết quả; lượt quá hạn đã bị nhận lại thì bỏ qua.</summary>
+    private static IQueryable<WebhookEventModel> Held(AppDbContext db, WebhookEventModel ev)
+        => db.WebhookEvents.Where(x => x.Id == ev.Id
+            && x.Status == WebhookEventStatus.Processing && x.AttemptCount == ev.AttemptCount);
+
+    private static Task CompleteAsync(AppDbContext db, WebhookEventModel ev, bool clearPayload)
+        => Held(db, ev).ExecuteUpdateAsync(s => s
             .SetProperty(x => x.Status, WebhookEventStatus.Completed)
             .SetProperty(x => x.ProcessedAt, DateTime.UtcNow)
             .SetProperty(x => x.UpdatedAt, DateTime.UtcNow)
             .SetProperty(x => x.ErrorMessage, (string?)null)
             .SetProperty(x => x.PayloadJson, x => clearPayload ? "{}" : x.PayloadJson), CancellationToken.None);
 
-    private static Task FailAsync(AppDbContext db, Guid id, string error)
+    private static Task FailAsync(AppDbContext db, WebhookEventModel ev, string error)
     {
         var message = error.Length > 900 ? error[..900] : error;
-        return db.WebhookEvents.Where(x => x.Id == id).ExecuteUpdateAsync(s => s
+        return Held(db, ev).ExecuteUpdateAsync(s => s
             .SetProperty(x => x.Status, WebhookEventStatus.Failed)
             .SetProperty(x => x.ErrorMessage, message)
             .SetProperty(x => x.UpdatedAt, DateTime.UtcNow), CancellationToken.None);

@@ -233,11 +233,8 @@ internal sealed partial class PageMessageIngestor(
                 ? attachmentElement.GetRawText()
                 : null;
 
-            // Tin nhân viên đã đọc thì không xét lại: trạng thái hiện tại là do nhân viên chọn sau khi xem.
             if (recovering && !isFromPage && !isEcho
-                && (conversation.LastReadAtUtc is null || timestamp > conversation.LastReadAtUtc)
-                && await db.PageMessages.AnyAsync(x => !x.IsDeleted && x.SocialChannelId == channel.Id
-                    && x.ExternalMessageId == messageId, ct))
+                && await IsReopenStillWantedAsync(channel.Id, conversation, messageId, ct))
                 TrackNewCustomerMessage(newCustomerMessages, conversation, timestamp);
 
             await UpsertMessageAsync(channel, conversation, new ProviderPageMessageDto
@@ -291,6 +288,22 @@ internal sealed partial class PageMessageIngestor(
             }
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Khi thử lại gói: tin đã lưu ở lượt trước có thể chưa kịp mở lại hội thoại. Chỉ xét lại nếu từ lúc tin được lưu
+    /// nhân viên chưa đọc và chưa tự chọn trạng thái; nếu không, trạng thái hiện tại là do nhân viên quyết định.
+    /// </summary>
+    private async Task<bool> IsReopenStillWantedAsync(
+        Guid channelId, PageConversationModel conversation, string messageId, CancellationToken ct)
+    {
+        var savedAt = await db.PageMessages
+            .Where(x => !x.IsDeleted && x.SocialChannelId == channelId && x.ExternalMessageId == messageId)
+            .Select(x => (DateTime?)x.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (savedAt is null || conversation.LastReadAtUtc >= savedAt) return false;
+        return !await db.MessageActionLogs.AnyAsync(x => x.PageConversationId == conversation.Id
+            && x.ActionType == MessageActionType.SetStatus && x.CreatedAt >= savedAt, ct);
     }
 
     public async Task SubscribeFacebookPagesAsync(CancellationToken ct)

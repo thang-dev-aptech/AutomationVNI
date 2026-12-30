@@ -365,6 +365,19 @@ public class SocialCommentService(
                                       && x.ExternalCommentId == dto.ExternalCommentId
                                       && !x.IsDeleted, ct);
         var isNew = entity is null;
+        if (entity is not null)
+        {
+            // Nền tảng có thể trả thiếu người viết hoặc bình luận cha; hai thông tin này không đổi nên giữ bản đã lưu.
+            if (string.IsNullOrWhiteSpace(dto.AuthorExternalId))
+            {
+                dto.AuthorExternalId = entity.AuthorExternalId;
+                dto.AuthorName ??= entity.AuthorName;
+                dto.AuthorUsername ??= entity.AuthorUsername;
+                dto.IsFromPage |= entity.IsFromPage;
+            }
+            if (string.IsNullOrWhiteSpace(dto.ParentExternalCommentId))
+                dto.ParentExternalCommentId = entity.ParentExternalCommentId;
+        }
         var wasFromPage = entity?.IsFromPage ?? false;
         var previousParentId = entity?.ParentCommentId;
         var isFromPage = dto.IsFromPage || (channel.Platform == SocialPlatform.Facebook
@@ -672,6 +685,21 @@ public class SocialCommentService(
         dto.ReplyCount = known.ReplyCount;
     }
 
+    /// <summary>So theo thời điểm nền tảng gửi (phần cuối EventKey), vì gói đến trễ được lưu sau gói mới.</summary>
+    private async Task<bool> HasNewerCompletedEventAsync(WebhookEventModel ev, string commentId, CancellationToken ct)
+    {
+        if (SentTime(ev.EventKey) is not { } sent) return false;
+        var keys = await db.WebhookEvents
+            .Where(x => !x.IsDeleted && x.Id != ev.Id && x.Platform == ev.Platform && x.ObjectId == commentId
+                && x.Status == WebhookEventStatus.Completed)
+            .Select(x => x.EventKey)
+            .ToListAsync(ct);
+        return keys.Any(key => SentTime(key) > sent);
+
+        static long? SentTime(string key)
+            => long.TryParse(key[(key.LastIndexOf(':') + 1)..], out var time) ? time : null;
+    }
+
     private async Task HydrateWebhookEventAsync(WebhookEventModel ev, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(ev.PayloadJson);
@@ -771,7 +799,15 @@ public class SocialCommentService(
                             ? name.GetString()
                             : null
                     };
-                    if (known is not null) KeepKnownDetails(commentDto, known);
+                    if (known is not null)
+                    {
+                        KeepKnownDetails(commentDto, known);
+                        // "add" chỉ mang nội dung ban đầu; "edited" cũ hơn lần đã xử lý cũng không được đè nội dung mới.
+                        if (known.Message is not null
+                            && (string.Equals(verb, "add", StringComparison.OrdinalIgnoreCase)
+                                || await HasNewerCompletedEventAsync(ev, commentId, ct)))
+                            commentDto.Message = known.Message;
+                    }
                 }
 
                 await UpsertCommentAsync(channel, socialPost, commentDto, ct, fromWebhook: true);
