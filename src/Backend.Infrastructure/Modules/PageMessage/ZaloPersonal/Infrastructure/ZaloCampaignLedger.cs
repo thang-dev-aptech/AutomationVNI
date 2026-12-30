@@ -131,14 +131,13 @@ internal sealed class ZaloCampaignLedger(AppDbContext db, TimeProvider clock)
         var running = await campaigns.AsNoTracking()
             .Where(x => x.Status == ZaloCampaignStatus.Active && !(x.StartAt > now))
             .Select(x => new { x.Id, x.StopAfter }).ToListAsync(ct);
-        var received = ZaloPersonalSendGate.ReceivedChats(db, channelId);
+        // Tập hội thoại đang nhận lấy một lần cho cả kênh: truy vấn lồng theo từng mục chậm khi có nhiều chat.
+        var receiving = running.Count == 0 ? [] : await ReceivingAsync(channelId, ct);
         foreach (var campaign in running)
         {
             var waiting = items.Where(x => x.CampaignId == campaign.Id && x.Status == ZaloCampaignItemStatus.Waiting);
-            var open = waiting.Where(x => received.Any(c => db.PageConversations.Any(p => p.Id == x.PageConversationId
-                && p.ExternalConversationId == (c.IsGroup ? "zalo-group:" : "zalo-direct:") + c.ThreadId)));
-            var closed = waiting.Where(x => !received.Any(c => db.PageConversations.Any(p => p.Id == x.PageConversationId
-                && p.ExternalConversationId == (c.IsGroup ? "zalo-group:" : "zalo-direct:") + c.ThreadId)));
+            var open = waiting.Where(x => receiving.Contains(x.PageConversationId));
+            var closed = waiting.Where(x => !receiving.Contains(x.PageConversationId));
             await open.Where(x => x.FirstUnreceivedAt != null)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.FirstUnreceivedAt, (DateTime?)null), ct);
             await closed.Where(x => x.FirstUnreceivedAt == null)
@@ -180,6 +179,14 @@ internal sealed class ZaloCampaignLedger(AppDbContext db, TimeProvider clock)
         await db.ZaloCampaignImages.Where(x => campaigns.Any(c => c.Id == x.CampaignId && c.Status == ZaloCampaignStatus.Done
             && c.FinishedAt < old)).ExecuteDeleteAsync(ct);
         await campaigns.Where(x => x.Status == ZaloCampaignStatus.Draft && x.UpdatedAt < old).ExecuteDeleteAsync(ct);
+    }
+
+    private async Task<Guid[]> ReceivingAsync(Guid channelId, CancellationToken ct)
+    {
+        var keys = (await ZaloPersonalSendGate.ReceivedChats(db, channelId).Select(x => new { x.IsGroup, x.ThreadId }).ToListAsync(ct))
+            .Select(x => (x.IsGroup ? "zalo-group:" : "zalo-direct:") + x.ThreadId).ToList();
+        return await db.PageConversations.AsNoTracking()
+            .Where(x => x.SocialChannelId == channelId && keys.Contains(x.ExternalConversationId)).Select(x => x.Id).ToArrayAsync(ct);
     }
 
     /// <summary>Các kênh còn việc của chiến dịch.</summary>
