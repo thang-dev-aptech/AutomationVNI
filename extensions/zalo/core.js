@@ -1445,7 +1445,7 @@
   }
 
   // ── Kiểm trước phát (hook), danh sách đóng ──────────────────────────────────
-  const PRE_SEND_REASONS = ['loi-tai-anh', 'sai-lenh', 'het-han', 'da-dung', 'khac-tai-khoan', 'chua-biet-chat-an', 'nhieu-tab', 'chat-an', 'qua-som', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-co-imei', 'khong-ro-phien-ban', 'dang-chay', 'khac-ban-chuan-bi', 'chua-co-hook', 'phien-bi-ngat']
+  const PRE_SEND_REASONS = ['loi-tai-anh', 'sai-lenh', 'het-han', 'da-dung', 'khac-tai-khoan', 'chua-biet-chat-an', 'nhieu-tab', 'chat-an', 'qua-som', 'khong-co-khoa', 'khong-co-dia-chi', 'khong-co-imei', 'khong-ro-phien-ban', 'dang-chay', 'khac-ban-chuan-bi', 'chua-co-hook', 'phien-bi-ngat', 'hai-ban']
   const PRE_SEND = new Set(PRE_SEND_REASONS)
   const AFTER_SEND_REASONS = ['da-gui', 'loi-mang', 'loi-zalo', 'loi-giai-ma', 'sai-du-lieu', 'khong-ro']
   const AFTER_SEND = new Set(AFTER_SEND_REASONS)
@@ -1588,7 +1588,7 @@
   const friendPeer = (entry, { link, uid, hidden }) => entry && link && uid && entry.link === link && entry.uid === uid && validPeerUid(entry.peerUid) && entry.peerUid !== uid &&
     hidden && !hidden.has(entry.peerUid) && !isHiddenGroup(hidden, entry.peerUid) ? entry.peerUid : null
   /** Chờ bao lâu trước khi thử lại một bước kết bạn chưa phát. Luôn lớn hơn 0 để không quay vòng liên tục. */
-  const friendDelay = reason => reason === 'nhieu-tab' ? OTHER_DOC_MS : ['qua-som', 'dang-chay', 'het-han', 'chat-an'].includes(reason) ? FRIEND_MIN_MS : 60000
+  const friendDelay = reason => ['nhieu-tab', 'hai-ban'].includes(reason) ? OTHER_DOC_MS : ['qua-som', 'dang-chay', 'het-han', 'chat-an'].includes(reason) ? FRIEND_MIN_MS : 60000
   // C4b: pure activeRun transition decisions, shared by recovery and disconnect paths.
   const detachRunDecision = phase => phase === 'sending' ? 'wait-fire' : 'release'
   const wakeRunDecision = ({ phase, sameLink, historyDone = false } = {}) => {
@@ -2088,6 +2088,7 @@ const STOP_REASONS = {
   'khong-ro-phien-ban': 'Chưa biết phiên bản gọi của trang Zalo', 'het-han': 'Giấy phép hết hạn trước khi gửi', 'da-dung': 'Giấy phép đã dùng', 'sai-lenh': 'Lệnh không hợp lệ', 'khac-ban-chuan-bi': 'Lệnh không khớp bản chuẩn bị',
   'khong-ro-ket-qua': 'Không rõ kết quả lần gọi trước (tiện ích bị tạm dừng hoặc Zalo không trả lời đúng)', 'chua-ban-giao': 'Có máy cũ bị thu hồi khi chưa cập nhật tiện ích',
   'loi-mang': 'Không gọi được Zalo', 'loi-giai-ma': 'Không giải mã được trả lời của Zalo', 'sai-du-lieu': 'Zalo trả dữ liệu không đúng dạng',
+  'hai-ban': 'Đang bật cả bản CRM và bản độc lập. Hãy tắt một trong hai tiện ích rồi tải lại tab Zalo',
 }
 /** Lý do chưa lấy thêm được tin cũ, nói bằng việc cần làm. Mã khác dùng `stopText`. */
 const MORE_TEXT = {

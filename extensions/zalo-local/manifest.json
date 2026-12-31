@@ -1,0 +1,59 @@
+{
+  "manifest_version": 3,
+  "name": "VNI Zalo cá nhân",
+  "version": "0.1.0",
+  "description": "Quản lý khách, thẻ, ghi chú và tin mẫu cho tài khoản Zalo cá nhân. Dữ liệu chỉ nằm trên trình duyệt này.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "sidePanel",
+    "clipboardWrite",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "https://chat.zalo.me/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "VNI Zalo cá nhân",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chat.zalo.me/*"
+      ],
+      "js": [
+        "core.js",
+        "gate.js",
+        "hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://chat.zalo.me/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' https://*.zadn.vn; connect-src 'none'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzyOM4sUNI0jdPKgnLOhkqea77nke5qAy5KnJr2IeavJ/JKcyCnacqnk6CzpfnO4RRiEKrgVNFVFiE1zfZmHBIFUF4tw79FW8i2yFCAoY9uYj/X+yIPwBXw2KAsLhUDe4/R36w1QyOdKIriBBc/YAMeyoq3Jjo4MyyjJdoC5ddvC7SMPOsETZ9XmuyVBKu/VOvjPSvWsoecewisevfIrhwp/z8P4bOrBhMO8wLTsGNIqBqpYpuMKzzx/aIb2MC+jJFEp63CiclUnoCRps+351AqhE6L6Zr2xUT1jU8fpJy8nfe4nJj2G2p8lZqhCnRFocnTqlUjP/3BeSRMI7mynkwQIDAQAB"
+}

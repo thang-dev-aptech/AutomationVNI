@@ -337,6 +337,15 @@ const setHiddenTab = async (tabId, uid, docId) => {
   // Gate danh sách ẩn đổi thì kết quả panel-view đổi theo (blocked ↔ no-chat): báo bảng bên tải lại, không đổi seq.
   if (before !== hiddenTabs[tabId]) chrome.runtime.sendMessage({ type: 'panel-changed', tabId, seq: tabSeq.get(tabId) || 0 }).catch(() => {})
 }
+/** Trang báo một bản khác của tiện ích cũng đang chạy trên nó, nên bản này đứng yên. Gọi trong `locked`. */
+const setPageBlocked = async (tabId, on) => {
+  const { pageBlocked = {} } = await chrome.storage.session.get('pageBlocked')
+  if (!!pageBlocked[tabId] === on) return
+  if (on) pageBlocked[tabId] = 'hai-ban'
+  else delete pageBlocked[tabId]
+  await chrome.storage.session.set({ pageBlocked })
+  announce()
+}
 /**
  * Chat có thể bị ẩn từ điện thoại lúc Zalo Web đóng, nên mỗi lần trang mở lại phải đợi danh sách chat ẩn mới rồi mới gửi về CRM.
  * Chỉ tính danh sách của đúng tài khoản đã ghép. Còn một tab của tài khoản đó, hoặc tab chưa rõ tài khoản, đang đợi thì chưa gửi.
@@ -462,9 +471,9 @@ const checkTabs = async () => {
   // hỏi lại Chrome ngay trong locked() và chỉ xoá hàng của tab thật sự không còn.
   locked(async () => {
     const live = new Set((await chrome.tabs.query({ url: ZALO_URLS })).map(tab => tab.id))
-    const session = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs', 'tabDocs'])
+    const session = await chrome.storage.session.get(['hiddenTabs', 'hiddenDocs', 'tabDocs', 'pageBlocked'])
     let sessionChanged = false
-    for (const field of ['hiddenTabs', 'hiddenDocs', 'tabDocs']) {
+    for (const field of ['hiddenTabs', 'hiddenDocs', 'tabDocs', 'pageBlocked']) {
       const rows = session[field] || {}
       for (const key of Object.keys(rows)) {
         const id = Number(key)
@@ -621,6 +630,7 @@ const buildState = async hideAll => {
     chats: [...selected.map(chat => ({ ...chat, selected: true })), ...directory.map(chat => ({ ...chat, selected: false }))],
     connect: flowPublic(await readFlow()), crm: crmPublic(), originRemoved: !!state.originRemoved,
     crmName: ORIGINS.find(item => item.origin === state.crmOrigin)?.name || '',
+    pageBlocked: Object.values((await chrome.storage.session.get('pageBlocked')).pageBlocked || {})[0] || '',
   }
 }
 let announceTimer = null
@@ -1122,6 +1132,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       }
     }
   }
+  if (['page-start', 'page-blocked'].includes(data.kind) && tabId !== undefined && !replay) await locked(() => setPageBlocked(tabId, data.kind === 'page-blocked'))
   if (data.kind === 'messages' && uid) await onMessages(uid, await receivedPhotos(data), tabId)
   if (data.kind === 'conversations' && uid && tabId !== undefined && !replay) await onConversations(uid, data, tabId)
   if (data.kind === 'packet') await countStats({ [`lenh_${Number(data.command) || 0}`]: 1 })
@@ -1786,7 +1797,7 @@ const learnFriends = async (state, rows) => {
   if (changed) await save(bookPart(state.pairedUid, yes, no))
   return changed
 }
-const CONTACT_SOON = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab', 'khac-ban-chuan-bi'])
+const CONTACT_SOON = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab', 'hai-ban', 'khac-ban-chuan-bi'])
 /** Lần hỏi danh sách bạn bè chưa phát được: hẹn lại riêng nó, không đụng tên nhóm và tin cũ. CRM bản cũ thì đợi hôm sau. */
 const contactPatch = (state, reason, ms = 0) => {
   const now = Date.now()
@@ -2091,7 +2102,7 @@ chrome.runtime.onConnect.addListener(port => {
 })
 const memberFail = (run, reason) => { if (memberView?.id === run.viewId) { memberView.status = 'error'; memberView.reason = reason } }
 /** Lỗi khi tải thành viên chỉ dừng màn này; lý do tạm thời thì tự thử lại, không đụng tới tên nhóm và tin cũ. */
-const memberPatch = (state, run, reason, ms) => ['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab'].includes(reason) ? softDelay(state, Math.max(5000, ms || 0)) : (memberFail(run, reason), {})
+const memberPatch = (state, run, reason, ms) => ['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab', 'hai-ban'].includes(reason) ? softDelay(state, Math.max(5000, ms || 0)) : (memberFail(run, reason), {})
 const takeMembers = (view, data, ids) => {
   if (!data || data.khongCo) { view.status = 'error'; view.reason = 'khong-co-nhom'; return }
   if (data.khoa) { view.status = 'locked'; view.people.clear(); view.photos.clear(); view.left = []; return }
@@ -2524,7 +2535,7 @@ const roundNoPeople = (state, run, reason) => roundPart(state, run, { people: 0,
 const roundFail = (state, run, reason) => run.task === 'old-messages' ? roundNoPeople(state, run, reason)
   : roundPart(state, run, { status: 'paused', reason, left: (state.historyRound?.left || []).filter(id => id !== run.groupId), failed: (state.historyRound?.failed || 0) + 1 })
 /** Lý do tự hết: giữ đợt và tự thử lại. */
-const ROUND_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab', 'ngoai-gio', 'het-han-gio', 'tam-dung', 'cho-ban-giao', 'loi-crm', 'dung-an-toan'])
+const ROUND_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab', 'hai-ban', 'ngoai-gio', 'het-han-gio', 'tam-dung', 'cho-ban-giao', 'loi-crm', 'dung-an-toan'])
 /** Chưa gọi được Zalo. `pause`: lý do không tự hết. Luôn lùi ít nhất 5 giây để không quay vòng; trần ngày riêng của lô cá nhân không lùi giờ gọi chung. */
 const roundWait = (state, run, reason, ms, pause = reason === 'crm-cu' ? reason : null) => {
   if (reason === 'chat-an' && run.groupId) return { ...softDelay(state, 5000), ...roundGroupDone(state, run) } // trang biết nhóm vừa ẩn trước phần nền
@@ -2591,7 +2602,7 @@ const morePart = (state, run, patch) => run.oldId && state.oldChats?.id === run.
 const pressFail = (state, run, reason) => run.roundId ? roundFail(state, run, reason) : morePart(state, run, { status: 'error', reason, ...(run.oldId ? { skipList: run.task === 'group-list' } : {}) })
 /** Danh sách nhóm không gọi được trong hôm nay hoặc trong trang này: lần bấm kế sang chat cá nhân, không kẹt ở nhóm. */
 const LIST_SKIP = new Set(['khong-co-dia-chi', 'het-han-ngay'])
-const MORE_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab'])
+const MORE_RETRY = new Set(['qua-som', 'dang-chay', 'dang-co-luot', 'het-han', 'nhieu-tab', 'hai-ban'])
 /** Chưa gọi được Zalo: lý do tạm thời thì giữ lần bấm và tự thử lại; lý do khác thì báo ngay. Không đụng trạng thái của phần tự động. */
 const moreWait = (state, run, reason, ms) => MORE_RETRY.has(reason) ? softDelay(state, Math.max(5000, ms || 0))
   // Hết trần ngày riêng của nút Tải thêm chat cũ: không lùi giờ gọi chung, vì tên nhóm, tin cũ và thành viên nhóm vẫn còn lượt.
@@ -3638,7 +3649,7 @@ chrome.tabs.onRemoved.addListener(id => {
   silentTabs.delete(id)
   reportedAccounts.delete(id)
   locked(async () => {
-    await setHiddenTab(id); await dropHeld(id)
+    await setHiddenTab(id); await setPageBlocked(id, false); await dropHeld(id)
     const docs = await loadTabDocs(); delete docs[id]; await chrome.storage.session.set({ tabDocs: docs })
     // Trong khoá, sau mọi noteDoc đã xếp hàng của tab này, để chúng không ghi lại mục vừa xoá.
     for (const map of [docMem, navSeq, goneDocs, seenDocs, seenOrigin, goneOrigin]) map.delete(id)

@@ -115,8 +115,16 @@
     if (resume) button(acts, 'Tiếp tục', () => send({ type: 'history-resume' }))
     if (stopped) button(acts, 'Bỏ qua, dùng luôn', () => send({ type: 'setup-skip', uid: state.pairedUid }))
   }
+  /** Hai bản tiện ích cùng chạy: báo ở trên mọi màn, vì lúc đó không có dữ liệu nào tới. */
+  function drawBlocked(reason) {
+    const box = document.getElementById('page-blocked')
+    if (!reason) return box?.remove()
+    if (box) return
+    const next = document.createElement('p'); next.id = 'page-blocked'; next.className = 'warnbox'; next.setAttribute('role', 'alert'); next.textContent = 'Đang bật cả bản CRM và bản độc lập. Hãy tắt một trong hai tiện ích rồi tải lại tab Zalo.'; root.before(next)
+  }
   function applyState(next) {
     if (!next) return
+    drawBlocked(next.pageBlocked)
     const previous = state, dest = target(next); state = next; friends.update(next); members.update(next)
     if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (mode === 'screen:old') drawOld(); else if (mode === 'screen:chat') drawChat(); else if (mode === 'screen:names') { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
     // iframe kết nối tự nghe state-changed: dựng lại sẽ làm mất bước ghép đang dở.
