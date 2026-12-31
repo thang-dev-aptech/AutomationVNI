@@ -27,4 +27,6 @@ globalThis.ZaloCrmPort = {
   /** Tin mà phần nền không nhận: từ trang của tiện ích, từ script chạy trong tab Zalo. */
   page: () => undefined,
   tab: () => undefined,
+  /** Mục thêm vào Chép báo cáo. */
+  report: async () => ({}),
 }

@@ -122,10 +122,15 @@
     if (box) return
     const next = document.createElement('p'); next.id = 'page-blocked'; next.className = 'warnbox'; next.setAttribute('role', 'alert'); next.textContent = 'Đang bật cả bản CRM và bản độc lập. Hãy tắt một trong hai tiện ích rồi tải lại tab Zalo.'; root.before(next)
   }
+  /** Câu báo ở màn Tin mẫu; bản CRM không có nên dòng này luôn ẩn. */
+  function drawReplyNotice() {
+    const line = root.querySelector('[data-part="reply-notice"]')
+    if (line) { line.textContent = state.replyNotice || ''; line.hidden = !state.replyNotice }
+  }
   function applyState(next) {
     if (!next) return
     drawBlocked(next.pageBlocked)
-    const previous = state, dest = target(next); state = next; friends.update(next); members.update(next)
+    const previous = state, dest = target(next); state = next; friends.update(next); members.update(next); drawReplyNotice()
     // Bản độc lập: đổi phiên (vừa ẩn một chat) hoặc chưa biết chat ẩn thì mọi thứ đang hiện phải bỏ. Bản CRM không có hai trường này.
     const same = previous?.pairedUid === next.pairedUid && previous?.session === next.session && previous?.known === next.known
     if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && same) { if (mode === 'home') updateHome(); else if (mode === 'screen:old') drawOld(); else if (mode === 'screen:chat') drawChat(); else if (mode === 'screen:names') { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
@@ -255,7 +260,7 @@
     if (id === 'friends') return friends.render(body, state)
     if (id === 'members') { members.render(body, state); followGroup(); return }
     if (['customer','tags','notes','history'].includes(id)) panel.renderCustomerScreen(body, id, lastView)
-    else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else panel.renderRepliesScreen(body, lastView) }
+    else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else { node('p', '', body, 'muted').dataset.part = 'reply-notice'; drawReplyNotice(); panel.renderRepliesScreen(body, lastView) } }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
     else if (id === 'chat') renderChat(body)
     else if (id === 'old') renderOld(body)

@@ -1,5 +1,5 @@
 'use strict'
-importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 'replies.js')
+importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 'replies.js', 'measured.js')
 // Thay cổng CRM của bản dùng chung: mọi thứ nằm trong máy, không có lời gọi mạng nào.
 ;(() => {
   const L = globalThis.ZaloLocal, { db } = L
@@ -46,6 +46,7 @@ importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 're
       if (!ok && errorCode !== 'account-changed') return { ok: false, error: errorCode || 'unexpected' }
     }
     deps.announce()
+    L.repliesChanged(deps)
     return { ok: true }
   }
   let chain = Promise.resolve()
@@ -81,6 +82,49 @@ importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 're
       return no(now !== session || ['gone', 'account-changed'].includes(error?.code) ? 'account-changed' : REFUSED.includes(error?.code) ? error.code : 'unexpected', now)
     }
   }
+
+  // ── Gõ tắt trong trang Zalo ───────────────────────────────────────────────
+  /** Báo mọi tab Zalo hỏi lại danh sách mẫu. */
+  L.repliesChanged = async () => {
+    for (const tab of await chrome.tabs.query({ url: ZALO_URLS }).catch(() => [])) chrome.tabs.sendMessage(tab.id, { type: 'shortcuts-changed' }, { frameId: 0 }).catch(() => {})
+  }
+  /** Tài khoản được gõ tắt trong tab này, hoặc null. `uid` là tài khoản trang đang mở, có thể đã khác tài khoản phần nền biết. */
+  const typist = async (given, tabId, uid) => {
+    const state = await given.load()
+    if (!uid || !state.deviceToken || state.pairedUid !== uid || state.observed?.uid !== uid) return null
+    const { pageBlocked = {} } = await chrome.storage.session.get('pageBlocked')
+    const account = pageBlocked[tabId] ? null : await L.accountOf(state.deviceToken)
+    return account?.uid === uid && account.started && account.settings.shortcutsOn ? account : null
+  }
+  /** Tên khách của chat cá nhân, chỉ khi phần nền và trang cùng thấy đúng một chat đang mở; còn lại là chuỗi rỗng để dùng chữ thay thế. */
+  const nameIn = async (given, tabId, account, chat) => {
+    const same = async () => { const open = await given.openChat(tabId); return !!open && open.threadId === chat.threadId && open.isGroup === false }
+    if (!chat || chat.isGroup !== false || typeof chat.threadId !== 'string' || !await same()) return ''
+    const name = await L.guardedAs(account, ['customers'], 'readonly', async (tx, isHidden) => isHidden(chat.threadId) ? '' : L.nameOf((await db.by(tx, 'customers', 'byThread', account.uid, chat.threadId))[0]))
+    return await same() ? name : ''
+  }
+  const shortcuts = {
+    'shortcut-list': async (given, tabId, { uid }) => {
+      const off = { on: false, items: [] }, account = await typist(given, tabId, uid)
+      if (!account) return off
+      const items = (await L.as(account, ['replies'], 'readonly', tx => L.listReplies(tx, uid))).filter(reply => reply.shortcut).map(({ id, shortcut, title }) => ({ id, code: shortcut, title }))
+      return await typist(given, tabId, uid) ? { on: true, items } : off
+    },
+    'shortcut-fill': async (given, tabId, { id, uid, chat }) => {
+      const account = await typist(given, tabId, uid)
+      if (!account) return { ok: false }
+      const customerName = await nameIn(given, tabId, account, chat).catch(() => '')
+      const reply = (await L.as(account, ['replies'], 'readonly', tx => L.listReplies(tx, uid))).find(row => row.id === id)
+      if (!reply || !await typist(given, tabId, uid)) return { ok: false }
+      const { staffName, channelName } = L.who(account)
+      return { ok: true, text: globalThis.ZaloExtensionCore.expandQuickReply(reply.content, { customerName, employeeName: staffName, channelName, fallback: reply.fallback }) }
+    },
+    'shortcut-report': async (given, tabId, message) => {
+      const out = await L.measured(tabId, message)
+      if (out.changed) given.announce()
+      return { ok: true }
+    },
+  }
   const answer = ({ status, data = null, errorCode = null }) => new Response(JSON.stringify({ success: status >= 200 && status < 300, data, message: '', errorCode }), { status, headers: { 'Content-Type': 'application/json' } })
 
   globalThis.ZaloCrmPort = {
@@ -101,6 +145,7 @@ importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 're
       const known = knowsHidden && !(uid && (await guardOf(uid))?.hiding)
       const shown = { account: uid, session: await sessionOf(state), known, backupLate: !!row?.started && Date.now() - Math.max(row.lastBackupAt || 0, row.startedAt) > BACKUP_EVERY }
       if (state.deviceToken && uid !== state.pairedUid) return { observed: state.observed, shown }
+      if (await L.composerGone()) shown.replyNotice = 'Không thấy ô soạn tin của Zalo. Hãy dùng nút Chép.'
       if (!known) return { ...state, selectedChats: [], chatDirectory: [], shown }
       return { ...state, shown }
     },
@@ -117,6 +162,7 @@ importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 're
     hiding: uid => patch('guard', uid, { hiding: true }),
     hidden: (uid, hidden) => uid ? purge(uid, hidden) : undefined,
     page: (message, given) => message?.type === 'local' && L.ops.has(message.op) ? pageAnswer(given, message) : undefined,
-    tab: () => undefined,
+    tab: (message, sender, given) => Object.hasOwn(shortcuts, message?.type) ? shortcuts[message.type](given, sender.tab.id, message).catch(() => ({ ok: false, on: false, items: [] })) : undefined,
+    report: async () => ({ doLuong: await L.measures() }),
   }
 })()

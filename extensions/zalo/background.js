@@ -3045,6 +3045,7 @@ const technicalReport = async () => {
     ...(state.peopleShare ? { chiaSe: { luaChon: state.peopleShare.choice, choTat: !!state.peopleOff?.[C.offKey(state.crmOrigin, state.pairedUid)], coTen: state.peopleSent?.coTen || 0, coAnh: state.peopleSent?.coAnh || 0, loi: state.peopleSent?.error || '' } } : {}),
     dongBo: await syncReport(state), banBe: state.deviceToken ? { soNguoi: friendBook(state).yes.size, daCoDanhSach: friendBook(state).full, loi: C.nameReason(contactsOf(state).error || ''), dangCho: !!contactsOf(state).asked } : null,
     xemThanhVien: memberView && { trangThai: memberView.status, lyDo: MEMBER_REASONS.has(memberView.reason) ? memberView.reason : C.nameReason(memberView.reason), soNguoi: memberView.people.size, chuaCoTen: memberView.left.length, thieu: memberView.partial }, // chỉ số lượng
+    ...await ZaloCrmPort.report(),
   }
 }
 /** Công cụ đo đồng bộ ban đầu: mốc thời gian (giây/mili giây) và dạng gói trang đã đọc (chỉ tên trường an toàn, số lượng), tên kho IndexedDB của trang kèm số dòng. */

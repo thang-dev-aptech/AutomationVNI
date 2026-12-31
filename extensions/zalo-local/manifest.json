@@ -37,6 +37,7 @@
       "js": [
         "core.js",
         "gate.js",
+        "measure.js",
         "hook.js"
       ],
       "run_at": "document_start",
@@ -47,7 +48,9 @@
         "https://chat.zalo.me/*"
       ],
       "js": [
-        "bridge.js"
+        "bridge.js",
+        "shortcut-core.js",
+        "shortcut.js"
       ],
       "run_at": "document_start"
     }
