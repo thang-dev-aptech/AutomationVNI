@@ -28,7 +28,7 @@ Không bật cùng lúc với bản CRM trên một Chrome. Lỡ bật cả hai 
 ## Sao lưu
 
 - Bảng bên nhắc khi hơn 7 ngày chưa sao lưu. File sao lưu có tên, số điện thoại và ghi chú của khách, không mã hoá: cất như giấy tờ khách hàng.
-- Khôi phục chỉ nhận file của đúng tài khoản Zalo đang dùng. Tên, tin nhắn và hồ sơ của chat đang ẩn không có trong file sao lưu và không được đưa trở lại. Riêng người đã gắn thẻ **Không liên hệ Zalo** thì file còn giữ mã Zalo, để máy mới không liên hệ lại họ.
+- Khôi phục chỉ nhận file của đúng tài khoản Zalo đang dùng. Tin nhắn và thông tin lấy từ chat đang ẩn không có trong file sao lưu và không được đưa trở lại. Khách đã lưu số điện thoại thì phần bạn tự nhập (tên, số, ngày sinh, thẻ, ghi chú, nhắc việc) vẫn còn và vẫn vào file. Riêng người đã gắn thẻ **Không liên hệ Zalo** thì file còn giữ mã Zalo, để máy mới không liên hệ lại họ.
 - Muốn sang máy khác thì sao lưu ở máy cũ, cài và bấm **Bắt đầu** ở máy mới, rồi khôi phục.
 - File Excel nhập vào tối đa 2 MB và 1.000 khách. File xuất có trên 1.000 khách phải chia nhỏ khi nhập lại; sao lưu và khôi phục không bị giới hạn này.
 
