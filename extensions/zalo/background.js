@@ -1,5 +1,5 @@
 'use strict'
-importScripts('crm-origins.js', 'core.js', 'send.js')
+importScripts('crm-origins.js', 'crm-port.js', 'core.js', 'send.js')
 const C = globalThis.ZaloExtensionCore
 // Danh sách CRM sinh từ crm-origins.json lúc build (mục A2): chỉ những địa chỉ này nối được cổng và được gọi API.
 const ORIGINS = Object.freeze([...(globalThis.ZaloCrmOrigins || [])])
@@ -107,6 +107,7 @@ const hiddenSettled = () => {
 const applyPanelOpen = async (id, uid, data, at) => {
   if (!await isCurrentDoc(id, data)) return
   if (data.chat == null) return setOpenChat(id, data.blocked ? { ownerUid: data.ownerUid, blocked: true } : null)
+  if (!await ZaloCrmPort.accepts(uid, true)) return // không lấy `locked` ở đây: noteDoc giữ khoá trong lúc chờ hàng đợi này
   const chat = data.chat
   const state = await load()
   const ready = await panelHiddenReady(id, uid, state)
@@ -168,7 +169,7 @@ const clearRejectedPanelAuth = token => panelWrite(async () => {
 const lastView = new Map()
 const panelFetchChat = (state, auth, chat) => {
   const query = new URLSearchParams({ threadId: chat.threadId, isGroup: String(chat.isGroup) })
-  return fetch(`${state.crmOrigin}/api/zalo-personal/panel/chat?${query}`, {
+  return ZaloCrmPort.fetch(`${state.crmOrigin}/api/zalo-personal/panel/chat?${query}`, {
     headers: { Authorization: `Bearer ${state.deviceToken}`, 'X-Zalo-Panel-Token': auth.token },
     credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
   })
@@ -265,10 +266,10 @@ const panelAction = async message => {
     const prior = lastView.get(id)
     if ((write || hasCustomer) && (!guid(message.customerId) || prior?.seq !== seq || prior.customerId !== message.customerId)) return stale()
     if (message.type === 'panel-open-crm') {
-      if (message.page !== undefined && !['inbox', 'customers'].includes(message.page)) return stale()
+      if (message.page !== undefined && !ZaloCrmPort.pages.includes(message.page)) return stale()
       if (hasCustomer && view.show !== 'customer') return stale()
       if (!knownOrigin(state.crmOrigin)) return stale()
-      return { openUrl: message.page !== undefined ? `${state.crmOrigin}/${message.page}` : hasCustomer ? `${state.crmOrigin}/customers/${message.customerId}` : state.crmOrigin, seq }
+      return { openUrl: ZaloCrmPort.pageUrl(state.crmOrigin, message.page !== undefined ? `/${message.page}` : hasCustomer ? `/customers/${message.customerId}` : ''), seq }
     }
     if (message.type === 'panel-quick-replies' ? !['group', 'customer'].includes(view.show) : view.show !== 'customer') return stale()
     let path, method = 'GET', body
@@ -284,7 +285,7 @@ const panelAction = async message => {
     } else return stale()
     const headers = { Authorization: `Bearer ${state.deviceToken}`, 'X-Zalo-Panel-Token': auth.token }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
-    const request = fetch(`${state.crmOrigin}/api/zalo-personal/panel/${path}`, { method, headers, body, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' })
+    const request = ZaloCrmPort.fetch(`${state.crmOrigin}/api/zalo-personal/panel/${path}`, { method, headers, body, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' })
     return { request, seq, token: auth.token }
   })
   if (step.openUrl) {
@@ -586,13 +587,22 @@ const missingAccountReason = async state => {
   if (found.some(tab => tab.hookReady)) return 'not-logged-in'
   return found.some(tab => tab.complete) ? 'reload-tab' : 'loading' // Chrome không gắn tiện ích vào tab đã mở từ trước khi cài
 }
+/** Dựng xong mà phiên đã đổi (đổi tài khoản, vừa ẩn một chat) thì dựng lại; đổi mãi thì trả như lúc chưa biết danh sách chat ẩn. */
 const publicState = async () => {
+  for (let round = 0; ; round++) {
+    const session = await ZaloCrmPort.session(await load())
+    const view = await buildState(round === 3)
+    if (round === 3 || session === await ZaloCrmPort.session(await load())) return view
+  }
+}
+const buildState = async hideAll => {
   await ensureTabs()
   let state = await load()
   const accountMissing = await missingAccountReason(state) // hỏi tab trước, để phần trạng thái đọc sau là mới nhất
   const setup = await locked(async () => { const current = await load(); return refreshSetup(current, await loadHidden(ownerUid(current))) })
-  state = await load()
-  const [hidden, knowsHidden, queueCount] = [await loadHidden(ownerUid(state)), await hiddenKnown(state), await readStore('queue', 'count').catch(() => 0)]
+  const knowsHidden = !hideAll && await hiddenKnown(await load())
+  state = await ZaloCrmPort.visible(await load(), knowsHidden)
+  const [hidden, queueCount] = [await loadHidden(ownerUid(state)), await readStore('queue', 'count').catch(() => 0)]
   if (setup && !setup.steps.done) setup.now = await setupNow(state, hidden, knowsHidden)
   const selected = state.selectedChats || []
   const chosen = new Set(selected.map(C.chatKey))
@@ -638,7 +648,7 @@ const callCrm = async (state, method, path, body, timeoutMs = 20000, signal = nu
     const headers = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (state.deviceToken) headers.Authorization = `Bearer ${state.deviceToken}`
-    const response = await fetch(`${state.crmOrigin}/api/zalo-personal/${path}`, {
+    const response = await ZaloCrmPort.fetch(`${state.crmOrigin}/api/zalo-personal/${path}`, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
     })
@@ -654,7 +664,7 @@ const callCrmBytes = async (state, path, body, timeoutMs) => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetch(`${state.crmOrigin}/api/zalo-personal/${path}`, {
+    const response = await ZaloCrmPort.fetch(`${state.crmOrigin}/api/zalo-personal/${path}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.deviceToken}` }, body: JSON.stringify(body),
       credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
     })
@@ -1008,6 +1018,7 @@ const dropHeld = async tabId => {
  * thì giữ sự kiện trong bộ nhớ phiên; tab đã đóng thì bỏ và đếm. Trả về true khi được xử lý tiếp.
  */
 const gate = async (tabId, uid, data) => {
+  if (!await ZaloCrmPort.accepts(uid)) return false
   if (tabId !== undefined && !await isCurrentDoc(tabId, data)) { await addLost(countOf(data)); return false } // tài liệu cũ tới muộn
   if (tabId === undefined || await hiddenReady(tabId, uid)) return true
   if (tabs.has(tabId)) await holdEvent(tabId, uid, data)
@@ -1042,7 +1053,9 @@ const dropHiddenLocal = async (state, hidden) => {
   if (asked.length !== Object.keys(state.groupAskedAt || {}).length) await save({ groupAskedAt: Object.fromEntries(asked) })
   const oldGroups = state.oldChats?.groups || [], oldKept = oldGroups.filter(id => !C.isHiddenGroup(hidden, id))
   if (oldKept.length !== oldGroups.length) await save({ oldChats: { ...state.oldChats, groups: oldKept } })
+  if (memberView && memberView.uid === owner && C.isHiddenGroup(hidden, memberView.groupId)) dropMembers()
   if (state.nameRun?.ids?.some(id => hidden.has(id) || C.isHiddenGroup(hidden, id))) await save({ nameRun: { ...state.nameRun, ids: state.nameRun.ids.filter(id => !hidden.has(id) && !C.isHiddenGroup(hidden, id)) } })
+  await ZaloCrmPort.hidden(owner, hidden)
 }
 const sweepHidden = () => locked(async () => {
   const state = await load()
@@ -1059,6 +1072,7 @@ const sweepHidden = () => locked(async () => {
 const onConversations = async (uid, data, tabId) => {
   let apply = false
   await locked(async () => {
+    if (!await ZaloCrmPort.accepts(uid)) return
     const state = await load()
     const skip = field => { noteList(field); return null }
     if (!state.deviceToken || uid !== state.pairedUid || data.ownerUid !== uid || !Number.isSafeInteger(data.replayGen) || data.replayGen !== state.pairGen) return skip('boQuaSaiTheHe')
@@ -1128,6 +1142,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
         ...(other && !state.deviceToken ? { chatDirectory: [] } : {}),
       })
     })
+    if (!replay) await ZaloCrmPort.account(uid, deps)
     if (tabId !== undefined && !replay) {
       await dropListOfOtherAccount(uid)
       if ((await load()).peopleShare) pushShare(tabId).catch(() => {}) // tài liệu mới hay vừa đổi tài khoản: trang không còn lựa chọn
@@ -1152,7 +1167,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
   // Chưa đủ điều kiện thì bỏ, không giữ lại: trang gửi lại mỗi phút.
   if (data.kind === 'friend-flags' && uid && tabId !== undefined && !replay && data.ownerUid === uid && Array.isArray(data.flags)) {
     const changed = await locked(async () => {
-      if (!await isCurrentDoc(tabId, data) || !await hiddenReady(tabId, uid)) return false
+      if (!await isCurrentDoc(tabId, data) || !await hiddenReady(tabId, uid) || !await ZaloCrmPort.accepts(uid)) return false
       const [state, hidden] = [await load(), await loadHidden(uid)]
       if (!state.deviceToken || uid !== state.pairedUid || state.pairRestore) return false
       return learnFriends(state, data.flags.slice(0, C.FRIEND_MAX).filter(row => typeof row?.friend === 'boolean' && typeof row.id === 'string' && !hidden.has(row.id) && !C.isHiddenGroup(hidden, row.id)))
@@ -1162,7 +1177,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
   if (data.kind === 'names' && uid && tabId !== undefined && !replay && data.ownerUid === uid && Array.isArray(data.names)) {
     let filled = false
     await locked(async () => {
-      if (!await isCurrentDoc(tabId, data) || !await hiddenReady(tabId, uid)) return
+      if (!await isCurrentDoc(tabId, data) || !await hiddenReady(tabId, uid) || !await ZaloCrmPort.accepts(uid)) return
       const [state, hidden] = [await load(), await loadHidden(uid)]
       if (!state.deviceToken || uid !== state.pairedUid || state.pairRestore) return
       const names = new Map(), photos = new Map()
@@ -1206,6 +1221,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
     const received = data.ids.filter(id => typeof id === 'string' && id).slice(0, MAX_HIDDEN_IDS)
     let held = []
     let heldLost = 0
+    let forgetSeq = 0
     let accepted = false
     await locked(async () => {
       const pre = await load()
@@ -1235,6 +1251,7 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
         hiddenIncomplete[uid] = { docId: data.docId, at: Date.now(), docs }
         for (const [id, gate] of Object.entries(gates)) if (gate === uid) { gates[id] = ''; delete docsKept[id] }
       } else if (!stillIncomplete) delete hiddenIncomplete[uid]
+      await ZaloCrmPort.hiding(uid)
       await chrome.storage.session.set({ hiddenIds: { ...hiddenIds, [uid]: ids }, hiddenTabs: gates, hiddenDocs: docsKept, hiddenIncomplete })
       if (incomplete) for (const id of Object.keys(hiddenTabs)) if (hiddenTabs[id] === uid && Number(id) !== tabId) chrome.runtime.sendMessage({ type: 'panel-changed', tabId: Number(id), seq: tabSeq.get(Number(id)) || 0 }).catch(() => {})
       const state = await load()
@@ -1251,11 +1268,15 @@ const onPageEvent = async (uid, data, tabId, replay = false, eventVersion = tabV
       })
       // Khôi phục lựa chọn đã chờ danh sách ẩn: áp trong cùng lần giữ khoá, trước khi giải phóng tin đang giữ.
       await applyPairRestore(new Set(ids))
+      forgetSeq = forgotten.get(uid) || 0
       ;({ events: held, lost: heldLost } = await takeHeld(tabId, uid).catch(() => ({ events: [], lost: 0 })))
     })
     if (accepted) {
       if (heldLost) await locked(() => addLost(heldLost))
-      for (const event of held) await onPageEvent(uid, event, tabId, true)
+      for (const event of held) {
+        if ((forgotten.get(uid) || 0) !== forgetSeq) break // tài khoản vừa bị xoá: phần còn lại của lô không được phát
+        await onPageEvent(uid, event, tabId, true)
+      }
       hiddenSettled()
       replayMessages().catch(() => {}) // tab này vừa biết danh sách ẩn: nếu còn trong hạn sau ghép thì phát lại tin cho nó
       await pushSelection()
@@ -1420,11 +1441,12 @@ const drain = () => {
  * Đổi token ghép một lần (trang CRM xin qua cổng) cùng verifier lấy mã thiết bị (mục A3). `origin` luôn là `sender.origin`
  * của cổng đã kiểm, không lấy từ nội dung tin. Trả { ok, status, errorCode }; mã thiết bị không bao giờ rời phần nền.
  */
-const pair = async ({ origin, pairToken, verifier, confirmNew }) => {
+const pair = async ({ origin, pairToken, verifier, confirmNew, expectUid }) => {
   if (!knownOrigin(origin)) return { ok: false, status: 0, errorCode: 'bad-origin' }
   const { observed, deviceToken } = await load()
   if (deviceToken) return { ok: false, status: 0, errorCode: 'already-paired' }
   if (!observed?.uid) return { ok: false, status: 0, errorCode: 'account-unknown' }
+  if (expectUid !== undefined && expectUid !== observed.uid) return { ok: false, status: 0, errorCode: 'account-changed' }
   const { status, data, errorCode } = await callCrm({ crmOrigin: origin }, 'POST', 'pair', {
     pairToken, verifier, zaloUserId: observed.uid, displayName: observed.name, deviceName: 'Tiện ích Zalo trên Chrome',
     ...(confirmNew ? { confirmNewAccount: true } : {}),
@@ -1543,7 +1565,9 @@ const ensureRestore = async () => {
 /** Gửi lệnh `replay` (không tin) tới tài liệu chính của mọi tab Zalo: hook phát lại account rồi hidden. */
 const replayTabs = async () => {
   try {
-    for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
+    await ensureTabs()
+    const uid = (await load()).observed?.uid || ''
+    for (const tab of await chrome.tabs.query({ url: ZALO_URLS })) if (ZaloCrmPort.replays(tabs.get(tab.id) || '', uid)) chrome.tabs.sendMessage(tab.id, { type: 'replay' }, { frameId: 0 }).catch(() => {})
   } catch { /* không có tab */ }
 }
 // Phát lại tin sau khi ghép, không có trạng thái riêng: mỗi lần chỉ đọc deviceToken, pairGen, pairedAt và hiddenTabs/hiddenDocs.
@@ -1714,11 +1738,9 @@ const dropFriendUid = async itemId => {
   if (gone) await chrome.storage.session.set({ friendUids: rest })
 }
 /** Danh sách ẩn dùng cho kết bạn, gồm cả bản vừa nhận còn chờ xử lý. null = chưa biết, khác với danh sách rỗng. */
-const friendHidden = async state => {
-  if (!await hiddenKnown(state)) return null
-  const stored = await loadHidden(state.pairedUid)
-  return new Set([...stored, ...(hiddenLatest.get(state.pairedUid) || [])])
-}
+const friendHidden = async state => await hiddenKnown(state) ? latestHidden(state.pairedUid) : null
+/** Danh sách ẩn gần nhất đã nhận, gồm cả bản còn chờ xử lý. */
+const latestHidden = async uid => new Set([...await loadHidden(uid), ...(hiddenLatest.get(uid) || [])])
 /** Mã Zalo của một dòng nếu còn dùng được ngay lúc này (H4), không thì null. */
 const friendPeerOf = async (state, itemId, link, uid) => {
   const entry = (await loadFriendUids())[itemId]
@@ -2046,6 +2068,7 @@ const pushMembers = async () => {
   if (!view) return
   const state = await load(), hidden = await friendHidden(state), wait = await memberWait(view, state)
   if (memberView !== view) return
+  if (hidden && C.isHiddenGroup(hidden, view.groupId)) return dropMembers()
   const { yes } = friendBook(state)
   const people = hidden ? [...view.people.keys()].filter(memberVisible(view, hidden)).map(id => ({ id, name: view.people.get(id), ...(yes.has(id) ? { friend: true } : {}), ...(view.photos.has(id) ? { avatar: view.photos.get(id) } : {}) })) : []
   postTo(view.port, { type: 'members', groupId: view.groupId, status: view.status, reason: view.reason, wait, partial: view.partial, left: view.left.length, people })
@@ -2775,7 +2798,8 @@ const finalizeRun = async (run, answer, before = 0, memberIds = [], known = new 
         Object.assign(patch, taken.patch); pushChats = !!taken.push
       }
     } else if (run.task === 'group-members') {
-      if (verdict.outcome === 'not-sent') Object.assign(patch, memberPatch(state, run, answer?.reason, verdict.delayMs))
+      if (memberView?.id === run.viewId && C.isHiddenGroup(await latestHidden(run.uid), memberView.groupId)) dropMembers()
+      else if (verdict.outcome === 'not-sent') Object.assign(patch, memberPatch(state, run, answer?.reason, verdict.delayMs))
       else if (verdict.outcome !== 'done') memberFail(run, verdict.halt)
       else if (memberView?.id === run.viewId) takeMembers(memberView, C.cleanMembers(answer.nguoiNhom), memberIds) // màn đã đóng: bỏ kết quả
     } else if (run.task === 'group-history') {
@@ -3079,6 +3103,16 @@ chrome.runtime.onConnectExternal.addListener(port => {
 })
 /** Cổng dùng được. Tab CRM vừa được ra lệnh tải lại thì cổng của trang cũ bị bỏ qua trong `crmStaleMs`. */
 const portsSeen = () => [...crmPorts].filter(entry => entry.hello && !(entry.staleUntil > Date.now()))
+/** Cấp thẻ cho bảng bên, chỉ khi từ lúc xin (`epoch`) chưa có ai xoá thẻ và vẫn đúng liên kết đó. */
+const grantPanelAuth = (auth, state, epoch) => panelWrite(async () => {
+  if (epoch !== panelEpoch) return
+  const current = await load()
+  if (epoch !== panelEpoch || !sameLink(current, state)) return
+  await chrome.storage.session.set({ panelAuth: auth })
+  if (epoch !== panelEpoch) return
+  for (const id of new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys(), ...tabSeq.keys()])) panelEvent(id, () => {}).catch(() => {})
+  noteFriends() // có thể là người khác đăng nhập: màn Kết bạn đọc lại
+})
 const refreshPanelAuth = async entry => {
   if (panelRequesting || !entry?.hello) return
   panelRequesting = true
@@ -3103,15 +3137,7 @@ const refreshPanelAuth = async entry => {
     const result = await callCrm(state, 'POST', 'panel/token', { grant: answer.grant, verifier }, C.CONNECT_LIMITS.crmCallMs)
     const data = result.data
     if (result.status !== 200 || typeof data?.panelToken !== 'string' || !data.panelToken || !data.expiresAt || epoch !== panelEpoch) return
-    await panelWrite(async () => {
-      if (epoch !== panelEpoch) return
-      const current = await load()
-      if (epoch !== panelEpoch || !sameLink(current, state)) return
-      await chrome.storage.session.set({ panelAuth: { token: data.panelToken, expiresAt: data.expiresAt, issuedAt: Date.now(), origin: entry.origin } })
-      if (epoch !== panelEpoch) return
-      for (const id of new Set([...tabs.keys(), ...panelUids.keys(), ...tabQueue.keys(), ...tabSeq.keys()])) panelEvent(id, () => {}).catch(() => {})
-      noteFriends() // có thể là người khác đăng nhập: màn Kết bạn đọc lại
-    })
+    await grantPanelAuth({ token: data.panelToken, expiresAt: data.expiresAt, issuedAt: Date.now(), origin: entry.origin }, state, epoch)
   } finally { panelRequesting = false }
 }
 const crmPublic = () => {
@@ -3415,7 +3441,7 @@ const friendsAction = async message => {
   })
   let response, json
   try {
-    response = await fetch(`${state.crmOrigin}/api/zalo-personal/panel/${request.root ? '' : 'friend-invites/'}${request.path}`, {
+    response = await ZaloCrmPort.fetch(`${state.crmOrigin}/api/zalo-personal/panel/${request.root ? '' : 'friend-invites/'}${request.path}`, {
       method: request.method, body: request.body === undefined ? undefined : JSON.stringify(request.body),
       headers: { Authorization: `Bearer ${state.deviceToken}`, 'X-Zalo-Panel-Token': auth.token, ...(request.body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(30000),
@@ -3455,7 +3481,7 @@ const handleOwnPage = async message => {
       announce()
       return result
     }
-    case 'connect-start': return connectStartAction()
+    case 'connect-start': return ZaloCrmPort.start(deps, message.uid)
     case 'connect-cancel': await flowEvent('', { type: 'cancel' }); return { ok: true }
     case 'connect-choose': await flowEvent('', { type: 'choose', origin: String(message.origin || '') }); return { ok: true }
     case 'connect-confirm-new': await flowEvent('', { type: 'confirm-new' }); return { ok: true }
@@ -3465,7 +3491,7 @@ const handleOwnPage = async message => {
       await save({ originRemoved: false })
       return { ok: true }
     }
-    case 'disconnect': await disconnect(); return { ok: true }
+    case 'disconnect': await ZaloCrmPort.stop(deps, message.uid); return { ok: true }
     case 'technical-report': return technicalReport()
     case 'group-names-retry': return retryNames()
     case 'contacts-refresh': return contactsRefresh()
@@ -3475,8 +3501,80 @@ const handleOwnPage = async message => {
     case 'history-more': return historyMore()
     case 'old-chats-more': return oldChatsMore()
     case 'halt-clear': return haltClear(message)
-    default: return undefined
+    default: return ZaloCrmPort.page(message, deps)
   }
+}
+/** Câu trả lời có tên, mã hay nội dung chat: phiên đổi trong lúc dựng thì bỏ, vì nó thuộc tài khoản hay danh sách chat ẩn trước đó. */
+const answered = async fn => {
+  const session = await ZaloCrmPort.session(await load())
+  const out = await fn()
+  const now = await ZaloCrmPort.session(await load())
+  if (now !== session) return { ok: false, session: now, error: 'account-changed' }
+  return session && out && typeof out === 'object' ? { ...out, session } : out
+}
+
+// ── Việc phần nền cho cổng CRM mượn ─────────────────────────────────────────────
+const forgotten = new Map() // uid → số lần bị xoá dữ liệu, để dừng lô tin đang phát lại
+/** Quên mọi thứ kho dùng chung giữ về một tài khoản. Sổ lời gọi Zalo và nhịp gọi giữ nguyên. */
+const forget = async uid => {
+  forgotten.set(uid, (forgotten.get(uid) || 0) + 1)
+  await clearHistory(uid)
+  await locked(async () => {
+    const state = await load()
+    const without = field => { const { [uid]: _gone, ...rest } = state[field] || {}; return rest }
+    await save({ msgSeen: without('msgSeen'), listOnly: without('listOnly'), setup: without('setup'), ...(state.history?.uid === uid ? { history: null } : {}) })
+    const { held = {} } = await chrome.storage.session.get('held')
+    await chrome.storage.session.set({ held: Object.fromEntries(Object.entries(held).filter(([, lot]) => lot.uid !== uid)) })
+  })
+}
+/** Phần `dropHiddenLocal` không dọn: ô nhớ của các đợt lấy tin và bốn kho lịch sử. Gọi trong `locked`. Sổ lời gọi không đổi nên hạn mức giữ nguyên. */
+const dropHistoryOf = async (uid, hidden) => {
+  const isHidden = id => hidden.has(id) || C.isHiddenGroup(hidden, id)
+  await panelWrite(async () => {
+    const { openChats = {} } = await chrome.storage.session.get('openChats')
+    const gone = Object.entries(openChats).filter(([, chat]) => chat?.ownerUid === uid && !chat.blocked && C.isHiddenChat(hidden, chat))
+    if (!gone.length) return
+    for (const [id] of gone) { openChats[id] = { ownerUid: uid, blocked: true }; bumpPanel(Number(id)) }
+    await chrome.storage.session.set({ openChats })
+  })
+  const state = await load(), patch = {}
+  if (state.pairedUid === uid && state.pairRestore?.chats) patch.pairRestore = { ...state.pairRestore, chats: state.pairRestore.chats.filter(chat => !C.isHiddenChat(hidden, chat)) }
+  if (Array.isArray(state.setup?.[uid]?.groups)) patch.setup = { ...state.setup, [uid]: { ...state.setup[uid], groups: state.setup[uid].groups.filter(id => !isHidden(id)) } }
+  if (state.historyRound?.uid === uid) patch.historyRound = C.settleRound({ ...state.historyRound, left: state.historyRound.left.filter(id => !isHidden(id)) })
+  if (Object.keys(patch).length) await save(patch)
+  const names = ['historyGroups', 'historyCount', 'historyIds']
+  await transact((_queue, _seen, _out, tx) => {
+    for (const name of names) tx.objectStore(name).openCursor(IDBKeyRange.bound([uid], [uid, []])).onsuccess = event => {
+      const cursor = event.target.result
+      if (!cursor) return
+      if (isHidden(cursor.value.groupId)) cursor.delete()
+      cursor.continue()
+    }
+  }, ['queue', 'seen', ...names])
+}
+/** Chat đang mở trong tab, cùng phép kiểm với bảng bên: chat ẩn hay chưa chắc chắn thì null. */
+const openChatOf = id => runInTab(id, async () => {
+  const seq = tabSeq.get(id) || 0
+  const state = await load(), uid = panelUids.get(id) || tabs.get(id) || ''
+  const { openChats = {}, hiddenIncomplete = {} } = await chrome.storage.session.get(['openChats', 'hiddenIncomplete'])
+  const ready = await panelHiddenReady(id, uid, state), latest = hiddenLatest.get(uid), chat = openChats[id]
+  const view = C.panelView({ paired: !!state.deviceToken, uid, pairedUid: state.pairedUid, hiddenKnown: ready && !!latest, hiddenOver: !!hiddenIncomplete[uid], hidden: await latestHidden(uid), serverChats: new Set(state.serverChats || []), chat, hasToken: true })
+  if ((tabSeq.get(id) || 0) !== seq || (appliedSeq.get(id) || 0) !== (recvSeq.get(id) || 0) || pendingOpen.has(id) || !['group', 'customer'].includes(view.show)) return null
+  const name = [...(state.selectedChats || []), ...(state.chatDirectory || [])].find(item => C.chatKey(item) === C.chatKey(chat))?.name || ''
+  return { threadId: chat.threadId, isGroup: chat.isGroup, name, seq }
+})
+const deps = {
+  connectFlow: connectStartAction, pair, load, save, disconnect, forget, announce, technicalReport, dropHistoryOf, openChat: openChatOf,
+  setPanelAuth: async auth => { const epoch = panelEpoch; return grantPanelAuth(auth, await load(), epoch) },
+  /** Có tab của đúng tài khoản đã ghép và mọi tab như vậy đã báo danh sách chat ẩn. */
+  hiddenKnown: async () => { const state = await load(); return await hiddenKnown(state) && [...tabs.values()].includes(state.pairedUid) },
+  /** Danh sách ẩn gần nhất đã nhận trong phiên Chrome này; chưa từng nhận thì null. */
+  hiddenSet: async uid => ((await chrome.storage.session.get('hiddenIds')).hiddenIds || {})[uid] ? latestHidden(uid) : null,
+  /** Chờ `fn(tập ẩn)` trong một lần giữ khoá, để không danh sách mới nào chen vào giữa. Chưa từng có danh sách thì không gọi. */
+  withHidden: (uid, fn) => locked(async () => {
+    const ids = ((await chrome.storage.session.get('hiddenIds')).hiddenIds || {})[uid]
+    return ids ? fn(new Set(ids)) : undefined
+  }),
 }
 /** Nhánh `page-event` của listener onMessage, đặt tên để test gửi sự kiện của một tài liệu tự dựng. Mọi câu lệnh trước `onPageEvent` đều đồng bộ. */
 const receivePageEvent = (message, sender) => {
@@ -3514,10 +3612,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === 'page-event' && sender.tab) work = receivePageEvent(message, sender)
   else if (['panel-view', 'panel-open-group', 'panel-tags', 'panel-quick-replies', 'panel-note', 'panel-tag', 'panel-open-crm'].includes(message?.type)) {
     work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) && Number.isInteger(message.tabId)
-      ? (message.type === 'panel-view' ? panelView(message.tabId) : message.type === 'panel-open-group' ? panelOpenGroup(message.tabId) : panelAction(message)) : Promise.resolve(undefined)
+      ? (message.type === 'panel-open-crm' ? panelAction(message) : answered(() => message.type === 'panel-view' ? panelView(message.tabId) : message.type === 'panel-open-group' ? panelOpenGroup(message.tabId) : panelAction(message))) : Promise.resolve(undefined)
   } else if (FRIEND_TYPES.includes(message?.type)) {
-    work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) ? friendsAction(message) : Promise.resolve(undefined)
-  } else work = ownPage ? handleOwnPage(message) : Promise.resolve(undefined)
+    work = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('panel.html')) ? answered(() => friendsAction(message)) : Promise.resolve(undefined)
+  } else if (ownPage) work = handleOwnPage(message)
+  else work = sender.id === chrome.runtime.id && sender.tab && sender.frameId === 0 && isZaloUrl(sender.url) ? (async () => ZaloCrmPort.tab(message, sender, deps))() : Promise.resolve(undefined)
   work.then(reply, () => reply({ ok: false, code: 'unexpected' }))
   return true
 })
@@ -3552,6 +3651,7 @@ chrome.tabs.onRemoved.addListener(id => {
 })
 // Ngắt kết nối, ghép lại, mã thiết bị bị thu hồi hay sai tài khoản: bỏ ngay lần hỏi chờ của liên kết cũ.
 chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && (changes.deviceToken || changes.blocked)) chatSendReset() })
+ZaloCrmPort.wake(deps).catch(() => {})
 runActive() // phần nền vừa thức dậy: di trú, rồi ô activeRun của lần chạy trước (nếu có) theo bảng C4b
 resumeLiveDocs().catch(() => {}) // tab Zalo đang chờ nhận lại lúc phần nền ngủ
 sweepHidden() // phần nền vừa thức dậy: làm lại phần dọn chat ẩn có thể đang dở

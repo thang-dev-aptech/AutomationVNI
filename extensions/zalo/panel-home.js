@@ -15,7 +15,7 @@
   const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
   const invalidate = () => { ++viewToken; lastView = null; moreError = chatsError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
-  const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.\n\nBạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.')) send({ type: 'disconnect' }) }
+  const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.\n\nBạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.')) send({ type: 'disconnect', uid: state?.account }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
   function iframe() { clear(); header(root, 'Chưa kết nối'); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
   function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill'); motionButton(h) }
