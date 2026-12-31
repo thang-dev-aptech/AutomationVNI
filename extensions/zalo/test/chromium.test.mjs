@@ -2327,8 +2327,9 @@ test('Chromium 1.7.0 nền: cổng CRM, đổi thẻ, xoá thẻ và dữ liệu
 })
 
 // Trang thật dùng tab đang hoạt động; tham số tab giúp kiểm tra trang như một tab tiện ích.
+/** Ghi qua `locked` như phần nền: ghi thẳng thì một lần `refreshSetup` đang chạy có thể ghi đè mất. */
 const setupDone = async (w, uid) => {
-  await w.run(w.sw, `(async () => { const { setup = {} } = await chrome.storage.local.get('setup'); await chrome.storage.local.set({ setup: { ...setup, [${JSON.stringify(uid)}]: { status: 'done', groups: [], startedAt: Date.now(), syncedAt: Date.now() } } }); announce(); return 1 })()`)
+  await w.run(w.sw, `locked(async () => { const { setup = {} } = await chrome.storage.local.get('setup'); await chrome.storage.local.set({ setup: { ...setup, [${JSON.stringify(uid)}]: { status: 'done', groups: [], startedAt: Date.now(), syncedAt: Date.now() } } }) }).then(() => { announce(); return 1 })`)
 }
 
 const panelScreen = async (w, page, tile) => {
@@ -4123,7 +4124,7 @@ test('Chromium 1.9.0 nền: xen với tên nhóm và tin cũ, cả hai chiều, 
     await w.waitFor(async () => of('friend-request').length === 2, 'chưa mời hai người', 40000)
     await w.touchGroups(['1002'])
     await w.waitFor(async () => of('names').length === 1 && of('friend-request').length >= 4, 'tên nhóm chưa xen vào', 90000)
-    await w.run(w.sw, `(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].groups = ['1001']; await chrome.storage.local.set({ setup, history: { uid: '${FRIEND_UID}', status: 'running', reason: '', eligibleAt: 0 } }) })()`)
+    await w.run(w.sw, `locked(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].groups = ['1001']; await chrome.storage.local.set({ setup, history: { uid: '${FRIEND_UID}', status: 'running', reason: '', eligibleAt: 0 } }) })`)
     // Nhóm 1002 được bổ sung vào danh sách 15 nhóm nên cũng được lấy tin cũ, sau nhóm 1001.
     await w.waitFor(async () => of('cloud').length >= 1 && w.crm.batch.status === 'done', 'tin cũ chưa xen vào', 120000)
     const kindOf = row => row.kind.startsWith('friend-') ? 'friend' : row.kind
@@ -4248,7 +4249,7 @@ test('Chromium 1.9.0 nền: friends-* chỉ nhận từ bảng bên, đủ đi�
     assert.equal((await friends(w, current)).error, 'network')
     w.crm.friendPanelReply = null
     const before = calls()
-    await w.run(w.sw, `(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].status = 'running'; setup['${FRIEND_UID}'].groups = null; await chrome.storage.local.set({ setup }) })()`)
+    await w.run(w.sw, `locked(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].status = 'running'; setup['${FRIEND_UID}'].groups = null; await chrome.storage.local.set({ setup }) })`)
     assert.deepEqual(await friends(w, current), { error: 'locked' })
     await setupDone(w, FRIEND_UID)
     await w.setStore({ blocked: true })
@@ -5588,7 +5589,7 @@ test('Chromium 1.10.0: đang lấy tin cũ và có lượt kết bạn chờ th�
   const w = await memberWorld(Object.fromEntries(ids.map(id => [id, memberInfo(2)])), world => { for (const id of ids) world.zalo.groups[id] = makeGroupHistory(id, 20) }, friendPeople(3))
   try {
     await w.waitFor(async () => w.crm.channel(FRIEND_UID).chats.length === ids.length, 'nhóm chưa được CRM xác nhận')
-    await w.run(w.sw, `(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].groups = ${JSON.stringify(ids)}; await chrome.storage.local.set({ setup, history: { uid: '${FRIEND_UID}', status: 'running', reason: '', eligibleAt: 0 } }) })()`)
+    await w.run(w.sw, `locked(async () => { const { setup } = await chrome.storage.local.get('setup'); setup['${FRIEND_UID}'].groups = ${JSON.stringify(ids)}; await chrome.storage.local.set({ setup, history: { uid: '${FRIEND_UID}', status: 'running', reason: '', eligibleAt: 0 } }) })`)
     await startFriends(w, 3)
     const cloud = () => w.zalo.requests.filter(row => row.kind === 'cloud')
     await w.waitFor(async () => cloud().length >= 1, 'tin cũ chưa chạy', 60000)

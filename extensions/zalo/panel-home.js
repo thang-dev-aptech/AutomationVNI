@@ -1,11 +1,11 @@
 'use strict'
 ;(() => {
-  const root = document.getElementById('panel'), core = globalThis.ZaloExtensionCore, panel = globalThis.ZaloPanel, friends = globalThis.ZaloFriends, members = globalThis.ZaloMembers, { icon } = globalThis.ZaloIcons
+  const root = document.getElementById('panel'), core = globalThis.ZaloExtensionCore, panel = globalThis.ZaloPanel, friends = globalThis.ZaloFriends, members = globalThis.ZaloMembers, { icon } = globalThis.ZaloIcons, { say } = globalThis.ZaloUi, profile = globalThis.ZaloPanelProfile
   const param = new URLSearchParams(location.search).get('tab')
   const pinned = param !== null && /^\d+$/.test(param) && Number.isSafeInteger(Number(param)) ? Number(param) : null
   const FOLLOW_DELAY = 800
-  let tabId = pinned, state = null, mode = '', lastView = null, moreError = '', chatsError = '', stateToken = 0, viewToken = 0
-  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
+  let tabId = pinned, state = null, mode = '', lastView = null, moreError = '', chatsError = '', stateToken = 0, viewToken = 0, followToken = 0
+  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = say(text); if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.onclick = fn; return b }
   const send = msg => chrome.runtime.sendMessage(msg).catch(() => null)
   /** Mọi lần thay màn đều qua đây: rời màn thành viên là bỏ danh sách và ngừng hỏi Zalo. */
@@ -13,29 +13,29 @@
   const open = () => state?.connected && ['done', 'skipped'].includes(state.setup?.status)
   const target = s => !s?.connected ? 'connect' : s.setup?.status === 'running' ? 'lock' : ['done', 'skipped'].includes(s.setup?.status) ? 'home' : 'lock'
   const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
-  const invalidate = () => { ++viewToken; lastView = null; moreError = chatsError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
+  const invalidate = () => { ++viewToken; ++followToken; lastView = null; moreError = chatsError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
-  const disconnect = () => { if (confirm('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.\n\nBạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.')) send({ type: 'disconnect' }) }
+  const disconnect = () => { if (confirm(say('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.\n\nBạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.'))) send({ type: 'disconnect', uid: state?.account }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
-  function iframe() { clear(); header(root, 'Chưa kết nối'); const frame = node('iframe', null, root); frame.src = 'popup.html?view=panel'; frame.title = 'Kết nối CRM' }
-  function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = 'assets/crm-logo.svg'; logo.alt = ''; node('strong', 'Zalo → CRM', h); node('span', status, h, 'pill'); motionButton(h) }
+  function iframe() { clear(); header(root, 'Chưa kết nối'); const frame = node('iframe', null, root); frame.src = profile.connectPage; frame.title = say('Kết nối CRM') }
+  function header(parent, status) { const h = node('header', null, parent, 'top'); const logo = node('img', null, h, 'logo'); logo.src = profile.logo; logo.alt = ''; node('strong', profile.brand, h); node('span', status, h, 'pill'); motionButton(h) }
   /** Nền động chạy mãi nên đầu bảng luôn có nút dừng; máy xin giảm chuyển động thì không có gì để dừng, CSS ẩn nút. */
-  const motionButton = parent => { const b = button(parent, '', () => {}); globalThis.ZaloUi.motionToggle(b, off => { const label = off ? 'Chạy nền động' : 'Dừng nền động'; b.replaceChildren(icon(off ? 'play' : 'pause', 16)); b.title = label; b.setAttribute('aria-label', label) }) }
+  const motionButton = parent => { const b = button(parent, '', () => {}); globalThis.ZaloUi.motionToggle(b, off => { const label = off ? 'Chạy nền động' : 'Dừng nền động'; b.replaceChildren(icon(off ? 'play' : 'pause', 16)); b.title = say(label); b.setAttribute('aria-label', say(label)) }) }
   /** Thanh tiến độ gốc của trình duyệt: trình đọc màn hình tự đọc được phần trăm theo nhãn. Chưa biết tổng thì không đặt `value`: thanh chạy không số. */
   const setBar = (p, task) => {
     const [value, max] = task.state === 'done' ? [1, 1] : task.state === 'waiting' ? [0, 1] : task.max > 0 ? [Math.min(task.value, task.max), task.max] : []
-    p.setAttribute('aria-label', `Tiến độ: ${task.label}`)
+    p.setAttribute('aria-label', say(`Tiến độ: ${task.label}`))
     if (max) { p.max = max; p.value = value } else p.removeAttribute('value')
   }
   /** Dòng chữ, hoặc đồng hồ đếm ngược `{ until, before, after }`: tới giờ thì đổi sang `after`. Đồng hồ không được đọc to mỗi giây. */
   const setText = (e, value) => {
     const timer = typeof value === 'object' && value
     if (timer) { Object.assign(e.dataset, { until: timer.until, before: timer.before, after: timer.after }); e.setAttribute('aria-live', 'off'); tick(e) }
-    else { for (const key of ['until', 'before', 'after']) delete e.dataset[key]; e.removeAttribute('aria-live'); if (e.textContent !== (value || '')) e.textContent = value || '' }
+    else { for (const key of ['until', 'before', 'after']) delete e.dataset[key]; e.removeAttribute('aria-live'); const text = say(value || ''); if (e.textContent !== text) e.textContent = text }
   }
   const tick = e => {
     const left = Math.ceil((Number(e.dataset.until) - Date.now()) / 1000)
-    const text = left > 0 ? `${e.dataset.before} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : e.dataset.after
+    const text = left > 0 ? `${say(e.dataset.before)} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : say(e.dataset.after)
     if (e.textContent !== text) e.textContent = text
   }
   setInterval(() => root.querySelectorAll('[data-until]').forEach(tick), 1000)
@@ -115,14 +115,29 @@
     if (resume) button(acts, 'Tiếp tục', () => send({ type: 'history-resume' }))
     if (stopped) button(acts, 'Bỏ qua, dùng luôn', () => send({ type: 'setup-skip', uid: state.pairedUid }))
   }
+  /** Hai bản tiện ích cùng chạy: báo ở trên mọi màn, vì lúc đó không có dữ liệu nào tới. */
+  function drawBlocked(reason) {
+    const box = document.getElementById('page-blocked')
+    if (!reason) return box?.remove()
+    if (box) return
+    const next = document.createElement('p'); next.id = 'page-blocked'; next.className = 'warnbox'; next.setAttribute('role', 'alert'); next.textContent = 'Đang bật cả bản CRM và bản độc lập. Hãy tắt một trong hai tiện ích rồi tải lại tab Zalo.'; root.before(next)
+  }
+  /** Câu báo ở màn Tin mẫu; bản CRM không có nên dòng này luôn ẩn. */
+  function drawReplyNotice() {
+    const line = root.querySelector('[data-part="reply-notice"]')
+    if (line) { line.textContent = state.replyNotice || ''; line.hidden = !state.replyNotice }
+  }
   function applyState(next) {
     if (!next) return
-    const previous = state, dest = target(next); state = next; friends.update(next); members.update(next)
-    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (mode === 'screen:old') drawOld(); else if (mode === 'screen:chat') drawChat(); else if (mode === 'screen:names') { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
+    drawBlocked(next.pageBlocked)
+    const previous = state, dest = target(next); state = next; friends.update(next); members.update(next); drawReplyNotice()
+    // Bản độc lập: đổi phiên (vừa ẩn một chat) hoặc chưa biết chat ẩn thì mọi thứ đang hiện phải bỏ. Bản CRM không có hai trường này.
+    const same = previous?.pairedUid === next.pairedUid && previous?.session === next.session && previous?.known === next.known
+    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && same) { if (mode === 'home') updateHome(); else if (mode === 'screen:old') drawOld(); else if (mode === 'screen:chat') drawChat(); else if (mode === 'screen:names') { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
     // iframe kết nối tự nghe state-changed: dựng lại sẽ làm mất bước ghép đang dở.
     if (dest === 'connect' && mode === 'connect') return
     // Đang ở màn Kết nối CRM mở từ màn khoá/màn ô: giữ nguyên khi vẫn cùng UID đã ghép.
-    if (mode === 'screen:connect' && next.connected && previous?.pairedUid === next.pairedUid) return
+    if (mode === 'screen:connect' && next.connected && same) return
     invalidate(); mode = dest; if (dest === 'connect') iframe(); else if (dest === 'lock') lock(); else { home(); refreshView() }
   }
   // true khi trạng thái hiện giữ là mới (vừa áp, hoặc state-changed mới hơn đã áp); false khi get-state lỗi.
@@ -133,12 +148,11 @@
     applyState(next); return true
   }
   /** Màn Thành viên nhóm chỉ cần biết nhóm nào đang mở trong Zalo. Bấm lướt qua nhiều nhóm thì đợi nhóm cuối, để không hỏi Zalo thừa. */
-  let followToken = 0
   async function followGroup(delay = 0) {
     const token = ++followToken, current = () => token === followToken && mode === 'screen:members'
     if (delay) { await new Promise(done => setTimeout(done, delay)); if (!current()) return }
     const answer = tabId == null ? null : await send({ type: 'panel-open-group', tabId })
-    if (!current() || answer?.tabId !== tabId || answer.waiting) return
+    if (!current() || answer?.tabId !== tabId || answer.waiting || answer.session !== undefined && answer.session !== state.session) return
     if (answer.reload) return followGroup(FOLLOW_DELAY)
     members.follow(answer.group)
   }
@@ -241,12 +255,12 @@
     clear(); const title = ({customer:'Khách đang chat', tags:'Thẻ', notes:'Ghi chú', history:'Lịch sử', replies:'Tin mẫu', chat:'Chat', old:'Tin cũ', names:'Tên nhóm', hidden:'Chat ẩn', connect:'Kết nối CRM', friends:'Kết bạn', members:'Thành viên nhóm'})[id] || id
     const line = node('div', null, root, 'head-line')
     button(line, title, () => { if (open()) { mode = 'home'; home(); if (!lastView) refreshView() } else { mode = ''; applyState(state) } }, 'head').prepend(icon('back', 18)); motionButton(line)
-    if (id === 'connect') { const f = node('iframe', null, root); f.src = 'popup.html?view=panel'; f.title = title; return }
+    if (id === 'connect') { const f = node('iframe', null, root); f.src = profile.connectPage; f.title = say(title); return }
     const body = node('div', null, root, 'body')
     if (id === 'friends') return friends.render(body, state)
     if (id === 'members') { members.render(body, state); followGroup(); return }
     if (['customer','tags','notes','history'].includes(id)) panel.renderCustomerScreen(body, id, lastView)
-    else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else panel.renderRepliesScreen(body, lastView) }
+    else if (id === 'replies') { if (!['customer', 'group'].includes(lastView?.show)) node('p', lockedText(), body); else { node('p', '', body, 'muted').dataset.part = 'reply-notice'; drawReplyNotice(); panel.renderRepliesScreen(body, lastView) } }
     else if (id === 'hidden') node('p', 'Chat ẩn được lọc và không bao giờ rời trình duyệt.', body)
     else if (id === 'chat') renderChat(body)
     else if (id === 'old') renderOld(body)
@@ -313,7 +327,7 @@
   }
   function buildSwitch(box) {
     const section = node('section', null, box), toggle = choiceButton(section, '', () => { if (Date.now() >= settledAt) answerPeople(toggle.getAttribute('aria-checked') !== 'true') }, 'switch')
-    section.tabIndex = -1; section.setAttribute('aria-label', 'Đưa bạn bè lên CRM') // chỗ đứng của bàn phím sau khi trả lời thẻ: Enter ở đây không làm gì
+    section.tabIndex = -1; section.setAttribute('aria-label', say('Đưa bạn bè lên CRM')) // chỗ đứng của bàn phím sau khi trả lời thẻ: Enter ở đây không làm gì
     toggle.classList.remove('btn-outline-primary'); toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-describedby', 'people-status people-note')
     node('span', 'Đưa bạn bè lên CRM', toggle); node('span', null, toggle, 'track').setAttribute('aria-hidden', 'true')
     const status = node('p', '', section, 'muted'); status.id = 'people-status'; status.dataset.part = 'status'; status.setAttribute('role', 'status')
@@ -321,7 +335,7 @@
   /** Cập nhật tại chỗ; chỉ dựng lại khi đổi giữa thẻ và công tắc. */
   function drawPeople() {
     const box = root.querySelector('[data-part="people"]'); if (!box) return
-    const p = state.people, kind = !p ? '' : !p.pendingOff && p.choice === 'chua-tra-loi' ? 'card' : 'switch'
+    const p = profile.people ? state.people : null, kind = !p ? '' : !p.pendingOff && p.choice === 'chua-tra-loi' ? 'card' : 'switch'
     if (box.dataset.kind !== kind) {
       const held = box.contains(document.activeElement)
       if (box.dataset.kind === 'card' && kind === 'switch') settledAt = Date.now() + SETTLE_MS
@@ -343,37 +357,40 @@
     for (const b of box.querySelectorAll('button')) b.setAttribute('aria-disabled', String(declining || agreeing && b.dataset.refuses !== 'true'))
     setText(box.querySelector('[data-part="note"]'), peopleNote?.key === peopleKey(p) ? peopleNote.text : '')
   }
+  /** Phụ đề của các ô theo trạng thái, không theo chat đang mở. */
+  const tileSubs = () => ({ friends: friends.sub(), chat: `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, old: oldSub(), names: namesSub(), connect: state.crmName || '', halt: state.halt ? core.stopText(state.halt.reason) : '' })
+  const homeContext = () => ({ state, view: lastView, blocked: !lastView || ['blocked', 'no-chat', 'not-paired'].includes(lastView.show), subs: tileSubs() })
+  function drawNotice() {
+    const box = root.querySelector('[data-part="notice"]'), next = profile.notice(homeContext()), key = JSON.stringify(next); if (!box || box.dataset.key === key) return
+    box.dataset.key = key; box.replaceChildren(); box.hidden = !next
+    if (next) button(box, next.text, () => act(next.action))
+  }
   function updateHome() {
-    const subs = { friends: friends.sub(), chat: `${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`, old: oldSub(), names: namesSub(), connect: state.crmName || '' }
-    for (const [id, text] of Object.entries(subs)) { const el = root.querySelector(`[data-tile="${id}"] .sub`); if (el) el.textContent = text }
-    drawWork(); drawPeople()
+    const subs = tileSubs()
+    for (const [id, text] of Object.entries(subs)) { const el = root.querySelector(`[data-tile="${id}"] .sub`); if (el) el.textContent = say(text) }
+    drawWork(); drawPeople(); drawNotice()
     root.querySelector('[data-tile="old"]')?.classList.toggle('warning', !!state.halt)
     const existing = root.querySelector('[data-tile="halt"]')
     if (!state.halt) existing?.remove()
-    else if (existing) existing.querySelector('.sub').textContent = core.stopText(state.halt.reason)
-    else { const grid = root.querySelector('[data-tile="disconnect"]')?.parentElement; if (grid) { const tile = button(grid, '', clearHalt, 'tile'); tile.dataset.tile = 'halt'; node('span', null, tile, 'ic').append(icon('shield', 18)); const content = node('span', null, tile); node('span', 'Gỡ dừng an toàn', content, 'lb'); node('span', core.stopText(state.halt.reason), content, 'sub') } }
+    else if (!existing) { const grid = root.querySelector('[data-tile="disconnect"]')?.parentElement; if (grid) { const tile = button(grid, '', clearHalt, 'tile'); tile.dataset.tile = 'halt'; node('span', null, tile, 'ic').append(icon('shield', 18)); const content = node('span', null, tile); node('span', 'Gỡ dừng an toàn', content, 'lb'); node('span', core.stopText(state.halt.reason), content, 'sub') } }
     root.querySelector('input.search')?.oninput?.() // ô vừa thêm/bớt cũng theo bộ lọc đang gõ
   }
   /** Vì sao ô khách đang khoá: chờ trang Zalo, chưa bấm chat nào, hay chat không được hiện. */
   const lockedText = () => !lastView || lastView.waiting ? 'Đang chờ tab Zalo' : lastView.show === 'no-chat' ? 'Bấm một chat trong Zalo' : lastView.show === 'not-paired' ? 'Chưa kết nối CRM' : 'Không hiện cho chat này'
+  const NEEDS_CHAT = ['customer', 'tags', 'notes', 'history'] // ô chỉ dùng được khi đang mở một chat
+  const act = action => action === 'refresh' ? refresh() : action === 'open-crm' ? crm() : profile.openPage ? profile.openPage(action.slice('page:'.length)) : crm(action.slice('page:'.length))
   function home() {
-    clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); node('div', null, body).dataset.part = 'people'; drawPeople(); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = 'Tìm chức năng…'
+    clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); node('div', null, body).dataset.part = 'people'; drawPeople(); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = say('Tìm chức năng…')
+    node('div', null, body, 'warnbox').dataset.part = 'notice'; drawNotice()
     const work = node('div', null, body, 'work'); work.dataset.part = 'work'; node('div', null, work, 'rows'); node('p', '', work, 'muted').setAttribute('role', 'status'); drawWork()
-    const blocked = !lastView || ['blocked', 'no-chat', 'not-paired'].includes(lastView.show), data = lastView?.data || {}, c = data.customer
-    const groups = [
-      ['KHÁCH HÀNG', [['user','Khách đang chat','customer', c?.displayName || (data.kind === 'group' ? 'Nhóm' : (!lastView || lastView.show === 'no-chat') ? 'Chưa mở chat' : 'Chưa có trong CRM')], ['tag','Thẻ','tags',`${c?.tags?.length || 0} thẻ`], ['note','Ghi chú','notes',`${data.notes?.length || 0} ghi chú`], ['clock','Lịch sử','history',''], ['user-plus','Kết bạn','friends',friends.sub()], ['users','Thành viên nhóm','members','Của nhóm đang mở']]],
-      ['TIN MẪU', [['message','Tin mẫu','replies','Bấm để chép']]],
-      ['DỮ LIỆU CRM', [['inbox','Xuất hội thoại','inbox',''], ['users','File khách','customers',''], ['tags','Nhãn Zalo','disabled','Sắp có']]],
-      ['ĐỒNG BỘ', [['refresh','Chat','chat',`${state.chats?.length || 0} chat · ${state.queueCount || 0} chờ`], ['archive','Tin cũ','old',oldSub()], ['group','Tên nhóm','names',namesSub()], ['eye-off','Chat ẩn','hidden','Đang lọc']]],
-      ['HỆ THỐNG', [['link','Kết nối CRM','connect',state.crmName || ''], ['copy','Chép báo cáo','report',''], ...(state.halt ? [['shield','Gỡ dừng an toàn','halt',core.stopText(state.halt.reason)]] : []), ['unlink','Ngắt kết nối','disconnect','']]]
-    ]
+    const context = homeContext(), groups = profile.groups(context)
     for (const [name, items] of groups) { const section = node('section', null, body, 'sec'); const heading = button(section, name, () => { section.dataset.collapsed = section.dataset.collapsed ? '' : '1'; search.oninput() }, 'sh'); heading.append(icon('chevron-up', 14)); const grid = node('div', null, section, 'grid'); for (const [shape,label,id,sub] of items) {
-      const off = id === 'disabled' || (name === 'KHÁCH HÀNG' && !['friends', 'members'].includes(id) && blocked); const tile = button(grid, '', () => { if (off) return; if (id === 'report') return report(tile); if (id === 'disconnect') return disconnect(); if (id === 'halt') return clearHalt(); if (id === 'inbox' || id === 'customers') return crm(id); mode = `screen:${id}`; screen(id) }, `tile${off ? ' off' : ''}${id === 'old' && state.halt ? ' warning' : ''}`)
+      const off = id === 'disabled' || (NEEDS_CHAT.includes(id) && context.blocked); const tile = button(grid, '', () => { if (off) return; if (id === 'report') return report(tile); if (id === 'disconnect') return disconnect(); if (id === 'halt') return clearHalt(); if (id === 'inbox' || id === 'customers') return crm(id); if (id.startsWith('page:')) return act(id); mode = `screen:${id}`; screen(id) }, `tile${off ? ' off' : ''}${id === 'old' && state.halt ? ' warning' : ''}`)
       tile.dataset.tile = id; node('span', null, tile, 'ic').append(icon(shape, 18)); const content = node('span', null, tile); node('span', label, content, 'lb'); node('span', off && id !== 'disabled' ? lockedText() : sub, content, 'sub')
     } }
     // Đọc ô từ DOM mỗi lần lọc: ô Gỡ dừng an toàn có thể được updateHome() thêm sau lần vẽ này.
     search.oninput = () => { for (const tile of body.querySelectorAll('.tile')) tile.hidden = !core.matchFeature(tile.querySelector('.lb')?.textContent || '', search.value); for (const section of body.querySelectorAll('.sec')) { section.hidden = ![...section.querySelectorAll('.tile')].some(t => !t.hidden); section.querySelector('.grid').hidden = !!section.dataset.collapsed && !search.value.trim() } } // thu gọn là lựa chọn của người dùng (data-collapsed); đang tìm thì tạm mở, xoá chữ thì trả về
-    const bar = node('div', null, root, 'bar'); button(bar, 'Mở CRM', () => crm()).prepend(icon('external-link')); button(bar, 'Làm mới', refresh).prepend(icon('refresh'))
+    const bar = node('div', null, root, 'bar'); for (const [shape, label, action] of profile.bar(context)) button(bar, label, () => act(action)).prepend(icon(shape))
   }
   friends.onChange(() => { if (mode === 'home' && state) updateHome(); members.update() })
   members.onFollow(() => { mode = 'screen:friends'; screen('friends') })

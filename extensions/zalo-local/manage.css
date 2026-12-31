@@ -1,0 +1,50 @@
+/* Trang Bắt đầu và trang quản lý của bản độc lập, nạp sau Bootstrap và ui.css. */
+body.start { margin: 0; font-size: 14px; }
+body.start main { max-width: 460px; margin: 0 auto; padding: 20px 16px; display: grid; gap: 14px; }
+body.start h1 { margin: 0; font-size: 19px; line-height: 1.3; font-weight: 700; }
+body.start p { margin: 0; }
+.account { font-weight: 600; }
+.account.missing { padding: 10px 12px; border-radius: 10px; background: #FFF3E8; font-weight: 400; }
+.facts { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+
+/* ---- Trang quản lý ---- */
+body.manage { margin: 0; font-size: 15px; }
+.manage .bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--bs-border-color); background: rgb(255 255 255 / 94%); }
+.manage .bar .account { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bs-secondary-color); font-weight: 400; }
+.manage .bar .btn { width: 34px; height: 34px; padding: 0; }
+.frame { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 24px; max-width: 1180px; margin: 0 auto; padding: 20px; }
+#nav { position: sticky; top: 76px; align-self: start; display: grid; gap: 4px; }
+#nav a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; color: var(--bs-body-color); text-decoration: none; }
+#nav a:hover { background: #E6F0FB; }
+#nav a[aria-current] { background: var(--ui-blue); color: #fff; font-weight: 600; }
+#nav a:focus-visible, #view a:focus-visible { outline: 2px solid var(--ui-blue); outline-offset: 2px; }
+#view { display: grid; gap: 16px; align-content: start; outline: 0; }
+#view h1 { margin: 0; font-size: 22px; font-weight: 700; }
+#view h2 { margin: 0; font-size: 16px; font-weight: 700; }
+#view p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#view .card { padding: 16px; display: grid; gap: 12px; }
+#view label { display: grid; gap: 4px; font-weight: 600; }
+#view label.check { display: flex; align-items: center; gap: 10px; }
+#view label :is(input, select, textarea) { font-weight: 400; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.line > .grow { flex: 1 1 220px; min-width: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.scroll { overflow-x: auto; }
+#view table { width: 100%; border-collapse: collapse; }
+#view :is(th, td) { padding: 9px 10px; border-bottom: 1px solid var(--bs-border-color); text-align: left; vertical-align: top; }
+#view th { font-size: 13px; color: var(--bs-secondary-color); white-space: nowrap; }
+#view td { overflow-wrap: anywhere; }
+#view .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--bs-border-color); background: #fff; font-size: 13px; }
+.chip i { width: 9px; height: 9px; border-radius: 50%; }
+.chip .btn { padding: 0 2px; border: 0; background: none; line-height: 1; }
+.item { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--bs-border-color); }
+.item:first-child { border-top: 0; }
+.late { color: #B3261E; font-weight: 600; }
+.btn-danger { --bs-btn-bg: #B3261E; --bs-btn-border-color: #B3261E; }
+#toast { position: fixed; left: 50%; bottom: 20px; z-index: 3; transform: translateX(-50%); max-width: min(560px, calc(100vw - 32px)); margin: 0; padding: 12px 16px; border-radius: 12px; background: #101828; color: #fff; box-shadow: 0 10px 30px rgb(11 31 79 / 25%); }
+@media (max-width: 760px) {
+  .frame { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px; }
+  #nav { position: static; display: flex; overflow-x: auto; }
+  #nav a { white-space: nowrap; }
+}

@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
+import { DEV_KEY } from '../scripts/build-extension.mjs'
+import { buildLocal, LOCAL_KEY } from '../../zalo-local/build.mjs'
 
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 export const SECRETS = { sessionKey: randomBytes(32), imei: 'IMEI-SECRET-MARKER-98765' }
@@ -635,23 +637,26 @@ export const makeGroupHistory = (groupId, count, offset = 0n) => Array.from({ le
   msgId: String(BigInt(groupId) * 10n ** 13n + offset + BigInt(count - i)), uidFrom: 'member-1', idTo: groupId, dName: 'Thành viên', ts: String(Date.now() - i * 60000), msgType: 'webchat', content: `lich-su-${groupId}-${i}`,
 }))
 
+const extensionHex = key => createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32)
+
 /**
  * Bản chép của tiện ích cho test (không đụng bản thật): Zalo và CRM thay bằng máy chủ giả trên 127.0.0.1, bỏ `key`
  * để ID tiện ích tính từ đường dẫn bản chép như mọi bản giải nén khác. `edit(manifest)` sửa thêm nếu test cần.
  */
-export const prepareCopy = ({ extension, zaloPort, crmPort, edit }) => {
+export const prepareCopy = ({ extension, zaloPort, crmPort, edit, local = false, key = '' }) => {
   const manifestPath = join(extension, 'manifest.json'); const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const fakeZalo = `http://127.0.0.1:${zaloPort}/*`
   const crmOrigin = crmPort ? `http://127.0.0.1:${crmPort}` : null
-  delete manifest.key
+  if (key) manifest.key = key
+  else delete manifest.key
   manifest.host_permissions = [fakeZalo, ...(crmOrigin ? [`${crmOrigin}/*`] : [])]
-  manifest.externally_connectable = { matches: crmOrigin ? [`${crmOrigin}/*`] : ['http://127.0.0.1:1/*'] }
-  manifest.content_security_policy = { extension_pages: `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' https://*.zadn.vn; connect-src ${crmOrigin || "'none'"}` }
+  if (!local) manifest.externally_connectable = { matches: crmOrigin ? [`${crmOrigin}/*`] : ['http://127.0.0.1:1/*'] }
+  if (!local) manifest.content_security_policy = { extension_pages: `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; img-src 'self' https://*.zadn.vn; connect-src ${crmOrigin || "'none'"}` }
   manifest.content_scripts.forEach(script => { script.matches = [fakeZalo] })
   edit?.(manifest)
   writeFileSync(manifestPath, JSON.stringify(manifest))
-  writeFileSync(join(extension, 'crm-origins.js'), `'use strict'\nglobalThis.ZaloCrmOrigins = Object.freeze(${JSON.stringify(crmOrigin ? [{ origin: crmOrigin, name: 'CRM giả', openPath: '/settings?tab=zalo-personal' }] : [])}.map(Object.freeze))\n`)
-  return [...createHash('sha256').update(extension).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
+  if (!local) writeFileSync(join(extension, 'crm-origins.js'), `'use strict'\nglobalThis.ZaloCrmOrigins = Object.freeze(${JSON.stringify(crmOrigin ? [{ origin: crmOrigin, name: 'CRM giả', openPath: '/settings?tab=zalo-personal' }] : [])}.map(Object.freeze))\n`)
+  return [...(key ? extensionHex(key) : createHash('sha256').update(extension).digest('hex').slice(0, 32))].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('')
 }
 
 /**
@@ -701,25 +706,41 @@ export const createWorld = async (options = {}) => {
   const crm = createCrm(); const zalo = createZalo()
   crm.port = await listen(crm.server); zalo.port = await listen(zalo.server)
   const root = mkdtempSync(join(tmpdir(), 'zalo-extension-e2e-'))
-  const extension = join(root, 'extension'); const profile = join(root, 'profile')
-  cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
-  // Chỉ test, trên bản chép: groupHostOk chấp nhận loopback http. Bản thật không đổi (core.test.mjs kiểm riêng).
-  const corePath = join(extension, 'core.js'); const coreText = readFileSync(corePath, 'utf8')
-  const relaxed = coreText.replace(/^ {2}const groupHostOk = .*$/m, "  const groupHostOk = url => url.protocol === 'http:' && url.hostname === '127.0.0.1'")
-  assert.notEqual(relaxed, coreText, 'không thay được dòng groupHostOk')
-  if (options.relax !== false) writeFileSync(corePath, relaxed)
-  // Chỉ test, trên bản chép: giờ Việt Nam mà trang kiểm trước khi kết bạn lấy từ __testHour (mặc định 10 giờ), để test chạy được cả ban đêm.
-  const hookPath = join(extension, 'hook.js'); const hookText = readFileSync(hookPath, 'utf8')
-  const daytime = hookText.replace('new Date(Date.now() + 7 * 3600000).getUTCHours()', '(globalThis.__testHour ?? 10)')
-  assert.notEqual(daytime, hookText, 'không thay được dòng kiểm giờ kết bạn')
-  writeFileSync(hookPath, daytime)
-  const extId = prepareCopy({ extension, zaloPort: zalo.port, crmPort: crm.port })
+  const profile = join(root, 'profile'), variant = options.variant || 'crm', both = variant === 'both'
+  /** Một bản chép đã sửa cho test; `ban` ghi tên bản vào mỗi lời gọi Zalo để biết bản nào đã phát. */
+  const prepare = (extension, local) => {
+    // Chỉ test, trên bản chép: groupHostOk chấp nhận loopback http. Bản thật không đổi (core.test.mjs kiểm riêng).
+    const corePath = join(extension, 'core.js'); const coreText = readFileSync(corePath, 'utf8')
+    const relaxed = coreText.replace(/^ {2}const groupHostOk = .*$/m, "  const groupHostOk = url => url.protocol === 'http:' && url.hostname === '127.0.0.1'")
+    assert.notEqual(relaxed, coreText, 'không thay được dòng groupHostOk')
+    if (options.relax !== false) writeFileSync(corePath, relaxed)
+    // Chỉ test, trên bản chép: giờ Việt Nam mà trang kiểm trước khi kết bạn lấy từ __testHour (mặc định 10 giờ), để test chạy được cả ban đêm.
+    const hookPath = join(extension, 'hook.js'); const hookText = readFileSync(hookPath, 'utf8')
+    let daytime = hookText.replace('new Date(Date.now() + 7 * 3600000).getUTCHours()', '(globalThis.__testHour ?? 10)')
+    assert.notEqual(daytime, hookText, 'không thay được dòng kiểm giờ kết bạn')
+    if (both) {
+      const tagged = daytime.replace(/(nativeFetch\.call\(globalThis, )(record\.url|url\.href)/g, `$1$2 + ($2.includes('?') ? '&' : '?') + 'ban=${local ? 'local' : 'crm'}'`)
+      assert.notEqual(tagged, daytime, 'không gắn được tên bản vào lời gọi Zalo')
+      daytime = tagged
+    }
+    writeFileSync(hookPath, daytime)
+    return prepareCopy({ extension, zaloPort: zalo.port, crmPort: local ? 0 : crm.port, local, key: both ? (local ? LOCAL_KEY : DEV_KEY) : '', edit: options.edit })
+  }
+  let extension = '', extId = '', localId = ''
+  if (variant !== 'crm') { extension = buildLocal(root).dir; extId = localId = prepare(extension, true) }
+  if (variant !== 'local') {
+    extension = join(root, 'extension')
+    cpSync(fileURLToPath(new URL('..', import.meta.url)), extension, { recursive: true, filter: file => !file.includes('/test') })
+    extId = prepare(extension, false)
+  }
   crm.extId = extId
+  const folders = (both ? [join(root, 'local'), extension] : [extension]).join(',')
+  const popupPage = options.popupPage || (variant === 'local' ? 'start.html' : 'popup.html')
   const binary = existsSync('/usr/lib/chromium/chromium') ? '/usr/lib/chromium/chromium' : (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : 'chromium')
-  const w = { crm, zalo, root, extension, profile, binary, options }
+  const w = { crm, zalo, root, extension, profile, binary, options, localId }
   w.extId = extId
   w.launch = async () => {
-    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', `--host-resolver-rules=MAP *.zadn.vn ~NOTFOUND${options.initialUrl ? ', MAP example.com ~NOTFOUND' : ''}`, options.initialUrl || 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    w.browser = spawn(binary, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--disable-extensions-except=${folders}`, `--load-extension=${folders}`, '--disable-features=DisableLoadExtensionCommandLineSwitch', `--host-resolver-rules=MAP *.zadn.vn ~NOTFOUND${options.initialUrl ? ', MAP example.com ~NOTFOUND' : ''}`, options.initialUrl || 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
     const debugUrl = await new Promise((resolve, reject) => {
       let stderr = ''; const timer = setTimeout(() => reject(new Error(`Chromium CDP timeout: ${stderr.slice(-300)}`)), 20000)
       w.browser.stderr.on('data', data => { stderr += data; const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]) } })
@@ -745,7 +766,7 @@ export const createWorld = async (options = {}) => {
     w.zaloTab = old.length ? await w.attach(old[0].targetId) : await w.target(zaloUrl)
     for (const extra of old.slice(1)) await w.call('Target.closeTarget', { targetId: extra.targetId })
     await delay(1500)
-    w.popup = await w.target(`chrome-extension://${extId}/popup.html`)
+    w.popup = await w.target(`chrome-extension://${extId}/${popupPage}`)
     for (let i = 0; i < 50; i++) { await delay(200); if (await w.run(w.popup, '!!globalThis.chrome?.runtime?.sendMessage').catch(() => false)) break }
     await w.attachWorker()
   }
@@ -774,6 +795,16 @@ export const createWorld = async (options = {}) => {
   /** Tắt hẳn Chromium rồi mở lại cùng hồ sơ: mất storage.session và bộ nhớ, còn storage.local và IndexedDB. */
   w.killBrowser = async () => { try { w.cdp?.close() } catch {}; try { w.browser?.kill('SIGKILL') } catch {}; await delay(800) }
   w.restartBrowser = async () => { await w.killBrowser(); await w.launch() }
+  /** Bản độc lập: bấm Bắt đầu trên trang Bắt đầu, không có CRM nào. */
+  w.begin = async (name = zalo.name) => {
+    await w.waitFor(async () => w.run(w.popup, `document.querySelector('#account').textContent.includes(${JSON.stringify(name)}) && !document.querySelector('#start').disabled`), 'trang Bắt đầu không nhận ra tài khoản')
+    await w.run(w.popup, "document.querySelector('#start').click()", true)
+    await w.waitFor(async () => (await w.state()).connected, 'bấm Bắt đầu mà chưa vào được', 30000)
+  }
+  /** Mọi dòng của một bảng trong kho riêng của bản độc lập. */
+  w.rows = async name => JSON.parse(await w.run(w.popup, `new Promise((res,rej)=>{const r=indexedDB.open('vni-zalo-local');r.onerror=()=>rej(r.error);r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('${name}')){db.close();return res('[]')}const q=db.transaction('${name}').objectStore('${name}').getAll();q.onsuccess=()=>{db.close();res(JSON.stringify(q.result))}}})`))
+  /** Trang riêng gửi việc cho phần nền kèm phiên hiện tại. */
+  w.op = async (op, extra = {}) => { const { session, account } = await w.state(); return w.sendMessage({ type: 'local', op, session, uid: account, ...extra }) }
   w.waitFor = async (fn, message, timeout = 15000) => {
     const until = Date.now() + timeout
     while (Date.now() < until) { if (await fn()) return; await delay(200) }

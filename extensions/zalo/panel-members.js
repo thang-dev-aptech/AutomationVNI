@@ -3,7 +3,7 @@
 // Vào màn là mở luôn nhóm đang mở trong Zalo. Trong lúc đợi Zalo, cả bảng được khoá bằng một hộp có nút Dừng.
 // Danh sách chỉ có trong lúc màn này mở. Phần nền giữ mã và tên, màn chỉ nói ai được tick. Không có nút chọn cả nhóm.
 ;(() => {
-  const core = globalThis.ZaloExtensionCore, friends = globalThis.ZaloFriends
+  const core = globalThis.ZaloExtensionCore, friends = globalThis.ZaloFriends, { say: T } = globalThis.ZaloUi
   const { node, button, ask, PERSON, contactRow, MAX_PEOPLE, MAX_MESSAGE } = friends.shared
   const SHOWN = 100, PING = 20000
   const PROBLEM = {
@@ -44,7 +44,7 @@
     const box = node('dialog', null, root, 'wait'); box.dataset.part = 'wait'; box.setAttribute('closedby', 'none'); box.setAttribute('aria-labelledby', 'wait-title')
     const title = node('h1', 'Đang hỏi Zalo', box); title.id = 'wait-title'; title.tabIndex = -1; title.autofocus = true
     ui.waitName = node('p', s.group.name, box, 'nm'); ui.waitText = node('p', '', box); ui.waitText.setAttribute('role', 'status')
-    ui.waitBar = node('progress', null, box); ui.waitBar.setAttribute('aria-label', 'Đang lấy tên thành viên')
+    ui.waitBar = node('progress', null, box); ui.waitBar.setAttribute('aria-label', T('Đang lấy tên thành viên'))
     ui.waitNext = node('p', '', box, 'muted'); ui.waitNext.setAttribute('aria-live', 'off')
     node('p', 'Bảng tạm khoá để không bấm nhầm làm mất danh sách. Giữ tab Zalo mở.', box, 'muted')
     ui.early = button(box, 'Dùng luôn phần đã có', () => { ui.free = true; drawMembers() })
@@ -63,7 +63,7 @@
     setBar(ui.waitBar, view, total)
     const next = state?.setup?.now?.nextCallAt || 0
     if (next > Date.now()) Object.assign(ui.waitNext.dataset, { until: next, before: 'Hỏi Zalo lần kế tiếp sau', after: 'Đang đợi Zalo trả lời' })
-    else { for (const key of ['until', 'before', 'after']) delete ui.waitNext.dataset[key]; ui.waitNext.textContent = 'Đang đợi Zalo trả lời' }
+    else { for (const key of ['until', 'before', 'after']) delete ui.waitNext.dataset[key]; ui.waitNext.textContent = T('Đang đợi Zalo trả lời') }
     ui.early.hidden = !view.people.some(person => person.name)
     if (!box.open) box.showModal()
   }
@@ -135,7 +135,7 @@
     const session = friends.session(); if (s.key !== session.key) s = fresh(session.key)
     s.staffId = session.staffId; seq = session.seq
     node('p', 'Bấm mở một nhóm trong Zalo thì màn này tự hiện thành viên của nhóm đó.', root, 'muted'); offer(root)
-    const label = node('label', 'Hoặc chọn nhóm ở đây', root); ui.search = node('input', null, label, 'search'); ui.search.type = 'search'; ui.search.placeholder = 'Tìm tên nhóm'; ui.search.maxLength = 100; ui.search.value = s.search
+    const label = node('label', 'Hoặc chọn nhóm ở đây', root); ui.search = node('input', null, label, 'search'); ui.search.type = 'search'; ui.search.placeholder = T('Tìm tên nhóm'); ui.search.maxLength = 100; ui.search.value = s.search
     ui.search.addEventListener('input', () => { s.search = ui.search.value; s.shown = SHOWN; drawGroups() })
     ui.groups = node('div', null, root, 'groups'); ui.groups.dataset.part = 'groups'
     ui.more = button(root, 'Xem thêm', () => { s.shown += SHOWN; drawGroups() }); ui.empty = node('p', '', root, 'muted'); ui.empty.setAttribute('role', 'status')
@@ -148,7 +148,7 @@
       .filter(group => group.id && !seen.has(group.id) && seen.add(group.id) && core.normalizeQuickReplySearch(group.name).includes(text))
     const shown = groups.slice(0, s.shown), mark = JSON.stringify(shown)
     ui.more.hidden = groups.length <= shown.length
-    ui.empty.textContent = groups.length ? '' : text ? 'Không tìm thấy nhóm nào.' : 'Chưa thấy nhóm nào. Mở Zalo và chờ đồng bộ xong.'
+    ui.empty.textContent = T(groups.length ? '' : text ? 'Không tìm thấy nhóm nào.' : 'Chưa thấy nhóm nào. Mở Zalo và chờ đồng bộ xong.')
     if (ui.mark === mark) return // trạng thái mới tới liên tục: không dựng lại, để con trỏ và chỗ cuộn đứng yên
     ui.mark = mark
     const at = ui.groups.contains(document.activeElement) ? document.activeElement.dataset.id : null
@@ -165,18 +165,18 @@
     offer(root); ui.box = lockBox(root)
     const title = node('h2', group.name, root); title.tabIndex = -1
     ui.status = node('p', '', root, 'muted'); ui.status.setAttribute('role', 'status')
-    ui.bar = node('progress', null, root); ui.bar.setAttribute('aria-label', 'Đang lấy tên thành viên')
+    ui.bar = node('progress', null, root); ui.bar.setAttribute('aria-label', T('Đang lấy tên thành viên'))
     ui.problem = node('p', '', root, 'warnbox'); ui.problem.setAttribute('role', 'alert'); ui.again = button(root, 'Thử lại', dial)
 
     const pick = ui.pick = node('section', null, root); pick.dataset.part = 'pick'
     ui.contacts = contactRow(pick)
     const find = node('label', 'Tìm trong nhóm', pick); ui.filter = node('input', null, find, 'search'); ui.filter.type = 'search'; ui.filter.maxLength = 100
     ui.filter.addEventListener('input', () => { s.filter = ui.filter.value; drawRows() })
-    ui.people = node('div', null, pick, 'people'); ui.people.dataset.part = 'people'; ui.people.setAttribute('role', 'group'); ui.people.setAttribute('aria-label', 'Thành viên')
+    ui.people = node('div', null, pick, 'people'); ui.people.dataset.part = 'people'; ui.people.setAttribute('role', 'group'); ui.people.setAttribute('aria-label', T('Thành viên'))
     ui.count = node('p', '', pick, 'muted'); ui.count.setAttribute('role', 'status'); ui.none = button(pick, 'Bỏ chọn', () => { s.selected.clear(); s.note = ''; drawRows(); drawCompose(); ui.filter.focus() })
 
     const compose = ui.compose = node('section', null, root); compose.dataset.part = 'compose'
-    ui.reply = node('select', null, compose); ui.reply.setAttribute('aria-label', 'Tin mẫu')
+    ui.reply = node('select', null, compose); ui.reply.setAttribute('aria-label', T('Tin mẫu'))
     ui.reply.addEventListener('change', () => { const row = ui.reply.value === '' ? null : friends.session().replies?.[Number(ui.reply.value)]; if (row) { s.message = ui.message.value = row.content; s.sendError = '' } ui.reply.value = ''; drawCompose() })
     const label = node('label', 'Lời chào', compose); ui.message = node('textarea', null, label); ui.message.rows = 3; ui.message.maxLength = 2000; ui.message.value = s.message
     ui.message.addEventListener('input', () => { s.message = ui.message.value; s.sendError = ''; drawCompose() })
@@ -189,7 +189,7 @@
     title.focus(); dial()
   }
   /** Chỉ ghi khi chữ thật sự đổi, để trình đọc màn hình không đọc lại câu cũ. */
-  const say = (element, text) => { if (element.textContent !== text) element.textContent = text; element.hidden = !text }
+  const say = (element, words) => { const text = T(words); if (element.textContent !== text) element.textContent = text; element.hidden = !text }
   function drawMembers() {
     if (!ui?.status) return
     const { view } = s, session = friends.session(), total = view.people.length, loading = view.status === 'loading'

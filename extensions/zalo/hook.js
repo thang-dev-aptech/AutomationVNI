@@ -11,7 +11,10 @@
     const nativeFetch = globalThis.fetch
     const nativeParse = JSON.parse
     const quiet = fn => { try { fn() } catch { /* không được làm hỏng trang */ } }
-    const emit = event => quiet(() => document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail: stringify(event) })))
+    // Cổng trang của bản độc lập (nhường khi có bản CRM trên cùng trang). Bản CRM không có cổng: mọi thứ đi thẳng.
+    const gate = globalThis.ZaloPageGate || { emit: (_event, send) => send(), allow: () => true }
+    delete globalThis.ZaloPageGate
+    const emit = event => quiet(() => { const detail = stringify(event); gate.emit(event, () => document.dispatchEvent(new CustomEvent('crm-zalo-event', { detail }))) })
     // Tin gần nhất của trang (đồng bộ ban đầu, 17/12/2026): chỉ nằm trong bộ nhớ trang, phát lại khi phần nền ghép xong và đã biết danh sách ẩn
     // (lệnh replay có messages: true, mang thế hệ ghép `gen` và UID). Mỗi thế hệ chỉ phát một lần; đổi tài khoản thì xoá.
     const RECENT_MESSAGES = 1000
@@ -799,6 +802,7 @@
      * Nội dung tin đi đường tin thường (sự kiện `messages`, có lọc chat ẩn ở phần nền); ở đây chỉ báo số tin, mã tin cũ nhất và mã các chat không ẩn.
      */
     const askOld = (record, id) => {
+      if (!gate.allow()) { busy = false; return refuse(id, 'hai-ban') } // từ đây tới lúc gửi không có await
       const socket = keySocket, bytes = core.encodeOldRequest(record.cursor, `crm_${++oldCount}`)
       let tin = 0, cuNhat = '', quietTimer = null, limit = null
       const peers = new Set()
@@ -865,6 +869,7 @@
       call(record, id)
     }
     const call = (record, id) => {
+      if (!gate.allow()) { busy = false; return refuse(id, 'hai-ban') }
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 15000)
       let request
@@ -888,7 +893,7 @@
       busy = true
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 40000)
       const failed = errorCode => emit({ kind: 'request-result', id, ok: false, phase: 'truoc-phat', reason: 'loi-tai-anh', errorCode })
-      const stop = () => prepared !== record ? 'khac-ban-chuan-bi' : core.preSendReason({ ...contextFor('upload', record.task, { ...command, uid: record.uid }, record), busy: false })
+      const stop = () => !gate.allow() ? 'hai-ban' : prepared !== record ? 'khac-ban-chuan-bi' : core.preSendReason({ ...contextFor('upload', record.task, { ...command, uid: record.uid }, record), busy: false })
       try {
         const first = stop()
         if (first) return refuse(id, first)
@@ -951,6 +956,7 @@
       try { command = nativeParse(String(event.detail || '')) } catch { return } // lệnh của tiện ích không đi qua lớp đọc JSON.parse
       if (!command || typeof command.id !== 'string' || command.id.length > 100) return
       const id = command.id
+      if (command.kind !== 'people-share' && !gate.allow()) return refuse(id, 'hai-ban')
       switch (command.kind) {
         case 'prepare': prepare(command, id).catch(() => refuse(id, 'sai-lenh')); return
         case 'fire': fire(command, id).catch(() => refuse(id, 'sai-lenh')); return
