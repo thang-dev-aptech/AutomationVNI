@@ -22,6 +22,11 @@ importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 're
     const { panelAuth } = await chrome.storage.session.get('panelAuth')
     if (panelAuth?.token !== state.deviceToken) await deps.setPanelAuth({ token: state.deviceToken, expiresAt: Number.MAX_SAFE_INTEGER, issuedAt: state.pairedAt, origin: ORIGIN })
   }
+  /** Gọi khi đang giữ `locked`. Kho riêng dọn sau cùng vì chính nó tắt cờ `hiding`: chết giữa chừng thì lần nạp sau làm lại cả hai. */
+  const purge = async (uid, hidden) => {
+    await deps.dropHistoryOf(uid, hidden)
+    await L.purgeHidden(uid, hidden)
+  }
   const settle = async want => {
     for (const row of await db.run(['guard'], 'readonly', tx => db.wait(tx.objectStore('guard').getAll()))) if (row.wiping) await finishWipe(row.uid)
     if (want) {
@@ -35,7 +40,7 @@ importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 're
       const state = await deps.load(), uid = state.observed?.uid || ''
       if (!uid) break
       if (state.deviceToken && state.pairedUid !== uid) { await deps.disconnect(); await deps.save({ chatDirectory: [] }); continue }
-      if (state.deviceToken) { await authorize(state); await deps.withHidden(uid, hidden => L.purgeHidden(uid, hidden)); break }
+      if (state.deviceToken) { await authorize(state); await deps.withHidden(uid, hidden => purge(uid, hidden)); break }
       if (!(want?.act === 'start' && want.uid === uid) && !(await accountRow(uid))?.started) break
       const { ok, errorCode } = await deps.pair({ origin: ORIGIN, pairToken: 'local', verifier: 'local', confirmNew: false, expectUid: uid })
       if (!ok && errorCode !== 'account-changed') return { ok: false, error: errorCode || 'unexpected' }
@@ -110,7 +115,7 @@ importScripts('db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 're
     replays: (tabUid, observedUid) => !!tabUid && tabUid === observedUid,
     session: sessionOf,
     hiding: uid => patch('guard', uid, { hiding: true }),
-    hidden: (uid, hidden) => uid ? L.purgeHidden(uid, hidden) : undefined,
+    hidden: (uid, hidden) => uid ? purge(uid, hidden) : undefined,
     page: (message, given) => message?.type === 'local' && L.ops.has(message.op) ? pageAnswer(given, message) : undefined,
     tab: () => undefined,
   }

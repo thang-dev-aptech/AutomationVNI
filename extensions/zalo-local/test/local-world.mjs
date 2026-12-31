@@ -45,7 +45,11 @@ export const openChat = async (w, id, tab = w.zaloTab) => {
   const point = await w.run(tab, `(() => {
     let list = document.querySelector('#chat-list')
     if (!list) { list = document.createElement('div'); list.id = 'chat-list'; list.style.cssText = 'position:fixed;top:0;left:0;z-index:9;width:300px'; document.body.append(list) }
-    for (const id of ${JSON.stringify([...Object.keys(w.zalo.groupNames), String(id)])}) if (!list.querySelector('[anim-data-id="' + id + '"]')) { const row = document.createElement('div'); row.setAttribute('anim-data-id', id); row.style.cssText = 'width:300px;height:35px;background:#eee'; row.textContent = id; list.append(row) }
+    for (const id of ${JSON.stringify([...Object.keys(w.zalo.groupNames), String(id)])}) if (!list.querySelector('[anim-data-id="' + id + '"]')) { const row = document.createElement('div'); row.setAttribute('anim-data-id', id); row.style.cssText = 'width:300px;height:35px;background:#eee'; row.innerHTML = '<div class="conv-item-title__name">Chat ' + id + '</div>'; list.append(row) }
+    // Thanh tên chat, như Zalo thật: còn thấy tên thì tiện ích mới coi là chat đó còn mở.
+    let title = document.querySelector('#chat-title')
+    if (!title) { title = document.createElement('div'); title.id = 'chat-title'; title.style.cssText = 'position:fixed;top:0;left:320px;width:300px;height:40px'; document.body.append(title) }
+    title.textContent = 'Chat ${id}'
     const r = list.querySelector('[anim-data-id="${id}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
   })()`)
   for (const type of ['mousePressed', 'mouseReleased']) await w.call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 }, tab)
@@ -86,10 +90,10 @@ export const everything = async w => {
   return JSON.stringify([await dump(w), await w.rows('calls'), session, JSON.parse(await w.allStorage()), old])
 }
 export const putRow = (w, table, row) => w.run(w.popup, `new Promise((done, fail) => { const r = indexedDB.open('vni-zalo-local'); r.onsuccess = () => { const tx = r.result.transaction('${table}', 'readwrite'); tx.objectStore('${table}').put(${JSON.stringify(row)}); tx.oncomplete = () => { r.result.close(); done(1) }; tx.onerror = () => fail(tx.error) } })`)
-/** Giữ lần gọi đầu tiên của một hàm trong phần nền; `after` thì giữ kết quả, không thì giữ trước khi chạy. */
-export const holding = async (w, path, name, { after = false } = {}) => {
-  const key = `__hold_${name}`
-  await w.run(w.sw, `(() => { const owner = ${path}, real = owner[name = '${name}']; let open; const gate = new Promise(done => { open = done }); globalThis.${key} = { count: 0, open }; owner['${name}'] = async (...args) => { const first = ${key}.count++ === 0; if (first && !${after}) await gate; const out = await real.apply(owner, args); if (first && ${after}) await gate; return out }; return 1 })()`.replace("[name = '", "['"))
+/** Giữ lần gọi đầu tiên của một hàm trong phần nền; `after` thì giữ kết quả, không thì giữ trước khi chạy; `when` (biểu thức của `args`) chọn lần gọi cần giữ. */
+export const holding = async (w, path, name, { after = false, when = 'true' } = {}) => {
+  const key = `__hold_${name}_${++seq}` // mỗi lần giữ một bộ đếm: hàm có thể bị bọc hai lớp
+  await w.run(w.sw, `(() => { const owner = ${path}, real = owner['${name}']; let open; const gate = new Promise(done => { open = done }); globalThis.${key} = { count: 0, open }; owner['${name}'] = async (...args) => { const first = (${when}) && ${key}.count++ === 0; if (first && !${after}) await gate; const out = await real.apply(owner, args); if (first && ${after}) await gate; return out }; return 1 })()`)
   return { reached: () => w.waitFor(async () => await w.run(w.sw, `${key}.count`) > 0, `phần nền chưa gọi ${name}`), release: () => w.run(w.sw, `${key}.open(); 1`) }
 }
 /** Xoá dữ liệu rồi bấm Bắt đầu lại. */
