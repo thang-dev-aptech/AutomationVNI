@@ -4,7 +4,7 @@
   const param = new URLSearchParams(location.search).get('tab')
   const pinned = param !== null && /^\d+$/.test(param) && Number.isSafeInteger(Number(param)) ? Number(param) : null
   const FOLLOW_DELAY = 800
-  let tabId = pinned, state = null, mode = '', lastView = null, moreError = '', chatsError = '', stateToken = 0, viewToken = 0
+  let tabId = pinned, state = null, mode = '', lastView = null, moreError = '', chatsError = '', stateToken = 0, viewToken = 0, followToken = 0
   const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = say(text); if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.onclick = fn; return b }
   const send = msg => chrome.runtime.sendMessage(msg).catch(() => null)
@@ -13,7 +13,7 @@
   const open = () => state?.connected && ['done', 'skipped'].includes(state.setup?.status)
   const target = s => !s?.connected ? 'connect' : s.setup?.status === 'running' ? 'lock' : ['done', 'skipped'].includes(s.setup?.status) ? 'home' : 'lock'
   const chatScreen = () => mode.startsWith('screen:') && !['screen:connect', 'screen:friends', 'screen:members'].includes(mode)
-  const invalidate = () => { ++viewToken; lastView = null; moreError = chatsError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
+  const invalidate = () => { ++viewToken; ++followToken; lastView = null; moreError = chatsError = ''; panel.load(null, viewToken); if (chatScreen()) clear() } // màn kết nối, Kết bạn và Thành viên nhóm không có dữ liệu của chat đang mở: giữ nguyên
   const report = async b => { const r = await send({ type: 'technical-report' }); if (r) { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); b.textContent = 'Đã chép'; setTimeout(() => { b.textContent = 'Chép báo cáo' }, 3000) } }
   const disconnect = () => { if (confirm(say('Ngắt kết nối tiện ích với CRM?\n\nDữ liệu đã đưa về CRM vẫn còn. Muốn xoá thì nhờ Admin vào CRM, mục Cài đặt → Zalo cá nhân.\n\nBạn bè đã đưa lên vẫn còn trên CRM. Muốn xoá thì tắt công tắc trước.'))) send({ type: 'disconnect', uid: state?.account }) }
   const clearHalt = () => send({ type: 'halt-clear', link: state.halt.link, haltSeq: state.halt.haltSeq })
@@ -126,11 +126,13 @@
     if (!next) return
     drawBlocked(next.pageBlocked)
     const previous = state, dest = target(next); state = next; friends.update(next); members.update(next)
-    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && previous?.pairedUid === next.pairedUid) { if (mode === 'home') updateHome(); else if (mode === 'screen:old') drawOld(); else if (mode === 'screen:chat') drawChat(); else if (mode === 'screen:names') { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
+    // Bản độc lập: đổi phiên (vừa ẩn một chat) hoặc chưa biết chat ẩn thì mọi thứ đang hiện phải bỏ. Bản CRM không có hai trường này.
+    const same = previous?.pairedUid === next.pairedUid && previous?.session === next.session && previous?.known === next.known
+    if (dest === 'home' && (mode === 'home' || mode.startsWith('screen:')) && same) { if (mode === 'home') updateHome(); else if (mode === 'screen:old') drawOld(); else if (mode === 'screen:chat') drawChat(); else if (mode === 'screen:names') { const focused = root.contains(document.activeElement) ? document.activeElement.textContent : null; screen(mode.slice(7)); if (focused) [...root.querySelectorAll('button')].find(b => b.textContent === focused)?.focus() } return } // màn trạng thái không có ô nhập: vẽ lại tại chỗ
     // iframe kết nối tự nghe state-changed: dựng lại sẽ làm mất bước ghép đang dở.
     if (dest === 'connect' && mode === 'connect') return
     // Đang ở màn Kết nối CRM mở từ màn khoá/màn ô: giữ nguyên khi vẫn cùng UID đã ghép.
-    if (mode === 'screen:connect' && next.connected && previous?.pairedUid === next.pairedUid) return
+    if (mode === 'screen:connect' && next.connected && same) return
     invalidate(); mode = dest; if (dest === 'connect') iframe(); else if (dest === 'lock') lock(); else { home(); refreshView() }
   }
   // true khi trạng thái hiện giữ là mới (vừa áp, hoặc state-changed mới hơn đã áp); false khi get-state lỗi.
@@ -141,12 +143,11 @@
     applyState(next); return true
   }
   /** Màn Thành viên nhóm chỉ cần biết nhóm nào đang mở trong Zalo. Bấm lướt qua nhiều nhóm thì đợi nhóm cuối, để không hỏi Zalo thừa. */
-  let followToken = 0
   async function followGroup(delay = 0) {
     const token = ++followToken, current = () => token === followToken && mode === 'screen:members'
     if (delay) { await new Promise(done => setTimeout(done, delay)); if (!current()) return }
     const answer = tabId == null ? null : await send({ type: 'panel-open-group', tabId })
-    if (!current() || answer?.tabId !== tabId || answer.waiting) return
+    if (!current() || answer?.tabId !== tabId || answer.waiting || answer.session !== undefined && answer.session !== state.session) return
     if (answer.reload) return followGroup(FOLLOW_DELAY)
     members.follow(answer.group)
   }
@@ -372,7 +373,7 @@
   /** Vì sao ô khách đang khoá: chờ trang Zalo, chưa bấm chat nào, hay chat không được hiện. */
   const lockedText = () => !lastView || lastView.waiting ? 'Đang chờ tab Zalo' : lastView.show === 'no-chat' ? 'Bấm một chat trong Zalo' : lastView.show === 'not-paired' ? 'Chưa kết nối CRM' : 'Không hiện cho chat này'
   const NEEDS_CHAT = ['customer', 'tags', 'notes', 'history'] // ô chỉ dùng được khi đang mở một chat
-  const act = action => action === 'refresh' ? refresh() : action === 'open-crm' ? crm() : crm(action.slice('page:'.length))
+  const act = action => action === 'refresh' ? refresh() : action === 'open-crm' ? crm() : profile.openPage ? profile.openPage(action.slice('page:'.length)) : crm(action.slice('page:'.length))
   function home() {
     clear(); header(root, '● Đã kết nối'); const body = node('div', null, root, 'body'); node('div', null, body).dataset.part = 'people'; drawPeople(); const search = node('input', null, body, 'search'); search.type = 'search'; search.placeholder = say('Tìm chức năng…')
     node('div', null, body, 'warnbox').dataset.part = 'notice'; drawNotice()

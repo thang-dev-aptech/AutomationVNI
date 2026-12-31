@@ -2071,9 +2071,10 @@
     value.thuocTinhKhop = value.thuocTinhKhop.map(({ten, doSau, n}) => ({ten, doSau, n})); value.thuocTinhChon = value.thuocTinhChon.map(({ten, n}) => ({ten, n})); for (const table of [value.duongDanSauBam, value.nhan.duongDanNhan]) for (let i = 0; i < table.length; i++) table[i] = { mau: table[i].mau, n: table[i].n }
     return { value, dropped }
   }
-function expandQuickReply(content, { customerName, employeeName, channelName } = {}) {
+/** `fallback` (bản độc lập): dùng thay tên khách khi tên trống hoặc chỉ là một dãy số. */
+function expandQuickReply(content, { customerName, employeeName, channelName, fallback } = {}) {
   const values = new Map([
-    ['ten_khach', customerName],
+    ['ten_khach', fallback && /^[\d\s+]*$/.test(customerName ?? '') ? fallback : customerName],
     ['ten_nhan_vien', employeeName],
     ['ten_trang', channelName],
   ])

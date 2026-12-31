@@ -608,10 +608,11 @@ const buildState = async hideAll => {
   await ensureTabs()
   let state = await load()
   const accountMissing = await missingAccountReason(state) // hỏi tab trước, để phần trạng thái đọc sau là mới nhất
-  const setup = await locked(async () => { const current = await load(); return refreshSetup(current, await loadHidden(ownerUid(current))) })
+  let setup = await locked(async () => { const current = await load(); return refreshSetup(current, await loadHidden(ownerUid(current))) })
   const knowsHidden = !hideAll && await hiddenKnown(await load())
   state = await ZaloCrmPort.visible(await load(), knowsHidden)
   const [hidden, queueCount] = [await loadHidden(ownerUid(state)), await readStore('queue', 'count').catch(() => 0)]
+  if (!state.deviceToken) setup = null // cổng có thể coi như chưa ghép khi Zalo đang mở tài khoản khác
   if (setup && !setup.steps.done) setup.now = await setupNow(state, hidden, knowsHidden)
   const selected = state.selectedChats || []
   const chosen = new Set(selected.map(C.chatKey))
@@ -631,6 +632,7 @@ const buildState = async hideAll => {
     connect: flowPublic(await readFlow()), crm: crmPublic(), originRemoved: !!state.originRemoved,
     crmName: ORIGINS.find(item => item.origin === state.crmOrigin)?.name || '',
     pageBlocked: Object.values((await chrome.storage.session.get('pageBlocked')).pageBlocked || {})[0] || '',
+    ...state.shown, // phần thêm của cổng (tài khoản, phiên); bản CRM không có
   }
 }
 let announceTimer = null

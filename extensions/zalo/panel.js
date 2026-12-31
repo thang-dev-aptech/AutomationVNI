@@ -79,7 +79,7 @@ async function renderReplies(data) {
   const draw = () => { list.replaceChildren(); const q = core.normalizeQuickReplySearch(input.value)
     for (const reply of r.data || []) { if (!core.normalizeQuickReplySearch([reply.title, reply.shortcut, reply.content].join(' ')).includes(q)) continue
       const row = node('div', null, list, 'reply'); node('p', reply.title || reply.shortcut || '', row); node('p', reply.content || '', row)
-      button(row, 'Chép', async () => { try { await navigator.clipboard.writeText(core.expandQuickReply(reply.content || '', { customerName: data.customer?.displayName || '', employeeName: data.staffName, channelName: data.channelName })); if (s.isConnected) status.textContent = say('Đã chép, dán vào Zalo để gửi') } catch { if (s.isConnected) status.textContent = say('Không thể chép tin mẫu.') } })
+      button(row, 'Chép', async () => { try { await navigator.clipboard.writeText(core.expandQuickReply(reply.content || '', { customerName: data.customer?.displayName || '', employeeName: data.staffName, channelName: data.channelName, fallback: reply.fallback })); if (s.isConnected) status.textContent = say('Đã chép, dán vào Zalo để gửi') } catch { if (s.isConnected) status.textContent = say('Không thể chép tin mẫu.') } })
     }
   }; input.addEventListener('input', draw); draw()
 }

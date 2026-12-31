@@ -282,7 +282,7 @@ Chép luật của `EfZaloPersonalStore.ActiveCalls.cs:216-354`, bỏ phần nhi
 
 **Đường dẫn bảng bên** (đúng hình dạng `CrmZaloPanelService.cs`):
 
-- `GET panel/chat` → nhóm: `{ kind: 'group', staffName, channelName }`; cá nhân: `{ kind: 'customer', staffName, channelName, canWrite: true, customer{ id, displayName, phoneE164, tags[] }, notes[5], timeline[10], reminders[] }`. Chưa có khách thì `ensureCustomer`. `staffName` = `settings.senderName` hoặc tên Zalo; `channelName` = tên Zalo. `timeline` trộn tin và nhật ký thẻ, mới nhất trước, mỗi dòng `{ createdAt, authorName, body }`; mọi `createdAt` trả cho bảng bên là chuỗi ISO (`panel.js:68` in thẳng). `reminders` chỉ gồm việc chưa xong.
+- `GET panel/chat` → nhóm: `{ kind: 'group', staffName, channelName }`; cá nhân: `{ kind: 'customer', staffName, channelName, canWrite: true, customer{ id, displayName, phoneE164, tags[] }, notes[5], timeline[10], reminders[] }`. Chưa có khách thì `ensureCustomer`. `staffName` = `settings.senderName` hoặc tên Zalo; `channelName` = tên Zalo. `timeline` trộn tin và nhật ký thẻ, mới nhất trước, mỗi dòng `{ createdAt, authorName, body }`; mọi `createdAt` trả cho bảng bên là chữ đọc được theo giờ Việt Nam, vì `panel.js:68` in thẳng. `reminders` chỉ gồm việc chưa xong.
 - `GET panel/tags`, `GET panel/quick-replies`, `POST panel/customers/{id}/notes`, `POST|DELETE panel/customers/{id}/tags/{tagId}`.
 - `POST panel/friend-invites/member-states` → `{ items: [] }`; `GET …/batches/current` → `{ mode: 'Off', remainingToday: 0, batch: null, canImport: false, staffId: uid, staffName, channelName }`; phần còn lại của `friend-invites` → 409 `FRIEND_INVITE_OFF`.
 
