@@ -51,6 +51,18 @@
     return /[",;\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
   }).join(',')).join('\r\n')}\r\n`
 
-  const api = { plain, parsePhone, parseBirthday, validBirthday, birthdayText, guessColumns, fold, toCsv }
+  const time = (at, seconds) => new Date(at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) })
+  /** Dòng của `customers.export` → bảng. Đầu cột là các tên mà `guessColumns` nhận ra. */
+  const customerTable = rows => [['Tên', 'Số điện thoại', 'Thẻ', 'Ghi chú', 'Ngày sinh', 'Ngày tạo'], ...rows.map(row => [row.name, row.phone, row.tags.join('; '), row.note, birthdayText(row.birthday), time(row.createdAt)])]
+  const kindOf = kind => /photo|image|picture/i.test(kind) ? 'Ảnh' : /sticker|gif/i.test(kind) ? 'Nhãn dán' : /video/i.test(kind) ? 'Video' : /voice|audio/i.test(kind) ? 'Ghi âm' : /file|doc|attach/i.test(kind) ? 'Tệp' : /^(?:webchat|text|chat)?$/i.test(kind ?? '') ? 'Chữ' : 'Khác'
+  const messageTable = rows => [['Thời gian', 'Người gửi', 'Chiều', 'Loại', 'Nội dung', 'Liên kết'], ...rows.map(row => [time(row.sentAt, true), row.senderName, row.isSelf ? 'Gửi' : 'Nhận', kindOf(row.contentKind), row.text, row.links.join(' ')])]
+  /** Bảng đọc từ file → dòng cho `customers.import`. Ngày sinh có chữ mà không đọc được thì là `false`, để báo đúng dòng đó. */
+  const importRows = (sheet, columns) => sheet.rows.slice(1).map(({ line, cells }) => {
+    const cell = index => cells[index] || { text: '', numeric: false }, textOf = index => plain(cell(index).text).replace(/\r\n?/g, '\n').trim()
+    const birthday = cell(columns.birthday)
+    return { line, name: textOf(columns.name), phone: textOf(columns.phone), note: textOf(columns.note), tags: textOf(columns.tags).split(';').map(tag => tag.trim()).filter(Boolean), birthday: birthday.text.trim() ? parseBirthday(birthday.text, birthday.numeric) || false : null }
+  })
+
+  const api = { plain, parsePhone, parseBirthday, validBirthday, birthdayText, guessColumns, fold, toCsv, time, customerTable, messageTable, importRows }
   globalThis.ZaloTables = api
 })()

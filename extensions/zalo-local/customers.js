@@ -190,7 +190,7 @@
     const page = Number.isSafeInteger(message.page) && message.page > 0 ? message.page : 1, all = await db.all(tx, 'customers', uid), tags = await tagMap(tx, uid), rows = []
     for (const c of all.slice((page - 1) * EXPORT_PAGE, page * EXPORT_PAGE)) {
       const notes = (await db.by(tx, 'notes', 'byCustomer', uid, c.id)).sort((a, b) => a.createdAt - b.createdAt)
-      rows.push({ name: L.nameOf(c), phone: c.phoneE164 || '', tags: tagsOf(c, tags).map(tag => tag.name), note: notes.map(item => item.body).join('\n'), birthday: c.birthday, createdAt: c.createdAt })
+      rows.push({ name: c.displayName || c.zaloName || '', phone: c.phoneE164 || '', tags: tagsOf(c, tags).map(tag => tag.name), note: notes.map(item => item.body).join('\n'), birthday: c.birthday, createdAt: c.createdAt })
     }
     return { rows, more: all.length > page * EXPORT_PAGE }
   })
@@ -229,4 +229,22 @@
     await db.put(tx, 'accounts', { ...row, settings: { ...row.settings, senderName, shortcutsOn: message.shortcutsOn } })
     return {}
   }).then(out => { L.repliesChanged?.(deps); return out }), { anyHidden: true })
+
+  // ── Sao lưu ───────────────────────────────────────────────────────────────
+  /** Phiên bản được đọc trước tập ẩn: trang so lại phiên bản trong giao dịch, nên không bao giờ dùng một tập đã cũ. */
+  L.op('backup.gate', async ({ account, uid, deps }) => {
+    const guard = await db.run(['guard'], 'readonly', tx => db.get(tx, 'guard', uid)), hidden = await deps.hiddenSet(uid)
+    if (!hidden || guard?.hiding) throw db.refuse('hidden-unknown')
+    return { uid, hiddenVersion: guard?.hiddenVersion || 0, hidden: [...hidden], startedAt: account.startedAt }
+  })
+  L.op('backup.done', async ({ account, message, deps }) => {
+    if (message.kind === 'create') await L.as(account, [], 'readwrite', (tx, row) => db.put(tx, 'accounts', { ...row, lastBackupAt: Date.now() }))
+    else {
+      L.repliesChanged?.(deps)
+      const { openChats = {} } = await chrome.storage.session.get('openChats')
+      for (const id of Object.keys(openChats)) chrome.runtime.sendMessage({ type: 'panel-changed', tabId: Number(id) }).catch(() => {})
+    }
+    deps.announce()
+    return {}
+  }, { anyHidden: true })
 })()

@@ -12,7 +12,7 @@ export const ROOT = dirname(fileURLToPath(import.meta.url))
 export const LOCAL_KEY = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8')).key
 export const ORIGIN = 'https://zalo-local.invalid'
 /** File của riêng bản này. File trùng tên thì thay file của bản CRM. */
-export const LOCAL_FILES = ['gate.js', 'db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 'replies.js', 'crm-port.js', 'panel-profile.js', 'start.html', 'start.js', 'manage.css']
+export const LOCAL_FILES = ['gate.js', 'db.js', 'tables.js', 'chats.js', 'ledger.js', 'customers.js', 'replies.js', 'crm-port.js', 'panel-profile.js', 'start.html', 'start.js', 'manage.html', 'manage.css', 'manage.js', 'manage-files.js', 'backup.js']
 const NOT_SHARED = new Set(['manifest.json', 'crm-origins.js', 'crm-port.js', 'panel-profile.js', 'popup.html', 'popup.css', 'popup.js', 'assets/crm-logo.svg'])
 /** Hai bản có thể chạy trên cùng một trang Zalo: tên sự kiện và cờ của bản này phải khác. */
 const RENAMED = new Set(['hook.js', 'bridge.js'])

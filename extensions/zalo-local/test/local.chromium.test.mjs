@@ -1,26 +1,7 @@
 // Bản độc lập trong Chromium thật với Zalo giả trên 127.0.0.1. Không có CRM nào.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWorld, delay, makeGroupHistory } from '../../zalo/test/world.mjs'
-
-const GROUPS = { 1001: 'Nhóm A', 1002: 'Nhóm B' }
-/** Mở thế giới bản độc lập, mặc định đã bấm Bắt đầu và có hai nhóm trong danh sách chat. */
-const local = async (t, { begin = true, groups = GROUPS, setup, ...options } = {}) => {
-  const w = await createWorld({ variant: 'local', ...options })
-  t.after(w.close)
-  w.zalo.groupNames = { ...groups }
-  setup?.(w)
-  await w.launch()
-  if (begin) {
-    await w.begin()
-    await w.touchGroups(Object.keys(groups))
-    await w.waitFor(async () => (await w.rows('chats')).filter(chat => chat.selected).length >= Object.keys(groups).length, 'chưa có đủ chat trong kho')
-  }
-  return w
-}
-const person = (uid, name, text, extra = {}) => ({ msgId: String(Date.now()) + Math.floor(Math.random() * 1000), uidFrom: uid, idTo: '0', dName: name, ts: String(Date.now()), msgType: 'webchat', content: text, ...extra })
-/** Tin cá nhân tới qua JSON.parse của trang, như tin nhóm của world.mjs. */
-const personal = (w, rows) => w.run(w.zaloTab, `JSON.parse(JSON.stringify({ msgs: ${JSON.stringify(rows)} })); 1`)
+import { delay, local, person, personal } from './local-world.mjs'
 
 test('goi dung duoc va chay duoc', { timeout: 90000 }, async t => {
   const w = await local(t, { begin: false })
