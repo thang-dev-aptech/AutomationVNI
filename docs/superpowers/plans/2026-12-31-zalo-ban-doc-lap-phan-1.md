@@ -1,0 +1,398 @@
+# Tiện ích Zalo bản độc lập, phần 1 (Nền) — kế hoạch triển khai
+
+> **Cho agent thực hiện:** dùng superpowers:subagent-driven-development hoặc superpowers:executing-plans, làm từng việc một. Các bước dùng ô `- [ ]` để theo dõi.
+
+**Mục tiêu:** một bản cài riêng của tiện ích Zalo chạy hoàn toàn trong Chrome, không cần CRM: khách, thẻ, ghi chú, nhắc việc, tin mẫu và gõ tắt, thành viên nhóm, Excel, xuất hội thoại, sao lưu.
+
+**Kiến trúc:** code dùng chung gọi CRM qua một cổng `ZaloCrmPort`. Bản CRM đưa `fetch` thật; bản độc lập đưa một "CRM nhỏ" trả về đối tượng `Response` thật từ IndexedDB, nên code đang đọc phản hồi không phải đổi. Một cổng thứ hai trên trang (`ZaloPageGate`) giữ dữ liệu tới khi chắc chắn không có bản CRM. Script đóng gói riêng ghép file dùng chung với `extensions/zalo-local/`.
+
+**Công nghệ:** tiện ích Chrome MV3, JavaScript thuần, IndexedDB, `node --test`, Chromium headless. Không thêm thư viện.
+
+**Thiết kế:** `docs/superpowers/specs/2026-12-31-zalo-ban-doc-lap-design.md`. Kế hoạch lập luận từ bản này; mâu thuẫn thì bản thiết kế thắng.
+
+**Ngoài phần này:** gửi tin, kết bạn, chiến dịch (phần 2); chúc sinh nhật, cảm xúc (phần 3). Phần 1 không phát tin, lời mời hay cảm xúc nào.
+
+## Ràng buộc chung
+
+- Bảy điều ở mục 6 của thiết kế áp cho mọi việc.
+- Code dùng chung **không** hỏi "đang là bản nào". Khác biệt chỉ nằm ở `ZaloCrmPort`, `ZaloPageGate`, `ZaloPanelProfile`, manifest và trang riêng. Không có `ZaloPageGate` hay `ZaloPanelProfile.say` thì hành vi như hiện nay.
+- Bản CRM: manifest giống hệt, cùng lời gọi CRM và Zalo, không sửa kỳ vọng của test cũ. Chỉ được thêm tên file mới vào danh sách đóng gói.
+- Bản độc lập: host duy nhất `https://chat.zalo.me/*`; không có `externally_connectable`; `connect-src 'none'`; ảnh `'self' https://*.zadn.vn`; quyền `storage`, `alarms`, `sidePanel`, `clipboardWrite`, `unlimitedStorage`.
+- Mọi bản ghi mang mã tài khoản Zalo (`uid`); mọi truy vấn lọc theo `uid` lấy từ phiên, không lấy từ trang gửi lên.
+- Chưa biết danh sách chat ẩn thì mọi thao tác có dữ liệu chat hoặc khách trả lỗi `hidden-unknown`. Ngoại lệ: tin mẫu, cài đặt, xoá dữ liệu.
+- Mã bản ghi là GUID (`crypto.randomUUID()`), vì bảng bên chỉ nhận GUID.
+- Không ghi tên, nội dung, mã chat, số điện thoại vào nhật ký hay báo cáo kỹ thuật.
+- Không sửa DOM của trang Zalo, trừ việc thay chữ trong ô soạn tin khi người dùng chọn mẫu gõ tắt. Không kỹ thuật che giấu với Zalo.
+- Kho mã công khai: không mã Zalo thật, địa chỉ nội bộ, đường dẫn máy.
+- Mỗi việc: viết test cùng code, chạy `node --check` cho file đã sửa, commit. **Cả bộ test chạy một lượt ở Việc 10.**
+
+## Điểm cần soi
+
+1. Bộ gõ tiếng Việt biến `/hocphi` thành `/hôcphi`, `/dd` thành `/đ`: vẫn phải ra gợi ý đúng (Việc 9: `bo go tieng Viet van khop ma`).
+2. Bấm Enter hai lần nhanh khi mẫu đang được điền: Enter thứ hai không được gửi chữ `/hp` cho khách (Việc 9: `enter lan hai khong lot`).
+3. Ẩn một chat đúng lúc tin của chat đó đang được ghi: tin không được nằm lại trong kho (Việc 4: `an chat trong luc ghi tin`).
+4. Gắn thẻ "Không liên hệ Zalo", ẩn chat rồi bỏ ẩn: thẻ phải còn (Việc 4: `the khong lien he song qua an va bo an`).
+5. File Excel có ngày sinh viết nhiều kiểu, ô ngày dạng số, số điện thoại mất số 0 đầu: đọc đúng hoặc báo đúng dòng, không ghi sai (Việc 7: `ngay sinh nhieu dang`, `so mat so 0`).
+
+## Bản đồ file
+
+| File | Việc |
+|---|---|
+| `extensions/zalo/crm-port.js` (mới) | Cổng của bản CRM |
+| `extensions/zalo/panel-profile.js` (mới) | Chữ, ô chức năng, trang kết nối của bản CRM |
+| `extensions/zalo/background.js`, `hook.js`, `core.js`, `ui.js`, `panel*.js`, `panel.html` | Gọi qua cổng |
+| `extensions/zalo-local/crm-port.js` | Cổng của bản độc lập: định tuyến, phiên |
+| `extensions/zalo-local/db.js` | Mở kho, bảng, giao dịch |
+| `extensions/zalo-local/chats.js`, `customers.js`, `replies.js`, `ledger.js`, `backup.js` | CRM nhỏ, mỗi việc một file |
+| `extensions/zalo-local/gate.js` | `ZaloPageGate`, chạy trong trang trước `hook.js` |
+| `extensions/zalo-local/shortcut.js`, `shortcut-core.js` | Gõ tắt; phần sau là hàm thuần |
+| `extensions/zalo-local/measure.js` | Đếm cho phần đo |
+| `extensions/zalo-local/panel-profile.js`, `start.html/js`, `manage.html/js/css`, `tables.js` | Giao diện riêng; `tables.js` là hàm thuần cho CSV và ngày sinh |
+| `extensions/zalo-local/build.mjs`, `manifest.json`, `icons/`, `README.md` | Đóng gói |
+| `extensions/zalo-local/test/*.test.mjs` | Test Node và Chromium |
+
+---
+
+### Việc 1: Cổng CRM trong code dùng chung
+
+**File:** tạo `extensions/zalo/crm-port.js`; sửa `background.js:2,171,267-272,287,641,657,1018,3418,3442-3458,3510-3523`, `scripts/build-extension.mjs` (`PACKAGE_FILES`); test `extensions/zalo/test/port.test.mjs`.
+
+**Giao diện tạo ra:**
+
+```js
+globalThis.ZaloCrmPort = {
+  fetch(url, init) {},             // → Promise<Response>; ném lỗi = mất mạng
+  pageUrl(origin, path) {},        // → string; path '' | '/inbox' | '/customers' | '/customers/<guid>'
+  start(deps) {},                  // nút Kết nối / Bắt đầu → Promise<object>
+  wake(deps) {},                   // mỗi lần phần nền nạp → Promise<void>
+  hidden(uid, isHidden) {},        // isHidden({ isGroup, threadId }) → boolean; → Promise<void>
+  page(message, deps) {},          // tin từ trang của tiện ích mà background không nhận → Promise<any> | undefined
+  tab(message, sender, deps) {},   // như trên, từ script chạy trong tab Zalo
+}
+deps = { connectFlow, pair, load, save, setPanelAuth(auth), disconnect, hiddenKnown(), hiddenSet(uid), openChat(tabId), announce, technicalReport }
+```
+
+- Bản CRM: `fetch` gọi `globalThis.fetch`; `pageUrl` nối chuỗi; `start` trả `deps.connectFlow()` (chính là `connectStartAction`); `wake`, `hidden` không làm gì; `page`, `tab` trả `undefined`.
+- `importScripts('crm-origins.js', 'crm-port.js', 'core.js', 'send.js')`.
+- `deps.openChat(tabId)` trả `{ threadId, isGroup, name } | null`, dùng cùng phép kiểm với `panelOpenGroup` (`C.panelView`): chat ẩn hay chưa chắc thì `null`.
+- `deps.hiddenKnown()` đúng khi có ít nhất một tab đang mở đúng tài khoản đã ghép **và** `hiddenKnown(state)` đúng.
+- `deps.setPanelAuth({ token, expiresAt, issuedAt, origin })` ghi `panelAuth` qua `panelWrite` rồi báo như nhánh thành công của `refreshPanelAuth`.
+- `ZaloCrmPort.hidden` được gọi ở cuối `dropHiddenLocal`, tức là **trong** `locked`: cổng không được gọi lại hàm nào dùng `locked`.
+- `handleOwnPage` nhánh `default` trả `ZaloCrmPort.page(message, deps)`; listener `onMessage` có nhánh `sender.tab` của trang Zalo (khung chính, địa chỉ khớp `ZALO_URLS`) gọi `ZaloCrmPort.tab`.
+
+**Bước:**
+
+- [ ] Test `port.test.mjs`:
+  - `background chi goi mang qua cong`: đọc `background.js`, `send.js`; `/(?<![.\w])fetch\(/` không khớp dòng code nào, và `ZaloCrmPort.fetch(` có đúng 5 chỗ.
+  - `cong CRM chuyen nguyen tham so`: thay `globalThis.fetch` bằng hàm ghi lại; `fetch(url, init)` nhận đúng hai tham số cùng tham chiếu; `pageUrl('https://a.vn', '/customers')` là `'https://a.vn/customers'`.
+- [ ] Viết `crm-port.js`, thay năm chỗ `fetch`, chỗ mở trang, `connect-start`, `dropHiddenLocal`, hai nhánh tin.
+- [ ] `node extensions/zalo/scripts/build-extension.mjs --check` đạt; `git diff --stat` không có `manifest.json`.
+- [ ] Commit `refactor(zalo): gom lời gọi CRM vào một cổng`.
+
+### Việc 2: Chữ và ô chức năng của bảng bên thành dữ liệu
+
+**File:** tạo `extensions/zalo/panel-profile.js`; sửa `ui.js`, `panel-home.js:18-21,42-50,300-376`, `panel.js`, `panel-friends.js`, `panel-members.js`, `panel.html` (nạp `panel-profile.js` ngay trước `ui.js`), `PACKAGE_FILES`.
+
+**Giao diện tạo ra:**
+
+```js
+globalThis.ZaloPanelProfile = {
+  brand, logo,                      // 'Zalo → CRM', 'assets/crm-logo.svg'
+  connectPage,                      // 'popup.html?view=panel'
+  people: true,                     // có thẻ/công tắc "Đưa bạn bè lên CRM"
+  groups(ctx) {},                   // → [[tên nhóm, [[icon, nhãn, id, phụ đề]…]]…]; ctx = { state, view, blocked, subs }
+  bar(ctx) {},                      // → [[icon, nhãn, hành động]…]; hành động: 'open-crm' | 'refresh' | 'page:<đường dẫn>'
+  notice(ctx) {},                   // → { text, action } | null: dòng nhắc đầu màn chính
+  say: null,                        // (text) → text, hoặc null
+}
+ZaloUi.say(text)                    // profile.say ? profile.say(text) : text
+```
+
+- `node()`, `setText()`, `placeholder`, `aria-label`, `title`, `confirm()` trong bốn file bảng bên đều đi qua `ZaloUi.say`. Không đổi câu chữ nào của bản CRM.
+- Ô có id `page:<đường dẫn>` gửi `panel-open-crm` với `page` là đường dẫn. `panelAction` nhận `page` thuộc danh sách `ZaloCrmPort.pages` (bản CRM: `['inbox', 'customers']`), thay cho mảng viết cứng ở `background.js:268`.
+
+**Bước:**
+
+- [ ] Test trong `extensions/zalo/test/port.test.mjs`: `o chuc nang cua ban CRM giu nguyen`: `groups()` của profile CRM cho danh sách id đúng thứ tự `customer,tags,notes,history,friends,members,replies,inbox,customers,disabled,chat,old,names,hidden,connect,report,disconnect`, có thêm `halt` trước `disconnect` khi `state.halt`.
+- [ ] Sửa code; mở `panel.html` không lỗi cú pháp (`node --check` từng file).
+- [ ] Commit `refactor(zalo): tách chữ và ô chức năng của bảng bên`.
+
+### Việc 3: Gói riêng và ở chung với bản CRM
+
+**File:** tạo `extensions/zalo-local/{manifest.json,build.mjs,gate.js,icons/}`; sửa `hook.js:14,828,873,906,949`, `core.js` (`PRE_SEND_REASONS`, `STOP_REASONS`), `background.js` (`receivePageEvent`, `publicState`), `panel-home.js` (dòng báo); `.gitignore` thêm `extensions/zalo-local/dist/`; test `extensions/zalo-local/test/build.test.mjs`, `gate.test.mjs`.
+
+**Giao diện tạo ra:**
+
+```js
+// build.mjs
+export const LOCAL_KEY            // khoá công khai RSA 2048 mới; khoá riêng không lưu ở đâu
+export function buildLocal(out)   // → { dir, file, manifest }; dist/local/ và dist/vni-zalo-doc-lap-<version>.zip
+// gate.js (MAIN, document_start, sau core.js, trước hook.js)
+globalThis.ZaloPageGate = { emit(event, send), allow() }   // allow() → boolean, đồng bộ
+```
+
+- Gói độc lập = `PACKAGE_FILES`/`PACKAGE_DIRS` của bản CRM **bỏ** `popup.*`, `crm-origins.js`, `crm-port.js`, `panel-profile.js`, `manifest.json`, `icons/`, rồi thêm file riêng. `crm-origins.js` sinh ra đúng một mục `{ origin: 'https://zalo-local.invalid', name: 'Máy này', openPath: '/' }`.
+- Khi đóng gói, trong `hook.js` và `bridge.js`: `crm-zalo-` → `vni-local-zalo-`, `__crmZaloReadHook` → `__vniLocalZaloHook`. Sau khi thay, còn chuỗi `crm-zalo-` hay `__crmZalo` trong bất kỳ file nào trừ `gate.js` thì build báo lỗi.
+- Manifest: tên `VNI Zalo cá nhân`, phiên bản `0.1.0`, luôn có `key`. Content script MAIN: `core.js, gate.js, measure.js, hook.js`; ISOLATED: `bridge.js, shortcut-core.js, shortcut.js`.
+- Cổng trang có ba trạng thái:
+  - `giữ`: `emit` xếp sự kiện vào bộ nhớ, tối đa 2.000; đầy thì bỏ sự kiện `messages` cũ nhất, không bao giờ bỏ `account` hay `hidden`. `allow()` là `false`.
+  - `mở`: chuyển khi `document.readyState === 'complete'` và không thấy bản CRM; phát lại đúng thứ tự.
+  - `chặn`: thấy `globalThis.__crmZaloReadHook`, hoặc sự kiện `crm-zalo-event`/`crm-zalo-bridge-ready` trên `document`, ở bất kỳ lúc nào. Xoá mọi thứ đang giữ, phát một lần `{ kind: 'page-blocked', reason: 'hai-ban' }`; sau đó chỉ cho `request-result` đi. Không mở lại trong đời trang đó. `allow()` tự kiểm cờ mỗi lần gọi.
+- `hook.js`: `const gate = globalThis.ZaloPageGate || { emit: (_, send) => send(), allow: () => true }`. Lệnh tới khi `!gate.allow()` thì trả `hai-ban` (trước phát). Kiểm lại ngay trước ba chỗ gọi Zalo (`nativeSend.call`, hai `nativeFetch.call`).
+- Phần nền giữ `pageBlocked[tabId]` trong `storage.session`, xoá khi tab báo `page-start`; `publicState().pageBlocked` là `'hai-ban'` hoặc `''`. Bảng bên hiện: "Đang bật cả bản CRM và bản độc lập. Hãy tắt một trong hai tiện ích rồi tải lại tab Zalo."
+
+**Bước:**
+
+- [ ] Test `build.test.mjs`: `manifest khong co dau vet CRM` (so cả đối tượng `host_permissions`, `permissions`, `content_security_policy`, không có `externally_connectable`); `ma tien ich khac ban CRM` (`extensionIdOf(LOCAL_KEY) !== extensionIdOf(DEV_KEY)`); `ten su kien da doi het`; `goi CRM khong co file rieng` (`buildRelease` không chứa `gate.js`, `db.js`).
+- [ ] Test `gate.test.mjs` (chạy `gate.js` + `hook.js` đã đổi tên trong `vm`, theo cách của `hook.test.mjs`):
+  - `giu toi khi tai xong`: phát `account`, `hidden` trước `load` → 0 sự kiện ra; sau `load` → đủ hai, đúng thứ tự.
+  - `co ban CRM thi bo het`: đặt cờ trước → ra đúng một `page-blocked`, không sự kiện nào khác.
+  - `ban CRM nap sau`: mở rồi mới phát `crm-zalo-bridge-ready` → `allow()` là `false`; `fire` trả `hai-ban`; `fetch` giả được gọi 0 lần.
+  - `day bo nho van giu tai khoan va chat an`.
+- [ ] Viết code. Commit `feat(zalo-local): gói riêng, nhường khi có bản CRM`.
+
+### Việc 4: Kho trong máy, phiên, đồng bộ
+
+**File:** tạo `extensions/zalo-local/{db.js,chats.js,crm-port.js,start.html,start.js}`; test `extensions/zalo-local/test/local.chromium.test.mjs`; sửa `extensions/zalo/test/world.mjs` (thêm tuỳ chọn `variant: 'local'`: chép gói do `buildLocal` dựng, đổi địa chỉ Zalo sang loopback, không dựng CRM giả).
+
+**Kho** `vni-zalo-local` phiên bản 1 (khoá luôn bắt đầu bằng `uid`):
+
+| Bảng | Khoá | Trường | Chỉ mục |
+|---|---|---|---|
+| `accounts` | `uid` | `name, token, channelId, historyEpoch, share, haltReason, haltSeq, lastBackupAt, settings{ senderName, shortcutsOn }` | |
+| `chats` | `uid, key` | `threadId, isGroup, name, selected` | |
+| `messages` | `uid, chatKey, messageId` | các trường của `C.pickMessage`, `recalled` | `uid, chatKey, sentAt` |
+| `customers` | `uid, id` | `threadId, displayName, phoneE164, birthday{ day, month, year }, tagIds, createdAt` | `uid, threadId`; `uid, phoneE164` |
+| `tags` | `uid, id` | `name, color, system` | |
+| `notes`, `reminders`, `logs` | `uid, id` | `customerId, …` | `uid, customerId` |
+| `replies` | `uid, id` | `title, content, fallback, shortcut` | `uid, shortcut` duy nhất |
+| `people` | `uid, id` | `name, avatar` | |
+| `calls` | `uid, nonce` | `kind, grantedAt, notAfter, outcome, errorCode` | `uid, grantedAt` |
+| `blocks` | `uid, peerId` | người có thẻ "Không liên hệ Zalo" | |
+
+**Giao diện tạo ra:**
+
+```js
+ZaloLocal.db.run(stores, mode, fn)      // một giao dịch IndexedDB; fn(tx) không được chờ việc ngoài IndexedDB
+ZaloLocal.route(method, path, query, body, account) // → { status, data, errorCode }
+ZaloLocal.ensureCustomer(tx, uid, threadId, name)   // → customer; có trong `blocks` thì gắn lại thẻ hệ thống
+ZaloLocal.purgeHidden(uid, isHidden)    // → Promise<void>
+ZaloLocal.wipe(uid)                     // xoá mọi bảng của uid trừ `calls` và `haltReason/haltSeq`; đổi historyEpoch
+```
+
+- `ZaloCrmPort.fetch` bóc đường dẫn sau `/api/zalo-personal/`, tìm tài khoản theo `Authorization` (`pair` không cần), trả `new Response(JSON.stringify({ success, data, message: '', errorCode }), { status })`. Mã sai: 401. Đường dẫn chưa có: 404. `init.signal` đã huỷ: ném lỗi.
+- `start(deps)`: gọi `deps.pair({ origin: 'https://zalo-local.invalid', pairToken: 'local', verifier: 'local', confirmNew: false })`, rồi `deps.setPanelAuth({ token, expiresAt: Number.MAX_SAFE_INTEGER, issuedAt: pairedAt, origin })`. `wake(deps)`: đã ghép mà phiên chưa có `panelAuth` (Chrome vừa mở lại) thì đặt lại y như vậy.
+- Đường dẫn của việc này, theo đúng hình dạng CRM giả ở `world.mjs:288-368`:
+  - `POST pair` → `{ deviceToken, channelId, historyEpoch }`, giữ `historyEpoch` cũ nếu tài khoản đã có.
+  - `GET/PUT chats`: PUT đánh dấu `selected`, chat không còn trong danh sách thành `selected: false` nhưng không xoá tin; chat cá nhân thì `ensureCustomer`.
+  - `POST messages` → `[{ messageId, type, status }]`, `status` là `accepted | duplicate | not-selected | invalid`. `recall` xoá chữ và tệp của tin, đặt `recalled: true`; tin gốc chưa có thì ghi bản rỗng để tin tới muộn không hiện lại nội dung.
+  - `PUT profile` → 200. `POST heartbeat` → `{ active: true, people: share }`; `share` là `{ choice: 'dong-y', version: 1 }` ngay khi tạo, vì danh sách bạn không rời máy.
+  - `PUT people/friends`: đòi giấy phép `contact-list` còn hợp lệ (410 `GIAY_PHEP_HET` nếu không), thay toàn bộ `people`.
+  - `POST send/poll` → `{ off: true }`.
+- `purgeHidden`: xoá `chats`, `messages`, `people` của chat ẩn. Khách của chat đó: có `phoneE164` thì chỉ bỏ `threadId`; không có số thì xoá cùng ghi chú, nhắc việc, nhật ký. `blocks` giữ lại. Cổng giữ `isHidden` mới nhất của mỗi `uid` trong bộ nhớ và `POST messages`, `PUT chats`, `PUT people/friends`, `ensureCustomer` bỏ qua chat ẩn **bên trong** giao dịch ghi.
+- `start.html` nói bốn điều: dữ liệu chỉ nằm trên Chrome này; gỡ tiện ích là mất nên hãy sao lưu; ẩn một chat thì dữ liệu của chat đó trên máy này bị xoá; gửi hàng loạt có thể khiến Zalo hạn chế hoặc khoá tài khoản. Nút **Bắt đầu** khoá khi `accountMissing`, kèm câu cần làm.
+
+**Bước:**
+
+- [ ] Test Chromium:
+  - `bat dau khong can CRM` (AC1): vào màn chính; danh sách chat hiện. Ghi mọi yêu cầu mạng qua CDP `Network`: phần nền và trang tiện ích có 0 yêu cầu ngoài `chrome-extension:` và ảnh; yêu cầu do `hook.js` phát chỉ tới máy chủ Zalo giả.
+  - `mo lai Chrome van con` (AC2): đóng và mở lại cùng hồ sơ → vẫn là màn chính, `panel-view` trả `customer`, không phải `need-crm`.
+  - `chat an chi bao mot lan truoc khi tai xong` (AC16): vào Sẵn sàng; kho không có chat ẩn.
+  - `an chat trong luc ghi tin`: gọi `ZaloCrmPort.hidden` và `POST messages` của chat đó cùng lúc, cả hai thứ tự → 0 tin trong `messages`.
+  - `the khong lien he song qua an va bo an`.
+  - `doi tai khoan khong tron` (AC12): tài khoản B không thấy khách, tin, thẻ của A; quay lại A thì còn đủ.
+  - `xoa du lieu giu so loi goi`: sau `wipe`, mọi bảng của uid rỗng trừ `calls`; dừng an toàn còn nguyên; bấm Bắt đầu lại chạy được.
+  - `thu hoi truoc tin goc`: `recall` tới trước, tin gốc tới sau → chữ vẫn rỗng.
+  - `hai ban cung bat` (AC11, phần của phần 1): nạp cả hai gói, ba ca thứ tự nạp. Bản độc lập báo `hai-ban` và máy chủ Zalo giả nhận 0 lời gọi của nó sau lúc đó; bản CRM vẫn nhận tin và gửi xong một tin xếp trong `crm.send` sau khi chờ ít nhất 10 giây.
+- [ ] Viết code. Commit `feat(zalo-local): kho trong máy, phiên và đồng bộ`.
+
+### Việc 5: Sổ lời gọi đọc Zalo
+
+**File:** tạo `extensions/zalo-local/ledger.js`; test `extensions/zalo-local/test/ledger.test.mjs`.
+
+**Giao diện tạo ra:**
+
+```js
+ZaloLedger.decide({ calls, halt, kind, nonce, now }) // hàm thuần → { ok: true, ttlMs: 10000, expire? } | { ok: false, reason, retryAfterMs, expire? }
+ZaloLedger.settle({ call, halt, outcome, errorCode }) // hàm thuần → { status, call, halt }
+```
+
+Chép luật của `EfZaloPersonalStore.ActiveCalls.cs:216-354`, bỏ phần nhiều máy và kết bạn:
+
+- Loại nhận: `group-history, group-names, group-members, contact-list, group-list, old-messages`; loại khác 400.
+- Thứ tự xét: dừng an toàn → lượt đang mở (`notAfter` + 5 + 30 + 30 giây; quá thì chốt `unknown`) → cách lượt trước 15 giây → 60 mỗi giờ → không cấp vắt qua 0 giờ Việt Nam → 200 mỗi ngày → `contact-list` 5, `group-list` 5, `old-messages` 30, `group-members` 60 mỗi ngày → nonce đã dùng.
+- Lý do từ chối giữ nguyên chữ: `dung-an-toan`, `dang-co-luot`, `qua-som`, `het-han-gio`, `het-han-ngay`, `da-dung`. Phản hồi 409 có `data: { reason, retryAfterMs, haltReason, haltSeq }`.
+- `zalo-error` đặt dừng `loi-zalo-<mã>`; `unknown` đặt `khong-ro-ket-qua`; riêng `C.QUIET_TASKS` chỉ ghi sổ. Báo lại cùng kết quả: 200. Báo kết quả khác: 409 `da-co-ket-qua`. Nonce lạ: 404.
+- `active-calls/state` → `{ channelId, deviceId, haltReason, haltSeq, haltEffectiveAt: null, handoffDone: true, quietUntil: null, friend: null }`. `handoff` → 200 với dừng hiện tại; `haltReason` gửi kèm thì đặt nếu chưa có. `halt/clear` chỉ gỡ khi `haltSeq` khớp, không khớp trả 409.
+- Cấp phép: đọc, quyết định, ghi `calls` trong **một** giao dịch `readwrite`. Dọn dòng cũ hơn 48 giờ.
+
+**Bước:**
+
+- [ ] Test `ledger.test.mjs`, đồng hồ giả: mỗi lý do một test ở đúng mép (14.999 ms bị từ chối, 15.000 ms được); `ngay theo gio Viet Nam` (16:59:59Z và 17:00:00Z); `luot bo do chot unknown va dung`; `loai im lang khong dung`; `bao lai ket qua`.
+- [ ] Test Chromium `hai lan xin cung luc chi cap mot`; `xoa roi bat dau lai khong them luot` (đủ 5 `contact-list` → `wipe` → vẫn `het-han-ngay`).
+- [ ] Viết code. Commit `feat(zalo-local): sổ lời gọi đọc Zalo`.
+
+### Việc 6: Khách, thẻ, ghi chú, nhắc việc, tin mẫu
+
+**File:** tạo `extensions/zalo-local/{customers.js,replies.js,panel-profile.js}`; test thêm vào `local.chromium.test.mjs`.
+
+**Đường dẫn bảng bên** (đúng hình dạng `CrmZaloPanelService.cs`):
+
+- `GET panel/chat` → nhóm: `{ kind: 'group', staffName, channelName }`; cá nhân: `{ kind: 'customer', staffName, channelName, canWrite: true, customer{ id, displayName, phoneE164, tags[] }, notes[5], timeline[10], reminders[] }`. Chưa có khách thì `ensureCustomer`. `staffName` = `settings.senderName` hoặc tên Zalo; `channelName` = tên Zalo. `timeline` trộn tin và nhật ký thẻ, mới nhất trước, mỗi dòng `{ createdAt, authorName, body }`.
+- `GET panel/tags`, `GET panel/quick-replies`, `POST panel/customers/{id}/notes`, `POST|DELETE panel/customers/{id}/tags/{tagId}`.
+- `POST panel/friend-invites/member-states` → `{ items: [] }`; `GET …/batches/current` → `{ mode: 'Off', remainingToday: 0, batch: null, canImport: false, staffId: uid, staffName, channelName }`; phần còn lại của `friend-invites` → 409 `FRIEND_INVITE_OFF`.
+
+**Tin trang riêng** `{ type: 'local', op, … }` → `{ ok: true, data } | { ok: false, error }`, `error` thuộc `need-start, hidden-unknown, not-found, invalid, duplicate-phone, duplicate-shortcut, in-use`:
+
+| `op` | Vào → ra |
+|---|---|
+| `overview` | → `{ accountName, customers, dueReminders, backupAgeDays, halted }` |
+| `customers.list` | `{ search, tagId, page }` → `{ items, total }`, 50 mỗi trang; tìm cả trong `people` chưa có khách (`{ peerId, displayName }`) |
+| `customers.open` | `{ peerId }` → `{ id }` |
+| `customers.get` | `{ id }` → khách, thẻ, mọi ghi chú, nhắc việc |
+| `customers.save` | `{ id, displayName, phone, birthday }` → `{ id }`; `id: null` là tạo mới, phải có số |
+| `customers.tag`, `notes.add`, `notes.delete` | |
+| `reminders.list` | `{ due: 'today' \| 'open' }`; hôm nay theo giờ Việt Nam, gồm việc quá hạn |
+| `reminders.save`, `reminders.done` | `{ customerId, title, dueAtUtc }`, `{ id }` |
+| `tags.list/save/delete` | tên 1–100 ký tự, không trùng, màu `#RRGGBB` |
+| `replies.list/save/delete` | `{ id, title, content, fallback, shortcut }` |
+| `settings.get/save`, `wipe` | |
+
+- Thẻ "Không liên hệ Zalo" (`system: 'no-contact'`) tạo sẵn; đổi tên, xoá trả `in-use`; gắn và gỡ thẻ này cập nhật `blocks` trong cùng giao dịch.
+- Tin mẫu: `title` 1–200, `content` 1–4.000, `fallback` 1–50 (mặc định `bạn`), `shortcut` rỗng hoặc `/^[a-z0-9]{1,20}$/` sau khi đổi chữ thường, không trùng. Biến như hiện nay: `{ten_khach}`, `{ten_nhan_vien}`, `{ten_trang}`; tên trống hoặc toàn chữ số thì dùng `fallback`, cả khi bấm **Chép** ở bảng bên (`panel.js:82` truyền thêm `reply.fallback`, không có thì như cũ).
+- `panel-profile.js`: thương hiệu `VNI Zalo cá nhân`; `connectPage: 'start.html'`; `people: false`; nhóm ô: **KHÁCH** (khách đang chat, thẻ, ghi chú, lịch sử, thành viên nhóm), **NHANH** (tin mẫu, `page:replies` Sửa tin mẫu), **DỮ LIỆU** (`page:customers`, `page:reminders`, `page:export`, `page:excel`, `page:backup`), **ĐỒNG BỘ** (như bản CRM), **HỆ THỐNG** (`page:settings`, chép báo cáo, gỡ dừng, ngắt). Ô Kết bạn, Chiến dịch, Sinh nhật, Cảm xúc chưa hiện ở phần này. `notice`: quá 7 ngày chưa sao lưu, hoặc chưa sao lưu lần nào sau 7 ngày dùng.
+- `say` đổi mọi câu có "CRM" sang câu đúng với bản này. Ở màn Thành viên nhóm, câu của `mode: 'Off'` thành "Mời kết bạn sẽ có ở bản sau." **Ngắt** giữ dữ liệu; xoá nằm ở trang Cài đặt.
+
+**Bước:**
+
+- [ ] Test Chromium: `gan the viet ghi chu tu bang ben` (AC2: đóng mở Chrome vẫn đủ); `khong con chu CRM` (đi qua mọi màn của bảng bên, `start.html`, mọi trang của `manage.html`: `innerText`, `placeholder`, `title`, `aria-label` không chứa `CRM`); `chua biet chat an thi khong tra khach` (`customers.list` → `hidden-unknown`); `khach tai khoan khac khong sua duoc` (id của A khi đang ở B → `not-found`); `ma go tat trung bi tu choi` (hai lần lưu cùng lúc: một thành công, một `duplicate-shortcut`); `thanh vien nhom xem duoc, khong moi duoc`.
+- [ ] Viết code. Commit `feat(zalo-local): khách, thẻ, ghi chú, nhắc việc, tin mẫu`.
+
+### Việc 7: Trang rộng, Excel, xuất hội thoại
+
+**File:** tạo `extensions/zalo-local/{manage.html,manage.js,manage.css,tables.js}`; test `extensions/zalo-local/test/tables.test.mjs` và Chromium.
+
+**Giao diện tạo ra:**
+
+```js
+ZaloTables.toCsv(rows)              // → string: BOM, CRLF, ô có , " hay xuống dòng thì bọc "; ô bắt đầu = + - @ tab CR thì thêm ' ở đầu
+ZaloTables.parseBirthday(text, numeric) // → { day, month, year|null } | null
+ZaloTables.parsePhone(text)         // → '+84…' | null
+ZaloTables.guessColumns(header)     // → { name, phone, tags, note, birthday } chỉ số cột hoặc -1
+op 'customers.import' { rows: [{ line, name, phone, tags[], note, birthday }], commit } // → { create, update, skipped: [{ line, reason }] }
+op 'customers.export' { page }      // → { rows, more }
+op 'chats.list' {}                  // → [{ key, name, isGroup, messages }]
+op 'messages.export' { chatKey, fromDay, toDay, cursor } // → { rows, next }, 2.000 dòng mỗi lượt
+```
+
+- `ZaloCrmPort.pages = ['customers', 'replies', 'reminders', 'export', 'excel', 'backup', 'settings']`; `pageUrl(_, path)` → `chrome.runtime.getURL('manage.html') + '#' + path` (`''` thành `#customers`, `/customers/<id>` giữ nguyên). Trang dùng `vendor/bootstrap`, `ui.css`, `icons.js` sẵn có, nghe `hashchange`.
+- Đọc file bằng `sheet.js` có sẵn. Màn nhập cho sửa cột đoán sai, xem trước, rồi mới ghi. Số đã có thì **bổ sung** thẻ, ghi chú chưa có, ngày sinh còn trống; không ghi đè tên. Cả lượt ghi là một giao dịch.
+- Ngày sinh nhận `dd/mm`, `dd/mm/yyyy` (dấu `/`, `-`, `.`), `yyyy-mm-dd`, và số ngày của Excel khi ô là số. `29/02` không năm hợp lệ; `31/02` không.
+- File khách: tên, số (`+84…`), thẻ (cách nhau `; `), ghi chú, ngày sinh, ngày tạo. File hội thoại: thời gian (giờ Việt Nam), người gửi, chiều (`Gửi`/`Nhận`), loại, nội dung, liên kết; tin thu hồi ghi `(đã thu hồi)`.
+
+**Bước:**
+
+- [ ] Test `tables.test.mjs`: `ngay sinh nhieu dang` (`'5/3'`, `'05/03/1990'`, `'1990-03-05'`, số `32937` → 5/3/1990; `'31/02'`, `'13/13'`, `'abc'` → `null`); `so mat so 0` (`'912345678'`, `'0912 345 678'`, `"'+84912345678"` → `'+84912345678'`; `'123'` → `null`); `cong thuc trong o` (`'=1+1'` → `"'=1+1"`); `xuat roi nhap lai giong nhau`.
+- [ ] Test Chromium: `nhap Excel xem truoc roi ghi` (dòng sai báo đúng số dòng, nhập lần hai không tạo thêm khách); `xuat hoi thoai dung chat dung ngay` (mép 0 giờ Việt Nam; chat ẩn không có trong `chats.list` và gọi thẳng khoá của nó trả `not-found`); `ten co the HTML hien nguyen chu`.
+- [ ] Viết code. Commit `feat(zalo-local): trang quản lý, Excel và xuất hội thoại`.
+
+### Việc 8: Sao lưu và khôi phục
+
+**File:** tạo `extensions/zalo-local/backup.js` (nạp trong `manage.html`, đọc ghi kho trực tiếp vì tin nhắn của phần nền có giới hạn cỡ); test Chromium.
+
+**Giao diện tạo ra:**
+
+```js
+ZaloBackup.create({ uid, hidden })         // → Blob
+ZaloBackup.inspect(file, { uid })          // → { counts, createdAt, data } hoặc ném { code }: 'bad-file' | 'bad-version' | 'bad-hash' | 'other-account' | 'too-big'
+ZaloBackup.restore(data, { uid, hidden })  // → { restored, droppedHidden }
+op 'backup.gate' {}                        // → { uid, hidden: [...] } hoặc hidden-unknown
+op 'backup.done' { kind: 'create' | 'restore' }
+```
+
+- File: `{ format: 'vni-zalo-doc-lap', version: 1, uid, createdAt, sha256, data }`, `sha256` tính trên `JSON.stringify(data)`. `data` gồm mọi bảng trừ `accounts.token`. Tối đa 300 MB. Kiểm **từng dòng** (kiểu, độ dài, `uid` khớp, GUID) trước khi mở giao dịch.
+- `restore` hỏi lại `backup.gate` ngay trước khi ghi, rồi trong **một** giao dịch `readwrite` trên mọi bảng: đọc `calls`, `blocks`, dừng an toàn, mã khách và số có thẻ "Không liên hệ Zalo" đang có → xoá dòng của `uid` → ghi dữ liệu file đã bỏ chat ẩn → gộp `calls` theo nonce (dòng trên máy thắng), gộp `blocks`, gắn lại thẻ cho người đang có (theo `threadId`, theo số; không có trong file thì giữ lại cả khách đó) → giữ `token`, `historyEpoch`, `haltReason`, `haltSeq` của máy. Lỗi bất kỳ thì `tx.abort()`.
+- `backup.done` với `restore` gọi lại `purgeHidden` bằng danh sách ẩn mới nhất rồi báo bảng bên làm mới; với `create` ghi `lastBackupAt`.
+- Màn hình: trước khi tải về nhắc "File chứa số điện thoại và nội dung chat"; trước khi khôi phục hiện số lượng và hỏi xác nhận.
+
+**Bước:**
+
+- [ ] Test Chromium:
+  - `sao luu roi khoi phuc du`: xoá dữ liệu, khôi phục → số dòng từng bảng bằng lúc sao lưu.
+  - `file hong va file tai khoan khac` (AC10): sửa một byte, cắt đôi, đổi `uid`, một dòng sai kiểu ở giữa → đúng mã lỗi; chụp toàn bộ kho trước và sau giống hệt.
+  - `hong giua chung khong mat du lieu`: làm một `put` ném lỗi → kho như cũ.
+  - `an va gan the sau khi sao luu` (AC13, phần dữ liệu): sau khôi phục, chat ẩn không có trong kho, file xuất hay bản sao lưu mới; người kia vẫn có thẻ.
+  - `khoi phuc khong them luot`: 5/5 `contact-list`, khôi phục file lúc 0 → vẫn `het-han-ngay`.
+  - `dung an toan con nguyen` (AC20, phần đọc): đặt dừng sau khi sao lưu → khôi phục → cấp phép vẫn `dung-an-toan` cho tới khi gỡ.
+- [ ] Viết code. Commit `feat(zalo-local): sao lưu và khôi phục`.
+
+### Việc 9: Gõ tắt tin mẫu trong ô chat Zalo
+
+**File:** tạo `extensions/zalo-local/{shortcut-core.js,shortcut.js}`; sửa `crm-port.js` (`tab`); test `extensions/zalo-local/test/shortcut.test.mjs` và Chromium.
+
+**Giao diện tạo ra:**
+
+```js
+ZaloShortcut.codeOf(text)        // '/hôcphi' → 'hocphi'; không phải '/' + 0–20 chữ hoặc số → null
+ZaloShortcut.suggest(items, code) // tối đa 8, mã khớp đầu trước rồi theo mã; [] nếu không có
+ZaloShortcut.sameText(a, b)      // so sau khi chuẩn hoá xuống dòng, khoảng trắng cứng và xuống dòng cuối
+tin 'shortcut-list' {}           // → { on, items: [{ id, code, title }] }
+tin 'shortcut-fill' { id }       // → { ok, text }: phần nền điền biến bằng deps.openChat(tab); không chắc chat nào thì dùng fallback
+tin 'shortcut-report' { … }      // số đếm cho Việc 10
+phần nền → tab: 'shortcuts-changed'
+```
+
+- Ô soạn tin là phần tử đang có con trỏ, là `[contenteditable]` hoặc `textarea`; bỏ qua `input`. Chỉ xét sự kiện `isTrusted` và không `isComposing`.
+- Nghe `keydown` ở `window`, pha bắt, đăng ký từ `document_start`. Khi có gợi ý: ↑ ↓ đổi dòng, Enter/Tab chọn, Esc đóng; phím đó bị `preventDefault` + `stopImmediatePropagation`, cả `keypress` và `keyup` đi kèm. Shift+Enter và khi không có gợi ý thì không đụng vào.
+- Từ lúc chọn tới lúc xong, **mọi** Enter trong ô bị nuốt. Có chữ điền rồi thì kiểm: vẫn đúng phần tử, vẫn đúng chữ `/mã` lúc chọn; khác thì bỏ, không làm gì. Quá 3 giây không có trả lời thì bỏ và báo.
+- Thay chữ: chọn hết nội dung ô rồi `document.execCommand('insertText', false, text)`; `textarea` dùng `setRangeText` + sự kiện `input`. Đọc lại sau hai khung hình bằng `sameText`; không khớp thì chép `text` vào bộ nhớ tạm và báo "Dán bằng Ctrl+V". Không thử cách khác, không bao giờ phát phím Enter hay bấm nút gửi.
+- Danh sách gợi ý nằm trong shadow root đóng, gắn vào `document.documentElement`, đặt phía trên ô bằng `position: fixed`; bấm chuột cũng chọn được mà không làm ô mất con trỏ. Chữ hiện bằng `textContent`.
+- `on: false` khi tắt trong Cài đặt, chưa Bắt đầu, sai tài khoản, hoặc `hai-ban`. Tiện ích vừa được cập nhật (`chrome.runtime.id` mất) thì gỡ mọi listener.
+- Phần nền không lưu chữ đang gõ; script không gửi chữ đó đi đâu.
+
+**Bước:**
+
+- [ ] Test `shortcut.test.mjs`: `bo go tieng Viet van khop ma`; `chi khi bat dau bang gach cheo` (`'xin /hp'`, `'/hp nhé'` → `null`); `toi da 8 dong`.
+- [ ] Test Chromium, trang giả có ô `contenteditable` và ô `textarea`; bộ xử lý Enter của trang gọi máy chủ Zalo giả:
+  - `go hp roi Enter` (AC3): ô chứa đúng mẫu nhiều dòng đã điền tên khách; máy chủ nhận 0 lời gọi gửi. Enter **tiếp theo** thì trang gửi bình thường.
+  - `o khong nhan chu` (AC4): trang giả chặn `beforeinput` → bộ nhớ tạm có đúng mẫu, có câu "Dán bằng Ctrl+V", 0 lời gọi.
+  - `enter lan hai khong lot`: giữ trả lời `shortcut-fill` 500 ms, bấm Enter ba lần → 0 lời gọi.
+  - `doi chat trong luc cho`: ô đổi nội dung trước khi trả lời về → ô mới không bị sửa.
+  - `khong ro chat nao thi dung chu thay the`; `chat an thi khong lo ten`; `tat trong Cai dat thi Enter nhu thuong`.
+- [ ] Viết code. Commit `feat(zalo-local): gõ tắt tin mẫu trong ô chat`.
+
+### Việc 10: Đo trên Zalo thật, tài liệu, chạy cả bộ, đóng gói
+
+**File:** tạo `extensions/zalo-local/{measure.js,README.md}`; sửa `crm-port.js`; test `extensions/zalo-local/test/measure.test.mjs`.
+
+- `measure.js` (MAIN) bọc `JSON.parse` trước `hook.js`, chỉ đếm; nghe `PerformanceObserver('resource')` để biết đường dẫn trang gọi khi người dùng tự thả cảm xúc. Gửi qua sự kiện `vni-local-zalo-measure`; `shortcut.js` chuyển cho phần nền giữ trong `storage.session`. Không gọi Zalo, không đổi giá trị trả về của `JSON.parse`; lỗi trong phần đếm bị nuốt.
+- **Chép báo cáo** ở bản này thêm đúng mục `doLuong`:
+
+```js
+{ oSoanTin: { the, contenteditable, soLanThay, soLanKhongNhan },              // the: 'div' | 'textarea' | 'khac'
+  banBe: { tong, coDob, coSdob, kieuDob: { number, string, khac } },          // coDob: khác 0 và khác rỗng
+  tinDen: { tong, coCliMsgId },                                               // tin của người khác
+  camXuc: { duongDan: [/^\/api\/[a-z/]{1,40}$/], soLan } }
+```
+
+- Phần nền dựng lại từng trường: chỉ số nguyên không âm và chuỗi trong tập đóng. Chat đang mở đã có sẵn ở `bangBen.moChat`.
+- `README.md`: cách cài, cập nhật không mất dữ liệu, sao lưu, điều phần 1 chưa có, bảng ba điểm phải đo và cách đọc `doLuong`. Ba điểm ghi **chưa đo** tới khi có báo cáo thật.
+
+**Bước:**
+
+- [ ] Test `measure.test.mjs`: `chi dem khong giu gi` (đưa tên, số, mã, nội dung đánh dấu → chuỗi JSON của báo cáo không chứa dấu nào); `gia tri la bi bo`; `JSON.parse giu nguyen ket qua va loi`.
+- [ ] Chạy một lượt trên commit cuối:
+  - `node --test extensions/zalo-local/test/` (gồm Chromium), rồi toàn bộ `extensions/zalo/test/` (AC21).
+  - `node extensions/zalo/scripts/build-extension.mjs --check`; so `manifest.json` của bản phát hành CRM trước và sau nhánh: giống hệt.
+  - Không động tới backend và CrmApp nên không chạy lại hai bộ đó.
+- [ ] `node extensions/zalo-local/build.mjs` ra file zip; giải nén và nạp thử vào Chromium sạch.
+- [ ] Commit `docs(zalo-local): hướng dẫn cài và phần đo`. Giao review độc lập trên commit cuối (AGENTS.md mục 3).
+
+## Đối chiếu tiêu chí nghiệm thu
+
+| AC | Việc | AC | Việc |
+|---|---|---|---|
+| 1, 2, 12, 16 | 4, 6 | 13 (dữ liệu), 20 (đọc) | 8 |
+| 3, 4 | 9 | 21 | 1, 2, 3, 10 |
+| 10 | 8 | 5, 6, 7, 18, 19 | phần 3 |
+| 11 | 3, 4 | 8, 9, 14, 15, 17; phần gửi của 13 và 20 | phần 2 |
