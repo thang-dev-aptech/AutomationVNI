@@ -101,6 +101,11 @@ test('nhap Excel xem truoc roi ghi', { timeout: 180000 }, async t => {
   await shows(w, manage, 'bổ sung 2 khách.')
   assert.equal((await w.rows('customers')).length, 2)
   assert.equal((await w.rows('notes')).length, 1)
+  // Ghi chú dài hơn một ô 4.000 chữ: giữ đủ, đúng thứ tự, nhập lại không thêm trùng.
+  const long = 'a'.repeat(4000) + 'b'.repeat(4000) + 'c'.repeat(1000), one = [{ line: 2, name: 'Dài', phone: '0911222333', tags: '', note: long, birthday: '' }]
+  for (let i = 0; i < 2; i++) await need(w, 'customers.import', { rows: one, commit: true })
+  const longId = (await w.rows('customers')).find(row => row.phoneE164 === '+84911222333').id
+  assert.deepEqual((await w.rows('notes')).filter(row => row.customerId === longId).sort((a, b) => a.createdAt - b.createdAt).map(row => row.body[0] + row.body.length), ['a4000', 'b4000', 'c1000'])
   // Tên có thẻ HTML hiện nguyên chữ, trong file ra thì công thức không chạy.
   await w.run(manage, "location.hash = '#customers'; 1")
   await shows(w, manage, '<img src=x onerror=alert(1)>')

@@ -106,6 +106,11 @@ test('an va gan the sau khi sao luu', { timeout: 180000 }, async t => {
   const kept = (await w.rows('customers')).find(row => row.threadId === '100002')
   assert.deepEqual(kept.tagIds, [system.id])
   assert.deepEqual((await w.rows('blocks')).map(row => row.peerId), ['100002'])
+  // Ẩn người có thẻ "Không liên hệ Zalo": file chỉ còn mã ở dấu chặn, không còn gì khác của họ.
+  await hide(w, { people: ['100001', '100002'] })
+  await w.waitFor(async () => !(await w.rows('customers')).some(row => row.threadId === '100002'), 'chưa dọn người có thẻ')
+  const last = await create(w, s)
+  assert.equal(last.split('100002').length - 1, 1, last.slice(0, 600)); assert.ok(last.includes('"peerId":"100002"') && !last.includes('Khách Hai'))
 })
 
 test('an chat giua luc hoi va luc ghi', { timeout: 180000 }, async t => {

@@ -17,7 +17,7 @@
   const need = async (tx, store, uid, id) => await db.get(tx, store, [uid, String(id)]) || (() => { throw db.refuse('not-found') })()
   const tagMap = async (tx, uid) => new Map((await db.all(tx, 'tags', uid)).map(tag => [tag.id, tag]))
   const tagsOf = (customer, tags) => (customer.tagIds || []).map(id => tags.get(id)).filter(Boolean).map(({ id, name, color, system }) => ({ id, name, color, ...(system ? { system } : {}) }))
-  const addNote = (tx, uid, row, customerId, body) => db.put(tx, 'notes', { uid, id: crypto.randomUUID(), customerId, body, authorName: authorOf(row), createdAt: Date.now() })
+  const addNote = (tx, uid, row, customerId, body, createdAt = Date.now()) => db.put(tx, 'notes', { uid, id: crypto.randomUUID(), customerId, body, authorName: authorOf(row), createdAt })
   /** Gắn hay gỡ một thẻ, kèm nhật ký. Thẻ hệ thống đi cùng `blocks`, để ẩn rồi bỏ ẩn chat vẫn còn. */
   const setTag = async (tx, uid, row, customer, tag, on) => {
     const had = customer.tagIds.includes(tag.id)
@@ -182,7 +182,10 @@
         customer = await setTag(tx, uid, row, customer, tag, true)
       }
       const old = (await db.by(tx, 'notes', 'byCustomer', uid, customer.id)).sort((a, b) => a.createdAt - b.createdAt).map(item => item.body)
-      if (note && !old.includes(note) && old.join('\n') !== note) for (let at = 0; at < note.length; at += NOTE_MAX) await addNote(tx, uid, row, customer.id, note.slice(at, at + NOTE_MAX))
+      // Ghi chú dài được cắt khúc: so từng khúc để nhập lại không thêm trùng, mỗi khúc lệch 1 ms để giữ thứ tự.
+      const parts = [], now = Date.now()
+      for (let at = 0; at < note.length; at += NOTE_MAX) parts.push(note.slice(at, at + NOTE_MAX))
+      if (old.join('\n') !== note && !parts.every(part => old.includes(part))) for (const [i, part] of parts.entries()) await addNote(tx, uid, row, customer.id, part, now + i)
     }
     return out
   })
