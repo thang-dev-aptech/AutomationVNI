@@ -1,9 +1,9 @@
 'use strict'
-const core = globalThis.ZaloExtensionCore
+const core = globalThis.ZaloExtensionCore, { say } = globalThis.ZaloUi
 let root = null
 const current = { tabId: null, seq: null }
 let loadId = 0
-const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
+const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = say(String(text)); if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent.append(e); return e }
 const button = (parent, label, action) => { const b = node('button', label, parent); b.type = 'button'; b.addEventListener('click', action); return b }
 const section = (title) => { const s = node('section', null, root); if (title) node('h2', title, s); return s }
 const send = async (type, extra = {}, { quiet404 = false } = {}) => {
@@ -71,15 +71,15 @@ function renderCustomer(data, screen, friend) {
   const reminders = section('Nhắc việc'); if (screen !== 'customer') reminders.hidden = true; for (const item of data.reminders || []) node('p', line(item), reminders)
 }
 async function renderReplies(data) {
-  const s = section('Tin mẫu'), input = node('input', null, s); input.type = 'search'; input.placeholder = 'Tìm tin mẫu'
+  const s = section('Tin mẫu'), input = node('input', null, s); input.type = 'search'; input.placeholder = say('Tìm tin mẫu')
   const list = node('div', null, s), status = node('p', '', s, 'muted')
   const r = await send('panel-quick-replies', {}, { quiet404: true })
-  if (r?.error === 'not-found') { status.textContent = 'Không tải được tin mẫu.'; return }
+  if (r?.error === 'not-found') { status.textContent = say('Không tải được tin mẫu.'); return }
   if (!r?.ok) return
   const draw = () => { list.replaceChildren(); const q = core.normalizeQuickReplySearch(input.value)
     for (const reply of r.data || []) { if (!core.normalizeQuickReplySearch([reply.title, reply.shortcut, reply.content].join(' ')).includes(q)) continue
       const row = node('div', null, list, 'reply'); node('p', reply.title || reply.shortcut || '', row); node('p', reply.content || '', row)
-      button(row, 'Chép', async () => { try { await navigator.clipboard.writeText(core.expandQuickReply(reply.content || '', { customerName: data.customer?.displayName || '', employeeName: data.staffName, channelName: data.channelName })); if (s.isConnected) status.textContent = 'Đã chép, dán vào Zalo để gửi' } catch { if (s.isConnected) status.textContent = 'Không thể chép tin mẫu.' } })
+      button(row, 'Chép', async () => { try { await navigator.clipboard.writeText(core.expandQuickReply(reply.content || '', { customerName: data.customer?.displayName || '', employeeName: data.staffName, channelName: data.channelName })); if (s.isConnected) status.textContent = say('Đã chép, dán vào Zalo để gửi') } catch { if (s.isConnected) status.textContent = say('Không thể chép tin mẫu.') } })
     }
   }; input.addEventListener('input', draw); draw()
 }

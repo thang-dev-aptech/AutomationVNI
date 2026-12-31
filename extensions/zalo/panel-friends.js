@@ -2,9 +2,9 @@
 // Màn "Kết bạn": chọn người, soạn lời chào, theo dõi lượt gửi. Mọi quyền và luật gửi do CRM và phần nền giữ; màn chỉ hỏi và hiện.
 // Dựng một lần khi mở, sau đó chỉ sửa từng phần, nên lựa chọn và chữ đang gõ không mất khi có tin nhắn mới hay đổi chat.
 ;(() => {
-  const core = globalThis.ZaloExtensionCore, sheet = globalThis.ZaloSheet
+  const core = globalThis.ZaloExtensionCore, sheet = globalThis.ZaloSheet, { say: T } = globalThis.ZaloUi
   const MAX_PEOPLE = 200, MAX_MESSAGE = 150, MAX_FILE = 2 * 1024 * 1024, SHOWN = 100
-  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent?.append(e); return e }
+  const node = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = T(text); if (cls) e.className = cls; globalThis.ZaloUi.dress(e); parent?.append(e); return e }
   const button = (parent, text, fn, cls) => { const b = node('button', text, parent, cls); b.type = 'button'; b.addEventListener('click', fn); return b }
   const send = message => chrome.runtime.sendMessage(message).catch(() => null)
 
@@ -107,14 +107,14 @@
       const answer = await send({ type: 'contacts-refresh' })
       if (!answer?.ok) { draw(state); say(problem, answer?.reason === 'dang-dung' ? 'Zalo đang dừng an toàn, gỡ dừng rồi cập nhật lại.' : 'Chưa cập nhật được, hãy thử lại.') }
     }); again.dataset.action = 'contacts-refresh'
-    const say = (element, value) => { if (element.textContent !== value) element.textContent = value; element.hidden = !value }
+    const say = (element, words) => { const value = T(words); if (element.textContent !== value) element.textContent = value; element.hidden = !value }
     const draw = next => {
       const contacts = next?.contacts, busy = !!contacts && contacts.status !== 'idle'
       box.hidden = !contacts; if (!contacts) return
       say(text, contacts.at ? `Danh sách bạn bè: ${contacts.count.toLocaleString('vi-VN')} người, lấy lúc ${when(contacts.at)}.` : 'Chưa lấy danh sách bạn bè, nên có thể chưa nhận ra người đã là bạn.')
       say(problem, contacts.error ? CONTACT_PROBLEM[contacts.error] || core.stopText(contacts.error) : '')
       const label = contacts.status === 'running' ? 'Đang cập nhật…' : busy ? 'Đang chờ tới lượt…' : 'Cập nhật bạn bè'
-      if (again.textContent !== label) again.textContent = label
+      if (again.textContent !== T(label)) again.textContent = T(label)
       again.setAttribute('aria-disabled', String(busy))
     }
     draw(state)
@@ -150,17 +150,17 @@
     ui.progressText = node('p', '', ui.progress); ui.progressReason = node('p', '', ui.progress, 'muted')
     const controls = node('div', null, ui.progress, 'acts-row')
     ui.pause = button(controls, 'Tạm dừng', () => change('pause')); ui.resume = button(controls, 'Tiếp tục', () => change('resume'))
-    ui.cancel = button(controls, 'Huỷ phần còn lại', () => { if (confirm('Huỷ mọi lời mời chưa gửi trong lượt này?')) change('cancel') })
+    ui.cancel = button(controls, 'Huỷ phần còn lại', () => { if (confirm(T('Huỷ mọi lời mời chưa gửi trong lượt này?'))) change('cancel') })
     const details = node('details', null, ui.progress); node('summary', 'Xem từng người', details); ui.progressRows = node('div', null, details, 'people')
 
     const pick = ui.pick = node('section', null, root); pick.dataset.part = 'pick'
     ui.contacts = contactRow(pick)
     const bar = node('div', null, pick, 'acts-row')
-    ui.source = node('select', null, bar); ui.source.setAttribute('aria-label', 'Nguồn'); ui.source.addEventListener('change', () => { s.source = ui.source.value; emptyList(); loadList() })
+    ui.source = node('select', null, bar); ui.source.setAttribute('aria-label', T('Nguồn')); ui.source.addEventListener('change', () => { s.source = ui.source.value; emptyList(); loadList() })
     ui.import = button(bar, 'Nhập Excel', () => ui.file.click()); ui.import.prepend(globalThis.ZaloIcons.icon('upload'))
     ui.file = node('input', null, bar); ui.file.type = 'file'; ui.file.accept = '.xlsx,.csv'; ui.file.hidden = true
     ui.file.addEventListener('change', () => { const file = ui.file.files[0]; if (file) readFile(file); ui.file.value = '' })
-    ui.search = node('input', null, pick, 'search'); ui.search.type = 'search'; ui.search.placeholder = 'Tìm tên hoặc số điện thoại'; ui.search.maxLength = 100; ui.search.value = s.search
+    ui.search = node('input', null, pick, 'search'); ui.search.type = 'search'; ui.search.placeholder = T('Tìm tên hoặc số điện thoại'); ui.search.maxLength = 100; ui.search.value = s.search
     ui.search.addEventListener('input', () => { s.search = ui.search.value; clearTimeout(searchTimer); if (s.source === 'excel') return drawList(); ++listToken; ++selectToken; emptyList(); searchTimer = setTimeout(loadList, 300) })
     ui.sheet = node('div', null, pick); ui.sheet.dataset.part = 'sheet'
     // Hai nút riêng: chọn thêm theo bộ lọc đang xem, và bỏ hết mọi người đã chọn (kể cả ở bộ lọc trước). Một ô tick không nói rõ được hai việc này.
@@ -170,7 +170,7 @@
     ui.listNote = node('p', '', pick, 'muted')
 
     const compose = ui.compose = node('section', null, root); compose.dataset.part = 'compose'
-    ui.reply = node('select', null, compose); ui.reply.setAttribute('aria-label', 'Tin mẫu'); ui.reply.addEventListener('change', () => { const row = s.replies?.[Number(ui.reply.value)]; if (row && ui.reply.value !== '') { s.message = ui.message.value = row.content || ''; s.sendError = '' } ui.reply.value = ''; drawCompose() })
+    ui.reply = node('select', null, compose); ui.reply.setAttribute('aria-label', T('Tin mẫu')); ui.reply.addEventListener('change', () => { const row = s.replies?.[Number(ui.reply.value)]; if (row && ui.reply.value !== '') { s.message = ui.message.value = row.content || ''; s.sendError = '' } ui.reply.value = ''; drawCompose() })
     const label = node('label', 'Lời chào', compose); ui.message = node('textarea', null, label); ui.message.rows = 3; ui.message.maxLength = 2000; ui.message.value = s.message
     ui.message.addEventListener('input', () => { s.message = ui.message.value; s.sendError = ''; drawCompose() })
     ui.preview = node('p', '', compose, 'muted'); ui.tooLong = node('p', '', compose, 'warnbox')
@@ -196,7 +196,7 @@
     const { current } = s, batch = current?.batch, halt = state?.halt
     const off = current?.mode === 'Off' ? 'CRM chưa bật gửi lời mời kết bạn. Nhờ quản trị viên bật rồi mở lại màn này.' : ''
     const problem = halt ? core.stopText(halt.reason) : s.currentError ? FAILED[s.currentError] || 'Không đọc được lượt gửi từ CRM.' : off
-    ui.alert.hidden = !problem; ui.alertText.textContent = problem; ui.clearHalt.hidden = !halt
+    ui.alert.hidden = !problem; ui.alertText.textContent = T(problem); ui.clearHalt.hidden = !halt
     ui.progress.hidden = !batch; show()
     if (!batch) { ui.progressText.textContent = ui.progressReason.textContent = ''; ui.progressRows.replaceChildren(); return }
     const count = status => batch.counts?.[status] || 0
@@ -220,7 +220,7 @@
     for (const b of [ui.pause, ui.resume, ui.cancel]) b.disabled = false
     await loadCurrent()
     if (mine !== s) return
-    if (!answer?.ok) { ui.progressReason.textContent = refusal(answer); ui.progressReason.hidden = false }
+    if (!answer?.ok) { ui.progressReason.textContent = T(refusal(answer)); ui.progressReason.hidden = false }
   }
 
   // ── Danh sách người ────────────────────────────────────────────────────────────
@@ -299,7 +299,7 @@
   function drawListNote() {
     ui.none.hidden = !s.selected.size
     const empty = s.loaded && !matching().length ? (s.search ? 'Không tìm thấy ai.' : 'Chưa có khách nào có số di động.') : ''
-    ui.listNote.textContent = [s.listError || empty, s.selected.size ? `Đã chọn ${s.selected.size} người.` : '', s.note].filter(Boolean).join(' ')
+    ui.listNote.textContent = [T(s.listError || empty), s.selected.size ? `Đã chọn ${s.selected.size} người.` : '', s.note].filter(Boolean).join(' ')
   }
   function clearSelection() { ++selectToken; s.selected.clear(); s.note = ''; drawList(); drawCompose() }
   /** Chọn mọi người khớp ô tìm và mời được, tối đa 200. Nguồn CRM: máy chủ tự đi hết danh sách. */
@@ -410,7 +410,7 @@
     ui.send.disabled = !(count && greetings.length && !long.length && s.consent && !s.sending && current && current.mode !== 'Off' && !batchOpen())
     ui.left.textContent = !current || current.mode === 'Off' ? '' : `Hôm nay còn: ${left} lời mời.${count > left ? ` Dự kiến mất ${daysNeeded(count, left)} ngày${left ? '' : ', bắt đầu từ mai'}.` : ''}`
     const waiting = batchOpen() && count ? 'Chờ lượt đang gửi xong, hoặc huỷ phần còn lại, rồi mới gửi lượt mới.' : ''
-    ui.sendNote.textContent = s.sendError || waiting; ui.sendNote.hidden = !ui.sendNote.textContent
+    ui.sendNote.textContent = T(s.sendError || waiting); ui.sendNote.hidden = !ui.sendNote.textContent
   }
   async function create() {
     if (s.sending || ui.send.disabled) return

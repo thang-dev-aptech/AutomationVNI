@@ -46,5 +46,7 @@
   layer.append(...[1, 2, 3].map(() => document.createElement('i')))
   document.body.prepend(layer)
   draw(); wake()
-  globalThis.ZaloUi = Object.freeze({ dress, motionToggle })
+  /** Câu chữ của bản đang chạy. Trang không nạp `panel-profile.js` thì giữ nguyên. */
+  const say = text => { const change = globalThis.ZaloPanelProfile?.say; return change && typeof text === 'string' ? change(text) : text }
+  globalThis.ZaloUi = Object.freeze({ dress, motionToggle, say })
 })()

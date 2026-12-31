@@ -40,3 +40,16 @@ test('cong CRM khong doi gi trong phan nen', async () => {
   assert.deepEqual(seen, ['start', 'stop'])
   assert.deepEqual([...crm.pages], ['inbox', 'customers'])
 })
+
+test('o chuc nang cua ban CRM giu nguyen', () => {
+  const context = vm.createContext({})
+  vm.runInContext(read('panel-profile.js'), context)
+  const profile = context.ZaloPanelProfile
+  const ids = state => profile.groups({ state, view: null, blocked: true, subs: {} }).flatMap(([, items]) => [...items].map(item => item[2]))
+  const usual = 'customer,tags,notes,history,friends,members,replies,inbox,customers,disabled,chat,old,names,hidden,connect,report,disconnect'
+  assert.equal(ids({}).join(), usual)
+  assert.equal(ids({ halt: { reason: 'x' } }).join(), usual.replace(',disconnect', ',halt,disconnect'))
+  assert.equal([...profile.bar({})].map(item => item[2]).join(), 'open-crm,refresh')
+  assert.equal(profile.notice({}), null)
+  assert.equal(profile.say, null)
+})
